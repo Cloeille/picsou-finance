@@ -240,7 +240,6 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
 
   it('forbids yellow/amber/orange/violet/purple Tailwind chrome classes outside the narrow semantic status dots', () => {
     const allowlist = new Set([
-      'components/loan/LoanMonthlyBreakdownCard.tsx',
       'components/shared/PriceFreshnessDot.tsx',
       'pages/setup/SetupStepAdmin.tsx',
     ])

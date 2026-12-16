@@ -159,7 +159,7 @@ curves of the same estimate and listed an empty ledger and monthly statements un
   `MoreMenu`: "Pin to Home" or "Unpin from Home" (`usePinToDashboardItem`; a co-owner has it too,
   as pinning is the viewer's own display), "Monthly snapshots" (not on a loan to a relative) and
   "Delete", both the owner's. The pin was a star button of its own whose fill alone said its state.
-- **Summary card.** Cash, investment, SCPI, card and property accounts open on `AccountsSummaryCard`, the
+- **Summary card.** Cash, investment, SCPI, card, property and loan accounts open on `AccountsSummaryCard`, the
   Accounts page's card: the figure under its name, its curve over a period from the account's own
   line of `GET /api/history` (1200 months, filtered by the period instead of fetched again), and
   its facts (`account-facts.ts`). An investment account's are its gain and what went in, from the
@@ -169,15 +169,19 @@ curves of the same estimate and listed an empty ledger and monthly statements un
   from its line of the real-estate summary, share-weighted in euros as on the Accounts page: the
   gain over its cost, what is still owed and its share of the value, the net value, the rent, and
   for a co-owned property what the share is worth, with a footnote saying the figures are that
-  share. A converted account adds its balance in its own currency. The card's name, colour dot and
+  share. A loan's figure is what is still owed, from its schedule, with no curve of its own: the
+  schedule below is the page's curve. The page waits for the schedule rather than show the whole
+  loan's balance and jump to the member's share; without one, the balance alone. A converted
+  account adds its balance in its own currency. The card's name, colour dot and
   type badge are gone: the title already says them.
 - **No curve for a saw.** A current account's balance rises with each pay and falls through the
   month, and a card's debt resets on each statement: `drawsBalanceCurve` leaves their curve, period
   and change out, and a current account shows instead what came in and went out this month
   (`monthFlows`), counted in the account's currency once its ledger holds a transaction.
-- **Own section first.** A loan and a loan to a relative open on their own section, which holds
-  their figures and their one curve, without a ledger or statements. A property has no ledger
-  either; under its summary come its loans (`PropertyFinancingCard`, a link each, a balance only
+- **Own section first.** A loan to a relative opens on its own section, which holds its figures
+  and its one curve, without a ledger or statements. A loan has no ledger either; under its summary
+  come its schedule and its terms (`LoanDetailSection`, see [loans.md](./loans.md)). A property has
+  no ledger either; under its summary come its loans (`PropertyFinancingCard`, a link each, a balance only
   when there are several, since one would be the "still owed" above), how its value is estimated
   (`PropertyValuationCard`: typed by the owner, or the last estimate's date and reliability, and
   "Re-estimate"), its characteristics and its owners. The estimate used to be stated three times
@@ -560,8 +564,9 @@ AccountsPage
 - `frontend/src/pages/accounts/AccountDetailPage.test.tsx` — Edit beside the title and the pin,
   statements and delete in the menu, a co-owner left the pin only; an investment account's value
   from its whole history with its gain beside what went in; a current account's month in and out
-  instead of a curve, none without a transaction, its ledger by month; a loan and a loan to a
-  relative without a summary card or a ledger; a property under its estimated value with its line's
+  instead of a curve, none without a transaction, its ledger by month; a loan to a relative
+  without a summary card or a ledger; a loan under what is still owed from its schedule, without a
+  ledger, waiting for its schedule, its balance alone without one; a property under its estimated value with its line's
   figures and no ledger, the real-estate summary asked for on its page only; the livret tabs from
   `?tab=`; the loan's split read on the page and changed from "Edit".
   `account-template.test.ts` checks each type's template, the curves left out and the month's

@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useMoney } from '@/hooks/use-money'
 import {
   AXIS_PROPS,
@@ -9,17 +9,22 @@ import {
   calendarUnit,
   fittedTickFormatter,
   fittedYTicks,
+  markerAnchor,
   ticksWidth,
 } from '@/lib/chart-axis'
 import { formatDate, localeFromLanguage, toLocalIsoDate } from '@/lib/utils'
 
 /** Space Recharts leaves on either side of the plot, so the end labels are not clipped. */
 const SIDE_MARGIN = 4
+/** Room above the plot for a marker's label, which sits over its line rather than across the curve. */
+const MARKER_MARGIN = 24
 
 interface ValueChartProps {
   points: readonly { t: number; total: number }[]
   /** Name of the plotted amount ("Net worth", "Total"...), read in the tooltip. */
   label: string
+  /** A dashed line at `t` (epoch ms) named above the plot: "Today" on a loan's schedule. */
+  marker?: { t: number; label: string }
 }
 
 // Recharts clones the tooltip content with its own props, `label` (the hovered x) among them:
@@ -53,7 +58,7 @@ export function ValueTooltip({ active, payload, seriesName, locale }: {
  * round amounts on the right, where the eye ends a line, and calendar labels on a time scale,
  * so two weeks take half the width of a month, as many as the chart's own width holds.
  */
-export function ValueChart({ points, label }: ValueChartProps) {
+export function ValueChart({ points, label, marker }: ValueChartProps) {
   const { i18n } = useTranslation()
   const money = useMoney()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
@@ -77,14 +82,18 @@ export function ValueChart({ points, label }: ValueChartProps) {
       yWidth,
       xTicks: calendarTicks(t0, t1, plotWidth, unit),
       xFormat: (t: number) => calendarTickLabel(t, unit, locale),
+      markerAnchor: marker ? markerAnchor(marker.t, t0, t1, plotWidth) : 'middle',
     }
-  }, [points, yTicks, yFormat, width, locale])
+  }, [points, yTicks, yFormat, width, locale, marker])
 
   return (
     // 220 px: the home page's placeholder for the chart takes the same height.
     <div className="h-[220px] w-full">
       <ResponsiveContainer width="100%" height="100%" onResize={(w) => setWidth(w)}>
-        <AreaChart data={points as { t: number; total: number }[]} margin={{ top: 8, right: SIDE_MARGIN, bottom: 0, left: SIDE_MARGIN }}>
+        <AreaChart
+          data={points as { t: number; total: number }[]}
+          margin={{ top: marker ? MARKER_MARGIN : 8, right: SIDE_MARGIN, bottom: 0, left: SIDE_MARGIN }}
+        >
           <defs>
             <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="5%" stopColor="var(--chart-1)" className="[stop-opacity:var(--chart-area-opacity)]" />
@@ -129,6 +138,26 @@ export function ValueChart({ points, label }: ValueChartProps) {
             dot={false}
             activeDot={{ r: 4 }}
           />
+          {marker && (
+            <ReferenceLine
+              x={marker.t}
+              stroke="var(--muted-foreground)"
+              strokeDasharray="4 4"
+              // Drawn by hand: Recharts' "top" label is centred on the line and was cut in half by
+              // the card when the line stood near an end of the plot.
+              label={({ viewBox }: { viewBox?: { x?: number; y?: number } }) => (
+                <text
+                  x={viewBox?.x ?? 0}
+                  y={(viewBox?.y ?? 0) - 8}
+                  textAnchor={axis.markerAnchor}
+                  fill="var(--muted-foreground)"
+                  fontSize={12}
+                >
+                  {marker.label}
+                </text>
+              )}
+            />
+          )}
         </AreaChart>
       </ResponsiveContainer>
     </div>

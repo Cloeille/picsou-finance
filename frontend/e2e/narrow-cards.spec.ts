@@ -255,7 +255,7 @@ test.describe('Two-column cards at 768px', () => {
 
   test('the loan figures fit their cards', async ({ page }) => {
     await open(page, '/accounts/15')
-    await expectTextWhole(page, page.getByRole('main').getByText('Synthèse', { exact: true }))
+    await expectTextWhole(page, page.getByRole('main').getByText('Montant emprunté', { exact: true }))
   })
 
   test('the repayments of a loan to a relative keep their dates whole', async ({ page }) => {

@@ -6,7 +6,7 @@ import {
   useAccount, useAccounts, useAccountDeletionImpact, useAccountHistory, useHoldingsWithLivePrices, useAccountPositions,
   useAccountTransactions, useAddTransaction, useDeleteTransaction,
   useUpdateTransaction, useUpdateHolding, useDeleteHolding, useImportTRTransactions,
-  useUpdateAccount, useDeleteAccount, useUpdateDebtMetadata, useRealEstateSummary, holdingToPortfolioLine,
+  useUpdateAccount, useDeleteAccount, useUpdateDebtMetadata, useRealEstateSummary, useLoanSummary, holdingToPortfolioLine,
 } from '@/features/accounts/hooks'
 import { useCategories, useCategorize, useMerchantLogoUrl } from '@/features/budget/hooks'
 import { useHistory } from '@/features/history/hooks'
@@ -59,7 +59,7 @@ import { accountTypeLabelKey, CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, INVESTM
 import type { AccountRequest, HoldingResponse, Transaction } from '@/types/api'
 import { AccountsSummaryCard, type SummaryFact } from './AccountsSummaryCard'
 import { accountTemplate, drawsBalanceCurve, monthFlows } from './account-template'
-import { cardFacts, investmentFacts, monthFlowFacts, nativeBalanceFact, propertyFacts } from './account-facts'
+import { cardFacts, investmentFacts, loanFacts, monthFlowFacts, nativeBalanceFact, propertyFacts } from './account-facts'
 
 /**
  * One account's page, laid out by what the account is (`accountTemplate`). A current account or
@@ -113,6 +113,12 @@ export function AccountDetailPage() {
   // the loans weighed the same way as on the Accounts page. Its section reads the same query.
   const { data: realEstate } = useRealEstateSummary(account?.type === 'REAL_ESTATE')
   const propertyLine = realEstate?.properties.find(p => p.accountId === account?.id)
+  // A loan's figures come from its schedule, which counts the member's share: the summary reads
+  // them, the section under it the curve and the terms, from the same query.
+  const { data: loan, isLoading: isLoanLoading } = useLoanSummary(
+    accountId,
+    account ? accountTemplate(account.type) === 'loan' : false,
+  )
   const { data: savingsSuggestions } = useSavingsSuggestions()
   const { data: categories } = useCategories()
   const categorizeMutation = useCategorize()
@@ -297,12 +303,12 @@ export function AccountDetailPage() {
   const isLoan = template === 'loan'
   const isPeerLoan = template === 'peerLoan'
   const isRealEstate = template === 'property'
-  // A loan and a loan to a relative lead with their own section, which holds their figures and
-  // their one curve: a balance card above it repeated the amount. Their transactions and monthly
-  // statements say nothing about them either.
-  const leadsWithSection = isLoan || isPeerLoan
-  // A house has no ledger worth reading: what moves its value is the estimate, not transactions.
-  const hasLedger = !leadsWithSection && !isRealEstate
+  // A loan to a relative leads with its own section, which holds its figures and its one curve: a
+  // balance card above it repeated the amount.
+  const leadsWithSection = isPeerLoan
+  // A house has no ledger worth reading: what moves its value is the estimate, not transactions;
+  // nor has a loan, whose schedule says more than its monthly debits.
+  const hasLedger = !leadsWithSection && !isRealEstate && !isLoan
   const canStartPeerLoan = account ? CASH_ACCOUNT_TYPES.includes(account.type) : false
   // A freshly bank-synced livret is typed CHECKING until configured, so also surface the
   // section when it already has a config or the detector flagged it as a savings candidate.
@@ -339,6 +345,20 @@ export function AccountDetailPage() {
       // account holds. Its curve is the only one on the page.
       const { facts, footnote } = propertyFacts(propertyLine, t, money)
       return { label: t('property.estimatedValue'), value: displayBalance, facts: [...facts, ...native], footnote, showsCurve: true }
+    }
+    if (template === 'loan') {
+      // What is owed reads as a positive amount in plain ink, as the Accounts page's debts do: a
+      // loan being repaid is not a loss, and the old page wrote it large and red. Without a
+      // schedule (no rate or term recorded), the balance alone, with no facts to go with it.
+      const { facts, footnote } = loanFacts(loan?.summary, account.sharePercent, locale, t, money)
+      return {
+        label: t('accounts.stillOwed'),
+        value: loan?.summary.remainingBalance ?? -displayBalance,
+        facts: [...facts, ...native],
+        footnote,
+        // The schedule below is the page's curve: the balance's own would draw the same descent.
+        showsCurve: false,
+      }
     }
     if (template === 'card') {
       // What the card owes reads as a positive amount, as the Accounts page's debts do.
@@ -480,7 +500,9 @@ export function AccountDetailPage() {
         )}
       />
 
-      {isLoading && !account ? (
+      {/* A loan waits for its schedule: its balance alone is the whole loan's, and would jump to
+          the member's share once the schedule answers. */}
+      {(isLoading && !account) || (isLoan && isLoanLoading) ? (
         <Card padding={5}>
           <div className="flex flex-col gap-3">
             <Skeleton width={96} height={16} />
@@ -503,7 +525,7 @@ export function AccountDetailPage() {
       ) : null}
 
       {/* Loan detail */}
-      {isLoan && account && <LoanDetailSection accountId={account.id} />}
+      {isLoan && account && <LoanDetailSection account={account} now={now} />}
       {/* A mortgage split is independent from the property's and from the debt details:
           the editor lives outside the summary's loading and error branches so the split
           stays editable with or without debt details, for owners and co-owners

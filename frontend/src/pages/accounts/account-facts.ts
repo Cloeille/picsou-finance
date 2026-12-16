@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next'
 import type { MoneyFormatter } from '@/lib/money'
 import { formatNumber, formatPercent, formatShare, getCachedDateTimeFormat, toDate } from '@/lib/utils'
 import { euroFundLabelKey, hasSyncedEuroFund } from '@/features/accounts/euro-fund'
-import type { Account, RealEstatePropertyLine } from '@/types/api'
+import type { Account, LoanSummary, RealEstatePropertyLine } from '@/types/api'
 import type { SummaryFact } from './AccountsSummaryCard'
 import { gainFact } from './summary-facts'
 import type { MonthFlows } from './account-template'
@@ -160,5 +160,64 @@ export function propertyFacts(
   return {
     facts,
     footnote: coOwned ? t('property.details.coOwnedNote', { percent: formatShare(line.sharePercent) }) : undefined,
+  }
+}
+
+/**
+ * Under what a loan still owes: the monthly payment and the interest in it, when it ends and how
+ * many payments are left, what it still costs (interest and insurance yet to pay) and the capital
+ * already repaid. They come from the loan's schedule, which counts the member's share; a co-owned
+ * loan's footnote says so. None is coloured: a debt being repaid is not a loss.
+ */
+export function loanFacts(
+  summary: LoanSummary | undefined,
+  sharePercent: number | null | undefined,
+  locale: string,
+  t: TFunction,
+  money: MoneyFormatter,
+): { facts: SummaryFact[]; footnote?: string } {
+  if (!summary) return { facts: [] }
+  const facts: SummaryFact[] = []
+  // "dont 450,76 € d'intérêts": the capital part is what is left of the payment.
+  const interestDetail = summary.monthlyInterest > 0
+    ? summary.monthlyInsurance > 0
+      ? t('debt.facts.withInterestAndInsurance', {
+        interest: money.amount(summary.monthlyInterest),
+        insurance: money.amount(summary.monthlyInsurance),
+      })
+      : t('debt.facts.withInterest', { interest: money.amount(summary.monthlyInterest) })
+    : undefined
+  facts.push({ id: 'payment', label: t('debt.monthlyPayment'), value: money.amount(summary.monthlyPayment), detail: interestDetail })
+  if (summary.endDate) {
+    facts.push({
+      id: 'end',
+      label: t('debt.facts.end'),
+      // "août 2043": the day of the last payment says nothing a month does not.
+      value: getCachedDateTimeFormat(locale, 'month-year-long', { month: 'long', year: 'numeric' }).format(toDate(summary.endDate)),
+      detail: t('debt.facts.paymentsLeft', { count: summary.remainingInstallments }),
+    })
+  }
+  const remainingCost = Math.max(
+    0,
+    summary.totalInterestCost + summary.totalInsuranceCost - summary.interestRepaid - summary.insuranceRepaid,
+  )
+  facts.push({
+    id: 'remainingCost',
+    label: t('debt.facts.remainingCost'),
+    value: money.amount(remainingCost),
+    help: { label: t('debt.facts.remainingCostHelpLabel'), content: t('debt.facts.remainingCostHelp') },
+  })
+  facts.push({
+    id: 'repaid',
+    label: t('debt.facts.capitalRepaid'),
+    value: money.amount(summary.capitalRepaid),
+    detail: summary.totalCapitalCost > 0
+      ? t('debt.facts.ofBorrowed', { pct: formatPercent((summary.capitalRepaid / summary.totalCapitalCost) * 100, { fractionDigits: 0 }, locale) })
+      : undefined,
+  })
+  const coOwned = sharePercent != null && sharePercent < 100
+  return {
+    facts,
+    footnote: coOwned ? t('debt.facts.coOwnedNote', { percent: formatShare(sharePercent, locale) }) : undefined,
   }
 }
