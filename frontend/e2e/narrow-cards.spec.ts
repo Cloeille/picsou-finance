@@ -224,7 +224,8 @@ test.describe('Two-column cards at 768px', () => {
 
   test('recurring totals stay inside their cards', async ({ page }) => {
     await open(page, '/budget/subscriptions')
-    await expectTextWhole(page, page.getByRole('main').getByText('Revenus récurrents', { exact: true }))
+    // The income group's header carries its monthly total, the widest line beside a group's name.
+    await expectTextWhole(page, page.getByRole('main').getByText('Revenus', { exact: true }))
   })
 
   test('the appearance settings fit their cards', async ({ page }) => {

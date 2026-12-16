@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
-import { DateInput } from '@astryxdesign/core/DateInput'
+import { DateField } from '@/components/shared/DateField'
 import { Dialog } from '@astryxdesign/core/Dialog'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
@@ -106,7 +106,7 @@ function RepaymentForm({
           : t('peerLoan.repaymentHint.single')}
       </Text>
       <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
-        <DateInput
+        <DateField
           label={t('peerLoan.fields.paidOn')}
           value={(paidOn || undefined) as ISODateString | undefined}
           onChange={(value) => { setPaidOn(value ?? ''); clearError('paidOn') }}

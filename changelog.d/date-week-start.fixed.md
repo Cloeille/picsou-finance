@@ -1,0 +1,1 @@
+- Date fields start the week on Monday in French, German and Spanish.

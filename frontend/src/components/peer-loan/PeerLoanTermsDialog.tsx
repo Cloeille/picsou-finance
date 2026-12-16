@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
-import { DateInput } from '@astryxdesign/core/DateInput'
+import { DateField } from '@/components/shared/DateField'
 import { Dialog } from '@astryxdesign/core/Dialog'
 import { Field } from '@astryxdesign/core/Field'
 import { Heading } from '@astryxdesign/core/Heading'
@@ -229,7 +229,7 @@ function TermsForm({
           onChange={(value) => { setPrincipal(value); clearError('principal') }}
           status={errorStatus(fieldErrors.principal)}
         />
-        <DateInput
+        <DateField
           label={t('peerLoan.fields.lentAt')}
           value={(lentAt || undefined) as ISODateString | undefined}
           onChange={(value) => { setLentAt(value ?? ''); clearError('lentAt') }}
@@ -289,7 +289,7 @@ function TermsForm({
             <SegmentedControlItem value="MONTHLY" label={t('peerLoan.ratePeriod.MONTHLY')} />
           </SegmentedControl>
         </Field>
-        <DateInput
+        <DateField
           label={t('peerLoan.fields.expectedBack')}
           value={(expectedBack || undefined) as ISODateString | undefined}
           onChange={(value) => setExpectedBack(value ?? '')}

@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useTranslation } from 'react-i18next'
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
-import { DateInput } from '@astryxdesign/core/DateInput'
+import { DateField } from '@/components/shared/DateField'
 import { Dialog } from '@astryxdesign/core/Dialog'
 import { Field } from '@astryxdesign/core/Field'
 import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector'
@@ -307,7 +307,7 @@ function AccountFormBody({ title, onOpenChange, onSubmit, defaultValues, canTake
       name={name}
       control={control}
       render={({ field }) => (
-        <DateInput
+        <DateField
           label={label}
           value={(field.value || undefined) as ISODateString | undefined}
           onChange={(value) => field.onChange(value ?? '')}

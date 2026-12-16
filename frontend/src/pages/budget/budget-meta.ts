@@ -2,8 +2,6 @@ import type {
   AssetClass,
   CategoryKind,
   RecurringCadence,
-  RecurringRuntimeStatus,
-  RecurringStatus,
 } from '@/types/api'
 
 /**
@@ -28,34 +26,6 @@ export const CADENCE_LABEL_KEY: Record<RecurringCadence, string> = {
   MONTHLY: 'budget.cadence.monthly',
   QUARTERLY: 'budget.cadence.quarterly',
   YEARLY: 'budget.cadence.yearly',
-}
-
-export const STATUS_LABEL_KEY: Record<RecurringStatus, string> = {
-  SUGGESTED: 'budget.recurring.status.suggested',
-  CONFIRMED: 'budget.recurring.status.confirmed',
-  IGNORED: 'budget.recurring.status.ignored',
-}
-
-/**
- * Runtime urgency badge presentation. SCHEDULED is the quiet default and renders no badge, so it
- * carries no label key — only STALE, LATE and DUE_SOON surface a chip on the subscription card.
- */
-export const RUNTIME_STATUS_META: Record<
-  Exclude<RecurringRuntimeStatus, 'SCHEDULED'>,
-  { labelKey: string; className: string }
-> = {
-  STALE: {
-    labelKey: 'budget.recurring.runtime.stale',
-    className: 'border-transparent bg-muted text-muted-foreground',
-  },
-  LATE: {
-    labelKey: 'budget.recurring.runtime.late',
-    className: 'border-transparent bg-destructive/10 text-destructive',
-  },
-  DUE_SOON: {
-    labelKey: 'budget.recurring.runtime.dueSoon',
-    className: 'border-transparent bg-secondary text-secondary-foreground',
-  },
 }
 
 export const ASSET_CLASS_LABEL_KEY: Record<AssetClass, string> = {

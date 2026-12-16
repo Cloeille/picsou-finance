@@ -17,7 +17,6 @@ import type {
   ChildSpend,
   FlowLink,
   FlowNode,
-  RecurringActivity,
   RecurringOccurrence,
   RecurringSeries,
   RuleMatchType,
@@ -283,16 +282,6 @@ export const mockRecurring: RecurringSeries[] = [
   { id: 5, label: 'Assurance auto', counterparty: 'MAIF', expectedAmount: -42.6, cadence: 'MONTHLY', status: 'IGNORED', nextDueDate: daysFromNow(15), lastSeenDate: daysFromNow(-16), categoryId: 4, categoryName: 'Transport', categoryColor: '#0ea5e9', categoryIcon: null, confidence: 0.61, amountMin: -55.2, amountMax: -38.4, variable: true, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED' },
 ]
 
-/**
- * The "what changed" feed, newest first — mirrors what the backend derives from series state:
- * a recent price step (Netflix) preferred over the auto-confirm note, then a silent
- * high-confidence auto-confirm (the salary). Drives `ActivityFeed` + the undo affordance.
- */
-export const mockActivity: RecurringActivity[] = [
-  { seriesId: 1, label: 'Netflix', type: 'PRICE_CHANGE', occurredOn: daysFromNow(-3), expectedAmount: -13.49, previousAmount: -10.99, cadence: 'MONTHLY', categoryId: 6, categoryName: 'Abonnements', categoryColor: '#8b5cf6', categoryIcon: null },
-  { seriesId: 4, label: 'Salaire', type: 'AUTO_CONFIRMED', occurredOn: daysFromNow(-5), expectedAmount: 3200, previousAmount: null, cadence: 'MONTHLY', categoryId: 1, categoryName: 'Salaire', categoryColor: '#10b981', categoryIcon: null },
-]
-
 // Clamp monthly dates like LocalDate.plusMonths(1), so October 31 does not skip November.
 function nextMonth(d: Date): Date {
   const lastDayOfNextMonth = new Date(d.getFullYear(), d.getMonth() + 2, 0).getDate()
@@ -303,7 +292,8 @@ function nextMonth(d: Date): Date {
 export function mockCalendar(horizonDays: number): RecurringOccurrence[] {
   const occ: RecurringOccurrence[] = []
   for (const s of mockRecurring) {
-    if (s.status === 'IGNORED' || !s.nextDueDate) continue
+    // As the backend: only followed series that still come; a suggestion is not counted on yet.
+    if (s.status !== 'CONFIRMED' || s.runtimeStatus === 'STALE' || !s.nextDueDate) continue
     let due = new Date(`${s.nextDueDate}T00:00:00`)
     const limit = new Date(NOW)
     limit.setDate(limit.getDate() + horizonDays)

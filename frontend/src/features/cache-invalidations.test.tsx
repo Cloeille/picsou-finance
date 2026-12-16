@@ -125,16 +125,19 @@ describe('cache invalidations across feature mutations', () => {
     expect(keys).toContainEqual(['sync'])
   })
 
-  it('recurring series mutations refresh the activity feed built from those series', async () => {
+  it('recurring series mutations refresh the list and the calendar projected from it', async () => {
     const { spy, wrapper } = createHarness()
     const { result: update } = renderHook(() => useUpdateRecurring(), { wrapper })
     await update.current.mutateAsync({ id: 3, data: { label: 'Gym', expectedAmount: -30, cadence: 'MONTHLY' } })
-    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'activity'])
+    // The list key also feeds the home page's "to confirm" line.
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'recurring'])
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'calendar'])
 
     spy.mockClear()
     const { result: remove } = renderHook(() => useDeleteRecurring(), { wrapper })
     await remove.current.mutateAsync(3)
-    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'activity'])
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'recurring'])
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'calendar'])
   })
 
   it('goal month overrides and manual contributions refresh goal summary, list, and dashboard', async () => {

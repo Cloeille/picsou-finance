@@ -1,0 +1,2 @@
+- The Recurring page lists what Picsou spotted under "To confirm", then your recurring payments in two groups, expenses and income, each with its monthly total. Each row says when the next payment comes, whether it is late, and when its price changed.
+- Ignoring a recurring payment happens at once, with Undo in the notice, and the home page counts the payments to confirm.
