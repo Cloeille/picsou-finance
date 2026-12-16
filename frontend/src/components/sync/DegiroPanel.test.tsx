@@ -24,7 +24,7 @@ it('requires a six-digit DEGIRO code and keeps leading zeroes', async () => {
   fireEvent.click(submit())
   const code = await screen.findByLabelText('sync.degiro.totpCode')
   fireEvent.change(code, { target: { value: '0012' } })
-  expect(submit()).toBeDisabled()
+  expect(submit()).toHaveAttribute('aria-disabled', 'true')
   expect(post).toHaveBeenCalledTimes(1)
   fireEvent.change(code, { target: { value: '001234' } })
   fireEvent.click(submit())

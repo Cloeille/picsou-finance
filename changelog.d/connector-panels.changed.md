@@ -1,0 +1,2 @@
+- **Bank sign-in panels use the new design**, in the « Ajouter un compte » window and on each connection's page: one main button, the session's state said in a word, and no box inside the window.
+- **A bank's virtual keypad appears in place of the form** (BNP Paribas, La Banque Postale, Caisse d'Epargne, Banque Populaire) instead of in a second window; Escape cancels it without closing the « Ajouter un compte » window.

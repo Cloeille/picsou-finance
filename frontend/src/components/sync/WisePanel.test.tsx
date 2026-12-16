@@ -79,7 +79,7 @@ describe('WisePanel', () => {
 
       renderPanel()
 
-      const link = await screen.findByRole('link', { name: 'sync.wise.createToken' })
+      const link = await screen.findByRole('link', { name: /^sync\.wise\.createToken/ })
       expect(link).toHaveAttribute('href', 'https://wise.com/your-account/integrations-and-tools/api-tokens')
       expect(screen.getByText('sync.wise.intro')).toBeInTheDocument()
       expect(screen.getByText('sync.wise.scopeNote')).toBeInTheDocument()
@@ -91,10 +91,10 @@ describe('WisePanel', () => {
       renderPanel()
 
       const input = await screen.findByLabelText('sync.wise.token')
-      expect(connectButton()).toBeDisabled()
+      expect(connectButton()).toHaveAttribute('aria-disabled', 'true')
 
       fireEvent.change(input, { target: { value: '   ' } })
-      expect(connectButton()).toBeDisabled()
+      expect(connectButton()).toHaveAttribute('aria-disabled', 'true')
       fireEvent.submit(input.closest('form')!)
       expect(apiPost).not.toHaveBeenCalled()
     })
@@ -133,7 +133,7 @@ describe('WisePanel', () => {
       expect(await screen.findByText(message)).toBeInTheDocument()
       expect(onConnected).not.toHaveBeenCalled()
       expect(input).toHaveValue('tok-bad')
-      expect(connectButton()).toBeEnabled()
+      expect(connectButton()).not.toHaveAttribute('aria-disabled', 'true')
     })
   })
 
@@ -146,7 +146,7 @@ describe('WisePanel', () => {
       expect(await screen.findByText('sync.wise.connected')).toBeInTheDocument()
       expect(screen.getByText('••••e1f0')).toBeInTheDocument()
       expect(screen.getByText(/^sync\.wise\.lastSync: .*2026/)).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'sync.wise.sync' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'sync.wise.sync' })).not.toHaveAttribute('aria-disabled', 'true')
       expect(screen.queryByLabelText('sync.wise.token')).not.toBeInTheDocument()
     })
 
@@ -217,7 +217,7 @@ describe('WisePanel', () => {
       fireEvent.click(screen.getByRole('button', { name: 'sync.wise.replaceToken' }))
 
       await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/wise/connect', { token: 'tok-new' }))
-      expect(await screen.findByRole('button', { name: 'sync.wise.sync' })).toBeEnabled()
+      expect(await screen.findByRole('button', { name: 'sync.wise.sync' })).not.toHaveAttribute('aria-disabled', 'true')
     })
 
     it('turns a sync that Wise refuses into the replace-token form with a translated message', async () => {

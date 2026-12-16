@@ -110,10 +110,10 @@ describe('YomoniPanel', () => {
 
       const emailInput = await screen.findByLabelText('sync.yomoni.email')
       const button = screen.getByRole('button', { name: 'sync.yomoni.connect' })
-      expect(button).toBeDisabled()
+      expect(button).toHaveAttribute('aria-disabled', 'true')
 
       fireEvent.change(emailInput, { target: { value: '  ' } })
-      expect(button).toBeDisabled()
+      expect(button).toHaveAttribute('aria-disabled', 'true')
       fireEvent.submit(emailInput.closest('form')!)
       expect(apiPost).not.toHaveBeenCalled()
     })

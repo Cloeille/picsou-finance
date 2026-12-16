@@ -2426,7 +2426,7 @@
       "title": "Natixis Interépargne",
       "login": "E-mail",
       "password": "Mot de passe",
-      "companyNumber": "Numéro d'entreprise (facultatif)",
+      "companyNumber": "Numéro d'entreprise",
       "companyNumberHint": "À renseigner uniquement si votre adresse e-mail est rattachée à plusieurs entreprises chez Natixis Interépargne.",
       "otpCode": "Code de vérification",
       "otpPrompt": "Saisissez le code que Natixis Interépargne vous a envoyé par SMS, e-mail ou appel vocal.",

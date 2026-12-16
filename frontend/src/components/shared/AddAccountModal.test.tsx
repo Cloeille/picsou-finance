@@ -256,11 +256,10 @@ function fillPhoneAndPin() {
 
 describe('AddAccountModal Trade Republic wizard', () => {
   beforeEach(() => {
-    // The OTP/PIN field (input-otp) schedules an internal setTimeout that it
-    // does not cancel on unmount. With real timers it can fire after jsdom is
-    // torn down, throwing "window is not defined" as an unhandled error that
-    // fails the whole vitest run (all assertions still pass). Fake timers keep
-    // that callback under our control so afterEach can drop it before teardown.
+    // A timer the wizard leaves behind (a field's focus or the app-confirmation
+    // countdown) can fire after jsdom is torn down, throwing "window is not
+    // defined" as an unhandled error that fails the whole vitest run. Fake
+    // timers keep it under the test's control so afterEach drops it first.
     vi.useFakeTimers({ shouldAdvanceTime: true })
     createAccount.mockReset()
     updateDebtMetadata.mockReset()

@@ -1,14 +1,12 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent } from '@/components/ui/card'
+import { Text } from '@astryxdesign/core/Text'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { IbkrFlexGuide } from '@/components/sync/IbkrFlexGuide'
-import { ArrowsClockwise, SignOut, Key, Hash, Warning, CircleNotch } from '@phosphor-icons/react'
+import { Hash, Key } from '@phosphor-icons/react'
+import { ConnectorField, ConnectorNote, ConnectorSessionActions, ConnectorStatus, ConnectorSubmit } from './ConnectorControls'
+import { ConnectorErrorCard } from './ConnectorDiagnostic'
 import { useIbkrStatus, useConnectIbkr, useSyncIbkr, useDisconnectIbkr } from '@/features/sync/hooks'
 import { extractErrorMessage } from '@/lib/errors'
 import { formatDateTime } from '@/lib/utils'
@@ -52,130 +50,62 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
   }
 
   if (statusLoading) {
-    return <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+    return <Text type="supporting" color="secondary">{t('common.loading')}</Text>
   }
 
   return (
-    <div className="space-y-6">
-      {/* Connection status card */}
+    <div className="flex flex-col gap-6">
       {isConnected && status && (
-        <Card size="sm">
-          <CardContent className="flex items-center justify-between">
-            <div className="flex flex-wrap items-center gap-3">
-              {isError ? (
-                <Badge className="bg-destructive/10 text-destructive">{t('sync.ibkr.statusError')}</Badge>
-              ) : (
-                <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                  {t('sync.ibkr.connected')}
-                </Badge>
-              )}
-              {status.maskedToken && (
-                <span className="text-sm text-muted-foreground">{status.maskedToken}</span>
-              )}
-              {status.lastSyncedAt ? (
-                <span className="text-xs text-muted-foreground">
-                  {t('common.labelColon', { label: t('sync.ibkr.lastSync') })} {formatDateTime(status.lastSyncedAt)}
-                </span>
-              ) : (
-                <span className="text-xs text-muted-foreground">{t('sync.ibkr.neverSynced')}</span>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+        <ConnectorStatus
+          connected
+          activeLabel={t('sync.ibkr.connected')}
+          attention={isError ? { label: t('sync.ibkr.statusError'), severity: 'error' } : undefined}
+        >
+          {status.maskedToken && <ConnectorNote>{status.maskedToken}</ConnectorNote>}
+          <ConnectorNote>
+            {status.lastSyncedAt
+              ? `${t('common.labelColon', { label: t('sync.ibkr.lastSync') })} ${formatDateTime(status.lastSyncedAt)}`
+              : t('sync.ibkr.neverSynced')}
+          </ConnectorNote>
+        </ConnectorStatus>
       )}
 
-      {/* Error banner */}
-      {error && (
-        <Card size="sm" className="border-destructive/30">
-          <CardContent className="flex items-center gap-3">
-            <Warning className="size-5 shrink-0 text-destructive" />
-            <p className="flex-1 text-sm text-destructive">{error}</p>
-          </CardContent>
-        </Card>
-      )}
+      {error && <ConnectorErrorCard message={error} />}
 
       {isConnected ? (
-        /* Connected: sync + disconnect */
-        <div className="flex flex-wrap gap-3">
-          <Button
-            onClick={() => syncMutation.mutate(undefined, {
-              onSuccess: (accounts) => {
-                setError(null)
-                toast.success(t('sync.ibkr.syncedToast', { count: accounts.length }))
-              },
-              onError: (err: unknown) => setError(extractErrorMessage(err, t('sync.ibkr.errors.syncFailed'))),
-            })}
-            disabled={syncMutation.isPending}
-          >
-            {syncMutation.isPending ? (
-              <>
-                <CircleNotch className="size-4 animate-spin" />
-                {t('sync.ibkr.syncing')}
-              </>
-            ) : (
-              <>
-                <ArrowsClockwise className="size-4" />
-                {t('sync.ibkr.sync')}
-              </>
-            )}
-          </Button>
-          <Button
-            variant="destructive"
-            onClick={() => setShowDisconnectConfirm(true)}
-            disabled={disconnectMutation.isPending}
-          >
-            <SignOut className="size-4" />
-            {t('sync.ibkr.disconnect')}
-          </Button>
-        </div>
+        <ConnectorSessionActions
+          translationPrefix="sync.ibkr"
+          syncing={syncMutation.isPending}
+          disconnecting={disconnectMutation.isPending}
+          disconnectLabel={t('sync.ibkr.disconnect')}
+          onSync={() => syncMutation.mutate(undefined, {
+            onSuccess: (accounts) => {
+              setError(null)
+              toast.success(t('sync.ibkr.syncedToast', { count: accounts.length }))
+            },
+            onError: (err: unknown) => setError(extractErrorMessage(err, t('sync.ibkr.errors.syncFailed'))),
+          })}
+          onDisconnect={() => setShowDisconnectConfirm(true)}
+        />
       ) : (
-        /* Not connected: token + query id form */
-        <form onSubmit={handleConnect} className="mx-auto max-w-lg space-y-4">
-          <p className="text-sm text-muted-foreground">{t('sync.ibkr.setupHint')}</p>
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="ibkr-token">
-                  <Key className="mr-1 inline-block size-4" />
-                  {t('sync.ibkr.token')}
-                </Label>
-                <Input
-                  id="ibkr-token"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  placeholder={t('sync.ibkr.tokenPlaceholder')}
-                  autoComplete="off"
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="ibkr-query">
-                  <Hash className="mr-1 inline-block size-4" />
-                  {t('sync.ibkr.queryId')}
-                </Label>
-                <Input
-                  id="ibkr-query"
-                  value={queryId}
-                  onChange={(e) => setQueryId(e.target.value)}
-                  placeholder={t('sync.ibkr.queryIdPlaceholder')}
-                  autoComplete="off"
-                  required
-                />
-              </div>
-              <Button
-                type="submit"
-                disabled={connectMutation.isPending || !token.trim() || !queryId.trim()}
-                className="w-full"
-              >
-                {connectMutation.isPending && <CircleNotch className="size-4 animate-spin" />}
-                {t('sync.ibkr.connect')}
-              </Button>
-            </CardContent>
-          </Card>
+        <form onSubmit={handleConnect} className="flex flex-col gap-4">
+          <Text type="supporting" color="secondary">{t('sync.ibkr.setupHint')}</Text>
+          <ConnectorField
+            id="ibkr-token" kind="text" icon={Key} label={t('sync.ibkr.token')}
+            placeholder={t('sync.ibkr.tokenPlaceholder')} value={token} onChange={setToken}
+          />
+          <ConnectorField
+            id="ibkr-query" kind="text" icon={Hash} label={t('sync.ibkr.queryId')}
+            placeholder={t('sync.ibkr.queryIdPlaceholder')} value={queryId} onChange={setQueryId}
+          />
+          <ConnectorSubmit
+            busy={connectMutation.isPending} disabled={!token.trim() || !queryId.trim()}
+            label={t('sync.ibkr.connect')}
+          />
         </form>
       )}
 
-      <IbkrFlexGuide className={isConnected ? undefined : 'mx-auto max-w-lg'} />
+      <IbkrFlexGuide />
 
       <ConfirmDialog
         open={showDisconnectConfirm}

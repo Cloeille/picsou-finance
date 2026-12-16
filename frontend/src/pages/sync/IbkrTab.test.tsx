@@ -91,15 +91,18 @@ describe('IbkrTab', () => {
 
     renderTab()
 
+    // Astryx hides a closed disclosure with its own style sheet, which jsdom does not load: the
+    // state is read from the trigger, and the steps are looked for in the region it controls.
     const toggle = await screen.findByRole('button', { name: 'sync.ibkr.guide.title' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByText('sync.ibkr.guide.openPositions')).not.toBeVisible()
+    const region = document.getElementById(toggle.getAttribute('aria-controls') ?? '')
+    expect(region).not.toBeNull()
 
     fireEvent.click(toggle)
 
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     for (const step of ['open', 'openPositions', 'accountInformation', 'trades', 'cashReport', 'delivery', 'token']) {
-      expect(screen.getByText(`sync.ibkr.guide.${step}`)).toBeVisible()
+      expect(region).toContainElement(screen.getByText(`sync.ibkr.guide.${step}`))
     }
   })
 

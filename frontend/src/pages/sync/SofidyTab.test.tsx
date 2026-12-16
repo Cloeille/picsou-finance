@@ -98,9 +98,9 @@ describe('SofidyTab', () => {
     const otp = await screen.findByLabelText('sync.sofidy.otpCode')
     expect(otp).toHaveAttribute('autocomplete', 'one-time-code')
     fireEvent.change(otp, { target: { value: '00123' } })
-    expect(screen.getByText('sync.sofidy.validate')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'sync.sofidy.validate' })).toHaveAttribute('aria-disabled', 'true')
     fireEvent.change(otp, { target: { value: '001234' } })
-    expect(screen.getByText('sync.sofidy.validate')).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'sync.sofidy.validate' })).not.toHaveAttribute('aria-disabled', 'true')
     expect(apiPost).toHaveBeenCalledTimes(1)
   })
 

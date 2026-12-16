@@ -80,7 +80,7 @@ describe('BnpTab', () => {
   it('asks for the customer number and the brand only, never a password', async () => {
     apiPost.mockResolvedValue({ data: INITIATED })
     renderTab()
-    fireEvent.click(await screen.findByLabelText('sync.bnp.brands.hellobank'))
+    fireEvent.click(await screen.findByRole('radio', { name: 'sync.bnp.brands.hellobank' }))
     await signIn('1234567890')
 
     expect(document.querySelector('input[type="password"]')).toBeNull()
@@ -100,11 +100,11 @@ describe('BnpTab', () => {
   it('shows the ten bank keys and sends positions, never digits, after six clicks', async () => {
     await reachKeypad()
     expect(keyButtons().map((b) => b.textContent)).toEqual(KEYS)
-    expect(validateButton()).toBeDisabled()
+    expect(validateButton()).toHaveAttribute('aria-disabled', 'true')
 
     // The member's password is 1-3-5-7-9-0: they click the keys showing those digits.
     for (const digit of ['1', '3', '5', '7', '9', '0']) fireEvent.click(keyButtons()[KEYS.indexOf(digit)])
-    expect(validateButton()).toBeEnabled()
+    expect(validateButton()).not.toHaveAttribute('aria-disabled', 'true')
 
     apiPost.mockImplementation((url: string) =>
       url === '/bnp/auth/keypad' ? Promise.resolve({ data: { processId: 'p1', status: 'CODE_REQUIRED' } }) : Promise.reject(new Error(url)),
@@ -252,7 +252,7 @@ describe('BnpTab', () => {
     const connectBtn = await screen.findByText(/sync\.bnp\.webview\.connect/)
     expect(screen.queryByLabelText(/sync\.bnp\.customerId/)).toBeNull()
 
-    fireEvent.click(screen.getByLabelText('sync.bnp.brands.hellobank'))
+    fireEvent.click(screen.getByRole('radio', { name: 'sync.bnp.brands.hellobank' }))
     fireEvent.click(connectBtn)
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/bnp/webview/start', { brand: 'hellobank' }))

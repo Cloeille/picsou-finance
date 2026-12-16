@@ -2012,7 +2012,7 @@
       "title": "Natixis Interépargne",
       "login": "Correo electrónico",
       "password": "Contraseña",
-      "companyNumber": "Número de empresa (opcional)",
+      "companyNumber": "Número de empresa",
       "companyNumberHint": "Solo es necesario si tu correo electrónico está vinculado a varias empresas en Natixis Interépargne.",
       "otpCode": "Código de verificación",
       "otpPrompt": "Introduce el código que Natixis Interépargne te envió por SMS, correo electrónico o llamada de voz.",

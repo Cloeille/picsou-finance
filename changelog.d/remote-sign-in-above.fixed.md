@@ -1,0 +1,1 @@
+- **A remote browser sign-in opens above the « Ajouter un compte » window** instead of behind it, out of reach.
