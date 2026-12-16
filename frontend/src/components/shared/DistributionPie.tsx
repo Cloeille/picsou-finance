@@ -147,8 +147,10 @@ export function DistributionPie({ data }: DistributionPieProps) {
                     nameKey="name"
                     cx="50%"
                     cy="50%"
-                    innerRadius={60}
-                    outerRadius={90}
+                    // Former 60px and 90px as a share of the 105px circle that fits the 220px
+                    // box, so a narrow card (768px) shrinks the ring instead of cutting it.
+                    innerRadius="57%"
+                    outerRadius="86%"
                     paddingAngle={2}
                     strokeWidth={0}
                   >

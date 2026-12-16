@@ -42,8 +42,10 @@ export function RealEstateSummaryCard({ enabled = true }: { enabled?: boolean })
           {t('property.summary.title')}
         </CardTitle>
       </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      {/* Four columns from 44rem of card width: at 1024 px the card is 650 px wide and a
+          quarter of it cut the gain's percentage. The percentage wraps under a long gain. */}
+      <CardContent className="@container space-y-4">
+        <div className="grid grid-cols-2 gap-4 @[44rem]:grid-cols-4">
           <Stat label={t('property.summary.gross')}>
             <CurrencyDisplay value={data.grossValue} />
           </Stat>
@@ -54,7 +56,7 @@ export function RealEstateSummaryCard({ enabled = true }: { enabled?: boolean })
             <CurrencyDisplay value={data.netValue} className={data.netValue < 0 ? 'text-destructive' : ''} />
           </Stat>
           <Stat label={t('property.summary.gain')}>
-            <span className={cn('inline-flex items-center gap-1', signedAmountClass(data.unrealizedGain))}>
+            <span className={cn('inline-flex flex-wrap items-center gap-x-1', signedAmountClass(data.unrealizedGain))}>
               <GainIcon className="size-4" />
               <CurrencyDisplay value={data.unrealizedGain} showSign />
               {data.unrealizedGainPercent != null && (
