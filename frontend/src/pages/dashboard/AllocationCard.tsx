@@ -6,7 +6,7 @@ import { useMoney } from '@/hooks/use-money'
 import { formatPercent } from '@/lib/utils'
 import type { DashboardDistributionItem } from '@/types/api'
 import { allocationRows } from './home-allocation'
-import { HomeCardHeader, HomeCardLink } from './HomeSection'
+import { CardTitleRow, CardLink } from '@/components/shared/CardTitleRow'
 
 /**
  * Where the member's money sits, by the Accounts page's groups. Ranked bars in one green on a
@@ -26,10 +26,10 @@ export function AllocationCard({ items }: { items: readonly DashboardDistributio
 
   return (
     <Card padding={5} height="100%">
-      <HomeCardHeader
+      <CardTitleRow
         title={t('dashboard.allocation.title')}
         info={{ label: t('dashboard.allocation.helpLabel'), content: t('dashboard.allocation.help') }}
-        action={<HomeCardLink label={t('nav.analysis')} href="/analysis" />}
+        action={<CardLink label={t('nav.analysis')} href="/analysis" />}
       />
       {rows.length === 0 ? (
         <Text color="secondary">{t('dashboard.allocation.empty')}</Text>

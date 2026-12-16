@@ -274,9 +274,10 @@ test.describe('Two-column cards at 1024px', () => {
     }
   })
 
-  test('budget totals stay inside their cards', async ({ page }) => {
+  test('the parts of the amount left stay inside their card', async ({ page }) => {
     await open(page, '/budget')
-    await expectTextWhole(page, page.getByRole('main').getByText('Épargne et investissement', { exact: true }))
+    // The longest label of the parts, in three columns at this width.
+    await expectTextWhole(page, page.getByRole('main').getByText("Envoyé vers d'autres comptes", { exact: true }))
   })
 
   test('each transaction to categorize keeps its merchant and date in view', async ({ page }) => {

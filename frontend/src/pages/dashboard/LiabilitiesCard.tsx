@@ -6,7 +6,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { useMoney } from '@/hooks/use-money'
 import { formatLocalDate, formatPercent, toLocalIsoDate } from '@/lib/utils'
 import type { DashboardLiability } from '@/types/api'
-import { HomeCardHeader } from './HomeSection'
+import { CardTitleRow } from '@/components/shared/CardTitleRow'
 
 /**
  * The member's debts, each with where it stands: a loan's repayment progress and monthly
@@ -20,7 +20,7 @@ export function LiabilitiesCard({ liabilities }: { liabilities: readonly Dashboa
 
   return (
     <Card padding={5} height="100%">
-      <HomeCardHeader title={t('dashboard.liabilities')} />
+      <CardTitleRow title={t('dashboard.liabilities')} />
       <List density="compact" edge="outset" hasDividers>
         {liabilities.map(liability => (
           <ListItem

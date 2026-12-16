@@ -8,7 +8,7 @@ import { CheckCircle, CreditCard, Tag, Target, WarningCircle } from '@phosphor-i
 import { useMoney } from '@/hooks/use-money'
 import { formatDate } from '@/lib/utils'
 import { TO_REVIEW_PATH } from '@/pages/budget/budget-nav'
-import { HomeCardHeader } from './HomeSection'
+import { CardTitleRow } from '@/components/shared/CardTitleRow'
 import type { TodoItem } from './home-todo'
 
 function TodoIcon({ children }: { children: ReactNode }) {
@@ -41,7 +41,7 @@ export function TodoCard({ items, onFixBanks }: TodoCardProps) {
 
   return (
     <Card padding={5}>
-      <HomeCardHeader title={t('dashboard.todo.title')} />
+      <CardTitleRow title={t('dashboard.todo.title')} />
       {items.length === 0 ? (
         <div className="flex items-center gap-2">
           <CheckCircle aria-hidden className="size-5 shrink-0 text-primary" />

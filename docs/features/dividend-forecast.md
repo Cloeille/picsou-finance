@@ -140,8 +140,9 @@ notifier (iOS, 2.0) can use to tell "already sent" from "new".
 
 ### UI
 
-- **Budget overview**: "Revenus du capital à venir" card, total of the next 60 days for
-  `countsInBudget` lines, next payments, and a muted line for the amount kept in envelopes.
+- **Budget, This month**: one line under the cycle's next dues, the total of the `countsInBudget`
+  payments expected by the cycle's last day, with a help note. They are gross estimates, often paid
+  into a brokerage account, so they stay out of the month's amount left.
 - **Account detail** (compte-titres, PEA): a short list of the next 12 months' payments, four
   shown and the rest behind "Voir les N suivants". Each row names the payer, when it is paid
   ("Versé le", "Versé vers le" when the forecast guessed the date, the ex-date and "date de

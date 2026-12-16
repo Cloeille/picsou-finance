@@ -24,12 +24,13 @@ queries): three columns from about 1040 px of content, two from about 670 px, on
   fewer than two readings, no change is claimed and no curve is drawn.
 - **To do** (`TodoCard`, built by `buildTodo` in `home-todo.ts`), in order of urgency: one line for
   every failed bank connection (opens the sync dialog), the transactions to categorize (links to
-  `/budget/review`), each credit card's coming debit (links to the account), each savings goal off
+  `/budget/transactions?show=toReview`), each credit card's coming debit (links to the account), each savings goal off
   track with the monthly amount that would catch up (links to the goal). A due date already past
   is the statement a deferred-debit card has debited: it is left out.
-- **This month** (`MonthCard`). Money in, money out and what is left over the current budget
-  cycle (`useCashflow('CYCLE')`; transfers between the member's accounts do not count), a bar of
-  the share of income spent, red once spending passes income, and a link to the Budget.
+- **This month** (`MonthCard`). Money in and money out over the current budget cycle, a bar of
+  the share of income spent, red once spending passes income, and the amount left on the cycle's
+  last day once the known dues are paid: the Budget's figure (`useMonthOutlook`, see
+  [budget](./budget.md#this-month)), so the two pages agree. A link opens the Budget.
 
 Below the grid:
 
@@ -74,7 +75,7 @@ useDashboard() ──► netWorthHistory (12 months) ──┐
 useHistory(ids of the mode, months) ─────────────┘   (net mode up to 1Y reads the payload;
                                                       ALL or another mode asks /api/history)
 useBankSyncStatus + useUncategorized + liabilities + goals ─► buildTodo ─► TodoCard
-useCashflow('CYCLE') ─► MonthCard
+useMonthOutlook() ─► MonthCard (cycle flow + recurring dues)
 distribution (filtered in financial mode) ─► allocationRows ─► AllocationCard
 goalSummaries ─► GoalsCard          liabilities ─► LiabilitiesCard
 ```
