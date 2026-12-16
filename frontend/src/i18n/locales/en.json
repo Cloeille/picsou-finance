@@ -1246,7 +1246,7 @@
       "colAmount": "Amount",
       "transactionsCount_one": "{{count}} transaction",
       "transactionsCount_other": "{{count}} transactions",
-      "includeTransfers": "Savings and transfers",
+      "includeTransfers": "Include savings and transfers",
       "node": {
         "hub": "Budget",
         "incomeOther": "Other income",
@@ -1263,7 +1263,9 @@
         "withdrawalAccount": "From · {{name}}"
       },
       "diagramYtd": "Year-to-date flow",
-      "breakdownEmpty": "No spending in this period."
+      "breakdownEmpty": "No spending in this period.",
+      "showDiagram": "Show the diagram",
+      "hideDiagram": "Hide the diagram"
     },
     "detail": {
       "back": "Back to spending",

@@ -22,25 +22,34 @@ const SYNTHETIC_LABEL_KEY: Record<string, string> = {
   __expense_more__: 'budget.flow.node.moreExpenses',
 }
 
-/** Semantic colours for synthetic nodes; real categories use their own colour. */
-const SYNTHETIC_COLOR: Record<string, string> = {
-  __hub__: 'var(--chart-3)',
-  __income_other__: 'var(--chart-2)',
-  __unspent__: '#0ea5e9', // sky: income left over on the account
-  __shortfall__: '#f59e0b', // amber: spending + savings above income, taken from the balance
-  __transfer_out__: '#64748b', // slate: sent to an account Picsou doesn't see
-  __transfer_in__: '#14b8a6', // teal: received from an account Picsou doesn't see
-  __expense_uncat__: '#94a3b8',
-  __expense_more__: '#94a3b8',
+/**
+ * Node colours follow the money's role, not its category: green for what comes in and what is
+ * kept (income, savings, money left unspent), a paler green for money that comes in without being
+ * earned (taken back from savings, received from other accounts), grey for what goes out, and red
+ * only for a shortfall taken from the balance. Every node is named beside it, so a hue per
+ * category would add colour without adding meaning. Theme tokens, so dark mode has its own steps.
+ */
+const IN = 'var(--color-accent)'
+// The ramp's last step: lighter than the accent in light mode, deeper in dark, and still 3:1 on a card.
+const IN_UNEARNED = 'var(--chart-5)'
+// A mid grey: the darker secondary-text grey outweighed the green beside it in the bar lists.
+const OUT = 'var(--color-border-control)'
+const SHORTFALL = 'var(--color-error)'
+
+const ROLE_COLOR: Record<FlowNode['type'], string> = {
+  INCOME: IN,
+  WITHDRAWAL: IN_UNEARNED,
+  TRANSFER_IN: IN_UNEARNED,
+  HUB: IN,
+  EXPENSE: OUT,
+  SAVINGS: IN,
+  UNSPENT: IN,
+  SHORTFALL,
+  TRANSFER_OUT: OUT,
 }
 
-export const FLOW_FALLBACK_COLOR = '#6366f1'
-
-/** Fallback for a savings-account node whose account has no colour. */
-const SAVINGS_FALLBACK_COLOR = '#22c55e'
-
-/** Fallback for a withdrawal source whose account has no colour. */
-const WITHDRAWAL_FALLBACK_COLOR = '#f59e0b'
+/** For a node of an unknown type, sent by a newer server: neutral rather than a claim. */
+export const FLOW_FALLBACK_COLOR = OUT
 
 export interface FlowLabelContext {
   /** True when transfer inflows exceed transfer outflows, so `UNSPENT` includes transfer cash. */
@@ -99,12 +108,8 @@ export function flowNodeLabel(
 }
 
 /** Display colour for a node — its own colour, else a semantic synthetic colour. */
-export function flowNodeColor(node: Pick<FlowNode, 'key' | 'color'> & Partial<Pick<FlowNode, 'type'>>): string {
-  if (node.color) return node.color
-  if (SYNTHETIC_COLOR[node.key]) return SYNTHETIC_COLOR[node.key]
-  if (node.type === 'SAVINGS') return SAVINGS_FALLBACK_COLOR
-  if (node.type === 'WITHDRAWAL') return WITHDRAWAL_FALLBACK_COLOR
-  return FLOW_FALLBACK_COLOR
+export function flowNodeColor(node: Pick<FlowNode, 'type'>): string {
+  return ROLE_COLOR[node.type] ?? FLOW_FALLBACK_COLOR
 }
 
 export interface FlowBar {

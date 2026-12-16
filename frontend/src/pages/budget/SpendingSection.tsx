@@ -1,86 +1,99 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
-import { CaretRight } from '@phosphor-icons/react'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Skeleton } from '@/components/ui/skeleton'
-import { Switch } from '@/components/ui/switch'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Switch } from '@astryxdesign/core/Switch'
+import { Text } from '@astryxdesign/core/Text'
+import { CaretDown, CaretUp } from '@phosphor-icons/react'
+import { CardTitleRow } from '@/components/shared/CardTitleRow'
 import { CashflowSankey } from '@/components/shared/CashflowSankey'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { flowWithoutTransfers, hasTransferMovements } from '@/components/shared/flow-utils'
 import { useCashflowFlow, useSpendingByCategory } from '@/features/budget/hooks'
-import type { CashflowPeriod, CategorySpend } from '@/types/api'
-import { FALLBACK_COLOR } from './budget-meta'
+import type { CashflowPeriod, CashflowFlowResponse, CategorySpend } from '@/types/api'
 import { PeriodToggle } from './budget-utils'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 
 /**
- * Where the money goes, under the recap of the "This month" tab: a ranked, tappable breakdown,
- * then the flow diagram (Sankey where the card is wide enough, proportion bars otherwise). Each
- * real category drills into `/budget/spending/:categoryId`; the uncategorized bucket has no drill
- * target.
+ * Where the money goes, under the month's amount left: a ranked, tappable breakdown, then the flow
+ * diagram, folded until the member opens it (Sankey where the card is wide enough, proportion bars
+ * otherwise). Each real category drills into `/budget/spending/:categoryId`; the uncategorized
+ * bucket has no drill target.
  *
- * The period navigator above the recap moves the shared anchor; this section only chooses
+ * The period navigator above the amount left moves the shared anchor; this section only chooses
  * between that cycle and the year to date up to it, so it never resets the anchor.
  */
 
-/** A compact income · expense · net line — the diagram already shows the shape visually. */
-function FlowSummary({ income, expense, net }: { income: number; expense: number; net: number }) {
+/** Remembers, on this device, that the member keeps the flow diagram open. */
+const FLOW_OPEN_KEY = 'picsou.budget.flowOpen'
+
+function storedFlowOpen(): boolean {
+  return typeof window !== 'undefined' && window.localStorage.getItem(FLOW_OPEN_KEY) === '1'
+}
+
+/**
+ * Money in, money out and their difference over the year to date. The cycle needs no such line:
+ * the amount left above already breaks the cycle down.
+ */
+function YearSummary({ flow }: { flow: CashflowFlowResponse }) {
   const { t } = useTranslation()
+  const parts = [
+    { key: 'income', label: t('budget.cashflow.income'), value: flow.income, signed: false },
+    { key: 'expense', label: t('budget.cashflow.expense'), value: flow.expense, signed: false },
+    { key: 'net', label: t('budget.cashflow.net'), value: flow.net, signed: true },
+  ]
   return (
-    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
-      <span className="text-muted-foreground">
-        {t('common.labelColon', { label: t('budget.cashflow.income') })}{' '}
-        <CurrencyDisplay value={income} colorBySign="inflow" className="font-medium text-foreground" />
-      </span>
-      <span className="text-muted-foreground">
-        {t('common.labelColon', { label: t('budget.cashflow.expense') })}{' '}
-        <CurrencyDisplay value={expense} className="font-medium text-foreground" />
-      </span>
-      <span className="text-muted-foreground">
-        {t('common.labelColon', { label: t('budget.cashflow.net') })}{' '}
-        <CurrencyDisplay
-          value={net}
-          showSign
-          colorBySign
-          className="font-medium text-foreground"
-        />
-      </span>
-    </div>
+    <dl className="flex flex-wrap gap-x-6 gap-y-1">
+      {parts.map((part) => (
+        <div key={part.key} className="flex items-baseline gap-1.5">
+          <dt><Text type="supporting" color="secondary">{part.label}</Text></dt>
+          <dd>
+            <Text weight="medium" hasTabularNumbers>
+              <CurrencyDisplay value={part.value} showSign={part.signed} colorBySign={part.signed ? 'inflow' : undefined} className="whitespace-nowrap" />
+            </Text>
+          </dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 
+/**
+ * One category: its name, how many operations, the amount and a bar of its share of the period's
+ * spending. One green for every category: the bars compare amounts, and the name already says
+ * which category it is. The uncategorized bucket is grey, as a remainder rather than a category.
+ */
 function BreakdownRow({ row, total }: { row: CategorySpend; total: number }) {
   const { t } = useTranslation()
-  const color = row.color || FALLBACK_COLOR
   const name = row.name ?? t('budget.flow.node.uncategorized')
   const share = total > 0 ? row.amount / total : 0
 
   const content = (
     <div className="min-w-0 flex-1">
       <div className="flex items-start justify-between gap-3">
-        <span className="flex min-w-0 items-start gap-2">
-          {/* 5px centres the 10px dot on the name's first 20px line, also when the name wraps. */}
-          <span
-            className="mt-[5px] inline-block size-2.5 shrink-0 rounded-full"
-            style={{ backgroundColor: color }}
-          />
-          {/* The transaction count drops under the name when both do not fit (phones), so the
-              name is never the part that gets cut. */}
-          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-            <span className="line-clamp-2 min-w-0 break-words text-sm font-medium">{name}</span>
-            <span className="text-xs text-muted-foreground">
-              {t('budget.flow.transactionsCount', { count: row.count })}
-            </span>
-          </span>
+        {/* The count drops under the name when both do not fit (phones), so the name is never
+            the part that gets cut. */}
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <Text weight="medium" className="line-clamp-2 min-w-0 break-words">{name}</Text>
+          <Text type="supporting" color="secondary">
+            {t('budget.flow.transactionsCount', { count: row.count })}
+          </Text>
         </span>
-        <CurrencyDisplay value={row.amount} className="shrink-0 text-sm font-semibold tabular-nums" />
+        <Text weight="semibold" hasTabularNumbers>
+          <CurrencyDisplay value={row.amount} className="whitespace-nowrap" />
+        </Text>
       </div>
-      <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-muted">
+      <div aria-hidden="true" className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[var(--color-border-emphasized)]">
         <div
           className="h-full rounded-full"
-          style={{ width: `${Math.max(share * 100, 2)}%`, backgroundColor: color }}
+          style={{
+            width: `${Math.max(share * 100, 2)}%`,
+            backgroundColor: row.categoryId == null ? 'var(--color-border-control)' : 'var(--color-accent)',
+          }}
         />
       </div>
     </div>
@@ -92,7 +105,8 @@ function BreakdownRow({ row, total }: { row: CategorySpend; total: number }) {
     return (
       <div className="flex items-center gap-3 rounded-xl px-3 py-2.5">
         {content}
-        <span aria-hidden="true" className="size-4 shrink-0" />
+        {/* The width of the chevron Icon (20px) beside the other rows. */}
+        <span aria-hidden="true" className="size-5 shrink-0" />
       </div>
     )
   }
@@ -100,10 +114,10 @@ function BreakdownRow({ row, total }: { row: CategorySpend; total: number }) {
   return (
     <Link
       to={`/budget/spending/${row.categoryId}`}
-      className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-muted/60"
+      className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-[var(--color-overlay-hover)]"
     >
       {content}
-      <CaretRight className="size-4 shrink-0 text-muted-foreground" />
+      <Icon icon="chevronRight" color="secondary" />
     </Link>
   )
 }
@@ -183,6 +197,7 @@ export function SpendingSection() {
   const { t } = useTranslation()
   const [period, setPeriod] = useState<CashflowPeriod>('CYCLE')
   const [includeTransfers, setIncludeTransfers] = useState(true)
+  const [flowOpen, setFlowOpen] = useState(storedFlowOpen)
   const { anchor } = useBudgetPeriod()
   const flow = useCashflowFlow(period, anchor)
   const breakdown = useSpendingByCategory(period, anchor)
@@ -197,8 +212,14 @@ export function SpendingSection() {
   const isError = flow.isError || breakdown.isError
   const isLoading = flow.isLoading || breakdown.isLoading
 
+  const toggleFlow = () => {
+    const next = !flowOpen
+    setFlowOpen(next)
+    window.localStorage.setItem(FLOW_OPEN_KEY, next ? '1' : '0')
+  }
+
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4">
       {isError && (
         <ErrorState
           message={t('budget.flow.error')}
@@ -211,20 +232,21 @@ export function SpendingSection() {
 
       {isLoading && !isError && (
         <>
-          <Skeleton className="h-48 w-full rounded-xl" />
-          <Skeleton className="h-[360px] w-full rounded-xl" />
+          <Skeleton height={192} />
+          <Skeleton height={64} />
         </>
       )}
 
       {!isLoading && !isError && breakdown.data && (
-        <Card>
-          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2 space-y-0">
-            <CardTitle className="text-base">{t('budget.flow.breakdown')}</CardTitle>
-            <PeriodToggle value={period} onChange={setPeriod} />
-          </CardHeader>
-          <CardContent className="space-y-0.5">
+        <Card padding={5}>
+          <CardTitleRow
+            title={t('budget.flow.breakdown')}
+            // The period choice keeps its own edge: the title row's link offset is for a ghost link.
+            action={<span className="ms-3 flex"><PeriodToggle value={period} onChange={setPeriod} /></span>}
+          />
+          <div className="-mx-3 flex flex-col gap-0.5">
             {breakdown.data.categories.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">{t('budget.flow.breakdownEmpty')}</p>
+              <Text color="secondary" className="px-3 py-6 text-center">{t('budget.flow.breakdownEmpty')}</Text>
             ) : (
               buildDisplay(breakdown.data.categories).map((item) =>
                 item.kind === 'leaf' ? (
@@ -242,43 +264,51 @@ export function SpendingSection() {
                 ),
               )
             )}
-          </CardContent>
+          </div>
         </Card>
       )}
 
       {!isLoading && !isError && flow.data && (
-        <Card>
-          <CardHeader className="gap-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <CardTitle className="text-base">
-                {t(period === 'YTD' ? 'budget.flow.diagramYtd' : 'budget.flow.diagram')}
-              </CardTitle>
-              {showTransferToggle && (
-                <div className="flex items-center gap-2">
-                  <label
-                    htmlFor="flow-include-transfers"
-                    className="cursor-pointer select-none text-sm text-muted-foreground"
-                  >
-                    {t('budget.flow.includeTransfers')}
-                  </label>
-                  <Switch
-                    id="flow-include-transfers"
-                    size="sm"
-                    checked={includeTransfers}
-                    onCheckedChange={setIncludeTransfers}
-                  />
+        <Card padding={5}>
+          <CardTitleRow
+            title={t(period === 'YTD' ? 'budget.flow.diagramYtd' : 'budget.flow.diagram')}
+            action={
+              <Button
+                label={t(flowOpen ? 'budget.flow.hideDiagram' : 'budget.flow.showDiagram')}
+                variant="ghost"
+                size="sm"
+                endContent={<Icon icon={flowOpen ? CaretUp : CaretDown} />}
+                onClick={toggleFlow}
+                aria-expanded={flowOpen}
+                aria-controls="budget-flow-diagram"
+                className="picsou-touch-hit"
+              />
+            }
+          />
+          {/* Folded by default: the list above answers "where did it go"; the diagram is for
+              those who want to follow every euro from income to spending. */}
+          {flowOpen && (
+            <div id="budget-flow-diagram" className="flex flex-col gap-4">
+              {(showTransferToggle || period === 'YTD') && (
+                <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+                  {period === 'YTD' && <YearSummary flow={flow.data} />}
+                  {showTransferToggle && (
+                    <Switch
+                      label={t('budget.flow.includeTransfers')}
+                      value={includeTransfers}
+                      onChange={setIncludeTransfers}
+                      size="sm"
+                    />
+                  )}
                 </div>
               )}
+              {!hasFlow || !displayedFlow ? (
+                <Text color="secondary" className="py-6 text-center">{t('budget.flow.empty')}</Text>
+              ) : (
+                <CashflowSankey flow={displayedFlow} />
+              )}
             </div>
-            <FlowSummary income={flow.data.income} expense={flow.data.expense} net={flow.data.net} />
-          </CardHeader>
-          <CardContent>
-            {!hasFlow || !displayedFlow ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">{t('budget.flow.empty')}</p>
-            ) : (
-              <CashflowSankey flow={displayedFlow} />
-            )}
-          </CardContent>
+          )}
         </Card>
       )}
     </div>

@@ -99,7 +99,7 @@ over an `<Outlet/>` of nested routes (`app/routes.tsx`, tabs in `pages/budget/bu
 
 | Tab | Route | Page | Content |
 |-----|-------|------|---------|
-| This month | `/budget` (index) | `BudgetOverviewPage` | Under the period navigator, the amount left (`OverviewTab`, see [This month](#this-month)), the link to the operations to classify, the four most used envelopes and the cycle's next dues; then where the money went (`SpendingSection`): the ranked category breakdown with its Cycle / Year choice, then the flow diagram (Sankey in a card ≥ 640px, Flow Bars below) |
+| This month | `/budget` (index) | `BudgetOverviewPage` | Under the period navigator, the amount left (`OverviewTab`, see [This month](#this-month)), the link to the operations to classify, the four most used envelopes and the cycle's next dues; then where the money went (`SpendingSection`): the ranked category breakdown with its Cycle / Year choice, then the flow diagram, folded until opened (Sankey in a card ≥ 640px, Flow Bars below) |
 | | `/budget/spending/:categoryId` | `CategoryDetailPage` | Per-category drill: transactions with `MerchantAvatar`; the This month tab stays current |
 | Transactions | `/budget/transactions` | `BudgetTransactionsPage` | Every operation, or with `?show=toReview` the ones still to categorize (`CategorizeTab`), chosen with a `SegmentedControl`; the tab carries their count |
 | Recurring | `/budget/subscriptions` | `SubscriptionsPage` | KPI strip (monthly recurring expenses / income, net of the next 30 days), recurring series **v2** with Detect / Add in the list header: auto-confirm note + runtime/price badges (`SubscriptionCard`), upcoming agenda, then the "recent changes" feed + undo (`ActivityFeed`) |
@@ -287,8 +287,18 @@ left untouched.
   - `GET /api/cashflow/flow?period=` → `CashflowFlowResponse` (nodes + links) — `CashflowController`.
   - `GET /api/spending/by-category?period=` → ranked expense list — `SpendingController`.
   - `GET /api/spending/category/{categoryId}?period=` → per-category drill — `SpendingController`.
-- **Frontend**: `CashflowSankey` measures its card with a `ResizeObserver` and draws the Recharts
-  `Sankey` (OKLCH `--chart-*` tokens) only when it is at least 640px wide: two 200px label columns
+- **Frontend**: the diagram's card is folded until the member opens it (« Afficher le diagramme »),
+  and stays open on that device afterwards (`picsou.budget.flowOpen` in `localStorage`): the
+  breakdown above answers where the money went. The year's money in, money out and net show above
+  the diagram on Year only; on Cycle the amount left at the top of the tab already breaks them
+  down. The « Inclure l'épargne et les virements » switch appears when the period has any.
+  Nodes take the money's role, not their category's colour (`flowNodeColor`): green for income,
+  savings and money left, a lighter green for money taken back from savings or received from other
+  accounts, mid grey for spending and money sent elsewhere, red only for a shortfall. Every node is
+  named beside it, so category hues would add colour without meaning. The breakdown's bars are one
+  green too, the uncategorized remainder grey.
+  `CashflowSankey` measures its card with a `ResizeObserver` and draws the Recharts
+  `Sankey` only when it is at least 640px wide: two 200px label columns
   plus a 240px diagram. A narrower card (phones, or a 768px window with the sidebar open, about
   392px) gets `FlowBars` (envelope-style progress bars) instead; with less room than the label
   columns Recharts would lay the columns out right to left. Pure mapping logic lives in
@@ -724,7 +734,9 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   `BudgetTransactionsPage.test.tsx`, the month page in `BudgetOverviewPage.test.tsx`,
   `OverviewTab.test.tsx` (the amount left and its parts, past cycles, dues, dividends line,
   envelopes), `month-outlook.test.ts` (the sum, the dues window, rounding) and
-  `SpendingSection.test.tsx` (breakdown first, Year without moving the anchor); in the browser,
+  `SpendingSection.test.tsx` (breakdown first, one green for every category, Year without moving
+  the anchor, the diagram folded then remembered open, the year's totals on Year only), the role
+  colours in `flow-utils.test.ts`; in the browser,
   `e2e/mobile-layout.spec.ts` keeps the current tab whole at 375px after the count arrives
 - **`BudgetSeedWriteOnReadPostgresTest`** — the one Testcontainers integration test (real Postgres
   16, self-skips without Docker): seeding/recategorizing from a read-only caller must escape via
