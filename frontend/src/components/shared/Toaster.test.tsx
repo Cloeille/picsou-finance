@@ -19,14 +19,15 @@ function setOsDarkMode(dark: boolean) {
   }))
 }
 
+// The notices draw in a node of their own, outside the rendered tree: see the top-layer tests.
 async function renderToaster() {
-  const { container } = render(<Toaster />)
+  render(<Toaster />)
   act(() => { toast('Theme notification', { duration: Infinity }) })
   await waitFor(() => {
-    expect(container.querySelector('[data-sonner-toaster]')).toBeInTheDocument()
-    expect(within(container).getByText('Theme notification')).toBeInTheDocument()
+    expect(document.querySelector('[data-sonner-toaster]')).toBeInTheDocument()
+    expect(within(document.body).getByText('Theme notification')).toBeInTheDocument()
   })
-  return container.querySelector('[data-sonner-toaster]')
+  return document.querySelector('[data-sonner-toaster]')
 }
 
 beforeEach(() => {
@@ -90,5 +91,33 @@ describe('Toaster placement', () => {
     const css = indexCss.replace(/\s+/g, ' ')
     expect(css).toMatch(/@media \(width < 64rem\) \{ :root \{ --picsou-toast-bottom: calc\(3\.5rem \+ 1px \+ 1rem \+ env\(safe-area-inset-bottom\)\);/)
     expect(css).toContain('--picsou-toast-bottom-phone: var(--picsou-toast-bottom);')
+  })
+})
+
+describe('Toaster over dialogs', () => {
+  // An open modal dialog covers the page and leaves it inert: a notice raised meanwhile, with its
+  // Undo button, must draw inside the dialog to be seen and pressed.
+  it('moves the notices into an open modal dialog, the latest one first, and back after', async () => {
+    const toaster = await renderToaster()
+    const host = toaster?.closest('.picsou-toast-host')
+    expect(host?.parentElement).toBe(document.body)
+
+    const outer = document.createElement('dialog')
+    const inner = document.createElement('dialog')
+    document.body.append(outer)
+    outer.append(inner)
+    await act(async () => outer.showModal())
+    await waitFor(() => expect(host?.parentElement).toBe(outer))
+
+    await act(async () => inner.showModal())
+    await waitFor(() => expect(host?.parentElement).toBe(inner))
+
+    await act(async () => inner.close())
+    await waitFor(() => expect(host?.parentElement).toBe(outer))
+
+    // Unmounted while open, as a dialog rendered only while open is: it keeps its attribute.
+    await act(async () => outer.remove())
+    await waitFor(() => expect(host?.parentElement).toBe(document.body))
+    expect(within(document.body).getByText('Theme notification')).toBeInTheDocument()
   })
 })
