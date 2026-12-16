@@ -195,7 +195,8 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'nav.account' }))
-    expect(await screen.findByRole('menuitem', { name: 'nav.sync' })).toBeInTheDocument()
+    // The menu keeps its profile row when it has nothing else to offer.
+    expect(await screen.findByRole('menuitem', { name: 'settings.tabs.profile' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'nav.admin' })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'settings.logout' })).not.toBeInTheDocument()
 

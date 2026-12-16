@@ -45,7 +45,6 @@
     "dashboard": "Inicio",
     "accounts": "Cuentas",
     "goals": "Objetivos",
-    "sync": "Sincronización",
     "settings": "Ajustes",
     "family": "Familia",
     "account": "Mi cuenta",
@@ -1178,7 +1177,7 @@
       "internal": "Picsou no ha podido terminar la importación. Inténtalo de nuevo e informa del problema si persiste.",
       "unknown": "La sincronización ha fallado por un motivo desconocido. Inténtalo de nuevo e informa del problema si persiste."
     },
-    "title": "Sincronización",
+    "connections": "Conexiones",
     "reportProblem": {
       "action": "Informar de este problema",
       "dialogTitle": "Informar de un conector bancario averiado",
@@ -1200,7 +1199,7 @@
       "TOTP_REQUIRED": "Código 2FA requerido"
     },
     "banks": {
-      "title": "Bancos",
+      "title": "Bancos europeos",
       "search": "Buscar un banco",
       "country": "País",
       "countriesLoadError": "No se pudieron cargar todos los países — solo Francia disponible.",
@@ -1443,7 +1442,7 @@
       "evmHint": "Una sola dirección, todas las cadenas EVM — Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base y Avalanche."
     },
     "visibility": {
-      "title": "Todas las cuentas actuales",
+      "title": "Cuentas visibles",
       "description": "Elige qué cuentas aparecen en la aplicación. Una cuenta oculta sigue sincronizándose con normalidad — solo se retira de la pantalla.",
       "manualGroup": "Manual"
     },
@@ -2367,14 +2366,14 @@
         "fetching": "Sesión iniciada — recuperando tus cuentas…"
       }
     },
-    "searchPlaceholder": "Buscar un banco, bróker o importación...",
+    "searchPlaceholder": "Buscar un banco, bróker o importación…",
     "categoriesLabel": "Categorías de sincronización",
     "categories": {
-      "all": "Todo",
       "banks": "Bancos",
       "investing": "Bolsa y Ahorro",
       "cryptoAndWealth": "Cripto y Patrimonio",
-      "imports": "Importaciones y Visibilidad"
+      "imports": "Importar desde otra aplicación",
+      "yourAccounts": "Tus cuentas"
     },
     "disconnectSessionConfirm": "¿Desconectar esta sesión? Las cuentas ya importadas se conservan, pero dejarán de actualizarse automáticamente."
   },
@@ -2585,7 +2584,6 @@
       "system": "Espacio y Sistema"
     },
     "sync": {
-      "connections": "Conexiones bancarias",
       "connectionsDescription": "Añadir un banco, un bróker o una importación, y volver a conectar una conexión caducada.",
       "syncNow": "Sincronizar ahora",
       "syncNowDescription": "Actualizar todas sus cuentas y ver cuáles necesitan que vuelva a conectarse."

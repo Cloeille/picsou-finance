@@ -323,23 +323,6 @@
   }
 }
 
-/* A menu row for the page on screen (Sync in the account menu) wears the side menu's selected
-   fill and weight: Astryx menu items have no selected state, and without it the menu would not
-   say where you are. Astryx's own rules sit in an earlier layer, so this one wins over them. */
-@layer components {
-  [role='menuitem'][aria-current='page'] {
-    background-color: var(--color-neutral);
-    font-weight: var(--font-weight-medium);
-  }
-
-  @media (forced-colors: active) {
-    [role='menuitem'][aria-current='page'] {
-      background-color: Highlight;
-      color: HighlightText;
-    }
-  }
-}
-
 /* Themed range input. WebKit has no progress pseudo-element, so the filled part is a gradient
    stopping at `--range-fill`, which the caller sets to the value's percentage. */
 @layer components {

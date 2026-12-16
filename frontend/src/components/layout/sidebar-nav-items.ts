@@ -5,6 +5,8 @@ export interface NavEntry {
   path: string
   icon: Icon
   labelKey: string
+  /** Pages outside `path` that belong to this destination, so it stays lit on them. */
+  nested?: readonly string[]
 }
 
 /**
@@ -14,7 +16,8 @@ export interface NavEntry {
  */
 export const NAV_ITEMS = [
   { path: '/', icon: House, labelKey: 'nav.dashboard' },
-  { path: '/accounts', icon: Bank, labelKey: 'nav.accounts' },
+  // The connections page keeps its /sync address: the providers' OAuth callbacks are registered there.
+  { path: '/accounts', icon: Bank, labelKey: 'nav.accounts', nested: ['/sync'] },
   { path: '/budget', icon: Wallet, labelKey: 'nav.budget' },
   { path: '/goals', icon: Target, labelKey: 'nav.goals' },
   { path: '/analysis', icon: ChartPieSlice, labelKey: 'nav.analysis' },
@@ -29,8 +32,8 @@ export const HOUSEHOLD_NAV_ITEMS = [
 /** The phone's tab bar: the four daily destinations. The rest is one tap away in its menu. */
 export const TAB_BAR_ITEMS = NAV_ITEMS.slice(0, 4)
 
-/** Whether `pathname` is inside the destination at `path`. The home page matches itself only. */
-export function isNavActive(path: string, pathname: string): boolean {
-  if (path === '/') return pathname === '/'
-  return pathname === path || pathname.startsWith(`${path}/`)
+/** Whether `pathname` is inside `entry`, nested pages included. The home page matches itself only. */
+export function isNavActive(entry: Pick<NavEntry, 'path' | 'nested'>, pathname: string): boolean {
+  if (entry.path === '/') return pathname === '/'
+  return [entry.path, ...(entry.nested ?? [])].some((path) => pathname === path || pathname.startsWith(`${path}/`))
 }

@@ -46,7 +46,6 @@
     "accounts": "Accounts",
     "goals": "Goals",
     "budget": "Budget",
-    "sync": "Sync",
     "settings": "Settings",
     "family": "Family",
     "account": "My account",
@@ -1503,7 +1502,7 @@
       "internal": "Picsou could not finish the import. Try again and report the problem if it persists.",
       "unknown": "The sync failed for an unknown reason. Try again and report the problem if it persists."
     },
-    "title": "Synchronization",
+    "connections": "Connections",
     "reportProblem": {
       "action": "Report this problem",
       "dialogTitle": "Report a broken bank connector",
@@ -1525,7 +1524,7 @@
       "TOTP_REQUIRED": "2FA code required"
     },
     "banks": {
-      "title": "Banks",
+      "title": "European banks",
       "search": "Search a bank",
       "country": "Country",
       "countriesLoadError": "Couldn't load all countries — showing France only.",
@@ -1811,7 +1810,7 @@
       "evmHint": "One address, all EVM chains — Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base and Avalanche."
     },
     "visibility": {
-      "title": "All current accounts",
+      "title": "Shown accounts",
       "description": "Choose which accounts appear in app. A hidden account keeps syncing normally — it's just removed from display.",
       "manualGroup": "Manual"
     },
@@ -2692,14 +2691,14 @@
         "fetching": "Signed in — fetching your accounts…"
       }
     },
-    "searchPlaceholder": "Search a bank, broker, or import...",
+    "searchPlaceholder": "Search a bank, broker, or import…",
     "categoriesLabel": "Sync categories",
     "categories": {
-      "all": "All",
       "banks": "Banks",
       "investing": "Brokerage & Savings",
       "cryptoAndWealth": "Crypto & Wealth",
-      "imports": "Imports & Visibility"
+      "imports": "Import from another app",
+      "yourAccounts": "Your accounts"
     },
     "disconnectSessionConfirm": "Disconnect this session? Already imported accounts are kept, but will no longer update automatically."
   },
@@ -2910,7 +2909,6 @@
       "system": "Workspace & System"
     },
     "sync": {
-      "connections": "Bank connections",
       "connectionsDescription": "Add a bank, a broker or an import, and reconnect an expired connection.",
       "syncNow": "Sync now",
       "syncNowDescription": "Update all your accounts and see which ones need you to reconnect."

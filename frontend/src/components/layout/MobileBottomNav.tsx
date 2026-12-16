@@ -1,4 +1,4 @@
-import { NavLink, useLocation } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { DotsThreeOutline } from '@phosphor-icons/react'
 import type { Icon as PhosphorIcon } from '@phosphor-icons/react'
@@ -29,7 +29,7 @@ function TabContent({ icon: Glyph, label, active }: { icon: PhosphorIcon; label:
 export function MobileBottomNav({ menuOpen, onOpenMenu }: { menuOpen: boolean; onOpenMenu: () => void }) {
   const { t } = useTranslation()
   const { pathname } = useLocation()
-  const elsewhere = !TAB_BAR_ITEMS.some((item) => isNavActive(item.path, pathname))
+  const elsewhere = !TAB_BAR_ITEMS.some((item) => isNavActive(item, pathname))
 
   return (
     <nav
@@ -41,19 +41,21 @@ export function MobileBottomNav({ menuOpen, onOpenMenu }: { menuOpen: boolean; o
           the four others share the rest. */}
       <div className="mx-auto grid max-w-xl grid-cols-[repeat(5,minmax(min-content,1fr))]">
         {TAB_BAR_ITEMS.map((item) => {
-          const active = isNavActive(item.path, pathname)
+          const active = isNavActive(item, pathname)
           return (
-            <NavLink
+            // A plain link with our own `aria-current`: NavLink only knows its own path, and the
+            // Accounts tab is also the current one on the connections page.
+            <Link
               key={item.path}
               to={item.path}
-              end={item.path === '/'}
+              aria-current={active ? 'page' : undefined}
               className={tabClass(active)}
               onMouseEnter={() => prefetchRoute(item.path)}
               onFocus={() => prefetchRoute(item.path)}
               onTouchStart={() => prefetchRoute(item.path)}
             >
               <TabContent icon={item.icon} label={t(item.labelKey)} active={active} />
-            </NavLink>
+            </Link>
           )
         })}
         <button

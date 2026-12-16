@@ -46,6 +46,15 @@ describe('MobileBottomNav', () => {
     expect(lit(more(bar))).toBe(false)
   })
 
+  it('keeps Accounts current on the connections page, which belongs to it', () => {
+    const bar = renderAt('/sync?tab=bnp')
+
+    const current = within(bar).getAllByRole('link').filter((link) => link.getAttribute('aria-current') === 'page')
+    expect(current.map((link) => link.getAttribute('href'))).toEqual(['/accounts'])
+    expect(lit(current[0])).toBe(true)
+    expect(lit(more(bar))).toBe(false)
+  })
+
   it('lights More on a page the tabs do not hold, so the bar still says where you are', () => {
     const bar = renderAt('/settings/family')
 
