@@ -162,6 +162,25 @@ describe('PeerLoanDetailSection delete confirmation', () => {
   })
 })
 
+describe('PeerLoanDetailSection edit action', () => {
+  it('offers an edit on a repayment Picsou wrote', async () => {
+    detail.current = loan([row({ hasCashLeg: true, cashLegOwned: true })])
+    renderSection()
+
+    openRowMenu()
+    expect(await screen.findByRole('menuitem', { name: 'Edit' })).toBeInTheDocument()
+  })
+
+  it('offers none on a repayment linked to a transaction, which the server refuses to edit', async () => {
+    detail.current = loan([row({ hasCashLeg: true, cashLegOwned: false })])
+    renderSection()
+
+    openRowMenu()
+    expect(await screen.findByRole('menuitem', { name: 'Delete' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
+  })
+})
+
 describe('PeerLoanDetailSection on a closed loan', () => {
   it('adds nor edits nothing, but still lets a repayment be deleted', async () => {
     detail.current = {

@@ -79,14 +79,10 @@ export function PeerLoanDetailSection({ accountId, now }: PeerLoanDetailSectionP
     account.id !== accountId && CASH_ACCOUNT_TYPES.includes(account.type),
   )
 
+  // A refusal rejects into the dialog, which says it and stays open.
   async function handleSaveTerms(values: PeerLoanTermsRequest) {
-    try {
-      await saveTerms.mutateAsync(values)
-      toast.success(t('peerLoan.saved'))
-    } catch (err) {
-      toast.error(extractErrorMessage(err, t('common.error')))
-      throw err
-    }
+    await saveTerms.mutateAsync(values)
+    toast.success(t('peerLoan.saved'))
   }
 
   return (
@@ -251,19 +247,15 @@ function RepaymentsCard({ loan, accountId }: { loan: PeerLoanDetail; accountId: 
 
   const failure = (err: unknown) => toast.error(extractErrorMessage(err, t('common.error')))
 
+  // A refusal rejects into the dialog, which says it and stays open.
   async function handleRepayment(values: PeerLoanRepaymentRequest) {
-    try {
-      if (editingRepayment) {
-        await updateRepayment.mutateAsync({ repaymentId: editingRepayment.id, data: values })
-      } else {
-        await addRepayment.mutateAsync(values)
-      }
-      toast.success(t('peerLoan.repaymentSaved'))
-      setEditingRepayment(null)
-    } catch (err) {
-      failure(err)
-      throw err
+    if (editingRepayment) {
+      await updateRepayment.mutateAsync({ repaymentId: editingRepayment.id, data: values })
+    } else {
+      await addRepayment.mutateAsync(values)
     }
+    toast.success(t('peerLoan.repaymentSaved'))
+    setEditingRepayment(null)
   }
 
   async function handleDeleteRepayment() {
@@ -279,7 +271,9 @@ function RepaymentsCard({ loan, accountId }: { loan: PeerLoanDetail; accountId: 
 
   const ledger = [...loan.repayments].reverse()
   const actionsFor = (repayment: PeerLoanRepayment): DropdownMenuOption[] => [
-    ...(!loan.closedAt
+    // The server refuses to edit a row linked to an existing transaction (delete it and assign the
+    // transaction again) and a write-off (recorded by closing the loan): no edit is offered for them.
+    ...(!loan.closedAt && repayment.kind !== 'WRITE_OFF' && !(repayment.hasCashLeg && repayment.cashLegOwned === false)
       ? [{
           label: t('common.edit'),
           icon: <Icon icon={PencilSimple} />,
@@ -377,6 +371,7 @@ function RepaymentsCard({ loan, accountId }: { loan: PeerLoanDetail; accountId: 
         initial={editingRepayment}
         accruedInterest={loan.interestAccrued}
         remainingDue={loan.principalRemaining + loan.interestAccrued}
+        linkedAccountName={loan.linkedAccountName}
         onSubmit={handleRepayment}
         loading={addRepayment.isPending || updateRepayment.isPending}
       />

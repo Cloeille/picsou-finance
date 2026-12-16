@@ -698,7 +698,8 @@
     "linkedAccountHint": "Sélectionnez le compte qui reçoit les remboursements.",
     "termsHint": {
       "noCashLeg": "La sortie d'argent est déjà reflétée dans le solde du compte de trésorerie : aucune écriture ne sera créée.",
-      "syncedAccount": "Ce compte étant synchronisé, Picsou n'y ajoute aucun mouvement."
+      "syncedAccount": "Ce compte étant synchronisé, Picsou n'y ajoute aucun mouvement.",
+      "linkedAccount": "Celui d'où l'argent est parti, et où les remboursements arrivent."
     },
     "setupHint": "Renseignez le montant prêté et le compte de trésorerie pour commencer le suivi.",
     "saved": "Conditions enregistrées.",
@@ -710,12 +711,13 @@
     "editTerms": "Modifier les conditions",
     "addRepayment": "Ajouter un remboursement",
     "editRepayment": "Modifier le remboursement",
-    "withCashLeg": "Créer le mouvement de trésorerie",
     "repaymentsTitle": "Remboursements",
     "empty": "Aucun remboursement enregistré.",
     "repaymentHint": {
       "single": "Les intérêts courus sont imputés en premier, le reste réduit le capital.",
-      "noCashLeg": "Le capital baisse sans dépôt bancaire : utile pour une compensation ou un paiement déjà enregistré ailleurs."
+      "noCashLeg": "Le prêt baisse sans que l'argent arrive sur un compte : pour une compensation, ou un paiement déjà enregistré ailleurs.",
+      "withAccrued": "Les {{amount}} d'intérêts courus sont déduits en premier, le reste réduit le capital.",
+      "remaining": "Reste dû : {{amount}}"
     },
     "ledger": {
       "interestPart": "dont {{amount}} d'intérêts",
@@ -736,9 +738,9 @@
       "rateMonthly": "Taux mensuel",
       "plannedMonths": "Durée prévue (mois)",
       "plannedMonthly": "Mensualité prévue",
-      "linkedAccount": "Compte de trésorerie lié",
-      "outflowAlreadyBooked": "La sortie d'argent est déjà dans le solde du compte",
-      "selectLinkedAccount": "Sélectionner un compte",
+      "linkedAccount": "Compte lié",
+      "outflowAlreadyBooked": "Cette sortie d'argent figure déjà dans le solde du compte",
+      "selectLinkedAccount": "Choisir un compte",
       "note": "Note",
       "paidOn": "Date",
       "amount": "Montant",
@@ -760,7 +762,7 @@
       "writtenOff": "Abandonné"
     },
     "forecast": {
-      "planTitle": "Simulateur",
+      "planTitle": "Prévision",
       "plannedInterest": "Intérêts prévus",
       "behind_one": "{{count}} échéance de retard",
       "behind_other": "{{count}} échéances de retard",
@@ -769,8 +771,7 @@
       "onTrack": "Dans les temps",
       "disclaimer": "Prévision indicative, jamais contractuelle.",
       "simulationResult": "{{months}} mois à {{monthlyPayment}} par mois, dont {{interest}} d'intérêts",
-      "accruedHint": "Intérêts courus à ce jour :",
-      "remainingHint": "Reste dû (maximum par remboursement) :"
+      "planHint": "Une durée donne la mensualité, une mensualité donne la durée. C'est une estimation, jamais un engagement."
     },
     "overview": {
       "interestAccrued": "Intérêts courus",
@@ -783,23 +784,24 @@
     },
     "fromTransaction": {
       "action": "Créer un prêt entre particuliers",
-      "title": "Créer un prêt depuis cette transaction",
-      "description": "La sortie d'argent existe déjà : elle devient la jambe cash du prêt, sans être recréée.",
+      "title": "Créer un prêt depuis cette opération",
+      "description": "Cet argent est déjà sorti du compte : l'opération devient le versement du prêt, elle n'est pas comptée deux fois.",
       "beneficiaryHint": "Ce nom devient celui du compte, et identifie le prêt.",
-      "beneficiaryRequired": "Le bénéficiaire est requis.",
+      "beneficiaryRequired": "Saisissez un bénéficiaire.",
       "confirm": "Créer le prêt",
       "created": "Prêt créé.",
-      "assignAction": "Assigner à un remboursement"
+      "assignAction": "Enregistrer comme remboursement"
     },
     "assignRepayment": {
-      "title": "Assigner à un remboursement",
-      "description": "La transaction devient la jambe cash du remboursement, sans être recréée.",
+      "title": "Enregistrer comme remboursement",
+      "description": "Cet argent rembourse un prêt : l'opération devient un remboursement du prêt choisi, elle n'est pas comptée deux fois.",
       "loan": "Prêt",
-      "selectLoan": "Sélectionner un prêt",
+      "selectLoan": "Choisir un prêt",
       "loanRequired": "Sélectionnez un prêt.",
       "noLoans": "Aucun prêt en cours.",
-      "confirm": "Assigner",
-      "created": "Remboursement enregistré."
+      "confirm": "Enregistrer",
+      "created": "Remboursement enregistré.",
+      "remaining": "Reste {{amount}}"
     },
     "linkedTransaction": "Lié au prêt de {{name}}",
     "actions": {
@@ -823,10 +825,11 @@
       "rateNegative": "Le taux ne peut pas être négatif.",
       "linkedAccount": "Le compte de trésorerie est requis.",
       "lentAt": "La date du prêt est requise.",
-      "plan": "Renseignez une durée ou une mensualité, mais pas les deux.",
+      "plan": "Renseignez une durée ou une mensualité.",
       "simulation": "Impossible de calculer cette prévision.",
       "amount": "Le montant doit être supérieur à zéro.",
-      "paidOn": "La date est requise."
+      "paidOn": "La date est requise.",
+      "noteTooLong": "{{max}} caractères au plus."
     },
     "row": {
       "repaid": "{{pct}} remboursé",
@@ -844,6 +847,10 @@
       "title": "Capital restant",
       "planned": "Prévu",
       "plannedDuration": "Durée prévue"
+    },
+    "cashLeg": {
+      "into": "L'argent arrive sur {{account}}",
+      "intoLinked": "L'argent arrive sur le compte lié"
     }
   },
   "scpi": {

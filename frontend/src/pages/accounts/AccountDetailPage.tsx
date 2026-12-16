@@ -38,7 +38,7 @@ import {
   useOpenPeerLoans,
   usePeerLoan,
 } from '@/features/peer-loans/hooks'
-import { extractErrorMessage, formatApiError, getErrorCode } from '@/lib/errors'
+import { formatApiError, getErrorCode } from '@/lib/errors'
 import { OwnershipEditor } from '@/components/property/OwnershipEditor'
 import { SavingsConfigSection } from '@/features/savings/SavingsConfigSection'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
@@ -772,16 +772,12 @@ export function AccountDetailPage() {
         onOpenChange={(open) => { if (!open) setPeerLoanTx(null) }}
         transaction={peerLoanTx}
         loading={createPeerLoan.isPending}
+        // A refusal rejects into the dialog, which says it and stays open.
         onSubmit={async (data) => {
-          try {
-            const created = await createPeerLoan.mutateAsync(data)
-            toast.success(t('peerLoan.fromTransaction.created'))
-            setPeerLoanTx(null)
-            navigate(`/accounts/${created.accountId}`, { state: buildBackState(location) })
-          } catch (err) {
-            toast.error(extractErrorMessage(err, t('common.error')))
-            throw err
-          }
+          const created = await createPeerLoan.mutateAsync(data)
+          toast.success(t('peerLoan.fromTransaction.created'))
+          setPeerLoanTx(null)
+          navigate(`/accounts/${created.accountId}`, { state: buildBackState(location) })
         }}
       />
 
@@ -792,15 +788,10 @@ export function AccountDetailPage() {
         loans={openLoans.data ?? []}
         loading={assignRepayment.isPending}
         onSubmit={async (loanAccountId, data) => {
-          try {
-            await assignRepayment.mutateAsync({ accountId: loanAccountId, data })
-            toast.success(t('peerLoan.assignRepayment.created'))
-            setRepaymentTx(null)
-            navigate(`/accounts/${loanAccountId}`, { state: buildBackState(location) })
-          } catch (err) {
-            toast.error(extractErrorMessage(err, t('common.error')))
-            throw err
-          }
+          await assignRepayment.mutateAsync({ accountId: loanAccountId, data })
+          toast.success(t('peerLoan.assignRepayment.created'))
+          setRepaymentTx(null)
+          navigate(`/accounts/${loanAccountId}`, { state: buildBackState(location) })
         }}
       />
 

@@ -686,7 +686,8 @@
     "linkedAccountHint": "Obligatoria: la cuenta que recibe las devoluciones, para que el patrimonio sea correcto.",
     "termsHint": {
       "noCashLeg": "La salida ya está reflejada en el saldo de la cuenta de efectivo: no se creará ningún movimiento.",
-      "syncedAccount": "Cuenta sincronizada: Picsou no crea ningún movimiento bancario."
+      "syncedAccount": "Cuenta sincronizada: Picsou no crea ningún movimiento bancario.",
+      "linkedAccount": "La cuenta de la que salió el dinero y a la que llegan las devoluciones."
     },
     "setupHint": "Introduce el importe prestado y la cuenta de tesorería para empezar el seguimiento.",
     "saved": "Condiciones guardadas.",
@@ -698,12 +699,13 @@
     "editTerms": "Editar condiciones",
     "addRepayment": "Añadir una devolución",
     "editRepayment": "Editar devolución",
-    "withCashLeg": "Crear el movimiento de efectivo",
     "repaymentsTitle": "Devoluciones",
     "empty": "Aún no hay devoluciones registradas.",
     "repaymentHint": {
       "single": "Los intereses devengados se aplican primero; el resto reduce el capital.",
-      "noCashLeg": "El capital baja sin ingreso bancario: útil para una compensación o un pago ya registrado en otro sitio."
+      "noCashLeg": "El préstamo baja sin que el dinero llegue a una cuenta: para una compensación o un pago ya registrado en otro sitio.",
+      "withAccrued": "Los {{amount}} de intereses devengados se descuentan primero; el resto reduce el capital.",
+      "remaining": "Queda por devolver: {{amount}}"
     },
     "ledger": {
       "interestPart": "de los cuales {{amount}} de intereses",
@@ -724,9 +726,9 @@
       "rateMonthly": "Tipo mensual",
       "plannedMonths": "Duración prevista (meses)",
       "plannedMonthly": "Cuota mensual prevista",
-      "linkedAccount": "Cuenta de tesorería vinculada",
-      "outflowAlreadyBooked": "La salida ya está en el saldo de la cuenta",
-      "selectLinkedAccount": "Seleccionar una cuenta",
+      "linkedAccount": "Cuenta vinculada",
+      "outflowAlreadyBooked": "Esta salida ya figura en el saldo de la cuenta",
+      "selectLinkedAccount": "Elegir una cuenta",
       "note": "Nota",
       "paidOn": "Fecha",
       "amount": "Importe",
@@ -748,7 +750,7 @@
       "writtenOff": "Condonado"
     },
     "forecast": {
-      "planTitle": "Simulador",
+      "planTitle": "Previsión",
       "plannedInterest": "Intereses previstos",
       "behind_one": "{{count}} cuota de retraso",
       "behind_other": "{{count}} cuotas de retraso",
@@ -757,8 +759,7 @@
       "onTrack": "Al día",
       "disclaimer": "Previsión orientativa, nunca contractual.",
       "simulationResult": "{{months}} meses · {{monthlyPayment}}/mes · {{interest}} de intereses",
-      "accruedHint": "Intereses devengados:",
-      "remainingHint": "Saldo restante (máximo por reembolso):"
+      "planHint": "Una duración da la cuota, una cuota da la duración. Es una estimación, nunca un compromiso."
     },
     "overview": {
       "interestAccrued": "Intereses devengados",
@@ -772,22 +773,23 @@
     "fromTransaction": {
       "action": "Crear un préstamo entre particulares",
       "title": "Crear un préstamo desde esta transacción",
-      "description": "El dinero ya salió: esta transacción se convierte en la parte de efectivo del préstamo, sin copiarla.",
+      "description": "Este dinero ya salió de la cuenta: la transacción pasa a ser la entrega del préstamo y no se cuenta dos veces.",
       "beneficiaryHint": "Este nombre pasa a ser el de la cuenta e identifica el préstamo.",
-      "beneficiaryRequired": "El destinatario es obligatorio.",
+      "beneficiaryRequired": "Introduce un destinatario.",
       "confirm": "Crear el préstamo",
       "created": "Préstamo creado.",
-      "assignAction": "Asignar a una devolución"
+      "assignAction": "Registrar como devolución"
     },
     "assignRepayment": {
-      "title": "Asignar a una devolución",
-      "description": "La transacción se convierte en la parte de efectivo de la devolución, sin copiarla.",
+      "title": "Registrar como devolución",
+      "description": "Este dinero devuelve un préstamo: la transacción pasa a ser una devolución del préstamo elegido y no se cuenta dos veces.",
       "loan": "Préstamo",
       "selectLoan": "Seleccionar un préstamo",
       "loanRequired": "Selecciona un préstamo.",
       "noLoans": "Ningún préstamo en curso.",
-      "confirm": "Asignar",
-      "created": "Devolución registrada."
+      "confirm": "Registrar",
+      "created": "Devolución registrada.",
+      "remaining": "Quedan {{amount}}"
     },
     "linkedTransaction": "Vinculado al préstamo de {{name}}",
     "actions": {
@@ -811,10 +813,11 @@
       "rateNegative": "El tipo no puede ser negativo.",
       "linkedAccount": "La cuenta de tesorería es obligatoria.",
       "lentAt": "La fecha del préstamo es obligatoria.",
-      "plan": "Indica una duración o una cuota, pero no ambas.",
+      "plan": "Indica una duración o una cuota mensual.",
       "simulation": "No se pudo calcular esta previsión.",
       "amount": "El importe debe ser mayor que cero.",
-      "paidOn": "La fecha es obligatoria."
+      "paidOn": "La fecha es obligatoria.",
+      "noteTooLong": "{{max}} caracteres como máximo."
     },
     "row": {
       "repaid": "{{pct}} devuelto",
@@ -832,6 +835,10 @@
       "title": "Capital pendiente",
       "planned": "Previsto",
       "plannedDuration": "Plazo previsto"
+    },
+    "cashLeg": {
+      "into": "El dinero llega a {{account}}",
+      "intoLinked": "El dinero llega a la cuenta vinculada"
     }
   },
   "scpi": {

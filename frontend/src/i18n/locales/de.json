@@ -686,7 +686,8 @@
     "linkedAccountHint": "Erforderlich: das Konto, das die Rückzahlungen erhält, damit das Vermögen korrekt bleibt.",
     "termsHint": {
       "noCashLeg": "Der Geldabfluss ist bereits im Saldo des Zahlungskontos enthalten: Es wird keine Buchung erstellt.",
-      "syncedAccount": "Synchronisiertes Konto: Picsou schreibt keine Zahlungsbewegung."
+      "syncedAccount": "Synchronisiertes Konto: Picsou schreibt keine Zahlungsbewegung.",
+      "linkedAccount": "Das Konto, von dem das Geld abging und auf dem die Rückzahlungen eingehen."
     },
     "setupHint": "Geben Sie den verliehenen Betrag und das Girokonto ein, um die Nachverfolgung zu starten.",
     "saved": "Bedingungen gespeichert.",
@@ -698,12 +699,13 @@
     "editTerms": "Bedingungen bearbeiten",
     "addRepayment": "Rückzahlung hinzufügen",
     "editRepayment": "Rückzahlung bearbeiten",
-    "withCashLeg": "Zahlungsbewegung erstellen",
     "repaymentsTitle": "Rückzahlungen",
     "empty": "Noch keine Rückzahlung erfasst.",
     "repaymentHint": {
       "single": "Aufgelaufene Zinsen werden zuerst verrechnet, der Rest reduziert das Kapital.",
-      "noCashLeg": "Das Kapital sinkt ohne Bankeingang: für eine Verrechnung oder eine bereits erfasste Zahlung."
+      "noCashLeg": "Das Darlehen sinkt, ohne dass Geld auf einem Konto eingeht: für eine Verrechnung oder eine bereits anderswo erfasste Zahlung.",
+      "withAccrued": "Die {{amount}} aufgelaufenen Zinsen werden zuerst abgezogen, der Rest reduziert das Kapital.",
+      "remaining": "Noch offen: {{amount}}"
     },
     "ledger": {
       "interestPart": "davon {{amount}} Zinsen",
@@ -724,8 +726,8 @@
       "rateMonthly": "Monatszins",
       "plannedMonths": "Geplante Laufzeit (Monate)",
       "plannedMonthly": "Geplante Monatsrate",
-      "linkedAccount": "Verknüpftes Girokonto",
-      "outflowAlreadyBooked": "Der Geldabfluss ist bereits im Kontosaldo enthalten",
+      "linkedAccount": "Verknüpftes Konto",
+      "outflowAlreadyBooked": "Dieser Abfluss ist bereits im Kontostand enthalten",
       "selectLinkedAccount": "Konto auswählen",
       "note": "Notiz",
       "paidOn": "Datum",
@@ -748,7 +750,7 @@
       "writtenOff": "Abgeschrieben"
     },
     "forecast": {
-      "planTitle": "Simulator",
+      "planTitle": "Prognose",
       "plannedInterest": "Geplante Zinsen",
       "behind_one": "{{count}} Rate im Rückstand",
       "behind_other": "{{count}} Raten im Rückstand",
@@ -757,8 +759,7 @@
       "onTrack": "Im Plan",
       "disclaimer": "Unverbindliche Prognose.",
       "simulationResult": "{{months}} Monate · {{monthlyPayment}}/Monat · {{interest}} Zinsen",
-      "accruedHint": "Bisher aufgelaufene Zinsen:",
-      "remainingHint": "Restschuld (Höchstbetrag pro Rückzahlung):"
+      "planHint": "Eine Laufzeit ergibt die Monatsrate, eine Monatsrate die Laufzeit. Eine Schätzung, nie eine Verpflichtung."
     },
     "overview": {
       "interestAccrued": "Aufgelaufene Zinsen",
@@ -772,22 +773,23 @@
     "fromTransaction": {
       "action": "Privatdarlehen erstellen",
       "title": "Darlehen aus dieser Buchung erstellen",
-      "description": "Das Geld ist bereits abgeflossen: Diese Buchung wird die Cash-Seite des Darlehens, ohne kopiert zu werden.",
+      "description": "Dieses Geld hat das Konto bereits verlassen: Die Buchung wird zur Auszahlung des Darlehens und wird nicht doppelt gezählt.",
       "beneficiaryHint": "Dieser Name wird der Kontoname und identifiziert das Darlehen.",
-      "beneficiaryRequired": "Der Darlehensnehmer ist erforderlich.",
+      "beneficiaryRequired": "Geben Sie einen Darlehensnehmer ein.",
       "confirm": "Darlehen erstellen",
       "created": "Darlehen erstellt.",
-      "assignAction": "Einer Rückzahlung zuordnen"
+      "assignAction": "Als Rückzahlung erfassen"
     },
     "assignRepayment": {
-      "title": "Einer Rückzahlung zuordnen",
-      "description": "Die Buchung wird die Cash-Seite der Rückzahlung, ohne kopiert zu werden.",
+      "title": "Als Rückzahlung erfassen",
+      "description": "Dieses Geld zahlt ein Darlehen zurück: Die Buchung wird zur Rückzahlung des gewählten Darlehens und wird nicht doppelt gezählt.",
       "loan": "Darlehen",
       "selectLoan": "Darlehen auswählen",
       "loanRequired": "Wählen Sie ein Darlehen.",
       "noLoans": "Kein offenes Darlehen.",
-      "confirm": "Zuordnen",
-      "created": "Rückzahlung erfasst."
+      "confirm": "Erfassen",
+      "created": "Rückzahlung erfasst.",
+      "remaining": "Noch {{amount}} offen"
     },
     "linkedTransaction": "Verknüpft mit dem Darlehen von {{name}}",
     "actions": {
@@ -811,10 +813,11 @@
       "rateNegative": "Der Zinssatz darf nicht negativ sein.",
       "linkedAccount": "Das Girokonto ist erforderlich.",
       "lentAt": "Das Datum des Darlehens ist erforderlich.",
-      "plan": "Geben Sie eine Laufzeit oder eine Monatsrate an, nicht beides.",
+      "plan": "Geben Sie eine Laufzeit oder eine Monatsrate ein.",
       "simulation": "Diese Prognose konnte nicht berechnet werden.",
       "amount": "Der Betrag muss größer als null sein.",
-      "paidOn": "Das Datum ist erforderlich."
+      "paidOn": "Das Datum ist erforderlich.",
+      "noteTooLong": "Höchstens {{max}} Zeichen."
     },
     "row": {
       "repaid": "{{pct}} zurückgezahlt",
@@ -832,6 +835,10 @@
       "title": "Restkapital",
       "planned": "Geplant",
       "plannedDuration": "Geplante Laufzeit"
+    },
+    "cashLeg": {
+      "into": "Das Geld geht auf {{account}} ein",
+      "intoLinked": "Das Geld geht auf dem verknüpften Konto ein"
     }
   },
   "scpi": {

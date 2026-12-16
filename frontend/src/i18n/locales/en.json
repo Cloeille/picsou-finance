@@ -698,7 +698,8 @@
     "linkedAccountHint": "Required: the account that receives the repayments, so net worth stays correct.",
     "termsHint": {
       "noCashLeg": "The outflow is already reflected in the cash account balance: no entry will be created.",
-      "syncedAccount": "Synced account: Picsou writes no bank movement."
+      "syncedAccount": "Synced account: Picsou writes no bank movement.",
+      "linkedAccount": "The one the money left from, and where repayments arrive."
     },
     "setupHint": "Enter the amount lent and the cash account to start tracking.",
     "saved": "Terms saved.",
@@ -710,12 +711,13 @@
     "editTerms": "Edit terms",
     "addRepayment": "Add a repayment",
     "editRepayment": "Edit repayment",
-    "withCashLeg": "Create the cash movement",
     "repaymentsTitle": "Repayments",
     "empty": "No repayment recorded yet.",
     "repaymentHint": {
       "single": "Accrued interest is applied first; the rest reduces the capital.",
-      "noCashLeg": "The capital falls with no bank deposit: use it for a compensation or a payment already booked elsewhere."
+      "noCashLeg": "The loan goes down without money reaching an account: for a compensation, or a payment already recorded elsewhere.",
+      "withAccrued": "The {{amount}} of accrued interest is deducted first; the rest reduces the capital.",
+      "remaining": "Still owed: {{amount}}"
     },
     "ledger": {
       "interestPart": "of which {{amount}} interest",
@@ -736,9 +738,9 @@
       "rateMonthly": "Monthly rate",
       "plannedMonths": "Planned duration (months)",
       "plannedMonthly": "Planned monthly payment",
-      "linkedAccount": "Linked cash account",
-      "outflowAlreadyBooked": "The outflow is already in the account balance",
-      "selectLinkedAccount": "Select an account",
+      "linkedAccount": "Linked account",
+      "outflowAlreadyBooked": "This outflow is already in the account's balance",
+      "selectLinkedAccount": "Pick an account",
       "note": "Note",
       "paidOn": "Date",
       "amount": "Amount",
@@ -760,7 +762,7 @@
       "writtenOff": "Written off"
     },
     "forecast": {
-      "planTitle": "Simulator",
+      "planTitle": "Forecast",
       "plannedInterest": "Planned interest",
       "behind_one": "{{count}} installment behind",
       "behind_other": "{{count}} installments behind",
@@ -769,8 +771,7 @@
       "onTrack": "On schedule",
       "disclaimer": "Indicative forecast, never contractual.",
       "simulationResult": "{{months}} months · {{monthlyPayment}}/month · {{interest}} of interest",
-      "accruedHint": "Interest accrued so far:",
-      "remainingHint": "Remaining due (most one repayment can take):"
+      "planHint": "A duration gives the monthly payment, a monthly payment gives the duration. It is an estimate, never a commitment."
     },
     "overview": {
       "interestAccrued": "Interest accrued",
@@ -784,22 +785,23 @@
     "fromTransaction": {
       "action": "Create a peer loan",
       "title": "Create a loan from this transaction",
-      "description": "The money already left: this transaction becomes the loan's cash leg, without being copied.",
+      "description": "This money already left the account: the transaction becomes the loan's payout and is not counted twice.",
       "beneficiaryHint": "This name becomes the account's name and identifies the loan.",
-      "beneficiaryRequired": "The borrower is required.",
+      "beneficiaryRequired": "Enter a borrower.",
       "confirm": "Create the loan",
       "created": "Loan created.",
-      "assignAction": "Assign to a repayment"
+      "assignAction": "Record as a repayment"
     },
     "assignRepayment": {
-      "title": "Assign to a repayment",
-      "description": "The transaction becomes the repayment's cash leg, without being copied.",
+      "title": "Record as a repayment",
+      "description": "This money repays a loan: the transaction becomes a repayment of the loan you pick and is not counted twice.",
       "loan": "Loan",
-      "selectLoan": "Select a loan",
+      "selectLoan": "Pick a loan",
       "loanRequired": "Select a loan.",
       "noLoans": "No open loan.",
-      "confirm": "Assign",
-      "created": "Repayment recorded."
+      "confirm": "Record",
+      "created": "Repayment recorded.",
+      "remaining": "{{amount}} left"
     },
     "linkedTransaction": "Linked to {{name}}'s loan",
     "actions": {
@@ -823,10 +825,11 @@
       "rateNegative": "The rate cannot be negative.",
       "linkedAccount": "The cash account is required.",
       "lentAt": "The lending date is required.",
-      "plan": "Provide a duration or a monthly payment, but not both.",
+      "plan": "Enter a duration or a monthly payment.",
       "simulation": "This forecast could not be computed.",
       "amount": "The amount must be greater than zero.",
-      "paidOn": "The date is required."
+      "paidOn": "The date is required.",
+      "noteTooLong": "{{max}} characters at most."
     },
     "row": {
       "repaid": "{{pct}} repaid",
@@ -844,6 +847,10 @@
       "title": "Capital left",
       "planned": "Planned",
       "plannedDuration": "Planned term"
+    },
+    "cashLeg": {
+      "into": "The money arrives in {{account}}",
+      "intoLinked": "The money arrives in the linked account"
     }
   },
   "scpi": {
