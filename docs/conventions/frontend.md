@@ -233,7 +233,10 @@ Transitions name the animated properties (`layer-guardrails.test.ts` refuses `tr
 #### Focus styling
 
 Keyboard focus is the central `:focus-visible` ring of `index.css`; `layout-guardrails.test.ts`
-refuses one-off focus classes outside skip links.
+refuses one-off focus classes outside skip links. Inside Astryx components the ring is Astryx's:
+`index.css` drops the global halo on their text fields and on the controls an Astryx wrapper
+rings (`[data-astryx-focus-owner=""]`: a Selector's button, a list row, a clickable card), which
+would otherwise draw a second box inside the first (`design-guardrails.test.ts`).
 
 #### Page layout
 

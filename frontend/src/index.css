@@ -235,6 +235,11 @@
   :where([class*="astryx-"]) :where(input:not([type="checkbox"], [type="radio"]), textarea):focus-visible {
     box-shadow: none;
   }
+  /* Same for the control an Astryx wrapper draws its ring for (a Selector's button, a list row's
+     invisible button, a clickable card): Astryx marks it with data-astryx-focus-owner. */
+  [data-astryx-focus-owner=""]:focus-visible {
+    box-shadow: none;
+  }
   body {
     @apply bg-background text-foreground font-sans;
   }
