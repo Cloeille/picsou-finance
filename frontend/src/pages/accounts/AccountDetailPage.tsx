@@ -28,12 +28,14 @@ import { ErrorState } from '@/components/shared/ErrorState'
 import { buildBackState } from '@/lib/back-navigation'
 import { LoanDetailSection } from '@/components/loan/LoanDetailSection'
 import { PeerLoanDetailSection } from '@/components/peer-loan/PeerLoanDetailSection'
+import { useClosePeerLoanItem } from '@/components/peer-loan/useClosePeerLoanItem'
 import { CreatePeerLoanDialog } from '@/components/peer-loan/CreatePeerLoanDialog'
 import { AssignRepaymentDialog } from '@/components/peer-loan/AssignRepaymentDialog'
 import {
   useAssignPeerLoanRepayment,
   useCreatePeerLoanFromTransaction,
   useOpenPeerLoans,
+  usePeerLoan,
 } from '@/features/peer-loans/hooks'
 import { extractErrorMessage, formatApiError, getErrorCode } from '@/lib/errors'
 import { OwnershipEditor } from '@/components/property/OwnershipEditor'
@@ -59,7 +61,7 @@ import { accountTypeLabelKey, CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, INVESTM
 import type { AccountRequest, HoldingResponse, Transaction } from '@/types/api'
 import { AccountsSummaryCard, type SummaryFact } from './AccountsSummaryCard'
 import { accountTemplate, drawsBalanceCurve, monthFlows } from './account-template'
-import { cardFacts, investmentFacts, loanFacts, monthFlowFacts, nativeBalanceFact, propertyFacts } from './account-facts'
+import { cardFacts, investmentFacts, loanFacts, monthFlowFacts, nativeBalanceFact, peerLoanFacts, propertyFacts } from './account-facts'
 
 /**
  * One account's page, laid out by what the account is (`accountTemplate`). A current account or
@@ -119,6 +121,11 @@ export function AccountDetailPage() {
     accountId,
     account ? accountTemplate(account.type) === 'loan' : false,
   )
+  // A loan to a relative the same way: its summary and its section read one query.
+  const peerLoanTemplate = account ? accountTemplate(account.type) === 'peerLoan' : false
+  const { data: peerLoan, isLoading: isPeerLoanLoading } = usePeerLoan(accountId, peerLoanTemplate)
+  // Closing one belongs to its owner, in the page's menu.
+  const closePeerLoan = useClosePeerLoanItem(accountId, peerLoanTemplate && account?.isOwner !== false)
   const { data: savingsSuggestions } = useSavingsSuggestions()
   const { data: categories } = useCategories()
   const categorizeMutation = useCategorize()
@@ -303,12 +310,10 @@ export function AccountDetailPage() {
   const isLoan = template === 'loan'
   const isPeerLoan = template === 'peerLoan'
   const isRealEstate = template === 'property'
-  // A loan to a relative leads with its own section, which holds its figures and its one curve: a
-  // balance card above it repeated the amount.
-  const leadsWithSection = isPeerLoan
   // A house has no ledger worth reading: what moves its value is the estimate, not transactions;
-  // nor has a loan, whose schedule says more than its monthly debits.
-  const hasLedger = !leadsWithSection && !isRealEstate && !isLoan
+  // nor has a loan, whose schedule says more than its monthly debits, nor a loan to a relative,
+  // whose repayments are its own list.
+  const hasLedger = !isRealEstate && !isLoan && !isPeerLoan
   const canStartPeerLoan = account ? CASH_ACCOUNT_TYPES.includes(account.type) : false
   // A freshly bank-synced livret is typed CHECKING until configured, so also surface the
   // section when it already has a config or the detector flagged it as a savings candidate.
@@ -338,7 +343,7 @@ export function AccountDetailPage() {
     : null
 
   const summary = (() => {
-    if (!account || !template || leadsWithSection) return null
+    if (!account || !template) return null
     const native = nativeBalanceFact(account, referenceCurrency, t, money)
     if (template === 'property') {
       // The estimate leads, under its own name: "balance" called a house's value what a bank
@@ -357,6 +362,19 @@ export function AccountDetailPage() {
         facts: [...facts, ...native],
         footnote,
         // The schedule below is the page's curve: the balance's own would draw the same descent.
+        showsCurve: false,
+      }
+    }
+    if (template === 'peerLoan') {
+      // A loan without its terms has nothing to sum up yet: its section asks for them.
+      if (peerLoan && !peerLoan.configured) return null
+      const { facts, footnote } = peerLoanFacts(peerLoan, locale, t, money)
+      return {
+        label: t('accounts.stillOwed'),
+        value: peerLoan?.principalRemaining ?? displayBalance,
+        facts: [...facts, ...native],
+        footnote,
+        // The capital left and the plan are the section's curve, under the summary.
         showsCurve: false,
       }
     }
@@ -461,6 +479,7 @@ export function AccountDetailPage() {
         ...(isOwner
           ? [
               { type: 'divider' as const },
+              ...(closePeerLoan.item ? [closePeerLoan.item] : []),
               {
                 label: t('common.delete'),
                 icon: <Icon icon={Trash} />,
@@ -501,13 +520,15 @@ export function AccountDetailPage() {
       />
 
       {/* A loan waits for its schedule: its balance alone is the whole loan's, and would jump to
-          the member's share once the schedule answers. */}
-      {(isLoading && !account) || (isLoan && isLoanLoading) ? (
+          the member's share once the schedule answers. A loan to a relative waits for its terms,
+          which say whether there is anything to sum up. */}
+      {(isLoading && !account) || (isLoan && isLoanLoading) || (isPeerLoan && isPeerLoanLoading) ? (
         <Card padding={5}>
           <div className="flex flex-col gap-3">
             <Skeleton width={96} height={16} />
             <Skeleton width={224} height={40} />
-            <Skeleton height={220} />
+            {/* A loan's summary has no curve of its own: its placeholder would jump away. */}
+            {!isLoan && !isPeerLoan && <Skeleton height={220} />}
           </div>
         </Card>
       ) : summary ? (
@@ -534,8 +555,9 @@ export function AccountDetailPage() {
         <OwnershipEditor accountId={account.id} canEdit={account.isOwner !== false} />
       )}
 
-      {/* Peer loan detail: nominal receivable, dated ledger, forecast and closure */}
-      {isPeerLoan && account && <PeerLoanDetailSection key={`peer-loan-${account.id}`} accountId={account.id} />}
+      {/* A loan to a relative: its curve against the plan, its terms and its repayments. */}
+      {isPeerLoan && account && <PeerLoanDetailSection key={`peer-loan-${account.id}`} accountId={account.id} now={now} />}
+      {closePeerLoan.dialog}
 
       {/* Property detail: description, valuation, financing and ownership split */}
       {isRealEstate && account && <PropertyDetailSection key={`property-${account.id}`} account={account} />}

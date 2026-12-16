@@ -10,6 +10,7 @@ import { useMoney } from '@/hooks/use-money'
 import { useWidthTier } from '@/hooks/use-width-tier'
 import { formatDate, formatPercent, localeFromLanguage, toDate } from '@/lib/utils'
 import type { Account, DebtInfo, LoanInstallment, LoanSummary } from '@/types/api'
+import { loanDuration } from './loan-duration'
 
 interface LoanDetailSectionProps {
   account: Pick<Account, 'id' | 'debt'>
@@ -95,17 +96,7 @@ function LoanTermsCard({ summary, debt }: { summary: LoanSummary; debt: DebtInfo
   const [measure, tier] = useWidthTier<HTMLDivElement>()
 
   const costs = [summary.totalInterestCost, summary.totalInsuranceCost, summary.fileFees].filter((cost) => cost > 0)
-  // "20 ans", "6 ans et 4 mois", "8 mois": 76 months had to be divided by the reader.
   const months = summary.totalInstallments
-  const years = Math.floor(months / 12)
-  const duration = months % 12 === 0
-    ? t('debt.durationYears', { count: years })
-    : years === 0
-      ? t('debt.durationMonths', { count: months })
-      : t('debt.durationYearsAndMonths', {
-        years: t('debt.durationYears', { count: years }),
-        months: t('debt.durationMonths', { count: months % 12 }),
-      })
 
   return (
     <Card padding={5}>
@@ -118,7 +109,7 @@ function LoanTermsCard({ summary, debt }: { summary: LoanSummary; debt: DebtInfo
         {debt?.startDate && (
           <MetadataListItem label={t('debt.startDate')}>{formatDate(debt.startDate, locale)}</MetadataListItem>
         )}
-        {months > 0 && <MetadataListItem label={t('debt.duration')}>{duration}</MetadataListItem>}
+        {months > 0 && <MetadataListItem label={t('debt.duration')}>{loanDuration(months, t)}</MetadataListItem>}
         <MetadataListItem label={t('debt.interest')}>{money.amount(summary.totalInterestCost)}</MetadataListItem>
         {summary.totalInsuranceCost > 0 && (
           <MetadataListItem label={t('debt.insurance')}>{money.amount(summary.totalInsuranceCost)}</MetadataListItem>

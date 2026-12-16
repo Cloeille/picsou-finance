@@ -737,23 +737,13 @@
       "WRITE_OFF": "Write-off"
     },
     "summary": {
-      "open": "Open",
       "closed": "Closed",
       "lent": "Lent",
-      "remaining": "Remaining",
-      "repaid": "Repaid",
-      "interestCalculated": "Interest calculated",
-      "interestDue": "Interest due",
       "principalRepaid": "Capital repaid",
-      "writtenOff": "Written off",
-      "title": "Loan summary",
-      "period": "{{from}} to {{to}}"
+      "writtenOff": "Written off"
     },
     "forecast": {
-      "title": "Forecast",
       "planTitle": "Simulator",
-      "scheduled": "Scheduled today",
-      "actual": "Actual",
       "plannedInterest": "Planned interest",
       "behind_one": "{{count}} installment behind",
       "behind_other": "{{count}} installments behind",
@@ -824,6 +814,19 @@
     "row": {
       "repaid": "{{pct}} repaid",
       "expectedBack": "due back {{date}}"
+    },
+    "facts": {
+      "lentOn": "on {{date}}",
+      "ofLoan": "{{pct}} of the loan",
+      "interest": "Interest",
+      "interestToReceive": "{{amount}} still to receive",
+      "repaidInFull": "This loan has been repaid in full."
+    },
+    "terms": "Terms",
+    "curve": {
+      "title": "Capital left",
+      "planned": "Planned",
+      "plannedDuration": "Planned term"
     }
   },
   "scpi": {

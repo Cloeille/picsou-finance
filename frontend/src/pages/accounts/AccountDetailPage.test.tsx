@@ -29,6 +29,8 @@ const hooks = vi.hoisted(() => ({
   useUpdateOwnership: vi.fn(),
   // Defaults to nothing loaded: only the property tests give it a line.
   useRealEstateSummary: vi.fn((): { data: unknown } => ({ data: undefined })),
+  // Defaults to nothing loaded: only the tests of a loan to a relative give it one.
+  usePeerLoan: vi.fn((): { data: unknown; isLoading: boolean } => ({ data: undefined, isLoading: false })),
 }))
 
 vi.mock('@/features/accounts/hooks', async (importOriginal) => {
@@ -59,6 +61,10 @@ vi.mock('@/features/accounts/hooks', async (importOriginal) => {
 })
 
 vi.mock('@/features/history/hooks', () => ({ useHistory: hooks.useHistory }))
+vi.mock('@/features/peer-loans/hooks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/peer-loans/hooks')>()),
+  usePeerLoan: hooks.usePeerLoan,
+}))
 vi.mock('@/features/family/hooks', () => ({
   useFamilyMembers: () => ({ data: [] }),
 }))
@@ -963,16 +969,49 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
     }
   })
 
-  it('leads a loan to a relative with its own section, without a balance card or a ledger', () => {
-    for (const type of ['PEER_LOAN'] as const) {
-      hooks.useAccount.mockReturnValue({ data: { ...PER_ACCOUNT, type, cashBalance: null }, isLoading: false })
-      transactionsListProps.last = null
-      const { unmount } = renderPath('/accounts/42')
-      expect(screen.queryByText('accounts.balance')).not.toBeInTheDocument()
-      expect(screen.queryByText('portfolio.value')).not.toBeInTheDocument()
-      expect(transactionsListProps.last).toBeNull()
-      unmount()
-    }
+  it('leads a loan to a relative with what is still owed and its figures, closes it from the menu, and has no ledger', async () => {
+    hooks.useAccount.mockReturnValue({ data: { ...PER_ACCOUNT, type: 'PEER_LOAN', cashBalance: null }, isLoading: false })
+    hooks.usePeerLoan.mockReturnValue({
+      data: {
+        accountId: 42, accountName: 'Jean', configured: true, principal: 2600, lentAt: '2026-02-01',
+        expectedBack: '2027-02-01', principalRemaining: 1482.48, interestAccrued: 3.66, interestReceived: 32.48,
+        principalRepaid: 1117.52, totalRepaid: 1150, writtenOff: 0, repaidPct: 43, installmentsBehind: 5,
+        repayments: [], curve: [],
+      },
+      isLoading: false,
+    })
+    transactionsListProps.last = null
+    renderPath('/accounts/42')
+
+    expect(screen.getByText('accounts.stillOwed')).toBeInTheDocument()
+    expect(screen.getByText(/1[\s\u202f\u00a0,.]482/)).toBeInTheDocument()
+    for (const id of ['lent', 'repaid', 'interest', 'back']) expect(fact(id)).not.toBeNull()
+    expect(transactionsListProps.last).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.moreActions' }))
+    expect(await screen.findByRole('menuitem', { name: 'peerLoan.actions.close' })).toBeInTheDocument()
+    // A statement of a loan to a relative is its repayments, not a balance snapshot.
+    expect(screen.queryByRole('menuitem', { name: 'accounts.snapshots' })).not.toBeInTheDocument()
+  })
+
+  it('sums up nothing for a loan to a relative without its terms, and waits for them', () => {
+    hooks.useAccount.mockReturnValue({ data: { ...PER_ACCOUNT, type: 'PEER_LOAN', cashBalance: null }, isLoading: false })
+    hooks.usePeerLoan.mockReturnValue({ data: undefined, isLoading: true })
+    const { unmount } = renderPath('/accounts/42')
+    expect(screen.queryByText('accounts.stillOwed')).not.toBeInTheDocument()
+    unmount()
+
+    hooks.usePeerLoan.mockReturnValue({
+      data: {
+        accountId: 42, accountName: 'Jean', configured: false, principal: 0, principalRemaining: 0,
+        interestAccrued: 0, interestReceived: 0, principalRepaid: 0, totalRepaid: 0, writtenOff: 0, repaidPct: 0,
+        repayments: [], curve: [],
+      },
+      isLoading: false,
+    })
+    renderPath('/accounts/42')
+    expect(screen.queryByText('accounts.stillOwed')).not.toBeInTheDocument()
+    expect(screen.queryByText('accounts.balance')).not.toBeInTheDocument()
   })
 
   it("leads a loan with what is still owed and its schedule's figures, in plain ink and without a ledger", () => {

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { TFunction } from 'i18next'
 import { makeMoneyFormatter } from '@/lib/money'
-import { formatPercent, formatShare, localeFromLanguage } from '@/lib/utils'
-import type { LoanSummary, RealEstatePropertyLine } from '@/types/api'
-import { cardFacts, investmentFacts, loanFacts, monthFlowFacts, nativeBalanceFact, propertyFacts } from './account-facts'
+import { formatLocalDate, formatPercent, formatShare, localeFromLanguage } from '@/lib/utils'
+import type { LoanSummary, PeerLoanDetail, RealEstatePropertyLine } from '@/types/api'
+import { cardFacts, investmentFacts, loanFacts, monthFlowFacts, nativeBalanceFact, peerLoanFacts, propertyFacts } from './account-facts'
 
 // The key, then what was interpolated: enough to see which text and which value were picked.
 const t = ((key: string, opts?: Record<string, unknown>) =>
@@ -166,5 +166,80 @@ describe('loanFacts', () => {
 
   it('gives nothing without a schedule', () => {
     expect(loanFacts(undefined, null, locale, t, money)).toEqual({ facts: [] })
+  })
+})
+
+describe('peerLoanFacts', () => {
+  const loan: PeerLoanDetail = {
+    accountId: 16,
+    accountName: 'Jean',
+    configured: true,
+    principal: 2600,
+    lentAt: '2026-02-01',
+    expectedBack: '2027-02-01',
+    principalRemaining: 1482.48,
+    interestAccrued: 3.66,
+    interestReceived: 32.48,
+    principalRepaid: 1117.52,
+    totalRepaid: 1150,
+    writtenOff: 0,
+    repaidPct: 43,
+    installmentsBehind: 5,
+    repayments: [],
+    curve: [],
+  }
+  const fact = (facts: { id: string }[], id: string) => facts.find((f) => f.id === id) as
+    | { label: string; value: string; detail?: string; sign?: number }
+    | undefined
+
+  it('gives what was lent and when, the capital back, the interest and the planned return, none of them coloured', () => {
+    const { facts, footnote } = peerLoanFacts(loan, locale, t, money)
+
+    expect(facts.map((f) => f.id)).toEqual(['lent', 'repaid', 'interest', 'back'])
+    expect(fact(facts, 'lent')).toMatchObject({
+      value: money.amount(2600),
+      detail: `peerLoan.facts.lentOn(${formatLocalDate('2026-02-01', locale)})`,
+    })
+    expect(fact(facts, 'repaid')).toMatchObject({
+      value: money.amount(1117.52),
+      detail: `peerLoan.facts.ofLoan(${formatPercent(43, { fractionDigits: 0 }, locale)})`,
+    })
+    // Received and still running, the second named.
+    expect(fact(facts, 'interest')).toMatchObject({
+      value: money.amount(36.14),
+      detail: `peerLoan.facts.interestToReceive(${money.amount(3.66)})`,
+    })
+    expect(fact(facts, 'back')).toMatchObject({ value: 'février 2027', detail: 'peerLoan.forecast.behind(5)' })
+    expect(facts.every((f) => !('sign' in f))).toBe(true)
+    expect(footnote).toBeUndefined()
+  })
+
+  it('says how the repayments keep to the plan only when there is one', () => {
+    const ahead = peerLoanFacts({ ...loan, installmentsBehind: -2 }, locale, t, money).facts
+    expect(fact(ahead, 'back')!.detail).toBe('peerLoan.forecast.ahead(2)')
+    const onTrack = peerLoanFacts({ ...loan, installmentsBehind: 0 }, locale, t, money).facts
+    expect(fact(onTrack, 'back')!.detail).toBe('peerLoan.forecast.onTrack')
+    const noPlan = peerLoanFacts({ ...loan, installmentsBehind: null }, locale, t, money).facts
+    expect(fact(noPlan, 'back')!.detail).toBeUndefined()
+  })
+
+  it('leaves out interest on an interest-free loan, and states nothing for one without terms', () => {
+    const free = peerLoanFacts({ ...loan, interestAccrued: 0, interestReceived: 0 }, locale, t, money).facts
+    expect(fact(free, 'interest')).toBeUndefined()
+    expect(peerLoanFacts({ ...loan, configured: false }, locale, t, money)).toEqual({ facts: [] })
+    expect(peerLoanFacts(undefined, locale, t, money)).toEqual({ facts: [] })
+  })
+
+  it('says why a closed loan is closed: written off, which deleting the write-off undoes, or repaid in full', () => {
+    const writtenOff = peerLoanFacts({ ...loan, closedAt: '2026-11-21', writtenOff: 400, interestAccrued: 0 }, locale, t, money)
+    expect(writtenOff.facts.map((f) => f.id)).toEqual(['lent', 'repaid', 'interest', 'writtenOff'])
+    expect(fact(writtenOff.facts, 'writtenOff')!.value).toBe(money.amount(400))
+    expect(writtenOff.footnote).toBe('peerLoan.closedHint')
+
+    const repaid = peerLoanFacts({ ...loan, closedAt: '2026-11-21', principalRemaining: 0 }, locale, t, money)
+    // Nothing left to receive, and no return to expect, once the loan is closed.
+    expect(fact(repaid.facts, 'interest')!.detail).toBeUndefined()
+    expect(fact(repaid.facts, 'back')).toBeUndefined()
+    expect(repaid.footnote).toBe('peerLoan.facts.repaidInFull')
   })
 })
