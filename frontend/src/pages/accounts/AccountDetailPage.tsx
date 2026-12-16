@@ -38,7 +38,7 @@ import {
   useOpenPeerLoans,
   usePeerLoan,
 } from '@/features/peer-loans/hooks'
-import { formatApiError, getErrorCode } from '@/lib/errors'
+import { formatApiError, getErrorCode, getErrorStatus } from '@/lib/errors'
 import { OwnershipEditor } from '@/components/property/OwnershipEditor'
 import { SavingsConfigSection } from '@/features/savings/SavingsConfigSection'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
@@ -90,7 +90,7 @@ export function AccountDetailPage() {
   const hasValidAccountId = Number.isFinite(accountId) && accountId > 0
   const activeSavingsTab = searchParams.get('tab') === 'config' ? 'config' : 'overview'
 
-  const { data: account, isLoading, isError, refetch } = useAccount(accountId)
+  const { data: account, isLoading, isError, error, refetch } = useAccount(accountId)
   const showHoldings = account ? HOLDING_ACCOUNT_TYPES.includes(account.type) : false
   const { data: accounts } = useAccounts()
   const updateAccount = useUpdateAccount()
@@ -299,12 +299,15 @@ export function AccountDetailPage() {
   )
 
   if (!account && !isLoading) {
+    // A 404 is an account that is gone (deleted, or never this member's): trying again would not
+    // bring it back, so it is said as missing, without the retry a failed load gets.
+    const failed = isError && getErrorStatus(error) !== 404
     return (
       <div className="space-y-4">
         <PageHeader title={t('accounts.title')} back={{ to: '/accounts' }} />
         <ErrorState
-          message={isError ? t('common.error') : t('common.notFound')}
-          onRetry={isError ? () => void refetch() : undefined}
+          message={failed ? t('common.error') : t('common.notFound')}
+          onRetry={failed ? () => void refetch() : undefined}
         />
       </div>
     )

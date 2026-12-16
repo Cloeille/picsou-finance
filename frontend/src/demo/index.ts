@@ -14,6 +14,9 @@ import type {
   PeerLoanSimulationResponse,
   PeerLoanTermsRequest,
   PreciousMetalProduct,
+  PropertyKind,
+  RealEstateMetadata,
+  RealEstateMetadataRequest,
   ScpiPosition,
   ScpiPositionRequest,
 } from '@/types/api'
@@ -387,6 +390,62 @@ handlers.set(key('PUT', '/accounts/display-order'), (config) => {
 // SCPI funds seen by a sync: the demo has no CORUM/Sofidy/Louve Invest connection.
 handlers.set(key('GET', '/scpi/funds'), () => [])
 
+const DEMO_PROPERTY_KINDS: readonly string[] = ['HOUSE', 'APARTMENT', 'BUILDING', 'LAND', 'PARKING', 'COMMERCIAL'] satisfies PropertyKind[]
+
+// A property's description, the fixture's or one added by hand, is kept until reload. The demo
+// geocodes nothing: an address it has not seen before stays without its INSEE code.
+handlers.set(key('PUT', '/accounts/:id/real-estate'), (config, { id }) => {
+  const data: RealEstateMetadataRequest = JSON.parse(config.data || '{}')
+  const current = _demoAccounts.find(a => a.id === Number(id) && a.type === 'REAL_ESTATE') ?? demoAccountNotFound()
+  const previous = current.realEstate
+  const samePlace = previous != null
+    && previous.address === (data.address ?? null)
+    && previous.postalCode === (data.postalCode ?? null)
+    && previous.city === (data.city ?? null)
+  const fees = (data.agencyFees ?? 0) + (data.notaryFees ?? 0) + (data.worksCost ?? 0)
+  const realEstate: RealEstateMetadata = {
+    purchasePrice: data.purchasePrice,
+    purchaseDate: data.purchaseDate ?? null,
+    agencyFees: data.agencyFees ?? null,
+    notaryFees: data.notaryFees ?? null,
+    worksCost: data.worksCost ?? null,
+    costBasis: data.purchasePrice + fees,
+    propertyType: data.propertyType ?? null,
+    propertyKind: DEMO_PROPERTY_KINDS.includes(data.propertyType ?? '') ? data.propertyType as PropertyKind : null,
+    category: data.category ?? null,
+    description: data.description ?? null,
+    address: data.address ?? null,
+    postalCode: data.postalCode ?? null,
+    city: data.city ?? null,
+    country: data.country ?? 'FR',
+    inseeCode: samePlace ? previous.inseeCode : null,
+    latitude: samePlace ? previous.latitude : null,
+    longitude: samePlace ? previous.longitude : null,
+    geocodeScore: samePlace ? previous.geocodeScore : null,
+    geocodedAt: samePlace ? previous.geocodedAt : null,
+    surfaceArea: data.surfaceArea ?? null,
+    landArea: data.landArea ?? null,
+    constructionYear: data.constructionYear ?? null,
+    rooms: data.rooms ?? null,
+    bedrooms: data.bedrooms ?? null,
+    bathrooms: data.bathrooms ?? null,
+    floorNumber: data.floorNumber ?? null,
+    floorsTotal: data.floorsTotal ?? null,
+    hasElevator: data.hasElevator ?? null,
+    garageCount: data.garageCount ?? null,
+    parkingCount: data.parkingCount ?? null,
+    hasGarden: data.hasGarden ?? null,
+    hasTerrace: data.hasTerrace ?? null,
+    hasBalcony: data.hasBalcony ?? null,
+    energyClass: data.energyClass ?? null,
+    valuationMode: data.valuationMode ?? 'ESTIMATED',
+    lastValuedAt: previous?.lastValuedAt ?? null,
+    rentalIncome: data.rentalIncome ?? null,
+  }
+  _demoAccounts = _demoAccounts.map(a => a.id === current.id ? { ...a, realEstate } : a)
+  return realEstate
+})
+
 // Account CRUD. Any SCPI account, the fixture's or one added by hand, takes a position.
 handlers.set(key('PUT', '/accounts/:id/scpi'), (config, { id }) => {
   const data: ScpiPositionRequest = JSON.parse(config.data || '{}')
@@ -606,8 +665,15 @@ function demoTransactionById(transactionId: number) {
     .find((transaction) => transaction.id === transactionId)
 }
 
+/** The server's answer to an account it does not hold, thrown so the adapter rejects with it. */
+function demoAccountNotFound(): never {
+  throw Object.assign(new Error('Account not found'), { response: { status: 404, data: { message: 'Account not found' } } })
+}
+
+// An id the demo does not hold answers as the server does, with a 404: an account added by hand
+// is gone after a reload, and its page said "Autre, NaN €" from an empty object.
 handlers.set(key('GET', '/accounts/:id'), (_config, { id }) =>
-  _demoAccounts.find((account) => account.id === Number(id)) ?? {})
+  _demoAccounts.find((candidate) => candidate.id === Number(id)) ?? demoAccountNotFound())
 
 handlers.set(key('GET', '/accounts/:id/peer-loan'), (_config, { id }) =>
   demoPeerLoanDetail(Number(id)))
@@ -1200,6 +1266,26 @@ handlers.set(key('GET', '/real-estate/summary'), () => ({
       endDate: demoMortgage.debt!.endDate,
     }],
   }],
+}))
+
+// A property added by hand has no price data in the demo: the estimate says its source is out of
+// reach, which is the truth here, rather than an error the member could not act on.
+handlers.set(key('POST', '/accounts/:id/valuation/refresh'), () => ({
+  status: 'PROVIDER_UNAVAILABLE',
+  mode: 'ESTIMATED',
+  appliedToBalance: false,
+  estimatedValue: null,
+  lowValue: null,
+  highValue: null,
+  pricePerSqm: null,
+  sampleSize: null,
+  confidence: null,
+  sourceYear: null,
+  provider: null,
+  scale: null,
+  valuedAt: null,
+  reindexRatio: null,
+  adjustments: [],
 }))
 
 handlers.set(key('POST', '/accounts/11/valuation/refresh'), () => ({

@@ -54,12 +54,20 @@ async function refreshWith(outcome: PropertyValuation) {
   mutate.mockImplementation((_id: number, opts: { onSuccess: (r: PropertyValuation) => void }) => {
     opts.onSuccess(outcome)
   })
-  fireEvent.click(screen.getByRole('button', { name: /property.valuation.refresh/ }))
+  fireEvent.click(screen.getByRole('button', { name: /property\.valuation\.(refresh|estimateNow)/ }))
 }
 
 describe('PropertyValuationCard', () => {
   beforeEach(() => {
     mutate.mockReset()
+  })
+
+  it('says a property just added has no estimate yet, and offers the first one', () => {
+    render(<PropertyValuationCard accountId={8} metadata={metadata()} confidence={null} />)
+
+    expect(screen.getByText('property.valuation.never')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'property.valuation.estimateNow' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'property.valuation.refresh' })).not.toBeInTheDocument()
   })
 
   it('says when the value was last estimated and how reliably, without repeating it', () => {

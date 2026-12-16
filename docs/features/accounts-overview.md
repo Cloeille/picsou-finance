@@ -443,7 +443,9 @@ weighting and EUR conversion, and appends a live point.
 - `backend-rs/migrations/V91__account_opened_at.sql`
 - `frontend/src/pages/accounts/AccountsPage.tsx` — header, type tabs, summary, category cards and the grouped list
 - `frontend/src/pages/accounts/AccountsSummaryCard.tsx` — the selection's figure, change, curve and facts; `showsCurve`
-- `frontend/src/pages/accounts/AccountDetailPage.tsx` — an account's page, laid out by its template
+- `frontend/src/pages/accounts/AccountDetailPage.tsx` — an account's page, laid out by its template;
+  an account the server answers 404 for is said missing, with no retry, and only a failed load
+  offers one
 - `frontend/src/pages/accounts/account-template.ts` — `accountTemplate`, `drawsBalanceCurve`, `monthFlows`
 - `frontend/src/pages/accounts/account-facts.ts` — an account page's facts: in its currency, the month's flows, an investment's, a card's
 - `frontend/src/components/accounts/usePinToDashboardItem.tsx` — the page menu's pin entry

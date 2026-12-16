@@ -3615,7 +3615,6 @@
       "propertyType": "Objektart",
       "category": "Kategorie",
       "description": "Beschreibung",
-      "choose": "Auswählen…",
       "unknown": "Nicht angegeben",
       "address": "Adresse",
       "street": "Straße und Hausnummer",
@@ -3630,7 +3629,6 @@
       "bedrooms": "Schlafzimmer",
       "constructionYear": "Baujahr",
       "energyClass": "Energieklasse (DPE)",
-      "details": "Details",
       "floorNumber": "Etage",
       "floorsTotal": "Etagen im Gebäude",
       "hasElevator": "Aufzug",
@@ -3653,7 +3651,8 @@
       "createTitle": "Objekt beschreiben",
       "intro": "Objektart, Wohnfläche und Adresse angeben, um die automatische Bewertung zu aktivieren.",
       "saveError": "Objekt konnte nicht gespeichert werden",
-      "bathrooms": "Badezimmer"
+      "bathrooms": "Badezimmer",
+      "categoryNone": "Nicht angegeben"
     },
     "details": {
       "title": "Merkmale",
@@ -3700,7 +3699,9 @@
         "PROVIDER_UNAVAILABLE": "Der Datendienst ist vorübergehend nicht erreichbar. Der bisherige Wert bleibt erhalten."
       },
       "lastValued": "Zuletzt geschätzt am {{date}}",
-      "applied": "Der Wert der Immobilie wurde aktualisiert."
+      "applied": "Der Wert der Immobilie wurde aktualisiert.",
+      "never": "Noch nicht geschätzt",
+      "estimateNow": "Schätzen"
     },
     "financing": {
       "title": "Finanzierung",
@@ -3759,9 +3760,22 @@
       "addressHint": "Die Adresse bestimmt die Gemeinde und ermöglicht erst die automatische Bewertung.",
       "feesHint": "Die Nebenkosten ergeben die Gesamtkosten: Der Wertzuwachs wird daran gemessen, nicht nur am Kaufpreis.",
       "notEstimable": "Für diese Objektart gibt es keinen verlässlichen Quadratmeterpreis; der Wert bleibt manuell.",
-      "error": "Immobilie konnte nicht angelegt werden"
+      "error": "Immobilie konnte nicht angelegt werden",
+      "steps": {
+        "kind": "Die Immobilie",
+        "place": "Adresse und Fläche",
+        "cost": "Kaufpreis"
+      }
     },
-    "estimatedValue": "Geschätzter Wert"
+    "estimatedValue": "Geschätzter Wert",
+    "validation": {
+      "kindRequired": "Wählen Sie die Art der Immobilie.",
+      "surfaceRequired": "Geben Sie die Wohnfläche ein: Die Schätzung braucht sie.",
+      "addressRequired": "Geben Sie die Adresse ein: Die Schätzung braucht sie.",
+      "purchasePrice": "Geben Sie den Kaufpreis ein, auch ungefähr.",
+      "wholeNumber": "Geben Sie eine ganze Zahl zwischen {{min}} und {{max}} ein.",
+      "tooLong": "Höchstens {{max}} Zeichen."
+    }
   },
   "export": {
     "sheet": {

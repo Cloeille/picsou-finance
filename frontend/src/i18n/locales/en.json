@@ -4045,7 +4045,6 @@
       "propertyType": "Property type",
       "category": "Category",
       "description": "Description",
-      "choose": "Choose…",
       "unknown": "Not set",
       "address": "Address",
       "street": "Street address",
@@ -4060,7 +4059,6 @@
       "bedrooms": "Bedrooms",
       "constructionYear": "Year built",
       "energyClass": "Energy rating (DPE)",
-      "details": "Details",
       "floorNumber": "Floor",
       "floorsTotal": "Floors in building",
       "hasElevator": "Lift",
@@ -4083,7 +4081,8 @@
       "createTitle": "Describe the property",
       "intro": "Fill in the type, living area and address to enable automatic valuation.",
       "saveError": "Could not save the property",
-      "bathrooms": "Bathrooms"
+      "bathrooms": "Bathrooms",
+      "categoryNone": "Not specified"
     },
     "details": {
       "title": "Characteristics",
@@ -4130,7 +4129,9 @@
         "PROVIDER_UNAVAILABLE": "The data service is temporarily unavailable. The previous value is kept."
       },
       "lastValued": "Last estimated on {{date}}",
-      "applied": "The property's value has been updated."
+      "applied": "The property's value has been updated.",
+      "never": "Not estimated yet",
+      "estimateNow": "Estimate"
     },
     "financing": {
       "title": "Financing",
@@ -4189,9 +4190,22 @@
       "addressHint": "The address locates the municipality and is what makes automatic valuation possible.",
       "feesHint": "Fees make up the total cost: gain is measured against that, not against the purchase price alone.",
       "notEstimable": "This property type has no reliable price per m², so its value stays manually entered.",
-      "error": "Could not create the property"
+      "error": "Could not create the property",
+      "steps": {
+        "kind": "The property",
+        "place": "Address and area",
+        "cost": "Purchase price"
+      }
     },
-    "estimatedValue": "Estimated value"
+    "estimatedValue": "Estimated value",
+    "validation": {
+      "kindRequired": "Choose the kind of property.",
+      "surfaceRequired": "Enter the living area: the estimate needs it.",
+      "addressRequired": "Enter the address: the estimate needs it.",
+      "purchasePrice": "Enter the purchase price, even a rough one.",
+      "wholeNumber": "Enter a whole number between {{min}} and {{max}}.",
+      "tooLong": "{{max}} characters at most."
+    }
   },
   "export": {
     "sheet": {

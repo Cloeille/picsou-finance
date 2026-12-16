@@ -64,3 +64,35 @@ describe('demo account added by hand', () => {
     })
   })
 })
+
+describe('demo property added by hand', () => {
+  it('stores its description, keeps the located town while the address holds, and adds the fees to its cost', async () => {
+    const created = await call<Account>('POST', '/accounts', { data: { name: 'Example house', type: 'REAL_ESTATE', currency: 'EUR', isManual: true } })
+    const description = {
+      propertyType: 'HOUSE', address: '1 rue Exemple', postalCode: '75001', city: 'Paris', surfaceArea: 95.5,
+      rooms: 4, purchasePrice: 320000, notaryFees: 24800, valuationMode: 'ESTIMATED',
+    }
+
+    await call('PUT', `/accounts/${created.id}/real-estate`, { data: description })
+    expect((await call<Account>('GET', `/accounts/${created.id}`)).realEstate).toMatchObject({
+      propertyType: 'HOUSE', propertyKind: 'HOUSE', surfaceArea: 95.5, rooms: 4, costBasis: 344800, country: 'FR',
+    })
+
+    // A kind the server cannot read is kept as typed, with no kind of its own.
+    await call('PUT', `/accounts/${created.id}/real-estate`, { data: { ...description, propertyType: 'Duplex' } })
+    expect((await call<Account>('GET', `/accounts/${created.id}`)).realEstate).toMatchObject({
+      propertyType: 'Duplex', propertyKind: null,
+    })
+  })
+
+  it('refuses to describe an account it does not hold', async () => {
+    await expect(call('PUT', '/accounts/987654321/real-estate', { data: { purchasePrice: 1 } }))
+      .rejects.toMatchObject({ response: { status: 404 } })
+  })
+})
+
+describe('demo account the demo does not hold', () => {
+  it('answers 404, as the server does, rather than an empty account the page cannot draw', async () => {
+    await expect(call('GET', '/accounts/987654321')).rejects.toMatchObject({ response: { status: 404 } })
+  })
+})

@@ -739,6 +739,18 @@ describe('AccountDetailPage back control', () => {
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/accounts')
     expect(screen.getByText('common.error')).toBeInTheDocument()
   })
+
+  it('says an account the server no longer has is missing, with no retry that could not bring it back', () => {
+    hooks.useAccount.mockReturnValue({
+      data: undefined, isLoading: false, isError: true, error: { response: { status: 404 } }, refetch: vi.fn(),
+    })
+
+    renderDetail()
+
+    expect(screen.getByText('common.notFound')).toBeInTheDocument()
+    expect(screen.queryByText('common.error')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /common\.retry/ })).not.toBeInTheDocument()
+  })
 })
 
 describe('AccountDetailPage holdings and route-id query gating', () => {

@@ -3615,7 +3615,6 @@
       "propertyType": "Tipo de inmueble",
       "category": "Categoría",
       "description": "Descripción",
-      "choose": "Elegir…",
       "unknown": "Sin especificar",
       "address": "Dirección",
       "street": "Dirección postal",
@@ -3630,7 +3629,6 @@
       "bedrooms": "Dormitorios",
       "constructionYear": "Año de construcción",
       "energyClass": "Clase energética (DPE)",
-      "details": "Detalles",
       "floorNumber": "Planta",
       "floorsTotal": "Plantas del edificio",
       "hasElevator": "Ascensor",
@@ -3653,7 +3651,8 @@
       "createTitle": "Describir el inmueble",
       "intro": "Indica el tipo, la superficie y la dirección para activar la estimación automática.",
       "saveError": "No se pudo guardar el inmueble",
-      "bathrooms": "Baños"
+      "bathrooms": "Baños",
+      "categoryNone": "Sin precisar"
     },
     "details": {
       "title": "Características",
@@ -3700,7 +3699,9 @@
         "PROVIDER_UNAVAILABLE": "El servicio de datos no está disponible temporalmente. Se conserva el valor anterior."
       },
       "lastValued": "Última estimación el {{date}}",
-      "applied": "El valor del inmueble se ha actualizado."
+      "applied": "El valor del inmueble se ha actualizado.",
+      "never": "Aún sin estimar",
+      "estimateNow": "Estimar"
     },
     "financing": {
       "title": "Financiación",
@@ -3759,9 +3760,22 @@
       "addressHint": "La dirección localiza el municipio y es lo que permite la estimación automática.",
       "feesHint": "Los gastos forman el coste total: la plusvalía se mide sobre ese total, no solo sobre el precio de compra.",
       "notEstimable": "Este tipo de inmueble no tiene un precio por m² fiable; su valor se introduce manualmente.",
-      "error": "No se pudo crear el inmueble"
+      "error": "No se pudo crear el inmueble",
+      "steps": {
+        "kind": "El inmueble",
+        "place": "Dirección y superficie",
+        "cost": "Precio de compra"
+      }
     },
-    "estimatedValue": "Valor estimado"
+    "estimatedValue": "Valor estimado",
+    "validation": {
+      "kindRequired": "Elija el tipo de inmueble.",
+      "surfaceRequired": "Indique la superficie: la estimación la necesita.",
+      "addressRequired": "Indique la dirección: la estimación la necesita.",
+      "purchasePrice": "Indique el precio de compra, aunque sea aproximado.",
+      "wholeNumber": "Indique un número entero entre {{min}} y {{max}}.",
+      "tooLong": "{{max}} caracteres como máximo."
+    }
   },
   "export": {
     "sheet": {
