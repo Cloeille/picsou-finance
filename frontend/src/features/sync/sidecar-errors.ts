@@ -112,7 +112,11 @@ export function formatSidecarError(t: Translate, prefix: string, error: unknown,
       ? t(`${prefix}.errors.${action}RetryAfter`, { minutes: Math.ceil(seconds / 60) })
       : t(`${prefix}.errors.${action}`)
   }
-  const fallback = status != null && status >= 500 && status < 600 ? 'common.errors.serverError' : `${prefix}.errors.serverError`
+  // Groupama's provider message explicitly says its portal was unreachable.
+  // Reserve it for a typed upstream failure on 5xx responses.
+  const fallback = prefix === 'sync.groupamaEs' && status != null && status >= 500 && status < 600
+    ? 'common.errors.serverError'
+    : `${prefix}.errors.serverError`
   return sidecarErrorMessage(t, prefix, operation, code) ?? t(fallback)
 }
 

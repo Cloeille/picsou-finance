@@ -42,6 +42,14 @@ describe('formatSidecarError', () => {
     expect(formatSidecarError(t, 'sync.groupamaEs', failure('UPSTREAM_UNAVAILABLE'))).toBe('sync.groupamaEs.errors.serverError')
   })
 
+  it('keeps existing provider messages for unrecognized server errors', () => {
+    const error = { response: { status: 500, data: { code: 'NEW_CODE', detail: 'private bank detail' } } }
+    expect(formatSidecarError(t, 'sync.groupamaEs', error)).toBe('common.errors.serverError')
+    for (const prefix of ['sync.bnp', 'sync.caisseEpargne', 'sync.amundi']) {
+      expect(formatSidecarError(t, prefix, error)).toBe(`${prefix}.errors.serverError`)
+    }
+  })
+
   it('only describes a failed import when the request was a sync', () => {
     const error = { response: { status: 500, data: { code: 'INTERNAL_ERROR' } } }
     expect(formatSidecarError(t, 'sync.bnp', error)).toBe('common.errors.serverError')
