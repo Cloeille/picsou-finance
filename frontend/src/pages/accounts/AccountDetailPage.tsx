@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useMemo } from 'react'
+import { useCallback, useEffect, useState, useRef, useMemo } from 'react'
 import { toast } from 'sonner'
 import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
@@ -8,7 +8,8 @@ import {
   useUpdateTransaction, useUpdateHolding, useDeleteHolding, useImportTRTransactions,
   useUpdateAccount, useDeleteAccount, useUpdateDebtMetadata, useRealEstateSummary, useLoanSummary, holdingToPortfolioLine,
 } from '@/features/accounts/hooks'
-import { useCategories, useCategorize, useMerchantLogoUrl } from '@/features/budget/hooks'
+import { useCategories, useMerchantLogoUrl } from '@/features/budget/hooks'
+import { useFileOperations } from '@/pages/budget/useFileOperations'
 import { useHistory } from '@/features/history/hooks'
 import { HoldingsTable } from '@/components/shared/HoldingsTable'
 import { HoldingDetailSheet } from '@/components/shared/HoldingDetailSheet'
@@ -128,7 +129,6 @@ export function AccountDetailPage() {
   const closePeerLoan = useClosePeerLoanItem(accountId, peerLoanTemplate && account?.isOwner !== false)
   const { data: savingsSuggestions } = useSavingsSuggestions()
   const { data: categories } = useCategories()
-  const categorizeMutation = useCategorize()
   const logoUrlFor = useMerchantLogoUrl()
 
   const [showHistory, setShowHistory] = useState(false)
@@ -283,9 +283,9 @@ export function AccountDetailPage() {
     }
   }
 
-  function handleCategorize(txId: number, categoryId: number) {
-    categorizeMutation.mutate({ id: txId, data: { categoryId, createRule: false } })
-  }
+  // As on the Budget's operations: filed at once, with Undo in the notice.
+  const { fileById } = useFileOperations(categories)
+  const handleCategorize = useCallback((tx: Transaction, categoryId: number) => fileById([tx], String(categoryId)), [fileById])
 
   // The figure's curve: the account's own line of the history the Accounts page draws. Loading,
   // it is null; once loaded, an account without readings has an empty one.
@@ -830,7 +830,7 @@ export function AccountDetailPage() {
             setDeleteAccountError(null)
           }
         }}
-        title={t('accounts.deleteAccount')}
+        title={t('accounts.deleteTitle', { name: account?.name ?? '' })}
         description={
           deletionImpact?.removesConnection
             ? `${t('accounts.deleteConfirm')} ${t('accounts.deleteRemovesConnection', { connection: deletionImpact.connectionLabel })}`

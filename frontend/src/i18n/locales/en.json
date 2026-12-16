@@ -226,7 +226,6 @@
     }
   },
   "transactions": {
-    "detail": "Transaction detail",
     "account": "Account",
     "filterFrom": "From",
     "filterTo": "To",
@@ -268,8 +267,7 @@
     "title": "Accounts",
     "addAccount": "Add account",
     "editAccount": "Edit account",
-    "deleteAccount": "Delete account",
-    "deleteConfirm": "Delete this account and all its data?",
+    "deleteConfirm": "Its operations and history will be erased from Picsou for good. Nothing changes at your bank.",
     "deleteRemovesConnection": "The {{connection}} connection is removed with it and will stop syncing.",
     "noAccounts": "No accounts",
     "balance": "Balance",
@@ -364,7 +362,6 @@
       "yearTotal": "over 12 months"
     },
     "snapshots": "Monthly snapshots",
-    "changeCategory": "Change category",
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",
     "importSuccess_other": "{{count}} transactions imported",
@@ -428,7 +425,8 @@
       "columns": "Value and unrealised gain",
       "search": "Search holdings",
       "priceFrom": "Last known price: {{date}}"
-    }
+    },
+    "deleteTitle": "Delete {{name}}?"
   },
   "analysis": {
     "title": "Analysis",

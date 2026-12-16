@@ -255,8 +255,7 @@
     "title": "Konten",
     "addAccount": "Konto hinzufügen",
     "editAccount": "Konto bearbeiten",
-    "deleteAccount": "Konto löschen",
-    "deleteConfirm": "Dieses Konto und alle zugehörigen Daten löschen?",
+    "deleteConfirm": "Seine Buchungen und sein Verlauf werden endgültig aus Picsou gelöscht. Bei Ihrer Bank ändert sich nichts.",
     "deleteRemovesConnection": "Die Verbindung {{connection}} wird mit entfernt und synchronisiert nicht mehr.",
     "noAccounts": "Keine Konten",
     "balance": "Saldo",
@@ -394,7 +393,6 @@
       "success": "Export abgeschlossen: {{filename}}",
       "empty": "Keine Konten zum Exportieren"
     },
-    "changeCategory": "Change category",
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",
     "importSuccess_other": "{{count}} transactions imported",
@@ -415,7 +413,8 @@
       "columns": "Wert und nicht realisierter Gewinn",
       "search": "Positionen durchsuchen",
       "priceFrom": "Letzter bekannter Kurs: {{date}}"
-    }
+    },
+    "deleteTitle": "{{name}} löschen?"
   },
   "analysis": {
     "title": "Analyse",
@@ -3836,7 +3835,6 @@
     }
   },
   "transactions": {
-    "detail": "Transaction detail",
     "account": "Account",
     "filterFrom": "From",
     "filterTo": "To",

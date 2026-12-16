@@ -21,7 +21,7 @@ const hooks = vi.hoisted(() => ({
   useHistory: vi.fn(),
   useSavingsSuggestions: vi.fn(),
   useCategories: vi.fn(),
-  useCategorize: vi.fn(),
+  useCategorizeMany: vi.fn(),
   useMerchantLogoUrl: vi.fn(),
   // Defaults to no schedule: only the loan tests give it one.
   useLoanSummary: vi.fn((): { data: unknown; isLoading: boolean; isError?: boolean } => ({ data: undefined, isLoading: false })),
@@ -76,7 +76,7 @@ vi.mock('@/features/savings/hooks', () => ({
 }))
 vi.mock('@/features/budget/hooks', () => ({
   useCategories: hooks.useCategories,
-  useCategorize: hooks.useCategorize,
+  useCategorizeMany: hooks.useCategorizeMany,
   useMerchantLogoUrl: hooks.useMerchantLogoUrl,
 }))
 vi.mock('react-i18next', () => ({
@@ -227,7 +227,7 @@ describe('AccountDetailPage PER balance', () => {
     })
     hooks.useSavingsSuggestions.mockReturnValue({ data: [] })
     hooks.useCategories.mockReturnValue({ data: [] })
-    hooks.useCategorize.mockReturnValue(mutation())
+    hooks.useCategorizeMany.mockReturnValue(mutation())
     hooks.useMerchantLogoUrl.mockReset().mockReturnValue(() => null)
     transactionsListProps.last = null
   })
@@ -401,7 +401,7 @@ describe('AccountDetailPage card statement', () => {
     hooks.useHistory.mockReturnValue({ data: [] })
     hooks.useSavingsSuggestions.mockReturnValue({ data: [] })
     hooks.useCategories.mockReturnValue({ data: [] })
-    hooks.useCategorize.mockReturnValue(mutation())
+    hooks.useCategorizeMany.mockReturnValue(mutation())
     hooks.useMerchantLogoUrl.mockReset().mockReturnValue(() => null)
   })
 
@@ -463,7 +463,7 @@ describe('AccountDetailPage loan ownership editor', () => {
     hooks.useHistory.mockReturnValue({ data: [] })
     hooks.useSavingsSuggestions.mockReturnValue({ data: [] })
     hooks.useCategories.mockReturnValue({ data: [] })
-    hooks.useCategorize.mockReturnValue(mutation())
+    hooks.useCategorizeMany.mockReturnValue(mutation())
     hooks.useMerchantLogoUrl.mockReset().mockReturnValue(() => null)
     // No debt details: the summary call answers 404 (issue #550).
     hooks.useLoanSummary.mockReturnValue({ data: undefined, isLoading: false, isError: true })
@@ -514,7 +514,7 @@ describe('AccountDetailPage savings tab query param', () => {
     hooks.useHistory.mockReturnValue({ data: [] })
     hooks.useSavingsSuggestions.mockReturnValue({ data: [] })
     hooks.useCategories.mockReturnValue({ data: [] })
-    hooks.useCategorize.mockReturnValue(mutation())
+    hooks.useCategorizeMany.mockReturnValue(mutation())
     hooks.useMerchantLogoUrl.mockReset().mockReturnValue(() => null)
     transactionsListProps.last = null
   })
@@ -569,7 +569,7 @@ describe('AccountDetailPage CSV import eligibility', () => {
     hooks.useHistory.mockReturnValue({ data: [] })
     hooks.useSavingsSuggestions.mockReturnValue({ data: [] })
     hooks.useCategories.mockReturnValue({ data: [] })
-    hooks.useCategorize.mockReturnValue(mutation())
+    hooks.useCategorizeMany.mockReturnValue(mutation())
     hooks.useMerchantLogoUrl.mockReset().mockReturnValue(() => null)
     hooks.useLoanSummary.mockReturnValue({ data: undefined, isLoading: false, isError: true })
     hooks.useOwnership.mockReturnValue({ data: LOAN_OWNERSHIP, isLoading: false })
@@ -624,7 +624,7 @@ describe('AccountDetailPage back control', () => {
     hooks.useHistory.mockReturnValue({ data: [] })
     hooks.useSavingsSuggestions.mockReturnValue({ data: [] })
     hooks.useCategories.mockReturnValue({ data: [] })
-    hooks.useCategorize.mockReturnValue(mutation())
+    hooks.useCategorizeMany.mockReturnValue(mutation())
     hooks.useMerchantLogoUrl.mockReset().mockReturnValue(() => null)
   })
 
@@ -691,7 +691,7 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
     hooks.useHistory.mockReset().mockReturnValue({ data: [] })
     hooks.useSavingsSuggestions.mockReturnValue({ data: [] })
     hooks.useCategories.mockReturnValue({ data: [] })
-    hooks.useCategorize.mockReturnValue(mutation())
+    hooks.useCategorizeMany.mockReturnValue(mutation())
     hooks.useMerchantLogoUrl.mockReset().mockReturnValue(() => null)
     hooks.useLoanSummary.mockReturnValue({ data: undefined, isLoading: false, isError: false })
     hooks.useOwnership.mockReturnValue({ data: undefined, isLoading: false })
@@ -869,7 +869,7 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
     expect(await screen.findByRole('menuitem', { name: 'pin-to-home' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'accounts.snapshots' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('menuitem', { name: 'common.delete' }))
-    expect(screen.getByTestId('confirm-dialog')).toHaveTextContent('accounts.deleteAccount')
+    expect(screen.getByTestId('confirm-dialog')).toHaveTextContent('accounts.deleteTitle')
   })
 
   it('leaves a co-owner only the pin, their own display choice', async () => {
