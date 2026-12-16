@@ -29,18 +29,18 @@ colors:
   focus-ring: "oklch(0.471 0.094 166.5)"
 typography:
   display:
-    fontFamily: "'DM Sans Variable', sans-serif"
+    fontFamily: "'Picsou Text', 'Hubot Sans Variable', sans-serif"
     fontWeight: 700
   heading:
     fontFamily: "'Libre Franklin Variable', sans-serif"
     fontWeight: 700
   body:
-    fontFamily: "'DM Sans Variable', sans-serif"
+    fontFamily: "'Picsou Text', 'Hubot Sans Variable', sans-serif"
     fontSize: "0.875rem"
     fontWeight: 400
     lineHeight: 1.6
   label:
-    fontFamily: "'DM Sans Variable', sans-serif"
+    fontFamily: "'Picsou Text', 'Hubot Sans Variable', sans-serif"
     fontSize: "0.875rem"
     fontWeight: 500
   card-title:
@@ -74,7 +74,7 @@ The system rejects the four traps named in PRODUCT.md. It is not generic fintech
 
 Density is earned, never default. A surface earns its whitespace; a figure earns its presence. The palette is restrained — one deep emerald (`#0B6B4F`) carries the brand, pure white and neutral grays carry everything else, and a matching emerald chart ramp renders ordered series. Components are flat by default: depth is conveyed by tonal layering and a hairline border, never by drop shadows. Motion is present where it carries feedback (a press, a sync, a value change) and silent everywhere else.
 
-**Key Characteristics:** restrained palette, flat surfaces with hairline borders, two-family sans typographic hierarchy (Libre Franklin for logo and headings, DM Sans for everything else), calm motion, WCAG AA with AAA on every figure the user came to read.
+**Key Characteristics:** restrained palette, flat surfaces with hairline borders, two-family sans typographic hierarchy (Libre Franklin for logo, headings and figures, Hubot Sans for the words around them), calm motion, WCAG AA with AAA on every figure the user came to read.
 
 ## 2. Colors: The Vault Palette
 
@@ -105,22 +105,24 @@ One deep emerald, honest neutrals, and a reserved growth ramp for charts. The pa
 
 ## 3. Typography
 
-**Heading & Logo Font:** Libre Franklin Variable (`'Libre Franklin Variable', sans-serif`, `--font-heading`, `@fontsource-variable/libre-franklin`)
-**Body, Figures & UI Font:** DM Sans Variable (`'DM Sans Variable', sans-serif`, `--font-sans` and `--font-mono`, `@fontsource-variable/dm-sans`)
+**Heading, Logo & Figure Font:** Libre Franklin Variable (`'Libre Franklin Variable', sans-serif`, `--font-heading`, `@fontsource-variable/libre-franklin`)
+**Body & UI Font:** Picsou Text (`'Picsou Text', 'Hubot Sans Variable', sans-serif`, `--font-sans` and `--font-mono`): Hubot Sans Variable (`@fontsource-variable/hubot-sans`) for letters, with Libre Franklin's figures
 
 Both families are licensed under the SIL Open Font License and bundled locally with the application — never loaded from Google Fonts or any external CDN.
 
-**Character:** Two complementary sans-serif variable faces split structural framing from reading and numbers. **Libre Franklin** anchors the brand wordmark and every title (`h1`–`h3`, `PageHeader`, `CardTitle` / `cn-card-title`, `DialogTitle`, `SheetTitle`, and section headings) with calm editorial authority and restrained negative tracking (`-0.015em` on headings, `-0.01em` on card titles). **DM Sans** carries everything else — prose, dense financial tables, buttons, inputs, chart axes, and tabular monetary amounts (`tabular-nums`) — staying crisp and effortless at `text-sm` (`0.875rem`). Hierarchy comes from weight and size across these two faces; a third family is never introduced.
+**Character:** Two complementary sans-serif variable faces. **Libre Franklin** anchors the brand wordmark and every title (`h1`–`h3`, `PageHeader`, `CardTitle` / `cn-card-title`, `DialogTitle`, `SheetTitle`, and section headings) with calm editorial authority and restrained negative tracking (`-0.015em` on headings, `-0.01em` on card titles). **Hubot Sans** carries the words — prose, dense financial tables, buttons, inputs, chart axes — and stays open and legible at `text-sm` (`0.875rem`).
+
+**Picsou Text** is the text face the app actually sets: Hubot Sans for letters, Libre Franklin for the figures (`0`–`9`), `%`, `+`, `−` and `€`, joined by two `@font-face` rules with a `unicode-range` in `frontend/src/index.css`. Hubot Sans slashes every zero, in all of its features and stylistic sets, and a slashed zero in an amount reads as a struck figure; Libre Franklin's figures are plain, with tabular forms (`tabular-nums`). Both rules reuse the files the `@fontsource` packages already bundle. Hierarchy comes from weight and size across these two faces; a third family is never introduced.
 
 ### Hierarchy
-- **Display** (DM Sans 700, page scale via clamp, 1.1, `tabular-nums`): reserved for the single most prominent figure on a screen — a net-worth headline, a dashboard total. Never more than one per view.
+- **Display** (Picsou Text 700, page scale via clamp, 1.1, `tabular-nums`): reserved for the single most prominent figure on a screen — a net-worth headline, a dashboard total. Never more than one per view.
 - **Headline** (Libre Franklin 700, ~1.5–1.875rem, 1.2, `-0.015em`): page and section titles via `PageHeader` and `h1`–`h3`. Sets the frame for what the user is looking at.
 - **Card Title** (Libre Franklin 600, 1rem, `-0.01em`): the `cn-card-title` / `CardTitle` utility — compact, semibold, confident. Card headers do not shout; they label.
-- **Body** (DM Sans 400, 0.875rem, 1.6 / `text-sm/relaxed`): the default reading size. Tables, descriptions, transaction rows. Line height relaxed enough for scanning.
-- **Label** (DM Sans 500, 0.875rem): button text, nav labels, form labels. Medium weight to read as an affordance without bulk.
+- **Body** (Picsou Text 400, 0.875rem, 1.6 / `text-sm/relaxed`): the default reading size. Tables, descriptions, transaction rows. Line height relaxed enough for scanning.
+- **Label** (Picsou Text 500, 0.875rem): button text, nav labels, form labels. Medium weight to read as an affordance without bulk.
 
 ### Named Rules
-**The Two-Family Rule.** Exactly two bundled typefaces: Libre Franklin for the logo and headings (`--font-heading`), DM Sans for everything else (`--font-sans`, `--font-mono`). Hierarchy is built from weight and size, never from a third typeface, and no font is ever fetched from a remote CDN. One decorative exception exists: the setup wizard's "Hello" greeting (`HelloGreeting.tsx`, `.font-homemade` in `setup.css`) uses a handwritten face, self-hosted when `frontend/public/fonts/HomemadeApple-Regular.woff2` is present and a system cursive otherwise. It is never used for interface text.
+**The Two-Family Rule.** Exactly two bundled typefaces: Libre Franklin for the logo, headings and figures (`--font-heading`, and the figures of Picsou Text), Hubot Sans for everything else (`--font-sans`, `--font-mono`, through Picsou Text). Hierarchy is built from weight and size, never from a third typeface, and no font is ever fetched from a remote CDN. One decorative exception exists: the setup wizard's "Hello" greeting (`HelloGreeting.tsx`, `.font-homemade` in `setup.css`) uses a handwritten face, self-hosted when `frontend/public/fonts/HomemadeApple-Regular.woff2` is present and a system cursive otherwise. It is never used for interface text.
 
 **The Small-Bold Rule.** Card titles stay compact at 1rem / 600 weight (`cn-card-title`). Resist the urge to enlarge them. The grid of confident small labels is what makes the dashboard scannable; oversized titles fragment the rhythm.
 
@@ -179,7 +181,7 @@ Shape, sizing and variants are defined in `frontend/src/components/ui/{button,ba
 - **Do** use the Growth Green family *only* in charts and for positive financial movement.
 - **Do** keep cards flat at rest — a hairline border (`border border-border/60`) defines the edge, no shadow.
 - **Do** reserve shadows for elements that physically float (dialogs, sheets, popovers), and keep them soft and diffuse.
-- **Do** use only the two bundled typefaces — Libre Franklin Variable for the logo and headings, DM Sans Variable for everything else — and build hierarchy from weight and size.
+- **Do** use only the two bundled typefaces — Libre Franklin Variable for the logo, headings and figures, Hubot Sans Variable for everything else — and build hierarchy from weight and size.
 - **Do** respect `prefers-reduced-motion` — it is enforced globally in the base stylesheet, and feature motion must work inside that net.
 - **Do** make charts distinguishable beyond hue: the Growth Green ramp steps lightness, never relying on hue alone.
 
@@ -191,7 +193,7 @@ Shape, sizing and variants are defined in `frontend/src/components/ui/{button,ba
 - **Don't** use colored drop shadows or glows as decoration. A shadow that does not say "this floats" does not exist.
 - **Don't** use `border-left` or `border-right` greater than 1px as a colored stripe accent. Full borders or background tints only.
 - **Don't** apply `background-clip: text` with a gradient. Emphasis comes from weight or size, never from gradient text.
-- **Don't** introduce a third typeface or load fonts from an external CDN. Libre Franklin for headings and logo, DM Sans for everything else — weights and sizes carry the rest of the hierarchy.
+- **Don't** introduce a third typeface or load fonts from an external CDN. Libre Franklin for headings, logo and figures, Hubot Sans for everything else — weights and sizes carry the rest of the hierarchy.
 - **Don't** use yellow or amber UI chrome (banners, badges, alerts, cards, buttons) or bare `variant="link"` buttons.
 - **Don't** ship OS-native `<select>` popups, native `<details>` triangles, unframed full-height `EmptyState` voids, or permanent validation hints when a form is already valid.
 - **Don't** enlarge card titles past 1rem. The grid of confident small labels is what makes the dashboard scannable.

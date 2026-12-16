@@ -14,7 +14,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@fontsource-variable/dm-sans": "^5.3.1",
+    "@fontsource-variable/hubot-sans": "^5.3.1",
     "@fontsource-variable/libre-franklin": "^5.3.1",
     "@hookform/resolvers": "^7.0.13",
     "@novnc/novnc": "1.7.0",

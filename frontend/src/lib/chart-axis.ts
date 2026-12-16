@@ -7,8 +7,12 @@ export const AXIS_PROPS = { tickLine: false, axisLine: false, tickMargin: 8 } as
 /** `AXIS_PROPS` without the tick margin, for the few axes that keep Recharts' default. */
 export const AXIS_PROPS_FLUSH = { tickLine: false, axisLine: false } as const
 
-/** Upper bound of one tick glyph's advance at the charts' `text-xs` (12px DM Sans). */
-const TICK_CHAR_PX = 7.5
+/**
+ * Upper bound of one tick glyph's advance at the charts' `text-xs` (12px Picsou Text). Its
+ * figures are Libre Franklin's, up to 8.3px wide at weight 500; letters, spaces and separators
+ * are narrower, so a label never outgrows its length times this.
+ */
+const TICK_CHAR_PX = 8.5
 
 /** Share of the plotted span left empty above and below the curve on a fitted axis. */
 const FIT_PADDING = 0.1

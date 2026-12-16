@@ -1,15 +1,40 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/dm-sans";
+@import "@fontsource-variable/hubot-sans";
 @import "@fontsource-variable/libre-franklin";
+
+/* "Picsou Text", the text face: Hubot Sans for letters, Libre Franklin for figures. Hubot Sans
+   slashes every zero, in all its features and stylistic sets, so "3 200 €" would read with
+   struck zeros; the figures, %, +, − and € come from the heading face instead, which keeps the
+   two-family rule and has tabular figures. A browser matches same-family rules from the last
+   declared, so the figure rule must stay below the letter rule. Both reuse the files the
+   @fontsource imports above already bundle, so nothing is downloaded twice. Outside these
+   ranges (Latin Extended, Vietnamese), --font-sans falls back to the full Hubot Sans. The two
+   rules share one weight range, or a weight only one of them covers would drop the other. */
+@font-face {
+  font-family: 'Picsou Text';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  src: url('../node_modules/@fontsource-variable/hubot-sans/files/hubot-sans-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Picsou Text';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  src: url('../node_modules/@fontsource-variable/libre-franklin/files/libre-franklin-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0030-0039, U+0025, U+002B, U+2212, U+20AC;
+}
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
     --font-heading: 'Libre Franklin Variable', sans-serif;
     --font-mono: var(--font-sans);
-    --font-sans: 'DM Sans Variable', sans-serif;
+    --font-sans: 'Picsou Text', 'Hubot Sans Variable', sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);

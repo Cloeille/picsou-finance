@@ -19,7 +19,9 @@ const pnlTick = (v: number) => {
 // What Recharts leaves the tick text: the axis width minus `tickMargin` (8) and the default
 // `tickSize` (6), which offsets the text even when `tickLine={false}`.
 const textRoom = (width: number) => width - 8 - 6
-const labelPx = (label: string) => label.length * 7.5
+// Widest Picsou Text figure at 12px (Libre Franklin's, 8.3px at weight 500), rounded up: a label
+// of figures only is the worst case.
+const labelPx = (label: string) => label.length * 8.5
 
 /** The Y tick labels Recharts actually draws for a series, through a default axis. */
 function renderedTicks(values: number[], format: (value: number) => string): string[] {
