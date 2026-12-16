@@ -35,8 +35,8 @@ vi.mock('react-i18next', () => ({
     i18n: { resolvedLanguage: 'fr', language: 'fr' },
   }),
 }))
-vi.mock('./WealthChart', () => ({
-  WealthChart: (props: { points: { t: number; total: number }[] }) => {
+vi.mock('@/components/shared/ValueChart', () => ({
+  ValueChart: (props: { points: { t: number; total: number }[] }) => {
     wealthChartSpy(props)
     return <div data-testid="wealth-chart" />
   },

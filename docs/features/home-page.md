@@ -19,7 +19,7 @@ queries): three columns from about 1040 px of content, two from about 670 px, on
   button. Below 40rem of header width the period fills its row and the sync button keeps its icon.
 - **Wealth card** (`WealthCard`). A Net / Gross / Financial segmented control with an explanation,
   the figure, its change over the period named with that period ("+40 444 € (+15,9 %) over 12
-  months"), the curve (`WealthChart`) and, when there is debt, what the member owns, owes and
+  months"), the curve (`ValueChart`, shared with the accounts page) and, when there is debt, what the member owns, owes and
   repays each month. The change is the figure minus the first reading inside the period. With
   fewer than two readings, no change is claimed and no curve is drawn.
 - **To do** (`TodoCard`, built by `buildTodo` in `home-todo.ts`), in order of urgency: one line for
@@ -55,9 +55,10 @@ and All filters: they detail one family of accounts, which is what that page fil
 ### Key files
 
 - `frontend/src/pages/dashboard/DashboardPage.tsx` — page, period and mode state, lazy dialogs
-- `frontend/src/pages/dashboard/WealthCard.tsx`, `WealthChart.tsx` — figure, change, curve
+- `frontend/src/pages/dashboard/WealthCard.tsx` — figure, change, curve
+- `frontend/src/components/shared/ValueChart.tsx` — one amount over time, also on the accounts page
 - `frontend/src/pages/dashboard/wealth-mode.ts` — accounts each mode adds up
-- `frontend/src/pages/dashboard/home-period.ts` — period start, history months, points in range
+- `frontend/src/lib/periods.ts` — period start, history months, points in range, shared with the accounts page
 - `frontend/src/pages/dashboard/home-todo.ts`, `TodoCard.tsx` — the to-do list
 - `frontend/src/pages/dashboard/MonthCard.tsx` — the current cycle
 - `frontend/src/pages/dashboard/AllocationCard.tsx`, `home-allocation.ts` — the allocation
@@ -110,7 +111,7 @@ goalSummaries ─► GoalsCard          liabilities ─► LiabilitiesCard
 
 - `DashboardPage.test.tsx` — modes, period, balance sheet, to-do links, goals (pace, order,
   empty state), debts card, loading and error, lazy dialogs
-- `MonthCard.test.tsx`, `WealthChart.test.tsx`, `home-period.test.ts`, `home-todo.test.ts`,
+- `MonthCard.test.tsx`, `ValueChart.test.tsx`, `periods.test.ts`, `home-todo.test.ts`,
   `home-allocation.test.ts`, `LiabilitiesCard.test.tsx`, `FavouriteAccounts.test.tsx`
 - `AccountsPage.test.tsx` — the property summary under Real estate, the positions under All
 - `chart-axis.test.tsx` — calendar ticks and labels

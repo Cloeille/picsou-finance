@@ -6,14 +6,14 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
 import { TrendDown, TrendUp } from '@phosphor-icons/react'
+import { ValueChart } from '@/components/shared/ValueChart'
 import { useHistory } from '@/features/history/hooks'
 import { useMoney } from '@/hooks/use-money'
 import { signedAmountClass } from '@/lib/money'
+import { historyMonths, pointsInRange, type Period } from '@/lib/periods'
 import { cn, formatPercent } from '@/lib/utils'
 import type { DashboardData } from '@/types/api'
-import { historyMonths, pointsInRange, type HomeRange } from './home-period'
 import { accountIdsForMode, MODE_LABEL_KEY, valueForMode, WEALTH_MODES, type WealthMode } from './wealth-mode'
-import { WealthChart } from './WealthChart'
 
 function Metric({ label, value, className }: { label: string; value: string; className?: string }) {
   return (
@@ -28,7 +28,7 @@ interface WealthCardProps {
   data: DashboardData
   mode: WealthMode
   onModeChange: (mode: WealthMode) => void
-  range: HomeRange
+  range: Period
   /** Today, injected so the period's first day is the same for the figure and its tests. */
   now: Date
 }
@@ -110,7 +110,7 @@ export function WealthCard({ data, mode, onModeChange, range, now }: WealthCardP
             <Text color="secondary">{t('dashboard.noHistoryForRange')}</Text>
           </div>
         ) : (
-          <WealthChart points={points} label={label} />
+          <ValueChart points={points} label={label} />
         )}
 
         {/* The balance sheet behind the figure, whatever the mode: shown only when there is

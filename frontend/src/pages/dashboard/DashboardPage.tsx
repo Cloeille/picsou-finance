@@ -16,7 +16,7 @@ import { ArrowsClockwise, Plus } from '@phosphor-icons/react'
 import { AllocationCard } from './AllocationCard'
 import { FavouriteAccounts } from './FavouriteAccounts'
 import { GoalsCard } from './GoalsCard'
-import { HOME_RANGES, pnlFromDate, type HomeRange } from './home-period'
+import { PERIODS, pnlFromDate, type Period } from '@/lib/periods'
 import { buildTodo } from './home-todo'
 import { LiabilitiesCard } from './LiabilitiesCard'
 import { MonthCard } from './MonthCard'
@@ -50,7 +50,7 @@ export function DashboardPage() {
   const [hasActiveSync, setHasActiveSync] = useState(false)
   const [showAddAccountModal, setShowAddAccountModal] = useState(false)
   const [addAccountMounted, setAddAccountMounted] = useState(false)
-  const [range, setRange] = useState<HomeRange>('1Y')
+  const [range, setRange] = useState<Period>('1Y')
   const [wealthMode, setWealthMode] = useState<WealthMode>('net')
   const mountSyncModal = showSyncModal || hasActiveSync
 
@@ -84,11 +84,11 @@ export function DashboardPage() {
             <SegmentedControl
               label={t('dashboard.period')}
               value={range}
-              onChange={(v) => setRange(v as HomeRange)}
+              onChange={(v) => setRange(v as Period)}
               size="sm"
               layout="fill"
             >
-              {HOME_RANGES.map((r) => (
+              {PERIODS.map((r) => (
                 <SegmentedControlItem key={r} value={r} label={t(`dashboard.periods.${r}`)} />
               ))}
             </SegmentedControl>

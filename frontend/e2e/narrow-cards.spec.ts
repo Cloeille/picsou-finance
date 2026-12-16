@@ -17,7 +17,7 @@ async function open(page: Page, path: string) {
 /** The Accounts page filtered on real estate, where the property summary lives. */
 async function openRealEstate(page: Page) {
   await open(page, '/accounts')
-  await page.getByRole('main').getByRole('button', { name: 'Immobilier', exact: true }).click()
+  await page.getByRole('main').getByRole('tab', { name: 'Immobilier', exact: true }).click()
 }
 
 async function expectWhole(text: Locator) {

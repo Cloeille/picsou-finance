@@ -268,6 +268,12 @@
     "viaProvider": "über {{provider}}",
     "shareBadge": "Ihr Anteil: {{percent}}",
     "borrowed": "Kreditsumme",
+    "stillOwed": "Restschuld",
+    "moreActions": "Weitere Aktionen",
+    "unrealisedGain": "Nicht realisierter Gewinn",
+    "unrealisedLoss": "Nicht realisierter Verlust",
+    "unrealisedGainHelpLabel": "Was ist ein nicht realisierter Gewinn?",
+    "unrealisedGainHelp": "Um wie viel Ihre Anlagen mehr wert sind als das, was Sie seit Beginn eingezahlt haben. Er gehört Ihnen erst beim Verkauf.",
     "holdings": "Bestände",
     "transactions": "Transaktionen",
     "noTransactions": "Keine Transaktionen auf diesem Konto.",
@@ -355,8 +361,6 @@
     "snapshots": "Monatliche Stände",
     "addSnapshot": "Speichern",
     "monthlyHistory": "Saldo zum Monatsende",
-    "balanceHistory": "Saldoverlauf",
-    "pnl": "Gewinn",
     "filters": {
       "ALL": "Alle",
       "STOCKS": "Aktien & Fonds",
@@ -367,8 +371,7 @@
       "REAL_ESTATE": "Immobilien",
       "RECEIVABLES": "Forderungen",
       "DEBTS": "Schulden",
-      "OTHER": "Sonstiges",
-      "more": "Mehr"
+      "OTHER": "Sonstiges"
     },
     "showClosedLoans": "Geschlossene Darlehen anzeigen",
     "hideClosedLoans": "Geschlossene Darlehen ausblenden",
@@ -4196,9 +4199,9 @@
     "projectionFullYear": "Full year estimate",
     "projectionNextCapitalization": "Next capitalization",
     "projectionDisclaimer": "This is an estimate. The bank's annual credit is authoritative.",
-    "suggestionsBanner_one": "{{count}} savings account to configure",
-    "suggestionsBanner_other": "{{count}} savings accounts to configure",
-    "configureSavings": "Configure"
+    "suggestionsBanner_one": "{{count}} Sparkonto einzurichten",
+    "suggestionsBanner_other": "{{count}} Sparkonten einzurichten",
+    "configureSavings": "Einrichten"
   },
   "activation": {
     "title": "Aktiviere dein Konto",

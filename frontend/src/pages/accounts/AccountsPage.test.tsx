@@ -65,37 +65,10 @@ vi.mock('@/components/property/RealEstateSummaryCard', () => ({
 vi.mock('@/components/shared/HoldingsCard', () => ({
   HoldingsCard: () => <div data-testid="holdings-card" />,
 }))
-vi.mock('@/components/shared/AccountsStackedChart', () => ({
-  AccountsStackedChart: ({ data }: { data: { date: string; [key: string]: string | number }[] }) => (
-    <div data-testid="pnl-chart" data-chart={JSON.stringify(data)} />
-  ),
-}))
-vi.mock('@/components/shared/NetWorthChart', () => ({
-  NetWorthChart: ({
-    data,
-    range,
-    ranges,
-    onRangeChange,
-    showInvested,
-    totalLabel,
-  }: {
-    data: { date: string; total: number }[]
-    range: string
-    ranges?: readonly string[]
-    onRangeChange: (r: '24H' | '7D' | '1M' | '3M' | 'YTD' | '1Y' | 'ALL') => void
-    showInvested?: boolean
-    totalLabel?: string
-  }) => (
-    <div
-      data-testid="balance-chart"
-      data-chart={JSON.stringify(data)}
-      data-range={range}
-      data-ranges={ranges?.join(',') ?? ''}
-      data-show-invested={String(showInvested)}
-      data-total-label={totalLabel ?? ''}
-    >
-      <button type="button" onClick={() => onRangeChange('ALL')}>range-all</button>
-    </div>
+// The curve itself is ValueChart's own business: here, only which amounts reach it.
+vi.mock('@/components/shared/ValueChart', () => ({
+  ValueChart: ({ points, label }: { points: { t: number; total: number }[]; label: string }) => (
+    <div data-testid="value-chart" data-totals={points.map((p) => p.total).join(',')} data-label={label} />
   ),
 }))
 
@@ -119,6 +92,17 @@ vi.stubGlobal('ResizeObserver', class {
   unobserve() {}
   disconnect() {}
 })
+// Astryx's menus and tabs read the pointer and the screen size.
+vi.stubGlobal('matchMedia', (query: string) => ({
+  matches: false,
+  media: query,
+  onchange: null,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  addListener: () => {},
+  removeListener: () => {},
+  dispatchEvent: () => false,
+}))
 
 const { AccountsPage } = await import('./AccountsPage')
 
@@ -171,40 +155,70 @@ function history(accounts: Account[]): NetWorthPoint[] {
   return [{ date: '2026-08-01', total: 0, invested: 0, pnl: 0, accounts: entries }]
 }
 
-/** Click the Immobilier filter chip. */
-function selectRealEstate() {
-  fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.REAL_ESTATE' }))
+/** Open the tab of one account type. */
+function selectTab(filter: string) {
+  fireEvent.click(screen.getByRole('tab', { name: `accounts.filters.${filter}` }))
 }
 
-describe('AccountsPage - Immobilier gain / loss', () => {
+/** Click an entry of the header's "More actions" menu. */
+async function chooseMoreAction(name: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'accounts.moreActions' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name }))
+}
+
+// The card's periods count back from today: a fixed day keeps a reading "60 days ago" inside the
+// year whatever day the suite runs. Only Date is faked, so `findBy*` still waits on real timers.
+const TODAY = new Date(2026, 7, 15, 12)
+vi.useFakeTimers({ toFake: ['Date'] })
+vi.setSystemTime(TODAY)
+
+/** `yyyy-MM-dd`, `days` before the fixed today in local time. */
+function daysAgo(days: number): string {
+  const d = new Date(TODAY)
+  d.setDate(d.getDate() - days)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Readings of each account's net-worth share, one row per date: `{ id: total }`. */
+function split(rows: Array<[string, Record<string, number>]>): NetWorthPoint[] {
+  return rows.map(([date, totals]) => ({
+    date,
+    total: Object.values(totals).reduce((a, b) => a + b, 0),
+    invested: null,
+    pnl: null,
+    accounts: Object.fromEntries(Object.entries(totals).map(([id, total]) => [id, { total, invested: total, pnl: 0 }])),
+  }))
+}
+
+describe('AccountsPage - unrealised gain', () => {
   beforeEach(() => {
     useAccounts.mockReset()
     useHistory.mockReset()
     usePeerLoansOverview.mockReturnValue({ data: undefined })
   })
 
-  it('shows the gain against the property cost basis, not the snapshot invested amount', () => {
+  it('measures a property against its cost basis, not the snapshot invested amount', () => {
     const accounts = [property(1, 300000, 250000)]
     useAccounts.mockReturnValue({ data: accounts, isLoading: false })
     useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
 
     render(<AccountsPage />)
-    selectRealEstate()
 
     // 300 000 - 250 000 = +50 000, i.e. +20.0 %
-    expect(screen.getByTestId('portfolio-performance')).toBeInTheDocument()
-    expect(screen.getByText('(+20.0%)')).toBeInTheDocument()
+    expect(screen.getByTestId('unrealised-gain')).toHaveTextContent('accounts.unrealisedGain')
+    expect(screen.getByTestId('unrealised-gain')).toHaveTextContent(/\(\+20[.,]0\s?%\)/)
   })
 
-  it('renders the PnL chart for the Immobilier filter', () => {
-    const accounts = [property(1, 300000, 250000)]
+  it('leaves the gain to the property card under Real estate', () => {
+    const accounts = [property(1, 300000, 250000), investmentAccount(2, 'PEA', 1000)]
     useAccounts.mockReturnValue({ data: accounts, isLoading: false })
     useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
 
     render(<AccountsPage />)
-    selectRealEstate()
+    selectTab('REAL_ESTATE')
 
-    expect(screen.getByTestId('pnl-chart')).toBeInTheDocument()
+    expect(screen.queryByTestId('unrealised-gain')).not.toBeInTheDocument()
+    expect(screen.getByTestId('property-summary')).toBeInTheDocument()
   })
 
   it('stays silent for a property described but never given a purchase price', () => {
@@ -214,10 +228,8 @@ describe('AccountsPage - Immobilier gain / loss', () => {
     useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
 
     render(<AccountsPage />)
-    selectRealEstate()
 
-    expect(screen.queryByTestId('portfolio-performance')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('pnl-chart')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('unrealised-gain')).not.toBeInTheDocument()
   })
 
   it('does not let a basis-less property inflate the gain of the one beside it', () => {
@@ -226,14 +238,23 @@ describe('AccountsPage - Immobilier gain / loss', () => {
     useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
 
     render(<AccountsPage />)
-    selectRealEstate()
 
     // Gain stays +50 000 over a 450 000 basis (250 000 + the second property's own value),
     // not +50 000 over 250 000 and certainly not +250 000.
-    expect(screen.getByText('(+11.1%)')).toBeInTheDocument()
+    expect(screen.getByTestId('unrealised-gain')).toHaveTextContent(/\(\+11[.,]1\s?%\)/)
   })
 
-  it('does not publish a partial group PnL when an investment account has unknown basis', () => {
+  it('calls a negative one a loss', () => {
+    const accounts = [property(1, 200000, 250000)]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
+
+    render(<AccountsPage />)
+
+    expect(screen.getByTestId('unrealised-gain')).toHaveTextContent('accounts.unrealisedLoss')
+  })
+
+  it('publishes no partial gain when an investment account has unknown basis', () => {
     const accounts = [investmentAccount(1, 'PEA', 12000), investmentAccount(2, 'PER', 9987)]
     useAccounts.mockReturnValue({ data: accounts, isLoading: false })
     useHistory.mockReturnValue({
@@ -252,30 +273,103 @@ describe('AccountsPage - Immobilier gain / loss', () => {
 
     render(<AccountsPage />)
 
-    expect(screen.queryByTestId('portfolio-performance')).not.toBeInTheDocument()
-    const chartData = JSON.parse(screen.getByTestId('pnl-chart').getAttribute('data-chart') ?? '[]') as Array<Record<string, string | number>>
-    expect(chartData[0]).not.toHaveProperty('STOCKS')
+    expect(screen.queryByTestId('unrealised-gain')).not.toBeInTheDocument()
+  })
+})
+
+describe('AccountsPage - the selection over time', () => {
+  beforeEach(() => {
+    useAccounts.mockReset()
+    useHistory.mockReset()
+    usePeerLoansOverview.mockReturnValue({ data: undefined })
   })
 
-  it('leaves a missing historical account observation out of its PnL chart', () => {
-    const accounts = [investmentAccount(1, 'PEA', 10000)]
+  const checking = (id: number, balance: number, extra: Partial<Account> = {}) =>
+    ({ ...investmentAccount(id, 'OTHER', balance), type: 'CHECKING', ...extra }) as Account
+
+  it('draws net worth under All, from every account\'s reading', () => {
+    const accounts = [checking(1, 2500), investmentAccount(2, 'PEA', 15000)]
     useAccounts.mockReturnValue({ data: accounts, isLoading: false })
     useHistory.mockReturnValue({
-      data: [{
-        date: '2026-08-01',
-        total: 0,
-        invested: null,
-        pnl: null,
-        accounts: {},
-      }],
+      data: split([[daysAgo(60), { 1: 2000, 2: 14000 }], [daysAgo(0), { 1: 2500, 2: 15000 }]]),
       isLoading: false,
     })
 
     render(<AccountsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.STOCKS' }))
 
-    const chartData = JSON.parse(screen.getByTestId('pnl-chart').getAttribute('data-chart') ?? '[]') as Array<Record<string, string | number>>
-    expect(chartData[0]).not.toHaveProperty('1')
+    expect(screen.getByTestId('value-chart')).toHaveAttribute('data-totals', '16000,17500')
+    expect(screen.getByTestId('value-chart')).toHaveAttribute('data-label', 'dashboard.netWorth')
+    // The change names its period.
+    expect(screen.getByText('dashboard.periodChange.1Y')).toBeInTheDocument()
+  })
+
+  it('draws a type from its own accounts only, leaving pockets to their wallet', () => {
+    const accounts = [checking(1, 2500), checking(3, 500, { parentAccountId: 1 }), investmentAccount(2, 'PEA', 15000)]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({
+      data: split([[daysAgo(60), { 1: 2000, 2: 14000 }], [daysAgo(0), { 1: 2500, 2: 15000 }]]),
+      isLoading: false,
+    })
+
+    render(<AccountsPage />)
+    selectTab('CHECKING')
+
+    expect(screen.getByTestId('value-chart')).toHaveAttribute('data-totals', '2000,2500')
+    expect(screen.getByTestId('value-chart')).toHaveAttribute('data-label', 'accounts.total')
+    // Cash has no cost basis: no gain line.
+    expect(screen.queryByTestId('unrealised-gain')).not.toBeInTheDocument()
+    // One request for the whole page, pockets left out: a tab only reads it differently.
+    expect(useHistory).toHaveBeenCalledWith([1, 2], 1200, true)
+    expect(useHistory.mock.calls.every(([, , splitArg]) => splitArg === true)).toBe(true)
+  })
+
+  it('reads debts as what is owed, positive, on the chart too', () => {
+    const loan = { ...investmentAccount(1, 'OTHER', 90000), type: 'LOAN' } as Account
+    const accounts = [checking(2, 1000), loan]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    // The server counts a loan against net worth: its reading is negative.
+    useHistory.mockReturnValue({
+      data: split([[daysAgo(60), { 1: -95000, 2: 900 }], [daysAgo(0), { 1: -90000, 2: 1000 }]]),
+      isLoading: false,
+    })
+
+    render(<AccountsPage />)
+    selectTab('DEBTS')
+
+    expect(screen.getByText('accounts.stillOwed')).toBeInTheDocument()
+    expect(screen.getByTestId('value-chart')).toHaveAttribute('data-totals', '95000,90000')
+  })
+
+  it('says so when the period holds fewer than two readings, and waits while they load', () => {
+    const accounts = [checking(1, 2500)]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({ data: split([[daysAgo(0), { 1: 2500 }]]), isLoading: false })
+
+    const { unmount } = render(<AccountsPage />)
+    expect(screen.getByText('dashboard.noHistoryForRange')).toBeInTheDocument()
+    expect(screen.queryByText('dashboard.periodChange.1Y')).not.toBeInTheDocument()
+    unmount()
+
+    useHistory.mockReturnValue({ data: undefined, isLoading: true })
+    render(<AccountsPage />)
+    expect(screen.queryByTestId('value-chart')).not.toBeInTheDocument()
+    expect(screen.queryByText('dashboard.noHistoryForRange')).not.toBeInTheDocument()
+  })
+
+  it('switches period inside the card', () => {
+    const accounts = [checking(1, 2500)]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({
+      data: split([[daysAgo(200), { 1: 1000 }], [daysAgo(60), { 1: 2000 }], [daysAgo(0), { 1: 2500 }]]),
+      isLoading: false,
+    })
+
+    render(<AccountsPage />)
+    expect(screen.getByTestId('value-chart')).toHaveAttribute('data-totals', '1000,2000,2500')
+
+    fireEvent.click(screen.getByRole('radio', { name: 'dashboard.periods.3M' }))
+    expect(screen.getByTestId('value-chart')).toHaveAttribute('data-totals', '2000,2500')
+    expect(screen.getByText('dashboard.periodChange.3M')).toBeInTheDocument()
   })
 })
 
@@ -305,7 +399,7 @@ describe('AccountsPage - closed peer loans', () => {
     usePeerLoansOverview.mockReturnValue({ data: undefined })
   })
 
-  it('hides a closed loan by default and reveals it with the Receivables toggle', () => {
+  it('hides a closed loan by default and reveals it from the Receivables tab', async () => {
     const closedLoan: Account = {
       id: 99,
       name: 'Camille',
@@ -352,13 +446,13 @@ describe('AccountsPage - closed peer loans', () => {
     // Not an active card, and the Créances overview is not on screen yet.
     expect(screen.queryByText('Camille')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.RECEIVABLES' }))
+    selectTab('RECEIVABLES')
     // The overview table lists it even before the toggle: only the cards are filtered.
     expect(screen.getAllByText('Camille')).toHaveLength(1)
     expect(screen.getAllByText('peerLoan.overview.status.closed')).toHaveLength(1)
     expect(screen.queryByText('peerLoan.summary.closed')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.showClosedLoans' }))
+    await chooseMoreAction('accounts.showClosedLoans')
     // The closed loan now appears both in the overview table and on its account card.
     expect(screen.getAllByText('Camille')).toHaveLength(2)
     expect(screen.getAllByText('peerLoan.overview.status.closed')).toHaveLength(1)
@@ -377,7 +471,7 @@ describe('AccountsPage — Métaux and Autre filters', () => {
 
   it('lists a PRECIOUS_METALS account under Métaux and no longer an OTHER one', () => {
     render(<AccountsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.METALS' }))
+    selectTab('METALS')
 
     expect(screen.getByText('Compte 1')).toBeInTheDocument()
     expect(screen.queryByText('Compte 2')).not.toBeInTheDocument()
@@ -385,32 +479,36 @@ describe('AccountsPage — Métaux and Autre filters', () => {
 
   it('keeps an OTHER account reachable under its own filter', () => {
     render(<AccountsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.OTHER' }))
+    selectTab('OTHER')
 
     expect(screen.getByText('Compte 2')).toBeInTheDocument()
     expect(screen.queryByText('Compte 1')).not.toBeInTheDocument()
   })
 
-  it('shows only populated categories directly and moves empty ones into the More menu', () => {
+  it('offers a tab only for the types the member holds, in the list\'s order', () => {
     render(<AccountsPage />)
 
-    // Populated categories + ALL appear directly in the main bar
-    expect(screen.getByRole('button', { name: 'accounts.filters.ALL' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'accounts.filters.METALS' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'accounts.filters.OTHER' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'accounts.filters.more' })).toBeInTheDocument()
+    // By name: a tab also holds a hidden bold copy of its label, which keeps its width steady.
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs).toHaveLength(3)
+    ;['ALL', 'METALS', 'OTHER'].forEach((f, i) => expect(tabs[i]).toHaveAccessibleName(`accounts.filters.${f}`))
+    expect(screen.getByRole('tab', { name: 'accounts.filters.ALL' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-label', 'accounts.filters.ALL')
 
-    // Empty categories are tucked away until the More menu is opened
-    expect(screen.queryByRole('button', { name: 'accounts.filters.CRYPTO' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'accounts.filters.REAL_ESTATE' })).not.toBeInTheDocument()
+    selectTab('OTHER')
+    expect(screen.getByRole('tab', { name: 'accounts.filters.OTHER' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-label', 'accounts.filters.OTHER')
+  })
 
-    // Open the More menu via pointerDown (Radix DropdownMenu trigger) and pick an empty category
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'accounts.filters.more' }))
-    const cryptoItem = screen.getByRole('menuitem', { name: 'accounts.filters.CRYPTO' })
-    fireEvent.click(cryptoItem)
+  it('hands over to All when the open tab loses its last account', () => {
+    const { rerender } = render(<AccountsPage />)
+    selectTab('OTHER')
 
-    // The trigger now displays the selected overflow category in active state
-    expect(screen.getByRole('button', { name: 'accounts.filters.CRYPTO' })).toHaveAttribute('aria-pressed', 'true')
+    useAccounts.mockReturnValue({ data: [investmentAccount(1, 'PRECIOUS_METALS', 5000)], isLoading: false })
+    rerender(<AccountsPage />)
+
+    expect(screen.getByRole('tab', { name: 'accounts.filters.ALL' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('Compte 1')).toBeInTheDocument()
   })
 })
 
@@ -445,13 +543,13 @@ describe('AccountsPage - reorder covers co-owned accounts', () => {
     } as Account
   }
 
-  it('shows arrange controls on shared cards and sends every visible id', () => {
+  it('shows arrange controls on shared cards and sends every visible id', async () => {
     const accounts = [checking(1, { isOwner: true }), checking(2, { isOwner: false })]
     useAccounts.mockReturnValue({ data: accounts, isLoading: false })
     useHistory.mockReturnValue({ data: [], isLoading: false })
 
     render(<AccountsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.reorder' }))
+    await chooseMoreAction('accounts.reorder')
 
     // Both cards can be arranged: prefs are per viewer, owned or shared.
     expect(screen.getAllByRole('button', { name: 'accounts.moveUp' })).toHaveLength(2)
@@ -480,46 +578,63 @@ describe('AccountsPage - reorder covers co-owned accounts', () => {
     useSavingsSuggestions.mockReturnValue({ data: undefined })
   })
 
-  it('keeps one filled primary button while reordering', () => {
-    useAccounts.mockReturnValue({ data: [checking(1, { isOwner: true })], isLoading: false })
+  it('trades the header for a single Done button while arranging', async () => {
+    useAccounts.mockReturnValue({ data: [checking(1, { isOwner: true }), { ...checking(2), type: 'PEA' } as Account], isLoading: false })
     useHistory.mockReturnValue({ data: [], isLoading: false })
 
-    const { container } = render(<AccountsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.reorder' }))
+    render(<AccountsPage />)
+    await chooseMoreAction('accounts.reorder')
 
-    const done = screen.getByRole('button', { name: 'accounts.doneReordering' })
-    expect(done).toHaveAttribute('aria-pressed', 'true')
-    expect(container.querySelectorAll('[data-slot="button"][data-variant="default"]')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'accounts.addAccount' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'accounts.moreActions' })).not.toBeInTheDocument()
+    // Arranging covers every account: the type tabs step aside.
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+    expect(screen.queryByRole('tabpanel')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.doneReordering' }))
+    expect(screen.getByRole('button', { name: 'accounts.addAccount' })).toBeInTheDocument()
+    expect(screen.queryAllByRole('button', { name: 'accounts.moveUp' })).toHaveLength(0)
   })
 })
 
-describe('AccountsPage - mobile header actions', () => {
+describe('AccountsPage - header actions', () => {
   beforeEach(() => {
     useAccounts.mockReset()
     useHistory.mockReset()
     usePeerLoansOverview.mockReturnValue({ data: undefined })
   })
 
-  it('wraps the header action buttons so they do not overflow a single row on narrow screens', () => {
-    const accounts = [investmentAccount(1, 'PEA', 1000)]
+  it('keeps one main action and puts the rest behind More', async () => {
+    const accounts = [investmentAccount(1, 'PEA', 1000), property(2, 300000)]
     useAccounts.mockReturnValue({ data: accounts, isLoading: false })
     useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
 
     render(<AccountsPage />)
 
-    const exportButton = screen.getByRole('button', { name: 'accounts.export.button' })
-    const addButton = screen.getByRole('button', { name: 'accounts.addAccount' })
-    const reorderButton = screen.getByRole('button', { name: 'accounts.reorder' })
+    expect(screen.getByRole('button', { name: 'accounts.addAccount' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'accounts.export.button' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.moreActions' }))
+    expect(await screen.findByRole('menuitem', { name: 'accounts.reorder' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'accounts.export.button' })).toBeInTheDocument()
+  })
 
-    const actionsRow = exportButton.parentElement
-    expect(actionsRow).not.toBeNull()
-    expect(addButton.parentElement).toBe(actionsRow)
-    expect(reorderButton.parentElement).toBe(actionsRow)
-    expect(actionsRow).toHaveClass('flex', 'flex-wrap')
+  it('adds a property, or an SCPI from More, under Real estate', async () => {
+    const accounts = [investmentAccount(1, 'PEA', 1000), property(2, 300000)]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
+
+    render(<AccountsPage />)
+    selectTab('REAL_ESTATE')
+
+    expect(screen.getByRole('button', { name: 'property.add.action' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.moreActions' }))
+    expect(await screen.findByRole('menuitem', { name: 'scpi.add.action' })).toBeInTheDocument()
+    // Arranging is for "All" only.
+    expect(screen.queryByRole('menuitem', { name: 'accounts.reorder' })).not.toBeInTheDocument()
   })
 })
 
-describe('AccountsPage - balance history chart for cash-only filters (CHECKING, SAVINGS)', () => {
+describe('AccountsPage - accounts as links', () => {
   beforeEach(() => {
     useAccounts.mockReset()
     useHistory.mockReset()
@@ -548,156 +663,6 @@ describe('AccountsPage - balance history chart for cash-only filters (CHECKING, 
       ...extra,
     } as Account
   }
-
-  it('shows the summed balance history chart for CHECKING accounts and hides the PnL chart', () => {
-    const accounts = [
-      cashAccount(1, 'CHECKING', 2500),
-      cashAccount(2, 'CHECKING', 500, { parentAccountId: 1 }),
-      cashAccount(3, 'LIVRET_A', 10000),
-      investmentAccount(4, 'PEA', 15000),
-    ]
-    const checkingPoints: NetWorthPoint[] = [
-      { date: '2026-01-01', total: 2100, invested: 2100, pnl: 0 },
-      { date: '2026-02-01', total: 2500, invested: 2500, pnl: 0 },
-    ]
-    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
-    useHistory.mockImplementation((ids: number[], _months: number, split?: boolean) => ({
-      data: split ? history(accounts) : ids.length > 0 ? checkingPoints : undefined,
-      isLoading: false,
-    }))
-
-    render(<AccountsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.CHECKING' }))
-
-    const chart = screen.getByTestId('balance-chart')
-    expect(chart).toBeInTheDocument()
-    expect(screen.getByText('accounts.balanceHistory')).toBeInTheDocument()
-    expect(chart).toHaveAttribute('data-show-invested', 'false')
-    expect(chart).toHaveAttribute('data-total-label', 'accounts.balance')
-    expect(JSON.parse(chart.getAttribute('data-chart') ?? '[]')).toEqual(checkingPoints)
-    expect(screen.queryByTestId('pnl-chart')).not.toBeInTheDocument()
-    // Pocket account 2 is excluded so only parent checking account 1 is requested.
-    expect(useHistory).toHaveBeenCalledWith([1], 1200)
-  })
-
-  it('shows the summed balance history chart for SAVINGS accounts across regulated passbooks', () => {
-    const accounts = [
-      cashAccount(1, 'CHECKING', 2500),
-      cashAccount(2, 'LIVRET_A', 10000),
-      cashAccount(3, 'LDDS', 5000),
-      investmentAccount(4, 'PEA', 15000),
-    ]
-    const savingsPoints: NetWorthPoint[] = [
-      { date: '2026-01-01', total: 14200, invested: 14200, pnl: 0 },
-      { date: '2026-02-01', total: 15000, invested: 15000, pnl: 0 },
-    ]
-    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
-    useHistory.mockImplementation((ids: number[], _months: number, split?: boolean) => ({
-      data: split ? history(accounts) : ids.length > 0 ? savingsPoints : undefined,
-      isLoading: false,
-    }))
-
-    render(<AccountsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.SAVINGS' }))
-
-    const chart = screen.getByTestId('balance-chart')
-    expect(chart).toBeInTheDocument()
-    expect(screen.getByText('accounts.balanceHistory')).toBeInTheDocument()
-    expect(chart).toHaveAttribute('data-show-invested', 'false')
-    expect(JSON.parse(chart.getAttribute('data-chart') ?? '[]')).toEqual(savingsPoints)
-    expect(screen.queryByTestId('pnl-chart')).not.toBeInTheDocument()
-    expect(useHistory).toHaveBeenCalledWith([2, 3], 1200)
-  })
-
-  it('fetches the full cash history once, offers no 24H range and keeps the chart mounted across ranges', () => {
-    const accounts = [cashAccount(1, 'CHECKING', 2500)]
-    const checkingPoints: NetWorthPoint[] = [
-      { date: '2026-01-01', total: 2100, invested: 2100, pnl: 0 },
-      { date: '2026-02-01', total: 2500, invested: 2500, pnl: 0 },
-    ]
-    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
-    useHistory.mockImplementation((ids: number[], _months: number, split?: boolean) => ({
-      data: split ? history(accounts) : ids.length > 0 ? checkingPoints : undefined,
-      isLoading: false,
-    }))
-
-    render(<AccountsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.CHECKING' }))
-
-    expect(screen.getByTestId('balance-chart')).toHaveAttribute('data-ranges', '7D,1M,3M,YTD,1Y,ALL')
-
-    fireEvent.click(screen.getByRole('button', { name: 'range-all' }))
-    expect(screen.getByTestId('balance-chart')).toHaveAttribute('data-range', 'ALL')
-    const cashCalls = useHistory.mock.calls.filter(([ids, , split]) => !split && (ids as number[]).length > 0)
-    expect(cashCalls.length).toBeGreaterThan(0)
-    expect(cashCalls.every(([, months]) => months === 1200)).toBe(true)
-  })
-
-  it('keeps the PnL chart unchanged for ALL and investment filters and renders no balance chart there', () => {
-    const accounts = [
-      cashAccount(1, 'CHECKING', 2500),
-      cashAccount(2, 'LIVRET_A', 10000),
-      investmentAccount(3, 'PEA', 15000),
-      investmentAccount(4, 'OTHER', 700),
-    ]
-    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
-    useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
-
-    render(<AccountsPage />)
-
-    // ALL filter keeps PnL chart, never balance chart
-    expect(screen.getByTestId('pnl-chart')).toBeInTheDocument()
-    expect(screen.queryByTestId('balance-chart')).not.toBeInTheDocument()
-
-    // STOCKS filter keeps PnL chart, never balance chart
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.STOCKS' }))
-    expect(screen.getByTestId('pnl-chart')).toBeInTheDocument()
-    expect(screen.queryByTestId('balance-chart')).not.toBeInTheDocument()
-
-    // OTHER filter shows neither chart
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.OTHER' }))
-    expect(screen.queryByTestId('pnl-chart')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('balance-chart')).not.toBeInTheDocument()
-  })
-
-  it('does not render the balance chart when the cash filter matches no account', () => {
-    const accounts = [investmentAccount(1, 'PEA', 15000)]
-    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
-    useHistory.mockReturnValue({ data: [], isLoading: false })
-
-    render(<AccountsPage />)
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'accounts.filters.more' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'accounts.filters.CHECKING' }))
-
-    expect(screen.queryByText('accounts.balanceHistory')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('balance-chart')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('pnl-chart')).not.toBeInTheDocument()
-  })
-
-  it('keeps the card and its range selector when the cash history is empty, so ALL stays reachable', () => {
-    useAccounts.mockReturnValue({ data: [cashAccount(1, 'CHECKING', 2500)], isLoading: false })
-    useHistory.mockReturnValue({ data: [], isLoading: false })
-
-    render(<AccountsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.CHECKING' }))
-
-    expect(screen.getByText('accounts.balanceHistory')).toBeInTheDocument()
-    expect(screen.getByTestId('balance-chart')).toHaveAttribute('data-chart', '[]')
-
-    fireEvent.click(screen.getByRole('button', { name: 'range-all' }))
-    expect(screen.getByTestId('balance-chart')).toHaveAttribute('data-range', 'ALL')
-  })
-
-  it('shows a skeleton in the card while the cash history first loads', () => {
-    useAccounts.mockReturnValue({ data: [cashAccount(1, 'CHECKING', 2500)], isLoading: false })
-    useHistory.mockReturnValue({ data: undefined, isLoading: true })
-
-    render(<AccountsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.CHECKING' }))
-
-    expect(screen.getByText('accounts.balanceHistory')).toBeInTheDocument()
-    expect(screen.queryByTestId('balance-chart')).not.toBeInTheDocument()
-  })
 
   it('renders account cards and nested pocket cards as accessible links', () => {
     const wallet: Account = { ...cashAccount(10, 'CHECKING', 500), name: 'Main Wallet', provider: 'Revolut' }
@@ -748,7 +713,7 @@ describe('AccountsPage - cards moved from the home page', () => {
     render(<AccountsPage />)
     expect(screen.queryByTestId('property-summary')).not.toBeInTheDocument()
 
-    selectRealEstate()
+    selectTab('REAL_ESTATE')
     expect(screen.getByTestId('property-summary')).toHaveAttribute('data-enabled', 'true')
   })
 
@@ -760,7 +725,7 @@ describe('AccountsPage - cards moved from the home page', () => {
     render(<AccountsPage />)
     expect(screen.getByTestId('holdings-card')).toBeInTheDocument()
 
-    selectRealEstate()
+    selectTab('REAL_ESTATE')
     expect(screen.queryByTestId('holdings-card')).not.toBeInTheDocument()
   })
 })
@@ -789,7 +754,7 @@ describe('AccountsPage - grouped account list', () => {
       'accounts.filters.STOCKS',
     ])
 
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.STOCKS' }))
+    selectTab('STOCKS')
     expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0)
     expect(screen.getByRole('link', { name: /^Compte 1/ })).toHaveAttribute('href', '/accounts/1')
   })

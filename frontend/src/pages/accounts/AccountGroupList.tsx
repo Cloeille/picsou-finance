@@ -8,6 +8,7 @@ import { List } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
 import { CaretDown, CaretUp, Eye, EyeSlash } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
+import { cn } from '@/lib/utils'
 import { assetGroupLabelKey } from '@/features/accounts/asset-groups'
 import type { Account } from '@/types/api'
 import type { AccountListGroup } from './account-list'
@@ -41,8 +42,15 @@ export function AccountGroupList({ groups, showHeadings, closedIds, arrange }: A
   return (
     // Two columns once the page is wide enough, read down the first then the second, so a row
     // never stretches a name and its amount a screen apart. Each card stays whole in its column.
+    // A single group (a type's tab) takes the whole width: alone in the first column, it left
+    // the second one empty beside it.
     <div className="@container">
-      <div className="-mb-4 @min-[65rem]:columns-2 @min-[65rem]:gap-4 [&>*]:mb-4 [&>*]:break-inside-avoid">
+      <div
+        className={cn(
+          '-mb-4 [&>*]:mb-4 [&>*]:break-inside-avoid',
+          groups.length > 1 && '@min-[65rem]:columns-2 @min-[65rem]:gap-4',
+        )}
+      >
         {groups.map(({ group, total, entries }) => {
           // A group of one type (every current account is a current account) needs no type line.
           const showType = new Set(entries.map(({ account }) => account.type)).size > 1
