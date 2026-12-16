@@ -329,6 +329,12 @@ impl Account {
                 .is_some_and(|id| id.starts_with(YOMONI_LIFE_EXTERNAL_ID_PREFIX))
     }
 
+    pub fn is_synced_bitvavo(&self) -> bool {
+        !self.is_manual
+            && self.account_type == AccountType::Crypto
+            && self.external_account_id.as_deref() == Some("crypto_exchange_bitvavo")
+    }
+
     /// A non-manual account the CORUM Life sync writes, recognised by its external id.
     pub fn is_synced_corum_life(&self) -> bool {
         !self.is_manual

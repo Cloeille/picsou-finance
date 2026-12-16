@@ -13,6 +13,12 @@ export const mockExchangeStatuses: ExchangeStatus[] = [
     status: 'CONNECTED',
     lastSyncedAt: '2025-03-15T08:00:00Z',
   },
+  {
+    id: 3,
+    exchangeType: 'BITVAVO',
+    status: 'CONNECTED',
+    lastSyncedAt: '2025-03-15T08:00:00Z',
+  },
 ]
 
 export const mockWalletStatuses: WalletStatus[] = [

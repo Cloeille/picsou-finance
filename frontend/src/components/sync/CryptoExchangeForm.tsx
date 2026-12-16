@@ -39,8 +39,10 @@ export function CryptoExchangeForm({ onSuccess, onCancel, variant }: CryptoExcha
   const needsRegion = requiresRegion && !regions.includes(region)
 
   function selectExchange(type: ExchangeType) {
+    if (type === exchangeType) return
     setExchangeType(type)
-    // Clear exchange-specific fields when switching exchanges.
+    // A key entered for one exchange must never be submitted to a different provider.
+    setApiKey('')
     setApiSecret('')
     setApiPassphrase('')
     setRegion('')
@@ -134,12 +136,18 @@ export function CryptoExchangeForm({ onSuccess, onCancel, variant }: CryptoExcha
           <Label htmlFor="exchange-api-key">{t('sync.exchanges.apiKey')}</Label>
           <Input
             id="exchange-api-key"
+            aria-describedby={exchangeType === 'BITVAVO' ? 'bitvavo-key-help' : undefined}
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             placeholder={t('sync.exchanges.apiKey')}
             required
             maxLength={EXCHANGE_API_KEY_MAX_LENGTH}
           />
+          {exchangeType === 'BITVAVO' && (
+            <p id="bitvavo-key-help" className="text-sm text-muted-foreground">
+              {t('sync.exchanges.bitvavoKeyHelp')}
+            </p>
+          )}
           {!requiresSecret && !requiresPassphrase && (
             <p className="text-sm text-muted-foreground">{t('sync.exchanges.apiKeyOnly')}</p>
           )}

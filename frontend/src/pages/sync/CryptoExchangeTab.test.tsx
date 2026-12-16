@@ -85,9 +85,31 @@ describe('CryptoExchangeTab credential fields', () => {
     await openAddForm()
 
     expect(screen.getByRole('button', { name: 'BINANCE' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'BITVAVO' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'KRAKEN' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'MERIA' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'OKX' })).toBeInTheDocument()
+  })
+
+  it('describes read-only access and submits only the API key and secret for Bitvavo', async () => {
+    await openAddForm()
+    expect(screen.queryByText('sync.exchanges.bitvavoKeyHelp')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'BITVAVO' }))
+    const key = screen.getByLabelText('sync.exchanges.apiKey')
+    const secret = screen.getByLabelText('sync.exchanges.apiSecret')
+    expect(key).toBeRequired()
+    expect(key).toHaveAccessibleDescription('sync.exchanges.bitvavoKeyHelp')
+    expect(secret).toBeRequired()
+    expect(secret).toHaveAttribute('type', 'password')
+    expect(screen.queryByLabelText('sync.exchanges.apiPassphrase')).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'sync.exchanges.region' })).not.toBeInTheDocument()
+
+    fireEvent.change(key, { target: { value: 'test-key' } })
+    fireEvent.change(secret, { target: { value: 'test-secret' } })
+    fireEvent.click(screen.getByText('sync.exchanges.connect'))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/crypto/exchange', {
+      type: 'BITVAVO', apiKey: 'test-key', apiSecret: 'test-secret',
+    }))
   })
 
   it('asks for a secret for Binance and hides it for Meria', async () => {
@@ -123,7 +145,7 @@ describe('CryptoExchangeTab credential fields', () => {
     expect(body).not.toHaveProperty('region')
   })
 
-  it('drops a secret typed before switching to a single-key exchange', async () => {
+  it('clears both credentials when switching exchanges', async () => {
     // Otherwise the leftover value would be posted and rejected with a 400 the user never
     // caused on purpose.
     await openAddForm()
@@ -140,6 +162,9 @@ describe('CryptoExchangeTab credential fields', () => {
     expect(screen.getByLabelText('sync.exchanges.apiSecret')).toHaveValue('')
 
     fireEvent.click(screen.getByRole('button', { name: 'MERIA' }))
+    const key = screen.getByLabelText('sync.exchanges.apiKey')
+    expect(key).toHaveValue('')
+    fireEvent.change(key, { target: { value: 'meria-key' } })
     fireEvent.click(screen.getByText('sync.exchanges.connect'))
 
     await waitFor(() => expect(apiPost).toHaveBeenCalled())
