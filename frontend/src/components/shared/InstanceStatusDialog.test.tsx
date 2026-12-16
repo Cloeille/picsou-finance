@@ -196,10 +196,13 @@ describe('InstanceStatusDialog', () => {
     renderDialog()
     expect(await screen.findByText('1.1.0')).toBeInTheDocument()
     expect(screen.getByText('1.2.0')).toBeInTheDocument()
-    const link = screen.getByRole('link', { name: 'admin.instanceStatus.releaseNotes' })
+    // An icon between the two versions, never a typed arrow.
+    expect(document.body.textContent).not.toContain('→')
+    const link = screen.getByRole('link', { name: /admin\.instanceStatus\.releaseNotes/ })
     expect(link).toHaveAttribute('href', RELEASE)
     expect(link).toHaveAttribute('target', '_blank')
-    expect(link).toHaveAttribute('rel', 'noreferrer')
+    // Astryx adds noopener and noreferrer to every link opening a new tab.
+    expect(link.getAttribute('rel')?.split(' ')).toContain('noreferrer')
   })
 
   it('stays closed when this fingerprint was already dismissed', async () => {

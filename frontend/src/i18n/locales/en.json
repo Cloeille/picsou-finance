@@ -404,13 +404,12 @@
       "button": "Export data",
       "title": "Export data",
       "description": "Pick the accounts to extract. The Excel file holds one sheet per account, with its positions and detail.",
-      "selectAll": "Select all",
-      "selectNone": "Clear selection",
       "selected_one": "{{count}} account selected",
       "selected_other": "{{count}} accounts selected",
       "submit": "Export",
       "success": "Export complete: {{filename}}",
-      "empty": "No account to export"
+      "empty": "No account to export",
+      "all": "All accounts"
     },
     "amex": {
       "amountDue": "Amount to pay",

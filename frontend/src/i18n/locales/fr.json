@@ -404,13 +404,12 @@
       "button": "Exporter des données",
       "title": "Exporter des données",
       "description": "Choisissez les comptes à extraire. Le fichier Excel contient une feuille par compte, avec ses positions et son détail.",
-      "selectAll": "Tout sélectionner",
-      "selectNone": "Tout désélectionner",
       "selected_one": "{{count}} compte sélectionné",
       "selected_other": "{{count}} comptes sélectionnés",
       "submit": "Exporter",
       "success": "Export terminé : {{filename}}",
-      "empty": "Aucun compte à exporter"
+      "empty": "Aucun compte à exporter",
+      "all": "Tous les comptes"
     },
     "amex": {
       "amountDue": "Montant à payer",

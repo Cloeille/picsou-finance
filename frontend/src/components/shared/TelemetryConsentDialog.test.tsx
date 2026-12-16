@@ -114,4 +114,14 @@ describe('TelemetryConsentDialog', () => {
     await waitFor(() => expect(api.getConfig).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(screen.queryByText('telemetry.consent.title')).not.toBeInTheDocument())
   })
+
+  it('says a failed save in the dialog, which stays open for another try', async () => {
+    settings(true, 'UNSET')
+    api.updateTelemetry.mockRejectedValue(new Error('offline'))
+    renderDialog()
+    fireEvent.click(await screen.findByText('telemetry.consent.enable'))
+
+    expect((await screen.findByText('telemetry.consent.error')).closest('[role="alert"]')).not.toBeNull()
+    expect(screen.getByText('telemetry.consent.title')).toBeInTheDocument()
+  })
 })

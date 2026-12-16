@@ -385,13 +385,12 @@
       "button": "Exportar datos",
       "title": "Exportar datos",
       "description": "Elija las cuentas a extraer. El archivo Excel contiene una hoja por cuenta, con sus posiciones y su detalle.",
-      "selectAll": "Seleccionar todo",
-      "selectNone": "Borrar selección",
       "selected_one": "{{count}} cuenta seleccionada",
       "selected_other": "{{count}} cuentas seleccionadas",
       "submit": "Exportar",
       "success": "Exportación completada: {{filename}}",
-      "empty": "Ninguna cuenta para exportar"
+      "empty": "Ninguna cuenta para exportar",
+      "all": "Todas las cuentas"
     },
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",

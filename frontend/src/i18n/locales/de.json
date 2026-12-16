@@ -385,13 +385,12 @@
       "button": "Daten exportieren",
       "title": "Daten exportieren",
       "description": "Wählen Sie die zu exportierenden Konten. Die Excel-Datei enthält ein Blatt pro Konto mit dessen Positionen und Details.",
-      "selectAll": "Alle auswählen",
-      "selectNone": "Auswahl aufheben",
       "selected_one": "{{count}} Konto ausgewählt",
       "selected_other": "{{count}} Konten ausgewählt",
       "submit": "Exportieren",
       "success": "Export abgeschlossen: {{filename}}",
-      "empty": "Keine Konten zum Exportieren"
+      "empty": "Keine Konten zum Exportieren",
+      "all": "Alle Konten"
     },
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",
