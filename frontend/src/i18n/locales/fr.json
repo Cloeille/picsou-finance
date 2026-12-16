@@ -4208,16 +4208,16 @@
     "starGithub": "Star sur GitHub",
     "starShort": "Star sur GitHub",
     "viewReleaseNotes": "Voir les notes de version",
-    "fullChangelog": "Toutes les releases",
+    "fullChangelog": "Toutes les versions",
     "updateAvailable": "Mise à jour disponible : {{version}}",
     "upToDate": "À jour",
     "checkUpdates": "Vérifier les mises à jour",
     "howToUpdate": "Mettre à jour",
     "updateInstructions": "Pour mettre à jour votre instance Docker, exécutez :",
-    "copied": "Copié",
-    "copy": "Copier",
-    "cardTitle": "Découvrez Picsou {{version}}",
-    "seeMore": "Tout voir sur GitHub"
+    "seeMore": "Tout voir sur GitHub",
+    "cardLabel": "Nouveautés · {{version}}",
+    "readMore": "Lire la suite",
+    "dismiss": "Masquer jusqu’à la prochaine version"
   },
   "desktop": {
     "unavailable": "Pas sur l’app desktop",

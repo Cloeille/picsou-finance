@@ -284,6 +284,46 @@
   }
 }
 
+/* Small Astryx controls keep their drawn size but take a 44 px hit area under a coarse pointer,
+   the touch minimum: Astryx does it for its segmented controls and info tips, not for its small
+   buttons. The element must be positioned (Astryx buttons are) with the room around it free. */
+@layer components {
+  @media (pointer: coarse) {
+    .picsou-touch-hit::after {
+      content: '';
+      position: absolute;
+      inset: min(0px, calc((100% - 44px) / 2));
+    }
+  }
+}
+
+/* A control that appears on hover (the release card's close button) also appears while focus is
+   inside its `group`, so a keyboard user sees what they reach, and always on touch screens,
+   which have no hover. Written here, not as focus-* utilities: index.css owns focus styling. */
+@layer components {
+  .picsou-hover-reveal {
+    opacity: 0;
+    transition: opacity 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .group:hover .picsou-hover-reveal,
+  .group:focus-within .picsou-hover-reveal {
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    .picsou-hover-reveal {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .picsou-hover-reveal {
+      transition: none;
+    }
+  }
+}
+
 /* Themed range input. WebKit has no progress pseudo-element, so the filled part is a gradient
    stopping at `--range-fill`, which the caller sets to the value's percentage. */
 @layer components {

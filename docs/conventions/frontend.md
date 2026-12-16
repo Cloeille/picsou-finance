@@ -176,6 +176,11 @@ shadcn screen goes.
 - **Providers.** The root `Theme` and `InternationalizationProvider` (`app/providers.tsx`) follow
   the app's state: the mode from the `.dark` class, the locale from i18next. Astryx's strings
   for German and Spanish load with Picsou's bundle for that language (`i18n/astryx.ts`).
+- **Icons in Astryx slots** (`icon`, `startContent`, `endContent`) go through Astryx's `Icon`
+  (`<Icon icon="close" />`), which takes the control's icon size and maps the name to the
+  Phosphor glyph in `src/astryx/icons.ts`. A bare Phosphor component there keeps its own size.
+- **Touch targets.** A small Astryx button takes `picsou-touch-hit` (`index.css`): its drawn size
+  stays, and a coarse pointer gets a 44 px hit area. Leave room around it for that area.
 - **Screens not migrated yet** keep their look: `index.css` makes bare `p`, `small`, `h1`-`h6`,
   `code` and `pre` inherit instead of taking Astryx's prose type, and makes the root `Theme`
   wrapper inherit the page's type. Migrated screens set text with Astryx's `Text` and `Heading`.
