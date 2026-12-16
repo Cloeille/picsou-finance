@@ -701,6 +701,71 @@ describe('AccountsPage - balance history chart for cash-only filters (CHECKING, 
   })
 })
 
+describe('AccountsPage - asset filter on wallets, pockets and standalone accounts', () => {
+  function account(id: number, name: string, type: Account['type'], extra: Partial<Account> = {}): Account {
+    return {
+      ...investmentAccount(id, 'PEA', 1000),
+      name,
+      type,
+      hidden: false,
+      listPosition: null,
+      listCollapsed: false,
+      ...extra,
+    } as Account
+  }
+
+  beforeEach(() => {
+    useAccounts.mockReset()
+    useHistory.mockReset()
+    usePeerLoansOverview.mockReturnValue({ data: undefined })
+    const accounts = [
+      account(1, 'Main Wallet', 'CHECKING'),
+      account(2, 'Holiday Pocket', 'LIVRET_A', { parentAccountId: 1 }),
+      account(3, 'Brokerage Plan', 'PEA'),
+      account(4, 'Gold Bars', 'PRECIOUS_METALS'),
+    ]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
+  })
+
+  it('lists every account, wallet and pocket under the ALL filter', () => {
+    render(<AccountsPage />)
+
+    expect(screen.getByText('Main Wallet')).toBeInTheDocument()
+    expect(screen.getByText('Holiday Pocket')).toBeInTheDocument()
+    expect(screen.getByText('Brokerage Plan')).toBeInTheDocument()
+    expect(screen.getByText('Gold Bars')).toBeInTheDocument()
+  })
+
+  it('keeps a wallet and its pockets under the wallet type and drops standalone accounts of other types', () => {
+    render(<AccountsPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.CHECKING' }))
+
+    expect(screen.getByText('Main Wallet')).toBeInTheDocument()
+    expect(screen.getByText('Holiday Pocket')).toBeInTheDocument()
+    expect(screen.queryByText('Brokerage Plan')).not.toBeInTheDocument()
+    expect(screen.queryByText('Gold Bars')).not.toBeInTheDocument()
+  })
+
+  it('filters a wallet by its own type, not by the type of its pockets', () => {
+    render(<AccountsPage />)
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'accounts.filters.more' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'accounts.filters.SAVINGS' }))
+
+    expect(screen.queryByText('Main Wallet')).not.toBeInTheDocument()
+    expect(screen.queryByText('Holiday Pocket')).not.toBeInTheDocument()
+  })
+
+  it('keeps a standalone account only under the filter that owns its type', () => {
+    render(<AccountsPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.STOCKS' }))
+
+    expect(screen.getByText('Brokerage Plan')).toBeInTheDocument()
+    expect(screen.queryByText('Main Wallet')).not.toBeInTheDocument()
+    expect(screen.queryByText('Gold Bars')).not.toBeInTheDocument()
+  })
+})
+
 describe('AccountsPage lazy AddAccountModal', () => {
   beforeEach(() => {
     addAccountModalSpy.mockClear()

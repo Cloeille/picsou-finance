@@ -70,6 +70,12 @@ const ASSET_FILTER_MAP: Record<AssetFilter, AccountType[] | null> = {
   OTHER: ['OTHER', 'CROWDFUNDING'],
 }
 
+/** Keeps the items whose account type belongs to the filter; ALL keeps them all. */
+function filterByAsset<T>(items: T[], filter: AssetFilter, typeOf: (item: T) => AccountType): T[] {
+  const types = ASSET_FILTER_MAP[filter]
+  return types ? items.filter((item) => types.includes(typeOf(item))) : items
+}
+
 const TYPE_GROUP_META: Record<string, { key: string; labelKey: string; color: string }> = {
   STOCKS:      { key: 'STOCKS',      labelKey: 'accounts.filters.STOCKS',      color: '#6366f1' },
   METALS:      { key: 'METALS',      labelKey: 'accounts.filters.METALS',      color: '#eab308' },
@@ -235,26 +241,23 @@ export function AccountsPage() {
   const { data: historyData, isLoading: isHistoryLoading } = useHistory(allAccountIds, 1200, true)
 
   // Non-pocket accounts filtered by type
-  const filteredNonPockets = useMemo(() => {
-    const types = ASSET_FILTER_MAP[filter]
-    if (!types) return nonPocketAccounts
-    return nonPocketAccounts.filter((a) => types.includes(a.type))
-  }, [nonPocketAccounts, filter])
+  const filteredNonPockets = useMemo(
+    () => filterByAsset(nonPocketAccounts, filter, (a) => a.type),
+    [nonPocketAccounts, filter],
+  )
 
   // Wallet groups: parents that have child pockets (e.g. Revolut wallet), filtered by
   // the wallet's own type — pockets are shown in full regardless of the asset filter.
-  const walletGroups = useMemo(() => {
-    const types = ASSET_FILTER_MAP[filter]
-    if (!types) return allWalletGroups
-    return allWalletGroups.filter(({ wallet }) => types.includes(wallet.type))
-  }, [allWalletGroups, filter])
+  const walletGroups = useMemo(
+    () => filterByAsset(allWalletGroups, filter, ({ wallet }) => wallet.type),
+    [allWalletGroups, filter],
+  )
 
   // Standalone accounts: non-pockets without any child pockets, filtered by type
-  const standaloneAccounts = useMemo(() => {
-    const types = ASSET_FILTER_MAP[filter]
-    if (!types) return allStandaloneAccounts
-    return allStandaloneAccounts.filter((a) => types.includes(a.type))
-  }, [allStandaloneAccounts, filter])
+  const standaloneAccounts = useMemo(
+    () => filterByAsset(allStandaloneAccounts, filter, (a) => a.type),
+    [allStandaloneAccounts, filter],
+  )
 
   // Manual display order + collapse apply to the Tout tab only. Totals, PnL and the chart above
   // keep using filteredNonPockets/walletGroups, so collapsed accounts stay counted everywhere.
@@ -381,7 +384,7 @@ export function AccountsPage() {
   const chartAccounts = useMemo(() => {
     if (!accounts) return []
     if (filter !== 'ALL') {
-      return nonPocketAccounts.filter((a) => ASSET_FILTER_MAP[filter]!.includes(a.type))
+      return filterByAsset(nonPocketAccounts, filter, (a) => a.type)
     }
     return Object.values(TYPE_GROUP_META).map((meta) => ({
       id: meta.key as unknown as number,
@@ -409,7 +412,7 @@ export function AccountsPage() {
     if (!historyData || !Array.isArray(historyData) || !accounts) return []
 
     if (filter !== 'ALL') {
-      const shown = nonPocketAccounts.filter(a => ASSET_FILTER_MAP[filter]!.includes(a.type))
+      const shown = filterByAsset(nonPocketAccounts, filter, (a) => a.type)
 
       return historyData
         .filter((p) => p.accounts)
