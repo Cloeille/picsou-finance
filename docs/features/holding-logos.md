@@ -21,14 +21,13 @@ shared `HoldingLogo` renders them in:
   disc: its only initials would repeat the ticker printed beside it.
 - `HoldingDetailSheet`: the mark beside the title, only when there is one. That header never
   had a disc, so an absent mark leaves it unchanged.
-- `HoldingsCard` (the holdings list, under the Accounts page's All filter since the 2026-12
-  redesign; it was on the dashboard before): each portfolio line is one holding in one
-  account and carries the holding's `logoUrl` / `logoUrlDark`. With a mark, it replaces the
-  ticker box and the ticker moves to the start of the description line (`AI.PA · 2 shares · PEA`),
-  so it stays visible when the image fails. Without one (a holding the sources have no mark
-  for), and always on cash rows, the ticker box stays as before. The account-type badge sits
-  under the description while the list is narrower than 30rem and beside the value from there
-  (a container query on the list), so the name keeps its room in a narrow column at 768px.
+- `PositionsCard` (the Accounts page's positions, under the account list since the 2026-12
+  redesign; a `HoldingsCard` on the dashboard before): each portfolio line is one holding in one
+  account and carries the holding's `logoUrl` / `logoUrlDark`. The ticker always starts the line
+  under the name (`AI.PA · 2 shares · PEA`), so it stays readable when the image fails. Without a
+  mark the disc shows the account family's glyph through `HoldingLogo`'s `fallback`, as an
+  account without a logo does: two initials told Amazon from Apple ("AI") badly. A euro fund has
+  no issuer, so no mark is looked up and its disc holds a piggy bank.
 
 `logoUrlDark` is a mark drawn for a dark background, set only when the source has a distinct
 one (Apple's is black on the light variant, white on the dark one). `HoldingLogo` picks it when

@@ -6,7 +6,7 @@ import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { accountsApi, realEstateApi } from './api'
 import type { AccountRequest, Account, DebtRequest, HoldingResponse, OwnershipRequest, RealEstateMetadataRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
 import { euroFundLabelKey, hasSyncedEuroFund } from './euro-fund'
-import { HOLDINGS_CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
+import { HOLDING_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
 
 export interface HoldingWithAccount extends HoldingResponse {
   accountName: string
@@ -24,17 +24,12 @@ export interface PortfolioLine {
   isin?: string | null
   /** Cash-only rows have a balance but no tradable unit-price detail view. */
   isCash?: boolean
-  /** The holding's mark, as in `HoldingResponse`. Absent on the aggregated cash row. */
+  /** The holding's mark, as in `HoldingResponse`. Absent on a euro fund. */
   logoUrl?: string | null
   logoUrlDark?: string | null
   quantity: number
-  /**
-   * Needed to classify the line: the write is authorised by the account it was reached through.
-   * Null on the aggregated cash row, which spans several accounts and belongs to no one of them.
-   */
-  accountId: number | null
-  /** Source accounts represented by an aggregate row whose singular accountId is null. */
-  accountIds?: number[]
+  /** Needed to classify the line: the write is authorised by the account it was reached through. */
+  accountId: number
   accountName: string
   accountType: Account['type']
   accountColor: string
@@ -136,12 +131,6 @@ function holdingsValueChanged(previous: HoldingResponse[], current: HoldingRespo
   })
 }
 
-function sameAccountIds(previous: number[] | undefined, current: number[] | undefined): boolean {
-  const left = previous ?? []
-  const right = current ?? []
-  return left.length === right.length && left.every(id => right.includes(id))
-}
-
 function portfolioValueChangedAccountIds(previous: PortfolioLine[], current: PortfolioLine[]): number[] {
   const previousById = new Map(previous.map(line => [line.id, line]))
   const currentById = new Map(current.map(line => [line.id, line]))
@@ -156,13 +145,10 @@ function portfolioValueChangedAccountIds(previous: PortfolioLine[], current: Por
       && currentLine
       && Object.is(previousLine.valueEur, currentLine.valueEur)
       && previousLine.accountId === currentLine.accountId
-      && sameAccountIds(previousLine.accountIds, currentLine.accountIds)
     ) continue
 
     for (const line of [previousLine, currentLine]) {
-      if (!line) continue
-      if (line.accountId !== null) affectedAccountIds.add(line.accountId)
-      for (const accountId of line.accountIds ?? []) affectedAccountIds.add(accountId)
+      if (line) affectedAccountIds.add(line.accountId)
     }
   }
 
@@ -310,36 +296,6 @@ export function usePortfolio() {
           priceStale: false,
         }
       })
-
-      // Cash accounts — aggregate into a single "Euros" line. Only bank and savings types:
-      // debts, property and SCPI are not cash. A pocket whose wallet is in the same cash list
-      // is left out, because the wallet's balance already carries it.
-      const cashTyped = accounts.filter(a => HOLDINGS_CASH_ACCOUNT_TYPES.includes(a.type))
-      const cashIds = new Set(cashTyped.map(a => a.id))
-      const cashAccounts = cashTyped.filter(
-        a => a.parentAccountId == null || !cashIds.has(a.parentAccountId),
-      )
-      if (cashAccounts.length > 0) {
-        enriched.push({
-          id: 'cash-aggregated',
-          name: 'Euros',
-          ticker: 'EUR',
-          isCash: true,
-          quantity: 0,
-          accountId: null,
-          accountIds: cashAccounts.map(a => a.id),
-          accountName: cashAccounts.map(a => a.name).join(', '),
-          accountType: cashAccounts[0].type,
-          accountColor: '#22c55e',
-          valueEur: cashAccounts.reduce((sum, a) => sum + a.currentBalanceEur, 0),
-          costBasisEur: null,
-          averageBuyIn: null,
-          quoteCurrency: 'EUR',
-          pnlEur: null,
-          pnlPercent: null,
-          priceUpdatedAt: null,
-        })
-      }
 
       return enriched
     },

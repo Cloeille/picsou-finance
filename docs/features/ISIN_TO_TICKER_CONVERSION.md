@@ -1,6 +1,6 @@
 # Feature: ISIN to Yahoo Finance Ticker Conversion
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -29,7 +29,7 @@ The converter is shared by several callers: the **Trade Republic sync** (its ori
 - `IsinTickerRepairRunner.java` — startup pass that re-resolves manual transactions still carrying a raw ISIN as their ticker
 - `backend-rs/src/connectors/degiro/mod.rs` and `backend-rs/src/connectors/bourso/sync.rs` — call `resolveIsinOrSymbol(isin, symbol, providerName)` for each position: brokers ship positions with or without an ISIN, so the shared helper prefers the ISIN (it prices through Yahoo), falls back to the broker's own symbol, and keeps the broker label unless OpenFIGI knows a better name
 - `backend-rs/src/market/yahoo.rs` — rejects unconvertible ISINs via regex in `supports()`
-- `frontend/src/components/shared/HoldingsCard.tsx` — displays name in title, ticker in square badge
+- `frontend/src/pages/accounts/PositionsCard.tsx` — displays the name, and the ticker at the start of the line under it
 
 ### Flow
 

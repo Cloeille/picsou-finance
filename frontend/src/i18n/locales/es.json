@@ -140,10 +140,7 @@
     "achieved": "conseguido",
     "otherGoals_one": "{{count}} objetivo más",
     "otherGoals_other": "{{count}} objetivos más",
-    "holdings": "Posiciones",
     "holdingsDescription": "Tu cartera de un vistazo",
-    "searchHoldings": "Buscar posiciones o tickers...",
-    "allHoldings": "Todo",
     "shares": "participaciones",
     "totalLiabilities": "Total de pasivos",
     "portfolioPerformance": "portfolio performance",
@@ -417,7 +414,13 @@
       "debitedOn": "Cargado el",
       "miles": "Millas ganadas este ciclo"
     },
-    "colorSwatch": "Color {{index}}"
+    "colorSwatch": "Color {{index}}",
+    "positions": {
+      "title": "Posiciones",
+      "columns": "Valor y plusvalía latente",
+      "search": "Buscar posiciones",
+      "priceFrom": "Último precio conocido: {{date}}"
+    }
   },
   "analysis": {
     "title": "Análisis",
@@ -915,7 +918,6 @@
     "linkedAssetHint": "Vincular este préstamo a un inmueble es lo que permite calcular el patrimonio inmobiliario neto."
   },
   "portfolio": {
-    "cash": "Efectivo",
     "value": "Valor"
   },
   "holdings": {

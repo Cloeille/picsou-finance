@@ -65,8 +65,11 @@ vi.mock('@/components/shared/AddAccountModal', () => ({
 }))
 vi.mock('@/components/property/AddPropertyModal', () => ({ AddPropertyModal: () => null }))
 // It fetches on its own; these cases only decide where the page shows it.
-vi.mock('@/components/shared/HoldingsCard', () => ({
-  HoldingsCard: () => <div data-testid="holdings-card" />,
+vi.mock('./PositionsCard', () => ({
+  // The accounts whose positions the card is asked to list, in id order.
+  PositionsCard: ({ accountIds }: { accountIds: ReadonlySet<number> }) => (
+    <div data-testid="positions-card" data-accounts={[...accountIds].sort((a, b) => a - b).join(',')} />
+  ),
 }))
 // The curve itself is ValueChart's own business: here, only which amounts reach it.
 vi.mock('@/components/shared/ValueChart', () => ({
@@ -811,16 +814,25 @@ describe('AccountsPage - cards moved from the home page', () => {
     usePeerLoansOverview.mockReturnValue({ data: undefined })
   })
 
-  it('lists every position under All, and not under a category', () => {
-    const accounts = [property(1, 300000, 250000), investmentAccount(2, 'PEA', 10000)]
+  it("asks for the positions of the open tab's accounts and of their pockets", () => {
+    const accounts = [
+      property(1, 300000, 250000),
+      investmentAccount(2, 'PEA', 10000),
+      { ...investmentAccount(3, 'OTHER', 2500), type: 'CHECKING' } as Account,
+      // A pocket follows its wallet: listed under it, its positions go with it.
+      { ...investmentAccount(4, 'OTHER', 300), type: 'CHECKING', parentAccountId: 3 } as Account,
+    ]
     useAccounts.mockReturnValue({ data: accounts, isLoading: false })
     useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
 
     render(<AccountsPage />)
-    expect(screen.getByTestId('holdings-card')).toBeInTheDocument()
+    expect(screen.getByTestId('positions-card')).toHaveAttribute('data-accounts', '1,2,3,4')
 
-    selectTab('REAL_ESTATE')
-    expect(screen.queryByTestId('holdings-card')).not.toBeInTheDocument()
+    selectTab('STOCKS')
+    expect(screen.getByTestId('positions-card')).toHaveAttribute('data-accounts', '2')
+
+    selectTab('CHECKING')
+    expect(screen.getByTestId('positions-card')).toHaveAttribute('data-accounts', '3,4')
   })
 })
 
