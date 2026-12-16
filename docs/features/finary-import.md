@@ -123,6 +123,7 @@ Errors show in the connector error card (`ConnectorErrorCard`) on both screens.
 - `SyncSessionData.java` -- Cache record for API sync session
 - `backend-rs/src/sync/finary/api.rs` -- Response DTO for `/api/finary/api-sync/auto`
 - `frontend/src/components/sync/FinaryImportSteps.tsx` -- the steps both screens share: stepper, sign-in, code, drop zone, mapping, result
+- `frontend/src/components/shared/FileDropZone.tsx` -- the drop zone with its file button, shared with the HomeBank import
 - `frontend/src/pages/sync/FinaryTab.tsx` -- the Sync page panel: status, auto-sync, disconnect
 - `frontend/src/features/sync/use-finary-import.ts` -- the wizard state both screens drive
 - `frontend/src/features/sync/finary-mappings.ts` -- initial mappings, the targets a row may still take, and when a row is complete

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
 import { Field } from '@astryxdesign/core/Field'
@@ -8,9 +8,10 @@ import { Selector } from '@astryxdesign/core/Selector'
 import { Step, Stepper } from '@astryxdesign/core/Stepper'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { ArrowLeft, Eye, EyeSlash, UploadSimple } from '@phosphor-icons/react'
+import { ArrowLeft, Eye, EyeSlash } from '@phosphor-icons/react'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ColorPicker } from '@/components/shared/ColorPicker'
+import { FileDropZone } from '@/components/shared/FileDropZone'
 import { useMoney } from '@/hooks/use-money'
 import { ACCOUNT_TYPES, accountTypeLabelKey } from '@/lib/constants'
 import { cn } from '@/lib/utils'
@@ -167,22 +168,6 @@ export function FinaryUploadZone({
   disabled: boolean
 }) {
   const { t } = useTranslation()
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const [dragOver, setDragOver] = useState(false)
-
-  function onFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (file) onFile(file)
-    if (fileInputRef.current) fileInputRef.current.value = ''
-  }
-
-  function onDrop(e: React.DragEvent) {
-    e.preventDefault()
-    setDragOver(false)
-    const file = e.dataTransfer.files?.[0]
-    if (file) onFile(file)
-  }
-
   return (
     <>
       <div className="flex items-center gap-3" aria-hidden>
@@ -190,31 +175,14 @@ export function FinaryUploadZone({
         <Text type="supporting" color="secondary">{t('sync.finary.or')}</Text>
         <div className="h-px flex-1 bg-border" />
       </div>
-
-      <div
-        className={cn(
-          'flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed p-6 text-center transition-colors',
-          dragOver ? 'border-primary bg-primary/5' : 'border-muted-foreground/25',
-        )}
-        onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={onDrop}
-      >
-        <span className="flex text-muted-foreground"><Icon icon={UploadSimple} size="md" /></span>
-        <div className="flex flex-col gap-1">
-          <Text weight="medium">{t('sync.finary.uploadFile')}</Text>
-          <Text type="supporting" color="secondary">{t('sync.finary.uploadHint')}</Text>
-        </div>
-        {/* The zone takes a dropped file; on a phone, where nothing is dragged, the button is the way. */}
-        <Button
-          label={t('sync.finary.chooseFile')}
-          icon={<Icon icon={UploadSimple} />}
-          variant="secondary"
-          isDisabled={disabled}
-          onClick={() => fileInputRef.current?.click()}
-        />
-        <input ref={fileInputRef} type="file" accept=".xlsx" className="hidden" onChange={onFileSelected} />
-      </div>
+      <FileDropZone
+        title={t('sync.finary.uploadFile')}
+        hint={t('sync.finary.uploadHint')}
+        chooseLabel={t('sync.finary.chooseFile')}
+        accept=".xlsx"
+        disabled={disabled}
+        onFile={onFile}
+      />
     </>
   )
 }
