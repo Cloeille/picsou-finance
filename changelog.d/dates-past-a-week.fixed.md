@@ -1,0 +1,1 @@
+- **A date more than a week old is given as a date.** « Synchronisé il y a 641 jours » now reads « Synchronisé le 15 mars 2025 », in the sync window, on account rows and cards, and for the last use of an access key or a connected app. A stale price now reads « Prix mis à jour il y a 3 jours » instead of « Prix datant de il y a 3 jours ».

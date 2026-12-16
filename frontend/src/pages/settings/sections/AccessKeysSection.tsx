@@ -23,7 +23,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { formatApiError } from '@/lib/errors'
-import { cn, formatDate, formatTimeAgo } from '@/lib/utils'
+import { cn, formatDate, formatSince } from '@/lib/utils'
 import { useAccessKeys, useCreateAccessKey, useRevokeAccessKey } from '@/features/accessKeys/hooks'
 import { ALL_SCOPES, READ_SCOPES, WRITE_SCOPES, scopeI18nKey } from '@/features/accessKeys/scopes'
 import { keyStatus, type KeyStatus } from '@/features/accessKeys/status'
@@ -249,7 +249,7 @@ export function AccessKeysSection() {
                   </div>
                   <p className="text-sm text-muted-foreground">
                     {k.lastUsedAt
-                      ? t('accessKeys.lastUsed', { value: formatTimeAgo(k.lastUsedAt) })
+                      ? t('accessKeys.lastUsed', { value: formatSince(k.lastUsedAt, t) })
                       : t('accessKeys.lastUsedNever')}
                     <span className="mx-2">·</span>
                     {k.expiresAt

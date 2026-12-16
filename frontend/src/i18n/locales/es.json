@@ -40,7 +40,8 @@
       "MB": "{{value}} MB",
       "GB": "{{value}} GB"
     },
-    "undo": "Deshacer"
+    "undo": "Deshacer",
+    "onDate": "el {{date}}"
   },
   "nav": {
     "dashboard": "Inicio",
@@ -296,7 +297,7 @@
     "quantityCoins": "Monedas",
     "assetNamePlaceholder": "Ej.: iShares Core MSCI World",
     "priceLive": "Precio en directo",
-    "priceStale": "Precio de {{time}}",
+    "priceStale": "Precio actualizado {{time}}",
     "priceAsOf": "Precio del {{date}} — el proveedor de precios no respondió",
     "syncStale": "Sincronizado {{time}}",
     "syncStaleTooltip": "Esta cuenta no se ha sincronizado recientemente. Inicia una sincronización o vuelve a conectar el proveedor.",
@@ -1689,7 +1690,6 @@
     "all": {
       "title": "Sincronizar cuentas",
       "syncAll": "Sincronizar todo",
-      "syncing": "Sincronizando...",
       "noConnections": "Sin conexiones de sincronización activas",
       "lastSuccess": "Última sincronización correcta",
       "lastSync": "Última sincronización",
@@ -1699,8 +1699,16 @@
       "trManualInfo": "Las sesiones de Trade Republic caducan tras unas 24 horas. Para volver a conectarte, introduce de nuevo tu PIN o contraseña; el número de teléfono se conserva.",
       "trSlowWarning": "La conexión puede tardar unos instantes, es normal.",
       "openRevolut": "Open the Revolut page to connect",
-      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials.",
-      "syncOne": "Sincronizar {{name}}"
+      "revolutManualInfo": "Revolut pide una aprobación en tu teléfono: «Iniciar sesión» abre su página para introducir tus credenciales.",
+      "syncOne": "Sincronizar {{name}}",
+      "actions": {
+        "sync": "Sincronizar",
+        "reconnect": "Reconectar",
+        "open": "Abrir",
+        "connect": "Iniciar sesión"
+      },
+      "connectOne": "Iniciar sesión en {{name}}",
+      "whyManual": "Por qué esta conexión es manual"
     },
     "bourso": {
       "title": "BoursoBank",
@@ -4304,7 +4312,7 @@
     "loading": "Loading…",
     "empty": "No connected apps yet.",
     "issued": "Connected {{value}}",
-    "lastUsed": "Last used {{value}}",
+    "lastUsed": "Último uso {{value}}",
     "lastUsedNever": "Never used",
     "revoke": "Revoke",
     "revokeTitle": "Revoke access for this app?",

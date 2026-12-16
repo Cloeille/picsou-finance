@@ -29,7 +29,7 @@ import {
   formatDate,
   formatLocalDate,
   formatPercent,
-  formatTimeAgo,
+  formatSince,
   freshnessLevel,
 } from '@/lib/utils'
 import type { Account, AccountType, PeerLoanOverviewEntry } from '@/types/api'
@@ -128,7 +128,7 @@ function StaleFigure({ account }: { account: Account }) {
   return (
     <span className={cn('flex items-center gap-1 text-xs', FRESHNESS_TEXT_CLASS[level])}>
       <Warning className="size-3.5 shrink-0" aria-hidden />
-      {t('accounts.syncStale', { time: formatTimeAgo(account.lastSyncedAt) })}
+      {t('accounts.syncStale', { time: formatSince(account.lastSyncedAt, t) })}
     </span>
   )
 }

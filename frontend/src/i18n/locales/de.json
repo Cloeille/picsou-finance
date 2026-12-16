@@ -40,7 +40,8 @@
       "MB": "{{value}} MB",
       "GB": "{{value}} GB"
     },
-    "undo": "Rückgängig"
+    "undo": "Rückgängig",
+    "onDate": "am {{date}}"
   },
   "nav": {
     "dashboard": "Start",
@@ -296,7 +297,7 @@
     "quantityCoins": "Münzen",
     "assetNamePlaceholder": "z. B. iShares Core MSCI World",
     "priceLive": "Live-Kurs",
-    "priceStale": "Kurs von {{time}}",
+    "priceStale": "Kurs aktualisiert {{time}}",
     "priceAsOf": "Kurs vom {{date}} — der Kursanbieter hat nicht geantwortet",
     "syncStale": "Synchronisiert {{time}}",
     "syncStaleTooltip": "Dieses Konto wurde seit längerer Zeit nicht synchronisiert. Starte eine Synchronisierung oder verbinde den Anbieter erneut.",
@@ -1689,7 +1690,6 @@
     "all": {
       "title": "Konten synchronisieren",
       "syncAll": "Alle synchronisieren",
-      "syncing": "Wird synchronisiert...",
       "noConnections": "Keine aktiven Sync-Verbindungen",
       "lastSuccess": "Letzte erfolgreiche Synchronisierung",
       "lastSync": "Letzte Synchronisierung",
@@ -1699,8 +1699,16 @@
       "trManualInfo": "Trade-Republic-Sitzungen enden nach etwa 24 Stunden. Gib zum erneuten Verbinden deine PIN oder dein Passwort ein; die Telefonnummer bleibt gespeichert.",
       "trSlowWarning": "Die Verbindung kann einen Moment dauern, das ist normal.",
       "openRevolut": "Open the Revolut page to connect",
-      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials.",
-      "syncOne": "{{name}} synchronisieren"
+      "revolutManualInfo": "Revolut verlangt eine Bestätigung auf deinem Telefon: „Anmelden“ öffnet die Seite für deine Zugangsdaten.",
+      "syncOne": "{{name}} synchronisieren",
+      "actions": {
+        "sync": "Synchronisieren",
+        "reconnect": "Neu verbinden",
+        "open": "Öffnen",
+        "connect": "Anmelden"
+      },
+      "connectOne": "Bei {{name}} anmelden",
+      "whyManual": "Warum diese Verbindung manuell ist"
     },
     "bourso": {
       "title": "BoursoBank",
@@ -4304,7 +4312,7 @@
     "loading": "Loading…",
     "empty": "No connected apps yet.",
     "issued": "Connected {{value}}",
-    "lastUsed": "Last used {{value}}",
+    "lastUsed": "Zuletzt verwendet {{value}}",
     "lastUsedNever": "Never used",
     "revoke": "Revoke",
     "revokeTitle": "Revoke access for this app?",

@@ -260,4 +260,12 @@ assurance-vie and carries an opening date.
 
 ### Sync all modal parity
 
+The dialog lists one row per connection, divided, not boxed: the provider's disc, its name, when it
+last synced, and one action in words (« Synchroniser », « Se reconnecter », « Ouvrir », « Se
+connecter ») whose accessible name says which connection and where it leads. A connection that
+works wears no badge; a badge marks only what needs the member (expired session, no accounts,
+pending) and is red only for a failure. On a phone the action goes under the text. Trade Republic
+still signs in inside its row. A last sync more than a week old is said as a date
+(`formatSince` in `lib/utils.ts`), not as "641 days ago".
+
 `SyncAllModal` lists the same sidecar connectors as the selector, including Amex, CORUM, Sofidy, Caisse d'Epargne, Banque Populaire and La Banque Postale. A session-based row is shown when its session is live or the member still has accounts whose `provider` matches. Caisse d'Epargne matches the `provider` its sync service stamps (`Caisse d'Epargne`); Banque Populaire matches `Banque Populaire`; La Banque Postale matches `La Banque Postale`. CORUM and Sofidy match the `provider` the SCPI reconciler stamps on the accounts it creates (`CORUM`, `Sofidy`), and also any SCPI account carrying their fund code (`scpi.corumFundCode` / `scpi.sofidyFundCode`), because an adopted manual SCPI keeps the provider the user typed. An expired session therefore stays listed; an inactive one routes to its Sync-page tab (`amex`/`corum`/`sofidy`/`caisse-epargne`/`banque-populaire`/`lbp`) for re-authentication, and the batch *Sync all* skips it. Caisse d'Epargne and Banque Populaire never store the password (only the session cookies and the identifier), so their keypad and Sécur'Pass login can run only on that tab; La Banque Postale likewise stores no credentials, and its mobile-app approval step can run only on that tab.
