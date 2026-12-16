@@ -279,6 +279,8 @@
     "lastSync": "Dernière synchronisation",
     "lastValuation": "Dernière estimation",
     "viaProvider": "via {{provider}}",
+    "shareBadge": "Votre part : {{percent}}",
+    "borrowed": "Emprunté",
     "syncStale": "Synchronisé {{time}}",
     "syncStaleTooltip": "Ce compte n'a pas été synchronisé récemment. Relancez la synchronisation ou reconnectez le fournisseur.",
     "holdings": "Positions",

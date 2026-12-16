@@ -34,6 +34,15 @@ export const ASSET_GROUP_OF: Record<AccountType, AssetGroup> = {
   CREDIT_CARD: 'DEBTS',
 }
 
+/**
+ * The order groups are listed and filtered in: everyday money first, then savings, investments
+ * and property, debts last, the order a household goes through its accounts. A `Record` key
+ * order would follow the type list instead, so it is spelled out.
+ */
+export const ASSET_GROUP_ORDER: readonly AssetGroup[] = [
+  'CHECKING', 'SAVINGS', 'STOCKS', 'CRYPTO', 'METALS', 'REAL_ESTATE', 'RECEIVABLES', 'OTHER', 'DEBTS',
+]
+
 /** The account types of one group, in the order `ASSET_GROUP_OF` lists them. */
 export function accountTypesOf(group: AssetGroup): AccountType[] {
   return (Object.keys(ASSET_GROUP_OF) as AccountType[]).filter((type) => ASSET_GROUP_OF[type] === group)
