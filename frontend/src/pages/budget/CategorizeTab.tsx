@@ -216,7 +216,10 @@ const InboxRow = memo(function InboxRow({
   )
 
   return (
-    <div className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-muted/25 [content-visibility:auto] [contain-intrinsic-size:auto_76px] lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+    // One line from 54rem of list width, the room the four controls and a readable title need.
+    // The list is the container: at 1024 px the sidebar leaves it 700 px, and the old `lg:` row
+    // squeezed the title away and slid the date under the amount.
+    <div className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-muted/25 [content-visibility:auto] [contain-intrinsic-size:auto_76px] @[54rem]:flex-row @[54rem]:items-center @[54rem]:justify-between @[54rem]:gap-4">
       {/* Left: avatar + readable title + date/type/detail */}
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <MerchantAvatar
@@ -255,10 +258,10 @@ const InboxRow = memo(function InboxRow({
             )}
           </div>
         </div>
-        {/* Mobile amount sits on top right */}
+        {/* On a narrow list the amount sits top right, beside the title */}
         <span
           className={cn(
-            'shrink-0 text-sm font-semibold tabular-nums text-foreground lg:hidden',
+            'shrink-0 text-sm font-semibold tabular-nums text-foreground @[54rem]:hidden',
             signedAmountClass(tx.amount, { negative: 'neutral' }),
           )}
         >
@@ -266,11 +269,11 @@ const InboxRow = memo(function InboxRow({
         </span>
       </div>
 
-      {/* Right: desktop amount + custom category dropdown + rule + validate */}
-      <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
+      {/* Right: the amount on a wide list + custom category dropdown + rule + validate */}
+      <div className="flex flex-wrap items-center gap-2 @[54rem]:shrink-0">
         <span
           className={cn(
-            'mr-2 hidden min-w-24 text-right text-sm font-semibold tabular-nums text-foreground lg:inline-block',
+            'mr-2 hidden min-w-24 text-right text-sm font-semibold tabular-nums text-foreground @[54rem]:inline-block',
             signedAmountClass(tx.amount, { negative: 'neutral' }),
           )}
         >
@@ -589,7 +592,7 @@ export function CategorizeTab() {
       {!isLoading && !isError && (txs?.length ?? 0) > 0 && (
         filteredTxs.length > 0 ? (
           <Card className="overflow-hidden py-0">
-            <div className="divide-y divide-border/60">
+            <div className="@container divide-y divide-border/60">
               {filteredTxs.map((tx) => (
                 <InboxRow
                   key={tx.id}
