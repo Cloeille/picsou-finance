@@ -328,9 +328,11 @@ left untouched.
   long amount), and a to-categorize row puts its controls beside the title only from a 54rem list.
   `e2e/narrow-cards.spec.ts` checks these at 360, 768 and 1024px, with a check that no text in the
   page is cut by its card or drawn over other text.
-- **`MerchantAvatar`** (`components/shared/MerchantAvatar.tsx`) — initial-monogram with a
-  **deterministic colour derived from the name**, fully offline; switches to a proxied `<img>` only
-  when `logo_fetch_enabled` (M5). Used across every transaction list.
+- **`MerchantAvatar`** (`components/shared/MerchantAvatar.tsx`) — initial monogram on a **neutral
+  grey tile** (`--color-background-gray`, visible on a card in both themes), fully offline; switches
+  to a proxied `<img>` only when `logo_fetch_enabled` (M5). Used across every transaction list. A
+  hue hashed from the name used to tint each tile: a list of operations showed a dozen unrelated
+  colours that read as categories.
 
 ### Internal transfer pairing
 
