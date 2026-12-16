@@ -18,7 +18,6 @@ import {
   normalizeIntlLocale,
   parseAmount,
   parseDate,
-  todayLabel,
   toLocalIsoDate,
 } from './utils'
 
@@ -160,18 +159,6 @@ describe('formatLocalDate', () => {
     } finally {
       vi.unstubAllEnvs()
     }
-  })
-})
-
-describe('todayLabel', () => {
-  const monday = new Date('2026-07-06T12:00:00Z')
-
-  it('capitalizes the weekday in French', () => {
-    expect(todayLabel('fr-FR', monday)).toMatch(/^Lundi\b/)
-  })
-
-  it('keeps the weekday capitalized in English', () => {
-    expect(todayLabel('en-US', monday)).toMatch(/^Monday\b/)
   })
 })
 

@@ -310,12 +310,6 @@ export function capitalizeFirst(value: string, locale = getLocale()): string {
   return first.toLocaleUpperCase(normalizeIntlLocale(locale)) + rest.join('')
 }
 
-export function todayLabel(locale = getLocale(), date = new Date()): string {
-  const safeLocale = normalizeIntlLocale(locale)
-  const label = new Intl.DateTimeFormat(safeLocale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(date)
-  return capitalizeFirst(label, safeLocale)
-}
-
 const graphemeSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null
 
 /**
