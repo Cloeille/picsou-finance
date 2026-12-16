@@ -17,7 +17,7 @@ test.describe('Operations', () => {
   test('files an operation from its row and puts it back with Undo', async ({ page }) => {
     await openOperations(page)
     const category = page.getByRole('main').getByRole('row').filter({ hasText: 'Amazon' })
-      .getByRole('button', { name: /Catégorie de Amazon/ })
+      .getByRole('button', { name: /Catégorie pour Amazon/ })
     await expect(category).toContainText('À classer')
 
     await category.click()
@@ -62,5 +62,26 @@ test.describe('Operations on a phone', () => {
 
     await main.getByRole('button', { name: /Amazon/ }).first().click()
     await expect(page.getByRole('dialog')).toContainText('Amazon')
+  })
+})
+
+// The operations still to classify: one choice files a row, the notice undoes it or makes a rule.
+test.describe('Operations to classify', () => {
+  test.use({ viewport: { width: 1280, height: 900 } })
+
+  test('files a row with one choice and brings it back with Undo', async ({ page }) => {
+    await login(page)
+    await page.goto('/budget/transactions?show=toReview')
+    const main = page.getByRole('main')
+    const sncf = main.locator('li', { hasText: 'SNCF' })
+
+    await sncf.getByRole('button', { name: /Catégorie pour SNCF/ }).click()
+    await page.getByRole('option', { name: 'Transport', exact: true }).click()
+    await expect(sncf).toHaveCount(0)
+
+    const notice = page.locator('[data-sonner-toast]').filter({ hasText: 'SNCF classée dans Transport' })
+    await expect(notice.getByRole('button', { name: 'Créer une règle' })).toBeVisible()
+    await notice.getByRole('button', { name: 'Annuler' }).click()
+    await expect(sncf).toHaveCount(1)
   })
 })

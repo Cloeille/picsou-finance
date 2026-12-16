@@ -97,8 +97,9 @@ taxonomy), a few **few-shot examples** from the member's recent manual choices, 
 - `AUTO_HIGH_CONFIDENCE` (default) — set it when `confidence ≥ threshold`, else store a suggestion.
 - `SUGGEST` — only store a suggestion.
 
-A stored suggestion lives on the transaction (`ai_suggested_category_id` + `ai_confidence`) so the
-inbox can render "AI: Transport · 92%" and pre-select that category — accepting is one click.
+A stored suggestion lives on the transaction (`ai_suggested_category_id` + `ai_confidence`). The
+inbox does not show it today: the 2026-11-20 redesign dropped the "AI: Transport · 92%" chip and the
+preselection, and the To categorize rows open on an empty category field.
 
 ### Key files
 
@@ -125,7 +126,7 @@ inbox can render "AI: Transport · 92%" and pre-select that category — accepti
 - `backend-rs/migrations/V42__ai_call_log.sql` — `ai_call_log` table
 - `frontend/.../pages/budget/ManageTab.tsx` — the AI row of the budget preferences: mode and
   sensitivity when a provider is configured, a link to configure one (admin) otherwise
-- `frontend/.../pages/budget/CategorizeTab.tsx` — suggestion chip + "Categorize with AI" button + live job progress poll
+- `frontend/.../pages/budget/CategorizeTab.tsx` — "Categorize with AI" in the Automate menu + live job progress
 - `frontend/.../pages/admin/sections/AiCategorizationSection.tsx` — admin UI: provider, pre-filled base URL, model with `<datalist>` suggestions, parallel requests, API key, test button
 - `frontend/.../pages/admin/sections/AiActivitySection.tsx` — admin "AI activity" modal: paginated call log with expandable prompt/response + total token counts
 
@@ -150,7 +151,7 @@ member clicks "Categorize with AI" ──► POST /api/transactions/categorize-a
                                │                                         │
                                │  confidence ≥ threshold (or AUTO_ALL)  │
                                │    yes → set categoryRef                │
-                               │    no  → store suggestion (inbox chip)  │
+                               │    no  → store suggestion (not shown)   │
                                │                                         │
                                │  per-chunk DB commit → progress++       │
                                └────────── repeat until done ───────────┘
@@ -248,9 +249,8 @@ served by `GET /api/admin/ai-calls` (admin-only).
   `OK` passes; thinking only (empty or summarized) fails.
 - `AiChatModelFactoryTest` — the Anthropic model pins `maxTokens=4096` for thinking + answer,
   preserves the model ID, and leaves temperature unset.
-- `CategorizeTab.test.tsx` — suggestion pre-selects the dropdown + renders the chip; the
-  "Categorize with AI" button is gated on the setting; progress indicator renders while status is
-  `RUNNING`.
+- `CategorizeTab.test.tsx` — no preselection and no chip on a row with a suggestion; "Categorize
+  with AI" is offered once a provider is configured; the progress shows, busy, while the job runs.
 
 ## Running Ollama in Docker
 

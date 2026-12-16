@@ -43,12 +43,13 @@ Picsou already has a categorization rules engine, but the only way to "teach" it
   - Tracks a `Set<tokenIndex>` of selected words; selected tokens render highlighted, reusing the `ColorPicker` interaction pattern (`border-2`, accent bg, `hover:scale-110`).
   - **AND/OR toggle** switches between `KEYWORDS_ALL` and `KEYWORDS_ANY` match semantics live.
   - Assembles selected words into the chosen pattern and shows a **live preview list** (queried via TanStack Query keyed by `['budget', 'rule-preview', matchType, debouncedPattern]` with `AbortSignal` cancellation, debounced on token edits) with **per-row checkboxes** for cherry-picking which transactions receive the rule on confirm. Live counter: *"Concerns N transactions."* Confirmation stays disabled while the pattern is empty, debouncing, or fetching so stale transaction IDs from an earlier preview can never be submitted.
-- **Surface:** a polished `Dialog` on desktop, **bottom-sheet** on mobile (responsive is mandatory). The roomy surface hosts the word picker, category select, the live preview/count, and a confirm button.
+- **Surface:** a polished `Dialog` on desktop, **bottom-sheet** on mobile (responsive is mandatory). The roomy surface hosts the word picker, the live preview/count, and a confirm button.
+- **When it is offered:** after the operation is filed, never before. Choosing a category in the To categorize tab files the row at once (`useCategorizeMany`, `createRule: false`) and its notice holds "Create a rule" beside "Undo" for ten seconds; the dialog then opens for the category just chosen ("Operations whose label holds the chosen words will go to Courses"), so it no longer asks for a category. Confirming sends `PUT /transactions/{id}/category` with `createRule: true` on the row already filed, which learns the rule and retro-applies it. When the dialog closes, the focus goes to the first operation still to classify.
 - API/hooks: extend `budgetApi`/`features/budget/hooks.ts` with `previewRule()` and `updateRule()`/`useUpdateRule()`, and reuse `createRule()`/`categorize()`.
 - **Managing existing rules:** existing rules are listed, created, edited, and deleted in **Budget → Manage** (`/budget/settings#rules`, `RulesCard` in `ManageTab.tsx`). Clicking a rule's edit button opens `RuleForm` pre-filled with its match type, pattern, and target category and saves via `PUT /api/categorization-rules/{id}`. From the **To categorize** tab (`CategorizeTab.tsx`), the **Automate** menu includes a **Manage rules** shortcut (available to every member) that navigates to `/budget/settings#rules` and scrolls `RulesCard` into view.
 
 ```
-InboxRow → [Create rule] button
+InboxRow → category chosen → filed → notice [Create a rule] [Undo]
         ▼
 RuleWordPicker (Dialog / bottom-sheet)
   tokenize label → tap words → KEYWORDS_ALL/ANY pattern (AND/OR toggle)

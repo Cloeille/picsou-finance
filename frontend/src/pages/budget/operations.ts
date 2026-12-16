@@ -1,12 +1,31 @@
 import type { TFunction } from 'i18next'
 import type { SelectorOptionType } from '@astryxdesign/core/Selector'
 import { transactionDescription } from '@/lib/transactions'
+import { getCachedDateTimeFormat } from '@/lib/utils'
 import type { Category, CategoryKind, Transaction } from '@/types/api'
 
 /**
- * Pure helpers of the Operations tab: what a row is called, which categories it can take, and
- * what the rows shown add up to.
+ * Pure helpers of the Operations and To classify tabs: what a row is called, which categories it
+ * can take, and what the rows shown add up to.
  */
+
+/**
+ * How long "Undo" stays on screen. The four seconds of a plain notice are gone before a member who
+ * picked the wrong line has found the button; Sonner also holds it while the pointer is over it.
+ */
+export const UNDO_TOAST_MS = 10_000
+
+/**
+ * An operation's day as both tabs write it, "14 déc.": the month as a word reads faster down a list
+ * than 14/12/2026. The year joins it only when the reader could not tell it otherwise.
+ */
+export function shortDay(iso: string, locale: string, withYear: boolean): string {
+  return getCachedDateTimeFormat(locale, withYear ? 'op-day-y' : 'op-day', {
+    day: 'numeric',
+    month: 'short',
+    ...(withYear ? { year: 'numeric' } : {}),
+  }).format(new Date(`${iso}T00:00:00`))
+}
 
 /** The name a row shows: the clean merchant name when the offline knowledge base found one. */
 export function operationLabel(tx: Transaction, t: TFunction): string {

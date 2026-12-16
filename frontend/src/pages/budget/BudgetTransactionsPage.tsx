@@ -29,13 +29,7 @@ export function BudgetTransactionsPage() {
     </SegmentedControl>
   )
 
-  // The operations put the filter on the line of their period; the queue to classify has no period.
-  return shown === 'toReview' ? (
-    <div className="flex flex-col gap-4">
-      <div className="self-start">{filter}</div>
-      <CategorizeTab />
-    </div>
-  ) : (
-    <OperationsTab leading={filter} />
-  )
+  // Each view puts the switch at the start of its first line: beside the period for the operations,
+  // beside the search and the automation menu for the queue to classify.
+  return shown === 'toReview' ? <CategorizeTab leading={filter} /> : <OperationsTab leading={filter} />
 }

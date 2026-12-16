@@ -4073,7 +4073,6 @@
       "deleteDescription": "¿Eliminar «{{name}}»? Las transacciones asociadas se conservan."
     },
     "categorize": {
-      "subtitle": "Assign a category to unclassified transactions.",
       "recategorize": "Re-categorize",
       "recategorized_one": "{{count}} operación categorizada automáticamente.",
       "recategorized_other": "{{count}} operaciones categorizadas automáticamente.",
@@ -4081,26 +4080,23 @@
       "categorizeAi": "Categorize with AI",
       "aiSuggested": "IA: {{name}} · {{confidence}}",
       "selectCategory": "Pick a category",
-      "assign": "Assign",
       "empty": "Everything is categorized",
       "emptyHint": "New transactions to classify will appear here.",
       "error": "Couldn't load transactions to categorize.",
       "aiProgress": "AI categorizing… {{processed}}/{{total}}",
       "aiDone": "AI done: {{applied}} applied, {{suggested}} suggested",
       "createRule": "Create rule",
-      "editRule": "Edit rule",
       "manageRules": "Gestionar reglas",
       "configureAi": "Configurar IA",
       "aiSettings": "Ajustes de IA",
       "enableAdvancedMode": "Activar el modo avanzado",
       "enableAdvancedModeHint": "Necesario para configurar la categorización con IA",
-      "searchPlaceholder": "Buscar operaciones...",
-      "incoming": "Entrada",
-      "outgoing": "Salida",
       "incomeGroup": "Ingresos",
       "expenseGroup": "Gastos",
       "automate": "Automatizar",
-      "transferGroup": "Ahorro y transferencias"
+      "transferGroup": "Ahorro y transferencias",
+      "ruleCreated": "Regla creada: las operaciones que coincidan irán a {{category}}.",
+      "ruleHint": "Las operaciones cuya descripción contenga las palabras elegidas irán a {{category}}."
     },
     "category": {
       "title": "Categories",
@@ -4149,7 +4145,6 @@
       "previewCount_other": "{{count}} transactions will change",
       "previewCapped": "Showing first 200 of {{count}} matches",
       "createRule": "Create rule",
-      "ruleActive": "Rule: {{pattern}}",
       "deleteTitle": "Eliminar regla",
       "deleteDescription": "¿Eliminar la regla «{{pattern}}»? Las transacciones ya categorizadas no se modifican."
     },
