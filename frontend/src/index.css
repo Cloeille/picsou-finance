@@ -434,3 +434,12 @@
     border: revert-layer;
   }
 }
+
+/* Astryx draws a read-only field exactly like one you can type in. A tinted surface tells them
+   apart, while the value keeps its full contrast (a disabled field would grey it out). The tint
+   is the text colour at low strength, so it shows on a dialog, a card or the page, in both themes. */
+@layer components {
+  .astryx-text-input[data-readonly] {
+    background-color: color-mix(in oklab, currentColor 6%, transparent);
+  }
+}

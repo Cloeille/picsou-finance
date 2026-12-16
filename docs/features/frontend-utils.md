@@ -55,7 +55,16 @@ Shared formatting functions used across the frontend. Centralised in one file to
 - **controlled-string forms** — `value`/`onChange` reading `e.target.value`, then `parseAmount(...)` at submit;
 - **react-hook-form** — `register(name, { setValueAs: v => parseAmount(v) })` (RHF also reads the sanitized `e.target.value`). Relies on React 19 treating `ref` as a regular prop, so no `forwardRef` is needed.
 
-All numeric inputs across Picsou (account balances & loan fields, goal target, month override/manual contribution, transaction qty/price/amount, holding qty/buy-in, month-end balances) use `NumericInput` + `parseAmount`.
+`NumericField`, in the same file, is its Astryx form: an Astryx `TextInput` with the same
+keypad and sanitizing, whose `onChange` receives the cleaned string. Dialogs moved to Astryx
+(transaction qty/price/amount, holding qty/buy-in, month-end balances, the CSV import) use it;
+the others (account balances & loan fields, goal target, month override/manual contribution)
+still use `NumericInput`. Both read back with `parseAmount`.
+
+A stored amount is written into a field with `editableAmount(value, locale)`: the locale's
+decimal separator, no grouping, up to eight decimals so a coin priced at `0.00000012` keeps its
+digits, never an exponent (`String(1.2e-7)` is `"1.2e-7"`, which the sanitizer would cut to
+`1.27`), and a plain hyphen for a negative, the only minus the sanitizer keeps.
 
 ### Page header
 
@@ -138,5 +147,6 @@ Wired into the four date fields: `AddTransactionModal` (transaction date),
 - `frontend/src/components/shared/TransactionDetailSheet.test.tsx` — app locale changes on the
   mounted detail and calendar-day preservation west of UTC.
 - `frontend/src/components/shared/NumericInput.test.tsx` types amounts with thousands separators
-  into the field and checks the value it parses to.
-- `frontend/src/lib/utils.test.ts` — covers `cn`, `formatCurrency` including invalid currency/locale fallback, `formatDate`, `formatPercent` and `formatDecimal` in fr/de/es/en, `formatQuantity` keeping a 0.0001 holding, `parseAmount` (a lone separator, grouped thousands, slips), and `parseDate` (dd/mm vs mm/dd ordering, iso mode, mixed separators, 2-digit years, impossible-date rejection, malformed input, and the `formatDate`∘`parseDate` round-trip across both formats × both locales).
+  into the field and checks the value it parses to, and checks that `NumericField` keeps digits
+  only and opens the decimal keypad.
+- `frontend/src/lib/utils.test.ts` — covers `cn`, `formatCurrency` including invalid currency/locale fallback, `formatDate`, `formatPercent` and `formatDecimal` in fr/de/es/en, `formatQuantity` keeping a 0.0001 holding, `parseAmount` (a lone separator, grouped thousands, slips), `editableAmount` (the locale's separator, eight decimals with no exponent, a hyphen for a negative, each read back by `parseAmount`), and `parseDate` (dd/mm vs mm/dd ordering, iso mode, mixed separators, 2-digit years, impossible-date rejection, malformed input, and the `formatDate`∘`parseDate` round-trip across both formats × both locales).

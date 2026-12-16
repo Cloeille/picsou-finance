@@ -4,6 +4,7 @@ import {
   ageAt,
   cn,
   deriveMonogram,
+  editableAmount,
   formatDate,
   formatDecimal,
   formatLocalDate,
@@ -221,6 +222,24 @@ describe('parseDate', () => {
       const displayed = formatDate(iso, locale, format)
       expect(parseDate(displayed, locale, format), `${locale}/${format} → ${displayed}`).toBe(iso)
     }
+  })
+})
+
+describe('editableAmount', () => {
+  it.each([
+    [1234.5, 'fr-FR', '1234,5'],
+    [1234.5, 'en-US', '1234.5'],
+    [0.00000012, 'fr-FR', '0,00000012'],
+    [-800, 'sv-SE', '-800'],
+    [-0.000000001, 'fr-FR', '0'],
+  ])('writes %s for %s as %s, which parseAmount reads back', (value, locale, shown) => {
+    expect(editableAmount(value, locale)).toBe(shown)
+    expect(parseAmount(shown)).toBeCloseTo(value, 8)
+  })
+
+  it('leaves the field empty for no value', () => {
+    expect(editableAmount(null, 'fr-FR')).toBe('')
+    expect(editableAmount(Number.NaN, 'fr-FR')).toBe('')
   })
 })
 
