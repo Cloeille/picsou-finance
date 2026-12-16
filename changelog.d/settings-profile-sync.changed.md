@@ -1,0 +1,2 @@
+- Settings, Profile: your situation is one form with its fields two to a row, where household and risk profile can be set back to « Non renseigné ». Its Save wakes only once a figure changes, and a failed save says so under the form.
+- Settings, Synchronisation: the daily sync times are set there only, on a 24-hour clock, in the server's time zone written as a city and a zone name rather than « Europe/Paris ».

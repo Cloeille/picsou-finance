@@ -3053,7 +3053,8 @@
         "personal": "Situation personnelle et foyer",
         "taxAndIncome": "Revenus et fiscalité",
         "investing": "Épargne et investissement"
-      }
+      },
+      "unset": "Non renseigné"
     },
     "signInMethods": {
       "title": "Méthodes de connexion",
@@ -3517,10 +3518,11 @@
     },
     "syncSchedule": {
       "title": "Synchronisation bancaire quotidienne",
-      "description": "De un à quatre horaires par jour, dans le fuseau {{timezone}}. Les changements s'appliquent sans redémarrage.",
+      "descriptionCity": "De un à quatre horaires par jour, à l'heure de {{city}} ({{zone}}). Les changements s'appliquent sans redémarrage.",
+      "descriptionZone": "De un à quatre horaires par jour, à l'heure {{zone}}. Les changements s'appliquent sans redémarrage.",
       "timeLabel": "Horaire {{index}}",
       "addTime": "Ajouter un horaire",
-      "removeTime": "Retirer cet horaire",
+      "removeTime": "Retirer l'horaire {{index}}",
       "snapshotsNote": "Les soldes restent relevés une fois par jour, juste après la première synchronisation.",
       "quotaNote": "Les banques autorisent souvent quatre accès automatiques par jour et par compte. Picsou lance au plus quatre synchronisations automatiques par jour, celle du démarrage comprise. Chaque synchronisation relance aussi les connexions en échec, ce qui puise dans le même quota.",
       "invalid": "Renseignez chaque horaire, une seule fois chacun.",

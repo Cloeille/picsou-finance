@@ -48,6 +48,9 @@ const PAGES = [
   ['/settings', 'Diagnostics'],
   ['/settings?tab=appearance', 'Système'],
   ['/settings?tab=system', 'Comptes supprimés'],
+  // The situation's fields one to a row, and the sync times beside their remove buttons.
+  ['/settings?tab=profile', 'Épargne et investissement'],
+  ['/settings?tab=sync', 'Synchronisation bancaire quotidienne'],
   ['/settings/family', 'Sélectionner'],
   ['/analysis', 'Score de composition'],
   ['/accounts/2', 'Ajouter'],

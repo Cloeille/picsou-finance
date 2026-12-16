@@ -9,14 +9,13 @@ import { EnableBankingDebugSection } from './sections/EnableBankingDebugSection'
 import { EnableBankingSection } from './sections/EnableBankingSection'
 import { MembersSection } from './sections/MembersSection'
 import { SecuritySection } from './sections/SecuritySection'
-import { SyncScheduleSection } from './sections/SyncScheduleSection'
 import { TelemetrySection } from './sections/TelemetrySection'
 
 export type AdminSettingsSectionId = 'members' | 'integrations' | 'ai' | 'diagnostics'
 
 /**
  * One of Administration's sections of Settings, for an administrator: the members and how they
- * sign in, the bank connector and the sync times, the AI, then diagnostics. They were the tabs of
+ * sign in, the bank connector, the AI, then diagnostics. They were the tabs of
  * a page of their own, reached from the account menu only.
  */
 export function AdminSettingsSection({ section }: { section: AdminSettingsSectionId }) {
@@ -37,12 +36,8 @@ export function AdminSettingsSection({ section }: { section: AdminSettingsSectio
           {!desktopMode && <SecuritySection settings={data.security} />}
         </>
       )}
-      {section === 'integrations' && (
-        <>
-          <EnableBankingSection settings={data.enableBanking} />
-          <SyncScheduleSection settings={data.syncSchedule} />
-        </>
-      )}
+      {/* The sync times live in Synchronisation only, beside the sync they set. */}
+      {section === 'integrations' && <EnableBankingSection settings={data.enableBanking} />}
       {section === 'ai' && (
         <>
           <AiCategorizationSection settings={data.ai} />

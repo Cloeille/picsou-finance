@@ -34,9 +34,10 @@ describe('AdminSettingsSection', () => {
     expect(screen.getByText('sign-in policy')).toBeInTheDocument()
     expect(screen.queryByText('enable banking')).not.toBeInTheDocument()
 
+    // The sync times are set in Synchronisation, their one place.
     rerender(<AdminSettingsSection section="integrations" />)
     expect(screen.getByText('enable banking')).toBeInTheDocument()
-    expect(screen.getByText('sync times')).toBeInTheDocument()
+    expect(screen.queryByText('sync times')).not.toBeInTheDocument()
 
     rerender(<AdminSettingsSection section="ai" />)
     expect(screen.getByText('ai providers')).toBeInTheDocument()

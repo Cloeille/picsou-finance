@@ -43,9 +43,14 @@ Sections:
   from every page ([privacy-mode.md](./privacy-mode.md)).
 - **Profile**: `AccountCard.tsx` (the photo, kept on this device and removed with Undo; the
   username, changed in a dialog that checks the server's rules first and says under the field when
-  the name is taken), then the member's situation ([member-profile.md](./member-profile.md)). Signing
+  the name is taken), then the member's situation, every figure optional, with one Save that wakes
+  once something differs ([member-profile.md](./member-profile.md)). Signing
   out lives in the account menu.
-- **Security**, **Synchronisation**, **Applications**: their cards as before.
+- **Synchronisation** (`SyncSettingsSection.tsx`): the connections page and a sync of every
+  account, then, for an administrator, the daily sync times, set here only, on a 24-hour clock
+  whatever the browser's habit, in the server's time zone named as a person reads it ("Paris
+  (Central European Time)", not `Europe/Paris`).
+- **Security**, **Applications**: their cards as before.
 - **Budget**: the budget's preferences, rules and categories ([budget.md](./budget.md)).
 - **Space and system** (`SystemSection.tsx`): the household's sharing page, the deleted accounts
   that can be restored ([account-restore.md](./account-restore.md)), and About: the version with

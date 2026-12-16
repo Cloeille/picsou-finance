@@ -65,6 +65,10 @@ Backend:
   line 186, `INTEGRATIONS` constant line 37).
 
 Frontend:
+- `frontend/src/pages/admin/sections/SyncScheduleSection.tsx` — the daily sync times, shown in
+  Settings → Synchronisation to administrators (their one place, no longer under Banks and
+  integrations): Astryx `TimeInput`s on a 24-hour clock and the server's zone as a city and a zone
+  name (`readableTimeZone` in `lib/time-zone.ts`).
 - `frontend/src/pages/admin/AdminSettingsSection.tsx` — Administration's four
   sections of Settings (Members and access, Banks and integrations, AI and
   categorisation, Diagnostics), one `useAdminSettings()` query; see
@@ -118,7 +122,7 @@ visibleSections: role ADMIN and advanced mode ?  ── no ──► the address
 AdminSettingsSection mounts → useAdminSettings() → GET /api/admin/settings
     │
     ▼
-Render the section's blocks (e.g. EnableBankingSection + SyncScheduleSection)
+Render the section's blocks (e.g. EnableBankingSection)
     │
     ▼
 On submit / toggle ──► PUT or PATCH ──► invalidate adminKeys.settings()

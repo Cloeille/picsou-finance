@@ -3053,7 +3053,8 @@
         "personal": "Personal & household",
         "taxAndIncome": "Income & taxes",
         "investing": "Savings & investing"
-      }
+      },
+      "unset": "Not set"
     },
     "signInMethods": {
       "title": "Sign-in methods",
@@ -3517,10 +3518,11 @@
     },
     "syncSchedule": {
       "title": "Daily bank sync",
-      "description": "One to four sync times a day, in the {{timezone}} time zone. Changes apply without a restart.",
+      "descriptionCity": "One to four sync times a day, on {{city}} time ({{zone}}). Changes apply without a restart.",
+      "descriptionZone": "One to four sync times a day, on {{zone}} time. Changes apply without a restart.",
       "timeLabel": "Sync time {{index}}",
       "addTime": "Add a time",
-      "removeTime": "Remove this time",
+      "removeTime": "Remove sync time {{index}}",
       "snapshotsNote": "Balance snapshots are still taken once a day, right after the first sync.",
       "quotaNote": "Banks commonly allow four automatic accesses a day per account. Picsou runs at most four automatic syncs a day, the startup sync included. Each sync also retries failed connections, which uses the same quota.",
       "invalid": "Fill in every time and use each one only once.",

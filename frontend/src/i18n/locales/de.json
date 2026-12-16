@@ -2677,7 +2677,8 @@
         "personal": "Persönliches & Haushalt",
         "taxAndIncome": "Einkommen & Steuern",
         "investing": "Sparen & Investieren"
-      }
+      },
+      "unset": "Nicht angegeben"
     },
     "signInMethods": {
       "title": "Anmeldemethoden",
@@ -3117,10 +3118,11 @@
     },
     "syncSchedule": {
       "title": "Tägliche Banksynchronisation",
-      "description": "Ein bis vier Synchronisationszeiten pro Tag, in der Zeitzone {{timezone}}. Änderungen gelten ohne Neustart.",
+      "descriptionCity": "Ein bis vier Synchronisationszeiten pro Tag, nach der Uhrzeit von {{city}} ({{zone}}). Änderungen gelten ohne Neustart.",
+      "descriptionZone": "Ein bis vier Synchronisationszeiten pro Tag, nach {{zone}}. Änderungen gelten ohne Neustart.",
       "timeLabel": "Uhrzeit {{index}}",
       "addTime": "Uhrzeit hinzufügen",
-      "removeTime": "Diese Uhrzeit entfernen",
+      "removeTime": "Uhrzeit {{index}} entfernen",
       "snapshotsNote": "Kontostände werden weiterhin einmal täglich erfasst, direkt nach der ersten Synchronisation.",
       "quotaNote": "Banken erlauben meist vier automatische Zugriffe pro Tag und Konto. Picsou führt höchstens vier automatische Synchronisationen pro Tag aus, die beim Start eingeschlossen. Jede Synchronisation wiederholt auch fehlgeschlagene Verbindungen, was dasselbe Kontingent nutzt.",
       "invalid": "Fülle jede Uhrzeit aus und verwende jede nur einmal.",
