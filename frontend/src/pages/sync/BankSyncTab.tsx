@@ -283,7 +283,8 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
   const hasConnections = !!connections && connections.length > 0
 
   return (
-    <div className="flex flex-col gap-6">
+    // As wide as the other connectors' sign-in panels.
+    <div className="flex max-w-2xl flex-col gap-6">
       {callbackStatus === 'done' && sharedIds && (
         <Card padding={5}>
           <div className="flex flex-col gap-4">

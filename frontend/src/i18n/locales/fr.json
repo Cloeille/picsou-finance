@@ -1948,7 +1948,8 @@
     "visibility": {
       "title": "Comptes affichés",
       "description": "Choisissez les comptes visibles dans l'application. Un compte masqué reste synchronisé normalement, sans apparaître à l'écran.",
-      "manualGroup": "Manuel"
+      "manualGroup": "Manuel",
+      "none": "Aucun compte pour l'instant : ajoutez-en un depuis la page Comptes."
     },
     "actual": {
       "title": "Actual Budget",

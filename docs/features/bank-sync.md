@@ -345,7 +345,8 @@ Every public method of `EnableBankingBankConnector` maps **all** provider failur
 ### The European banks page
 
 `BankSyncTab` shows the connected banks first, then "Add a bank" with the PSD2 note and the
-search. With no connection the search stands alone. Each connection row gives its state in words
+search, as wide as the other connectors' sign-in panels. With no connection the search stands
+alone. Each connection row gives its state in words
 beside a dot (red only for a failure or a bank that shared no account, amber for an expired
 consent) and a quiet delete button that asks first. Under the name come the named actions the
 state allows: Retry and Reconnect for a failure, Reconnect for an expired consent or a bank that

@@ -1533,7 +1533,8 @@
     "visibility": {
       "title": "Cuentas visibles",
       "description": "Elige qué cuentas aparecen en la aplicación. Una cuenta oculta sigue sincronizándose con normalidad — solo se retira de la pantalla.",
-      "manualGroup": "Manual"
+      "manualGroup": "Manual",
+      "none": "Aún no hay cuentas: añada una desde la página Cuentas."
     },
     "actual": {
       "title": "Actual Budget",

@@ -1533,7 +1533,8 @@
     "visibility": {
       "title": "Angezeigte Konten",
       "description": "Wähle, welche Konten in der App angezeigt werden. Ein ausgeblendetes Konto wird weiterhin normal synchronisiert — es wird nur aus der Anzeige entfernt.",
-      "manualGroup": "Manuell"
+      "manualGroup": "Manuell",
+      "none": "Noch kein Konto: Fügen Sie eines auf der Seite Konten hinzu."
     },
     "actual": {
       "title": "Actual Budget",
