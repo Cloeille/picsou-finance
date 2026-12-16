@@ -336,14 +336,14 @@ describe('AddAccountModal exchange wizard', () => {
     pickSource('sync.exchanges.title')
   }
 
-  it('asks Meria for an API key only, and posts no secret', () => {
+  it('asks Meria for an API key only, and posts no secret', async () => {
     // The backend rejects a stray secret for a single-key exchange with a 400, so hiding the
     // field is what keeps that error unreachable.
     openExchangeWizard()
 
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiKey'), { target: { value: 'k' } })
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiSecret'), { target: { value: 's' } })
-    fireEvent.click(screen.getByRole('button', { name: 'MERIA' }))
+    await chooseSelectorOption(() => screen.getByRole('combobox', { name: /^sync\.exchanges\.type/ }), 'Meria')
 
     expect(screen.queryByLabelText('sync.exchanges.apiSecret')).not.toBeInTheDocument()
 

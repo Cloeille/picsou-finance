@@ -1900,7 +1900,7 @@
     "exchanges": {
       "title": "Exchanges",
       "add": "Add exchange",
-      "type": "Exchange type",
+      "type": "Exchange",
       "apiKey": "API Key",
       "apiSecret": "API Secret",
       "apiPassphrase": "API passphrase",

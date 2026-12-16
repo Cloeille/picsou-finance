@@ -1486,7 +1486,7 @@
     "exchanges": {
       "title": "Exchanges",
       "add": "Exchange hinzufügen",
-      "type": "Exchange-Typ",
+      "type": "Exchange",
       "apiKey": "API-Key",
       "apiSecret": "API-Secret",
       "apiPassphrase": "API-Passphrase",

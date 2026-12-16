@@ -1900,7 +1900,7 @@
     "exchanges": {
       "title": "Plateformes crypto",
       "add": "Ajouter une plateforme",
-      "type": "Type de plateforme",
+      "type": "Plateforme",
       "apiKey": "Clé API",
       "apiSecret": "Secret API",
       "apiPassphrase": "Phrase secrète de l’API",
