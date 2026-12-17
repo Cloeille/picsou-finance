@@ -79,10 +79,16 @@ the rest of the import (`migrate_accounts_per_loan`):
    point a day because `/history` reads an account only from its first point inside the window it
    shows (#1300). The net-worth curve is the same on every past day, and no day counts LPB twice;
 2. all of it runs in the import's transaction: an error leaves the old accounts as they were;
-3. the goals that counted an old account count the loans account (`goal_account`);
+3. the goals that counted an old account count the loans account (`goal_account`), and their
+   transactions (typed or imported by the member: the connector writes none there) move to it,
+   keeping their ids: a crowdfunding account's balance is its lines', so they stay recorded and
+   move nothing, as before. One whose external id the loans account already holds is the same line
+   twice and goes with the old account;
 4. the loans account is hidden when they all were (a crowdfunding account takes no ownership
    shares, so there are none to carry over);
-5. they are deleted for good (`DELETE`; every foreign key to `account` cascades or is set to null):
+5. they are deleted for good (`DELETE`, only while still the connector's: not manual, same
+   external id; they are read locked until the import ends; every foreign key to `account`
+   cascades or is set to null):
    none is left in the bin, so none can be restored to count next to the loans account.
 
 A loan whose account the member had deleted comes back as a line. On that first import, a

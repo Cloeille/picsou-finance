@@ -600,20 +600,24 @@ async fn inherit_settings(
 /// provider label is the member's to edit. One the member turned manual is theirs now: it is
 /// neither migrated nor deleted, whatever it holds.
 async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<Vec<Account>> {
-    Ok(accounts::find_all_by_member_and_external_id_prefix(
-        &mut *conn,
-        member_id,
-        EXTERNAL_ID_PREFIX,
+    // Locked until the import ends: a member who turns one manual meanwhile waits for it, or the
+    // import sees the change.
+    Ok(
+        accounts::find_all_by_member_and_external_id_prefix_for_update(
+            &mut *conn,
+            member_id,
+            EXTERNAL_ID_PREFIX,
+        )
+        .await?
+        .into_iter()
+        .filter(|a| {
+            !a.is_manual
+                && a.external_account_id
+                    .as_deref()
+                    .is_some_and(|id| RETIRED_PREFIXES.iter().any(|p| id.starts_with(p)))
+        })
+        .collect(),
     )
-    .await?
-    .into_iter()
-    .filter(|a| {
-        !a.is_manual
-            && a.external_account_id
-                .as_deref()
-                .is_some_and(|id| RETIRED_PREFIXES.iter().any(|p| id.starts_with(p)))
-    })
-    .collect())
 }
 
 /// The accounts per loan and per subscription earlier imports wrote, migrated into the loans
@@ -699,16 +703,37 @@ async fn migrate_accounts_per_loan(
         .execute(&mut *conn)
         .await?;
     }
+    // What the member typed on an old account moves to the loans account: a crowdfunding account
+    // like it, whose balance no transaction moves, so they stay recorded and change nothing, as
+    // before. One whose external id the loans account already holds is the same line twice: it
+    // stays, and goes with the old account.
+    let mut moved = 0;
     for account in retired {
-        crate::db::query("DELETE FROM account WHERE id = $1 AND member_id = $2")
-            .bind(account.id)
-            .bind(member_id)
-            .execute(&mut *conn)
-            .await?;
+        moved += crate::db::query(
+            "UPDATE transaction SET account_id = $1 WHERE account_id = $2 \
+             AND (external_id IS NULL OR external_id NOT IN (SELECT external_id FROM transaction \
+             WHERE account_id = $1 AND external_id IS NOT NULL))",
+        )
+        .bind(loans.id)
+        .bind(account.id)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
+        // Only while still the connector's: an account turned manual (or given another external
+        // id) since it was read is the member's.
+        crate::db::query(
+            "DELETE FROM account WHERE id = $1 AND member_id = $2 AND is_manual = FALSE \
+             AND external_account_id = $3",
+        )
+        .bind(account.id)
+        .bind(member_id)
+        .bind(account.external_account_id.as_deref())
+        .execute(&mut *conn)
+        .await?;
     }
     tracing::info!(
         "La Première Brique migrated {} accounts per loan into the loans account \
-         (member={member_id}; goals={})",
+         (member={member_id}; goals={}; transactions moved={moved})",
         retired.len(),
         goals.len()
     );

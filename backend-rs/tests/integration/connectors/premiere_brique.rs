@@ -648,6 +648,84 @@ async fn a_hidden_old_account_stays_out_of_the_curve_and_one_restored_later_is_o
     assert_eq!(again, points);
 }
 
+/// Adds a transaction to `account`, with an external id or none.
+async fn add_transaction(
+    app: &TestApp,
+    account: i64,
+    description: &str,
+    external_id: Option<&str>,
+) {
+    picsou::db::query(
+        "INSERT INTO transaction (account_id, date, description, amount, native_currency, is_manual, \
+         external_id) VALUES ($1, $2, $3, 100, 'EUR', TRUE, $4)",
+    )
+    .bind(account)
+    .bind("2026-12-14".parse::<chrono::NaiveDate>().unwrap())
+    .bind(description)
+    .bind(external_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
+/// The descriptions of the transactions on `account`, sorted.
+async fn descriptions(app: &TestApp, account: i64) -> Vec<String> {
+    picsou::db::query_scalar(
+        "SELECT description FROM transaction WHERE account_id = $1 ORDER BY description",
+    )
+    .bind(account)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn what_the_member_typed_on_an_old_account_moves_to_the_loans_account() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-16T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let old = old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L1",
+        false,
+        &[("2026-12-13", "1000")],
+    )
+    .await;
+    add_transaction(&app, old, "Note", None).await;
+    add_transaction(&app, old, "Imported", Some("csv:1")).await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "1000")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let loans = account(&app, LOANS).await.unwrap();
+    assert_eq!(descriptions(&app, loans.0).await, ["Imported", "Note"]);
+    // A crowdfunding account's balance is its lines': the transactions move nothing.
+    assert_eq!(loans.3, d("1000"));
+    assert!(account(&app, "premiere_brique_loan_L1").await.is_none());
+
+    // An old account that shows up later, with the same imported line and one of its own: the
+    // copy of a line the loans account holds goes with it, the other moves.
+    let again = old_account(&app, member_id, "premiere_brique_loan_L2", false, &[]).await;
+    add_transaction(&app, again, "Imported", Some("csv:1")).await;
+    add_transaction(&app, again, "Other note", None).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        descriptions(&app, loans.0).await,
+        ["Imported", "Note", "Other note"]
+    );
+    assert!(account(&app, "premiere_brique_loan_L2").await.is_none());
+}
+
 #[tokio::test]
 async fn a_subscription_whose_collection_closed_becomes_its_loan() {
     let sidecar = MockServer::start().await;
