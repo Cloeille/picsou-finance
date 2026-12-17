@@ -10,7 +10,12 @@ import { gzipSync } from 'node:zlib'
 // Measured on the Astryx foundation (2026-12-16): 415 kB of JS, 82 kB of CSS. Astryx's prebuilt
 // stylesheet holds every component (+58 kB), and its root Theme ships the runtime theme compiler
 // even for a compiled theme (+63 kB of JS with the ICU parser and the French catalog).
-const BUDGET_KB = { js: 430, css: 90 }
+// Raised once for the redesign's lots (2026-12-17), measured on each of them: the first Astryx
+// button adds 60 kB of JS (each button carries its tooltip, with the layer and positioning code),
+// the app frame (AppShell, its drawer and menus) 104 kB, the pages 44 kB, ending at 622 kB of JS
+// and 81 kB of CSS. The JS budget keeps 18 kB of room above that; it comes down again with the
+// cuts the ADR lists.
+const BUDGET_KB = { js: 640, css: 90 }
 
 const dist = join(import.meta.dirname, '..', 'dist')
 const html = readFileSync(join(dist, 'index.html'), 'utf8')
