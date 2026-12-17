@@ -39,18 +39,24 @@ test.describe('Analysis', () => {
   test('should refuse targets that do not add up to 100%', async ({ page }) => {
     await page.goto('/analysis')
     await page.getByRole('button', { name: 'Mes cibles' }).click()
-    await page.getByLabel('Crypto').fill('40')
-    await expect(page.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    // In the dialog: the allocation chart behind it names its slices too.
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('Crypto').fill('40')
+    await expect(dialog.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
   })
 
   test('should show the sector and geographic breakdowns', async ({ page }) => {
     await page.goto('/analysis')
     await page.getByRole('tab', { name: 'Diversification' }).click()
-    await expect(page.getByText('Secteurs')).toBeVisible()
-    await expect(page.getByText('Zones géographiques')).toBeVisible()
+    // Each breakdown is a section named by its heading; the same words also name the tabs of the
+    // unclassified positions, so a bare text lookup would match those too.
+    const sectors = page.getByRole('region', { name: 'Secteurs' })
+    const zones = page.getByRole('region', { name: 'Zones géographiques' })
+    await expect(sectors).toBeVisible()
+    await expect(zones).toBeVisible()
     // Keys resolved through the labels the holding modal already ships.
-    await expect(page.getByText('Technologie')).toBeVisible()
-    await expect(page.getByText('États-Unis')).toBeVisible()
+    await expect(sectors.getByText('Technologie', { exact: true })).toBeVisible()
+    await expect(zones.getByText('États-Unis', { exact: true })).toBeVisible()
   })
 
   test('should state what the breakdown could not classify', async ({ page }) => {
