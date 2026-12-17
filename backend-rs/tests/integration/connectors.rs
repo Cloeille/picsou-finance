@@ -20,6 +20,7 @@ mod lbp;
 mod natixis;
 mod premiere_brique;
 mod revolut;
+mod saxo;
 mod sidecar;
 mod sofidy;
 mod trade_republic;

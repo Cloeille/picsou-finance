@@ -26,6 +26,7 @@ export const BANK_CONNECTOR_IDS = [
   'natixis',
   'premiere-brique',
   'revolut',
+  'saxo',
   'sofidy',
   'trade-republic',
 ] as const
@@ -50,6 +51,7 @@ export const SIDECAR_PROVIDER_TO_CONNECTOR_ID = {
   lbp: 'lbp',
   natixis: 'natixis',
   premiereBrique: 'premiere-brique',
+  saxo: 'saxo',
   sofidy: 'sofidy',
 } as const satisfies Record<SidecarProviderId, BankConnectorId>
 

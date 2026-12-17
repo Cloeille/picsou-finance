@@ -255,6 +255,7 @@ fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() 
         ("bourse-direct", SessionExpired),
         ("amundi", SessionExpired),
         ("fortuneo", SessionExpired),
+        ("saxo", SessionExpired),
         ("amex", SessionExpired),
     ] {
         assert_eq!(
@@ -325,6 +326,7 @@ fn sync_exception_status_keeps_transient_unknown_and_non_auth_errors_failed() {
         "bourse-direct",
         "amundi",
         "fortuneo",
+        "saxo",
         "amex",
         "lbp",
     ] {
@@ -362,6 +364,7 @@ fn sync_exception_status_keeps_transient_unknown_and_non_auth_errors_failed() {
         "bourse-direct",
         "amundi",
         "fortuneo",
+        "saxo",
         "amex",
         "lbp",
     ] {

@@ -149,6 +149,7 @@ pub enum ConnectionKind {
     BourseDirect,
     Bourso,
     Fortuneo,
+    Saxo,
     Ibkr,
     Simplefin,
     Wise,

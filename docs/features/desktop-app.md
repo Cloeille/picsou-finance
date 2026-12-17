@@ -182,7 +182,7 @@ no external database process, and no bundled PostgreSQL server.
   read. A temporary outage leaves the session available for another sync.
   Disconnecting or signing in again supersedes an in-flight response.
 - **Remaining Chromium sidecars** (amundi, banque-populaire, bourse-direct, caisse-epargne, corum,
-  fortuneo, lbp, tr): `fetch_runtime.py` bundles `runtime/python/` (python-build-standalone,
+  fortuneo, lbp, saxo, tr): `fetch_runtime.py` bundles `runtime/python/` (python-build-standalone,
   SHA-256 checked, Tk/IDLE/pip/headers trimmed, `bin/python3` flattened) and `runtime/sidecars/`
   (`picsou_sidecar`, `bpce`, pinned packages in `site/`, and each sidecar's files listed in
   `runtime/sidecars.json`). Wheels match the bundled interpreter, so the runtime is built on its
