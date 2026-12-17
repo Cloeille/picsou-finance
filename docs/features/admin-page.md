@@ -77,11 +77,20 @@ Frontend:
   [settings-page.md](./settings-page.md).
 - `frontend/src/pages/admin/AdminPage.tsx` — `/admin` kept as an address: turns
   advanced mode on, then redirects `?tab=` to the section each former tab became.
-- `frontend/src/pages/admin/sections/SecuritySection.tsx` — RHF +
-  `useFieldArray` for CORS origins, `Controller` + `Switch` for the secure-cookie
-  flag, Zod schema requires at least one origin.
-- `frontend/src/pages/admin/sections/EnableBankingSection.tsx` — RHF over a
-  `FIELDS` array, Zod with `.url()` on `redirectUri`.
+- `frontend/src/pages/admin/sections/SecuritySection.tsx` — « Accès au site », Astryx: one
+  field per allowed address (CORS origin) with « Ajouter une adresse », the « Session réservée
+  au HTTPS » switch (secure cookie) and one save. Each address is saved as the origin a browser
+  sends (`toOrigin` in `frontend/src/features/admin/origin.ts`: trimmed, path and trailing slash
+  dropped, duplicates merged); an address without `http(s)://` or with `*` is refused before
+  the request. A warning shows when HTTPS-only is on while this page itself is served over plain
+  HTTP from another machine. Reloading the list from `ALLOWED_ORIGINS` is behind « Avancé ».
+- `frontend/src/pages/admin/sections/EnableBankingSection.tsx` — Astryx, a readiness banner then
+  a vertical `Stepper` of two steps that each save on their own, checked from the stored
+  settings: the application (ID and return address, with the Control Panel link and the
+  Production / « Activate by linking accounts » instructions) and its key. Choosing the key
+  file Enable Banking downloaded imports it at once; pasting it, or letting the server make a
+  key whose public part goes to Enable Banking, is behind « Avancé ». The restricted-mode note
+  closes the card.
 - `frontend/src/pages/admin/sections/IntegrationsSection.tsx` — five hardcoded keys
   (`enablebanking, boursobank, traderepublic, finary, crypto`) toggled via
   `useToggleIntegration`.
@@ -166,7 +175,8 @@ admin role only).
 | Single `GET /settings` aggregating all three sections | Page renders from one query, one cache key, trivial invalidation. | Three separate endpoints (`/security`, `/enablebanking`, `/integrations`) — more calls, three cache keys to invalidate. |
 | `PATCH /settings/integrations/{key}?enabled=bool` | Each toggle is independent; matches the per-integration mental model. | A single `PUT` accepting the full integrations map (a stale UI state could clobber another concurrent change). |
 | Frontend `RequireAdmin` mirrors the backend gate | Admin link must not show for non-admins, even if they could be tricked into navigating. | Pure backend gate with a 403 page — UI shows a dead link. |
-| `useFieldArray` for CORS origins | The wizard's Security step also takes a list; UX consistency, plus easy add/remove without manual array splice. | Comma-separated text input (parses ambiguously, no per-row validation feedback). |
+| One field per CORS origin | The wizard's Security step also takes a list; each address gets its own error state and remove button. | Comma-separated text input (parses ambiguously, no per-row validation feedback). |
+| Enable Banking in two steps that save apart | The ID and address are typed, the key is a file: each is done at a different moment in the Control Panel, and a check per step says which one the server still lacks. | One form saving everything (a missing key file blocked saving the ID). |
 
 ## Gotchas / Pitfalls
 
@@ -227,9 +237,16 @@ admin role only).
 - **Shared `adminKeys.settings()` query must not wipe dirty forms.** Because every admin
   mutation (keypair generate/import, sync schedule, AI settings, telemetry) invalidates
   `adminKeys.settings()` — and TanStack Query also refetches on reconnect or after its
-  60 s `staleTime` — `EnableBankingSection` and `SecuritySection` only sync incoming
-  `settings` props when the form is pristine (`!formState.isDirty`) and values actually
-  changed, and call `reset(...)` explicitly after a successful save or CORS env reload.
+  60 s `staleTime` — `EnableBankingSection` and `SecuritySection` take in new `settings`
+  props, while rendering, only when the values changed and nothing is being edited; a save or
+  the CORS env reload sets the saved values itself, so the form sleeps again at once.
+- **The admin « make a key » never replaces a key.** `POST /admin/settings/enablebanking/keypair`
+  returns the stored pair's public part when one exists (`regenerated: false`), so the button
+  reads « Afficher la partie publique de la clé » once a key is there. Importing another key
+  hides a public part shown earlier, which no longer matches.
+- **An import error names the file to choose, not the parser's reason.** The server's 422
+  detail is about PKCS#8; the step says to choose (or paste) the file downloaded when the
+  application was created.
 
 ## Tests
 
@@ -261,11 +278,17 @@ admin role only).
   confirmation while a member who signed in needs their name typed, and the unlink flows.
 - `frontend/src/pages/admin/sections/EnableBankingDebugSection.test.tsx` — the raw-data warning
   in the dialog and at the top of the export.
-- `frontend/src/pages/admin/sections/EnableBankingSection.test.tsx` and
-  `frontend/src/pages/admin/sections/SecuritySection.test.tsx` — verify dirty forms keep
-  unsaved edits across `settings` refetches, pristine forms sync external updates, saves
-  reset dirty state only on success, and reloading CORS from env updates origins while
-  preserving an unsaved `secureCookies` toggle.
+- `frontend/src/pages/admin/sections/EnableBankingSection.test.tsx` — the step to do and the
+  readiness banner follow the stored settings; dirty fields survive a refetch while pristine
+  ones take it in; the save trims, says so and sleeps, refuses an empty ID or an address
+  without scheme, and keeps the edits when it fails; a chosen key file imports at once, a wrong
+  one names the file to choose; a pasted key imports behind Advanced; the server key shows its
+  public part, never a new key once one is stored, and an import hides it.
+- `frontend/src/pages/admin/sections/SecuritySection.test.tsx` and
+  `frontend/src/features/admin/origin.test.ts` — dirty edits survive a refetch, pristine
+  updates are taken in without rebuilding the fields, saves send normalized deduplicated
+  origins and sleep, an address without scheme is refused, a failed save keeps the edits, the
+  env reload behind Advanced keeps a pending HTTPS choice, and the plain-HTTP warning.
 - `frontend/src/pages/admin/AdminSettingsSection.test.tsx` — each section's blocks, the desktop
   app's single member, the retry; `frontend/src/pages/admin/AdminPage.test.tsx` — the `/admin`
   redirect and the state it keeps.

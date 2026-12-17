@@ -1997,10 +1997,13 @@ handlers.set(key('POST', '/crypto/wallet/1/sync'), () => [])
 // Crypto wallet - remove
 handlers.set(key('DELETE', '/crypto/wallet/1'), () => null)
 
-// Admin settings
+// Admin settings. Enable Banking keeps what the demo saves, so its setup steps can be walked.
+const demoEnableBanking = { applicationId: '', redirectUri: '', privateKeyPresent: false }
+// Not a usable key: a placeholder shaped like the public part the server hands back.
+const DEMO_PUBLIC_PEM = '-----BEGIN PUBLIC KEY-----\nDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOU\nxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREAL\n-----END PUBLIC KEY-----\n'
 handlers.set(key('GET', '/admin/settings'), () => ({
   security: { allowedOrigins: ['http://localhost:5173'], secureCookies: false },
-  enableBanking: { applicationId: '', redirectUri: '', privateKeyPresent: false },
+  enableBanking: { ...demoEnableBanking },
   integrations: {},
   ai: { provider: 'none', model: '', baseUrl: '', apiKeyPresent: false, maxConcurrency: 4 },
   telemetry: { available: false, consent: 'UNSET' },
@@ -2014,7 +2017,25 @@ handlers.set(key('GET', '/telemetry/config'), () => ({
 }))
 handlers.set(key('POST', '/telemetry/tunnel'), () => null)
 handlers.set(key('PUT', '/admin/settings/security'), () => ({}))
-handlers.set(key('PUT', '/admin/settings/enablebanking'), () => ({}))
+handlers.set(key('PUT', '/admin/settings/enablebanking'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  demoEnableBanking.applicationId = body.applicationId ?? ''
+  demoEnableBanking.redirectUri = body.redirectUri ?? ''
+  return null
+})
+handlers.set(key('POST', '/admin/settings/enablebanking/keypair'), () => {
+  demoEnableBanking.privateKeyPresent = true
+  return { publicKeyPem: DEMO_PUBLIC_PEM, regenerated: false }
+})
+handlers.set(key('POST', '/admin/settings/enablebanking/keypair/import'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  // Like the server, refuse what is not a private key in PEM form.
+  if (!String(body.privatePem ?? '').includes('PRIVATE KEY')) {
+    throw Object.assign(new Error('Invalid key'), { response: { status: 422, data: { detail: 'Invalid PKCS#8 key' } } })
+  }
+  demoEnableBanking.privateKeyPresent = true
+  return { publicKeyPem: DEMO_PUBLIC_PEM, regenerated: false }
+})
 handlers.set(key('PUT', '/admin/settings/ai'), () => ({}))
 handlers.set(key('POST', '/admin/settings/ai/test'), () => ({ ok: true, message: 'Demo mode' }))
 handlers.set(key('POST', '/admin/settings/ai/models'), (config) => {
