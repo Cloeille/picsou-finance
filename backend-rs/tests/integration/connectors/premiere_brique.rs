@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use wiremock::MockServer;
 
 use super::support::{
-    admin, answer, app_with_sidecar, d, fail, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, balances, d, fail, n, seed_relabelled, session_of, settle,
+    store_session,
 };
 
 const URL: &str = "PREMIERE_BRIQUE_AUTH_URL";
@@ -556,5 +557,44 @@ async fn a_renewal_survives_rollback_of_the_account_write() {
     assert_eq!(
         requests[0].body_json::<Value>().unwrap(),
         json!({"sessionState":"replacement"})
+    );
+}
+
+#[tokio::test]
+async fn a_relabelled_account_is_carried_on_or_closed_like_any_other() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(vec![loan("1", "Le Sapin", "250", "250")], "0", Some(vec![])),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    for (id, name, kind, manual) in [
+        ("premiere_brique_loan_gone", "Alpha", "CROWDFUNDING", false),
+        ("premiere_brique_loan_kept", "Beta", "PEER_LOAN", true),
+        (
+            "premiere_brique_pending_le-sapin",
+            "Le Sapin",
+            "CROWDFUNDING",
+            false,
+        ),
+    ] {
+        seed_relabelled(&app, member_id, id, name, kind, manual).await;
+    }
+
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("premiere_brique_loan_1".into(), d("250")),
+            ("premiere_brique_loan_gone".into(), d("0")),
+            ("premiere_brique_loan_kept".into(), d("50")),
+            ("premiere_brique_wallet".into(), d("0")),
+        ],
+        "the subscription became its loan, without a second account"
     );
 }

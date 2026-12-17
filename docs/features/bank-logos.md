@@ -184,7 +184,7 @@ Nothing is written to the database and no backend change was needed: an existing
   matching the typed name in the default country. An exact name still resolves; an abbreviation
   ("CA" for Crédit Agricole) resolves nothing and the account keeps whatever logo it had, since
   the provider *did* change and the lookup simply missed.
-- **`update_account` over MCP doesn't send a logo key.** `AccountService.update()` keeps the stored one when the request omits it, which is what makes that safe. Note the same tool *does* clear `provider` (it hardcodes `null`), so it is not a general-purpose account editor — and on a manual account that now also clears `logoUrl`, since a card must not show a bank mark for a bank it no longer names.
+- **`update_account` over MCP doesn't send a logo key.** `AccountService.update()` keeps the stored one when the request omits it, which is what makes that safe. Note the same tool *does* clear `provider` (it hardcodes `null`), except on an account synced from BNP Paribas, Hello bank!, CIC or Crédit Mutuel, so it is not a general-purpose account editor — and on a manual account that now also clears `logoUrl`, since a card must not show a bank mark for a bank it no longer names.
 - **Rendering fallback is render-only.** A broken logo URL is not written back to the database — the same broken URL is retried on every mount (Radix re-attempts whenever `src` changes). This is intentional (the URL may become valid again, e.g. a CDN blip) but means a permanently-dead logo shows the color fallback every time rather than healing itself in storage.
 
 ## Tests
