@@ -55,6 +55,11 @@ export interface ValueChartProps {
   level?: { value: number; label: string }
   /** Steps from one point to the next instead of smooth lines: a balance moves on its dates only. */
   stepped?: boolean
+  /**
+   * Takes the height its parent gives it, 220 px at least, instead of exactly 220 px: the home's
+   * net worth card grows to the height of the column beside it, and the curve takes that room.
+   */
+  fillHeight?: boolean
 }
 
 type TooltipEntry = { dataKey?: unknown; value?: number | null; payload?: ValuePoint }
@@ -131,7 +136,7 @@ function LegendSwatch({ dashed, grey }: { dashed?: boolean; grey?: boolean }) {
  * round amounts on the right, where the eye ends a line, and calendar labels on a time scale,
  * so two weeks take half the width of a month, as many as the chart's own width holds.
  */
-export function ValueChart({ points, label, marker, planLabel, forecastLabel, level, stepped }: ValueChartProps) {
+export function ValueChart({ points, label, marker, planLabel, forecastLabel, level, stepped, fillHeight }: ValueChartProps) {
   const { i18n } = useTranslation()
   const money = useMoney()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
@@ -172,7 +177,7 @@ export function ValueChart({ points, label, marker, planLabel, forecastLabel, le
 
   const chart = (
     // 220 px: the home page's placeholder for the chart takes the same height.
-    <div className="h-[220px] w-full">
+    <div className={fillHeight ? 'h-full min-h-[220px] w-full' : 'h-[220px] w-full'}>
       <ResponsiveContainer width="100%" height="100%" onResize={(w) => setWidth(w)}>
         <ComposedChart
           data={points as ValuePoint[]}
