@@ -517,8 +517,16 @@ async fn write_loans(
     member_id: i64,
     synced_at: DateTime<Utc>,
 ) -> JobResult<Option<Account>> {
-    let existing =
-        accounts::find_by_external_id_and_member(&mut *conn, PORTFOLIO_ID, member_id).await?;
+    // Locked until the import ends: a member who makes it manual meanwhile waits for it, or the
+    // import sees the change and leaves it alone.
+    let existing = accounts::find_all_by_member_and_external_id_prefix_for_update(
+        &mut *conn,
+        member_id,
+        PORTFOLIO_ID,
+    )
+    .await?
+    .into_iter()
+    .find(|a| a.external_account_id.as_deref() == Some(PORTFOLIO_ID));
     if existing.as_ref().is_some_and(|a| a.is_manual) {
         // The member took the loans account over: it is theirs, never overwritten.
         tracing::warn!(
