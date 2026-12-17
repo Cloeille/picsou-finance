@@ -609,8 +609,11 @@ async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<
         )
         .await?
         .into_iter()
+        // Only what #1107 wrote, as it wrote it: one the member retyped (a loan, a property)
+        // carries that type's own data, and is theirs like a manual one.
         .filter(|a| {
             !a.is_manual
+                && a.account_type == AccountType::Crowdfunding
                 && a.external_account_id
                     .as_deref()
                     .is_some_and(|id| RETIRED_PREFIXES.iter().any(|p| id.starts_with(p)))
@@ -661,7 +664,6 @@ async fn migrate_accounts_per_loan(
         );
         return Ok(());
     };
-    let ids: Vec<i64> = retired.iter().map(|a| a.id).collect();
     // Only the import that creates the loans account copies history: an old account that shows
     // up later (one the member deleted before the migration, then restored) was in no curve the
     // member saw, and its days are the loans account's already. And only the accounts the curve
@@ -697,22 +699,20 @@ async fn migrate_accounts_per_loan(
             day = day + chrono::Days::new(1);
         }
     }
-    // The goals that counted an old account count the loans account.
-    let goals: Vec<i64> = crate::db::query_scalar(
-        "SELECT DISTINCT goal_id FROM goal_account WHERE account_id = ANY($1) ORDER BY goal_id",
-    )
-    .bind(&ids)
-    .fetch_all(&mut *conn)
-    .await?;
-    for goal_id in &goals {
-        crate::db::query(
-            "INSERT INTO goal_account (goal_id, account_id) VALUES ($1, $2) \
-             ON CONFLICT (goal_id, account_id) DO NOTHING",
+    // The goals that counted an old account count the loans account. Each link still present is
+    // moved in one statement, so a goal the member took LPB out of meanwhile stays without it; a
+    // goal already counting the loans account keeps its one link (the other goes with the account).
+    let mut goals = 0;
+    for account in retired {
+        goals += crate::db::query(
+            "UPDATE goal_account SET account_id = $1 WHERE account_id = $2 \
+             AND goal_id NOT IN (SELECT goal_id FROM goal_account WHERE account_id = $1)",
         )
-        .bind(goal_id)
         .bind(loans.id)
+        .bind(account.id)
         .execute(&mut *conn)
-        .await?;
+        .await?
+        .rows_affected();
     }
     // What the member typed on an old account moves to the loans account: a crowdfunding account
     // like it, whose balance no transaction moves, so they stay recorded and change nothing, as
@@ -720,6 +720,26 @@ async fn migrate_accounts_per_loan(
     // stays, and goes with the old account.
     let mut moved = 0;
     for account in retired {
+        // Each viewer's display preferences (dashboard pin, list position, collapsed) follow: a
+        // pinned old account leaves the loans account pinned; the first old account's row moves
+        // for a viewer who has none on the loans account yet.
+        crate::db::query(
+            "UPDATE account_display_pref SET dashboard_pinned = TRUE WHERE account_id = $1 \
+             AND member_id IN (SELECT member_id FROM account_display_pref \
+             WHERE account_id = $2 AND dashboard_pinned = TRUE)",
+        )
+        .bind(loans.id)
+        .bind(account.id)
+        .execute(&mut *conn)
+        .await?;
+        crate::db::query(
+            "UPDATE account_display_pref SET account_id = $1 WHERE account_id = $2 \
+             AND member_id NOT IN (SELECT member_id FROM account_display_pref WHERE account_id = $1)",
+        )
+        .bind(loans.id)
+        .bind(account.id)
+        .execute(&mut *conn)
+        .await?;
         // A debt the member linked to an old account (any owned account may be linked) is
         // linked to the loans account: the delete would otherwise clear the link silently.
         crate::db::query(
@@ -769,7 +789,7 @@ async fn migrate_accounts_per_loan(
         "La Première Brique migrated {} accounts per loan into the loans account \
          (member={member_id}; goals={}; transactions moved={moved})",
         retired.len(),
-        goals.len()
+        goals
     );
     Ok(())
 }

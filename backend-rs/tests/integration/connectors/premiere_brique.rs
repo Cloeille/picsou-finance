@@ -422,12 +422,22 @@ async fn the_migration_keeps_the_past_curve_and_the_goals_and_leaves_nothing_to_
         .post("/api/goals")
         .json(&json!({
             "name": "Apport", "type": "SAVINGS_TARGET", "targetAmount": 10000,
-            "deadline": "2027-01-31", "accountIds": [old[0]]
+            "deadline": "2027-01-31", "accountIds": [old[0], old[1]]
         }))
         .send()
         .await;
     assert_eq!(goal.status, 201, "{}", goal.text());
     let goal_id = goal.json()["id"].as_i64().unwrap();
+    // The subscription's account is pinned to the member's dashboard.
+    picsou::db::query(
+        "INSERT INTO account_display_pref (account_id, member_id, list_position, dashboard_pinned) \
+         VALUES ($1, $2, 3, TRUE)",
+    )
+    .bind(old[1])
+    .bind(member_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
     // An old account the member turned manual (and retyped) is theirs: neither copied nor deleted.
     let mut kept = NewAccount::new(member_id, "Prêt repris", AccountType::PeerLoan);
     kept.provider = Some("La Première Brique".to_owned());
@@ -498,6 +508,15 @@ async fn the_migration_keeps_the_past_curve_and_the_goals_and_leaves_nothing_to_
             .await
             .unwrap();
     assert_eq!(linked, vec![loans]);
+    let pinned: bool = picsou::db::query_scalar(
+        "SELECT dashboard_pinned FROM account_display_pref WHERE account_id = $1 AND member_id = $2",
+    )
+    .bind(loans)
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert!(pinned, "the pin follows");
     // Matched in Rust: in SQL, `_` would also match the loans account's own id.
     let ids: Vec<String> = picsou::db::query_scalar(
         "SELECT external_account_id FROM account \
@@ -1809,6 +1828,8 @@ async fn a_relabelled_account_is_migrated_unless_the_member_made_it_manual() {
     for (id, name, kind, manual) in [
         ("premiere_brique_loan_gone", "Alpha", "CROWDFUNDING", false),
         ("premiere_brique_loan_kept", "Beta", "PEER_LOAN", true),
+        // Retyped to a loan, still synced: its loan terms are the member's, it stays.
+        ("premiere_brique_loan_retyped", "Gamma", "LOAN", false),
         (
             "premiere_brique_pending_le-sapin",
             "Le Sapin",
@@ -1827,6 +1848,7 @@ async fn a_relabelled_account_is_migrated_unless_the_member_made_it_manual() {
         balances(&app).await,
         vec![
             ("premiere_brique_loan_kept".into(), d("50")),
+            ("premiere_brique_loan_retyped".into(), d("50")),
             ("premiere_brique_loans".into(), d("250")),
             ("premiere_brique_wallet".into(), d("0")),
         ]
