@@ -1,29 +1,26 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts'
-import { X } from '@phosphor-icons/react'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { NumericInput } from '@/components/shared/NumericInput'
+import { Area, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from 'recharts'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Card } from '@astryxdesign/core/Card'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
+import { Link } from '@astryxdesign/core/Link'
+import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { CardHeader } from '@/components/shared/CardHeader'
+import { ChartContainer, ChartTooltip, type ChartConfig } from '@/components/ui/chart'
 import { AllocationTrajectory } from './AllocationTrajectory'
-import {
-  ChartContainer,
-  ChartTooltip,
-  type ChartConfig,
-} from '@/components/ui/chart'
 import { useProjection, useProjectionDateLabel } from '@/features/analysis/hooks'
 import { useGoals } from '@/features/goals/hooks'
 import { planStatus } from '@/pages/goals/plan-math'
 import { useMoney } from '@/hooks/use-money'
-import { MONEY_AXIS_WIDTH, signedAmountClass } from '@/lib/money'
-import { MoneyChartTooltip } from '@/components/shared/MoneyChartTooltip'
 import { cn, formatDate, formatPercent, toLocalIsoDate } from '@/lib/utils'
-import type { ProjectionScenario } from '@/types/api'
-import { AXIS_PROPS, AXIS_PROPS_FLUSH } from '@/lib/chart-axis'
+import { AXIS_PROPS, AXIS_PROPS_FLUSH, ticksWidth } from '@/lib/chart-axis'
+import type { Projection, ProjectionScenario } from '@/types/api'
 import { parseCustomRate, projectCustomRate } from './custom-projection'
+import { roundProjected } from './projection-rounding'
 import {
   buildGoalEditUrl,
   buildRecurringGoalUrl,
@@ -31,176 +28,186 @@ import {
 } from './projection-inflow'
 
 const HORIZONS = [10, 20, 30] as const
+const WHOLE = { maximumFractionDigits: 0 }
 
-const SCENARIO_COLORS: Record<ProjectionScenario['key'], string> = {
-  PESSIMISTIC: 'var(--chart-4)',
-  CAUTIOUS: 'var(--chart-3)',
-  REFERENCE: 'var(--chart-2)',
-  OPTIMISTIC: 'var(--chart-1)',
+/**
+ * One curve and one range rather than four lines: four greens a few points apart read as one
+ * thick stroke, and the question a member brings ("how much, roughly?") has one answer and a
+ * spread around it. The reference takes the chart's deepest green, the spread a wash of the same
+ * family; contributions and the member's own rate are drawn in ink, so neither reads as a
+ * scenario.
+ */
+const REFERENCE_COLOR = 'var(--chart-1)'
+const RANGE_COLOR = 'var(--chart-3)'
+const CONTRIBUTED_COLOR = 'var(--muted-foreground)'
+const CUSTOM_COLOR = 'var(--foreground)'
+
+interface Row {
+  date: string
+  reference: number
+  /** Lowest and highest scenario at that date: a range area takes the pair as its value. */
+  range: [number, number]
+  contributed: number
+  custom?: number
 }
 
-const CUSTOM_KEY = 'CUSTOM'
-const CUSTOM_COLOR = 'var(--foreground)'
-const CONTRIBUTED_COLOR = 'var(--color-muted-foreground)'
-const CONTRIBUTED_KEY = 'contributed'
+/** The scenario the sentence and the curve follow; the payload always carries it. */
+function referenceOf(scenarios: ProjectionScenario[]): ProjectionScenario | undefined {
+  return scenarios.find((s) => s.key === 'REFERENCE') ?? scenarios[Math.floor(scenarios.length / 2)]
+}
 
-function niceCeiling(value: number): number {
-  if (value <= 0) return 1
-  const magnitude = 10 ** Math.floor(Math.log10(value))
-  const scaled = value / magnitude
-  const step = [1, 2, 2.5, 5, 10].find((candidate) => scaled <= candidate) ?? 10
-  return step * magnitude
+function rowsOf(projection: Projection, customRate: number | null): Row[] {
+  const { scenarios } = projection
+  const reference = referenceOf(scenarios)
+  if (!reference) return []
+  const custom = customRate == null ? null : projectCustomRate(reference.points, customRate)
+  return reference.points.map((point, i) => {
+    const values = scenarios.map((s) => s.points[i]?.valueEur ?? point.valueEur)
+    return {
+      date: point.date,
+      reference: point.valueEur,
+      range: [Math.min(...values), Math.max(...values)],
+      contributed: point.contributedEur,
+      ...(custom ? { custom: custom[i]?.valueEur ?? 0 } : {}),
+    }
+  })
+}
+
+/**
+ * Ticks on a round step (1, 2, 2.5 or 5 times a power of ten) that fits the top in at most four
+ * intervals, with 5 % of headroom so the highest curve never touches the frame. The old ceiling
+ * jumped from 640 k to 1 M and left a third of the chart empty; Recharts' adaptive ticks read
+ * 350 k, 700 k, 1,05 M.
+ *
+ * Anchored at zero, unlike the value charts that fit `fittedYTicks`: the height between the
+ * contributions line and the curve is the gain, and a cut axis would inflate it.
+ */
+function moneyTicks(top: number): number[] {
+  if (top <= 0) return [0, 1]
+  const magnitude = 10 ** Math.floor(Math.log10(top / 4))
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * magnitude).find((candidate) => candidate * 4 >= top) ?? 10 * magnitude
+  const count = Math.ceil((top * 1.05) / step)
+  return Array.from({ length: count + 1 }, (_, i) => i * step)
+}
+
+/** Every few years, so the axis reads 2026, 2031, 2036 rather than twenty crowded labels. */
+function yearTicks(rows: Row[], years: number): string[] {
+  const step = years <= 10 ? 2 : 5
+  return rows.filter((_, i) => i % step === 0).map((row) => row.date)
+}
+
+interface TooltipProps {
+  active?: boolean
+  payload?: Array<{ payload: Row }>
+  label?: string | number
+}
+
+/**
+ * The shadcn tooltip prints one row per series, and the range is one series holding two values.
+ * This one names each line in words, the range as "from … to …".
+ */
+function ProjectionTooltip({ active, payload, label }: TooltipProps) {
+  const { t } = useTranslation()
+  const money = useMoney()
+  const dateLabel = useProjectionDateLabel()
+  const row = payload?.[0]?.payload
+  if (!active || !row) return null
+  const whole = (value: number) => money.amount(value, undefined, WHOLE)
+  const approx = (value: number) => whole(roundProjected(value))
+  const lines: Array<{ key: string; name: string; value: string; swatch: React.ReactNode }> = [
+    {
+      key: 'reference',
+      name: t('analysis.projection.series.reference'),
+      value: approx(row.reference),
+      swatch: <LineSwatch color={REFERENCE_COLOR} />,
+    },
+    {
+      key: 'range',
+      name: t('analysis.projection.series.range'),
+      value: t('analysis.projection.rangeValue', { low: approx(row.range[0]), high: approx(row.range[1]) }),
+      swatch: <RangeSwatch />,
+    },
+    ...(row.custom != null
+      ? [{
+          key: 'custom',
+          name: t('analysis.projection.series.custom'),
+          value: approx(row.custom),
+          swatch: <LineSwatch color={CUSTOM_COLOR} isDashed />,
+        }]
+      : []),
+    {
+      key: 'contributed',
+      name: t('analysis.projection.contributed'),
+      value: whole(row.contributed),
+      swatch: <LineSwatch color={CONTRIBUTED_COLOR} isDashed />,
+    },
+  ]
+  return (
+    <div className="grid min-w-56 gap-1.5 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 text-xs/relaxed shadow-xl">
+      <span className="font-medium text-foreground">{dateLabel(String(label))}</span>
+      {lines.map((line) => (
+        <div key={line.key} className="flex items-center gap-2">
+          {line.swatch}
+          <span className="flex-1 text-muted-foreground">{line.name}</span>
+          <span className="font-medium text-foreground tabular-nums">{line.value}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function LineSwatch({ color, isDashed = false }: { color: string; isDashed?: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn('inline-block w-4 shrink-0 border-t-2', isDashed && 'border-dashed')}
+      style={{ borderTopColor: color }}
+    />
+  )
+}
+
+function RangeSwatch() {
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-block size-3 shrink-0 rounded-[3px] opacity-35"
+      style={{ backgroundColor: RANGE_COLOR }}
+    />
+  )
 }
 
 export function ProjectionSection() {
   const { t } = useTranslation()
-  const dateLabel = useProjectionDateLabel()
+  const money = useMoney()
   const [years, setYears] = useState<number>(20)
   const [view, setView] = useState<'wealth' | 'allocation'>('wealth')
-  const [hidden, setHidden] = useState<Set<string>>(() => new Set())
   const [customRateRaw, setCustomRateRaw] = useState('')
-  const money = useMoney()
   const projection = useProjection(years)
   const goals = useGoals()
   // Lazy, like the goals page: the React Compiler forbids reading the clock while rendering.
   const [today] = useState(() => toLocalIsoDate())
 
-  const customRate = useMemo(() => parseCustomRate(customRateRaw), [customRateRaw])
+  const whole = (value: number) => money.amount(value, undefined, WHOLE)
+  const approx = (value: number) => whole(roundProjected(value))
+  const rate = (value: number) =>
+    formatPercent(value, { fractionDigits: Number.isInteger(value) ? 0 : 1 })
 
-  const customRateFormatted = useMemo(() => {
-    if (customRate == null) return null
-    return formatPercent(customRate, { fractionDigits: Number.isInteger(customRate) ? 0 : 1 })
-  }, [customRate])
+  // Typed and applied as it is typed: the curve answering each keystroke is the point of the field.
+  const customRate = parseCustomRate(customRateRaw)
+  const data = projection.data
+  const rows = useMemo(() => (data ? rowsOf(data, customRate) : []), [data, customRate])
+  const last = rows[rows.length - 1]
+  const reference = data ? referenceOf(data.scenarios) : undefined
+  const rates = (data?.scenarios ?? []).map((s) => s.annualPercent)
 
-  const customPoints = useMemo(() => {
-    const first = projection.data?.scenarios?.[0]
-    if (!first || customRate == null) return null
-    return projectCustomRate(first.points, customRate)
-  }, [projection.data, customRate])
-
-  const customFinal = useMemo(() => {
-    if (!customPoints || customPoints.length === 0) return null
-    const last = customPoints[customPoints.length - 1]
-    return {
-      valueEur: last.valueEur,
-      gainEur: Math.round((last.valueEur - last.contributedEur) * 100) / 100,
-    }
-  }, [customPoints])
-
-  const config = useMemo<ChartConfig>(() => {
-    const entries: Array<[string, { label: string; color: string }]> = (
-      projection.data?.scenarios ?? []
-    ).map((s) => [
-      s.key,
-      {
-        label: t(`analysis.projection.scenarios.${s.key}`, {
-          value: formatPercent(s.annualPercent),
-        }),
-        color: SCENARIO_COLORS[s.key],
-      },
-    ])
-    if (customRateFormatted != null) {
-      entries.push([
-        CUSTOM_KEY,
-        {
-          label: t('analysis.projection.scenarios.CUSTOM', {
-            value: customRateFormatted,
-          }),
-          color: CUSTOM_COLOR,
-        },
-      ])
-    }
-    return Object.fromEntries(entries) as ChartConfig
-  }, [projection.data, customRateFormatted, t])
-
-  const rows = useMemo(() => {
-    const scenarios = projection.data?.scenarios ?? []
-    const first = scenarios[0]
-    if (!first) return []
-    return first.points.map((point, i) => {
-      const row: Record<string, string | number> = {
-        date: point.date,
-        contributed: point.contributedEur,
-      }
-      for (const scenario of scenarios) {
-        row[scenario.key] = scenario.points[i]?.valueEur ?? 0
-      }
-      if (customPoints) {
-        row[CUSTOM_KEY] = customPoints[i]?.valueEur ?? 0
-      }
-      return row
-    })
-  }, [projection.data, customPoints])
-
-  const yMax = useMemo(() => {
-    let visibleMax = 0
-    let allMax = 0
-    for (const row of rows) {
-      for (const [key, value] of Object.entries(row)) {
-        if (key === 'date' || typeof value !== 'number') continue
-        allMax = Math.max(allMax, value)
-        if (!hidden.has(key)) visibleMax = Math.max(visibleMax, value)
-      }
-    }
-    return niceCeiling(visibleMax > 0 ? visibleMax : allMax)
-  }, [rows, hidden])
-
-  const referenceFinal = useMemo(() => {
-    const scenarios = projection.data?.scenarios ?? []
-    const ref = scenarios.find((s) => s.key === 'REFERENCE') ?? scenarios[0]
-    const last = ref?.points[ref.points.length - 1]
-    return last ? { valueEur: last.valueEur, contributedEur: last.contributedEur } : null
-  }, [projection.data])
-
-  const legend = useMemo(
-    () => [
-      { key: CONTRIBUTED_KEY, label: t('analysis.projection.contributed'), color: CONTRIBUTED_COLOR },
-      ...(projection.data?.scenarios ?? []).map((scenario) => ({
-        key: scenario.key,
-        label: t(`analysis.projection.scenarios.${scenario.key}`, {
-          value: formatPercent(scenario.annualPercent),
-        }),
-        color: SCENARIO_COLORS[scenario.key],
-      })),
-      ...(customRateFormatted != null
-        ? [
-            {
-              key: CUSTOM_KEY,
-              label: t('analysis.projection.scenarios.CUSTOM', {
-                value: customRateFormatted,
-              }),
-              color: CUSTOM_COLOR,
-            },
-          ]
-        : []),
-    ],
-    [projection.data, customRateFormatted, t],
+  const yTicks = useMemo(
+    () => moneyTicks(Math.max(0, ...rows.flatMap((row) => [row.range[1], row.custom ?? 0]))),
+    [rows],
   )
 
-  const toggle = (key: string) =>
-    setHidden((previous) => {
-      const next = new Set(previous)
-      if (!next.delete(key)) next.add(key)
-      return next
-    })
-
-  const hasSomethingToProject =
-    (projection.data?.baseValueEur ?? 0) > 0 || (projection.data?.monthlyInflowEur ?? 0) > 0
-  const detectedAmount = projection.data?.detectedMonthlyInflowEur ?? null
-  const detectedPrefillAmount =
-    projection.data?.detectedInflowPrefillAmountEur ?? detectedAmount
-  const detectedActiveMonths = projection.data?.detectedInflowActiveMonths ?? null
-  const showDetectedSuggestion =
-    projection.data != null &&
-    shouldSuggestDetectedInflow(
-      projection.data.monthlyInflowEur,
-      detectedAmount,
-      detectedActiveMonths,
-    )
   // A plan that exists but pays nothing this month: name it, and point at it instead of
-  // inviting a second plan for the same money.
-  // Only when no plan is running: beside a running one, an old plan is a record, not the reason
-  // the projection is empty.
+  // inviting a second plan for the same money. Only when no plan is running: beside a running
+  // one, an old plan is a record, not the reason the projection is empty.
   const plans = (goals.data ?? [])
     .filter((g) => g.type === 'RECURRING_INVESTMENT')
     .map((goal) => ({ goal, status: planStatus(goal, today) }))
@@ -208,7 +215,7 @@ export function ProjectionSection() {
     ? undefined
     : plans.sort((a, b) => (a.status === b.status ? 0 : a.status === 'ended' ? -1 : 1))[0]
   const idlePlanNote = idlePlan ? (
-    <>
+    <Text>
       {idlePlan.status === 'ended' && idlePlan.goal.endDate
         ? t('analysis.projection.planEnded', {
             name: idlePlan.goal.name,
@@ -218,316 +225,267 @@ export function ProjectionSection() {
             name: idlePlan.goal.name,
             date: formatDate(idlePlan.goal.startDate ?? ''),
           })}{' '}
-      <Link
-        to={buildGoalEditUrl(idlePlan.goal.id)}
-        className="font-medium text-primary underline-offset-4 hover:underline"
-      >
-        {t('analysis.projection.editPlanLink')}
-      </Link>
-    </>
+      <Link href={buildGoalEditUrl(idlePlan.goal.id)}>{t('analysis.projection.editPlanLink')}</Link>
+    </Text>
   ) : null
-  const detectedCreateUrl = idlePlan
-    ? buildGoalEditUrl(idlePlan.goal.id)
-    : buildRecurringGoalUrl({
-        amount: detectedPrefillAmount,
-        accountId: projection.data?.detectedInflowAccountId ?? null,
-      })
 
-  const detectedSuggestionBanner =
-    showDetectedSuggestion && detectedAmount != null && detectedActiveMonths != null ? (
-      <div className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-border/60 bg-muted/25 px-4 py-2.5 text-sm text-muted-foreground">
-        <span>
-          {t('analysis.projection.detectedPrefix')}{' '}
-          <span className="font-medium tabular-nums text-foreground">
-            {money.amount(detectedAmount, undefined, { maximumFractionDigits: 0 })}
-          </span>
-          {t('analysis.projection.detectedSuffix')}
-        </span>
-        <span aria-hidden="true">·</span>
+  if (!data) return null
+
+  const detectedAmount = data.detectedMonthlyInflowEur ?? null
+  const detectedActiveMonths = data.detectedInflowActiveMonths ?? null
+  const showDetected =
+    detectedAmount != null &&
+    detectedActiveMonths != null &&
+    shouldSuggestDetectedInflow(data.monthlyInflowEur, detectedAmount, detectedActiveMonths)
+  const detectedBanner = showDetected ? (
+    <Banner
+      status="info"
+      role="note"
+      title={t('analysis.projection.detected', { amount: whole(detectedAmount) })}
+      endContent={
         <Link
-          to={detectedCreateUrl}
-          className="font-medium text-primary underline-offset-4 hover:underline"
+          href={
+            idlePlan
+              ? buildGoalEditUrl(idlePlan.goal.id)
+              : buildRecurringGoalUrl({
+                  amount: data.detectedInflowPrefillAmountEur ?? detectedAmount,
+                  accountId: data.detectedInflowAccountId ?? null,
+                })
+          }
         >
-          {idlePlan
-            ? t('analysis.projection.editPlanLink')
-            : t('analysis.projection.detectedAction')}
+          {idlePlan ? t('analysis.projection.editPlanLink') : t('analysis.projection.createRecurringLink')}
         </Link>
-      </div>
-    ) : null
+      }
+    />
+  ) : null
+  // With a detected amount on screen, its prefilled link is the better offer: a second, empty
+  // "create" link beside it would read as a different action.
+  const createPlanLink = showDetected ? null : (
+    <Link href={buildRecurringGoalUrl()}>{t('analysis.projection.createRecurringLink')}</Link>
+  )
+
+  if (data.baseValueEur <= 0 && data.monthlyInflowEur <= 0) {
+    return (
+      <Card padding={5}>
+        <div className="flex flex-col gap-4">
+          {idlePlanNote ?? (
+            <Text>
+              {t('analysis.projection.nothingToProject')} {createPlanLink}
+            </Text>
+          )}
+          {detectedBanner}
+        </div>
+      </Card>
+    )
+  }
+
+  const horizon = (
+    <SegmentedControl
+      label={t('analysis.projection.horizonLabel')}
+      value={String(years)}
+      onChange={(value) => setYears(Number(value))}
+      size="sm"
+    >
+      {HORIZONS.map((h) => (
+        <SegmentedControlItem key={h} value={String(h)} label={t('analysis.projection.years', { count: h })} />
+      ))}
+    </SegmentedControl>
+  )
+
+  const config = {
+    reference: { label: t('analysis.projection.series.reference'), color: REFERENCE_COLOR },
+    range: { label: t('analysis.projection.series.range'), color: RANGE_COLOR },
+    contributed: { label: t('analysis.projection.contributed'), color: CONTRIBUTED_COLOR },
+    custom: { label: t('analysis.projection.series.custom'), color: CUSTOM_COLOR },
+  } satisfies ChartConfig
+
+  const customFinal = last?.custom
+  const yWidth = ticksWidth(yTicks, money.tick)
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <CardTitle>{t('analysis.projection.title')}</CardTitle>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 rounded-lg bg-muted p-1">
-            {(['wealth', 'allocation'] as const).map((key) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={view === key}
-                onClick={() => setView(key)}
-                className={cn(
-                  'inline-flex h-8 items-center justify-center rounded-md px-3 text-xs font-medium transition-colors',
-                  view === key
-                    ? 'bg-background text-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {t(`analysis.projection.views.${key}`)}
-              </button>
-            ))}
-          </div>
-          <div className="inline-flex items-center gap-1 rounded-lg bg-muted p-1">
-            {HORIZONS.map((horizon) => (
-              <button
-                key={horizon}
-                type="button"
-                aria-pressed={horizon === years}
-                onClick={() => setYears(horizon)}
-                className={cn(
-                  'inline-flex h-8 items-center justify-center rounded-md px-3 text-xs font-medium tabular-nums transition-colors',
-                  horizon === years
-                    ? 'bg-background text-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {t('analysis.projection.years', { count: horizon })}
-              </button>
-            ))}
-          </div>
-        </div>
-      </CardHeader>
-      <CardContent>
-        {!projection.data ? null : !hasSomethingToProject ? (
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              {idlePlanNote ?? (
-                <>
-                  {t('analysis.projection.nothingToProject')}{' '}
-                  <Link
-                    to={buildRecurringGoalUrl()}
-                    className="font-medium text-primary underline-offset-4 hover:underline"
-                  >
-                    {t('analysis.projection.createRecurringLink')}
-                  </Link>
-                </>
-              )}
-            </p>
-            {detectedSuggestionBanner}
-          </div>
-        ) : (
-          <>
-            <div className="mb-5 grid gap-3 sm:grid-cols-3">
-              <div className="rounded-xl bg-muted/40 px-4 py-3">
-                <p className="text-xs text-muted-foreground">{t('analysis.projection.basis')}</p>
-                <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">
-                  <CurrencyDisplay value={projection.data.baseValueEur} />
-                </p>
-              </div>
-              <div className="rounded-xl bg-muted/40 px-4 py-3">
-                <p className="text-xs text-muted-foreground">{t('analysis.projection.monthly')}</p>
-                <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">
-                  <CurrencyDisplay value={projection.data.monthlyInflowEur} />
-                </p>
-                {/* Only the empty case needs words: it says where the figure comes from and how to set it. */}
-                {projection.data.monthlyInflowEur <= 0 && (
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    {idlePlanNote ?? (
-                      <>
-                        {t('analysis.projection.monthlySource')}{' '}
-                        <Link
-                          to={buildRecurringGoalUrl()}
-                          className="font-medium text-primary underline-offset-4 hover:underline"
-                        >
-                          {t('analysis.projection.createRecurringLink')}
-                        </Link>
-                      </>
-                    )}
-                  </p>
-                )}
-              </div>
-              {referenceFinal && (
-                <div className="rounded-xl bg-muted/40 px-4 py-3">
-                  <p className="text-xs text-muted-foreground">
-                    {t('analysis.projection.referenceAt', { count: years })}
-                  </p>
-                  <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">
-                    <CurrencyDisplay value={referenceFinal.valueEur} />
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {detectedSuggestionBanner}
-
-            {view === 'allocation' ? (
-              <AllocationTrajectory allocation={projection.data.allocation} />
-            ) : (
-              <>
-                <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-xl border border-border/60 bg-muted/25 px-4 py-3">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <Label
-                      htmlFor="projection-custom-rate"
-                      className="text-sm font-medium text-foreground"
-                    >
-                      {t('analysis.projection.customRateLabel')}
-                    </Label>
-                    <div className="relative w-24">
-                      <NumericInput
-                        id="projection-custom-rate"
-                        value={customRateRaw}
-                        onChange={(e) => setCustomRateRaw(e.target.value)}
-                        aria-label={t('analysis.projection.customRateLabel')}
-                        className="h-8 bg-background pr-7 text-sm tabular-nums"
-                      />
-                      <span
-                        className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-xs text-muted-foreground"
-                        aria-hidden="true"
-                      >
-                        %
-                      </span>
-                    </div>
-                    {customRateRaw !== '' && (
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="size-8 text-muted-foreground hover:text-foreground"
-                        aria-label={t('analysis.projection.customRateClear')}
-                        onClick={() => setCustomRateRaw('')}
-                      >
-                        <X className="size-4" />
-                      </Button>
-                    )}
-                  </div>
-
-                  {customFinal && customRateFormatted != null ? (
-                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-sm tabular-nums">
-                      <span className="text-muted-foreground">
-                        {t('analysis.projection.customRateResult', {
-                          count: years,
-                          value: customRateFormatted,
-                        })}
-                      </span>
-                      <span className="text-base font-semibold text-foreground">
-                        <CurrencyDisplay value={customFinal.valueEur} />
-                      </span>
-                      {customFinal.gainEur !== 0 && (
-                        <span className={cn('text-sm font-medium', signedAmountClass(customFinal.gainEur))}>
-                          (<CurrencyDisplay value={customFinal.gainEur} showSign />{' '}
-                          {t('analysis.projection.customRateGains')})
-                        </span>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      {t('analysis.projection.customRateHint')}
-                    </p>
-                  )}
-                </div>
-
-                <ChartContainer config={config} className={cn('aspect-auto h-[320px] w-full')}>
-                  <AreaChart data={rows} margin={{ left: 4, right: 8, top: 8, bottom: 0 }}>
-                    <defs>
-                      {Object.keys(config)
-                        .filter((key) => key !== CUSTOM_KEY)
-                        .map((key) => (
-                          <linearGradient key={key} id={`fill-${key}`} x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor={`var(--color-${key})`} stopOpacity={0.25} />
-                            <stop offset="100%" stopColor={`var(--color-${key})`} stopOpacity={0.02} />
-                          </linearGradient>
-                        ))}
-                    </defs>
-                    <CartesianGrid vertical={false} strokeDasharray="3 3" />
-                    <XAxis
-                      dataKey="date"
-                      {...AXIS_PROPS}
-                      tickFormatter={(value: string) => value.slice(0, 4)}
-                    />
-                    <YAxis
-                      {...AXIS_PROPS_FLUSH}
-                      width={MONEY_AXIS_WIDTH}
-                      domain={[0, yMax]}
-                      tickFormatter={money.tick}
-                    />
-                    <ChartTooltip
-                      content={
-                        <MoneyChartTooltip
-                          config={config}
-                          indicator="line"
-                          labelFormatter={(value) => dateLabel(String(value))}
-                        />
-                      }
-                    />
-                    {!hidden.has(CONTRIBUTED_KEY) && (
-                      <Area
-                        type="monotone"
-                        dataKey="contributed"
-                        stroke={CONTRIBUTED_COLOR}
-                        fill={CONTRIBUTED_COLOR}
-                        fillOpacity={0.12}
-                        strokeWidth={1}
-                        strokeDasharray="4 3"
-                        dot={false}
-                        name={t('analysis.projection.contributed')}
-                      />
-                    )}
-                    {Object.keys(config)
-                      .filter((key) => !hidden.has(key))
-                      .map((key) => (
-                        <Area
-                          key={key}
-                          type="monotone"
-                          dataKey={key}
-                          stroke={`var(--color-${key})`}
-                          fill={key === CUSTOM_KEY ? 'none' : `url(#fill-${key})`}
-                          strokeWidth={2}
-                          strokeDasharray={key === CUSTOM_KEY ? '6 3' : undefined}
-                          dot={false}
-                        />
-                      ))}
-                  </AreaChart>
-                </ChartContainer>
-
-                <ul className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5">
-                  {legend.map((entry) => {
-                    const shown = !hidden.has(entry.key)
-                    return (
-                      <li key={entry.key}>
-                        <button
-                          type="button"
-                          aria-pressed={shown}
-                          onClick={() => toggle(entry.key)}
-                          className={cn(
-                            'flex items-center gap-1.5 text-xs transition-colors',
-                            shown ? 'text-foreground' : 'text-muted-foreground line-through',
-                          )}
-                        >
-                          {entry.key === CUSTOM_KEY ? (
-                            <span
-                              className={cn('inline-block w-3.5 shrink-0 border-t-2 border-dashed', !shown && 'opacity-40')}
-                              style={{ borderTopColor: entry.color }}
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <span
-                              className={cn('size-2 shrink-0 rounded-full', !shown && 'opacity-40')}
-                              style={{ backgroundColor: entry.color }}
-                              aria-hidden="true"
-                            />
-                          )}
-                          {entry.label}
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
-              </>
+    <div className="flex flex-col gap-4">
+      <Card padding={5}>
+        <div className="flex flex-col gap-4">
+          {/* The horizon first on a phone: it is what the sentence below depends on. */}
+          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-start sm:justify-between">
+            {last && (
+              <Text type="large" weight="semibold" className="text-balance">
+                {t('analysis.projection.conclusion', { years, amount: approx(last.reference) })}
+              </Text>
             )}
-          </>
+            <div className="shrink-0">{horizon}</div>
+          </div>
+          {last && reference && (
+            <Text color="secondary">
+              {t('analysis.projection.reference', {
+                rate: rate(reference.annualPercent),
+                contributed: whole(last.contributed),
+                low: approx(last.range[0]),
+                high: approx(last.range[1]),
+              })}
+            </Text>
+          )}
+
+          <div className="flex flex-col gap-1 border-t border-border pt-4">
+            <Text>
+              {data.monthlyInflowEur > 0
+                ? t('analysis.projection.basis', {
+                    base: whole(data.baseValueEur),
+                    monthly: whole(data.monthlyInflowEur),
+                  })
+                : t('analysis.projection.basisNoMonthly', { base: whole(data.baseValueEur) })}{' '}
+              {data.monthlyInflowEur <= 0 && !idlePlan && createPlanLink}
+            </Text>
+            {data.monthlyInflowEur <= 0 && idlePlanNote}
+            <Text type="supporting" color="secondary">{t('analysis.projection.scope')}</Text>
+          </div>
+
+          {detectedBanner}
+
+          <Collapsible
+            defaultIsOpen={false}
+            trigger={<Text weight="medium">{t('analysis.projection.howTitle')}</Text>}
+          >
+            <div className="flex flex-col gap-4 pb-1">
+              <Text color="secondary">{t('analysis.projection.howBody')}</Text>
+              <MetadataList columns={2}>
+                {data.scenarios.map((scenario) => (
+                  <MetadataListItem key={scenario.key} label={t(`analysis.projection.scenarios.${scenario.key}`)}>
+                    {t('analysis.projection.scenarioValue', {
+                      amount: approx(scenario.points[scenario.points.length - 1]?.valueEur ?? 0),
+                      rate: rate(scenario.annualPercent),
+                    })}
+                  </MetadataListItem>
+                ))}
+              </MetadataList>
+            </div>
+          </Collapsible>
+        </div>
+      </Card>
+
+      <Card padding={5}>
+        <CardHeader
+          title={t('analysis.projection.chartTitle')}
+          hint={view === 'allocation' ? t('analysis.projection.allocationHint') : undefined}
+          actions={
+            <SegmentedControl
+              label={t('analysis.projection.viewLabel')}
+              value={view}
+              onChange={(value) => setView(value as 'wealth' | 'allocation')}
+              size="sm"
+            >
+              <SegmentedControlItem value="wealth" label={t('analysis.projection.views.wealth')} />
+              <SegmentedControlItem value="allocation" label={t('analysis.projection.views.allocation')} />
+            </SegmentedControl>
+          }
+        />
+
+        {view === 'allocation' ? (
+          <AllocationTrajectory allocation={data.allocation} />
+        ) : (
+          <div className="flex flex-col gap-4">
+            <ChartContainer config={config} className="aspect-auto h-[260px] w-full sm:h-[320px]">
+              {/* 20 px on the right: the last year's label is centred on the chart's edge. */}
+              <ComposedChart data={rows} margin={{ left: 0, right: 20, top: 8, bottom: 0 }}>
+                <CartesianGrid vertical={false} strokeDasharray="3 3" />
+                <XAxis
+                  dataKey="date"
+                  {...AXIS_PROPS}
+                  ticks={yearTicks(rows, years)}
+                  interval={0}
+                  tickFormatter={(value: string) => value.slice(0, 4)}
+                />
+                <YAxis
+                  {...AXIS_PROPS_FLUSH}
+                  width={yWidth}
+                  domain={[0, yTicks[yTicks.length - 1]]}
+                  ticks={yTicks}
+                  tickFormatter={money.tick}
+                />
+                <ChartTooltip content={<ProjectionTooltip />} />
+                <Area dataKey="range" stroke="none" fill={RANGE_COLOR} fillOpacity={0.35} dot={false} />
+                <Line
+                  dataKey="contributed"
+                  stroke={CONTRIBUTED_COLOR}
+                  strokeWidth={1.5}
+                  strokeDasharray="4 4"
+                  dot={false}
+                />
+                {customRate != null && (
+                  <Line dataKey="custom" stroke={CUSTOM_COLOR} strokeWidth={2} strokeDasharray="6 3" dot={false} />
+                )}
+                <Line dataKey="reference" stroke={REFERENCE_COLOR} strokeWidth={2} dot={false} />
+              </ComposedChart>
+            </ChartContainer>
+
+            {/* Named in words beside each mark: the curve, the spread and the floor are three
+                different kinds of line, and colour alone would not tell them apart. */}
+            <ul className="flex flex-wrap gap-x-5 gap-y-1.5">
+              {reference && (
+                <li className="flex items-center gap-2">
+                  <LineSwatch color={REFERENCE_COLOR} />
+                  <Text type="supporting">
+                    {t('analysis.projection.referenceLegend', { rate: rate(reference.annualPercent) })}
+                  </Text>
+                </li>
+              )}
+              {rates.length > 1 && (
+                <li className="flex items-center gap-2">
+                  <RangeSwatch />
+                  <Text type="supporting">
+                    {t('analysis.projection.rangeLegend', {
+                      low: rate(Math.min(...rates)),
+                      high: rate(Math.max(...rates)),
+                    })}
+                  </Text>
+                </li>
+              )}
+              {customRate != null && (
+                <li className="flex items-center gap-2">
+                  <LineSwatch color={CUSTOM_COLOR} isDashed />
+                  <Text type="supporting">{t('analysis.projection.customLegend', { rate: rate(customRate) })}</Text>
+                </li>
+              )}
+              <li className="flex items-center gap-2">
+                <LineSwatch color={CONTRIBUTED_COLOR} isDashed />
+                <Text type="supporting">{t('analysis.projection.contributed')}</Text>
+              </li>
+            </ul>
+
+            <div className="flex flex-col gap-3 border-t border-border pt-4 sm:flex-row sm:items-end sm:gap-4">
+              {/* The whole width on a phone, where an 11rem field would fold its own label. */}
+              <div className="w-full sm:w-52 sm:shrink-0">
+                <TextInput
+                  label={t('analysis.projection.customRateLabel')}
+                  description={t('analysis.projection.customRateUnit')}
+                  value={customRateRaw}
+                  onChange={setCustomRateRaw}
+                  inputMode="decimal"
+                  hasClear
+                  width="100%"
+                  status={
+                    customRateRaw.trim() !== '' && customRate == null
+                      ? { type: 'error', message: t('analysis.projection.customRateInvalid') }
+                      : undefined
+                  }
+                />
+              </div>
+              {/* Nothing beside an unreadable entry: the field's own message says what is wrong. */}
+              {customRate != null && customFinal != null && last ? (
+                <Text color="secondary" className="sm:pb-1.5">
+                  {t('analysis.projection.customRateResult', {
+                    years,
+                    amount: approx(customFinal),
+                    gains: approx(Math.max(0, customFinal - last.contributed)),
+                  })}
+                </Text>
+              ) : customRateRaw.trim() === '' ? (
+                <Text color="secondary" className="sm:pb-1.5">{t('analysis.projection.customRateHint')}</Text>
+              ) : null}
+            </div>
+          </div>
         )}
-      </CardContent>
-    </Card>
+      </Card>
+    </div>
   )
 }
