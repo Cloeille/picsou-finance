@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { Account, RealEstateMetadata } from '@/types/api'
 import { PropertyDetailSection } from './PropertyDetailSection'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 const { updateMetadata } = vi.hoisted(() => ({ updateMetadata: vi.fn() }))
 
@@ -48,7 +49,7 @@ function account(realEstate: RealEstateMetadata | undefined): Account {
   } as Account
 }
 
-const field = (label: string) => screen.getByRole('textbox', { name: new RegExp(`^${label.replace(/\./g, '\\.')}`) })
+const field = (label: string) => screen.getByRole('textbox', { name: new RegExp(`^${escapeRegExp(label)}`) })
 const openEdit = () => fireEvent.click(screen.getByRole('button', { name: 'property.details.edit' }))
 
 beforeEach(() => {

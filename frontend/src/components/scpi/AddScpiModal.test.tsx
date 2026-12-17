@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
 import { AddScpiModal } from './AddScpiModal'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 const { createAccount, updatePosition, navigate } = vi.hoisted(() => ({
   createAccount: vi.fn(),
@@ -34,7 +35,7 @@ vi.mock('@/features/accounts/hooks', () => ({
   ] }),
 }))
 
-const field = (label: string) => screen.getByRole('textbox', { name: new RegExp(`^${label.replace('.', '\\.')}`) })
+const field = (label: string) => screen.getByRole('textbox', { name: new RegExp(`^${escapeRegExp(label)}`) })
 const save = () => screen.getByRole('button', { name: 'scpi.save' })
 
 function fillRequired() {

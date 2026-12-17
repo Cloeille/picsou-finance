@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AddPropertyModal } from './AddPropertyModal'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 const { createAccount, updateMetadata, refreshValuation, navigate } = vi.hoisted(() => ({
   createAccount: vi.fn(),
@@ -38,7 +39,7 @@ vi.mock('@/features/geocoding/hooks', () => ({
   }),
 }))
 
-const field = (label: string) => screen.getByRole('textbox', { name: new RegExp(`^${label.replace(/\./g, '\\.')}`) })
+const field = (label: string) => screen.getByRole('textbox', { name: new RegExp(`^${escapeRegExp(label)}`) })
 const next = () => fireEvent.click(screen.getByRole('button', { name: 'common.next' }))
 const kind = (name: string) => fireEvent.click(screen.getByRole('radio', { name }))
 const dialog = () => screen.getByRole('dialog')

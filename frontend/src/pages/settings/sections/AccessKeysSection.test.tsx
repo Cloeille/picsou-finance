@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccessKeyCreated } from '@/features/accessKeys/api'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 const hooks = vi.hoisted(() => ({
   useAccessKeys: vi.fn(),
@@ -128,7 +129,7 @@ describe('AccessKeysSection MCP quick-connect', () => {
     expect(within(secretDialog).getByText('accessKeys.connectQuickHint')).toBeInTheDocument()
     expect(
       within(secretDialog).getByText(
-        new RegExp(`claude mcp add -s user --transport http picsou .*Authorization: Bearer ${createdResult.secret}`),
+        new RegExp(`claude mcp add -s user --transport http picsou .*Authorization: Bearer ${escapeRegExp(createdResult.secret)}`),
       ),
     ).toBeInTheDocument()
 

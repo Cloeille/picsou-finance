@@ -5,6 +5,7 @@ import type { Account } from '@/types/api'
 import { chooseSelectorOption } from '@/test/astryx-selector'
 import { useAppStore } from '@/stores/app-store'
 import { ScpiDetailSection } from './ScpiDetailSection'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 const { mutateAsync, ignoreMutate } = vi.hoisted(() => ({ mutateAsync: vi.fn(), ignoreMutate: vi.fn() }))
 
@@ -17,7 +18,7 @@ vi.mock('@/features/accounts/hooks', () => ({
 }))
 
 /** A field of the edit dialog, by the start of its name: an optional one ends with its mark. */
-const field = (label: string) => screen.getByRole('textbox', { name: new RegExp(`^${label.replace('.', '\\.')}`) })
+const field = (label: string) => screen.getByRole('textbox', { name: new RegExp(`^${escapeRegExp(label)}`) })
 
 /** Opens the edit dialog and, when asked, its « Avancé » section with the fund codes. */
 function openEdit({ codes = false } = {}) {
