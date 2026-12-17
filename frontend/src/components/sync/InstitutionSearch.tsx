@@ -15,7 +15,7 @@ import { extractErrorMessage, formatApiError, getErrorCode, getErrorDetail } fro
 import { useBankCountries, useSearchInstitutions } from '@/features/sync/hooks'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
-import { settingsPath } from '@/pages/settings/settings-sections'
+import { settingsPath } from '@/pages/settings/settings-paths'
 
 function isEnableBankingNotConfigured(err: unknown): boolean {
   if (getErrorCode(err) === 'ENABLE_BANKING_NOT_CONFIGURED') return true

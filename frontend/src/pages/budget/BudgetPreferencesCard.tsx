@@ -20,7 +20,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import type { AiCategorizationMode, BudgetSettingsRequest } from '@/types/api'
 import { CardHeader } from '@/components/shared/CardHeader'
-import { settingsPath } from '@/pages/settings/settings-sections'
+import { settingsPath } from '@/pages/settings/settings-paths'
 
 const AI_MODES: AiCategorizationMode[] = ['SUGGEST', 'AUTO_HIGH_CONFIDENCE', 'AUTO_ALL']
 // Up to the 28th, so the day exists in every month.

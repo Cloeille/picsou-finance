@@ -4,7 +4,8 @@ import { Icon } from '@astryxdesign/core/Icon'
 import { List, ListItem } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
 import { CaretRight } from '@phosphor-icons/react'
-import { settingsPath, type SettingsSection, type SettingsSectionId } from './settings-sections'
+import { settingsPath, type SettingsSectionId } from './settings-paths'
+import type { SettingsSection } from './settings-sections'
 
 interface SettingsNavProps {
   sections: SettingsSection[]

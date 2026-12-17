@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { adminRedirectTarget, requestedSection, settingsPath, visibleSections } from './settings-sections'
+import { settingsPath } from './settings-paths'
+import { adminRedirectTarget, requestedSection, visibleSections } from './settings-sections'
 
 const MEMBER = { isAdvancedMode: true, isAdmin: false }
 const ADMIN = { isAdvancedMode: true, isAdmin: true }

@@ -12,20 +12,7 @@ import {
   UsersThree,
   Wallet,
 } from '@phosphor-icons/react'
-
-/** A member's own settings, then an administrator's, each at `/settings?tab=<id>`. */
-export type SettingsSectionId =
-  | 'appearance'
-  | 'profile'
-  | 'security'
-  | 'sync'
-  | 'budget'
-  | 'api'
-  | 'system'
-  | 'members'
-  | 'integrations'
-  | 'ai'
-  | 'diagnostics'
+import { settingsPath, type SettingsSectionId } from './settings-paths'
 
 export interface SettingsSection {
   id: SettingsSectionId
@@ -106,8 +93,4 @@ const ADMIN_TAB_SECTIONS: Record<string, SettingsSectionId> = {
 export function adminRedirectTarget(params: URLSearchParams): string {
   const section = ADMIN_TAB_SECTIONS[params.get('tab') ?? ''] ?? 'members'
   return settingsPath(section)
-}
-
-export function settingsPath(section: SettingsSectionId): string {
-  return `/settings?tab=${section}`
 }
