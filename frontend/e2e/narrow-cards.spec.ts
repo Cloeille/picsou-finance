@@ -294,6 +294,17 @@ test.describe('Two-column cards at 1024px', () => {
 test.describe('Phones at 360px', () => {
   test.use({ viewport: { width: 360, height: 800 } })
 
+  test('account names wrap instead of being cut, beside their amounts', async ({ page }) => {
+    await open(page, '/accounts')
+    const main = page.getByRole('main')
+    // The account grid cut these to "Compte Cour…" on a phone.
+    for (const name of ['Compte Courant BoursoBank', 'LEP La Banque Postale', 'Résidence principale', 'Carte Air France KLM']) {
+      await expectWhole(main.getByText(name, { exact: true }))
+    }
+    await expectTextWhole(page, main.getByRole('heading', { name: 'Comptes courants', exact: true }))
+    await expectTextWhole(page, main.getByRole('heading', { name: 'Dettes', exact: true }))
+  })
+
   test('the real-estate gain fits its card', async ({ page }) => {
     await openRealEstate(page)
     await expectTextWhole(page, page.getByRole('main').getByText('Plus-value', { exact: true }))

@@ -266,6 +266,8 @@
     "lastSync": "Última sincronización",
     "lastValuation": "Última valoración",
     "viaProvider": "vía {{provider}}",
+    "shareBadge": "Tu parte: {{percent}}",
+    "borrowed": "Prestado",
     "holdings": "Posiciones",
     "transactions": "Transacciones",
     "noTransactions": "No hay transacciones en esta cuenta.",
