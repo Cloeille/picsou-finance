@@ -1,1 +1,0 @@
-- **Fewer sentences.** Cards no longer restate their title under it (where the savings go, categories, members, site access, the payments to confirm), the profile asks for the gross salary without explaining a payslip, the sync schedule no longer says its changes need no restart, and the balance score reads « Note : 91 sur 100 », its workings in the fold below.

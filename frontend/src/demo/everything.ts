@@ -1,14 +1,23 @@
+import { APP_VERSION } from '@/lib/app-version'
+
 /**
  * "Everything on": with `VITE_DEMO_EVERYTHING=true` on top of `VITE_DEMO_MODE=true`, the demo
  * answers as an instance whose administrator turned on every option and where a few things went
  * wrong: single sign-on and two-factor authentication on, AI categorisation and Enable Banking
  * configured, telemetry offered and not yet answered, an update out, two bank services in trouble,
- * one bank connection and one exchange failing. A review then sees each screen in its fullest state, alerts included.
+ * one bank connection and one exchange failing. A review then sees each screen in its fullest
+ * state, alerts included.
  *
  * The published demo and the browser suite run without it: an alert on every page would read as
  * a broken demo, and the specs expect the quiet instance. Every value is made up.
  */
 export const DEMO_EVERYTHING = import.meta.env.VITE_DEMO_EVERYTHING === 'true'
+
+/** The patch after `version`, so the update offered is always the next one, whatever runs. */
+function nextPatch(version: string): string {
+  const [major, minor, patch] = version.split('.').map(Number)
+  return [major, minor, patch].every(Number.isFinite) ? `${major}.${minor}.${patch + 1}` : version
+}
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
 
@@ -34,8 +43,8 @@ export const everything = {
   // Unanswered, so the consent dialog opens on the first page.
   telemetry: { available: true, consent: 'UNSET' as 'ENABLED' | 'DISABLED' | 'UNSET' },
   instanceStatus: {
-    currentVersion: '1.3.13',
-    update: { latestVersion: '1.3.14', releaseUrl: 'https://github.com/Cloeille/picsou-finance/releases' },
+    currentVersion: APP_VERSION,
+    update: { latestVersion: nextPatch(APP_VERSION), releaseUrl: 'https://github.com/Cloeille/picsou-finance/releases' },
     issues: [
       { code: 'SIDECAR_UNREACHABLE', sidecar: 'bnp-auth', expectedBase: null },
       { code: 'SIDECAR_OUTDATED', sidecar: 'lbp-auth', expectedBase: 'sidecar-chromium' },

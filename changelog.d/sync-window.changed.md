@@ -1,1 +1,0 @@
-- **The « Synchroniser les comptes » window uses the new design.** Each connection is a row with its last sync and a button that says what it does, « Synchroniser », « Se reconnecter » or « Se connecter », instead of an unlabelled icon. Only a connection that needs you wears a badge, and on a phone the button sits under the name instead of squeezing it.

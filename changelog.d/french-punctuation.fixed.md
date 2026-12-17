@@ -1,1 +1,0 @@
-- **French punctuation never starts a line.** A question mark, a colon or a closing quote no longer wraps alone onto the next line, as the title of the telemetry window did on a phone.

@@ -1,1 +1,0 @@
-- **The month picker of the budget shows the month on screen.** Its list marks the period you are looking at, and its arrows and list follow the rest of the redesigned pages. The German and Spanish labels of the period arrows are translated.

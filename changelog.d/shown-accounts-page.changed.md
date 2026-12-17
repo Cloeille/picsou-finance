@@ -1,1 +1,0 @@
-- On the Shown accounts page, a switch moves as soon as you press it and moves back with a message if the change could not be saved; each provider is a titled card and balances show in the account's own currency.

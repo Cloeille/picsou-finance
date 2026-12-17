@@ -1,3 +1,0 @@
-- Settings, Budget: the pay day names the budget month under way, and each preference saves as soon as it changes. Without an AI set up, the card says who can add one.
-- Settings, Budget: rules read « Netflix » rather than « NETFLIX », each with how it is recognised and its category, and the form explains « Bénéficiaire » and « Mot-clé ». Deleting a rule happens at once, with Undo in the notice.
-- Settings, Budget: categories are listed by kind, sub-categories under their parent. Archiving happens at once, with Undo; archived ones are folded at the bottom, each with Restore.

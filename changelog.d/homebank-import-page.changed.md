@@ -1,1 +1,0 @@
-- The HomeBank import now sits in a card like the Finary import: each account is skipped, matched or created with one choice, matching shows the account's kind and balance, and Import says why it is waiting. Its texts drop the ISO jargon and the confirmation button is named Import.

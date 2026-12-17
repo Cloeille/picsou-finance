@@ -1,1 +1,0 @@
-- The European banks page lists your connected banks first, each with its state in words and named buttons, then a section to add a bank with the search under its note. An expired connection now offers to sign in again.

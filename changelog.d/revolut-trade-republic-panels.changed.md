@@ -1,2 +1,0 @@
-- **Revolut and Trade Republic use the new design** on their connection pages and in the « Ajouter un compte » window. The page names an open session and says when the last sync ran; a page with no session opens straight on the sign-in form, without the blank band that sat above it.
-- **Choosing the Revolut accounts to import is clearer.** « Tout sélectionner » shows when only some accounts are ticked, « Importer la sélection » waits until one is, and each account says how many operations it holds (« 1 opération », no longer « 1 transactions »).

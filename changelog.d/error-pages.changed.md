@@ -1,1 +1,0 @@
-- **Error pages say what happened in words.** « Page introuvable », « Accès réservé » and « Picsou n'a pas pu répondre » replace the bare 404, 403 and 500, with a way back and a link to the home page; the server error still gives its code, for a bug report. On a phone, an error page no longer lights the More tab.
