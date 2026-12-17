@@ -165,7 +165,7 @@ test.describe('Two-column cards at 768px', () => {
   test('the accounts savings went into are named in full, beside their amounts', async ({ page }) => {
     await open(page, '/budget')
     for (const name of ['Livret A', 'LEP', 'PEA']) {
-      const row = page.getByRole('main').getByRole('link', { name: new RegExp(`^${name}\\b`) })
+      const row = page.getByRole('main').getByRole('link', { name: new RegExp(`^${escapeRegExp(name)}\\b`) })
       await row.scrollIntoViewIfNeeded()
       await expectWhole(row.getByText(name, { exact: true }))
     }
@@ -222,7 +222,7 @@ test.describe('Two-column cards at 1024px', () => {
     for (const name of ['Courses', 'Logement', 'Transport', 'Loisirs', 'Abonnements', 'Restaurants']) {
       // A row's link is named by its words: the category, then what is left of it. The name is the
       // row's first text; its bar repeats it, hidden, as its label.
-      const row = page.getByRole('main').getByRole('link', { name: new RegExp(`^${name}\\b`) })
+      const row = page.getByRole('main').getByRole('link', { name: new RegExp(`^${escapeRegExp(name)}\\b`) })
       await expectWhole(row.getByText(name, { exact: true }).first())
     }
   })

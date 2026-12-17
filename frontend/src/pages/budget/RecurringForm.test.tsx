@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { AMOUNT_MASK } from '@/lib/money'
+import { escapeRegExp } from '@/test/escape-regexp'
 import { useAppStore } from '@/stores/app-store'
 import type { RecurringSeries } from '@/types/api'
 import { RecurringForm } from './RecurringForm'
@@ -41,7 +42,7 @@ const NETFLIX = {
   runtimeStatus: 'SCHEDULED',
 } as RecurringSeries
 
-const field = (label: string) => screen.getByLabelText(new RegExp(`^${label.replace(/\./g, '\\.')}`))
+const field = (label: string) => screen.getByLabelText(new RegExp(`^${escapeRegExp(label)}`))
 const save = (label = 'common.save') => fireEvent.click(screen.getByRole('button', { name: label }))
 
 beforeEach(() => {
