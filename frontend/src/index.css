@@ -133,9 +133,9 @@
     --slice-9: var(--color-lime-500);
     --slice-10: var(--color-orange-500);
     --radius: 0.625rem;
-    /* Shared page header geometry: every header reserves the same height, so the first card
-       starts at the same place on every page and nothing jumps between them. */
-    --page-header-height: 4rem;
+    /* Shared page header geometry: every header reserves the same height, one line of title or
+       of buttons beside it, so the first card starts at the same place on every page. */
+    --page-header-height: 2.5rem;
     --page-header-gap: 1.5rem;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
