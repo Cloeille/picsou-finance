@@ -39,6 +39,7 @@ import { holdingsValue, holdingsValueHoursAgo, mockHoldings, quoteDaysAgo, quote
 import { ageFromBirthDate, mockMemberProfile, netIncome } from './data/profile'
 import { mockTransactions } from './data/transactions'
 import { mockExchangeStatuses, mockWalletStatuses, mockRequisitions } from './data/sync-status'
+import { DEMO_EVERYTHING, everything } from './everything'
 import {
   categorizeDemoTransaction,
   previewDemoRule,
@@ -121,11 +122,34 @@ handlers.set(key('POST', '/auth/login'), () => demoUser)
 handlers.set(key('POST', '/auth/refresh'), () => demoUser)
 
 // Persistent sessions: served under "Settings — security" below.
-// SSO is never configured in the demo; the sign-in methods are password-only.
-handlers.set(key('GET', '/auth/sso'), () => ({ enabled: false, providerName: 'SSO' }))
+// SSO is not configured in the demo, so the sign-in methods are password-only, unless everything
+// is on (everything.ts): then a single sign-on identity is linked too.
+handlers.set(key('GET', '/auth/sso'), () => (DEMO_EVERYTHING ? { ...everything.sso } : { enabled: false, providerName: 'SSO' }))
+// The password and the linked accounts change with the card's actions, until reload. Linking a
+// new account leaves for the provider, which the demo does not have.
+let demoHasPassword = true
+let demoIdentities = DEMO_EVERYTHING ? everything.ssoIdentities.map((identity) => ({ ...identity })) : []
 handlers.set(key('GET', '/auth/sign-in-methods'), () => ({
-  hasPassword: true, mfaEnabled: demoMfa.enabled, identities: [], ssoEnabled: false, providerName: 'SSO', adminGroupManaged: false,
+  hasPassword: demoHasPassword,
+  mfaEnabled: demoMfa.enabled,
+  identities: demoIdentities.map((identity) => ({ ...identity })),
+  ssoEnabled: DEMO_EVERYTHING,
+  providerName: DEMO_EVERYTHING ? everything.sso.providerName : 'SSO',
+  adminGroupManaged: false,
 }))
+handlers.set(key('POST', '/auth/reauth'), () => null)
+handlers.set(key('DELETE', '/auth/password'), () => {
+  demoHasPassword = false
+  return null
+})
+handlers.set(key('PUT', '/auth/password'), () => {
+  demoHasPassword = true
+  return null
+})
+handlers.set(key('DELETE', '/auth/identities/:id'), (_config, { id }) => {
+  demoIdentities = demoIdentities.filter((identity) => String(identity.id) !== id)
+  return null
+})
 
 // Dashboard
 handlers.set(key('GET', '/dashboard'), () => mockDashboard(_demoAccounts))
@@ -1470,7 +1494,26 @@ const DEMO_INSTITUTIONS = [
   { id: 'Deutsche Bank::DE::personal', name: 'Deutsche Bank', bic: 'DEUTDEFF', logoUrl: null, country: 'DE', psuType: 'personal' },
   { id: 'LHV Pank::EE::personal', name: 'LHV Pank', bic: 'LHVBEE22', logoUrl: null, country: 'EE', psuType: 'personal' },
 ]
-handlers.set(key('GET', '/sync/status'), () => mockRequisitions)
+// With everything on, a second connection has failed: retrying it fails again, as an expired
+// consent does, reconnecting sends to the bank, and deleting it takes it off the list.
+let demoFailedConnectionShown = DEMO_EVERYTHING
+handlers.set(key('GET', '/sync/status'), () =>
+  demoFailedConnectionShown ? [...mockRequisitions, { ...everything.failedRequisition }] : mockRequisitions)
+if (DEMO_EVERYTHING) {
+  const id = everything.failedRequisition.id
+  handlers.set(key('POST', `/sync/${id}/retry`), () => {
+    // Shaped like the error axios raises on a 409 with no message, so the screen words it itself.
+    throw Object.assign(new Error('Request failed with status code 409'), { response: { status: 409, data: {} } })
+  })
+  handlers.set(key('POST', `/sync/${id}/reconnect`), () => ({
+    requisitionId: 'demo-req-reconnect-2',
+    authLink: 'https://demo.enablebanking.com/auth?demo=true',
+  }))
+  handlers.set(key('DELETE', `/sync/${id}`), () => {
+    demoFailedConnectionShown = false
+    return null
+  })
+}
 handlers.set(key('GET', '/sync/institutions'), (config) => {
   const params = (config.params ?? {}) as { query?: string; country?: string }
   const country = params.country || 'FR'
@@ -1482,7 +1525,11 @@ handlers.set(key('GET', '/sync/institutions'), (config) => {
 handlers.set(key('GET', '/sync/countries'), () => ['FR', 'DE', 'EE'])
 
 // Crypto exchange
-handlers.set(key('GET', '/crypto/exchange/status'), () => mockExchangeStatuses)
+handlers.set(key('GET', '/crypto/exchange/status'), () =>
+  DEMO_EVERYTHING
+    ? mockExchangeStatuses.map((exchange) =>
+      exchange.id === everything.failingExchangeId ? { ...exchange, status: 'ERROR' } : exchange)
+    : mockExchangeStatuses)
 
 // Crypto wallet
 handlers.set(key('GET', '/crypto/wallet'), () => mockWalletStatuses)
@@ -2042,8 +2089,21 @@ handlers.set(key('DELETE', '/crypto/wallet/1'), () => null)
 
 // Admin settings. Enable Banking and the categorisation service keep what the demo saves, so
 // their setup can be walked.
-const demoAi = { provider: 'none', model: '', baseUrl: '', apiKeyPresent: false, maxConcurrency: 4 }
-const demoEnableBanking = { applicationId: '', redirectUri: '', privateKeyPresent: false }
+// With everything on, both start configured.
+const demoAi: { provider: string; model: string; baseUrl: string; apiKeyPresent: boolean; maxConcurrency: number } =
+  DEMO_EVERYTHING
+    ? { ...everything.ai }
+    : { provider: 'none', model: '', baseUrl: '', apiKeyPresent: false, maxConcurrency: 4 }
+const demoEnableBanking: { applicationId: string; redirectUri: string; privateKeyPresent: boolean } =
+  DEMO_EVERYTHING ? { ...everything.enableBanking } : { applicationId: '', redirectUri: '', privateKeyPresent: false }
+type DemoConsent = 'ENABLED' | 'DISABLED' | 'UNSET'
+// The one demo answer kept across reloads: the rest resets, but a consent dialog that came back
+// on every refresh would read as a bug in a review.
+const DEMO_CONSENT_KEY = 'picsou-demo-telemetry-consent'
+const savedConsent = DEMO_EVERYTHING ? (localStorage.getItem(DEMO_CONSENT_KEY) as DemoConsent | null) : null
+const demoTelemetry: { available: boolean; consent: DemoConsent } = DEMO_EVERYTHING
+  ? { ...everything.telemetry, consent: savedConsent ?? everything.telemetry.consent }
+  : { available: false, consent: 'UNSET' }
 // Not a usable key: a placeholder shaped like the public part the server hands back.
 const DEMO_PUBLIC_PEM = '-----BEGIN PUBLIC KEY-----\nDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOU\nxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREAL\n-----END PUBLIC KEY-----\n'
 handlers.set(key('GET', '/admin/settings'), () => ({
@@ -2051,14 +2111,22 @@ handlers.set(key('GET', '/admin/settings'), () => ({
   enableBanking: { ...demoEnableBanking },
   integrations: {},
   ai: { ...demoAi },
-  telemetry: { available: false, consent: 'UNSET' },
-  syncSchedule: { times: ['08:00'], timezone: 'Europe/Paris' },
+  telemetry: { ...demoTelemetry },
+  syncSchedule: { times: DEMO_EVERYTHING ? ['08:00', '19:00'] : ['08:00'], timezone: 'Europe/Paris' },
 }))
 handlers.set(key('PUT', '/admin/settings/sync-schedule'), () => ({}))
-handlers.set(key('PUT', '/admin/settings/telemetry'), () => ({}))
-// Demo never reports anything, whatever the toggle says.
+// With everything on, reporting is offered and the answer sticks, so the consent dialog and the
+// toggle can be walked. The demo still never reports: there is no address to send to.
+handlers.set(key('PUT', '/admin/settings/telemetry'), (config) => {
+  const body: { enabled?: boolean } = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  if (demoTelemetry.available) {
+    demoTelemetry.consent = body.enabled ? 'ENABLED' : 'DISABLED'
+    localStorage.setItem(DEMO_CONSENT_KEY, demoTelemetry.consent)
+  }
+  return {}
+})
 handlers.set(key('GET', '/telemetry/config'), () => ({
-  available: false, consent: 'UNSET', enabled: false, dsn: null, environment: 'demo', release: 'demo',
+  ...demoTelemetry, enabled: false, dsn: null, environment: 'demo', release: 'demo',
 }))
 handlers.set(key('POST', '/telemetry/tunnel'), () => null)
 handlers.set(key('PUT', '/admin/settings/security'), () => ({}))
@@ -2164,9 +2232,14 @@ handlers.set(key('GET', '/admin/ai-calls'), (config) => {
   }
 })
 
-handlers.set(key('GET', '/admin/instance-status'), () => ({
-  currentVersion: 'demo', update: null, issues: [],
-}))
+handlers.set(key('GET', '/admin/instance-status'), () =>
+  DEMO_EVERYTHING
+    ? {
+      ...everything.instanceStatus,
+      update: { ...everything.instanceStatus.update },
+      issues: everything.instanceStatus.issues.map((issue) => ({ ...issue })),
+    }
+    : { currentVersion: 'demo', update: null, issues: [] })
 // The demo never reaches Enable Banking, so there is no call to log.
 // A synthetic sync's exchanges, newest first, so the Enable Banking log can be read and cleared.
 // Every identifier and figure is made up; request bodies are not captured, as on a real server.
@@ -2211,13 +2284,12 @@ handlers.set(key('GET', '/desktop/lock'), () => ({ enabled: false }))
 handlers.set(key('PUT', '/desktop/lock'), () => ({ enabled: false }))
 
 // Finary - configured
-// Settings — security: 2FA starts off and can be walked through; one active session.
+// Settings — security: 2FA starts off (on with everything on) and can be walked through; one
+// active session.
 // The state lives in memory and resets on reload, like the rest of the demo's changes.
-let demoMfa: { enabled: boolean; enrolledAt: string | null; remainingRecoveryCodes: number } = {
-  enabled: false,
-  enrolledAt: null,
-  remainingRecoveryCodes: 0,
-}
+let demoMfa: { enabled: boolean; enrolledAt: string | null; remainingRecoveryCodes: number } = DEMO_EVERYTHING
+  ? { ...everything.mfa }
+  : { enabled: false, enrolledAt: null, remainingRecoveryCodes: 0 }
 // A new object at each change: TanStack Query keeps the old reference otherwise.
 handlers.set(key('GET', '/auth/mfa/status'), () => demoMfa)
 handlers.set(key('POST', '/auth/mfa/enroll/init'), () => ({ qrCodeDataUri: DEMO_MFA_QR_URI, secret: DEMO_MFA_SECRET }))

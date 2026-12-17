@@ -18,7 +18,7 @@ import { useFamilyMembers } from '@/features/family/hooks'
 import { selectSwitchableMembers } from '@/features/family/members'
 import { useLogout } from '@/features/auth/hooks'
 import { useAuthStore } from '@/stores/auth-store'
-import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
+import { selectIsAdvancedMode, selectQuietDemo, useAppStore } from '@/stores/app-store'
 import { useProfileStore } from '@/stores/profile-store'
 import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
 import { settingsPath } from '@/pages/settings/settings-paths'
@@ -73,8 +73,10 @@ function AccountMenu() {
   const setActiveMember = useProfileStore((s) => s.setActiveMember)
   const logoutMutation = useLogout()
 
-  // `/family/members` is admin-only: a member or a demo session would be sent to the 403 page.
-  const canSwitchProfile = !demoMode && user?.role === 'ADMIN'
+  // `/family/members` is admin-only: a member would be sent to the 403 page. The published demo
+  // keeps the switcher closed; the everything-on demo opens it on its managed profile.
+  const quietDemo = useAppStore(selectQuietDemo)
+  const canSwitchProfile = !quietDemo && user?.role === 'ADMIN'
   const showAdmin = user?.role === 'ADMIN' && isAdvancedMode
   // The desktop app without its lock has no session to end.
   const showLogout = !desktopMode || desktopLockEnabled
