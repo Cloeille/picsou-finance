@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Card } from '@astryxdesign/core/Card'
 import { Icon } from '@astryxdesign/core/Icon'
@@ -10,14 +9,6 @@ import { formatDate } from '@/lib/utils'
 import { TO_REVIEW_PATH, budgetPath } from '@/pages/budget/budget-nav'
 import { CardTitleRow } from '@/components/shared/CardTitleRow'
 import type { TodoItem } from './home-todo'
-
-function TodoIcon({ children }: { children: ReactNode }) {
-  return (
-    <span aria-hidden className="flex size-8 items-center justify-center rounded-full bg-muted text-lg">
-      {children}
-    </span>
-  )
-}
 
 interface TodoCardProps {
   items: readonly TodoItem[]
@@ -32,8 +23,8 @@ interface TodoCardProps {
 export function TodoCard({ items, onFixBanks }: TodoCardProps) {
   const { t } = useTranslation()
   const money = useMoney()
-  // Through Astryx's Icon, which takes the list's icon size: a bare Phosphor glyph in a slot
-  // keeps its own 1em and collapses there.
+  // Every icon of the rows goes through Astryx's Icon, which takes the list's icon size (20 px,
+  // as in the Settings lists): a bare Phosphor glyph would take its slot's size instead.
   const chevron = <Icon icon="chevronRight" color="secondary" />
   // A plain string description is cut to one line; wrapped in an element, it may take two, which
   // a goal's catch-up needs in German on a phone.
@@ -56,7 +47,7 @@ export function TodoCard({ items, onFixBanks }: TodoCardProps) {
                   <ListItem
                     key={item.key}
                     onClick={onFixBanks}
-                    startContent={<TodoIcon><WarningCircle className="text-destructive" /></TodoIcon>}
+                    startContent={<Icon icon={WarningCircle} color="error" />}
                     label={<Text weight="medium">{t('dashboard.todo.bank', { count: item.connectionCount, institution: item.institution })}</Text>}
                     description={line(t('dashboard.todo.bankHint'))}
                     endContent={chevron}
@@ -67,7 +58,7 @@ export function TodoCard({ items, onFixBanks }: TodoCardProps) {
                   <ListItem
                     key={item.key}
                     href={TO_REVIEW_PATH}
-                    startContent={<TodoIcon><Tag /></TodoIcon>}
+                    startContent={<Icon icon={Tag} />}
                     label={<Text weight="medium">{t('dashboard.todo.review', { count: item.count })}</Text>}
                     description={line(t('dashboard.todo.reviewHint'))}
                     endContent={chevron}
@@ -78,7 +69,7 @@ export function TodoCard({ items, onFixBanks }: TodoCardProps) {
                   <ListItem
                     key={item.key}
                     href={budgetPath('subscriptions')}
-                    startContent={<TodoIcon><Repeat /></TodoIcon>}
+                    startContent={<Icon icon={Repeat} />}
                     label={<Text weight="medium">{t('dashboard.todo.recurring', { count: item.count })}</Text>}
                     description={line(t('dashboard.todo.recurringHint', { count: item.count }))}
                     endContent={chevron}
@@ -89,7 +80,7 @@ export function TodoCard({ items, onFixBanks }: TodoCardProps) {
                   <ListItem
                     key={item.key}
                     href={`/accounts/${item.accountId}`}
-                    startContent={<TodoIcon><CreditCard /></TodoIcon>}
+                    startContent={<Icon icon={CreditCard} />}
                     label={
                       <Text weight="medium">
                         {t('dashboard.todo.card', { amount: money.amount(item.amount), date: formatDate(item.dueDate) })}
@@ -104,7 +95,7 @@ export function TodoCard({ items, onFixBanks }: TodoCardProps) {
                   <ListItem
                     key={item.key}
                     href={`/goals/${item.goalId}`}
-                    startContent={<TodoIcon><Target /></TodoIcon>}
+                    startContent={<Icon icon={Target} />}
                     label={<Text weight="medium">{t('dashboard.todo.goal', { name: item.name })}</Text>}
                     description={line(
                       item.monthlyNeeded

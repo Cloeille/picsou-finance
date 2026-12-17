@@ -261,11 +261,7 @@ function ToReviewNudge() {
       <List density="compact">
         <ListItem
           href={TO_REVIEW_PATH}
-          startContent={
-            <span aria-hidden className="flex size-8 items-center justify-center rounded-full bg-muted text-lg">
-              <Tag />
-            </span>
-          }
+          startContent={<Icon icon={Tag} />}
           label={<Text weight="medium">{t('budget.overview.toCategorize', { count })}</Text>}
           endContent={<Icon icon="chevronRight" color="secondary" />}
         />
