@@ -36,6 +36,10 @@ struct Upstream {
     oauth_state: Option<String>,
     codes_sent: usize,
     refresh_count: usize,
+    /// The refresh tokens the sidecar sent, in order.
+    refresh_tokens_sent: Vec<String>,
+    /// How many operations requests reached Linxea.
+    operations_requests: usize,
     /// Where the authorize hop sends the login, overriding the normal flow.
     authorize_location: Option<String>,
     refresh_refused: bool,
@@ -59,6 +63,8 @@ impl Default for Upstream {
             oauth_state: None,
             codes_sent: 0,
             refresh_count: 0,
+            refresh_tokens_sent: Vec::new(),
+            operations_requests: 0,
             authorize_location: None,
             refresh_refused: false,
             remaining_attempts: 2,
@@ -176,6 +182,11 @@ impl Respond for FakeLinxea {
                     if st.refresh_refused {
                         return ResponseTemplate::new(400).set_body_json(json!({ "error": "invalid_grant" }));
                     }
+                    if let Some((_, sent)) = url::form_urlencoded::parse(body.as_bytes())
+                        .find(|(k, _)| k == "refresh_token")
+                    {
+                        st.refresh_tokens_sent.push(sent.into_owned());
+                    }
                     st.refresh_count += 1;
                 }
                 ResponseTemplate::new(200).set_body_json(json!({
@@ -223,7 +234,7 @@ impl Respond for FakeLinxea {
                 ]))),
             ("GET", p) if p.ends_with("/balance-entries") => ResponseTemplate::new(200)
                 .set_body_json(page(json!([{ "balanceDate": "2026-11-30", "balanceAmount": 990 }]))),
-            ("GET", p) if p.ends_with("/operations") => ResponseTemplate::new(200).set_delay(st.operations_delay).set_body_json(page(json!([
+            ("GET", p) if p.ends_with("/operations") && { st.operations_requests += 1; true } => ResponseTemplate::new(200).set_delay(st.operations_delay).set_body_json(page(json!([
                 { "operationId": "op-1", "date": "2026-11-02T00:00:00", "amount": 100,
                   "operationCategoryCode": "SCHEDULED_PAYMENTS", "label": "Versement libre programmé" }
             ]))),
@@ -417,7 +428,7 @@ async fn a_wrong_password_and_an_untrusted_redirect_are_refused() {
 
 #[tokio::test]
 async fn the_portfolio_rotates_the_refresh_token_and_reads_both_contracts() {
-    let (_server, sidecar, _state) = linxea().await;
+    let (_server, sidecar, state) = linxea().await;
     let session = login_with_code(&sidecar).await;
     let read = post(&sidecar, "/portfolio", json!({ "sessionState": session }))
         .await
@@ -449,6 +460,21 @@ async fn the_portfolio_rotates_the_refresh_token_and_reads_both_contracts() {
     assert_eq!(
         contracts[0]["operations"][0]["category"],
         "SCHEDULED_PAYMENTS"
+    );
+
+    let again = post(
+        &sidecar,
+        "/portfolio",
+        json!({ "sessionState": read["sessionState"] }),
+    )
+    .await
+    .unwrap();
+    let after = parse_session(again["sessionState"].as_str().unwrap()).unwrap();
+    assert_eq!(after.refresh_token, "refresh-2");
+    assert_eq!(
+        state.lock().unwrap().refresh_tokens_sent,
+        ["refresh-0", "refresh-1"],
+        "the second read spends the token the first one handed back"
     );
 }
 
@@ -698,6 +724,11 @@ async fn slow_operations_share_one_budget_and_the_valuations_still_sync() {
     assert!(
         started.elapsed() < Duration::from_millis(1500),
         "both contracts gave up within the one shared budget"
+    );
+    assert_eq!(
+        state.lock().unwrap().operations_requests,
+        1,
+        "past the budget, the second contract's operations are never requested"
     );
 
     // Even when operations_budget exceeds portfolio_deadline, optional operations stop before the

@@ -209,8 +209,14 @@ pub struct SessionState {
 }
 
 impl SessionState {
-    fn serialize(&self) -> String {
-        serde_json::to_string(self).expect("SessionState serializes")
+    /// Refuses a state `parse_session` would refuse for its size, so a login or a refresh never
+    /// hands back a session the next `/portfolio` cannot read.
+    fn serialize(&self) -> Result<String, LinxeaError> {
+        let raw = serde_json::to_string(self).expect("SessionState serializes");
+        if raw.len() > MAX_SESSION_STATE_BYTES {
+            return Err(LinxeaError::format("session state over its size cap"));
+        }
+        Ok(raw)
     }
 }
 
@@ -683,7 +689,7 @@ impl NativeLinxea {
                     return Err(err);
                 }
             };
-            Ok(json!({ "sessionState": next.serialize(), "contracts": contracts }))
+            Ok(json!({ "sessionState": next.serialize()?, "contracts": contracts }))
         })
         .await?;
         Ok(NativeResponse::ok(body))
@@ -937,13 +943,13 @@ impl NativeLinxea {
             .filter(|c| device_cookie_valid(c) && self.trusted_domain(&c.domain))
             .take(MAX_DEVICE_COOKIES)
             .collect();
-        Ok(SessionState {
+        SessionState {
             v: SESSION_STATE_VERSION,
             refresh_token: tokens.refresh_token,
             user_id,
             device_cookies,
         }
-        .serialize())
+        .serialize()
     }
 
     async fn token(
@@ -1307,6 +1313,19 @@ mod tests {
         }
         assert!(parse_session(&state(vec![good; MAX_DEVICE_COOKIES + 1])).is_err());
         assert!(parse_session(&"x".repeat(MAX_SESSION_STATE_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn a_session_state_over_the_cap_is_never_handed_back() {
+        let state = |token_len: usize| SessionState {
+            v: 1,
+            refresh_token: "r".repeat(token_len),
+            user_id: "00000000-0000-4000-8000-0000000000aa".to_owned(),
+            device_cookies: Vec::new(),
+        };
+        let fits = state(1_000).serialize().unwrap();
+        assert!(parse_session(&fits).is_ok());
+        assert!(state(MAX_SESSION_STATE_BYTES).serialize().is_err());
     }
 
     #[test]
