@@ -8,6 +8,7 @@ import {
   calendarUnit,
   fittedTickFormatter,
   fittedYTicks,
+  markerAnchor,
   ticksWidth,
   yAxisWidth,
 } from './chart-axis'
@@ -208,5 +209,24 @@ describe('calendar time axis', () => {
     expect(calendarTickLabel(at(2026, 9, 1), 'month', 'fr-FR')).toBe('sept.')
     expect(calendarTickLabel(at(2026, 12, 28), 'week', 'fr-FR')).toBe('28\u00a0déc.')
     expect(calendarTickLabel(at(2026, 1, 1), 'year', 'fr-FR')).toBe('2026')
+  })
+})
+
+describe('markerAnchor', () => {
+  const t0 = 0
+  const t1 = 1000
+
+  it('centres the label on a line away from the ends', () => {
+    expect(markerAnchor(500, t0, t1, 400)).toBe('middle')
+  })
+
+  it('starts the label at a line near the left end, ends it at one near the right', () => {
+    // 20 px and 390 px into a 400 px plot: half an 80 px label would leave the card.
+    expect(markerAnchor(50, t0, t1, 400)).toBe('start')
+    expect(markerAnchor(975, t0, t1, 400)).toBe('end')
+  })
+
+  it('centres it before the chart has measured itself', () => {
+    expect(markerAnchor(0, t0, t1, 0)).toBe('middle')
   })
 })

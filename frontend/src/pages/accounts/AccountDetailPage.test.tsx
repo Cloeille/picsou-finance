@@ -23,7 +23,8 @@ const hooks = vi.hoisted(() => ({
   useCategories: vi.fn(),
   useCategorize: vi.fn(),
   useMerchantLogoUrl: vi.fn(),
-  useLoanSummary: vi.fn(),
+  // Defaults to no schedule: only the loan tests give it one.
+  useLoanSummary: vi.fn((): { data: unknown; isLoading: boolean; isError?: boolean } => ({ data: undefined, isLoading: false })),
   useOwnership: vi.fn(),
   useUpdateOwnership: vi.fn(),
   // Defaults to nothing loaded: only the property tests give it a line.
@@ -962,8 +963,8 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
     }
   })
 
-  it('leads a loan and a loan to a relative with their own section, without a balance card or a ledger', () => {
-    for (const type of ['LOAN', 'PEER_LOAN'] as const) {
+  it('leads a loan to a relative with its own section, without a balance card or a ledger', () => {
+    for (const type of ['PEER_LOAN'] as const) {
       hooks.useAccount.mockReturnValue({ data: { ...PER_ACCOUNT, type, cashBalance: null }, isLoading: false })
       transactionsListProps.last = null
       const { unmount } = renderPath('/accounts/42')
@@ -972,6 +973,53 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
       expect(transactionsListProps.last).toBeNull()
       unmount()
     }
+  })
+
+  it("leads a loan with what is still owed and its schedule's figures, in plain ink and without a ledger", () => {
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, type: 'LOAN', cashBalance: null, currentBalance: -170_000, currentBalanceEur: -170_000 },
+      isLoading: false,
+    })
+    hooks.useLoanSummary.mockReturnValue({
+      data: {
+        summary: {
+          totalInstallments: 240, paidInstallments: 40, remainingInstallments: 200, endDate: '2043-08-01',
+          monthlyPayment: 1087.49, monthlyCapital: 636.73, monthlyInterest: 450.76, monthlyInsurance: 0,
+          totalCost: 260_998.69, totalCapitalCost: 192_591.55, totalInterestCost: 68_407.14, totalInsuranceCost: 0,
+          fileFees: 0, totalRepaid: 43_499.6, capitalRepaid: 24_191.55, interestRepaid: 19_308.05,
+          insuranceRepaid: 0, remainingBalance: 168_400, capitalRepaidPct: 13,
+        },
+        schedule: [],
+      },
+      isLoading: false,
+    })
+    transactionsListProps.last = null
+    renderPath('/accounts/42')
+
+    expect(screen.getByText('accounts.stillOwed')).toBeInTheDocument()
+    // The schedule's figure, the member's share, rather than the account's balance.
+    expect(screen.getByText(/168[\s\u202f\u00a0,.]400/)).toBeInTheDocument()
+    expect(screen.queryByText(/170[\s\u202f\u00a0,.]000/)).not.toBeInTheDocument()
+    for (const id of ['payment', 'end', 'remainingCost', 'repaid']) expect(fact(id)).not.toBeNull()
+    expect(transactionsListProps.last).toBeNull()
+  })
+
+  it("states a loan's balance alone when no schedule can be computed, and waits for one being computed", () => {
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, type: 'LOAN', cashBalance: null, currentBalance: -170_000, currentBalanceEur: -170_000 },
+      isLoading: false,
+    })
+    hooks.useLoanSummary.mockReturnValue({ data: undefined, isLoading: true })
+    const { unmount } = renderPath('/accounts/42')
+    // The whole loan's balance would jump to the member's share once the schedule answers.
+    expect(screen.queryByText('accounts.stillOwed')).not.toBeInTheDocument()
+    unmount()
+
+    hooks.useLoanSummary.mockReturnValue({ data: undefined, isLoading: false, isError: true })
+    renderPath('/accounts/42')
+    expect(screen.getByText('accounts.stillOwed')).toBeInTheDocument()
+    expect(screen.getByText(/170[\s\u202f\u00a0,.]000/)).toBeInTheDocument()
+    expect(fact('payment')).toBeNull()
   })
 
   it('leads a property with its estimated value and the figures of its line, without a ledger', () => {

@@ -194,3 +194,22 @@ export function calendarTickLabel(t: number, unit: CalendarUnit, locale: string)
   // The day and its month must not break apart in a narrow label.
   return new Intl.DateTimeFormat(locale, opts).format(d).replace(' ', ' ')
 }
+
+/**
+ * Where a vertical marker's label sits against its line, `t` on a plot `plotWidth` pixels wide
+ * over `t0`..`t1`: centred, unless half a label would run past either end of the plot. "Today"
+ * on a loan's first or last month was cut in half by the card's edge.
+ */
+export function markerAnchor(
+  t: number,
+  t0: number,
+  t1: number,
+  plotWidth: number,
+  labelWidth = 80,
+): 'start' | 'middle' | 'end' {
+  if (!(t1 > t0) || plotWidth <= 0) return 'middle'
+  const x = ((t - t0) / (t1 - t0)) * plotWidth
+  if (x < labelWidth / 2) return 'start'
+  if (x > plotWidth - labelWidth / 2) return 'end'
+  return 'middle'
+}

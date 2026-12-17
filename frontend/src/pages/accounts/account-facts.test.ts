@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { TFunction } from 'i18next'
 import { makeMoneyFormatter } from '@/lib/money'
-import { localeFromLanguage } from '@/lib/utils'
-import type { RealEstatePropertyLine } from '@/types/api'
-import { cardFacts, investmentFacts, monthFlowFacts, nativeBalanceFact, propertyFacts } from './account-facts'
+import { formatPercent, formatShare, localeFromLanguage } from '@/lib/utils'
+import type { LoanSummary, RealEstatePropertyLine } from '@/types/api'
+import { cardFacts, investmentFacts, loanFacts, monthFlowFacts, nativeBalanceFact, propertyFacts } from './account-facts'
 
 // The key, then what was interpolated: enough to see which text and which value were picked.
 const t = ((key: string, opts?: Record<string, unknown>) =>
@@ -103,5 +103,68 @@ describe('propertyFacts', () => {
 
   it('waits for the summary rather than claiming nothing', () => {
     expect(propertyFacts(undefined, t, money)).toEqual({ facts: [] })
+  })
+})
+
+describe('loanFacts', () => {
+  const loan: LoanSummary = {
+    totalInstallments: 240,
+    paidInstallments: 40,
+    remainingInstallments: 200,
+    endDate: '2043-08-01',
+    monthlyPayment: 1087.49,
+    monthlyCapital: 636.73,
+    monthlyInterest: 450.76,
+    monthlyInsurance: 0,
+    totalCost: 260_998.69,
+    totalCapitalCost: 192_591.55,
+    totalInterestCost: 68_407.14,
+    totalInsuranceCost: 0,
+    fileFees: 0,
+    totalRepaid: 43_499.6,
+    capitalRepaid: 24_191.55,
+    interestRepaid: 19_308.05,
+    insuranceRepaid: 0,
+    remainingBalance: 168_400,
+    capitalRepaidPct: 13,
+  }
+  const fact = (facts: { id: string }[], id: string) => facts.find((f) => f.id === id) as
+    | { label: string; value: string; detail?: string; sign?: number }
+    | undefined
+
+  it('gives the payment, the end, what the loan still costs and the capital repaid, none of them coloured', () => {
+    const { facts, footnote } = loanFacts(loan, null, locale, t, money)
+
+    expect(facts.map((f) => f.id)).toEqual(['payment', 'end', 'remainingCost', 'repaid'])
+    expect(fact(facts, 'payment')).toMatchObject({
+      value: money.amount(1087.49),
+      detail: `debt.facts.withInterest(${money.amount(450.76)})`,
+    })
+    expect(fact(facts, 'end')).toMatchObject({ value: 'août 2043', detail: 'debt.facts.paymentsLeft(200)' })
+    // Interest and insurance not yet paid: 68 407,14 − 19 308,05.
+    expect(fact(facts, 'remainingCost')?.value).toBe(money.amount(49_099.09))
+    expect(fact(facts, 'repaid')).toMatchObject({
+      value: money.amount(24_191.55),
+      detail: `debt.facts.ofBorrowed(${formatPercent(13, { fractionDigits: 0 }, locale)})`,
+    })
+    expect(facts.every((f) => (f as { sign?: number }).sign == null)).toBe(true)
+    expect(footnote).toBeUndefined()
+  })
+
+  it('names the insurance in the payment when the loan carries one, and nothing for an interest-free loan', () => {
+    const insured = loanFacts({ ...loan, monthlyInsurance: 20 }, null, locale, t, money).facts
+    expect(fact(insured, 'payment')?.detail).toBe(`debt.facts.withInterestAndInsurance(${money.amount(450.76)},${money.amount(20)})`)
+    const free = loanFacts({ ...loan, monthlyInterest: 0 }, null, locale, t, money).facts
+    expect(fact(free, 'payment')?.detail).toBeUndefined()
+  })
+
+  it('says a co-owned loan counts the share, and leaves out an end it does not know', () => {
+    const { facts, footnote } = loanFacts({ ...loan, endDate: null }, 50, locale, t, money)
+    expect(fact(facts, 'end')).toBeUndefined()
+    expect(footnote).toBe(`debt.facts.coOwnedNote(${formatShare(50, locale)})`)
+  })
+
+  it('gives nothing without a schedule', () => {
+    expect(loanFacts(undefined, null, locale, t, money)).toEqual({ facts: [] })
   })
 })
