@@ -69,7 +69,8 @@ const PAGES = [
   // A loan to a relative: its facts, its curve's legend, and repayment rows with their menus.
   ['/accounts/16', 'Capital restant'],
   ['/goals', 'Apport immobilier'],
-  ['/goals/1/calendar', 'Voyage au Japon'],
+  // A goal's page, its months scrolling sideways inside their card.
+  ['/goals/1', 'Mois par mois'],
 ] as const
 
 test.describe('Phone layout (360px)', () => {
@@ -91,7 +92,7 @@ test.describe('Phone layout (360px)', () => {
       await expect(title).toBeVisible()
       expect(await title.evaluate(isCut)).toBe(false)
     }
-    await open(page, '/goals/1/calendar')
+    await open(page, '/goals/1')
     const heading = page.getByRole('heading', { level: 1 })
     await expect(heading).toHaveText(/Voyage au Japon/)
     expect(await heading.evaluate(isCut)).toBe(false)

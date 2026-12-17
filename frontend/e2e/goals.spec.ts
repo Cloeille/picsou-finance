@@ -91,23 +91,32 @@ test.describe('Goals page', () => {
   })
 })
 
-test.describe('Goal calendar on a phone', () => {
+test.describe('Goal months on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 } })
 
-  test('should wrap the months instead of running them off the screen', async ({ page }) => {
+  test('should open the months on the month in progress and correct one in a dialog', async ({ page }) => {
     await page.clock.setFixedTime(new Date('2026-10-15T12:00:00'))
     await login(page)
     await page.goto('/goals/2/calendar')
 
-    // 12 = Nov 2025 through Oct 2026: demo goal 2 is created 11 months before today (the frozen
-    // date), and the current month is included. `:not([title])` skips the backfill button.
-    const months = page.locator('[data-slot="card-content"] > .grid > button:not([title])')
-    await expect(months).toHaveCount(12)
+    // The old calendar address lands on the goal's page, at its months.
+    await expect(page.getByRole('heading', { name: 'Mois par mois' })).toBeFocused()
 
-    // Horizontal containment only: a wrapping year is allowed to run below the fold.
-    for (const box of await months.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()))) {
-      expect(box.x).toBeGreaterThanOrEqual(0)
-      expect(box.x + box.width).toBeLessThanOrEqual(390)
-    }
+    // Demo goal 2 started eleven months before the frozen date and runs years ahead: the row
+    // scrolls sideways and opens on October 2026, not on November 2025.
+    const months = page.getByRole('group', { name: 'Ce qui a été mis de côté chaque mois' })
+    const current = months.getByRole('button', { name: 'Octobre 2026' })
+    await expect(current).toHaveAttribute('aria-current', 'date')
+    await expect(current).toBeInViewport({ ratio: 1 })
+    await expect(months.getByRole('button', { name: 'Novembre 2025' })).not.toBeInViewport()
+
+    await months.getByRole('button', { name: 'Septembre 2026' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('heading', { name: 'Septembre 2026' })).toBeVisible()
+    await expect(dialog.getByRole('textbox', { name: 'Mis de côté' })).toBeVisible()
+    await expect(dialog.getByRole('textbox', { name: 'Objectif du mois' })).toBeVisible()
+    const box = (await dialog.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(390)
   })
 })

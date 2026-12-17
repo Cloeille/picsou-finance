@@ -446,8 +446,9 @@ after.
   rendering either.
 - **`GoalProgressBar` returns null for a recurring plan.** A progress bar towards no target would
   be inventing a completion percentage.
-- **The monthly calendar refuses a recurring plan with a 400.** The frontend never links to it
-  from a recurring card, but the guard is the backend's.
+- **The monthly calendar refuses a recurring plan with a 400.** The frontend never asks for it: a
+  plan's page has no months, only its summary and its account's curve from its first payment. The
+  guard is the backend's.
 - **`Goal.builder()` in a test now needs `.type(...)`** only when it should be recurring; the
   `@Builder.Default` covers everything else, which is what keeps the 20 pre-existing
   `GoalServiceTest` cases untouched.

@@ -9,17 +9,10 @@ import { ProgressBar } from '@astryxdesign/core/ProgressBar'
 import { StatusDot } from '@astryxdesign/core/StatusDot'
 import { Text } from '@astryxdesign/core/Text'
 import { useMoney } from '@/hooks/use-money'
-import { formatLocalDate, formatPercent, localeFromLanguage, toDate } from '@/lib/utils'
-import { savingsGoalState, type PlanStatus } from './plan-math'
+import { formatLocalDate, formatPercent } from '@/lib/utils'
+import { savingsGoalState, type PlanStatus, type SavingsGoalState } from './plan-math'
+import { useMonthFormat } from './use-month-format'
 import type { GoalProgress } from '@/types/api'
-
-/** "août 2027": a goal is due in a month, never on a day the member would have to remember. */
-function useMonthFormat(): (isoDate: string) => string {
-  const { i18n } = useTranslation()
-  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
-  const format = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' })
-  return (isoDate) => format.format(toDate(`${isoDate.slice(0, 7)}-01`))
-}
 
 /** The card's name, its state and its menu on one row; the name wraps, the rest keeps its width. */
 function CardTop({ title, aside }: { title: ReactNode; aside: ReactNode }) {
@@ -33,24 +26,26 @@ function CardTop({ title, aside }: { title: ReactNode; aside: ReactNode }) {
   )
 }
 
+/** A savings target's state in a word, the dot beside it repeating it in colour, red for a delay. */
+export function GoalStateLabel({ state }: { state: SavingsGoalState }) {
+  const { t } = useTranslation()
+  return (
+    <span className="flex items-center gap-1.5">
+      <span aria-hidden className="flex">
+        <StatusDot variant={state === 'late' ? 'error' : 'success'} label={t(`goals.card.state.${state}`)} />
+      </span>
+      <Text type="supporting">{t(`goals.card.state.${state}`)}</Text>
+    </span>
+  )
+}
+
 /**
- * A savings target: what is there, out of what, and in words what is left to put aside each
- * month until when, beside what actually goes in. The old card showed the amount to the cent and
- * a bar, and left the member to work out whether they were keeping up.
+ * A savings target's figures, on its card and at the head of its page: what is there, out of
+ * what, and in words what is left to put aside each month until when, beside what actually goes
+ * in. The old card showed the amount to the cent and a bar, and left the member to work out
+ * whether they were keeping up.
  */
-export function SavingsGoalCard({
-  goal,
-  today,
-  detailTo,
-  detailState,
-  menu,
-}: {
-  goal: GoalProgress
-  today: string
-  detailTo: string
-  detailState: unknown
-  menu: ReactNode
-}) {
+export function SavingsGoalSummary({ goal, today }: { goal: GoalProgress; today: string }) {
   const { t } = useTranslation()
   const money = useMoney()
   const month = useMonthFormat()
@@ -87,30 +82,8 @@ export function SavingsGoalCard({
         : t('goals.card.paceNone')
 
   return (
-    <Card padding={5} className="relative h-full">
-      <CardTop
-        title={
-          // Stretched over the card: the whole card opens the goal, with no button nested in a link.
-          <Link to={detailTo} state={detailState} className="break-words after:absolute after:inset-0 after:rounded-[inherit]">
-            {goal.name}
-          </Link>
-        }
-        aside={
-          <>
-            {state && (
-              <span className="flex items-center gap-1.5">
-                {/* The word names the state; the dot repeats it in colour, red for a delay. */}
-                <span aria-hidden className="flex">
-                  <StatusDot variant={state === 'late' ? 'error' : 'success'} label={t(`goals.card.state.${state}`)} />
-                </span>
-                <Text type="supporting">{t(`goals.card.state.${state}`)}</Text>
-              </span>
-            )}
-            {menu}
-          </>
-        }
-      />
-      <div className="mt-3 flex items-baseline justify-between gap-3">
+    <>
+      <div className="flex items-baseline justify-between gap-3">
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
           <Text type="display-3" weight="semibold" hasTabularNumbers>{whole(goal.currentTotal)}</Text>
           <Text color="secondary" hasTabularNumbers>{t('goals.card.of', { target: whole(target) })}</Text>
@@ -129,6 +102,44 @@ export function SavingsGoalCard({
         <Text>{sentence}</Text>
         {pace && <Text color="secondary">{pace}</Text>}
       </div>
+    </>
+  )
+}
+
+/** A savings target on the goals list: its name opens it, its summary says where it stands. */
+export function SavingsGoalCard({
+  goal,
+  today,
+  detailTo,
+  detailState,
+  menu,
+}: {
+  goal: GoalProgress
+  today: string
+  detailTo: string
+  detailState: unknown
+  menu: ReactNode
+}) {
+  const state = savingsGoalState(goal, today)
+  return (
+    <Card padding={5} className="relative h-full">
+      <CardTop
+        title={
+          // Stretched over the card: the whole card opens the goal, with no button nested in a link.
+          <Link to={detailTo} state={detailState} className="break-words after:absolute after:inset-0 after:rounded-[inherit]">
+            {goal.name}
+          </Link>
+        }
+        aside={
+          <>
+            {state && <GoalStateLabel state={state} />}
+            {menu}
+          </>
+        }
+      />
+      <div className="mt-3">
+        <SavingsGoalSummary goal={goal} today={today} />
+      </div>
     </Card>
   )
 }
@@ -138,18 +149,16 @@ export function SavingsGoalCard({
  * card's bar for one. It leads with what goes in every month and the account it goes into; when
  * both dates are set, how far through its schedule it is, the one honest progress a plan has. An
  * ended plan says so, because it no longer counts in the projection and nothing else would
- * explain why.
+ * explain why. Shared by the plan's card and its page.
  */
-export function RecurringPlanCard({
+export function RecurringPlanSummary({
   goal,
   status,
   schedule,
-  menu,
 }: {
   goal: GoalProgress
   status: PlanStatus
   schedule: { current: number; total: number } | null
-  menu: ReactNode
 }) {
   const { t } = useTranslation()
   const money = useMoney()
@@ -177,17 +186,8 @@ export function RecurringPlanCard({
           : null
 
   return (
-    <Card padding={5} className="h-full">
-      <CardTop
-        title={goal.name}
-        aside={
-          <>
-            {status !== 'active' && <Badge label={t(`goals.planStatus.${status}`)} />}
-            {menu}
-          </>
-        }
-      />
-      <div className="mt-3 flex flex-wrap items-baseline gap-x-2">
+    <>
+      <div className="flex flex-wrap items-baseline gap-x-2">
         <Text type="display-3" weight="semibold" hasTabularNumbers>{whole(monthlyAmount)}</Text>
         <Text color="secondary">{t('goals.card.perMonth')}</Text>
       </div>
@@ -238,6 +238,37 @@ export function RecurringPlanCard({
           </Collapsible>
         </div>
       )}
+    </>
+  )
+}
+
+/** A scheduled investment on the goals list: its name, its status when not running, its summary. */
+export function RecurringPlanCard({
+  goal,
+  status,
+  schedule,
+  menu,
+}: {
+  goal: GoalProgress
+  status: PlanStatus
+  schedule: { current: number; total: number } | null
+  menu: ReactNode
+}) {
+  const { t } = useTranslation()
+  return (
+    <Card padding={5} className="h-full">
+      <CardTop
+        title={goal.name}
+        aside={
+          <>
+            {status !== 'active' && <Badge label={t(`goals.planStatus.${status}`)} />}
+            {menu}
+          </>
+        }
+      />
+      <div className="mt-3">
+        <RecurringPlanSummary goal={goal} status={status} schedule={schedule} />
+      </div>
     </Card>
   )
 }

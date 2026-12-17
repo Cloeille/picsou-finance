@@ -59,7 +59,7 @@ import {
   mockUncategorized,
 } from './data/budget'
 import { mockUpcomingDividends } from './data/dividends'
-import type { CashflowPeriod, CategorizeRequest, RulePreviewRequest, Transaction } from '@/types/api'
+import type { CashflowPeriod, CategorizeRequest, GoalMonthEntry, RulePreviewRequest, Transaction } from '@/types/api'
 import { demoLoanSchedule } from './data/loans'
 import { demoPeerLoans } from './data/peer-loans'
 import { DEMO_MFA_QR_URI, DEMO_MFA_SECRET, demoRecoveryCodes } from './data/mfa'
@@ -1338,9 +1338,52 @@ handlers.set(key('GET', '/history/net-worth/intraday'), (config) => {
 handlers.set(key('GET', '/goals'), () => _demoGoals)
 const demoGoal = (id: string) => _demoGoals.find(g => g.id === Number(id))
 handlers.set(key('GET', '/goals/:id'), (_config, { id }) => demoGoal(id))
-handlers.set(key('GET', '/goals/:id/months'), (_config, { id }) => mockGoalMonths[Number(id)] ?? [])
-handlers.set(key('POST', '/goals/:id/history/extend'), (_config, { id }) => demoGoal(id))
-handlers.set(key('POST', '/goals/:id/history/extend/month'), (_config, { id }) => demoGoal(id))
+// A goal's months, corrected and extended in memory as the backend would: each change answers a
+// new array, so TanStack Query sees it changed (see the pocket state above).
+const _demoGoalMonths: Record<number, GoalMonthEntry[]> = { ...mockGoalMonths }
+handlers.set(key('GET', '/goals/:id/months'), (_config, { id }) => _demoGoalMonths[Number(id)] ?? [])
+/** `YYYY-MM` one month earlier. */
+const previousMonth = (ym: string) => {
+  const [y, m] = ym.split('-').map(Number)
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`
+}
+/** Adds `count` months before a goal's first, with nothing known in them, as a backfill does. */
+function prependDemoMonths(id: string, count: number) {
+  const months = _demoGoalMonths[Number(id)] ?? []
+  const added: GoalMonthEntry[] = []
+  let ym = months[0]?.yearMonth ?? new Date().toISOString().slice(0, 7)
+  for (let i = 0; i < count; i++) {
+    ym = previousMonth(ym)
+    added.unshift({ yearMonth: ym, objective: months[0]?.objective ?? 0, actual: null, manualActual: null, override: null, effective: null })
+  }
+  _demoGoalMonths[Number(id)] = [...added, ...months]
+  return demoGoal(id)
+}
+handlers.set(key('POST', '/goals/:id/history/extend'), (_config, { id }) => prependDemoMonths(id, 12))
+handlers.set(key('POST', '/goals/:id/history/extend/month'), (_config, { id }) => prependDemoMonths(id, 1))
+/** Applies one month's correction; `objective` and `effective` follow as GoalService computes them. */
+function correctDemoMonth(id: string, ym: string, change: Partial<Pick<GoalMonthEntry, 'override' | 'manualActual'>>) {
+  const goal = demoGoal(id)
+  const months = _demoGoalMonths[Number(id)] ?? []
+  let updated: GoalMonthEntry | undefined
+  _demoGoalMonths[Number(id)] = months.map((entry) => {
+    if (entry.yearMonth !== ym) return entry
+    const next = { ...entry, ...change }
+    updated = {
+      ...next,
+      objective: next.override ?? goal?.monthlyNeeded ?? entry.objective,
+      effective: next.manualActual ?? next.actual,
+    }
+    return updated
+  })
+  return updated ?? {}
+}
+const demoAmount = (config: InternalAxiosRequestConfig) =>
+  Number((typeof config.data === 'string' ? JSON.parse(config.data) : {}).amount)
+handlers.set(key('PUT', '/goals/:id/months/:ym'), (config, { id, ym }) => correctDemoMonth(id, ym, { override: demoAmount(config) }))
+handlers.set(key('DELETE', '/goals/:id/months/:ym'), (_config, { id, ym }) => correctDemoMonth(id, ym, { override: null }))
+handlers.set(key('PUT', '/goals/:id/months/:ym/manual'), (config, { id, ym }) => correctDemoMonth(id, ym, { manualActual: demoAmount(config) }))
+handlers.set(key('DELETE', '/goals/:id/months/:ym/manual'), (_config, { id, ym }) => correctDemoMonth(id, ym, { manualActual: null }))
 /** The holding name behind a ticker in a demo account, for the split's display. */
 function demoHoldingName(accountId: number | undefined, ticker: string): string | null {
   if (accountId == null) return null

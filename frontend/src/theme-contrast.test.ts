@@ -107,7 +107,7 @@ describe('.dark primary button', () => {
 
 describe.each([':root', '.dark'])('%s chart series', (selector) => {
   const t = themeTokens(selector)
-  // NetWorthChart fills its chart-1 area through a gradient whose densest stop is
+  // ValueChart fills its chart-1 area through a gradient whose densest stop is
   // --chart-area-opacity, and Recharts' <Area> multiplies that by its default fillOpacity of 0.6.
   const netWorthArea = tint(t['chart-1']!, t.card!, themeNumber(selector, 'chart-area-opacity') * 0.6)
 

@@ -27,9 +27,11 @@ export interface ValuePoint {
   t: number
   total: number | null
   plan?: number | null
+  /** Where the amount is heading after its last known point; see `forecastLabel`. */
+  forecast?: number | null
 }
 
-interface ValueChartProps {
+export interface ValueChartProps {
   points: readonly ValuePoint[]
   /** Name of the plotted amount ("Net worth", "Total"...), read in the tooltip. */
   label: string
@@ -40,6 +42,18 @@ interface ValueChartProps {
    * have come down to, against what it did. The two are then named in a legend over the plot.
    */
   planLabel?: string
+  /**
+   * The name of the amount's own continuation, drawn in its green but dashed: a savings goal's
+   * balance carried on at its recent pace. Same colour as the amount, since it is the same
+   * money, told apart by the dash and named in the legend.
+   */
+  forecastLabel?: string
+  /**
+   * A flat amount to read the curve against, as a grey dashed line across the plot and named in
+   * the legend: a savings goal's target. Flat rather than sloped, so it cannot be mistaken for
+   * the forecast that heads towards it.
+   */
+  level?: { value: number; label: string }
   /** Steps from one point to the next instead of smooth lines: a balance moves on its dates only. */
   stepped?: boolean
 }
@@ -48,30 +62,35 @@ type TooltipEntry = { dataKey?: unknown; value?: number | null; payload?: ValueP
 
 // Recharts clones the tooltip content with its own props, `label` (the hovered x) among them:
 // the series name takes another prop, or the hovered time stamp would replace it.
-export function ValueTooltip({ active, payload, seriesName, planName, locale, withTime }: {
+export function ValueTooltip({ active, payload, seriesName, planName, forecastName, locale, withTime }: {
   active?: boolean
   payload?: TooltipEntry[]
   seriesName: string
   /** The dashed amount's name; its row shows only with it. */
   planName?: string
+  /** The forecast's name; its row shows only with it. */
+  forecastName?: string
   locale: string
   /** The hour too, for a curve over a day, where every point shares one date. */
   withTime?: boolean
 }) {
   // Subscribes for itself, so a tooltip open when the privacy eye flips redraws masked.
   const money = useMoney()
-  // One entry a series: the amount's, and the plan's when there is one. A date past the amount's
-  // last (a loan's future) has the plan's alone.
-  const amount = payload?.find((entry) => entry.dataKey !== 'plan')
+  // One entry a series: the amount's, and the plan's or the forecast's when there is one. A date
+  // past the amount's last (a loan's future, a goal's deadline) has those alone.
+  const amount = payload?.find((entry) => entry.dataKey !== 'plan' && entry.dataKey !== 'forecast')
   const plan = planName ? payload?.find((entry) => entry.dataKey === 'plan') : undefined
-  const datum = (amount ?? plan)?.payload
-  if (!active || !datum || (amount?.value == null && plan?.value == null)) return null
+  const forecast = forecastName ? payload?.find((entry) => entry.dataKey === 'forecast') : undefined
+  const datum = (amount ?? plan ?? forecast)?.payload
+  if (!active || !datum || (amount?.value == null && plan?.value == null && forecast?.value == null)) return null
   // In the member's date format, as every other date of the app.
   const day = formatDate(toLocalIsoDate(new Date(datum.t)), locale)
     + (withTime ? ` ${new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(datum.t)}` : '')
   const rows = [
     amount?.value != null ? { name: seriesName, value: amount.value } : null,
     plan?.value != null ? { name: planName!, value: plan.value } : null,
+    // Where the curve meets the forecast, today, both carry the same amount: one row is enough.
+    forecast?.value != null && forecast.value !== amount?.value ? { name: forecastName!, value: forecast.value } : null,
   ].filter((row) => row != null)
   return (
     <div className="rounded-xl bg-popover px-3 py-2.5 text-xs text-popover-foreground shadow-lg ring-1 ring-foreground/5 dark:ring-foreground/10">
@@ -86,8 +105,11 @@ export function ValueTooltip({ active, payload, seriesName, planName, locale, wi
   )
 }
 
-/** A series' stroke beside its name: solid for the amount, dashed for the plan. */
-function LegendSwatch({ dashed }: { dashed?: boolean }) {
+/**
+ * A series' stroke beside its name: solid green for the amount, dashed green for its forecast,
+ * dashed grey for a plan or a level to read it against.
+ */
+function LegendSwatch({ dashed, grey }: { dashed?: boolean; grey?: boolean }) {
   return (
     <svg width="16" height="8" aria-hidden="true" className="shrink-0">
       <line
@@ -95,7 +117,7 @@ function LegendSwatch({ dashed }: { dashed?: boolean }) {
         y1="4"
         x2="16"
         y2="4"
-        stroke={dashed ? 'var(--muted-foreground)' : 'var(--chart-1)'}
+        stroke={grey ? 'var(--muted-foreground)' : 'var(--chart-1)'}
         strokeWidth="2"
         strokeDasharray={dashed ? '4 3' : undefined}
       />
@@ -110,7 +132,7 @@ function LegendSwatch({ dashed }: { dashed?: boolean }) {
  * round amounts on the right, where the eye ends a line, and calendar labels on a time scale,
  * so two weeks take half the width of a month, as many as the chart's own width holds.
  */
-export function ValueChart({ points, label, marker, planLabel, stepped }: ValueChartProps) {
+export function ValueChart({ points, label, marker, planLabel, forecastLabel, level, stepped }: ValueChartProps) {
   const { i18n } = useTranslation()
   const money = useMoney()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
@@ -120,10 +142,14 @@ export function ValueChart({ points, label, marker, planLabel, stepped }: ValueC
   // Its own gradient id: two charts on one page would otherwise share, and fight over, one.
   const fillId = `value-fill-${useId().replace(/:/g, '')}`
 
-  // Round amounts over both lines: the plan may start above what was lent and end below it.
+  // Round amounts over every line: the plan may start above what was lent and end below it, and
+  // a goal's target and forecast usually sit above everything saved so far.
   const yTicks = useMemo(
-    () => fittedYTicks(points.flatMap((p) => [p.total, planLabel ? p.plan : null].filter((v) => v != null))),
-    [points, planLabel],
+    () => fittedYTicks([
+      ...points.flatMap((p) => [p.total, planLabel ? p.plan : null, forecastLabel ? p.forecast : null].filter((v) => v != null)),
+      ...(level ? [level.value] : []),
+    ]),
+    [points, planLabel, forecastLabel, level],
   )
   // Bound on its own, from the masked formatter: privacy mode hides the axis like every figure.
   const yFormat = useMemo(() => fittedTickFormatter(yTicks, money), [yTicks, money])
@@ -182,7 +208,7 @@ export function ValueChart({ points, label, marker, planLabel, stepped }: ValueC
           />
           <Tooltip
             cursor={{ stroke: 'var(--border)' }}
-            content={<ValueTooltip seriesName={label} planName={planLabel} locale={locale} withTime={axis.unit === 'hour'} />}
+            content={<ValueTooltip seriesName={label} planName={planLabel} forecastName={forecastLabel} locale={locale} withTime={axis.unit === 'hour'} />}
           />
           {/* A new period draws its curve afresh: Recharts would otherwise morph the old points
               into the new ones by index, and two monthly points stretched over a year read as
@@ -210,6 +236,22 @@ export function ValueChart({ points, label, marker, planLabel, stepped }: ValueC
               activeDot={{ r: 4 }}
             />
           )}
+          {forecastLabel && (
+            // Only two points carry it, today and the end: drawn across the dates between them.
+            <Line
+              type="linear"
+              dataKey="forecast"
+              stroke="var(--chart-1)"
+              strokeWidth={2}
+              strokeDasharray="5 5"
+              connectNulls
+              dot={false}
+              activeDot={{ r: 4 }}
+            />
+          )}
+          {level && (
+            <ReferenceLine y={level.value} stroke="var(--muted-foreground)" strokeWidth={2} strokeDasharray="4 4" />
+          )}
           {marker && (
             <ReferenceLine
               x={marker.t}
@@ -235,13 +277,15 @@ export function ValueChart({ points, label, marker, planLabel, stepped }: ValueC
     </div>
   )
 
-  if (!planLabel) return chart
+  if (!planLabel && !forecastLabel && !level) return chart
   // Two lines need their names, never told apart by colour alone: a legend over the plot.
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5"><LegendSwatch />{label}</span>
-        <span className="inline-flex items-center gap-1.5"><LegendSwatch dashed />{planLabel}</span>
+        {forecastLabel && <span className="inline-flex items-center gap-1.5"><LegendSwatch dashed />{forecastLabel}</span>}
+        {planLabel && <span className="inline-flex items-center gap-1.5"><LegendSwatch dashed grey />{planLabel}</span>}
+        {level && <span className="inline-flex items-center gap-1.5"><LegendSwatch dashed grey />{level.label}</span>}
       </div>
       {chart}
     </div>
