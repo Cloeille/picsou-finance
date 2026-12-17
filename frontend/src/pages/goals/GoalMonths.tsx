@@ -237,7 +237,7 @@ function MonthBars({
 function LegendMark({ kind }: { kind: 'met' | 'short' | 'objective' | 'future' | 'corrected' }) {
   return (
     <span aria-hidden className="relative inline-flex h-3 w-3 shrink-0 items-end justify-center">
-      {kind === 'met' && <span className="h-3 w-2 rounded-t-[2px]" style={{ background: 'var(--chart-1)' }} />}
+      {kind === 'met' && <span className="h-3 w-2 rounded-t-[2px] bg-[var(--chart-1)]" />}
       {kind === 'short' && <span className="h-2 w-2 rounded-t-[2px]" style={{ background: SHORT_FILL }} />}
       {kind === 'objective' && <span className="mb-1.5 h-0.5 w-3 rounded-full bg-[var(--color-text-primary)]" />}
       {kind === 'future' && <span className="h-3 w-2 rounded-t-[2px] border-2 border-b-0 border-dashed border-[var(--color-muted-foreground)]/50" />}
