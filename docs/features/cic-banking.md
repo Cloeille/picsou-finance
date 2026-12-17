@@ -1,6 +1,6 @@
 # Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-08
 
 ## Context
 
@@ -25,8 +25,13 @@ balance.
   captioned "Liste des comptes liés à la catégorie : …". "Comptes courants" rows are `CHECKING`;
   "Livrets et comptes d'épargne" rows are typed from their label (Livret A, LDDS, LEP, Livret Jeune,
   PEL, CEL, else `SAVINGS`). Product labels ignore accents and typographic apostrophes. Category
-  names accept straight and typographic apostrophes. Tables
-  outside these categories are skipped only when their rows contain no account-number markers
+  names accept straight and typographic apostrophes. The "Crédits" table (loans) is recognized
+  and left out: its rows are not imported, and their balances do not fail the page, so the
+  current and savings accounts of a customer with a loan are imported (same rule in the Python
+  sidecar). It is left out whole, unread, provided it is one table: a loans table that swallows
+  the next table through a missing closing tag fails the page. A page with nothing but that
+  table has no account to import (`PORTFOLIO_INCOMPLETE`). Any other table
+  outside these categories is skipped only when its rows contain no account-number markers
   or balance data. A product title alone, such as "Vos contrats et nos offres", can be a
   contract or offer link without a balance, including when accompanied by an empty `ei_sdsf_solde` cell.
   An actual `doux` account-number
@@ -94,7 +99,8 @@ balance.
   are ignored, as are unrelated tables without account data.
   Before certifying `snapshotComplete`, the page must end with an explicit `</html>` tag and
   every recognized contract table must have a closing tag, even an empty one. Account data
-  outside a complete row within a contract table also fails with `UPSTREAM_FORMAT_CHANGED`.
+  outside a complete row within a contract table also fails with `UPSTREAM_FORMAT_CHANGED`
+  (the loans table aside, which is not read).
   Cuts between tables, inside table openings, or within account rows cannot certify a partial
   snapshot. Supported categories require exactly one title, number, and readable euro balance
   per account row, including when only a title remains. A missing row end cannot merge two accounts

@@ -21,6 +21,8 @@ A title alone can be a contract or offer link, including with an empty balance c
 An unrecognized category with a balance fails the whole page,
 as does account data in unrecognized table or row blocks or an unreadable
 account row in a supported category. Silently dropping an account would hide an incomplete sync.
+The loans table ("Crédits") is recognized and left out: its rows are not accounts this
+connector imports, and their balances are not a reason to refuse the page.
 """
 
 import re
@@ -37,6 +39,7 @@ FORMAT_CHANGED = "UPSTREAM_FORMAT_CHANGED"
 
 CHECKING_CATEGORY = "comptes courants"
 SAVINGS_CATEGORY = "livrets et comptes d'épargne"
+LOANS_CATEGORY = "crédits"
 
 _DOCUMENT_END_RE = re.compile(r"</html\s*>\s*\Z", re.IGNORECASE)
 _TABLE_RE = re.compile(
@@ -366,6 +369,14 @@ def parse_accounts_listing(page: str) -> tuple[list[dict], list[str], list[str]]
     for table in tables:
         body = table.group("body")
         category = _category(body)
+        if category == LOANS_CATEGORY:
+            # Left out whole, so it must be one table: another one swallowed by a missing
+            # closing tag would be dropped with it.
+            lowered = body.lower()
+            if "<table" in lowered or lowered.count("<caption") != 1:
+                raise AccountsFormatError(FORMAT_CHANGED, "Unterminated contract table on the accounts page")
+            skipped.append(category)
+            continue
         supported = category in CATEGORY_GROUPS
         if supported:
             found.add(category)

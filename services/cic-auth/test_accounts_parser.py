@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from accounts_parser import AccountsFormatError, account_type, categories_read, parse_accounts, parse_accounts_listing, parse_amount
 from accounts_parser import _BALANCE_RE, _has_balance
-from fixtures import ACCOUNTS_PAGE, account_row, accounts_table
+from fixtures import ACCOUNTS_PAGE, account_row, accounts_table, loan_row
 
 
 class AmountTest(unittest.TestCase):
@@ -310,6 +310,55 @@ class PageTest(unittest.TestCase):
 
         self.assertEqual(len(accounts), 4)
         self.assertEqual(skipped, ["autres contrats liés"])
+
+    def test_the_loans_table_is_recognized_and_left_out(self):
+        loans = accounts_table(
+            "Cr&#233;dits",
+            loan_row(0, "PRET IMMOBILIER", "10000 000123456 05", "-150&nbsp;000,25 EUR")
+            + loan_row(1, "Prêt Travaux", "10000 000123456 06", "-1&nbsp;200,00 EUR"),
+        )
+        page = ACCOUNTS_PAGE.replace("</form>", loans + "</form>")
+
+        accounts, skipped, categories = parse_accounts_listing(page)
+
+        self.assertEqual(len(accounts), 4)
+        self.assertNotIn("1000000012345605", [a["id"] for a in accounts])
+        self.assertEqual(skipped, ["autres contrats liés", "crédits"])
+        self.assertEqual(categories, ["CHECKING", "SAVINGS"])
+        self.assertEqual(categories_read(page), ["CHECKING", "SAVINGS"])
+
+    def test_a_page_with_only_the_loans_table_has_no_account_and_no_category_read(self):
+        loans = accounts_table("Cr&#233;dits", loan_row(0, "PRET IMMOBILIER", "10000 000123456 05", "-1,00 EUR"))
+
+        accounts, skipped, categories = parse_accounts_listing(f"<html><body>{loans}</body></html>")
+
+        self.assertEqual(accounts, [])
+        self.assertEqual(skipped, ["crédits"])
+        self.assertEqual(categories, [])
+
+    def test_a_loans_table_that_swallows_the_next_table_fails_the_page(self):
+        loans = accounts_table("Cr&#233;dits", loan_row(0, "PRET IMMOBILIER", "10000 000123456 05", "-1,00 EUR"))
+        unterminated = loans.rsplit("</table>", 1)[0]
+        savings = accounts_table(
+            "Livrets et comptes d&#39;épargne",
+            account_row(1, "LIVRET A", "10000 000123456 02", "+5&nbsp;000,00 EUR"),
+        )
+
+        with self.assertRaises(AccountsFormatError) as error:
+            parse_accounts_listing(f"<html><body>{unterminated}{savings}</body></html>")
+
+        self.assertEqual(error.exception.code, "UPSTREAM_FORMAT_CHANGED")
+
+    def test_another_unknown_table_with_a_balance_still_fails_beside_the_loans_table(self):
+        loans = accounts_table("Cr&#233;dits", loan_row(0, "PRET IMMOBILIER", "10000 000123456 05", "-1,00 EUR"))
+        unknown = accounts_table("Nouveaux comptes", account_row(9, "COMPTE NEUF", "10000 000123456 09", "+1,00 EUR"))
+        page = ACCOUNTS_PAGE.replace("</form>", loans + unknown + "</form>")
+
+        with self.assertRaises(AccountsFormatError) as error:
+            parse_accounts_listing(page)
+
+        self.assertEqual(error.exception.code, "UPSTREAM_FORMAT_CHANGED")
+        self.assertIn("nouveaux comptes", str(error.exception))
 
     def test_an_unknown_category_with_account_data_fails_the_whole_page(self):
         page = ACCOUNTS_PAGE.replace("Livrets et comptes d&#39;épargne", "Nouveaux comptes")
