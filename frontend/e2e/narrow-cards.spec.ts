@@ -280,7 +280,7 @@ test.describe('Two-column cards at 1024px', () => {
   })
 
   test('each transaction to categorize keeps its merchant and date in view', async ({ page }) => {
-    await open(page, '/budget/review')
+    await open(page, '/budget/transactions?show=toReview')
     const main = page.getByRole('main')
     for (const name of ['Amazon', 'SNCF', 'Boulangerie du Coin']) {
       await expectWhole(main.getByText(name, { exact: true }))
@@ -343,8 +343,8 @@ test.describe('Phones at 360px', () => {
 
   for (const period of ['Cycle', 'Année']) {
     test(`category names are shown in full (${period})`, async ({ page }) => {
-      await open(page, '/budget/spending')
-      await page.getByRole('main').getByRole('tab', { name: period, exact: true }).click()
+      await open(page, '/budget')
+      await page.getByRole('main').getByRole('radio', { name: period, exact: true }).click()
       for (const name of ['Logement', 'Courses', 'Restaurants', 'Abonnements']) {
         const row = page.getByRole('main').getByRole('link', { name: new RegExp(`^${name}\\b`) })
         await expectWhole(row.getByText(name, { exact: true }))

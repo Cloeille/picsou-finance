@@ -7,6 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { useMoney } from '@/hooks/use-money'
+import { useReducedMotion } from '@/hooks/use-reduced-motion'
 import {
   useAllocation,
   useBudgets,
@@ -18,6 +19,7 @@ import { useUpcomingDividends } from '@/features/dividends/hooks'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent } from '@/lib/utils'
 import { ColorDot } from './budget-utils'
+import { SPENDING_SECTION_ID, TO_REVIEW_PATH } from './budget-nav'
 import { PeriodNavigator } from './PeriodNavigator'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 
@@ -136,9 +138,11 @@ function OverviewSkeleton() {
 
 export function OverviewTab() {
   const { t } = useTranslation()
-  // Recap cards deep-link into the nested budget routes (relative to `/budget`).
+  // Recap cards open the other Budget tabs (relative to `/budget`); the net card scrolls instead.
   const navigate = useNavigate()
   const money = useMoney()
+  // The net card scrolls to the month's spending further down: no glide when motion is reduced.
+  const reducedMotion = useReducedMotion()
   const { anchor, setAnchor } = useBudgetPeriod()
   const cashflowQ = useCashflow('CYCLE', anchor)
   const budgetsQ = useBudgets()
@@ -192,7 +196,7 @@ export function OverviewTab() {
       <>
       <div className={RECAP_GRID}>
         <RecapCard label={t('budget.overview.netThisCycle')} index={0}
-          onClick={() => navigate('spending')}>
+          onClick={() => document.getElementById(SPENDING_SECTION_ID)?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth' })}>
           <p className={cn('text-2xl font-bold', signedAmountClass(cashflow?.net ?? 0))}>
             <CurrencyDisplay value={cashflow?.net ?? 0} showSign />
           </p>
@@ -249,7 +253,7 @@ export function OverviewTab() {
 
       {/* To-categorize nudge */}
       {(uncategorized?.length ?? 0) > 0 && (
-        <button type="button" onClick={() => navigate('review')} className="block w-full text-left">
+        <button type="button" onClick={() => navigate(TO_REVIEW_PATH)} className="block w-full text-left">
           <Card className="border-border/80 bg-card py-3 transition-colors hover:bg-muted/40">
             <CardContent className="flex items-center gap-3">
               <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UpcomingDividend } from '@/types/api'
 import { NEGATIVE_AMOUNT_CLASS, POSITIVE_AMOUNT_CLASS } from '@/lib/money'
@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
 }))
 
 const useUpcomingDividends = vi.hoisted(() => vi.fn())
+const navigate = vi.hoisted(() => vi.fn())
+const uncategorized = vi.hoisted(() => ({ data: [] as Array<{ id: number }> }))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -26,7 +28,7 @@ vi.mock('react-i18next', () => ({
     i18n: { resolvedLanguage: 'fr', language: 'fr' },
   }),
 }))
-vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }))
+vi.mock('react-router', () => ({ useNavigate: () => navigate }))
 vi.mock('./PeriodNavigator', () => ({ PeriodNavigator: () => null }))
 vi.mock('./BudgetPeriodContext', () => ({
   useBudgetPeriod: () => ({ anchor: undefined, setAnchor: vi.fn() }),
@@ -72,7 +74,7 @@ vi.mock('@/features/budget/hooks', () => ({
     isError: state.coreError,
     refetch: vi.fn(),
   }),
-  useUncategorized: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
+  useUncategorized: () => ({ data: uncategorized.data, isLoading: false, isError: false, refetch: vi.fn() }),
 }))
 vi.mock('@/features/dividends/hooks', () => ({ useUpcomingDividends }))
 
@@ -266,5 +268,43 @@ describe('OverviewTab signed amount colours', () => {
     const zeroAmount = within(items[2]).getByText('0')
     expect(zeroAmount).not.toHaveClass(POSITIVE_AMOUNT_CLASS)
     expect(zeroAmount).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+  })
+})
+
+// The cash flow and the queue to classify were tabs of their own; the recap now leads to the
+// month's spending further down the same page, and to the operations filtered on the queue.
+describe('OverviewTab links', () => {
+  beforeEach(() => {
+    state.cashflowTo = '2099-12-31'
+    state.coreError = false
+    state.coreLoading = false
+    state.dividends = { data: [], isLoading: false, isError: false }
+    useUpcomingDividends.mockReset().mockImplementation(() => state.dividends)
+    navigate.mockReset()
+    uncategorized.data = []
+  })
+
+  it('scrolls to the month spending from the net card instead of leaving the page', () => {
+    const section = document.createElement('div')
+    section.id = 'budget-spending'
+    section.scrollIntoView = vi.fn()
+    document.body.appendChild(section)
+    try {
+      render(<OverviewTab />)
+      fireEvent.click(screen.getByText('budget.overview.netThisCycle').closest('button')!)
+      // jsdom has no matchMedia, so motion counts as allowed.
+      expect(section.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth' })
+      expect(navigate).not.toHaveBeenCalled()
+    } finally {
+      section.remove()
+    }
+  })
+
+  it('opens the operations still to classify from the nudge', () => {
+    uncategorized.data = [{ id: 1 }, { id: 2 }]
+    render(<OverviewTab />)
+
+    fireEvent.click(screen.getByText('budget.overview.toCategorize').closest('button')!)
+    expect(navigate).toHaveBeenCalledWith('/budget/transactions?show=toReview')
   })
 })

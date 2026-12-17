@@ -312,7 +312,7 @@ describe('DashboardPage to-do', () => {
     hooks.useUncategorized.mockReturnValue({ data: [{ id: 1 }, { id: 2 }] })
     renderDashboard()
 
-    expect(screen.getByRole('link', { name: /dashboard\.todo\.review 2/ })).toHaveAttribute('href', '/budget/review')
+    expect(screen.getByRole('link', { name: /dashboard\.todo\.review 2/ })).toHaveAttribute('href', '/budget/transactions?show=toReview')
     fireEvent.click(screen.getByRole('button', { name: /dashboard\.todo\.bank 1 Banque Exemple/ }))
     expect(await screen.findByTestId('sync-all-modal')).toHaveAttribute('data-open', 'true')
   })

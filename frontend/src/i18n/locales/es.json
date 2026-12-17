@@ -2608,7 +2608,8 @@
       "sync": "Sincronización",
       "security": "Seguridad",
       "api": "API y Apps",
-      "system": "Espacio y Sistema"
+      "system": "Espacio y Sistema",
+      "budget": "Presupuesto"
     },
     "sync": {
       "connectionsDescription": "Añadir un banco, un bróker o una importación, y volver a conectar una conexión caducada.",
@@ -3848,15 +3849,12 @@
   },
   "budget": {
     "surtitle": "FINANCES",
-    "title": "Budget & Cashflow",
+    "title": "Presupuesto",
     "tab": {
-      "overview": "Overview",
-      "envelopes": "Envelopes",
-      "cashflow": "Cashflow",
-      "recurring": "Recurring",
-      "categorize": "To categorize",
-      "transactions": "Transactions",
-      "manage": "Manage"
+      "envelopes": "Sobres",
+      "recurring": "Recurrentes",
+      "transactions": "Movimientos",
+      "thisMonth": "Este mes"
     },
     "a11y": {
       "edit": "Edit {{name}}",
@@ -3882,7 +3880,8 @@
       "cycle": "Cycle",
       "ytd": "Year",
       "prev": "Previous period",
-      "next": "Next period"
+      "next": "Next period",
+      "label": "Periodo"
     },
     "asset": {
       "current": "Checking",
@@ -3902,8 +3901,8 @@
       "upcomingCount_other": "{{count}} payments due",
       "investable": "Savings & invest.",
       "contributedThisCycle": "{{amount}} aportados en este ciclo",
-      "toCategorize_one": "{{count}} transaction to categorize",
-      "toCategorize_other": "{{count}} transactions to categorize",
+      "toCategorize_one": "{{count}} movimiento por categorizar",
+      "toCategorize_other": "{{count}} movimientos por categorizar",
       "topEnvelopes": "Most-used envelopes",
       "pastPeriodNote": "Envelope budgets and upcoming charges always reflect the current cycle.",
       "error": "Couldn't load the overview.",
@@ -3921,8 +3920,8 @@
     },
     "flow": {
       "subtitle": "How your money moves.",
-      "diagram": "This cycle's flow",
-      "breakdown": "Where your money goes",
+      "diagram": "Flujo de este ciclo",
+      "breakdown": "Adónde va tu dinero",
       "inflows": "In",
       "outflows": "Distribución de ingresos",
       "empty": "No flow to show for this period.",
@@ -3948,7 +3947,9 @@
         "transferOut": "Transferencias salientes",
         "transferIn": "Transferencias entrantes",
         "withdrawalAccount": "Retiro · {{name}}"
-      }
+      },
+      "diagramYtd": "Flujo del año",
+      "breakdownEmpty": "Ningún gasto en este periodo."
     },
     "detail": {
       "back": "Back to spending",
@@ -4138,7 +4139,7 @@
       "logoHint": "Descarga en línea, a través de tu servidor Picsou, los logos de marcas y bancos en lugar de las iniciales. Desactivado por defecto y puramente visual.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
-      "aiAvailableHint": "Ejecútela desde «Automatizar» en la pestaña Por categorizar. Solo trata las operaciones que sus reglas no reconocieron.",
+      "aiAvailableHint": "Ejecútela desde «Automatizar», en los movimientos por categorizar del Presupuesto. Solo trata los movimientos que sus reglas no reconocieron.",
       "aiMissingAdmin": "No hay ninguna IA configurada. Configure una para categorizar las operaciones restantes.",
       "aiMissingMember": "No hay ninguna IA configurada en este Picsou. El administrador puede añadir una.",
       "aiHint": "Let a model suggest categories for the merchants your rules and the brand list don't recognize. Off by default; it only runs on transactions left uncategorized.",
@@ -4155,7 +4156,15 @@
       },
       "aiThresholdLabel": "Confidence threshold",
       "aiThresholdHint": "Below this, the AI leaves a suggestion instead of applying the category.",
-      "error": "No se pudieron cargar los ajustes."
+      "error": "No se pudieron cargar los ajustes.",
+      "preferencesTitle": "Preferencias del presupuesto"
+    },
+    "transactions": {
+      "shown": "Movimientos mostrados",
+      "all": "Todos",
+      "toReview": "Por categorizar",
+      "toReviewCount_one": "{{count}} movimiento por categorizar",
+      "toReviewCount_other": "{{count}} movimientos por categorizar"
     }
   },
   "oauthConsent": {

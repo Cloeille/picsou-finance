@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { isValidElement, type ReactElement } from 'react'
 import { Outlet, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -31,6 +32,7 @@ vi.mock('@/components/layout/AppLayout', () => ({
 }))
 
 const { router } = await import('./routes')
+const { KeepHashRedirect } = await import('./KeepHashRedirect')
 const { useAuthStore } = await import('@/stores/auth-store')
 const { useAppStore } = await import('@/stores/app-store')
 
@@ -95,4 +97,25 @@ describe('error routes', () => {
       expect(screen.getByRole('button', { name: 'common.back' })).toBeInTheDocument()
     },
   )
+})
+
+describe('Budget routes', () => {
+  // The seven tabs became four: the cash flow joined the month's page, the queue to classify is
+  // a filter of the operations, and the budget's settings moved to Settings. Their old
+  // addresses stay reachable from bookmarks and from links in older release notes.
+  it('sends the former tab addresses to where their content now lives', () => {
+    const app = router.routes.find((route) => route.path === '/')
+    const budget = app?.children?.find((child) => child.path === 'budget')
+    const redirects = Object.fromEntries(
+      (budget?.children ?? [])
+        .filter((child) => isValidElement(child.element) && child.element.type === KeepHashRedirect)
+        .map((child) => [child.path, (child.element as ReactElement<{ to: string }>).props.to]),
+    )
+
+    expect(redirects).toEqual({
+      spending: '/budget',
+      review: '/budget/transactions?show=toReview',
+      settings: '/settings?tab=budget',
+    })
+  })
 })

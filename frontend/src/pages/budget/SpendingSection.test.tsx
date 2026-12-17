@@ -8,6 +8,10 @@ import { BudgetPeriodProvider } from './BudgetPeriodContext'
 
 const LABELS: Record<string, string> = {
   'budget.flow.diagram': 'Flux du cycle',
+  'budget.flow.diagramYtd': "Flux de l'année",
+  'budget.flow.breakdown': 'Où part votre argent',
+  'budget.period.cycle': 'Cycle',
+  'budget.period.ytd': 'Année',
   'budget.flow.includeTransfers': 'Épargne et virements',
   'budget.flow.empty': 'Aucun flux à afficher sur cette période.',
   'budget.flow.inflows': 'Entrées',
@@ -40,10 +44,6 @@ vi.mock('@/features/budget/hooks', () => ({
   useSpendingByCategory: hooks.useSpendingByCategory,
 }))
 
-vi.mock('./PeriodNavigator', () => ({
-  PeriodNavigator: () => <div data-testid="period-navigator" />,
-}))
-
 vi.stubGlobal(
   'ResizeObserver',
   class {
@@ -54,19 +54,21 @@ vi.stubGlobal(
     observe() {
       this.report([{ contentRect: { width: 960 } } as ResizeObserverEntry], this as never)
     }
+    // The Astryx period choice observes its items too.
+    unobserve() {}
     disconnect() {}
   },
 )
 
-const { SpendingPage } = await import('./SpendingPage')
+const { SpendingSection } = await import('./SpendingSection')
 
 function renderPage() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={['/budget/spending']}>
+      <MemoryRouter initialEntries={['/budget']}>
         <BudgetPeriodProvider>
-          <SpendingPage />
+          <SpendingSection />
         </BudgetPeriodProvider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -156,7 +158,7 @@ const TRANSFERS_ONLY_FLOW: CashflowFlowResponse = {
   ],
 }
 
-describe('SpendingPage savings and transfers toggle', () => {
+describe('SpendingSection savings and transfers toggle', () => {
   beforeEach(() => {
     window.sessionStorage.clear()
     hooks.useCashflowFlow.mockReset()
@@ -221,5 +223,43 @@ describe('SpendingPage savings and transfers toggle', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByText('Aucun flux à afficher sur cette période.')).not.toBeInTheDocument()
     expect(container.querySelector('svg')).not.toBeNull()
+  })
+})
+
+describe('SpendingSection on the month tab', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear()
+    hooks.useCashflowFlow.mockReset()
+    hooks.useSpendingByCategory.mockReturnValue({
+      data: { period: 'CYCLE', from: '2026-01-01', to: '2026-01-31', totalExpense: 0, categories: [] },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    })
+    setFlowData(NO_TRANSFERS_FLOW)
+  })
+
+  it('lists where the money goes before the flow diagram', () => {
+    renderPage()
+
+    const list = screen.getByText('Où part votre argent')
+    const diagram = screen.getByText('Flux du cycle')
+    expect(list.compareDocumentPosition(diagram) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // An empty month keeps the card, and with it the period choice.
+    expect(screen.getByText('budget.flow.breakdownEmpty')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Année' })).toBeInTheDocument()
+  })
+
+  it('switches to the year to date without moving the cycle chosen above', async () => {
+    // The navigator above the recap owns the anchor; this choice must leave it where it is.
+    window.sessionStorage.setItem('picsou_budget_anchor', '2025-11-20')
+    renderPage()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Année' }))
+
+    expect(await screen.findByText("Flux de l'année")).toBeInTheDocument()
+    expect(hooks.useCashflowFlow).toHaveBeenLastCalledWith('YTD', '2025-11-20')
+    expect(hooks.useSpendingByCategory).toHaveBeenLastCalledWith('YTD', '2025-11-20')
+    expect(window.sessionStorage.getItem('picsou_budget_anchor')).toBe('2025-11-20')
   })
 })

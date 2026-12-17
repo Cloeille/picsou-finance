@@ -9,6 +9,8 @@ import { useAppStore } from '@/stores/app-store'
 import type { BudgetSettings, CategorizationRule, Category } from '@/types/api'
 
 const mocks = vi.hoisted(() => ({
+  updateSettingsMutate: vi.fn(),
+  updateSettings: { isPending: false, isError: false },
   createRuleMutate: vi.fn(),
   updateRuleMutate: vi.fn(),
   deleteRuleMutateAsync: vi.fn(),
@@ -19,6 +21,7 @@ const state = vi.hoisted(() => ({
   rules: [] as CategorizationRule[],
   categories: [] as Category[],
   settings: undefined as BudgetSettings | undefined,
+  settingsLoading: false,
 }))
 
 vi.mock('react-i18next', () => ({
@@ -29,8 +32,8 @@ vi.mock('react-i18next', () => ({
 }))
 
 vi.mock('@/features/budget/hooks', () => ({
-  useBudgetSettings: () => ({ data: state.settings, isLoading: false, isError: false, refetch: vi.fn() }),
-  useUpdateBudgetSettings: () => ({ mutate: vi.fn(), isPending: false }),
+  useBudgetSettings: () => ({ data: state.settings, isLoading: state.settingsLoading, isError: false, refetch: vi.fn() }),
+  useUpdateBudgetSettings: () => ({ mutate: mocks.updateSettingsMutate, ...mocks.updateSettings }),
   useCategories: () => ({ data: state.categories, isLoading: false, isError: false, refetch: vi.fn() }),
   useCreateCategory: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateCategory: () => ({ mutate: vi.fn(), isPending: false }),
@@ -62,7 +65,7 @@ const SAMPLE_RULE: CategorizationRule = {
   source: 'USER',
 }
 
-function renderTab(initialEntry = '/budget/settings') {
+function renderTab(initialEntry = '/settings?tab=budget') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <ManageTab />
@@ -79,6 +82,7 @@ describe('ManageTab — categorization rules', () => {
     useAppStore.setState({ desktopMode: false, advancedMode: false })
     state.categories = [GROCERIES, TRANSPORT]
     state.rules = [SAMPLE_RULE]
+    state.settingsLoading = false
     mocks.createRuleMutate.mockReset()
     mocks.updateRuleMutate.mockReset()
     mocks.deleteRuleMutateAsync.mockReset().mockResolvedValue(undefined)
@@ -198,15 +202,25 @@ describe('ManageTab — categorization rules', () => {
   })
 
   it('scrolls the rules card into view when arriving with the #rules hash', () => {
-    renderTab('/budget/settings#rules')
+    renderTab('/settings?tab=budget#rules')
 
     const rulesCard = document.getElementById('rules')
     expect(rulesCard).not.toBeNull()
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
   })
 
+  it('waits for the preferences above to load before scrolling to the rules', () => {
+    state.settingsLoading = true
+    const view = renderTab('/settings?tab=budget#rules')
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+
+    state.settingsLoading = false
+    view.rerender(<MemoryRouter initialEntries={['/settings?tab=budget#rules']}><ManageTab /></MemoryRouter>)
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1)
+  })
+
   it('does not scroll when arriving without the #rules hash', () => {
-    renderTab('/budget/settings')
+    renderTab('/settings?tab=budget')
 
     expect(document.getElementById('rules')).not.toBeNull()
     expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
@@ -276,5 +290,61 @@ describe('ManageTab AI categorization', () => {
 
     expect(screen.getByText('budget.settings.aiMissingMember')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'budget.categorize.configureAi' })).not.toBeInTheDocument()
+  })
+})
+
+// The switch used to sit in Appearance as well; it now lives only here, with the other
+// budget preferences, so its behaviour is pinned here.
+describe('ManageTab brand and bank logos', () => {
+  const settings: BudgetSettings = {
+    cycleStartDay: 5,
+    logoFetchEnabled: false,
+    aiAvailable: true,
+    aiMode: 'AUTO_HIGH_CONFIDENCE',
+    aiConfidenceThreshold: 80,
+    currentCycleStart: '2026-01-05',
+    currentCycleEnd: '2026-02-04',
+  }
+
+  beforeEach(() => {
+    useAuthStore.setState({ user: { username: 'sam', role: 'MEMBER', memberId: 2, displayName: 'Sam' }, isAuthenticated: true })
+    state.rules = []
+    state.categories = []
+    state.settings = settings
+    mocks.updateSettingsMutate.mockReset()
+    mocks.updateSettings.isPending = false
+    mocks.updateSettings.isError = false
+  })
+
+  it('turns the logos on while keeping the other budget preferences', () => {
+    render(<MemoryRouter><ManageTab /></MemoryRouter>)
+
+    const toggle = screen.getByRole('switch', { name: 'budget.settings.logoTitle' })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(toggle).toHaveAccessibleDescription('budget.settings.logoHint')
+
+    fireEvent.click(toggle)
+    expect(mocks.updateSettingsMutate).toHaveBeenCalledWith({
+      cycleStartDay: 5,
+      logoFetchEnabled: true,
+      aiMode: 'AUTO_HIGH_CONFIDENCE',
+      aiConfidenceThreshold: 80,
+    })
+  })
+
+  it('locks the switch while saving and says when a save is refused', () => {
+    mocks.updateSettings.isPending = true
+    const { unmount } = render(<MemoryRouter><ManageTab /></MemoryRouter>)
+    const pending = screen.getByRole('switch', { name: 'budget.settings.logoTitle' })
+    expect(pending).toBeDisabled()
+    fireEvent.click(pending)
+    expect(mocks.updateSettingsMutate).not.toHaveBeenCalled()
+    unmount()
+
+    mocks.updateSettings.isPending = false
+    mocks.updateSettings.isError = true
+    render(<MemoryRouter><ManageTab /></MemoryRouter>)
+    expect(screen.getByRole('alert')).toHaveTextContent('common.error')
+    expect(screen.getByRole('switch', { name: 'budget.settings.logoTitle' })).not.toBeDisabled()
   })
 })

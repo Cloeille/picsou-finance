@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { BudgetTransactionsPage } from './BudgetTransactionsPage'
 
 vi.mock('react-i18next', () => ({
@@ -14,6 +14,9 @@ vi.mock('@/features/budget/hooks', () => ({
   useCategorize: () => ({ mutate: vi.fn() }),
   useMerchantLogoUrl: () => () => null,
 }))
+
+// The queue to classify has its own tests; here only which list the filter shows matters.
+vi.mock('./CategorizeTab', () => ({ CategorizeTab: () => <div>operations to classify</div> }))
 
 vi.mock('@/hooks/use-touch-device', () => ({ useIsTouchDevice: () => false }))
 
@@ -38,5 +41,50 @@ describe('BudgetTransactionsPage filters', () => {
 
     expect(screen.getByRole('combobox', { name: 'transactions.account' })).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'common.category' })).toBeInTheDocument()
+  })
+})
+
+function SearchProbe() {
+  return <div data-testid="search">{useLocation().search}</div>
+}
+
+function renderAt(entry: string) {
+  return render(
+    <MemoryRouter initialEntries={[entry]}>
+      <Routes>
+        <Route path="/budget/transactions" element={<><BudgetTransactionsPage /><SearchProbe /></>} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+// "To categorize" was a tab of its own; it is now a filter of the operations, reached from the
+// home page and the month's recap by ?show=toReview.
+describe('BudgetTransactionsPage to-classify filter', () => {
+  it('shows every operation by default', () => {
+    renderAt('/budget/transactions')
+
+    expect(screen.getByRole('radio', { name: 'budget.transactions.all' })).toBeChecked()
+    expect(screen.getByRole('combobox', { name: 'transactions.account' })).toBeInTheDocument()
+    expect(screen.queryByText('operations to classify')).not.toBeInTheDocument()
+  })
+
+  it('opens on the operations to classify from ?show=toReview', () => {
+    renderAt('/budget/transactions?show=toReview')
+
+    expect(screen.getByRole('radio', { name: 'budget.transactions.toReview' })).toBeChecked()
+    expect(screen.getByText('operations to classify')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'transactions.account' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the choice in the address so Back and a reload return to it', () => {
+    renderAt('/budget/transactions')
+
+    fireEvent.click(screen.getByRole('radio', { name: 'budget.transactions.toReview' }))
+    expect(screen.getByTestId('search')).toHaveTextContent('?show=toReview')
+    expect(screen.getByText('operations to classify')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'budget.transactions.all' }))
+    expect(screen.getByTestId('search')).toBeEmptyDOMElement()
   })
 })

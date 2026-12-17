@@ -56,8 +56,9 @@ const contentScrollTop = (page: Page) =>
 
 const DESKTOP_PAGES = [
   // The cash-flow diagram's screen-reader table used to stretch the document by its full height.
-  ['/budget/spending', async (page: Page) => { await expect(page.getByRole('main').locator('figure table')).toBeAttached() }],
-  ['/budget/transactions', mainText('Transactions')],
+  // The diagram is on the month's page since the cash flow stopped being a tab of its own.
+  ['/budget', async (page: Page) => { await expect(page.getByRole('main').locator('figure table')).toBeAttached() }],
+  ['/budget/transactions', async (page: Page) => { await expect(page.getByRole('main').getByRole('combobox', { name: 'Compte' })).toBeVisible() }],
   ['/', mainText('Patrimoine net')],
   ['/accounts', mainText('Actions et fonds')],
 ] as const
@@ -74,7 +75,7 @@ test.describe('App shell scrolling (desktop)', () => {
   }
 
   test('the content column still scrolls with the wheel and the keyboard', async ({ page }) => {
-    await open(page, '/budget/spending', DESKTOP_PAGES[0][1])
+    await open(page, '/budget', DESKTOP_PAGES[0][1])
     const heading = page.getByRole('heading', { level: 1 })
     const box = (await heading.boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + 200)
@@ -92,7 +93,7 @@ test.describe('App shell scrolling (desktop)', () => {
 
     // The menu may be taller than the window here: it scrolls on its own instead of the document.
     test('the document does not scroll and the account menu stays reachable', async ({ page }) => {
-      await open(page, '/budget', mainText('Budget et trésorerie'))
+      await open(page, '/budget', async (p) => { await expect(p.getByRole('main').getByRole('heading', { level: 1, name: 'Budget' })).toBeVisible() })
       expect(await documentOverflow(page)).toEqual({ down: 0, sideways: 0 })
       expect(await elementsDrawingAScrollbar(page)).toEqual([])
       const account = page.getByRole('navigation').getByRole('button', { name: 'Mon compte' })

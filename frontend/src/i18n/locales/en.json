@@ -1145,15 +1145,12 @@
   },
   "budget": {
     "surtitle": "FINANCES",
-    "title": "Budget & Cashflow",
+    "title": "Budget",
     "tab": {
-      "overview": "Overview",
       "envelopes": "Envelopes",
-      "cashflow": "Cashflow",
       "recurring": "Recurring",
-      "categorize": "To categorize",
       "transactions": "Transactions",
-      "manage": "Manage"
+      "thisMonth": "This month"
     },
     "a11y": {
       "edit": "Edit {{name}}",
@@ -1179,7 +1176,8 @@
       "cycle": "Cycle",
       "ytd": "Year",
       "prev": "Previous period",
-      "next": "Next period"
+      "next": "Next period",
+      "label": "Period"
     },
     "asset": {
       "current": "Checking",
@@ -1245,7 +1243,9 @@
         "transferOut": "Transferred out",
         "transferIn": "Transferred in",
         "withdrawalAccount": "From · {{name}}"
-      }
+      },
+      "diagramYtd": "Year-to-date flow",
+      "breakdownEmpty": "No spending in this period."
     },
     "detail": {
       "back": "Back to spending",
@@ -1435,7 +1435,7 @@
       "logoHint": "Fetch brand and bank logos online through your Picsou server instead of monograms. Off by default and purely cosmetic.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
-      "aiAvailableHint": "Run it from \"Automate\" in the To categorize tab. It only handles transactions your rules did not recognize.",
+      "aiAvailableHint": "Run it from \"Automate\", on the Budget transactions to categorize. It only handles transactions your rules did not recognize.",
       "aiMissingAdmin": "No AI provider is configured. Configure one to categorize the remaining transactions.",
       "aiMissingMember": "No AI provider is configured on this Picsou. The administrator can add one.",
       "aiHint": "Let a model suggest categories for the merchants your rules and the brand list don't recognize. Off by default; it only runs on transactions left uncategorized.",
@@ -1452,7 +1452,15 @@
       },
       "aiThresholdLabel": "Confidence threshold",
       "aiThresholdHint": "Below this, the AI leaves a suggestion instead of applying the category.",
-      "error": "Couldn't load settings."
+      "error": "Couldn't load settings.",
+      "preferencesTitle": "Budget preferences"
+    },
+    "transactions": {
+      "shown": "Transactions shown",
+      "all": "All",
+      "toReview": "To categorize",
+      "toReviewCount_one": "{{count}} transaction to categorize",
+      "toReviewCount_other": "{{count}} transactions to categorize"
     }
   },
   "addAccount": {
@@ -2933,7 +2941,8 @@
       "sync": "Sync",
       "security": "Security",
       "api": "API & Apps",
-      "system": "Workspace & System"
+      "system": "Workspace & System",
+      "budget": "Budget"
     },
     "sync": {
       "connectionsDescription": "Add a bank, a broker or an import, and reconnect an expired connection.",
