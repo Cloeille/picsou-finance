@@ -162,7 +162,7 @@ export const router = createBrowserRouter([
       { path: 'analysis', element: <SuspensePage><AnalysisPage /></SuspensePage> },
       { path: 'goals', element: <SuspensePage><GoalsPage /></SuspensePage> },
       { path: 'goals/:id', element: <SuspensePage><GoalDetailPage /></SuspensePage> },
-      { path: 'goals/:id/calendar', element: <SuspensePage><GoalDetailPage initialTab="calendar" /></SuspensePage> },
+      { path: 'goals/:id/calendar', element: <SuspensePage><GoalDetailPage initialSection="months" /></SuspensePage> },
       {
         path: 'budget',
         element: <SuspensePage><BudgetLayout /></SuspensePage>,

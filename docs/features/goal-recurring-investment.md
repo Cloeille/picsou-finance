@@ -251,8 +251,10 @@ price, a currency and a name from nowhere.
 
 **A partial split is legal.** The remainder reads as *unallocated*, on the card and in the form.
 Requiring the lines to sum exactly would mean nobody details a plan they have not finished
-thinking about. Over-allocating is not legal, and the form disables Save before the 422 has to
-say it.
+thinking about. Over-allocating is not legal: the form says by how much in one sentence and
+disables Save before the 422 has to say it. A ticked position with no amount says so under its
+own field once Save is pressed, not as soon as it is ticked, when the empty field is simply the
+next thing to fill. Whole euros are written without cents; a split of 100 in three keeps them.
 
 The sum rule is **not** a CHECK: it spans several rows and the parent table, which a row-level
 constraint cannot see. It is `GoalRequest.isAllocationWithinMonthlyAmount`, beside the existing
@@ -295,9 +297,10 @@ Three things the figure is careful about:
   inventing a denominator — the same principle as the allocation-targets form, which never guesses
   an expense on the member's behalf.
 
-The rate is one line beside the section heading, total per month then rate, not a card: as a card
-in the list of plans it read as one more plan. It states the benchmark **in the tooltip only** and
-passes no verdict of its own. A
+The rate is one sentence under the section heading, *"You pay in 300 € a month, 11.0 % of your net
+income."*, not a card: as a card in the list of plans it read as one more plan. The tip ends the
+sentence, after a no-break space so a phone never leaves the icon alone on a line. It states the
+benchmark **in the tip only** and passes no verdict of its own. A
 coloured "above average" chip overstated how comparable the two figures are; the reader can place
 their own number against the one the tooltip quotes.
 
@@ -359,9 +362,12 @@ without a sideways scroll; a tier with no share target says so in words.
 
 ### Plan cards and ended plans
 
-A plan card leads with its monthly amount at the size of a savings goal's balance. With both dates
-set it shows a time gauge, month *n* of the plan's total (both end months count, as in the
-projection): that is the only progress a plan without a target has. A plan whose end month is
+A plan card leads with its monthly amount at the size of a savings goal's balance, then the account
+it goes into and what that account holds today. With both dates set it shows a time gauge labelled
+*"Month 7 of 12, until May 2027."* (both end months count, as in the projection): that is the only
+progress a plan without a target has, and the sentence is the bar's visible label, so a screen
+reader hears it once. The section and the type are called **Scheduled investment** (*Versement
+programmé*): the acronym "DCA" meant nothing to most members. A plan whose end month is
 over is marked **Ended**, listed after the running ones, and says it no longer counts.
 
 That state used to be invisible: a plan saved with an end date the day after its start stopped
@@ -381,7 +387,8 @@ the form warns when the end date it holds has already passed.
 - `GoalAllocation.java`
 - `backend-rs/migrations/V85__goal_recurring_investment.sql`,
   `V89__goal_allocation.sql`
-- `frontend/src/pages/goals/GoalsPage.tsx` — two sections, two form shapes, `RecurringPlanCard`
+- `frontend/src/pages/goals/GoalsPage.tsx`, `GoalCards.tsx`, `GoalForm.tsx` — two sections, two
+  form shapes, `RecurringPlanCard`
 - `frontend/src/pages/goals/AllocationPicker.tsx` — the split editor
 - `frontend/src/pages/goals/SavingsRateSummary.tsx`, `plan-math.ts` — the savings rate, plan status
   and schedule, and their pure helpers
@@ -439,8 +446,9 @@ after.
   rendering either.
 - **`GoalProgressBar` returns null for a recurring plan.** A progress bar towards no target would
   be inventing a completion percentage.
-- **The monthly calendar refuses a recurring plan with a 400.** The frontend never links to it
-  from a recurring card, but the guard is the backend's.
+- **The monthly calendar refuses a recurring plan with a 400.** The frontend never asks for it: a
+  plan's page has no months, only its summary and its account's curve from its first payment. The
+  guard is the backend's.
 - **`Goal.builder()` in a test now needs `.type(...)`** only when it should be recurring; the
   `@Builder.Default` covers everything else, which is what keeps the 20 pre-existing
   `GoalServiceTest` cases untouched.
@@ -491,9 +499,13 @@ after.
   ticker is a 400 with nothing saved, an edit replaces the lines **without swapping the list**,
   clearing the split leaves the holdings table untouched
 - `AllocationPicker.test.tsx` — the account's own holdings are what is offered, ticking adds and
-  removes a line, the remainder and the over-allocation messages, the two empty states
-- `SavingsRateSummary.test.tsx` — the percentage, the benchmark stated once in the tooltip with no
-  verdict on the card, only the plans running
+  removes a line, the remainder and the over-allocation sentences, no "all split" without an
+  amount, cents only when needed, a missing line amount flagged only after Save, the two empty
+  states
+- `GoalCards.test.tsx` — each card's sentences with their figures: what is left by which month,
+  the pace, a passed deadline, a reached target, a plan's account, schedule and split
+- `SavingsRateSummary.test.tsx` — the sentence with the amount and the percentage, the benchmark
+  stated once in the tip with no verdict, only the plans running
   this month counted, the ask-for-income state instead of a computed-from-nothing rate, and
   nothing rendered when no plan is paying in
 - `features/analysis/hooks.test.tsx` — the projected date follows the format setting, carries the

@@ -1,6 +1,6 @@
 # Feature: Goals
 
-> Last updated: 2026-12-16 (pace shown on the home page; goals gained a type on 2026-12-02, see goal-recurring-investment.md)
+> Last updated: 2026-12-17 (a goal's page in one piece: its state, where its pace leads, and its months as bars; the goals list in Astryx the same day; goals gained a type on 2026-12-02, see goal-recurring-investment.md)
 
 > **Goals now have a type.** This note describes `SAVINGS_TARGET`, which is what every goal was
 > and still is by default. The second shape — a monthly investment with no target and no deadline
@@ -52,9 +52,9 @@ Users often start a goal in Picsou after they've already been saving for it. The
 
 - **`Goal.historyStartMonth`** (`VARCHAR(7)`, nullable, format `"YYYY-MM"`): when set and earlier than the `createdAt` month, the monthly calendar starts from this month. `null` keeps the default (`createdAt`-derived) start. Added in migration `V32__goal_history_start.sql`.
 - **`GoalService.effectiveStartMonth(goal)`**: returns `min(createdAt month, historyStartMonth)` — the single source of truth for where the calendar begins.
-- **`POST /api/goals/{id}/history/extend`** → `GoalService.extendHistory()`: decrements the effective start by one year and persists it as the new `historyStartMonth`. The frontend exposes this via a slim "+ Add {year}" card above the calendar (`useExtendGoalHistory`), where `year = earliestRenderedYear - 1`.
-- **`POST /api/goals/{id}/history/extend/month`** → `GoalService.extendHistoryByMonth()`: same mechanism but decrements the effective start by a single month — for fine-grained backfill (e.g. only the earlier months of the current year, before goal creation). The frontend exposes this via a "+ previous month" card prepended to the earliest year's month row in the grid (`useExtendGoalHistoryByMonth`). Both endpoints coexist: yearly jumps and month-by-month refinement.
-- Backfilled months have no snapshot data, so they render empty until the user fills them in manually.
+- **`POST /api/goals/{id}/history/extend`** → `GoalService.extendHistory()`: decrements the effective start by one year and persists it as the new `historyStartMonth`. The goal's page offers it as "Add the twelve months before" under its months (`useExtendGoalHistory`).
+- **`POST /api/goals/{id}/history/extend/month`** → `GoalService.extendHistoryByMonth()`: same mechanism but decrements the effective start by a single month — for fine-grained backfill (e.g. only the earlier months of the current year, before goal creation). The goal's page offers it as "Add the month before" beside the other (`useExtendGoalHistoryByMonth`). Both endpoints coexist: yearly jumps and month-by-month refinement.
+- Backfilled months have no snapshot data: each shows its objective's line and no bar until the user enters what they put aside.
 - **`isOnTrack` is deliberately NOT affected by backfill**: it stays anchored to `createdAt` (`isOnTrackFromPastMonths` is unchanged). Backfill is history-only — when actuals come from linked accounts, extending the window backwards must not retroactively change the "on track" verdict. Backfilled manual contributions *do* feed `avgMonthlyContribution` (see above), refining the "average monthly" figure for manually-tracked goals.
 
 ### Key files
@@ -68,9 +68,13 @@ Users often start a goal in Picsou after they've already been saving for it. The
 - `backend-rs/src/wealth/goals/repo.rs` -- `findAllWithAccounts()` for eager fetching
 - `backend-rs/src/wealth/goals/repo.rs` -- Override lookup by goal + month
 - `backend-rs/src/wealth/goals/repo.rs` -- Contribution lookup by goal + month
-- `frontend/src/pages/goals/GoalsPage.tsx` -- Goal list with cards (`⋯` actions menu on both savings goals and recurring plans), CRUD dialog
-- `frontend/src/pages/goals/GoalDetailPage.tsx` -- Dedicated `/goals/:id` detail page with Overview (`NetWorthChart`, pacing stats, linked account links) and Calendar tabs (`/goals/:id/calendar` opens directly on the Calendar tab)
-- `frontend/src/pages/goals/GoalCalendarPage.tsx` -- Monthly calendar view (`GoalCalendarSection`) with donut rings, overrides, manual contributions
+- `frontend/src/pages/goals/GoalsPage.tsx` -- The list: one section per goal type, each card's `MoreMenu` (named after its goal), the create/edit dialog and the delete confirmation
+- `frontend/src/pages/goals/GoalCards.tsx` -- `SavingsGoalCard` and `RecurringPlanCard`
+- `frontend/src/pages/goals/GoalForm.tsx` -- The create/edit form inside the dialog; `goal-form-state.ts` holds its state shape
+- `frontend/src/pages/goals/plan-math.ts` -- `savingsGoalState` (reached, on track, late), plan status and schedule
+- `frontend/src/pages/goals/GoalDetailPage.tsx` -- The `/goals/:id` page: the card's summary, where the pace leads, the included accounts, the curve, then the months. `/goals/:id/calendar` and `?tab=calendar` land on the months
+- `frontend/src/pages/goals/GoalMonths.tsx` -- `GoalMonthsSection`: one bar a month against its objective, the month's dialog (amount put aside, objective), the backfill buttons
+- `frontend/src/pages/goals/goal-months.ts` -- `goalOutlook` (the month the pace reaches the target, or how much short it ends), the months' counts and scale
 
 ### Flow
 
@@ -115,11 +119,18 @@ GoalService.setMonthOverride(goalId, yearMonth, amount)
 | Snapshot-based actual calculation | Uses existing BalanceSnapshot data; no need for a separate transaction import | Dedicated savings transaction table |
 | Separate override + manual contribution | Different semantics: override changes the target, manual contribution changes the actual | Single override field (loses information) |
 | 3-month average for `avgMonthlyContribution` | Short enough to reflect recent behavior, long enough to smooth out noise | 6-month or 12-month average (too slow to reflect changes) |
-| `isOnTrack` from cumulative past months | Single source of truth with the `/goals/:id/calendar` view; lets the user influence the verdict indirectly via overrides + manual contributions | Snapshot-based 3-month average (decoupled from what the calendar shows; could not be influenced by user adjustments) |
+| `isOnTrack` from cumulative past months | Single source of truth with the months on the goal's page; lets the user influence the verdict indirectly via overrides + manual contributions | Snapshot-based 3-month average (decoupled from what the calendar shows; could not be influenced by user adjustments) |
 | `null` for no history | Distinguishes "no data yet" from "zero contribution"; `isOnTrack` treats null as "benefit of the doubt" | Return zero (would mark new goals as "not on track") |
 | `liveBalanceEur()` for currentTotal | Holding accounts show real portfolio value with PnL, not stale sync-time balance | `AccountResponse.currentBalanceEur` (does not reflect live prices) |
-| `<Badge variant="secondary">` for account chips | Uses theme semantic tokens (luma preset); consistent with rest of the UI | Per-account pastel `<span>` with `style={{ background: a.color }}` |
-| No on-track / behind tag on goal cards or the goal detail (removed 2026-11-21) | The goal detail page already shows the required monthly pace next to the average contribution; the tag duplicated that comparison and read as alarming or reassuring on short histories | A coloured pill (`default` / `destructive` / `secondary`), which also put the primary accent on a static element |
+| The included accounts as a list of links, each with its balance (2026-12-17) | The member reads which accounts make the total and how much each holds, and opens one in a click | Neutral `Badge` chips with the name only (2026 to 2026-12-17); per-account pastel spans before that |
+| The state in words on each savings card, beside a dot (2026-12-17) | The member opens the list to learn whether each goal is keeping up; the old card showed a bar and left them to work it out. The word comes from `savingsGoalState`, the home page's vocabulary, and the sentence under the bar gives the figures behind it: what is left, by which month, how much a month, and what actually went in | A coloured pill alone (removed 2026-11-21: it read as alarming or reassuring with no figure behind it); no state at all (the 2026-11-21 to 2026-12-17 cards) |
+| Save stays enabled; each missing field says so under itself on Save | A greyed-out button gave no reason. Only an over-allocated split greys it out, because the member is looking at the total that went past | Disabling Save until the form is complete |
+| A single choice for a plan's funded account (`Selector`), boxes to tick for a savings goal's accounts | A plan funds exactly one account; a list of checkboxes that behaved like radio buttons surprised | Checkboxes for both |
+| One page for a goal: summary, outlook, curve, then the months (2026-12-17) | Whether the goal keeps up, where it is heading and how each month went answer one question; two tabs hid the months behind a "Calendar" tab that held a second "Calendar" | Overview and Calendar tabs, the calendar with three views (grid, timeline, calendar) |
+| No period to pick on the goal's curve | The curve runs from the goal's first month to its deadline, the only span that answers it; seven periods offered views that cut the goal | The shared range selector |
+| The outlook sentence tests the amount at the deadline, `currentTotal + avg × monthsLeft` | It is where the dashed line ends, so the sentence and the curve never disagree | Rounding up `(target - current) / avg` alone, which could name a month past a deadline the line reaches |
+| One bar a month against a line at its objective | A month is read as an amount against another; a bar shows how far over or short it is | Twelve rings a year in black, grey and green, which said met or not and nothing of how much |
+| One dialog per month, two amount fields, one Save; an empty field keeps the computed amount | The old panel had two forms, four buttons and two resets for the same two numbers | A form per correction with its own Save and Reset |
 
 ## Gotchas / Pitfalls
 
@@ -136,20 +147,20 @@ GoalService.setMonthOverride(goalId, yearMonth, amount)
 ## Tests
 
 - `GoalServiceTest` -- unit tests for progress calculation, monthly entries, overrides, edge cases (deadline passed, no history)
+- `GoalDetailPage.test.tsx` -- the page in one piece, the outlook sentence, the curve's points, the old calendar address landing on the months, deletion
+- `GoalMonths.test.tsx` -- the count sentence, the months in words, the tab order, the legend, the dialog saving only what changed
+- `goal-months.test.ts` -- `goalOutlook`, the months' counts and scale
 
 ## Frontend notes
 
-- **Account chips** use `<Badge variant="secondary">` — theme-aware, no per-account color. The `ACCOUNT_COLORS` palette is still used elsewhere (ColorPicker, AccountCard, FinaryTab) but not in goal cards.
-- **Pace on the home page only**: `isOnTrack` is computed and returned by the API and the MCP `GoalTools`. The home page's goals card shows it as "On track" or "Behind" for a target with a deadline, and its to-do card lists each target behind with the monthly amount that would catch up ([home-page.md](./home-page.md)). The goal detail page shows the pacing figures (months left, required monthly pace, average contribution) instead, while the cards on `GoalsPage` stay focused on current amount, progress bar, percentage reached, and target amount.
-- **Calendar badges**: "manu." uses `variant="secondary"`, "modif." uses `variant="outline"` — no raw Tailwind color overrides.
+- **Pace on the cards and the home page**: `isOnTrack` is computed and returned by the API and the MCP `GoalTools`. `savingsGoalState` turns it into one state per target: reached once the total meets the target, late once the deadline month has gone by without it, otherwise the API's verdict, and none without a deadline. The home page's goals card and each card on `GoalsPage` show that state as a word beside a dot, red only for late; the to-do card lists each target behind with the monthly amount that would catch up ([home-page.md](./home-page.md)).
+- **What a savings card says**: the current total in whole euros "out of" the target, the percentage, a bar, then one sentence: what is left by which month and how much that is a month (`monthlyNeeded`), or that the deadline has passed, or that the target is reached and by how much it was exceeded. A second line gives the average contribution (`avgMonthlyContribution`), or says nothing went in lately; it is left out once the target is reached and while there is no history.
+- **The form**: a savings goal's accounts are boxes to tick, filed by asset group as on the Accounts page; a plan's funded account is one choice in a `Selector`. Every field is checked on Save, not before, except the expected return, which is checked as typed. The goal type is a `RadioList` whose items say what each type is; an existing goal keeps its type, so editing does not offer it.
+- **The goal's page**: the card's state, figures and bar (`SavingsGoalSummary`, shared with the list), then where the pace leads: "At this pace, you will reach 1 400 € in August 2027", or how much short of the target it ends at the deadline (`goalOutlook`). No sentence when nothing went in lately, the target is reached or the deadline has passed: the pace line already says so. A scheduled investment shows `RecurringPlanSummary` and its account's curve, without months.
+- **The months**: every month from the goal's start (or the earlier month it was extended to) to its deadline, one button each, with a bar from zero to what was put aside, green when it met its objective and grey when it fell short, and a line at the objective. A month to come, and the month in progress while nothing is known of it, is the dashed outline of its objective; a past month with nothing known keeps the line alone. A dot marks a month corrected by hand. Hovering or focusing a month says it in words; the row is one tab stop, the arrows moving between months, and scrolls sideways past 20 px a month, opening on today. The sentence above counts the months gone by that met their objective, the month in progress aside. The legend names only what the bars show.
+- **A month's dialog**: "Put aside" (hidden for a month to come) with what the accounts show under it, and "Month's objective" with the computed one. Save sets or deletes only what changed, one request each; an amount must be zero or more, as the API requires.
 - **Icons**: `TrendUp`/`TrendDown` come from `@phosphor-icons/react` in the goals pages.
-- **Goal detail chart**: `GoalDetailPage` reuses the shared `NetWorthChart` with the optional `target`, `projection`, and `todayMs` props. The chart draws:
-  - A dashed `var(--chart-3)` ideal trajectory from `(goal.createdAt, balanceAtCreation)` to `(goal.deadline, goal.targetAmount)`, where `balanceAtCreation` is the first history point at or after `goal.createdAt`. Using the baseline (not zero) keeps the trajectory in the same reference frame as the live area, so the visual matches the `isOnTrack` verdict the API returns.
-  - A dotted `var(--muted-foreground)` "at current pace" projection from `(today, currentTotal)` to `(goal.deadline, currentTotal + avgMonthlyContribution * monthsLeft)`, rendered as an `Area` with a faint left→right gradient so the chart fades into the future rather than cutting net at today. Skipped when `avgMonthlyContribution` is null (no history yet).
-  - A vertical "today" reference line marking the boundary between past data and future projection. Only drawn when a target/projection extends past the data.
-  - When `target` is set, history is cropped on the left to `target.startDate`. On the `ALL` range, the X axis is stretched right up to the deadline so the projection beyond today is visible.
-  - The goal detail page passes `showInvested={false}` to declutter the legend (capital-invested is irrelevant for a savings goal).
-  - The `target`/`projection`/`todayMs` props are opt-in: Dashboard / Accounts / AccountDetail don't pass them and remain unchanged.
+- **Goal detail chart**: the shared `ValueChart`, without a period to pick. The included accounts' balance from the goal's first month, ending on today's balance, which the page states above; from there a green dashed line at the last three months' pace (`avgMonthlyContribution`) to the deadline, `forecast` on two points only; a grey dashed line at the target (`level`); a "Today" line when the axis runs past it. The deadline ends the axis even without a pace line, so the time left shows. A scheduled investment draws its account's value from its first payment.
 
 ## Links
 
