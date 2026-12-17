@@ -1,15 +1,19 @@
 import { Suspense, useState, useMemo } from 'react'
 import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { useAccounts, useAccountTree, useSetDisplayOrder, useSetListCollapsed } from '@/features/accounts/hooks'
+import {
+  useAccounts,
+  useAccountTree,
+  useRealEstateSummary,
+  useSetDisplayOrder,
+  useSetListCollapsed,
+} from '@/features/accounts/hooks'
 import { orderAccountsForList, splitCollapsed } from '@/features/accounts/display'
 import { useHistory } from '@/features/history/hooks'
 import type { NetWorthPoint } from '@/features/history/api'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
 import { usePeerLoansOverview } from '@/features/peer-loans/hooks'
-import { PeerLoansOverviewCard } from '@/components/peer-loan/PeerLoansOverviewCard'
 import { AddPropertyModal } from '@/components/property/AddPropertyModal'
-import { RealEstateSummaryCard } from '@/components/property/RealEstateSummaryCard'
 import { HoldingsCard } from '@/components/shared/HoldingsCard'
 import { lazyWithRetry } from '@/lib/chunk-reload'
 import { ExportAccountsModal } from '@/components/shared/ExportAccountsModal'
@@ -25,7 +29,7 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { Text } from '@astryxdesign/core/Text'
 import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
-import { ArrowsDownUp, Check, DownloadSimple, Eye, EyeSlash, PiggyBank, Plus, Wallet } from '@phosphor-icons/react'
+import { ArrowsDownUp, Check, DownloadSimple, Eye, EyeSlash, HandCoins, PiggyBank, Plus, Wallet } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
 import { HOLDING_ACCOUNT_TYPES } from '@/lib/constants'
 import { ASSET_GROUP_ORDER, accountTypesOf, type AssetGroup } from '@/features/accounts/asset-groups'
@@ -35,6 +39,7 @@ import type { AccountType } from '@/types/api'
 import { groupAccountEntries, moveInGroup, netWorthContribution, type AccountEntry } from './account-list'
 import { AccountGroupList } from './AccountGroupList'
 import { AccountsSummaryCard } from './AccountsSummaryCard'
+import { gainFact, realEstateFacts, receivableFacts } from './summary-facts'
 
 type AssetFilter = 'ALL' | AssetGroup
 
@@ -111,6 +116,11 @@ export function AccountsPage() {
       .map((loan) => loan.accountId)),
     [peerLoansOverview.data],
   )
+  // Each loan's state and progress, read by its row in the list.
+  const peerLoansById = useMemo(
+    () => new Map((peerLoansOverview.data?.loans ?? []).map((loan) => [loan.accountId, loan])),
+    [peerLoansOverview.data],
+  )
   const visibleAccounts = useMemo(() => {
     if (!accounts) return accounts
     const hideClosed = closedPeerLoanIds.size > 0
@@ -118,11 +128,8 @@ export function AccountsPage() {
     return hideClosed ? accounts.filter((account) => !closedPeerLoanIds.has(account.id)) : accounts
   }, [accounts, filter, showClosed, closedPeerLoanIds])
 
-  // The Créances tab shows the member-wide overview in place of the generic summary. The
-  // closed toggle only filters the cards: the table keeps every loan so its history stays
-  // readable, and the chart always reflects the full ledger.
-  const showsReceivablesOverview = filter === 'RECEIVABLES'
-    && (peerLoansOverview.data?.loans.length ?? 0) > 0
+  // Every loan closed and hidden: the tab says so and offers them back, rather than "no account".
+  const onlyClosedLoans = filter === 'RECEIVABLES' && !showClosed && closedPeerLoanIds.size > 0
 
   // ── Pocket grouping ──────────────────────────────────────────────────────────
   //
@@ -236,12 +243,26 @@ export function AccountsPage() {
         return { ...point, total: isDebtFilter ? -total : total }
       })
   }, [historyData, isHistoryLoading, filteredNonPockets, isDebtFilter])
+  const isReceivables = filter === 'RECEIVABLES'
   const summaryLabel =
-    filter === 'ALL' ? t('dashboard.netWorth') : isDebtFilter ? t('accounts.stillOwed') : t('accounts.total')
-  // Under Real estate the property card below states the gain, with its purchase costs.
-  const gain = hasPnl && filter !== 'REAL_ESTATE' && pnl !== null && totalInvested !== null && totalInvested > 0
-    ? { amount: pnl, percent: pnlPct }
-    : null
+    filter === 'ALL'
+      ? t('dashboard.netWorth')
+      : isDebtFilter
+        ? t('accounts.stillOwed')
+        : isReceivables
+          ? t('accounts.owedToYou')
+          : t('accounts.total')
+  // Under Real estate the server's position gives the gain against each purchase price, with the
+  // debt and equity the history cannot give; the other types measure theirs from the history.
+  // Asked for as soon as the member holds a property, not when the tab opens: arriving after the
+  // card, the figures pushed the list down on every first visit.
+  const realEstate = useRealEstateSummary(tabs.includes('REAL_ESTATE'))
+  const { facts: summaryFacts, footnote: summaryFootnote } = useMemo(() => {
+    if (filter === 'REAL_ESTATE') return realEstate.data ? realEstateFacts(realEstate.data, t, money) : { facts: [] }
+    if (isReceivables) return { facts: peerLoansOverview.data ? receivableFacts(peerLoansOverview.data, t, money) : [] }
+    const hasGain = hasPnl && pnl !== null && totalInvested !== null && totalInvested > 0
+    return { facts: hasGain ? [gainFact({ amount: pnl, percent: pnlPct }, t, money)] : [] }
+  }, [filter, isReceivables, realEstate.data, peerLoansOverview.data, hasPnl, pnl, pnlPct, totalInvested, t, money])
   // Read once per visit: the period's first day must not move under the member's eyes.
   const [now] = useState(() => new Date())
 
@@ -354,32 +375,20 @@ export function AccountsPage() {
         className="space-y-6"
         {...(showsTabs ? { id: PANEL_ID, role: 'tabpanel', 'aria-label': t(`accounts.filters.${filter}`) } : {})}
       >
-        {hasAnyAccounts && !isLoading && (
-          <>
-            {showsReceivablesOverview && peerLoansOverview.data && (
-              <PeerLoansOverviewCard data={peerLoansOverview.data} />
-            )}
-
-            {filter !== 'RECEIVABLES' && filteredNonPockets.length > 0 && (
-              <AccountsSummaryCard
-                // A new type starts on its own figures, not on the period picked for the last one.
-                key={filter}
-                label={summaryLabel}
-                value={isDebtFilter ? -totalBalance : totalBalance}
-                history={summaryHistory}
-                isDebt={isDebtFilter}
-                gain={gain}
-                now={now}
-              />
-            )}
-
-            {/* The property position (gross value, mortgage, equity, gain, rental income) moved here
-                from the home page: this is where the properties are listed. It renders nothing
-                while the member owns no property or SCPI. */}
-            {filter === 'REAL_ESTATE' && (
-              <RealEstateSummaryCard enabled={filteredNonPockets.length > 0} />
-            )}
-          </>
+        {/* One card per tab, Receivables and Real estate included: their own figures (what a
+            property still owes, the interest a relative owes) sit under its curve. */}
+        {hasAnyAccounts && !isLoading && filteredNonPockets.length > 0 && (
+          <AccountsSummaryCard
+            // A new type starts on its own figures, not on the period picked for the last one.
+            key={filter}
+            label={summaryLabel}
+            value={isDebtFilter ? -totalBalance : totalBalance}
+            history={summaryHistory}
+            neutralChange={isDebtFilter || isReceivables}
+            facts={summaryFacts}
+            footnote={summaryFootnote}
+            now={now}
+          />
         )}
 
         {isAccountsError ? (
@@ -392,20 +401,29 @@ export function AccountsPage() {
               ))}
             </div>
           </Card>
-        ) : filteredNonPockets.length === 0 && !showsReceivablesOverview ? (
+        ) : filteredNonPockets.length === 0 ? (
           <Card padding={5}>
-            <EmptyState
-              className="py-8"
-              icon={<Wallet className="size-10" />}
-              title={t('accounts.noAccounts')}
-            />
+            {onlyClosedLoans ? (
+              <EmptyState
+                className="py-8"
+                icon={<HandCoins className="size-10" />}
+                title={t('accounts.allLoansClosed')}
+                action={{ label: t('accounts.showClosedLoans'), onClick: () => setShowClosed(true) }}
+              />
+            ) : (
+              <EmptyState
+                className="py-8"
+                icon={<Wallet className="size-10" />}
+                title={t('accounts.noAccounts')}
+              />
+            )}
           </Card>
         ) : (
           <div className="space-y-4">
             <AccountGroupList
               groups={listGroups}
               showHeadings={filter === 'ALL'}
-              closedIds={closedPeerLoanIds}
+              peerLoans={peerLoansById}
               arrange={reorderActive ? {
                 onMove: moveAccount,
                 onToggleCollapsed: (account) => setListCollapsed.mutate({ id: account.id, collapsed: !account.listCollapsed }),

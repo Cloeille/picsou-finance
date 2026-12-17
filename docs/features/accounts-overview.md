@@ -44,7 +44,10 @@ column, it left the second one empty.
 | Warning | only when the sync is `stale` or `old`, and only on a connected account | only when the valuation is `stale` or `old` |
 
 A `LOAN` row adds what was borrowed under its subtitle, in whole euros, so how far along the
-loan is reads beside what is left. Pockets stay under their parent account, indented, in their
+loan is reads beside what is left. A `PEER_LOAN` row adds how much is repaid and, until it
+closes, the day it is expected back ("43 % repaid · due back 1 February 2027"), from the
+peer-loans overview the page already fetches. A loan behind its plan carries a red "5 instalments
+behind" badge; one on time says nothing, one settled says "Closed". Pockets stay under their parent account, indented, in their
 own currency, and count nowhere in the group's total, since the parent's balance already holds them.
 
 **Colour is not the signal.** The cards used to print every sync date in green, which said
@@ -146,15 +149,19 @@ another type is one entry in `OPENING_DATE_TYPES`.
 
 ### Receivables tab
 
-When the **RECEIVABLES** filter is active, the header also offers **"Create a loan"**: it
+When the **RECEIVABLES** tab is open, the header's main action is **"Create a loan"**: it
 opens the manual form with the peer-loan type preselected, then lands on the account detail
-where "Configure the loan" is waiting. The summary card is replaced by the
-peer-loans overview (`components/peer-loan/PeerLoansOverviewCard.tsx`): total outstanding,
-open loans and accrued interest, the 12-month outstanding curve, and one row per borrower.
-**"Show closed loans"**, in the header's "More actions" menu, reveals closed loans in the list; the overview
-table always keeps them (muted, with a "Closed" badge) so their history and deletion stay
-readable. The overview is deliberately here rather than on the Dashboard or Analysis: it is
-an operational "who owes what" view, not a wealth-allocation one.
+where "Configure the loan" is waiting. The tab reads like any other: the summary card's figure is
+what relatives still owe ("Owed to you"), its change uncoloured as a debt's is, the interest
+accrued on top is a fact under the curve, and each borrower is a row with its progress and, when
+late, its badge.
+
+It used to show a peer-loans overview card instead: the same total, the open-loan count, a second
+curve of the same figure, and a table repeating every row's amount. Each figure is now shown once.
+**"Show closed loans"**, in the header's "More actions" menu, reveals closed loans in the list.
+When every loan is closed the tab would be empty, so it says so ("All your loans are closed")
+and offers that action, rather than the "no account yet" state. Who owes what is deliberately
+here rather than on the Dashboard or Analysis: it is operational, not a wealth-allocation view.
 
 ### Life-insurance contract figures
 
@@ -174,21 +181,39 @@ the foreground ink, like every other figure on the page.
 
 ### Summary card
 
-`AccountsSummaryCard` sits under the tabs, on every tab but Receivables. Its label says what the
-figure is: net worth under All, "Total" under a type, "Still owed" under Debts, where the amount
-and its curve read positive. Below the figure, the change since the first reading of the chosen
-period (1 month, 3 months, 1 year, all), named after it ("over 12 months"); a debt's change is not
-coloured, since a debt going down is good news. The period control and the curve are the home
+`AccountsSummaryCard` sits under the tabs, on every tab. Its label says what the figure is: net
+worth under All, "Total" under a type, "Still owed" under Debts, where the amount and its curve
+read positive, and "Owed to you" under Receivables. Below the figure, the change since the first
+reading of the chosen period (1 month, 3 months, 1 year, all), named after it ("over 12 months");
+a debt's or a receivable's change is not coloured (`neutralChange`), since either going down is
+money being repaid. The period control and the curve are the home
 page's (`ValueChart`, `lib/periods.ts`). The period starts at 1 year and is the card's own state;
 the card is keyed by the tab, so a new tab starts on its own figures.
 
 The card replaced a "Total" whose variation named no period and was in fact the unrealised gain,
-beside a "Gain" chart with one colour per account family and no legend. That gain is now a line of
-its own at the bottom of the card, named ("Unrealised gain", or "loss" when negative) with an
-`InfoTip` saying it counts since the money went in, so it is never read as the period's change.
-Under Real estate it is left to the property card below, which states it with the purchase costs.
+beside a "Gain" chart with one colour per account family and no legend. Below the curve, the card
+now names the selection's own figures (`facts`, built by `pages/accounts/summary-facts.ts`), each
+a label over its amount, with an `InfoTip` where the term needs one:
 
-That test is `hasPnl`, and it covers two different sources of a basis:
+| Tab | Facts |
+|---|---|
+| All, a type with a cost basis | unrealised gain ("loss" when negative) and its share, counted since the money went in, so it is never read as the period's change |
+| Real estate | still owed and its share of the value, net value, the gain over the purchase price with its fees, the monthly rent; a note when a property company share has no withdrawal price |
+| Receivables | interest accrued |
+
+A fact shows only when it adds something: with no loan left, "still owed" and "net value" would
+both repeat the total, and a gain without any purchase price would be the whole value. The Real
+estate facts come from `GET /api/real-estate/summary`, asked for as soon as the member holds a
+property, so they are there when the tab opens rather than pushing the list down after it. They replace a
+property card below the summary that repeated the total and listed the loan twice. Its gain is
+summed over the properties that have a purchase price, not taken from the server's total: the
+server counts a property without one at its whole value.
+
+The facts sit two to a row on a phone and four from a 34rem-wide card; a fact alone on its row
+takes the row, so its label does not wrap beside an empty column, and a help icon stays with the
+label's last word when the label wraps.
+
+The gain's test is `hasPnl`, and it covers two different sources of a basis:
 
 - **an investment account** — `HOLDING_ACCOUNT_TYPES` (PEA, COMPTE_TITRES, CRYPTO,
   EMPLOYEE_SAVINGS, ASSURANCE_VIE, PER), whose basis is the sum of its holdings' cost
@@ -203,7 +228,7 @@ A property holds nothing, so `AccountService.valuation()` falls back to
 `invested = currentBalance` and the snapshot's `pnl` is structurally 0 — the Immobilier filter
 showed a total and no gain line for exactly that reason. Its real basis is the purchase price plus
 every acquisition fee, already on the wire as `RealEstateMetadataResponse.costBasis`, and already
-what `RealEstateSummaryCard` and `PropertyValuationChart` measure against.
+what the Real estate facts and `PropertyValuationChart` measure against.
 
 `frontend/src/features/accounts/pnl.ts` substitutes it. Two pure helpers, used for the summary
 card's gain:
@@ -280,11 +305,12 @@ weighting and EUR conversion, and appends a live point.
 - `frontend/src/components/accounts/LifeContractSection.tsx` — an assurance-vie's contract figures on the detail page
 - `backend-rs/migrations/V91__account_opened_at.sql`
 - `frontend/src/pages/accounts/AccountsPage.tsx` — header, type tabs, summary, category cards and the grouped list
-- `frontend/src/pages/accounts/AccountsSummaryCard.tsx` — the selection's figure, change, curve and gain
+- `frontend/src/pages/accounts/AccountsSummaryCard.tsx` — the selection's figure, change, curve and facts
+- `frontend/src/pages/accounts/summary-facts.ts` — the facts: the gain, the property position, the interest owed
 - `frontend/src/components/shared/ValueChart.tsx` — the one-amount curve shared with the home page
 - `frontend/src/lib/periods.ts` — the periods and their first day, shared with the home page
 - `frontend/src/pages/accounts/AccountGroupList.tsx` — one card per asset group, the arrange controls
-- `frontend/src/pages/accounts/AccountRow.tsx` — one account row, its mark, subtitle and staleness warning; `PocketRow`
+- `frontend/src/pages/accounts/AccountRow.tsx` — one account row, its mark, subtitle and staleness warning, a loan's progress and late badge; `PocketRow`
 - `frontend/src/pages/accounts/account-list.ts` — grouping, group totals, the member's share, moves within a group
 - `frontend/src/features/accounts/asset-groups.ts` — `ASSET_GROUP_ORDER`, the order the groups are listed in
 - `frontend/src/components/shared/AccountCard.tsx` — the older card, still used by the home page's favourites and the savings-rate summary
@@ -298,16 +324,18 @@ weighting and EUR conversion, and appends a live point.
 AccountsPage
   ├─ useAccounts()                          → list of all accounts
   ├─ useHistory(allAccountIds, 1200, true)  → split time series for the summary card
+  ├─ usePeerLoansOverview()                 → each loan's progress and state, the interest accrued
+  ├─ useRealEstateSummary(under Real estate) → the property position
   │
   ├─ tabs                                   → All + each type with an account
   ├─ filteredNonPockets (useMemo)           → non-pocket accounts of the open tab
   ├─ summaryHistory (useMemo)               → their readings summed per date (negated under Debts)
   ├─ hasPnl / pnl                           → the gain, when the selection has a cost basis
+  ├─ summaryFacts (useMemo)                 → gainFact / realEstateFacts / receivableFacts
   │
   ├─ <TabList> (when more than one tab)
-  ├─ <AccountsSummaryCard> (not under Receivables)
-  ├─ <PeerLoansOverviewCard> / <RealEstateSummaryCard> (their tab)
-  └─ <AccountGroupList> (groupAccountEntries → one card per asset group)
+  ├─ <AccountsSummaryCard facts>
+  └─ <AccountGroupList peerLoans> (groupAccountEntries → one card per asset group)
 ```
 
 ## Technical choices
@@ -316,6 +344,7 @@ AccountsPage
 |--------|-----|----------------------|
 | Client-side PnL computation in `useMemo` | PnL = balance - invested; both already available from the hook | Backend PnL endpoint |
 | One curve of the selection's amount, the gain as a named line | The page's figure and its curve say the same thing; a period change and a gain since the start are different numbers, so each is named | A PnL chart with one coloured line per account family, which needed a legend and repeated the gain |
+| A category's figures as facts under its summary, a loan's state on its row | Each figure once: the total is the card's, what is specific to the category under it, what is specific to an account on its row | A card per category under the summary, which repeated the total and every row's amount |
 | A tab's curve summed from the split history | One query for the page: a tab or a period only reads it differently, and each reading is already share-weighted and signed as in net worth | A summed query per tab (`split=false`), which refetched on every tab and counted a loan positive |
 
 ## Gotchas / Pitfalls
@@ -345,8 +374,8 @@ AccountsPage
   and bank left out where heading or name already say them, the share badge with the halved
   amount, a debt read positive with what was borrowed, the stale warning (a connected account
   past 48h, never a fresh or manual one; a valuation past 60 days, never a recent one), pockets in
-  their own currency and out of the total, and the arrange mode (no links, edge buttons disabled,
-  move and collapse callbacks).
+  their own currency and out of the total, a loan's progress with its badge only when late or
+  closed, and the arrange mode (no links, edge buttons disabled, move and collapse callbacks).
 - `frontend/src/pages/accounts/account-list.test.ts` — group order, debts positive, the share
   counted, pockets out of totals, and `moveInGroup` swapping within a group and refusing at its edges.
 - `frontend/src/components/shared/AccountCard.test.tsx` — the older card: kind glyph, kind and
@@ -370,19 +399,26 @@ AccountsPage
 - `frontend/src/pages/accounts/AccountsPage.test.tsx` — one main action with the rest behind
   "More actions", the property and SCPI actions under Real estate, a tab only for the types held and
   the hand-over to All, the unrealised gain (a property against its cost basis, a loss named as
-  such, none for a basis-less property or a partial basis, none under Real estate), the curve under
-  All, under a type (pockets left out, one history query) and under Debts (positive), the empty and
-  loading states, the period switch, closed peer loans, arranging (a single Done, no tabs, no panel),
-  the groups in order with no heading under a tab, and a page total weighted by the member's share.
+  such, none for a basis-less property or a partial basis), the property position asked for under
+  fetched for a member who holds a property only, what is owed and the net value once each, the curve under All, under a type
+  (pockets left out, one history query) and under Debts (positive), the empty and loading states,
+  the period switch, loans to relatives (summed as "Owed to you" with the interest, no overview
+  table, the late badge on its row only, every loan closed offering to show them), arranging (a
+  single Done, no tabs, no panel), the groups in order with no heading under a tab, and a page
+  total weighted by the member's share.
 - `frontend/src/pages/accounts/AccountsSummaryCard.test.tsx` — the change since the period's first
   reading and its name, a debt's change left uncoloured, no change and no curve with one reading,
-  and a negative gain named a loss and signed once.
+  and the facts: labelled, a loss in its colour on the amount and its share, a debt uncoloured,
+  the help button, the note, none when the selection has no figure of its own.
+- `frontend/src/pages/accounts/summary-facts.test.ts` — what is owed and its share of buildings and
+  shares together, the net value, both left out without a loan, a property without a purchase
+  price left out of the gain, the rent and the note; the gain signed once; the interest owed.
 - `frontend/e2e/accounts.spec.ts`, `mobile-layout.spec.ts` — a type tab selected and back to All;
   the tabs on one swipeable row with an uncut focus ring.
 
 ## Links
 
-- i18n keys: `accounts.lifeContract.*`, `accounts.total`, `accounts.stillOwed`, `accounts.unrealisedGain`, `accounts.unrealisedLoss`, `accounts.unrealisedGainHelp*`, `accounts.moreActions`, `accounts.filters.*`, `accounts.lastSync`,
+- i18n keys: `accounts.lifeContract.*`, `accounts.total`, `accounts.stillOwed`, `accounts.owedToYou`, `accounts.allLoansClosed`, `property.summary.*`, `peerLoan.row.*`, `accounts.unrealisedGain`, `accounts.unrealisedLoss`, `accounts.unrealisedGainHelp*`, `accounts.moreActions`, `accounts.filters.*`, `accounts.lastSync`,
   `accounts.lastValuation`, `property.kind.*`
 - Related: [home-page.md](./home-page.md) — the same figure, period control and curve for net worth
 - Related: [live-prices-holdings.md](./live-prices-holdings.md) — per-holding PnL calculation

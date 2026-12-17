@@ -10,7 +10,7 @@ import { CaretDown, CaretUp, Eye, EyeSlash } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
 import { cn } from '@/lib/utils'
 import { assetGroupLabelKey } from '@/features/accounts/asset-groups'
-import type { Account } from '@/types/api'
+import type { Account, PeerLoanOverviewEntry } from '@/types/api'
 import type { AccountListGroup } from './account-list'
 import { AccountRow, PocketRow } from './AccountRow'
 
@@ -25,7 +25,8 @@ interface AccountGroupListProps {
   groups: readonly AccountListGroup[]
   /** Group headings and totals, on the unfiltered list. A filtered list is one group, totalled above it. */
   showHeadings: boolean
-  closedIds: ReadonlySet<number>
+  /** The loans to relatives by account id: their state and progress go on their rows. */
+  peerLoans: ReadonlyMap<number, PeerLoanOverviewEntry>
   /** Present while the member arranges the list. */
   arrange?: ArrangeProps
 }
@@ -35,7 +36,7 @@ interface AccountGroupListProps {
  * account one row: its mark, its name, its type and bank, its amount. The old grid gave each
  * account a card of five lines, cut long names and repeated a green sync date on every card.
  */
-export function AccountGroupList({ groups, showHeadings, closedIds, arrange }: AccountGroupListProps) {
+export function AccountGroupList({ groups, showHeadings, peerLoans, arrange }: AccountGroupListProps) {
   const { t } = useTranslation()
   const money = useMoney()
 
@@ -76,7 +77,7 @@ export function AccountGroupList({ groups, showHeadings, closedIds, arrange }: A
                     <AccountRowWithControls
                       account={account}
                       showType={showType}
-                      closed={closedIds.has(account.id)}
+                      peerLoan={peerLoans.get(account.id)}
                       isFirst={index === 0}
                       isLast={index === entries.length - 1}
                       arrange={arrange}
@@ -97,27 +98,27 @@ export function AccountGroupList({ groups, showHeadings, closedIds, arrange }: A
 function AccountRowWithControls({
   account,
   showType,
-  closed,
+  peerLoan,
   isFirst,
   isLast,
   arrange,
 }: {
   account: Account
   showType: boolean
-  closed: boolean
+  peerLoan?: PeerLoanOverviewEntry
   isFirst: boolean
   isLast: boolean
   arrange?: ArrangeProps
 }) {
   const { t } = useTranslation()
-  if (!arrange) return <AccountRow account={account} showType={showType} closed={closed} />
+  if (!arrange) return <AccountRow account={account} showType={showType} peerLoan={peerLoan} />
 
   const collapsed = account.listCollapsed
   return (
     <AccountRow
       account={account}
       showType={showType}
-      closed={closed}
+      peerLoan={peerLoan}
       faded={collapsed}
       controls={
         <span className="flex items-center gap-1">

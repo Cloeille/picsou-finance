@@ -1,15 +1,31 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { act, render } from '@testing-library/react'
+import { useTranslation } from 'react-i18next'
 import { HoldingsTable } from '@/components/shared/HoldingsTable'
 import { PyramidSection } from '@/pages/analysis/PyramidSection'
-import { PeerLoansOverviewCard } from '@/components/peer-loan/PeerLoansOverviewCard'
+import { AccountsSummaryCard } from '@/pages/accounts/AccountsSummaryCard'
+import { realEstateFacts, receivableFacts } from '@/pages/accounts/summary-facts'
+import { useMoney } from '@/hooks/use-money'
 import { useAppStore } from '@/stores/app-store'
-import type { HoldingResponse, PeerLoansOverview, WealthPyramid } from '@/types/api'
+import type { HoldingResponse, PeerLoansOverview, RealEstatePropertyLine, RealEstateSummary, WealthPyramid } from '@/types/api'
 
 vi.mock('react-router', () => ({
   useNavigate: () => vi.fn(),
   useLocation: () => ({ pathname: '/', search: '' }),
+}))
+
+// Astryx's segmented control reads the pointer and the screen size, which jsdom lacks.
+vi.stubGlobal('ResizeObserver', class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+})
+vi.stubGlobal('matchMedia', (query: string) => ({
+  matches: false,
+  media: query,
+  addEventListener: () => {},
+  removeEventListener: () => {},
 }))
 
 vi.mock('react-i18next', () => ({
@@ -116,6 +132,38 @@ function peerLoansOverview(): PeerLoansOverview {
   }
 }
 
+function realEstateSummary(): RealEstateSummary {
+  return {
+    grossValue: 987654,
+    outstandingDebt: 555444,
+    netValue: 432210,
+    costBasis: 864198,
+    unrealizedGain: 123456,
+    unrealizedGainPercent: 14.29,
+    loanToValue: 56.24,
+    monthlyRentalIncome: 137137,
+    properties: [{ costBasis: 864198, unrealizedGain: 123456 } as RealEstatePropertyLine],
+    paperGross: 0,
+    paperDebt: 0,
+    paperNet: 0,
+    paper: [],
+  }
+}
+
+/**
+ * The summary as the Accounts page builds it: its facts are formatted by the formatter of the
+ * render that builds them, so a toggle has to rebuild them, not only repaint the card.
+ */
+function SummaryWithFacts() {
+  const money = useMoney()
+  const { t } = useTranslation()
+  const facts = [
+    ...realEstateFacts(realEstateSummary(), t, money).facts,
+    ...receivableFacts(peerLoansOverview(), t, money),
+  ]
+  return <AccountsSummaryCard label="Total" value={987654} history={[]} facts={facts} now={new Date(2026, 11, 16)} />
+}
+
 describe('no amount survives privacy mode', () => {
   beforeEach(() => {
     useAppStore.getState().setHideAmounts(false)
@@ -131,8 +179,8 @@ describe('no amount survives privacy mode', () => {
     expectNoAmountsAfterToggle(<PyramidSection pyramid={pyramid()} />)
   })
 
-  it('peer-loans overview — totals, remaining and last payment', () => {
-    expectNoAmountsAfterToggle(<PeerLoansOverviewCard data={peerLoansOverview()} />)
+  it('accounts summary — the figure, and the debt, equity, gain, rent and interest under it', () => {
+    expectNoAmountsAfterToggle(<SummaryWithFacts />)
   })
 
   it('leaves the published quote legible, which is the one deliberate exception', () => {

@@ -269,6 +269,7 @@
     "shareBadge": "Tu parte: {{percent}}",
     "borrowed": "Prestado",
     "stillOwed": "Pendiente de pago",
+    "owedToYou": "Por cobrar",
     "moreActions": "Más acciones",
     "unrealisedGain": "Plusvalía latente",
     "unrealisedLoss": "Minusvalía latente",
@@ -375,6 +376,7 @@
     },
     "showClosedLoans": "Mostrar préstamos cerrados",
     "hideClosedLoans": "Ocultar préstamos cerrados",
+    "allLoansClosed": "Todos sus préstamos están cerrados",
     "reorder": "Reordenar",
     "doneReordering": "Terminar",
     "moveUp": "Subir",
@@ -754,27 +756,13 @@
       "remainingHint": "Saldo restante (máximo por reembolso):"
     },
     "overview": {
-      "title": "Préstamos entre particulares",
-      "subtitle": "Quién debe qué y cómo van las devoluciones.",
-      "totalOutstanding": "Total pendiente",
-      "openLoans": "Préstamos en curso",
       "interestAccrued": "Intereses devengados",
-      "curveTitle": "Pendiente total en 12 meses",
-      "columns": {
-        "borrower": "Prestatario",
-        "remaining": "Pendiente",
-        "repaid": "Devuelto",
-        "status": "Estado",
-        "lastPayment": "Último pago",
-        "expectedBack": "Devolución prevista"
-      },
       "status": {
-        "closed": "Cerrado",
         "behind_one": "{{count}} cuota de retraso",
-        "behind_other": "{{count}} cuotas de retraso",
-        "onTime": "Al día",
-        "noPlan": "Sin plan"
-      }
+        "behind_other": "{{count}} cuotas de retraso"
+      },
+      "interestAccruedHelpLabel": "¿Qué son los intereses devengados?",
+      "interestAccruedHelp": "Los intereses que han generado sus préstamos y que aún no le han pagado."
     },
     "fromTransaction": {
       "action": "Crear un préstamo entre particulares",
@@ -822,6 +810,10 @@
       "simulation": "No se pudo calcular esta previsión.",
       "amount": "El importe debe ser mayor que cero.",
       "paidOn": "La fecha es obligatoria."
+    },
+    "row": {
+      "repaid": "{{pct}} devuelto",
+      "expectedBack": "devolución prevista el {{date}}"
     }
   },
   "scpi": {
@@ -859,11 +851,6 @@
     "edit": "Modificar",
     "save": "Guardar",
     "summary": {
-      "title": "Inversión inmobiliaria indirecta",
-      "gross": "Valor al reembolso",
-      "debt": "Crédito vinculado",
-      "net": "Neto",
-      "hint": "Fuera de la estimación por metro cuadrado. El precio de suscripción no entra en este total.",
       "incomplete": "Una participación sigue usando su último saldo conocido: falta el precio de reembolso."
     },
     "sync": {
@@ -3623,13 +3610,12 @@
       "equityShare": "El {{pct}} del inmueble es realmente tuyo"
     },
     "summary": {
-      "title": "Patrimonio inmobiliario",
-      "gross": "Bruto",
-      "debt": "Deuda",
-      "net": "Neto",
-      "gain": "Plusvalía",
-      "loanToValue": "Ratio de endeudamiento: {{pct}} del valor de los inmuebles",
-      "rentalIncome": "Ingresos por alquiler mensuales:"
+      "net": "Valor neto",
+      "debtShare": "{{pct}} del valor",
+      "netHelpLabel": "¿Qué es el valor neto?",
+      "netHelp": "Lo que es suyo: el valor de sus inmuebles menos el préstamo que queda por pagar.",
+      "gainHelp": "Cuánto valen sus inmuebles por encima de su precio de compra, gastos de adquisición incluidos. Solo es suya cuando vende.",
+      "monthlyRent": "Alquiler al mes"
     },
     "ownership": {
       "title": "Reparto de propiedad",

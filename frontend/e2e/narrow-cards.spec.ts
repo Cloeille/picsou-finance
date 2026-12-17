@@ -20,6 +20,14 @@ async function openRealEstate(page: Page) {
   await page.getByRole('main').getByRole('tab', { name: 'Immobilier', exact: true }).click()
 }
 
+/**
+ * The gain under the Real estate total. Its label is two text runs (the last word is kept with its
+ * help icon), so the figure is found by its fact rather than by the label's text.
+ */
+function realEstateGain(page: Page) {
+  return page.getByRole('main').locator('[data-fact="gain"]')
+}
+
 async function expectWhole(text: Locator) {
   await expect(text).toBeVisible()
   const cut = await text.evaluate(
@@ -282,7 +290,7 @@ test.describe('Two-column cards at 1024px', () => {
 
   test('the real-estate gain fits its card', async ({ page }) => {
     await openRealEstate(page)
-    await expectTextWhole(page, page.getByRole('main').getByText('Plus-value', { exact: true }))
+    await expectTextWhole(page, realEstateGain(page))
   })
 
   test('the credit card figures fit their card', async ({ page }) => {
@@ -307,7 +315,7 @@ test.describe('Phones at 360px', () => {
 
   test('the real-estate gain fits its card', async ({ page }) => {
     await openRealEstate(page)
-    await expectTextWhole(page, page.getByRole('main').getByText('Plus-value', { exact: true }))
+    await expectTextWhole(page, realEstateGain(page))
   })
 
   for (const period of ['Cycle', 'Année']) {

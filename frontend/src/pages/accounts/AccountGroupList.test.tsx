@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import type { Account, AccountType } from '@/types/api'
+import type { Account, AccountType, PeerLoanOverviewEntry } from '@/types/api'
 import { AccountGroupList } from './AccountGroupList'
 import { groupAccountEntries, type AccountEntry } from './account-list'
 
@@ -81,7 +81,7 @@ function renderList(entries: AccountEntry[], props: Partial<Parameters<typeof Ac
     <AccountGroupList
       groups={groupAccountEntries(entries)}
       showHeadings
-      closedIds={new Set()}
+      peerLoans={new Map()}
       {...props}
     />,
   )
@@ -169,6 +169,37 @@ describe('AccountGroupList', () => {
     expect(within(row('Account 1')).getByText(/accounts\.lastValuation/)).toBeInTheDocument()
     expect(within(row('Account 2')).queryByText(/accounts\.lastValuation/)).not.toBeInTheDocument()
     expect(within(row('Account 2')).getByText('property.kind.HOUSE · Lyon')).toBeInTheDocument()
+  })
+
+  it('says how far a loan to a relative is repaid, and flags only a late or closed one', () => {
+    const loan = (accountId: number, entry: Partial<PeerLoanOverviewEntry>): PeerLoanOverviewEntry => ({
+      accountId,
+      name: `Account ${accountId}`,
+      principal: 3000,
+      principalRemaining: 1500,
+      repaidPct: 43,
+      interestAccrued: 0,
+      interestReceived: 0,
+      closedAt: null,
+      ...entry,
+    })
+    const peerLoans = new Map([
+      [1, loan(1, { installmentsBehind: 5, expectedBack: '2027-02-01' })],
+      [2, loan(2, { installmentsBehind: 0 })],
+      [3, loan(3, { repaidPct: 100, closedAt: '2026-11-05', expectedBack: '2026-10-01' })],
+    ])
+    renderList([1, 2, 3].map((id) => entry(account(id, 'PEER_LOAN'))), { peerLoans })
+
+    expect(within(row('Account 1')).getByText('peerLoan.overview.status.behind(count=5)')).toBeInTheDocument()
+    expect(
+      within(row('Account 1')).getByText(/^peerLoan\.row\.repaid\(pct=43\s?%\) · peerLoan\.row\.expectedBack\(date=/),
+    ).toBeInTheDocument()
+    // On time: no state to report, and no date it was never given.
+    expect(within(row('Account 2')).queryByText(/status\.behind/)).not.toBeInTheDocument()
+    expect(within(row('Account 2')).getByText(/^peerLoan\.row\.repaid\(pct=43\s?%\)$/)).toBeInTheDocument()
+    // Closed: the badge says so, and a date to come back no longer applies.
+    expect(within(row('Account 3')).getByText('peerLoan.summary.closed')).toBeInTheDocument()
+    expect(within(row('Account 3')).queryByText(/expectedBack/)).not.toBeInTheDocument()
   })
 
   it('lists a wallet\'s pockets under it, in their own currency, outside the group total', () => {
