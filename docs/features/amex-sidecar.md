@@ -39,6 +39,8 @@ The WebSocket does not go through the HTTP middleware that checks the key (Starl
 
 **Window size follows the client.** A `matchbox-window-manager` (no title bar) runs on the display and keeps Firefox maximised. The web client asks noVNC for `resizeSession`, so Xvnc resizes the desktop to the client's window (SetDesktopSize); without a window manager Firefox would keep its launch size and leave the rest of the screen black. The client sends its layout viewport, not `innerWidth`, so a page zoomed in by iOS does not start a smaller remote screen.
 
+**Paste.** The remote Firefox has its own clipboard, so noVNC's Ctrl+V would paste nothing. On a PC the client keeps Ctrl+V (⌘V on a Mac) from noVNC, releases the modifier already sent to Xvnc, and lets the browser paste into a hidden textarea; the `text/plain` part is typed into the remote page one keysym per character, then the canvas takes the keyboard back. Non-text content is ignored. On a phone, a paste into the keyboard bar's input is forwarded the same way. The clipboard is read only on the user's paste, and the text is neither stored nor logged.
+
 **One viewer, one profile at a time.** A new `/remote/view` socket for an attempt closes the previous one (1008). `start`, `cancel` and `forget` of one profile are serialized and wait for the previous Firefox to finish stopping before the profile is reused or deleted; `forget` also waits for a start in flight and answers 500 if the directory cannot be deleted (a missing directory is fine).
 
 Cookie values, account tokens, URL query strings and payloads are never logged. A cookie value appears nowhere but in the `sessionState` handed to the backend.

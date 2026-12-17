@@ -73,7 +73,19 @@ function keysym(char: string): number {
 }
 
 function typeText(rfb: RFB | null, text: string) {
-  for (const char of text) rfb?.sendKey(keysym(char))
+  for (const char of text.replace(/\r\n?/g, '\n')) {
+    if (char === '\n') rfb?.sendKey(KEY_ENTER)
+    else if (char === '\t') rfb?.sendKey(KEY_TAB)
+    else rfb?.sendKey(keysym(char))
+  }
+}
+
+/** The canvas takes the keyboard back this long after Ctrl+V if no paste came (an empty clipboard). */
+const PASTE_FALLBACK_MS = 300
+
+/** Ctrl+V, ⌘V on a Mac, with or without Shift. */
+function isPasteShortcut(event: KeyboardEvent): boolean {
+  return (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'v'
 }
 
 /**
@@ -98,6 +110,7 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
   const { t } = useTranslation()
   const screenRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const pasteRef = useRef<HTMLTextAreaElement>(null)
   const rfbRef = useRef<RFB | null>(null)
   const composing = useRef(false)
   const coarse = useIsTouchDevice()
@@ -357,6 +370,42 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
     return () => input.removeEventListener('beforeinput', onBeforeInput)
   }, [showBar])
 
+  // PC paste. noVNC would send Ctrl+V to the remote Firefox, whose clipboard is empty: the shortcut is kept
+  // from noVNC and the focus moves to a hidden textarea, an editable target every browser pastes into. Its
+  // text is typed into the remote page, then the canvas takes the keyboard back. A browser that still pastes
+  // on the canvas (Safari routes ⌘V through its Edit menu, later) is caught on the screen element. The
+  // clipboard is read only on this paste, and the text goes nowhere else.
+  useEffect(() => {
+    const screen = screenRef.current
+    const sink = pasteRef.current
+    if (!screen || !sink) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const rfb = rfbRef.current
+      if (!rfb || !isPasteShortcut(event)) return
+      event.stopPropagation()
+      // Ctrl or ⌘ is already down on the remote: release it, or the pasted letters arrive as shortcuts.
+      rfb._keyboard._allKeysUp()
+      sink.focus({ preventScroll: true })
+      setTimeout(() => {
+        if (document.activeElement === sink) rfbRef.current?.focus({ preventScroll: true })
+      }, PASTE_FALLBACK_MS)
+    }
+    const onPaste = (event: ClipboardEvent) => {
+      event.preventDefault()
+      const text = event.clipboardData?.getData('text/plain')
+      if (text) typeText(rfbRef.current, text)
+      rfbRef.current?.focus({ preventScroll: true })
+    }
+    screen.addEventListener('keydown', onKeyDown, true)
+    screen.addEventListener('paste', onPaste)
+    sink.addEventListener('paste', onPaste)
+    return () => {
+      screen.removeEventListener('keydown', onKeyDown, true)
+      screen.removeEventListener('paste', onPaste)
+      sink.removeEventListener('paste', onPaste)
+    }
+  }, [])
+
   const keepFocus = (event: React.PointerEvent) => event.preventDefault()
   const toggleBar = () => {
     if (barOpen) {
@@ -377,6 +426,7 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
         className="touch-none overflow-hidden bg-black"
         style={{ width: viewport.width, height: viewport.height }}
       />
+      <textarea ref={pasteRef} aria-hidden tabIndex={-1} autoComplete="off" spellCheck={false} className="sr-only" />
       <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-col items-start gap-2">
         {phase !== 'live' && (
           <p className="rounded-lg bg-background/90 px-3 py-1.5 text-xs text-muted-foreground" role="status">

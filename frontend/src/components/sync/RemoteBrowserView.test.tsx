@@ -14,6 +14,7 @@ const { instances, FakeRFB } = vi.hoisted(() => {
     focusOnClick = true
     sendKey = vi.fn()
     focus = vi.fn()
+    _keyboard = { _allKeysUp: vi.fn() }
     _sendMouse = vi.fn()
     disconnect = vi.fn()
     listeners: Record<string, Listener[]> = {}
@@ -487,6 +488,90 @@ describe('RemoteBrowserView', () => {
       expect(last().focus).not.toHaveBeenCalled()
       last().emit('connect')
       expect(last().focus).toHaveBeenCalledTimes(1)
+    })
+
+    describe('paste', () => {
+      /** Stands in for noVNC's canvas: the element that has the keyboard, with noVNC's own listener on it. */
+      function renderWithCanvas() {
+        renderScreen()
+        const canvas = document.createElement('canvas')
+        const noVncKeydown = vi.fn()
+        canvas.addEventListener('keydown', noVncKeydown)
+        screen.getByLabelText('sync.remoteView.screen').appendChild(canvas)
+        return { canvas, noVncKeydown }
+      }
+
+      function paste(target: Element, data: Record<string, string>) {
+        const event = new Event('paste', { bubbles: true, cancelable: true })
+        Object.defineProperty(event, 'clipboardData', { value: { getData: (type: string) => data[type] ?? '' } })
+        target.dispatchEvent(event)
+        return event
+      }
+
+      it('types a pasted string into the remote, each character in order', () => {
+        const { canvas, noVncKeydown } = renderWithCanvas()
+        fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true })
+        expect(noVncKeydown).not.toHaveBeenCalled()
+        expect(last()._keyboard._allKeysUp).toHaveBeenCalledTimes(1)
+        const sink = document.activeElement as HTMLTextAreaElement
+        expect(sink.tagName).toBe('TEXTAREA')
+
+        const event = paste(sink, { 'text/plain': 'Ab9!é€x' })
+
+        expect(event.defaultPrevented).toBe(true)
+        expect(last().sendKey.mock.calls).toEqual([[0x41], [0x62], [0x39], [0x21], [0xe9], [0x010020ac], [0x78]])
+        expect(sink.value).toBe('')
+        expect(last().focus).toHaveBeenCalledWith({ preventScroll: true })
+      })
+
+      it('sends a line break as Enter and a tab as Tab', () => {
+        const { canvas } = renderWithCanvas()
+        fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true })
+        paste(document.activeElement as Element, { 'text/plain': 'a\tb\r\n' })
+        expect(last().sendKey.mock.calls).toEqual([[0x61], [0xff09], [0x62], [0xff0d]])
+      })
+
+      it('types a paste the browser still sends to the canvas, once', () => {
+        const { canvas } = renderWithCanvas()
+        paste(canvas, { 'text/plain': 'ok' })
+        expect(last().sendKey.mock.calls).toEqual([[0x6f], [0x6b]])
+      })
+
+      it('gives the keyboard back to the canvas when no paste comes', () => {
+        const { canvas } = renderWithCanvas()
+        fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true })
+        expect(document.activeElement?.tagName).toBe('TEXTAREA')
+        last().focus.mockClear()
+        act(() => vi.advanceTimersByTime(299))
+        expect(last().focus).not.toHaveBeenCalled()
+        act(() => vi.advanceTimersByTime(1))
+        expect(last().focus).toHaveBeenCalledWith({ preventScroll: true })
+      })
+
+      it('takes ⌘V on a Mac the same way', () => {
+        const { canvas, noVncKeydown } = renderWithCanvas()
+        fireEvent.keyDown(canvas, { key: 'v', metaKey: true })
+        expect(noVncKeydown).not.toHaveBeenCalled()
+        expect(last()._keyboard._allKeysUp).toHaveBeenCalledTimes(1)
+        expect(document.activeElement?.tagName).toBe('TEXTAREA')
+      })
+
+      it('ignores a clipboard without text', () => {
+        const { canvas } = renderWithCanvas()
+        fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true })
+        paste(document.activeElement as Element, { 'image/png': 'binary' })
+        expect(last().sendKey).not.toHaveBeenCalled()
+      })
+
+      it('leaves every other key to noVNC', () => {
+        const { canvas, noVncKeydown } = renderWithCanvas()
+        canvas.focus()
+        fireEvent.keyDown(canvas, { key: 'v' })
+        fireEvent.keyDown(canvas, { key: 'c', ctrlKey: true })
+        fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true, altKey: true })
+        expect(noVncKeydown).toHaveBeenCalledTimes(3)
+        expect(last()._keyboard._allKeysUp).not.toHaveBeenCalled()
+      })
     })
 
     it('sizes the screen to the window minus the title bar, nothing reserved below', () => {
