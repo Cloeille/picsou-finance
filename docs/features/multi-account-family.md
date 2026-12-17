@@ -1,6 +1,6 @@
 # Feature: Multi-account family system
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -71,6 +71,14 @@ also reads manual shares through member-scoped batch lookups, so stale or manual
 corrupted `shared_resource` rows are omitted instead of leaking another member's
 account or goal.
 
+In Settings → Family (« Partage avec le foyer ») each kind has a three-way choice (Privé /
+Tout partager / Choisir) saved at once, with « Annuler » in the notification. « Choisir »
+starts from what was shared until then: from « Tout partager » every account that sharing
+covered is ticked (hidden ones are not, as `ALL` leaves them out), so switching takes
+nothing away by itself. A tick is written to the query cache before the request leaves and
+the next tick reads that cache, so two quick ticks both land; a refused save refetches the
+server's value and says so in a notification.
+
 The `FamilyViewService` aggregates shared data for the family dashboard. The shared net
 worth leaves out a Revolut pocket whose parent wallet is also listed, since the parent's
 balance already carries it (see `revolut-sidecar.md`, pocket nesting); the pocket keeps its
@@ -78,10 +86,10 @@ own card. A pocket shared without its wallet still counts.
 
 ### Profile activation flow
 
-1. Admin creates a managed profile (no login). From the **Admin → Members** section
-   the "Create user" button does steps 1–2 in one geste (profile + login), then
-   shows the activation link; *Settings → Family* still creates a bare profile.
-2. Admin clicks "Create login" → generates an activation token stored on `AppUser`.
+1. Admin creates a managed profile (no login). In **Settings → Members and access**,
+   « Ajouter un membre » asks whether the member gets their own access (steps 1–2 in one
+   go, profile + login, then the activation link) or stays a managed profile.
+2. Admin picks « Créer un accès » in the member's menu → generates an activation token stored on `AppUser`.
    The login **username is derived from the display name** ("Jean Dupont" →
    `jean.dupont`, slugified + made unique with a `.N` suffix) instead of the legacy
    `member_<id>`. See `UsernameDeriver` (extracted from `FamilyService`, also used for SSO
@@ -216,8 +224,8 @@ requesterMemberId)` keeps only two guards so the instance stays usable:
    (`PESSIMISTIC_WRITE`) while counting, the same lock the SSO role sync takes, so a deletion
    and a concurrent SSO demotion cannot remove the last two admins.
 
-Frontend: both member-management UIs (`frontend/src/pages/admin/sections/MembersSection.tsx` and
-`frontend/src/pages/settings/FamilySettingsPage.tsx`) show the delete action for any non-self member.
+Frontend: Members and access (`frontend/src/pages/admin/sections/MembersSection.tsx`, the one
+member-management screen) offers deletion for every managed member other than the admin themselves.
 Because deletion of an **activated** member is irreversible and destroys private
 data, the shared `ConfirmDialog` is given a `confirmPhrase` (the member's display
 name) that the admin must retype before the destructive call is enabled.
@@ -255,7 +263,8 @@ Step 3 is critical: without it, the next request would fail because the old JWT 
 - `frontend/src/lib/reset-client-state.ts` — `resetClientState(queryClient)`: resets profile-store + clears the Query cache; the one shared auth-boundary reset
 - `frontend/src/features/auth/hooks.ts` — `useLogout` calls `resetClientState` (logout side)
 - `frontend/src/features/mfa/hooks.ts` — `useLoginWithRememberMe` / `useVerifyMfa` call `resetClientState` before writing the new identity (login side)
-- `frontend/src/pages/settings/FamilySettingsPage.tsx` — member management + sharing config UI
+- `frontend/src/pages/settings/FamilySettingsPage.tsx` — sharing of accounts and goals, and for an admin the way to Members and access
+- `frontend/src/pages/admin/sections/MembersSection.tsx` — member management (see [admin-page.md](./admin-page.md))
 - `frontend/src/pages/family/FamilyDashboardPage.tsx` — shared overview
 - `frontend/src/pages/activation/ActivationPage.tsx` — activation flow for new members
 - `frontend/src/pages/settings/sections/AccountCard.tsx` — username change in a dialog, from Settings → Profile
@@ -299,10 +308,10 @@ Admin selects their own account
 
 - **LazyInitializationException**: With `open-in-view: false`, any entity with `@ManyToOne(fetch = LAZY)` that gets serialized directly by a controller will 500. All lazy relation fields have `@JsonIgnore` as a safeguard. New entities with lazy relations MUST add `@JsonIgnore`.
 - **PG native enum columns**: PostgreSQL enum types (`sharing_level`, `requisition_status`, `account_type`) require `@JdbcTypeCode(SqlTypes.NAMED_ENUM)` + `columnDefinition`. Without it, Hibernate sends a varchar and PG rejects the INSERT/UPDATE.
-- **Admin-only endpoints**: `FamilyController` member management methods call `requireAdmin()`. If a non-admin hits these, they get 403, and the global Axios interceptor turns any GET 403 into a full-app redirect to `/error/403`. The frontend must therefore **never call these for non-admins**: `FamilySettingsPage` renders `MemberManagement` only when `isAdmin`, and admin pages sit under `RequireAdmin`. Regression: a non-admin's first login used to fire `/api/family/members` from the sidebar → 403 → `/error/403`.
+- **Admin-only endpoints**: `FamilyController` member management methods call `requireAdmin()`. If a non-admin hits these, they get 403, and the global Axios interceptor turns any GET 403 into a full-app redirect to `/error/403`. The frontend must therefore **never call these for non-admins**: `FamilySettingsPage` lists no members (it only links an admin to Members and access), and admin pages sit under `RequireAdmin`. Regression: a non-admin's first login used to fire `/api/family/members` from the sidebar → 403 → `/error/403`.
 - **Stale auth store**: The frontend caches user info (including role) at login time. Changing role in DB requires re-login to take effect in the UI.
 - **Username change requires token rotation**: `PATCH /api/auth/username` must re-issue the JWT cookies. If you only update the DB row, the existing tokens still carry the old username — the filter can't find the user → immediate 401 on next request.
-- **`isIndependent` in frontend must include `managed`**: The display logic for a member's status in `FamilySettingsPage` uses `isIndependent = member.managed && member.hasLogin && member.activated`. Without `managed`, admin users (who are also `hasLogin && activated`) would show "Compte indépendant" instead of "Administrateur".
+- **A member's status tests `managed` first**: `memberStatus` in `MemberSummary.tsx` returns Administrator for `!managed` before looking at `activated`. Admins are also `hasLogin && activated`; testing those first would label them as an active access.
 - **Member deletion cascades everything — but order matters**: `FamilyService.deleteMember(id, requesterMemberId)` must delete the loaded `AppUser` **before** the member. `AppUser.member` is a non-nullable `@OneToOne`; deleting the member while a managed `AppUser` still references it makes Hibernate throw `TransientObjectException` at flush (before any SQL), so the DB `ON DELETE CASCADE` never runs. After the `AppUser` is removed, `memberRepository.delete(member)` cascades the rest (accounts, goals, sessions…) at the DB level. A Mockito `InOrder` test (`FamilyServiceTest.deleteMember_withLogin_deletesUserBeforeMember`) locks the ordering; a true flush test isn't possible because the PG-specific schema (`TIMESTAMPTZ`, native enums) won't replay on H2 (see "Member deletion" and `docs/conventions/testing.md`). Only two 403 guards remain — self-delete and last-admin (see "Member deletion"). Activated members are deletable (the old "cannot delete an activated member" rule was removed). The frontend requires retyping the display name (`ConfirmDialog confirmPhrase`) before deleting an activated member, and surfaces any backend error inside the dialog via `formatApiError` (see `docs/conventions/error-handling.md`).
 - **Cannot impersonate independent members or peer admins**: `Auth::effective_member` returns 403 when an admin's `?memberId=X` targets any activated user, any `ADMIN` user (even when deactivated during `ADMIN_RECOVERY_ENABLED=true`), any user with a password set, or any non-managed profile other than themselves. The sidebar switcher hides them via `selectSwitchableMembers`, but the backend is the authoritative guard — never rely on the frontend filter alone.
 - **Yahoo Finance null closes**: Yahoo can return `null` in historical price arrays for non-trading days. Must check `close == null` before unboxing to avoid NPE.
@@ -315,6 +324,7 @@ Admin selects their own account
 - `HistoryServiceTest` — history scoped by memberId, incl. `buildHistory_rejectsAccountsOwnedByAnotherMember` and `buildHistory_rejectsNullMemberId`
 - `api-client.test.ts` (frontend) — `?memberId` is attached only for admins, never for a non-admin with a stale `activeMemberId`
 - `frontend/src/features/mfa/hooks.test.ts` (frontend) — login-side `resetClientState`: wipes the cache + impersonation target on a non-MFA login and on MFA verify, and performs **no** reset on the `mfaRequired` branch
+- `frontend/src/pages/settings/FamilySettingsPage.test.tsx` — the way to Members and access for an admin only, « Choisir » starting from what « Tout partager » covered (hidden accounts left out), a change saved at once and put back by « Annuler », two quick ticks both kept, a refused save reported and rolled back
 - `UsernameDeriverTest` — username derivation; `ActivationServiceTest` — the shared activation sink
 - `AdminIdentityControllerTest` — admin unlink of a member's SSO identities
 - `FamilyServiceTest` — activation/reset, `hasPassword`/`ssoLinked`, and **member deletion**:

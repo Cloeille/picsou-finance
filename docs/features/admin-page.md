@@ -1,6 +1,6 @@
 # Feature: Admin Page (instance settings)
 
-> Last updated: 2026-12-16 (the page became sections of Settings; `/admin` redirects)
+> Last updated: 2026-12-17 (Members and access in Astryx: an add dialog that asks about access, a menu per member)
 
 ## Context
 
@@ -10,13 +10,15 @@ toggle integrations on/off without editing rows in `app_setting` by hand. The Ad
 page exposes those same `SetupService` writers behind a role-gated `/admin` route so
 a self-host admin can reconfigure the instance from the browser.
 
-The page also surfaces a **Members** section that lets the admin **create a user**
-(name field + "Create user" button — provisions a managed profile *and* its login
-in one step, then shows the activation link to share), see every family member with
-their display name and login (username), invite a managed profile via a one-shot
-activation link, reset an active user's password by sending the same
-`/activate/{token}` link with a fresh token, and delete a non-activated managed
-profile. The actions reuse `FamilyService` writers behind the existing
+The page also surfaces a **Members** section. « Ajouter un membre » opens a dialog that
+asks for a name and whether the member gets **their own access** (a managed profile *and*
+its login in one step, then a window with the activation link to pass on) or stays a
+**profile managed by the administrator** (no login, one can be created later). Each member
+row says who they are and how they reach Picsou (login, the sign-in methods with the
+provider's own name, two-factor, or why there is no access), and a menu per member
+creates or renews the activation link, resets a password by sending the same
+`/activate/{token}` link with a fresh token, turns off two-factor, unlinks the provider
+account and deletes a managed profile. The actions reuse `FamilyService` writers behind the existing
 `/api/family/**` admin gate (`requireAdmin()`).
 
 The login **username is derived from the display name** ("Jean Dupont" →
@@ -83,12 +85,13 @@ Frontend:
 - `frontend/src/pages/admin/sections/IntegrationsSection.tsx` — five hardcoded keys
   (`enablebanking, boursobank, traderepublic, finary, crypto`) toggled via
   `useToggleIntegration`.
-- `frontend/src/pages/admin/sections/MembersSection.tsx` — create-user form (name
-  + "Create user" button) on top, then the list of family members with avatar,
-  display name, login, derived status; per-member actions: create / regenerate
-  activation link, reset password, reset 2FA, delete. Generated/activation link is
-  shown inline with a copy button; no email is sent (self-hosted, admin transmits
-  manually).
+- `frontend/src/pages/admin/sections/MembersSection.tsx` — Astryx card whose header holds
+  « Ajouter un membre »; the add dialog (`DialogForm`, a `RadioList` for own access vs
+  managed profile); one row per member (`MemberSummary`: avatar, name, status badge, login,
+  sign-in methods, two-factor) with a `MoreMenu` of the actions the member allows (none on
+  oneself, removals after a divider in red); the link window (`CopyValue`, the full URL to
+  pass on, valid 7 days); confirmations named after the member. No email is sent
+  (self-hosted, the admin transmits the link).
 - `frontend/src/features/family/hooks.ts` — `useCreateUserWithLogin` chains
   `createMember` + `generateActivationLink` (one loading/error state, returns the
   activation link); plus `useFamilyMembers`, `useDeleteMember`,
@@ -217,9 +220,9 @@ admin role only).
   (`updateDisplayName`) does **not** change an already-issued login username; that's
   intentional (a login identifier is stable). The slug uses only `[a-z0-9.]`, a
   subset of the `[A-Za-z0-9._-]` setup pattern, so it's always a legal username.
-- **"Create user" is two chained requests, not atomic.** If the second call
-  (`/activate`) fails after the profile is created, you get a managed profile with no
-  login — recoverable from the same screen via the per-member "Create login" button.
+- **Adding a member with their own access is two chained requests, not atomic.** If the
+  second call (`/activate`) fails after the profile is created, you get a managed profile
+  with no login — recoverable from the same screen via the member's « Créer un accès ».
   No new backend endpoint was added precisely to reuse this idempotent recovery path.
 - **Shared `adminKeys.settings()` query must not wipe dirty forms.** Because every admin
   mutation (keypair generate/import, sync schedule, AI settings, telemetry) invalidates
@@ -251,6 +254,11 @@ admin role only).
   pins the connector's wiring against a local HTTP server, successful and failed answers alike.
   The writer was once dropped by a merge conflict resolution, and was missing again in the Rust
   port: the panel stayed empty without a failing test.
+- `frontend/src/pages/admin/sections/MembersSection.test.tsx` — the rows name the sign-in
+  methods with the provider (and fall back to "SSO"), no actions on oneself, adding with an
+  access shows the full link while a managed profile mints none, creating access and
+  resetting a password show their links, a managed profile deletes after a plain
+  confirmation while a member who signed in needs their name typed, and the unlink flows.
 - `frontend/src/pages/admin/sections/EnableBankingDebugSection.test.tsx` — the raw-data warning
   in the dialog and at the top of the export.
 - `frontend/src/pages/admin/sections/EnableBankingSection.test.tsx` and

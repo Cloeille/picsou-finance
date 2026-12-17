@@ -1,6 +1,6 @@
 # Feature: SSO login (OIDC), alongside passwords
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -163,7 +163,9 @@ Active only when SSO is enabled and `SSO_ADMIN_GROUP` is set (`SsoProperties.adm
 - An admin can remove every identity of another member
   (`DELETE /api/admin/members/{memberId}/identities`, no proof, not on themselves). It bumps the
   member's `tv` and revokes their series. Self-targeting returns a 403 ProblemDetail with
-  `code=SELF_UNLINK_FORBIDDEN`; the admin UI hides this action for the current member.
+  `code=SELF_UNLINK_FORBIDDEN`; the admin UI hides this action for the current member. It names
+  the action and the member's sign-in methods after the provider (`providerName` from
+  `GET /api/auth/sso`), and says "SSO" only when that name cannot be read.
 - A password reset does not remove linked identities: the member can still sign in with the IdP
   after it. If the IdP account is the thing to cut off, the admin removes the identities with
   `DELETE /api/admin/members/{memberId}/identities`.

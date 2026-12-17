@@ -1,11 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
-import { CodeBlock } from '@astryxdesign/core/CodeBlock'
 import { Dialog } from '@astryxdesign/core/Dialog'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
@@ -13,9 +12,10 @@ import { Selector } from '@astryxdesign/core/Selector'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { Check, Copy, Key, Plus, Prohibit } from '@phosphor-icons/react'
+import { Key, Plus, Prohibit } from '@phosphor-icons/react'
 import { CardHeader } from '@/components/shared/CardHeader'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
+import { CopyValue } from '@/components/shared/CopyValue'
 import { DialogActions, DialogForm, DialogLayout } from '@/components/shared/DialogForm'
 import { useAccessKeys, useCreateAccessKey, useRevokeAccessKey } from '@/features/accessKeys/hooks'
 import { READ_SCOPES, WRITE_SCOPES, scopeI18nKey } from '@/features/accessKeys/scopes'
@@ -216,43 +216,6 @@ function KeyRow({ accessKey, onRevoke }: { accessKey: AccessKey; onRevoke: () =>
         />
       )}
     </ActionRow>
-  )
-}
-
-/** A value to paste elsewhere (the server address, a new key) with a button that copies it. */
-function CopyValue({ value, copyLabel }: { value: string; copyLabel: string }) {
-  const { t } = useTranslation()
-  const [copied, setCopied] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopied(true)
-      if (timer.current) clearTimeout(timer.current)
-      timer.current = setTimeout(() => setCopied(false), 1500)
-    } catch {
-      // No clipboard over plain HTTP: the value stays on screen to select by hand.
-    }
-  }
-
-  return (
-    <div className="@container min-w-0">
-      <div className="flex min-w-0 flex-col gap-2 @[30rem]:flex-row @[30rem]:items-center">
-        <div className="min-w-0 flex-1">
-          {/* Its own copy icon off: the labelled button beside it says what it copies. */}
-          <CodeBlock code={value} hasLanguageLabel={false} hasCopyButton={false} isWrapped size="sm" width="100%" />
-        </div>
-        <Button
-          label={copied ? t('accessKeys.copied') : copyLabel}
-          icon={<Icon icon={copied ? Check : Copy} />}
-          variant="secondary"
-          onClick={() => void copy()}
-          className="picsou-touch-hit shrink-0"
-        />
-      </div>
-    </div>
   )
 }
 

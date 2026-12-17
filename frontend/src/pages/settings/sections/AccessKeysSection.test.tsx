@@ -292,7 +292,7 @@ describe('AccessKeysSection', () => {
       fireEvent.click(screen.getByRole('button', { name: ak.copyEndpoint }))
     })
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/mcp`)
-    expect(screen.getByRole('button', { name: ak.copied })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: en.common.copied })).toBeInTheDocument()
   })
 
   it('revokes the key the member confirmed', async () => {

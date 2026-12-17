@@ -375,7 +375,7 @@ All UIs are mobile-responsive (per repo convention).
 **Frontend (modified):**
 - `frontend/src/pages/login/LoginPage.tsx` — add Remember Me checkbox; on `requires2fa=true` redirect to `/login/mfa`.
 - `frontend/src/pages/settings/SettingsPage.tsx` — add Security section.
-- `frontend/src/pages/admin/sections/MembersSection.tsx` — "Disable 2FA" action when target has it enabled.
+- `frontend/src/pages/admin/sections/MembersSection.tsx` — « Désactiver la double authentification » in the member's menu when they have it on (never on oneself), confirmed in a dialog named after them.
 - `App.tsx` / router — add `/login/mfa` route (anonymous-accessible).
 - `frontend/src/i18n/locales/{fr,en,de,es}.json` — all MFA strings (every locale kept in sync).
 

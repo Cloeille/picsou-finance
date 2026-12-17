@@ -127,15 +127,6 @@ handlers.set(key('GET', '/auth/sign-in-methods'), () => ({
   hasPassword: true, mfaEnabled: demoMfa.enabled, identities: [], ssoEnabled: false, providerName: 'SSO', adminGroupManaged: false,
 }))
 
-// Family — the sidebar profile switcher fetches members on every authenticated
-// route, so an unhandled call here (which would fall back to `{}`) breaks the
-// whole shell via `members.filter`. Return a small, realistic family: the demo
-// admin (not switchable) plus one managed member the admin can impersonate.
-handlers.set(key('GET', '/family/members'), () => [
-  { id: 1, displayName: 'Demo', avatarColor: '#6366f1', managed: false, hasLogin: true, activated: true, loginName: 'demo', mfaEnabled: false, hasPassword: true, ssoLinked: false },
-  { id: 2, displayName: 'Léa', avatarColor: '#ec4899', managed: true, hasLogin: false, activated: false, loginName: null, mfaEnabled: false, hasPassword: false, ssoLinked: false },
-])
-
 // Dashboard
 handlers.set(key('GET', '/dashboard'), () => mockDashboard(_demoAccounts))
 
@@ -2236,8 +2227,39 @@ handlers.set(key('GET', '/oauth2/consent-info'), (config) => {
     state: config.params?.state ?? null,
   }
 })
-// Family (solo demo profile: no managed members, a small shared view)
-handlers.set(key('GET', '/family/members'), () => [])
+// Family: the demo administrator and one profile they keep, so Members and access has rows to act
+// on. One list backs list/create/delete, replaced on each change (in memory, reset on reload).
+type DemoMember = {
+  id: number; displayName: string; avatarColor: string; managed: boolean; hasLogin: boolean
+  activated: boolean; loginName: string | null; mfaEnabled: boolean; hasPassword: boolean; ssoLinked: boolean
+}
+let demoMembers: DemoMember[] = [
+  { id: 1, displayName: 'Demo', avatarColor: '#10b981', managed: false, hasLogin: true, activated: true, loginName: 'demo', mfaEnabled: false, hasPassword: true, ssoLinked: false },
+  { id: 2, displayName: 'Jane Doe', avatarColor: '#10b981', managed: true, hasLogin: false, activated: false, loginName: null, mfaEnabled: false, hasPassword: false, ssoLinked: false },
+]
+handlers.set(key('GET', '/family/members'), () => demoMembers)
+handlers.set(key('POST', '/family/members'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const member: DemoMember = {
+    id: Math.max(0, ...demoMembers.map((m) => m.id)) + 1,
+    displayName: String(body.displayName ?? ''),
+    avatarColor: '#10b981',
+    managed: true, hasLogin: false, activated: false, loginName: null,
+    mfaEnabled: false, hasPassword: false, ssoLinked: false,
+  }
+  demoMembers = [...demoMembers, member]
+  return member
+})
+// The links a real server would mint: the activation page with a token that never activates.
+handlers.set(key('POST', '/family/members/:id/activate'), (_config, { id }) => {
+  demoMembers = demoMembers.map((m) => (String(m.id) === id ? { ...m, hasLogin: true } : m))
+  return { activationLink: '/activate/demo-activation-token' }
+})
+handlers.set(key('POST', '/family/members/:id/reset-password'), () => ({ resetLink: '/activate/demo-reset-token' }))
+handlers.set(key('DELETE', '/family/members/:id'), (_config, { id }) => {
+  demoMembers = demoMembers.filter((m) => String(m.id) !== id)
+  return null
+})
 // Read from the same fixtures as every other page, so a shared account keeps its name and balance.
 handlers.set(key('GET', '/family/dashboard'), () => {
   const sharedAccounts = _demoAccounts.filter(a => a.id === 1 || a.id === 2).map(a => ({
@@ -2254,13 +2276,28 @@ handlers.set(key('GET', '/family/dashboard'), () => {
     totalSharedNetWorth: sharedAccounts.reduce((sum, a) => sum + a.balanceEur, 0),
   }
 })
+// Sharing per kind of resource, replaced on each save so the refetch after it shows the choice
+// rather than undoing it (in memory, reset on reload).
+type DemoSharing = { sharingLevel: 'NONE' | 'ALL' | 'MANUAL'; sharedResourceIds: number[] }
+let demoSharing: Record<string, DemoSharing> = {
+  ACCOUNT: { sharingLevel: 'ALL', sharedResourceIds: [-1] },
+  GOAL: { sharingLevel: 'ALL', sharedResourceIds: [-1] },
+}
 handlers.set(key('GET', '/family/sharing'), (config) => {
-  const params = (config.params ?? {}) as { resourceType?: string }
-  return {
-    resourceType: params.resourceType ?? 'ACCOUNT',
-    sharingLevel: 'ALL',
-    sharedResourceIds: [],
+  const resourceType = String((config.params as { resourceType?: string } | undefined)?.resourceType ?? 'ACCOUNT')
+  return { resourceType, ...(demoSharing[resourceType] ?? { sharingLevel: 'NONE', sharedResourceIds: [] }) }
+})
+handlers.set(key('PUT', '/family/sharing'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const level = body.sharingLevel as DemoSharing['sharingLevel']
+  demoSharing = {
+    ...demoSharing,
+    [body.resourceType]: {
+      sharingLevel: level,
+      sharedResourceIds: level === 'ALL' ? [-1] : level === 'MANUAL' ? [...(body.sharedResourceIds ?? [])] : [],
+    },
   }
+  return null
 })
 
 handlers.set(key('GET', '/finary/configured'), () => true)

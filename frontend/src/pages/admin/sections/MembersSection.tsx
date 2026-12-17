@@ -1,284 +1,292 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link as LinkIcon, Key, Trash, Copy, Check, DotsThree, ShieldSlash, LinkBreak, UserPlus } from '@phosphor-icons/react'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
+import { Icon } from '@astryxdesign/core/Icon'
+import { MoreMenu } from '@astryxdesign/core/MoreMenu'
+import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { Key, Link as LinkIcon, LinkBreak, ShieldSlash, Trash, UserPlus } from '@phosphor-icons/react'
+import { CardHeader } from '@/components/shared/CardHeader'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { formatApiError } from '@/lib/errors'
-import { useAuthStore } from '@/stores/auth-store'
+import { CopyValue } from '@/components/shared/CopyValue'
+import { DialogActions, DialogForm, DialogLayout } from '@/components/shared/DialogForm'
 import type { FamilyMemberItem } from '@/features/family/api'
 import {
-  useFamilyMembers,
+  useCreateMember,
   useCreateUserWithLogin,
   useDeleteMember,
+  useFamilyMembers,
   useGenerateActivationLink,
   useResetMemberPassword,
 } from '@/features/family/hooks'
 import { useAdminForceDisableMfa } from '@/features/mfa/hooks'
+import { useSsoInfo } from '@/features/sso/hooks'
+import { formatApiError } from '@/lib/errors'
+import { useAuthStore } from '@/stores/auth-store'
 import { MemberSummary } from './MemberSummary'
 import { UnlinkSsoDialog } from './UnlinkSsoDialog'
 
-type GeneratedLink = { memberId: number; url: string } | null
+/** A link for a member to open: the one that activates their access, or a new password's. */
+interface MemberLink {
+  name: string
+  kind: 'activation' | 'reset'
+  url: string
+}
 
+/**
+ * The member a confirmation is about, kept once it is cleared so the title keeps the name while
+ * the dialog fades out.
+ */
+function useLastMember(member: FamilyMemberItem | null) {
+  const [last, setLast] = useState(member)
+  if (member && member !== last) setLast(member)
+  return member ?? last
+}
+
+/**
+ * The household's members for an administrator: who they are, how they sign in, and what can be
+ * done for each (an access, a new password, turning off two-factor, unlinking a provider account,
+ * deletion). Adding a member asks whether they get their own access or stay a profile the
+ * administrator keeps.
+ */
 export function MembersSection() {
   const { t } = useTranslation()
   const currentUser = useAuthStore((s) => s.user)
   const { data: members, isLoading } = useFamilyMembers()
-  const createUser = useCreateUserWithLogin()
+  // The provider's own name ("Google") rather than "SSO": the word members know it by.
+  const { data: sso } = useSsoInfo()
+  const provider = sso?.providerName || 'SSO'
   const deleteMember = useDeleteMember()
   const generateActivation = useGenerateActivationLink()
   const resetPassword = useResetMemberPassword()
   const forceDisableMfa = useAdminForceDisableMfa()
 
-  const [newName, setNewName] = useState('')
-  const [link, setLink] = useState<GeneratedLink>(null)
-  const [copied, setCopied] = useState(false)
-  const [deletingId, setDeletingId] = useState<number | null>(null)
-  const [resetMfaId, setResetMfaId] = useState<number | null>(null)
-  const [unlinkSsoMember, setUnlinkSsoMember] = useState<FamilyMemberItem | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [link, setLink] = useState<MemberLink | null>(null)
+  const [deleting, setDeleting] = useState<FamilyMemberItem | null>(null)
+  const [resettingMfa, setResettingMfa] = useState<FamilyMemberItem | null>(null)
+  const [unlinking, setUnlinking] = useState<FamilyMemberItem | null>(null)
+  const shownDeleting = useLastMember(deleting)
+  const shownResettingMfa = useLastMember(resettingMfa)
 
-  function showLink(memberId: number, path: string) {
-    setLink({ memberId, url: `${window.location.origin}${path}` })
-    setCopied(false)
+  function showLink(member: FamilyMemberItem, kind: MemberLink['kind'], path: string) {
+    setLink({ name: member.displayName, kind, url: `${window.location.origin}${path}` })
   }
 
-  function handleCreateUser() {
-    const displayName = newName.trim()
-    if (!displayName) return
-    createUser.mutate(
-      { displayName },
-      {
-        onSuccess: ({ member, activationLink }) => {
-          showLink(member.id, activationLink)
-          setNewName('')
-        },
-      },
-    )
-  }
-
-  async function handleCopy() {
-    if (!link) return
-    try {
-      await navigator.clipboard.writeText(link.url)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard may be unavailable in non-https dev contexts; user can select-copy */
+  function menuItems(m: FamilyMemberItem): DropdownMenuOption[] {
+    const isSelf = m.id === currentUser?.memberId
+    const access: DropdownMenuOption[] = []
+    if (m.managed && !m.activated) {
+      access.push({
+        label: m.hasLogin ? t('admin.members.regenerateLink') : t('admin.members.createLogin'),
+        icon: <Icon icon={LinkIcon} />,
+        isDisabled: generateActivation.isPending,
+        onClick: () => generateActivation.mutate(m.id, { onSuccess: (d) => showLink(m, 'activation', d.activationLink) }),
+      })
     }
-  }
-
-  function handleConfirmDelete() {
-    if (deletingId == null) return
-    deleteMember.mutate(deletingId, {
-      onSuccess: () => setDeletingId(null),
-    })
-  }
-
-  function handleConfirmResetMfa() {
-    if (resetMfaId == null) return
-    forceDisableMfa.mutate(resetMfaId, {
-      onSuccess: () => setResetMfaId(null),
-    })
+    if (m.activated && !isSelf) {
+      access.push({
+        label: t('admin.members.resetPassword'),
+        icon: <Icon icon={Key} />,
+        isDisabled: resetPassword.isPending,
+        onClick: () => resetPassword.mutate(m.id, { onSuccess: (d) => showLink(m, 'reset', d.resetLink) }),
+      })
+    }
+    // What takes something away from the member comes after a divider, in red.
+    const removal: DropdownMenuOption[] = []
+    if (m.mfaEnabled && !isSelf) {
+      removal.push({ label: t('admin.members.resetMfa'), icon: <Icon icon={ShieldSlash} />, variant: 'destructive', onClick: () => setResettingMfa(m) })
+    }
+    if (m.ssoLinked && !isSelf) {
+      removal.push({ label: t('admin.members.unlinkSso', { provider }), icon: <Icon icon={LinkBreak} />, variant: 'destructive', onClick: () => setUnlinking(m) })
+    }
+    if (m.managed && !isSelf) {
+      removal.push({ label: t('admin.members.delete'), icon: <Icon icon={Trash} />, variant: 'destructive', onClick: () => setDeleting(m) })
+    }
+    return access.length > 0 && removal.length > 0 ? [...access, { type: 'divider' }, ...removal] : [...access, ...removal]
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base font-semibold">
-          {t('admin.members.title')}
-        </CardTitle>
-        <CardDescription>{t('admin.members.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Input
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') handleCreateUser() }}
-            placeholder={t('admin.members.createUserPlaceholder')}
-            disabled={createUser.isPending}
-          />
+    <Card padding={5}>
+      <CardHeader
+        title={t('admin.members.title')}
+        hint={t('admin.members.description')}
+        actions={
           <Button
-            onClick={handleCreateUser}
-            disabled={!newName.trim() || createUser.isPending}
-            className="shrink-0"
-          >
-            <UserPlus className="size-4" />
-            {t('admin.members.createUser')}
-          </Button>
-        </div>
-
-        {isLoading ? (
-          <p className="text-sm text-muted-foreground">{t('admin.members.loading')}</p>
-        ) : !members || members.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t('admin.members.noMembers')}</p>
-        ) : (
-          <ul className="@container divide-y rounded-lg border">
-            {members.map((m) => {
-              const isSelf = m.id === currentUser?.memberId
-              const canManageLogin = m.managed && !m.activated
-              const canResetPassword = m.activated && !isSelf
-              const canResetMfa = m.mfaEnabled && !isSelf
-              const canUnlinkSso = m.ssoLinked && !isSelf
-              const canDelete = !isSelf && m.managed
-              const hasPrimaryActions = canManageLogin || canResetPassword
-              const hasDestructiveActions = canResetMfa || canUnlinkSso || canDelete
-
-              return (
-                <li
-                  key={m.id}
-                  className="flex items-center justify-between gap-3 p-3"
-                >
-                  <MemberSummary member={m} isSelf={isSelf} />
-
-                  {(hasPrimaryActions || hasDestructiveActions) && (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          className="shrink-0 text-muted-foreground hover:text-foreground"
-                          aria-label={t('common.actionsFor', { name: m.displayName })}
-                        >
-                          <DotsThree className="size-4" aria-hidden="true" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        {canManageLogin && (
-                          <DropdownMenuItem
-                            disabled={generateActivation.isPending}
-                            onSelect={() => {
-                              generateActivation.mutate(m.id, {
-                                onSuccess: (d) => showLink(m.id, d.activationLink),
-                              })
-                            }}
-                          >
-                            <LinkIcon className="size-4" aria-hidden="true" />
-                            {m.hasLogin
-                              ? t('admin.members.regenerateLink')
-                              : t('admin.members.createLogin')}
-                          </DropdownMenuItem>
-                        )}
-                        {canResetPassword && (
-                          <DropdownMenuItem
-                            disabled={resetPassword.isPending}
-                            onSelect={() => {
-                              resetPassword.mutate(m.id, {
-                                onSuccess: (d) => showLink(m.id, d.resetLink),
-                              })
-                            }}
-                          >
-                            <Key className="size-4" aria-hidden="true" />
-                            {t('admin.members.resetPassword')}
-                          </DropdownMenuItem>
-                        )}
-                        {hasPrimaryActions && hasDestructiveActions && <DropdownMenuSeparator />}
-                        {canResetMfa && (
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onSelect={() => setResetMfaId(m.id)}
-                          >
-                            <ShieldSlash className="size-4" aria-hidden="true" />
-                            {t('admin.members.resetMfa')}
-                          </DropdownMenuItem>
-                        )}
-                        {canUnlinkSso && (
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onSelect={() => setUnlinkSsoMember(m)}
-                          >
-                            <LinkBreak className="size-4" aria-hidden="true" />
-                            {t('admin.members.unlinkSso')}
-                          </DropdownMenuItem>
-                        )}
-                        {canDelete && (
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onSelect={() => setDeletingId(m.id)}
-                          >
-                            <Trash className="size-4" aria-hidden="true" />
-                            {t('admin.members.delete')}
-                          </DropdownMenuItem>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        )}
-
-        {link && (
-          <div className="rounded-lg border bg-muted p-3 space-y-2">
-            <p className="text-sm font-medium">{t('admin.members.linkLabel')}</p>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <code className="flex-1 break-all rounded-xl bg-background px-3 py-2 text-sm">
-                {link.url}
-              </code>
-              <Button size="sm" variant="outline" onClick={handleCopy}>
-                {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                {copied ? t('admin.members.copied') : t('admin.members.copyLink')}
-              </Button>
-            </div>
-          </div>
-        )}
-      </CardContent>
-
-      <ConfirmDialog
-        open={deletingId !== null}
-        onOpenChange={(o) => {
-          if (!o && !deleteMember.isPending) {
-            setDeletingId(null)
-            deleteMember.reset()
-          }
-        }}
-        title={t('admin.members.deleteConfirmTitle')}
-        description={t('admin.members.deleteConfirmDesc')}
-        onConfirm={handleConfirmDelete}
-        loading={deleteMember.isPending}
-        error={deleteMember.isError ? formatApiError(deleteMember.error, t) : undefined}
-        variant="destructive"
-        // Activated members own private data; require retyping their name.
-        confirmPhrase={
-          members?.find((m) => m.id === deletingId)?.activated
-            ? members.find((m) => m.id === deletingId)?.displayName
-            : undefined
+            label={t('admin.members.add')}
+            icon={<Icon icon={UserPlus} />}
+            variant="primary"
+            size="sm"
+            onClick={() => setAdding(true)}
+            className="picsou-touch-hit"
+          />
         }
       />
 
+      {isLoading ? (
+        <Skeleton height={64} />
+      ) : !members || members.length === 0 ? (
+        <Text type="supporting" color="secondary">{t('admin.members.noMembers')}</Text>
+      ) : (
+        <ul className="divide-y divide-border">
+          {members.map((m) => {
+            const items = menuItems(m)
+            return (
+              <li key={m.id} className="flex items-start gap-3 py-4 first:pt-0 last:pb-0">
+                <MemberSummary member={m} isSelf={m.id === currentUser?.memberId} provider={provider} />
+                {items.length > 0 && (
+                  <MoreMenu
+                    label={t('common.actionsFor', { name: m.displayName })}
+                    items={items}
+                    size="sm"
+                    alignment="end"
+                    presentation="adaptive"
+                    className="picsou-touch-hit shrink-0"
+                  />
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+
+      <Dialog isOpen={adding} onOpenChange={(open) => { if (!open) setAdding(false) }} width={520} padding={6} purpose="form">
+        {/* Mounted only while open: each opening starts from an empty form. */}
+        {adding && (
+          <AddMemberForm
+            onClose={() => setAdding(false)}
+            onCreatedWithLink={(member, path) => {
+              setAdding(false)
+              showLink(member, 'activation', path)
+            }}
+          />
+        )}
+      </Dialog>
+
+      <Dialog isOpen={link !== null} onOpenChange={(open) => { if (!open) setLink(null) }} width={520} padding={6} purpose="info">
+        {link && (
+          <DialogLayout
+            title={t(link.kind === 'activation' ? 'admin.members.activationTitle' : 'admin.members.resetTitle', { name: link.name })}
+            subtitle={t(link.kind === 'activation' ? 'admin.members.activationHint' : 'admin.members.resetHint', { name: link.name })}
+            onClose={() => setLink(null)}
+            footer={
+              <DialogActions>
+                <Button label={t('common.done')} variant="primary" onClick={() => setLink(null)} className="picsou-touch-hit" />
+              </DialogActions>
+            }
+          >
+            <CopyValue value={link.url} copyLabel={t('admin.members.copyLink')} />
+          </DialogLayout>
+        )}
+      </Dialog>
+
       <ConfirmDialog
-        open={resetMfaId !== null}
+        open={deleting !== null}
+        onOpenChange={(o) => {
+          if (!o && !deleteMember.isPending) {
+            setDeleting(null)
+            deleteMember.reset()
+          }
+        }}
+        title={t('admin.members.deleteConfirmTitle', { name: shownDeleting?.displayName ?? '' })}
+        description={t('admin.members.deleteConfirmDesc')}
+        confirmLabel={t('admin.members.delete')}
+        onConfirm={() => {
+          if (deleting) deleteMember.mutate(deleting.id, { onSuccess: () => setDeleting(null) })
+        }}
+        loading={deleteMember.isPending}
+        error={deleteMember.isError ? formatApiError(deleteMember.error, t) : undefined}
+        variant="destructive"
+        // A member who signed in owns private data: retyping their name guards against a slip.
+        confirmPhrase={shownDeleting?.activated ? shownDeleting.displayName : undefined}
+      />
+
+      <ConfirmDialog
+        open={resettingMfa !== null}
         onOpenChange={(o) => {
           if (!o && !forceDisableMfa.isPending) {
-            setResetMfaId(null)
+            setResettingMfa(null)
             forceDisableMfa.reset()
           }
         }}
-        title={t('admin.members.resetMfaConfirmTitle')}
+        title={t('admin.members.resetMfaConfirmTitle', { name: shownResettingMfa?.displayName ?? '' })}
         description={t('admin.members.resetMfaConfirmDesc')}
-        onConfirm={handleConfirmResetMfa}
+        confirmLabel={t('admin.members.resetMfa')}
+        onConfirm={() => {
+          if (resettingMfa) forceDisableMfa.mutate(resettingMfa.id, { onSuccess: () => setResettingMfa(null) })
+        }}
         loading={forceDisableMfa.isPending}
         error={forceDisableMfa.isError ? formatApiError(forceDisableMfa.error, t) : undefined}
         variant="destructive"
       />
 
-      <UnlinkSsoDialog member={unlinkSsoMember} onClose={() => setUnlinkSsoMember(null)} />
+      <UnlinkSsoDialog member={unlinking} provider={provider} onClose={() => setUnlinking(null)} />
     </Card>
+  )
+}
+
+type Access = 'login' | 'managed'
+
+function AddMemberForm({
+  onClose,
+  onCreatedWithLink,
+}: {
+  onClose: () => void
+  onCreatedWithLink: (member: FamilyMemberItem, activationPath: string) => void
+}) {
+  const { t } = useTranslation()
+  const createWithLogin = useCreateUserWithLogin()
+  const createManaged = useCreateMember()
+  const [name, setName] = useState('')
+  const [access, setAccess] = useState<Access>('login')
+  // The name first, but not on a phone: its keyboard would hide the choice under it.
+  const [coarsePointer] = useState(() => window.matchMedia('(pointer: coarse)').matches)
+  const mutation = access === 'login' ? createWithLogin : createManaged
+
+  function submit() {
+    const displayName = name.trim()
+    if (!displayName) return
+    if (access === 'login') {
+      createWithLogin.mutate({ displayName }, { onSuccess: ({ member, activationLink }) => onCreatedWithLink(member, activationLink) })
+    } else {
+      createManaged.mutate({ displayName }, { onSuccess: onClose })
+    }
+  }
+
+  return (
+    <DialogForm
+      title={t('admin.members.add')}
+      subtitle={t('admin.members.addDescription')}
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel={t('common.add')}
+      submitting={mutation.isPending}
+      canSubmit={!!name.trim()}
+      error={mutation.isError ? formatApiError(mutation.error, t) : null}
+    >
+      <TextInput
+        label={t('admin.members.displayName')}
+        value={name}
+        onChange={setName}
+        width="100%"
+        hasAutoFocus={!coarsePointer}
+        {...({ maxLength: 100 } as Record<string, unknown>)}
+      />
+      {/* Each choice's radio on its label: Astryx centres it on the label and the two-line hint. */}
+      <RadioList
+        label={t('admin.members.accessLabel')}
+        value={access}
+        onChange={(value) => setAccess(value as Access)}
+        containerClassName="[&_.astryx-item]:items-start"
+      >
+        <RadioListItem value="login" label={t('admin.members.accessLogin')} description={t('admin.members.accessLoginHint')} />
+        <RadioListItem value="managed" label={t('admin.members.accessManaged')} description={t('admin.members.accessManagedHint')} />
+      </RadioList>
+    </DialogForm>
   )
 }

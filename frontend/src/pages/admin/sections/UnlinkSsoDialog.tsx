@@ -7,12 +7,14 @@ import { formatSsoApiError } from '@/features/sso/errors'
 import { useAdminUnlinkIdentities } from '@/features/sso/hooks'
 
 interface UnlinkSsoDialogProps {
-  /** The member whose SSO identities to remove; the dialog is open while it is set. */
+  /** The member whose provider accounts to remove; the dialog is open while it is set. */
   member: FamilyMemberItem | null
+  /** The sign-in provider's name, as members know it ("Google"). */
+  provider: string
   onClose: () => void
 }
 
-export function UnlinkSsoDialog({ member, onClose }: UnlinkSsoDialogProps) {
+export function UnlinkSsoDialog({ member, provider, onClose }: UnlinkSsoDialogProps) {
   const { t } = useTranslation()
   const unlink = useAdminUnlinkIdentities()
   // Keeps the name in the title while the dialog fades out after `member` is cleared.
@@ -32,7 +34,7 @@ export function UnlinkSsoDialog({ member, onClose }: UnlinkSsoDialogProps) {
       onError: err => {
         // The confirmation that would show the error has closed: report it where it stays visible.
         if (openMemberId.current === target.id) return
-        toast.error(t('admin.members.unlinkSsoFailed', { name: target.displayName }), {
+        toast.error(t('admin.members.unlinkSsoFailed', { name: target.displayName, provider }), {
           description: formatSsoApiError(err, t),
         })
       },
@@ -51,9 +53,9 @@ export function UnlinkSsoDialog({ member, onClose }: UnlinkSsoDialogProps) {
     <ConfirmDialog
       open={member !== null}
       onOpenChange={handleOpenChange}
-      title={t('admin.members.unlinkSsoTitle', { name: shown?.displayName ?? '' })}
-      description={t('admin.members.unlinkSsoDescription')}
-      confirmLabel={t('admin.members.unlinkSso')}
+      title={t('admin.members.unlinkSsoTitle', { name: shown?.displayName ?? '', provider })}
+      description={t('admin.members.unlinkSsoDescription', { provider })}
+      confirmLabel={t('admin.members.unlinkSso', { provider })}
       onConfirm={() => {
         if (member) confirm(member)
       }}
