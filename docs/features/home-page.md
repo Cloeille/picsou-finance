@@ -1,6 +1,6 @@
 # Feature: Home page
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -21,7 +21,11 @@ queries): three columns from about 1040 px of content, two from about 670 px, on
   the figure, its change over the period named with that period ("+40 444 € (+15,9 %) over 12
   months"), the curve (`ValueChart`, shared with the accounts page) and, when there is debt, what the member owns, owes and
   repays each month. The change is the figure minus the first reading inside the period. With
-  fewer than two readings, no change is claimed and no curve is drawn.
+  fewer than two readings, no change is claimed and no curve is drawn. On the wide grid the card
+  ends level with the to-do and month cards beside it: the curve takes the room that column
+  leaves over (220 px at least), so no blank band sits under the balance sheet, and the balance
+  sheet's figures share the card in thirds once it is 576 px wide (a container query, like the
+  grid). Narrower, owned and owed take halves and the monthly repayments their own row.
 - **To do** (`TodoCard`, built by `buildTodo` in `home-todo.ts`), in order of urgency: one line for
   every failed bank connection (opens the sync dialog), the transactions to categorize (links to
   `/budget/transactions?show=toReview`), the recurring payments detection found and nobody has
@@ -121,7 +125,9 @@ goalSummaries ─► GoalsCard          liabilities ─► LiabilitiesCard
 - `chart-axis.test.tsx` — calendar ticks and labels, day ticks on midnights and hour ticks on
   whole hours; `ValueChart.test.tsx` adds the hour to the tooltip of a day's curve
 - e2e: `auth.spec.ts`, `app-shell-scroll.spec.ts` wait for "Patrimoine net"; `narrow-cards.spec.ts`
-  checks the bottom cards whole at 768 px
+  checks the bottom cards whole at 768 px; `home-wealth-card.spec.ts` checks at 1440 px that a
+  taller to-do column grows the curve rather than a blank band under the balance sheet, that the
+  balance sheet takes the card in thirds, and at 375 px that the repayments take their own row
 
 ## Links
 
