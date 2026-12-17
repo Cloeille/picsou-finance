@@ -1,6 +1,6 @@
 # Feature: Add Account Modal
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -173,7 +173,7 @@ the name and the country (or "insurer"), and the list scrolls into view as it ap
 form scrolls inside its dialog. When the provider covers more than one country, a **Country**
 field sits beside the bank field (under it on a phone). It is an Astryx `Selector` fed by
 `useBankCountryOptions` (`frontend/src/features/sync/bank-countries.ts`), the hook behind
-`BankCountrySelect`: a Radix select's list would open behind the Astryx dialog, out of reach.
+`BankCountrySelect`, itself an Astryx `Selector` since 2026-12-17.
 
 ### The form itself
 

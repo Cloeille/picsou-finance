@@ -171,7 +171,7 @@ export function GoalForm({
             />
           </div>
           <section className="flex flex-col gap-1" aria-labelledby="goal-accounts-title">
-            <Text weight="medium" id="goal-accounts-title">{t('goals.includedAccounts')}</Text>
+            <Text weight="medium" color="secondary" id="goal-accounts-title">{t('goals.includedAccounts')}</Text>
             <Text type="supporting" color="secondary">{t('goals.form.accountsHint')}</Text>
             {accountGroups.map(({ group, accounts: groupAccounts }, groupIndex) => (
               <div key={group} className="mt-2 flex flex-col">

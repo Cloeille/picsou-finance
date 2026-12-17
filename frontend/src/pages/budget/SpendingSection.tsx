@@ -200,8 +200,8 @@ export function SpendingSection() {
         <Card padding={5}>
           <CardTitleRow
             title={t('budget.flow.breakdown')}
-            // The period choice keeps its own edge: the title row's link offset is for a ghost link.
-            action={<span className="ms-3 flex"><PeriodToggle value={period} onChange={setPeriod} /></span>}
+            action={<PeriodToggle value={period} onChange={setPeriod} />}
+            isActionGhost={false}
           />
           <div className="-mx-3 flex flex-col gap-0.5">
             {breakdown.data.categories.length === 0 ? (

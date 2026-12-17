@@ -63,8 +63,8 @@ export function SavingsCard() {
     <Card padding={5}>
       <CardTitleRow
         title={t('budget.savings.title')}
-        // The period choice keeps its own edge: the title row's link offset is for a ghost link.
-        action={<span className="ms-3 flex"><PeriodToggle value={period} onChange={setPeriod} /></span>}
+        action={<PeriodToggle value={period} onChange={setPeriod} />}
+        isActionGhost={false}
       />
       {body}
     </Card>

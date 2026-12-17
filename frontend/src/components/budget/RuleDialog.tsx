@@ -222,9 +222,10 @@ function RuleWordPicker({
               </div>
             </div>
 
-            <div className="flex flex-col items-start gap-2">
-              {/* Shown for sight; the control carries the same words as its name. */}
-              <Text weight="medium" aria-hidden>{t('budget.rule.matchMode')}</Text>
+            <div className="flex flex-col items-start gap-1">
+              {/* Shown for sight, as an Astryx field label is drawn and spaced; the control
+                  carries the same words as its name. */}
+              <Text weight="medium" color="secondary" aria-hidden>{t('budget.rule.matchMode')}</Text>
               <SegmentedControl
                 label={t('budget.rule.matchMode')}
                 value={matchType}

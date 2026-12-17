@@ -101,7 +101,9 @@ export function InstitutionSearch({ onConnect, connecting, layout, initialQuery 
             hasAutoFocus={modal && initialQuery === ''}
           />
         </div>
-        <BankCountrySelect value={country} onChange={setCountry} silentFallback compact className="w-full sm:w-40" />
+        <div className="w-full sm:w-40">
+          <BankCountrySelect value={country} onChange={setCountry} silentFallback isLabelHidden={modal} />
+        </div>
       </div>
 
       {enableBankingNotConfigured && (

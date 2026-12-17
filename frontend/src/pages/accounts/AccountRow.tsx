@@ -166,20 +166,31 @@ function useAccountSubtitle(account: Account, showType: boolean): string {
  */
 function PeerLoanProgress({ loan }: { loan: PeerLoanOverviewEntry }) {
   const { t } = useTranslation()
+  const behind = !loan.closedAt && loan.installmentsBehind != null ? loan.installmentsBehind : 0
   const parts = [
     t('peerLoan.row.repaid', { pct: formatPercent(loan.repaidPct, { fractionDigits: 0 }) }),
     !loan.closedAt && loan.expectedBack && t('peerLoan.row.expectedBack', { date: formatLocalDate(loan.expectedBack) }),
   ]
   // Plain text flow: on a phone the date part alone is wider than the column, so keeping each
-  // part whole would only add a third line.
-  return <span>{parts.filter(Boolean).join(' · ')}</span>
+  // part whole would only add a third line. A delay comes first, in red on a line of its own,
+  // the one state worth a colour (a loan on time says nothing): as a badge it was cut to
+  // « 5 échéances de ret… » at 360px, and joined to the line by « · » the dot could open the next.
+  return (
+    <span className="flex flex-col">
+      {behind > 0 && (
+        <span className="font-medium text-destructive">{t('peerLoan.overview.status.behind', { count: behind })}</span>
+      )}
+      <span>{parts.filter(Boolean).join(' · ')}</span>
+    </span>
+  )
 }
 
 interface AccountRowProps {
   account: Account
   /**
    * A loan to a relative, as the overview describes it: a closed one is still listed under
-   * Receivables, with a badge; one behind its plan says by how many instalments.
+   * Receivables, with a badge; one behind its plan says by how many instalments, in red, at the
+   * head of the line under its name.
    */
   peerLoan?: PeerLoanOverviewEntry
   /** While the member arranges the list: the controls take the amount's place, the row no link. */
@@ -215,10 +226,6 @@ export function AccountRow({ account, peerLoan, controls, faded = false, showTyp
             />
           )}
           {peerLoan?.closedAt && <Badge label={t('peerLoan.summary.closed')} />}
-          {/* A delay is the one state worth a colour; a loan on time says nothing. */}
-          {!peerLoan?.closedAt && peerLoan?.installmentsBehind != null && peerLoan.installmentsBehind > 0 && (
-            <Badge variant="error" label={t('peerLoan.overview.status.behind', { count: peerLoan.installmentsBehind })} />
-          )}
         </span>
       }
       description={

@@ -1,6 +1,6 @@
 # Feature: Savings livrets (interest projection)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 > Status: **Implemented** (shipped 2026-06-28).
 
 ## Context
@@ -211,12 +211,18 @@ for any account that has a `savings_interest_config` row.
 
 ### Frontend
 
-**`SavingsConfigSection.tsx`** (`frontend/src/features/savings/SavingsConfigSection.tsx`):
-- Product selector, annual rate input, gross/net toggle (hidden for regulated products), tax rate
-  input (shown only for COMMERCIAL + GROSS), optional ceiling field.
-- Projection card below the config form, shown only once a config is saved. Displays YTD estimate,
-  full-year projection, and next capitalisation date. Includes a disclaimer tooltip.
-- Mobile-responsive grid (single-column on narrow viewports, three-column on `sm+`).
+**`SavingsConfigSection.tsx`** (`frontend/src/features/savings/SavingsConfigSection.tsx`), two
+Astryx cards:
+- **Interest first**, once a rate is saved: so far this year, over the year and the next payment
+  date, an Astryx `MetadataList` (three columns, one on a phone with each label above its figure).
+  A skeleton holds its place while it loads.
+- **The rate** under it: the product (an adaptive `Selector`), the annual rate, then "Le taux est"
+  brut or net (a `SegmentedControl`, hidden for a regulated livret, whose rate field says its
+  interest is not taxed), the tax rate when a commercial rate is gross (30 % flat tax by default),
+  and the optional ceiling. Figures are written in the reader's language ("2,4", not "2.4").
+- A field that blocks says why under itself after the first press of Save; Save is never
+  disabled. Saving shows « Taux enregistré. ». Removing the rate asks nothing: « Taux retiré. »
+  comes with Annuler, which saves the previous rate again.
 
 **`isSavings` gate** (`AccountDetailPage.tsx`):
 ```ts
@@ -343,7 +349,7 @@ projection against it.
   404 when no config for projection.
 
 **Frontend:**
-- `frontend/src/features/savings/savings.test.tsx` — component tests for `SavingsConfigSection`.
+- `frontend/src/features/savings/savings.test.tsx` — component tests for `SavingsConfigSection`: the interest card's skeleton and figures, the regulated and commercial forms, the rate in French, the error under the rate after a press with nothing sent, and a removal undone from its notification.
 
 ## Links
 

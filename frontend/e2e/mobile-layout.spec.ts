@@ -84,6 +84,31 @@ test.describe('Phone layout (360px)', () => {
     })
   }
 
+  // A label ended with an ellipsis is as lost as one past the edge: a filter read « Tous les
+  // comp… », an operation's account « Compte Cou… ». The ellipsis on a control or a list row is
+  // the shape that took (text-overflow, not overflow), so this looks for it in main.
+  for (const [path, label] of [
+    ['/budget/transactions', 'Filtres'],
+    ['/budget/subscriptions', 'Récurrents'],
+    ['/budget/envelopes', 'Loisirs'],
+    ['/accounts', 'Comptes courants'],
+    ['/goals', 'Apport immobilier'],
+  ] as const) {
+    test(`no label ends in an ellipsis on ${path}`, async ({ page }) => {
+      await open(page, path)
+      await expect(page.getByRole('main').getByText(label).first()).toBeVisible()
+      const cut = await page.getByRole('main').evaluate((main) =>
+        [...main.querySelectorAll<HTMLElement>('*')]
+          .filter((el) => {
+            const box = el.getBoundingClientRect()
+            return box.width > 1 && getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1
+          })
+          .map((el) => el.innerText.trim().slice(0, 40)),
+      )
+      expect(cut).toEqual([])
+    })
+  }
+
   test('goal names are shown in full, not cut with an ellipsis', async ({ page }) => {
     const isCut = (el: HTMLElement) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1
     await open(page, '/goals')
@@ -184,7 +209,17 @@ test.describe('Phone layout (360px)', () => {
     })
   }
 
-  test('keyboard-focused Button, Switch, Selector, and Input show a focus ring', async ({ page }) => {
+  test('keyboard-focused Button, Switch, Selector, and date range show a focus ring', async ({ page }) => {
+    // The width of the ring a field's frame draws around its focused control, 0 while none shows.
+    // The ring is an inset shadow that eases in over 125 ms, hence the polling callers.
+    const insetRing = (locator: Locator, frame: string) =>
+      locator.evaluate((el, frameSelector) => {
+        const style = getComputedStyle(el.closest(frameSelector)!)
+        const spread = /0px 0px 0px (\d+(?:\.\d+)?)px inset/.exec(style.boxShadow)
+        const visible = spread != null && !style.boxShadow.startsWith('rgba(0, 0, 0, 0)')
+        return el.matches(':focus-visible') && visible ? parseFloat(spread[1]!) : 0
+      }, frame)
+
     const readOutline = async (locator: ReturnType<Page['locator']>) => {
       await expect(locator).toBeVisible()
       await locator.focus()
@@ -219,26 +254,17 @@ test.describe('Phone layout (360px)', () => {
 
     const selector = main.getByRole('combobox').first()
     await selector.focus()
-    // The frame's ring is an inset shadow that eases in over 125 ms.
-    await expect
-      .poll(() =>
-        selector.evaluate((el) => {
-          const frame = getComputedStyle(el.closest('.astryx-selector')!)
-          const spread = /0px 0px 0px (\d+(?:\.\d+)?)px inset/.exec(frame.boxShadow)
-          const visible = spread != null && !frame.boxShadow.startsWith('rgba(0, 0, 0, 0)')
-          return el.matches(':focus-visible') && visible ? parseFloat(spread[1]!) : 0
-        }),
-      )
-      .toBeGreaterThanOrEqual(2)
+    await expect.poll(() => insetRing(selector, '.astryx-selector')).toBeGreaterThanOrEqual(2)
 
-    // The page's own inputs are the bounds of a chosen range; the search is an Astryx field, which
-    // draws its focus on its frame (see design-guardrails.test.ts).
+    // A chosen range of dates is an Astryx DateRangeInput: its button takes the focus and the frame
+    // around it draws the ring, the same inset shadow as the Selector's. Tab from the period choice
+    // reaches it the way a keyboard user does.
     await open(page, '/budget/transactions')
     await page.getByRole('main').getByRole('radio', { name: 'Dates' }).click()
-    const inputState = await readOutline(page.getByRole('main').locator('[data-slot="input"]:not([disabled])').first())
-    expect(inputState.focusVisible, 'input should match :focus-visible').toBe(true)
-    expect(inputState.outlineStyle, 'input outlineStyle').not.toBe('none')
-    expect(inputState.outlineWidth, 'input outlineWidth').toBeGreaterThanOrEqual(2)
+    await page.keyboard.press('Tab')
+    const range = page.getByRole('main').getByRole('button', { name: /^Dates des opérations/ })
+    await expect(range).toBeFocused()
+    await expect.poll(() => insetRing(range, '.astryx-date-range-input')).toBeGreaterThanOrEqual(2)
 
     // The page's main action, an Astryx Button: Astryx draws its own ring, held to the same 2px.
     await open(page, '/accounts')

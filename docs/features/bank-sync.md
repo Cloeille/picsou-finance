@@ -1,6 +1,6 @@
 # Feature: Bank Sync
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 > **Status (1.3.0).** Enable Banking is the only provider. The Powens adapter of
 > the Java backend was experimental and untested, and was not carried over to the
@@ -347,8 +347,8 @@ Every public method of `EnableBankingBankConnector` maps **all** provider failur
 `BankSyncTab` shows the connected banks first, then "Add a bank" with the PSD2 note and the
 search, as wide as the other connectors' sign-in panels. With no connection the search stands
 alone. Each connection row gives its state in words
-beside a dot (red only for a failure or a bank that shared no account, amber for an expired
-consent) and a quiet delete button that asks first. Under the name come the named actions the
+beside a dot (red only for a failure or a bank that shared no account, the theme's grey warning
+for an expired consent) and a quiet delete button that asks first. Under the name come the named actions the
 state allows: Retry and Reconnect for a failure, Reconnect for an expired consent or a bank that
 shared nothing, and the problem report for the two failures. Coming back from the bank shows a
 waiting card; a failed return, a failed connection start or a failed retry shows one error card
@@ -714,7 +714,7 @@ Known gaps (#664 follow-ups):
 - `RequisitionLifecycleWriter.java` -- Independent transaction checkpoints for consumed OAuth sessions and retryable failures
 - `backend-rs/src/sync/enable_banking/` -- REST endpoints under `/api/sync/`
 - `backend-rs/src/sync/enable_banking/requisitions.rs` -- Tracks connection lifecycle (CREATED/LINKED/FAILED)
-- `frontend/src/components/shared/BankCountrySelect.tsx` -- Country picker, populated from `GET /api/sync/countries`
+- `frontend/src/components/shared/BankCountrySelect.tsx` -- Country picker, an Astryx `Selector` (a bottom sheet on a phone) populated from `GET /api/sync/countries`; its label hides with the search's in the add-account dialog, and a list it could not load shows as a warning under the field
 - `frontend/src/features/sync/bank-countries.ts` -- `useBankCountryOptions`, the ordered countries and the snap to the first one, shared by `BankCountrySelect` and the account form's Astryx country field
 
 ### Flow

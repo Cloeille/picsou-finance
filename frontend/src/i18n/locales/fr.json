@@ -1,7 +1,7 @@
 {
   "common": {
     "actions": "Actions",
-    "loading": "Chargement...",
+    "loading": "Chargement…",
     "add": "Ajouter",
     "save": "Enregistrer",
     "cancel": "Annuler",
@@ -20,7 +20,6 @@
       "serverError": "Une erreur est survenue de notre côté. Veuillez réessayer.",
       "network": "Impossible de joindre Picsou. Vérifiez votre connexion et réessayez."
     },
-    "dateHint": "jj/mm/aaaa",
     "search": "Rechercher",
     "noResults": "Aucun résultat",
     "retry": "Réessayer",
@@ -232,8 +231,6 @@
   },
   "transactions": {
     "account": "Compte",
-    "filterFrom": "Du",
-    "filterTo": "Au",
     "allAccounts": "Tous les comptes",
     "allCategories": "Toutes les catégories",
     "empty": "Aucune opération sur cette période.",
@@ -1473,10 +1470,15 @@
       "hideDiagram": "Masquer le diagramme"
     },
     "detail": {
-      "back": "Retour aux dépenses",
-      "total": "Total de la période",
       "subcategories": "Par sous-catégorie",
-      "empty": "Aucune transaction dans cette catégorie sur la période.",
+      "spent_one": "Dépensé en {{count}} opération.",
+      "spent_other": "Dépensé en {{count}} opérations.",
+      "spentNet_one": "Dépensé en {{count}} opération, remboursements déduits.",
+      "spentNet_other": "Dépensé en {{count}} opérations, remboursements déduits.",
+      "received_one": "Reçu en {{count}} opération.",
+      "received_other": "Reçu en {{count}} opérations.",
+      "own": "Directement dans {{name}}",
+      "empty": "Aucune opération dans cette catégorie sur la période.",
       "error": "Impossible de charger le détail de la catégorie.",
       "notFound": "Catégorie introuvable."
     },
@@ -1716,7 +1718,12 @@
       "filedMany_one": "{{count}} opération classée dans {{category}}",
       "filedMany_other": "{{count}} opérations classées dans {{category}}",
       "undone": "Classement annulé",
-      "showMore": "Afficher {{count}} de plus"
+      "showMore": "Afficher {{count}} de plus",
+      "dates": "Dates des opérations",
+      "filters": "Filtres",
+      "filtersCount": "Filtres ({{count}})",
+      "seeOperations": "Voir les opérations",
+      "clearFilters": "Effacer les filtres"
     }
   },
   "addAccount": {
@@ -1892,7 +1899,7 @@
       "passcode": "Code d'accès",
       "remember": "Mémoriser mes identifiants (chiffrés)",
       "sync": "Synchroniser Revolut",
-      "syncing": "Synchronisation en cours...",
+      "syncing": "Synchronisation en cours…",
       "connected": "Connecté",
       "forget": "Oublier les identifiants",
       "lastSync": "Dernière synchronisation",
@@ -3123,7 +3130,7 @@
     "mfaEnrollStep1Title": "Confirmez votre mot de passe",
     "mfaEnrollStep1Desc": "Saisissez à nouveau votre mot de passe pour activer la double authentification.",
     "mfaEnrollStep2Title": "Scannez le QR code",
-    "mfaEnrollStep2Desc": "Ouvrez votre application d'authentification (Google Authenticator, Authy, 1Password...) et scannez ce QR code.",
+    "mfaEnrollStep2Desc": "Ouvrez votre application d'authentification (Google Authenticator, Authy, 1Password…) et scannez ce QR code.",
     "mfaEnrollSecretManual": "Ou saisissez cette clé manuellement :",
     "mfaEnrollStep3Title": "Vérifiez le code",
     "mfaEnrollStep3Desc": "Saisissez le code à 6 chiffres affiché par l'application pour confirmer la configuration.",
@@ -3757,10 +3764,18 @@
       "title": "Famille",
       "sharedNetWorth": "Patrimoine partagé",
       "sharedAccounts": "Comptes partagés",
-      "noSharedAccounts": "Aucun compte partagé pour l'instant.",
+      "noSharedAccounts": "Chaque membre choisit les comptes qu'il partage, dans Gérer le partage.",
       "sharedGoals": "Objectifs partagés",
-      "noSharedGoals": "Aucun objectif partagé pour l'instant.",
-      "contributions": "Contributions"
+      "noSharedGoals": "Chaque membre choisit les objectifs qu'il partage, dans Gérer le partage.",
+      "contributions": "Qui a versé combien",
+      "manageSharing": "Gérer le partage",
+      "error": "La vue du foyer n'a pas pu être chargée.",
+      "netWorthHint_one": "La somme du compte que les membres du foyer partagent.",
+      "netWorthHint_other": "La somme des {{count}} comptes que les membres du foyer partagent.",
+      "netWorthEmpty": "Aucun compte n'est encore partagé dans le foyer.",
+      "goalOwner": "Objectif de {{name}}",
+      "goalOf": "sur {{target}}",
+      "goalProgress": "Avancement de {{name}}"
     },
     "settings": {
       "title": "Partage avec le foyer",
@@ -4167,7 +4182,7 @@
     "subAccountsCount_other": "{{count}} sous-comptes"
   },
   "savings": {
-    "configSection": "Configuration livret",
+    "configSection": "Taux du livret",
     "rateTab": "Taux et intérêts",
     "product": "Produit",
     "products": {
@@ -4177,25 +4192,29 @@
       "COMMERCIAL": "Livret bancaire"
     },
     "annualRate": "Taux annuel (%)",
-    "rateBasis": "Base du taux",
-    "gross": "Brut",
-    "net": "Net",
+    "rateBasis": "Le taux est",
+    "gross": "Brut, avant impôt",
+    "net": "Net d'impôt",
     "taxRate": "Prélèvement fiscal (%)",
-    "taxRateHint": "PFU : 30 % (flat tax)",
+    "taxRateHint": "Prélèvement forfaitaire unique : 30 %.",
     "ceiling": "Plafond légal (€)",
-    "ceilingOptional": "Optionnel",
     "saveConfig": "Enregistrer",
-    "deleteConfig": "Supprimer la configuration",
-    "deleteConfigConfirm": "Supprimer la configuration livret ?",
-    "regulatedNet": "Produit réglementé : les intérêts sont exonérés d'impôt.",
+    "deleteConfig": "Retirer le taux",
+    "regulatedNet": "Livret réglementé : les intérêts ne sont pas imposés.",
     "projectionTitle": "Intérêts estimés {{year}}",
     "projectionYtd": "Depuis le 1er janvier",
-    "projectionFullYear": "Estimation pleine année",
-    "projectionNextCapitalization": "Prochaine capitalisation",
-    "projectionDisclaimer": "Estimation uniquement. Le crédit annuel de la banque fait foi.",
+    "projectionFullYear": "Sur l'année",
+    "projectionNextCapitalization": "Prochain versement des intérêts",
     "suggestionsBanner_one": "{{count}} livret à configurer",
     "suggestionsBanner_other": "{{count}} livrets à configurer",
-    "configureSavings": "Configurer"
+    "configureSavings": "Configurer",
+    "saved": "Taux enregistré.",
+    "removed": "Taux retiré.",
+    "errors": {
+      "rate": "Saisissez un taux supérieur à 0 et d'au plus 20 %.",
+      "tax": "Saisissez un taux entre 0 et 100 %.",
+      "ceiling": "Saisissez un montant supérieur à 0, ou laissez le champ vide."
+    }
   },
   "import": {
     "importCsv": "Importer CSV",
@@ -4243,10 +4262,10 @@
   },
   "realized": {
     "title": "Plus-values réalisées",
-    "realizedGains": "Réalisé",
-    "proceeds": "Produit",
-    "avgCost": "PMP",
-    "qtySold": "Qté vendue"
+    "realizedGains": "Gain",
+    "proceeds": "Montant de la vente",
+    "avgCost": "Prix moyen d'achat",
+    "qtySold": "Quantité vendue"
   },
   "property": {
     "kind": {
@@ -4701,8 +4720,8 @@
     "update": {
       "bannerTitle": "Picsou {{version}} est disponible",
       "install": "Installer",
-      "installing": "Installation...",
-      "checking": "Vérification...",
+      "installing": "Installation…",
+      "checking": "Vérification…",
       "checkFailed": "Impossible de vérifier les mises à jour."
     }
   }

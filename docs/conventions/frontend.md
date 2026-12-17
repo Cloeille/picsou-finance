@@ -285,9 +285,9 @@ A value-over-time chart fits its Y axis to the range on screen (#1165): `fittedY
 
 Chart axes spread `AXIS_PROPS` (`lib/chart-axis.ts`: `tickLine={false} axisLine={false} tickMargin={8}`) instead of repeating the three props; `AXIS_PROPS_FLUSH` omits the margin. Keep `XAxis`/`YAxis` as direct children of the chart.
 
-A failed query on a tab renders `ErrorState`, and a destructive error banner goes through `AlertBanner` (`frontend/src/components/shared/ErrorState.tsx`, `frontend/src/components/shared/AlertBanner.tsx`), not hand-rolled markup.
+A failed query on a tab renders `ErrorState` (`frontend/src/components/shared/ErrorState.tsx`), and a banner is an Astryx `Banner`, not hand-rolled markup.
 
-A new native `<select>` goes through `NativeSelect` (`components/shared/NativeSelect.tsx`), which shares `Input`'s 40px height, border and fill. A date field goes through `DateInput`, which displays the user's date format. A range input takes the `range-input` class and sets `--range-fill` to its value's percentage.
+A choice from a list is an Astryx `Selector`, with `presentation="adaptive"` so a phone gets a bottom sheet. A date is a `DateField` (`components/shared/DateField.tsx`, the Astryx `DateInput` with the week starting on the locale's day), a period an Astryx `DateRangeInput`. `NativeSelect` has no caller left; the raw-`<select>` guard still names it until that guard is revised. A range input takes the `range-input` class and sets `--range-fill` to its value's percentage.
 
 ## Scripts
 

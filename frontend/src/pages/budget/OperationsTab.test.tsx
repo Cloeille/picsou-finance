@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
+import { chooseSelectorOption } from '@/test/astryx-selector'
 import type { Category, Transaction } from '@/types/api'
 import { BudgetPeriodProvider } from './BudgetPeriodContext'
 import { OperationsTab } from './OperationsTab'
@@ -49,7 +50,6 @@ vi.mock('@/features/peer-loans/hooks', () => ({
   useAssignPeerLoanRepayment: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 
-vi.mock('@/hooks/use-touch-device', () => ({ useIsTouchDevice: () => false }))
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('sonner', () => ({ toast }))
@@ -142,8 +142,8 @@ describe('OperationsTab period', () => {
     renderTab()
     fireEvent.click(screen.getByRole('radio', { name: 'budget.period.dates' }))
     expect(lastRange()).toEqual({ from: '2026-06-01', to: '2026-06-30' })
-    expect(screen.getByLabelText('transactions.filterFrom')).toBeInTheDocument()
-    expect(screen.getByLabelText('transactions.filterTo')).toBeInTheDocument()
+    // One field holds both bounds; its calendar opens from it.
+    expect(screen.getByRole('button', { name: /^budget\.operations\.dates/ })).toBeInTheDocument()
   })
 })
 
@@ -245,5 +245,30 @@ describe('OperationsTab categories', () => {
     })
     expect(state.mutateAsync).not.toHaveBeenCalled()
     expect(toast.success).not.toHaveBeenCalled()
+  })
+})
+
+describe('OperationsTab filters on a phone', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('keeps the account and the category in a sheet behind Filters, which counts what is chosen', async () => {
+    // A phone's tab: 343px leaves the narrow tier, where two selectors side by side were cut.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      { width: 343, height: 0, top: 0, left: 0, right: 343, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect,
+    )
+    renderTab()
+    // A selector with a search is a button named by its label and its value, not a combobox.
+    expect(screen.queryByRole('button', { name: /common\.category/ })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'budget.operations.filters' }))
+    const sheet = await screen.findByRole('dialog', { name: 'budget.operations.filters' })
+    await chooseSelectorOption(() => within(sheet).getByRole('button', { name: /common\.category/ }), 'Food')
+
+    expect(state.useTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ categoryId: 4 }))
+    expect(screen.getByRole('button', { name: 'budget.operations.filtersCount:1' })).toBeInTheDocument()
+    fireEvent.click(within(sheet).getByRole('button', { name: 'budget.operations.clearFilters' }))
+    expect(state.useTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ categoryId: undefined }))
   })
 })

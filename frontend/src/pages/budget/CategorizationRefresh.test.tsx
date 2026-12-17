@@ -12,7 +12,6 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }))
 vi.mock('@/features/accounts/hooks', () => ({ useAccounts: () => ({ data: [] }) }))
-vi.mock('@/hooks/use-touch-device', () => ({ useIsTouchDevice: () => false }))
 vi.mock('@/features/peer-loans/hooks', () => ({
   useOpenPeerLoans: () => ({ data: [] }),
   useCreatePeerLoanFromTransaction: () => ({}),

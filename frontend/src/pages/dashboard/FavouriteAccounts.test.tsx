@@ -158,7 +158,8 @@ describe('FavouriteAccounts', () => {
 
     const row = screen.getByTestId('favourite-performance-3')
     expect(row).not.toHaveTextContent('—')
-    expect(row.querySelector('[data-slot="skeleton"]')).not.toBeNull()
+    // Astryx's skeleton is a hidden placeholder: nothing is read out while the figure loads.
+    expect(row.querySelector('[aria-hidden="true"]')).not.toBeNull()
   })
 
   it('uses the live PnL for the ALL range and says unknown instead of zero', () => {

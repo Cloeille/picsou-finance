@@ -4,6 +4,9 @@ import { useNavigate } from 'react-router'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
+import { DateRangeInput } from '@astryxdesign/core/DateRangeInput'
+import { Icon } from '@astryxdesign/core/Icon'
+import type { ISODateString } from '@astryxdesign/core/utils'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
@@ -17,10 +20,10 @@ import {
 } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { MagnifyingGlass, Receipt } from '@phosphor-icons/react'
+import { Funnel, MagnifyingGlass, Receipt } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { DateInput } from '@/components/shared/DateInput'
+import { DetailPanel } from '@/components/shared/DetailPanel'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { MerchantAvatar } from '@/components/shared/MerchantAvatar'
@@ -37,6 +40,7 @@ import {
 import { useWidthTier } from '@/hooks/use-width-tier'
 import { CASH_ACCOUNT_TYPES } from '@/lib/constants'
 import { cn, localeFromLanguage } from '@/lib/utils'
+import { resolveLocale } from '@/i18n/locales'
 import type { Transaction } from '@/types/api'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 import { CategoryPicker } from './CategoryPicker'
@@ -50,7 +54,8 @@ import { cycleRange, pad2, yearRange } from './period-navigator-helpers'
  *
  * The period is the one the This month tab shows (the shared anchor and the member's pay cycle),
  * so the two tabs agree; Year and chosen dates are the other ways to look. The search, the account
- * and the category sit on one line; what the rows shown add up to sits over them, and becomes the
+ * and the category sit on one line (on a phone the account and the category wait in a sheet behind
+ * a Filters button); what the rows shown add up to sits over them, and becomes the
  * total of the rows ticked. A row's category is changed in its own cell, with "Undo" in the
  * notification. Below 36rem the table is a list whose rows open the detail sheet.
  */
@@ -195,6 +200,10 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
   }), [selection])
 
   const [measure, tier] = useWidthTier<HTMLDivElement>()
+  // The filters measure the tab itself: the card above is not drawn until the rows have loaded.
+  const [measureTab, tabTier] = useWidthTier<HTMLDivElement>()
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const activeFilters = (accountId != null ? 1 : 0) + (categoryId != null ? 1 : 0)
   // The bulk line sticks while ticking rows far down a long list; the phone list has no ticks.
   const ticking = selectionState.hasSelection && tier !== 'narrow'
   const [marker, stuck] = useStuck(ticking)
@@ -265,8 +274,51 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
     setKind(next)
   }
 
+  // Rendered inline from a tablet and in the phone's sheet, where each field shows its label.
+  const accountField = (isLabelHidden: boolean) => (
+    <Selector
+      label={t('transactions.account')}
+      isLabelHidden={isLabelHidden}
+      placeholder={t('transactions.allAccounts')}
+      hasClear
+      presentation="adaptive"
+      width="100%"
+      options={(accounts ?? []).map((a) => ({ value: String(a.id), label: a.name }))}
+      value={accountId == null ? null : String(accountId)}
+      onChange={(v) => setAccountId(v == null ? undefined : Number(v))}
+    />
+  )
+  const categoryField = (isLabelHidden: boolean) => (
+    <Selector
+      label={t('common.category')}
+      isLabelHidden={isLabelHidden}
+      placeholder={t('transactions.allCategories')}
+      hasClear
+      hasSearch
+      searchPlaceholder={t('common.search')}
+      emptySearchText={t('common.noResults')}
+      presentation="adaptive"
+      width="100%"
+      options={options}
+      value={categoryId == null ? null : String(categoryId)}
+      onChange={(v) => setCategoryId(v == null ? undefined : Number(v))}
+    />
+  )
+  const searchField = (
+    <TextInput
+      type="search"
+      label={t('common.search')}
+      isLabelHidden
+      placeholder={t('common.search')}
+      startIcon={MagnifyingGlass}
+      value={search}
+      onChange={setSearch}
+      hasClear
+    />
+  )
+
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={measureTab} className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         {leading}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
@@ -276,71 +328,67 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
             <SegmentedControlItem value="DATES" label={t('budget.period.dates')} />
           </SegmentedControl>
           {kind === 'DATES' ? (
-            // Each bound keeps its label: a wrap falls between "From" and "To", never inside one.
-            // A cleared field keeps the last date and a bound moved past the other one drags it
-            // along, so the range is never half empty nor upside down.
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <span className="flex items-center gap-2">
-                <label htmlFor="operations-from"><Text type="supporting" color="secondary">{t('transactions.filterFrom')}</Text></label>
-                <DateInput id="operations-from" value={dates.from} onChange={(from) => { if (from) setDates((d) => ({ from, to: from > d.to ? from : d.to })) }} className="w-36" />
-              </span>
-              <span className="flex items-center gap-2">
-                <label htmlFor="operations-to"><Text type="supporting" color="secondary">{t('transactions.filterTo')}</Text></label>
-                <DateInput id="operations-to" value={dates.to} min={dates.from} onChange={(to) => { if (to) setDates((d) => ({ from: to < d.from ? to : d.from, to })) }} className="w-36" />
-              </span>
-            </div>
+            // One field for both bounds, with Astryx's calendar (a bottom sheet on a phone). It
+            // hands back a range in order and has nothing to clear, so the range is never half
+            // empty nor upside down.
+            <DateRangeInput
+              label={t('budget.operations.dates')}
+              isLabelHidden
+              value={{ start: dates.from as ISODateString, end: dates.to as ISODateString }}
+              onChange={(range) => { if (range?.start && range.end) setDates({ from: range.start, to: range.end }) }}
+              weekStartsOn={resolveLocale(i18n.language).weekStartsOn}
+              hasClear={false}
+              size="sm"
+            />
           ) : (
             <PeriodNavigator period={kind} from={range.from || undefined} to={range.to || undefined} onAnchorChange={setAnchor} />
           )}
         </div>
       </div>
 
-      {/* The filters: one line from a tablet, the search on a line of its own on a phone. */}
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-[min(100%,14rem)] flex-1 basis-56">
-          <TextInput
-            type="search"
-            label={t('common.search')}
-            isLabelHidden
-            placeholder={t('common.search')}
-            startIcon={MagnifyingGlass}
-            value={search}
-            onChange={setSearch}
-            hasClear
+      {tabTier === 'narrow' ? (
+        // On a phone the search keeps its line and the account and the category wait in a sheet:
+        // side by side they left 167px each at 375px, where « Toutes les catégories » needs about
+        // 200, and on lines of their own they pushed the first operation below the fold.
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">{searchField}</div>
+          <Button
+            label={activeFilters > 0 ? t('budget.operations.filtersCount', { count: activeFilters }) : t('budget.operations.filters')}
+            variant="secondary"
+            icon={<Icon icon={Funnel} />}
+            onClick={() => setFiltersOpen(true)}
           />
         </div>
-        <div className="flex min-w-0 grow basis-full gap-2 sm:basis-auto sm:grow-0">
-          <div className="min-w-0 flex-1 sm:w-48 sm:flex-none">
-            <Selector
-              label={t('transactions.account')}
-              isLabelHidden
-              placeholder={t('transactions.allAccounts')}
-              hasClear
-              presentation="adaptive"
-              width="100%"
-              options={(accounts ?? []).map((a) => ({ value: String(a.id), label: a.name }))}
-              value={accountId == null ? null : String(accountId)}
-              onChange={(v) => setAccountId(v == null ? undefined : Number(v))}
-            />
-          </div>
-          <div className="min-w-0 flex-1 sm:w-52 sm:flex-none">
-            <Selector
-              label={t('common.category')}
-              isLabelHidden
-              placeholder={t('transactions.allCategories')}
-              hasClear
-              hasSearch
-              searchPlaceholder={t('common.search')}
-              emptySearchText={t('common.noResults')}
-              presentation="adaptive"
-              width="100%"
-              options={options}
-              value={categoryId == null ? null : String(categoryId)}
-              onChange={(v) => setCategoryId(v == null ? undefined : Number(v))}
-            />
-          </div>
+      ) : (
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="min-w-[min(100%,14rem)] flex-1 basis-56">{searchField}</div>
+          <div className="w-48">{accountField(true)}</div>
+          <div className="w-52">{categoryField(true)}</div>
         </div>
-      </div>
+      )}
+      <DetailPanel
+        isOpen={filtersOpen && tabTier === 'narrow'}
+        onClose={() => setFiltersOpen(false)}
+        title={t('budget.operations.filters')}
+        footer={
+          <div className="flex w-full flex-col gap-2">
+            <Button label={t('budget.operations.seeOperations')} variant="primary" width="100%" onClick={() => setFiltersOpen(false)} />
+            {activeFilters > 0 && (
+              <Button
+                label={t('budget.operations.clearFilters')}
+                variant="ghost"
+                width="100%"
+                onClick={() => { setAccountId(undefined); setCategoryId(undefined) }}
+              />
+            )}
+          </div>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          {accountField(false)}
+          {categoryField(false)}
+        </div>
+      </DetailPanel>
 
       {query.isError && <ErrorState message={t('transactions.error')} onRetry={() => query.refetch()} />}
       {!query.isError && (query.isPending || !range.from) && <Skeleton height={320} />}
@@ -579,7 +627,7 @@ const OperationCell = memo(function OperationCell({ tx, label, logoUrl, detail, 
           </button>
           {tx.isManual && <span className="shrink-0"><Badge label={t('accounts.manual')} /></span>}
         </div>
-        {detail && <Text type="supporting" color="secondary" className="block truncate">{detail}</Text>}
+        {detail && <Text type="supporting" color="secondary" className="block break-words">{detail}</Text>}
       </div>
     </div>
   )
@@ -600,7 +648,8 @@ function OperationListRow({ tx, label, logoUrl, detail, onOpen }: RowProps) {
           <Text weight="medium" className="line-clamp-2 min-w-0 break-words">{label}</Text>
           {tx.isManual && <span className="shrink-0"><Badge label={t('accounts.manual')} /></span>}
         </span>
-        <Text type="supporting" color="secondary" className="block truncate">{detail}</Text>
+        {/* Wraps rather than cut: the account name ends the line and is what a cut would lose. */}
+        <Text type="supporting" color="secondary" className="block break-words">{detail}</Text>
       </span>
       <Text weight="semibold" hasTabularNumbers className="shrink-0 whitespace-nowrap">
         <CurrencyDisplay value={tx.amount} currency={tx.nativeCurrency} showSign colorBySign="inflow" />

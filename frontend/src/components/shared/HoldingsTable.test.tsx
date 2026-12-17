@@ -224,12 +224,17 @@ describe('HoldingsTable logos', () => {
     expect(onDelete).toHaveBeenCalledWith(AAPL)
     expect(onSelect).toHaveBeenCalledTimes(1)
 
-    // Keyboard Enter/Space on the row itself opens detail, while Enter on the actions button does not.
-    const row = screen.getByText('Apple').closest('tr')!
-    fireEvent.keyDown(row, { key: 'Enter' })
+    // A keyboard reaches the position through its name, a button; a pointer anywhere on the row.
+    expect(screen.getByRole('button', { name: 'Apple' })).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Apple').closest('tr')!)
     expect(onSelect).toHaveBeenCalledTimes(2)
-    fireEvent.keyDown(actionsBtn, { key: 'Enter' })
-    expect(onSelect).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves the name as text, and the row inert, when there is nothing to open', () => {
+    const { container } = render(<HoldingsTable holdings={[AAPL]} />)
+
+    expect(screen.queryByRole('button', { name: 'Apple' })).not.toBeInTheDocument()
+    expect(container.querySelector('tr.cursor-pointer')).toBeNull()
   })
 })
 

@@ -71,7 +71,7 @@ export function AllocationPicker({
     <section className="flex flex-col gap-3" aria-labelledby="goal-allocation-title">
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <Text weight="medium" id="goal-allocation-title">{t('goals.allocation.title')}</Text>
+          <Text weight="medium" color="secondary" id="goal-allocation-title">{t('goals.allocation.title')}</Text>
           <Text type="supporting" color="secondary">{t('goals.allocation.hint')}</Text>
         </div>
         {allocations.length > 0 && monthlyAmount > 0 && (
