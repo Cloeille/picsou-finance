@@ -6,6 +6,7 @@ import fr from '@/i18n/locales/fr.json'
 import {
   ADD_ACCOUNT_SOURCES,
   CONNECTOR_CATALOG,
+  SYNC_CATEGORIES,
   connectorSearchText,
   matchesConnectorSearch,
 } from './connector-catalog'
@@ -95,19 +96,27 @@ describe('connector-catalog', () => {
     expect(matchesConnectorSearch(amundi, 'epargne salariale', tFr)).toBe(true)
   })
 
-  it('pins the accounts tab first and keeps it out of the Add Account modal', () => {
-    expect(CONNECTOR_CATALOG[0].id).toBe('visibility')
-    expect(CONNECTOR_CATALOG.filter((c) => c.pinned).map((c) => c.id)).toEqual(['visibility'])
-    expect(CONNECTOR_CATALOG[0].addAccount).toBeUndefined()
+  it('gives the shown accounts a group of their own, out of the Add Account modal', () => {
+    expect(CONNECTOR_CATALOG.filter((c) => c.syncCategory === 'yourAccounts').map((c) => c.id)).toEqual(['visibility'])
+    expect(CONNECTOR_CATALOG.find((c) => c.id === 'visibility')?.addAccount).toBeUndefined()
     expect(ADD_ACCOUNT_SOURCES.some((s) => s.labelKey === 'sync.visibility.title')).toBe(false)
   })
 
+  it('files Finary with the imports from another app, not with the live connectors', () => {
+    expect(CONNECTOR_CATALOG.filter((c) => c.syncCategory === 'imports').map((c) => c.id)).toEqual(['finary', 'actual', 'homebank'])
+  })
+
+  it('lists every group once, imports and the shown accounts last', () => {
+    expect(SYNC_CATEGORIES).toEqual(['banks', 'investing', 'cryptoAndWealth', 'imports', 'yourAccounts'])
+    expect(new Set(CONNECTOR_CATALOG.map((c) => c.syncCategory))).toEqual(new Set(SYNC_CATEGORIES))
+  })
+
   it.each([
-    ['en', 'All current accounts'],
-    ['fr', 'Tous les comptes actuels'],
-    ['de', 'Alle aktuellen Konten'],
-    ['es', 'Todas las cuentas actuales'],
-  ] as const)('names the accounts tab in %s', (locale, name) => {
+    ['en', 'Shown accounts'],
+    ['fr', 'Comptes affichés'],
+    ['de', 'Angezeigte Konten'],
+    ['es', 'Cuentas visibles'],
+  ] as const)('names the shown accounts in %s', (locale, name) => {
     expect(lookup(LOCALES[locale], 'sync.visibility.title')).toBe(name)
   })
 })

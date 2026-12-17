@@ -12,7 +12,7 @@ import {
 } from '@astryxdesign/core/DropdownMenu'
 import { Icon } from '@astryxdesign/core/Icon'
 import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
-import { ArrowsClockwise, CaretUpDown, Shield, SignOut } from '@phosphor-icons/react'
+import { CaretUpDown, Shield, SignOut, UserCircle } from '@phosphor-icons/react'
 import type { Icon as PhosphorIcon } from '@phosphor-icons/react'
 import { useFamilyMembers } from '@/features/family/hooks'
 import { selectSwitchableMembers } from '@/features/family/members'
@@ -48,20 +48,20 @@ function NavRows({ items }: { items: readonly NavEntry[] }) {
       href={item.path}
       icon={<Icon icon={item.icon} />}
       selectedIcon={<Icon icon={filled(item.icon)} />}
-      isSelected={isNavActive(item.path, pathname)}
+      isSelected={isNavActive(item, pathname)}
     />
   ))
 }
 
 /**
  * The account row: who is signed in, or which family profile an admin is looking at, and the
- * actions that belong to the session rather than to a page (sync, administration, sign out).
+ * actions that belong to the session rather than to a page (profile, administration, sign out).
+ * The connections moved into Accounts, which they are about.
  * The switcher stays visible for admins so a managed-profile override can never stay hidden.
  */
 function AccountMenu() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { pathname } = useLocation()
   const queryClient = useQueryClient()
   const user = useAuthStore((s) => s.user)
   const demoMode = useAppStore((s) => s.demoMode)
@@ -149,13 +149,9 @@ function AccountMenu() {
           <DropdownMenuDivider />
         </>
       )}
-      {/* Sync has no menu row of its own yet: it moves into Accounts with the accounts lot. */}
-      <DropdownMenuItem
-        label={t('nav.sync')}
-        icon={<Icon icon={ArrowsClockwise} />}
-        href="/sync"
-        aria-current={isNavActive('/sync', pathname) ? 'page' : undefined}
-      />
+      {/* Always there, so the menu is never empty: a desktop app without its lock has no
+          session to end, and a member has no profile to switch or instance to administer. */}
+      <DropdownMenuItem label={t('settings.tabs.profile')} icon={<Icon icon={UserCircle} />} href="/settings?tab=profile" />
       {showAdmin && (
         <DropdownMenuItem label={t('nav.admin')} icon={<Icon icon={Shield} />} onClick={() => navigate('/admin')} />
       )}

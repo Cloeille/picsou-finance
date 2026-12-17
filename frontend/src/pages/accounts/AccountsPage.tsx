@@ -28,7 +28,7 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { Text } from '@astryxdesign/core/Text'
 import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
-import { ArrowsDownUp, Check, DownloadSimple, Eye, EyeSlash, HandCoins, PiggyBank, Plus, Wallet } from '@phosphor-icons/react'
+import { ArrowsDownUp, Check, DownloadSimple, Eye, EyeSlash, HandCoins, PiggyBank, PlugsConnected, Plus, Wallet } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
 import { HOLDING_ACCOUNT_TYPES } from '@/lib/constants'
 import { ASSET_GROUP_ORDER, accountTypesOf, type AssetGroup } from '@/features/accounts/asset-groups'
@@ -307,6 +307,8 @@ export function AccountsPage() {
           onClick: () => setShowClosed((value) => !value),
         }]
       : []),
+    // The connections are part of Accounts: they feed it, and a stale row sends the member there.
+    { label: t('sync.connections'), icon: <Icon icon={PlugsConnected} />, href: '/sync' },
     // The demo has no export route: an unhandled one resolves to {}, a corrupt workbook.
     ...(!demoMode && hasAnyAccounts
       ? [{ label: t('accounts.export.button'), icon: <Icon icon={DownloadSimple} />, onClick: () => setShowExportModal(true) }]
@@ -328,9 +330,7 @@ export function AccountsPage() {
                 icon={<Icon icon={Plus} />}
                 onClick={() => (filter === 'RECEIVABLES' ? handleOpenCreate('PEER_LOAN') : handleOpenCreate())}
               />
-              {moreActions.length > 0 && (
-                <MoreMenu label={t('accounts.moreActions')} variant="secondary" items={moreActions} alignment="end" presentation="adaptive" />
-              )}
+              <MoreMenu label={t('accounts.moreActions')} variant="secondary" items={moreActions} alignment="end" presentation="adaptive" />
             </div>
           )
         }

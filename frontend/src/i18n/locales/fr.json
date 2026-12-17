@@ -46,7 +46,6 @@
     "accounts": "Comptes",
     "goals": "Objectifs",
     "budget": "Budget",
-    "sync": "Synchronisation",
     "settings": "Paramètres",
     "family": "Famille",
     "account": "Mon compte",
@@ -1503,7 +1502,7 @@
       "internal": "Picsou n’a pas pu terminer l’import. Réessayez et signalez le problème s’il persiste.",
       "unknown": "La synchronisation a échoué sans cause connue. Réessayez et signalez le problème s’il persiste."
     },
-    "title": "Synchronisation",
+    "connections": "Connexions",
     "reportProblem": {
       "action": "Signaler ce problème",
       "dialogTitle": "Signaler un connecteur bancaire en panne",
@@ -1525,7 +1524,7 @@
       "TOTP_REQUIRED": "Code 2FA requis"
     },
     "banks": {
-      "title": "Banques",
+      "title": "Banques européennes",
       "search": "Rechercher une banque",
       "country": "Pays",
       "countriesLoadError": "Impossible de charger la liste complète des pays (France uniquement).",
@@ -1811,7 +1810,7 @@
       "evmHint": "Une seule adresse couvre toutes les chaînes EVM : Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base et Avalanche."
     },
     "visibility": {
-      "title": "Tous les comptes actuels",
+      "title": "Comptes affichés",
       "description": "Choisissez les comptes visibles dans l'application. Un compte masqué reste synchronisé normalement, sans apparaître à l'écran.",
       "manualGroup": "Manuel"
     },
@@ -2692,14 +2691,14 @@
         "fetching": "Connexion réussie, récupération de vos comptes…"
       }
     },
-    "searchPlaceholder": "Rechercher une banque, un courtier ou un import...",
+    "searchPlaceholder": "Rechercher une banque, un courtier ou un import…",
     "categoriesLabel": "Catégories de synchronisation",
     "categories": {
-      "all": "Tout",
       "banks": "Banques",
       "investing": "Bourse et épargne",
       "cryptoAndWealth": "Crypto et patrimoine",
-      "imports": "Imports et visibilité"
+      "imports": "Importer depuis un autre logiciel",
+      "yourAccounts": "Vos comptes"
     },
     "disconnectSessionConfirm": "Déconnecter cette session ? Les comptes déjà importés sont conservés, mais ne seront plus mis à jour automatiquement."
   },
@@ -2910,7 +2909,6 @@
       "system": "Espace et système"
     },
     "sync": {
-      "connections": "Connexions bancaires",
       "connectionsDescription": "Ajouter une banque, un courtier ou un import, et reconnecter une connexion expirée.",
       "syncNow": "Synchroniser maintenant",
       "syncNowDescription": "Mettre à jour tous vos comptes et voir ceux qui demandent une reconnexion."

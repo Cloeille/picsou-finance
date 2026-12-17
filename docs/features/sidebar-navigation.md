@@ -41,8 +41,11 @@ anchor.
   and its visible name, then **More**. A tab is at least 56 px tall; on a tablet the five sit
   in a centred `max-w-xl` row. The current tab is drawn in the accent colour with the filled
   glyph and carries `aria-current="page"`. More is lit while its menu is open and on any page
-  the four tabs do not hold (Analysis, Family, Settings, Sync, Admin), so the bar always says
-  where you are. The bar pads itself by `env(safe-area-inset-bottom)` for the home indicator.
+  the four tabs do not hold (Analysis, Family, Settings, Admin), so the bar always says
+  where you are. A destination also covers the pages listed in its `nested` paths: Accounts
+  stays current on the connections page, which keeps its `/sync` address for the providers'
+  OAuth callbacks. The tabs are plain links with their own `aria-current`, since a `NavLink`
+  only knows its own path. The bar pads itself by `env(safe-area-inset-bottom)` for the home indicator.
 - **Drawer**: More opens AppShell's mobile navigation (`mobileNav={ breakpoint: 'lg',
   hasToggle: false, isOpen, onOpenChange }`), a modal dialog from the right that holds the same
   `AppSidebar`. It closes on Escape, on its close button, and when a row navigates; focus
@@ -60,13 +63,14 @@ and what it is (a managed profile, Administrator, or "My account"). The menu hol
 
 1. For admins, the profile switcher (radio group: their own account, then
    `selectSwitchableMembers()`), then a divider.
-2. **Sync** (`/sync`). On that page the row carries `aria-current="page"` and the side menu's
-   selected fill, set in `index.css` because Astryx menu items have no selected state. Sync moves
-   into Accounts with a later lot of the redesign.
+2. **Profile & Account** (`/settings?tab=profile`), always: the menu is never empty, even in an
+   unlocked desktop app for a member, which has no switcher, administration or sign-out.
 3. **Administration**, for admins (in the desktop app, only in advanced mode).
 4. **Sign out**, except in an unlocked desktop app (`!desktopMode || desktopLockEnabled`).
 
-Settings left this menu: it is a destination now, in the Household group.
+Settings left this menu: it is a destination now, in the Household group. So did Sync: the
+connections are part of Accounts, opened from its "More actions" menu
+([accounts-overview.md](./accounts-overview.md#connections)).
 
 ### Admin profile switching
 
@@ -200,11 +204,11 @@ The app shell scrolls one element: AppShell's main region (`role="main"`,
 - `frontend/src/components/layout/AppSidebar.test.tsx` — the wordmark link, the destinations in
   order and the Household group, the current row on sub-paths, client-side navigation, the admin
   switcher (non-admins load no members and see no switcher, managed-profile filtering, Query
-  invalidation, the reset when the impersonated member disappears), the Sync row (`href`,
-  `aria-current` on `/sync`), the eye (toggle, persistence) and the shortcut (ignored in a field
+  invalidation, the reset when the impersonated member disappears), the Profile row and no
+  Sync row, Accounts current on `/sync`, the eye (toggle, persistence) and the shortcut (ignored in a field
   and with other modifiers).
 - `frontend/src/components/layout/MobileBottomNav.test.tsx` — the four tabs and More, the current
-  tab on sub-paths, More lit on a page the tabs do not hold and while the menu is open, More
+  tab on sub-paths and Accounts on the connections page, More lit on a page the tabs do not hold and while the menu is open, More
   opening the menu.
 - `frontend/src/features/desktop/desktop-mode.test.tsx` — Administration and Sign out in the
   account menu by desktop mode, lock and advanced mode.

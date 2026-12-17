@@ -2,17 +2,16 @@ import { test, expect } from '@playwright/test'
 import { login } from './helpers'
 import { Buffer } from 'node:buffer'
 
-test.describe('Sync page tabs', () => {
+test.describe('Connections page', () => {
   test.beforeEach(async ({ page }) => {
     await login(page)
-    // Sync is no longer a sidebar entry — navigate to the route directly.
     await page.goto('/sync')
     await page.waitForURL('**/sync')
   })
 
-  test('should expose every supported provider tab', async ({ page }) => {
+  test('should list every supported provider as a link to its page', async ({ page }) => {
     const providerNames = [
-      'Banques',
+      'Banques européennes',
       'Plateformes crypto',
       'Portefeuilles crypto',
       'Trade Republic',
@@ -41,17 +40,18 @@ test.describe('Sync page tabs', () => {
       'Actual Budget',
       'Finary',
       'Import HomeBank',
-      'Tous les comptes actuels',
+      'Comptes affichés',
     ]
 
+    const rows = page.getByRole('main').getByRole('listitem').getByRole('link')
     for (const name of providerNames) {
-      await expect(page.getByRole('tab', { name, exact: true })).toBeVisible()
+      await expect(rows.filter({ hasText: name }).getByText(name, { exact: true })).toBeVisible()
     }
-    await expect(page.getByRole('tab')).toHaveCount(providerNames.length)
+    await expect(rows).toHaveCount(providerNames.length)
   })
 
   test('should require a currency for QIF files and reset it for HomeBank backups', async ({ page }) => {
-    await page.getByRole('tab', { name: 'Import HomeBank', exact: true }).click()
+    await page.getByRole('link', { name: 'Import HomeBank', exact: true }).click()
     const fileInput = page.getByLabel('Fichier HomeBank')
     const qif = Buffer.from('!Account\nNSynthetic Checking\nTBank\n^\n!Type:Bank\nD2024/01/01\nT-12.34\nPTest transaction\n^\n')
     await fileInput.setInputFiles({
@@ -89,50 +89,51 @@ test.describe('Sync page tabs', () => {
   })
 
   test('should show the disconnected Fortuneo panel without a contract error', async ({ page }) => {
-    await page.getByRole('tab', { name: 'Fortuneo', exact: true }).click()
+    await page.getByRole('link', { name: 'Fortuneo', exact: true }).click()
 
     await expect(page.getByText('Aucune session active')).toBeVisible()
     await expect(page.getByLabel('Identifiant')).toBeVisible()
     await expect(page.getByText(/Invalid input|syncStatus|ZodError/)).toHaveCount(0)
   })
 
-  test('should open the La Banque Postale tab and show its identifier form', async ({ page }) => {
-    await page.getByRole('tab', { name: 'La Banque Postale', exact: true }).click()
+  test('should open the La Banque Postale page and show its identifier form', async ({ page }) => {
+    await page.getByRole('link', { name: 'La Banque Postale', exact: true }).click()
 
     await expect(page.locator('#lbp-customer-id')).toBeVisible()
     await expect(page.getByLabel('Identifiant', { exact: true })).toBeVisible()
     await expect(page.getByText('Aucune session active')).toBeVisible()
   })
 
-  // Switching tabs no longer rewrites the URL (?tab= is only read as the
-  // initial tab), so assert on the revealed content instead of waitForURL.
-  test('should switch to Exchanges tab', async ({ page }) => {
-    await page.getByRole('tab', { name: 'Plateformes crypto' }).click()
-    // Exchanges content should be visible
+  // Each connector is a page of its own: its address names it, and Back returns to the list.
+  test('should open the Exchanges page and come back to the list', async ({ page }) => {
+    await page.getByRole('link', { name: 'Plateformes crypto' }).click()
+    await page.waitForURL('**/sync?tab=exchanges')
     await expect(page.getByText('Ajouter une plateforme')).toBeVisible()
+    await page.getByRole('main').getByRole('link', { name: 'Retour' }).click()
+    await page.waitForURL(/\/sync$/)
+    await expect(page.getByRole('heading', { level: 1, name: 'Connexions' })).toBeVisible()
   })
 
-  test('should switch to Wallets tab', async ({ page }) => {
-    await page.getByRole('tab', { name: 'Portefeuilles crypto' }).click()
-    // Wallets content should be visible
+  test('should open the Wallets page', async ({ page }) => {
+    await page.getByRole('link', { name: 'Portefeuilles crypto' }).click()
     await expect(page.getByText('Ajouter un portefeuille')).toBeVisible()
   })
 
-  test('should switch to Finary tab and show login + file import', async ({ page }) => {
-    await page.getByRole('tab', { name: 'Finary' }).click()
+  test('should open the Finary page and show login + file import', async ({ page }) => {
+    await page.getByRole('link', { name: 'Finary' }).click()
     // API-login form should be visible
     await expect(page.getByText('Se connecter à Finary')).toBeVisible()
     // Upload area should be visible
     await expect(page.getByText('Importer un fichier Finary (.xlsx)').first()).toBeVisible()
   })
 
-  test('should switch to Actual Budget tab and show the file import', async ({ page }) => {
-    await page.getByRole('tab', { name: 'Actual Budget', exact: true }).click()
+  test('should open the Actual Budget page and show the file import', async ({ page }) => {
+    await page.getByRole('link', { name: 'Actual Budget', exact: true }).click()
     await expect(page.getByText('Importer un export Actual Budget')).toBeVisible()
     await expect(page.getByRole('button', { name: "Prévisualiser l'import" })).toBeDisabled()
   })
 
-  test('should open a tab directly via the ?tab= query param', async ({ page }) => {
+  test('should open a connector directly via the ?tab= query param', async ({ page }) => {
     await page.goto('/sync?tab=exchanges')
     await expect(page.getByText('Ajouter une plateforme')).toBeVisible()
   })

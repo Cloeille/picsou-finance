@@ -134,6 +134,12 @@ describe('AppSidebar destinations', () => {
     expect(current.map((link) => link.getAttribute('href'))).toEqual(['/settings'])
   })
 
+  it('keeps Accounts lit on the connections page, which belongs to it', () => {
+    renderSidebar(makeClient(), '/sync?tab=bnp')
+    const current = screen.getAllByRole('link').filter((link) => link.getAttribute('aria-current') === 'page')
+    expect(current.map((link) => link.getAttribute('href'))).toEqual(['/accounts'])
+  })
+
   it('changes page without reloading the app', () => {
     renderSidebar()
     fireEvent.click(screen.getByRole('link', { name: 'nav.budget' }))
@@ -206,29 +212,22 @@ describe('AppSidebar profile switcher', () => {
   })
 })
 
-describe('AppSidebar account menu sync entry', () => {
+describe('AppSidebar account menu', () => {
   beforeEach(() => {
     resetStores()
     useAuthStore.getState().login({ username: 'robin', role: 'MEMBER', memberId: 7, displayName: 'Robin' })
   })
 
-  it('navigates to /sync from the account menu', async () => {
+  it('opens the profile settings, and no longer the connections, which moved into Accounts', async () => {
     renderSidebar()
 
     openAccountMenu()
-    const sync = await screen.findByRole('menuitem', { name: 'nav.sync' })
-    expect(sync).toHaveAttribute('href', '/sync')
-    expect(sync).not.toHaveAttribute('aria-current')
+    const profile = await screen.findByRole('menuitem', { name: 'settings.tabs.profile' })
+    expect(profile).toHaveAttribute('href', '/settings?tab=profile')
+    expect(screen.queryByRole('menuitem', { name: /sync/ })).not.toBeInTheDocument()
 
-    fireEvent.click(sync)
-    expect(screen.getByTestId('current-path')).toHaveTextContent('/sync')
-  })
-
-  it('marks the sync entry as the current page on /sync', async () => {
-    renderSidebar(makeClient(), '/sync')
-
-    openAccountMenu()
-    expect(await screen.findByRole('menuitem', { name: 'nav.sync' })).toHaveAttribute('aria-current', 'page')
+    fireEvent.click(profile)
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/settings')
   })
 })
 

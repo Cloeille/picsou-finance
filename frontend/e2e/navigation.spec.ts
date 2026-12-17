@@ -18,12 +18,15 @@ test.describe('Menu navigation', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Objectifs' })).toBeVisible()
   })
 
-  // Sync is not a sidebar nav item (it lives in the profile menu, covered by
-  // AppSidebar.test.tsx) — check the direct route instead.
-  test('should reach Synchronisation via its route', async ({ page }) => {
-    await page.goto('/sync')
+  // The connections belong to Accounts: its More menu opens them, and Accounts stays current there.
+  test('should reach the connections from the Accounts page', async ({ page }) => {
+    await page.getByRole('link', { name: 'Comptes' }).click()
+    await page.waitForURL('**/accounts')
+    await page.getByRole('main').getByRole('button', { name: "Plus d'actions" }).click()
+    await page.getByRole('menuitem', { name: 'Connexions' }).click()
     await page.waitForURL('**/sync')
-    await expect(page.getByRole('heading', { name: 'Synchronisation' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Connexions' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Comptes', exact: true }).first()).toHaveAttribute('aria-current', 'page')
   })
 
   test('should navigate back home', async ({ page }) => {

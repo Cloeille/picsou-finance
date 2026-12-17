@@ -106,20 +106,25 @@ test.describe('App shell scrolling (phone)', () => {
   test.use({ viewport: { width: 360, height: 800 } })
 
   test('a strip wider than the screen still scrolls sideways, with no scrollbar drawn', async ({ page }) => {
-    await open(page, '/sync', async (p) => { await expect(p.getByRole('tab', { name: 'Tous les comptes actuels' })).toBeAttached() })
+    // The account types: eight tabs on a 360px screen. Connections used to be the strip here, a
+    // tab per connector, until they became a list.
+    await open(page, '/accounts', async (p) => { await expect(p.getByRole('main').getByRole('tab', { name: 'Dettes' })).toBeAttached() })
     expect(await documentOverflow(page)).toEqual({ down: 0, sideways: 0 })
     expect(await elementsDrawingAScrollbar(page)).toEqual([])
-    const tabs = page.getByRole('tablist').first()
-    const scrollLeft = () => tabs.evaluate((el) => el.closest<HTMLElement>('[class*="overflow-x"]')!.scrollLeft)
-    // The strip reveals the active tab on load: start from its left end so there is room to go.
-    // Aim at the strip's visible box: the tab list inside is thousands of pixels wide (one tab per
-    // connector), so its own centre lies far off-screen.
-    const box = await tabs.evaluate((el) => {
-      const strip = el.closest<HTMLElement>('[class*="overflow-x"]')!
-      strip.scrollLeft = 0
-      const { x, y, width, height } = strip.getBoundingClientRect()
-      return { x, y, width, height }
+    // The strip is whichever box around the tabs scrolls sideways (Astryx names its classes
+    // itself): marked once, then read and scrolled through that mark.
+    await page.getByRole('main').getByRole('tablist').first().evaluate((el) => {
+      let node: HTMLElement | null = el as HTMLElement
+      while (node && !/auto|scroll/.test(getComputedStyle(node).overflowX)) node = node.parentElement
+      if (!node) throw new Error('no strip scrolls the tabs')
+      node.dataset.e2eStrip = ''
+      // Start from its left end so there is room to go.
+      node.scrollLeft = 0
     })
+    const strip = page.locator('[data-e2e-strip]')
+    const scrollLeft = () => strip.evaluate((el) => el.scrollLeft)
+    // Aim at the strip's visible box, not the tab list's centre, which may lie off-screen.
+    const box = (await strip.boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await page.mouse.wheel(300, 0)
     await expect.poll(scrollLeft).toBeGreaterThan(0)

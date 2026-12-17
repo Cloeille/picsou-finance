@@ -16,9 +16,9 @@ selection has a cost basis: the same card as the home page's net worth, so the t
 One main action, an Astryx `Button`: "Add an account", "Add a property" under Real estate, "Create
 a loan" under Receivables. Everything else is in a `MoreMenu` beside it ("More actions"): "Reorder"
 under All, "Add an SCPI" under Real estate, "Show / Hide closed loans" under Receivables when one
-is closed, and "Export data" outside the demo (the demo has no export route, and an unhandled one
-would download a corrupt workbook). The menu is left out when it would be empty. Four buttons used
-to wrap onto two rows on a phone. While arranging, the header holds a single primary "Done".
+is closed, "Connections" on every tab, and "Export data" outside the demo (the demo has no export
+route, and an unhandled one would download a corrupt workbook). Four buttons used to wrap onto
+two rows on a phone. While arranging, the header holds a single primary "Done".
 
 The buttons sit beside the title only once the header itself is 40rem wide (a container query on
 `PageHeader`); below that they go under it. A viewport breakpoint put them beside the title from
@@ -121,6 +121,31 @@ label, since a screen reader reaches a row without its header. A live price says
 ticker or account; a tab too short for it ignores a query typed on a longer one. A holding opens
 `HoldingDetailSheet`, which gives the focus back to its row on closing. Rows off screen skip layout
 (`content-visibility: auto`): an exchange can list a hundred coins.
+
+### Connections
+
+The connections are part of Accounts: they feed it, and a stale row sends the member to them.
+"Connections" in the "More actions" menu opens them; the account menu's "Sync" row is gone, and
+the menu and the tab bar keep Accounts current there (`NavEntry.nested`). The page keeps its
+`/sync` address, because the providers' OAuth callbacks (`/sync/callback`,
+`/sync/louve/callback`) are registered there.
+
+`SyncPage` has two views, and the URL alone picks one, so Back, deep links and the callbacks land
+right:
+
+- **The list** (`/sync`): a search, then one card per group of `CONNECTOR_CATALOG`, in
+  `SYNC_CATEGORIES` order: banks, brokerage and savings, crypto and wealth, "Import from another
+  app" (Finary, Actual Budget, HomeBank), and "Your accounts" (which accounts are shown). Each
+  connector is a row with its one-colour emblem on the neutral disc of the account rows, its name
+  wrapping rather than cut, a caret, and an "Unavailable" badge in the desktop app for a bank it
+  does not ship. From 42rem of width the groups flow into two columns. A group with no match is
+  left out; with none at all, the page says so.
+- **A connector's page** (`connectorPath(id)`, `/sync?tab=bnp`): its name as the title, Back to
+  the list, and its panel at full width. An unknown `?tab=` shows the list.
+
+It replaces a page with two filters (category chips over a search), a column of 30 tabs beside the
+open panel, and on a phone a strip of tabs to swipe through. Generic "Banks" (Enable Banking) is
+now "European banks", so it no longer repeats its group's heading.
 
 ### Sorting the position tables
 
@@ -338,6 +363,9 @@ weighting and EUR conversion, and appends a live point.
 - `frontend/src/pages/accounts/AccountGroupList.tsx` — one card per asset group, the arrange controls
 - `frontend/src/pages/accounts/AccountRow.tsx` — one account row, its mark, subtitle and staleness warning, a loan's progress and late badge; `PocketRow`
 - `frontend/src/pages/accounts/PositionsCard.tsx` — the open tab's positions, their marks, search and detail sheet
+- `frontend/src/pages/sync/SyncPage.tsx` — the connections list and each connector's page
+- `frontend/src/features/sync/connector-catalog.ts` — the connectors, their groups and `connectorPath`
+- `frontend/src/components/layout/sidebar-nav-items.ts` — `NavEntry.nested`, Accounts current on `/sync`
 - `frontend/src/features/accounts/hooks.ts` — `usePortfolio`, every account's holdings and euro funds as lines
 - `frontend/src/pages/accounts/account-list.ts` — grouping, group totals, the member's share, moves within a group
 - `frontend/src/features/accounts/asset-groups.ts` — `ASSET_GROUP_ORDER`, the order the groups are listed in
@@ -447,6 +475,14 @@ AccountsPage
   the kind glyph in place of initials; the error state with retry. `AccountsPage.test.tsx` checks
   which accounts each tab hands it. `HoldingDetailSheet.test.tsx` checks the focus going back to
   the row that opened the sheet.
+- `frontend/src/pages/sync/SyncPage.test.tsx` — the groups in order with Finary among the imports,
+  links rather than tabs, no panel loaded before one is chosen, an unknown connector falling back
+  to the list, the search (aliases, descriptions, empty groups dropped, no result), a connector's
+  page (title, Back to the list, the callbacks, `?tab=`), Back from the list, the desktop app's
+  unavailable banks. `connector-catalog.test.ts` checks the groups; `AccountsPage.test.tsx` the
+  "Connections" item under every tab.
+- `frontend/e2e/sync.spec.ts`, `navigation.spec.ts`, `narrow-cards.spec.ts` — every connector
+  listed, a page opened and left, the way in from Accounts, names whole at 360px.
 - `frontend/src/pages/accounts/summary-facts.test.ts` — what is owed and its share of buildings and
   shares together, the net value, both left out without a loan, a property without a purchase
   price left out of the gain, the rent and the note; the gain signed once; the interest owed.

@@ -725,6 +725,8 @@ describe('AccountsPage - header actions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'accounts.moreActions' }))
     expect(await screen.findByRole('menuitem', { name: 'accounts.reorder' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'accounts.export.button' })).toBeInTheDocument()
+    // The connections left the account menu for Accounts, which they feed.
+    expect(screen.getByRole('menuitem', { name: 'sync.connections' })).toHaveAttribute('href', '/sync')
   })
 
   it('adds a property, or an SCPI from More, under Real estate', async () => {
@@ -738,6 +740,7 @@ describe('AccountsPage - header actions', () => {
     expect(screen.getByRole('button', { name: 'property.add.action' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'accounts.moreActions' }))
     expect(await screen.findByRole('menuitem', { name: 'scpi.add.action' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'sync.connections' })).toHaveAttribute('href', '/sync')
     // Arranging is for "All" only.
     expect(screen.queryByRole('menuitem', { name: 'accounts.reorder' })).not.toBeInTheDocument()
   })

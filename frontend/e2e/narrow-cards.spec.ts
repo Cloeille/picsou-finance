@@ -318,6 +318,18 @@ test.describe('Phones at 360px', () => {
     await expectTextWhole(page, realEstateGain(page))
   })
 
+  test('connector names wrap instead of being cut', async ({ page }) => {
+    await open(page, '/sync')
+    const main = page.getByRole('main')
+    // The longest names and group heading the connections list has in French.
+    for (const name of ['Crédit Mutuel / CIC Épargne Salariale', 'BNP Paribas / Hello bank!', 'Importer depuis un autre logiciel']) {
+      const text = main.getByText(name, { exact: true })
+      await text.scrollIntoViewIfNeeded()
+      await expectWhole(text)
+      await expectTextWhole(page, text)
+    }
+  })
+
   test('position names wrap instead of being cut, under the names of their figures', async ({ page }) => {
     await open(page, '/accounts')
     const main = page.getByRole('main')

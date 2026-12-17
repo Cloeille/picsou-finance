@@ -45,7 +45,6 @@
     "dashboard": "Start",
     "accounts": "Konten",
     "goals": "Ziele",
-    "sync": "Sync",
     "settings": "Einstellungen",
     "family": "Familie",
     "account": "Mein Konto",
@@ -1178,7 +1177,7 @@
       "internal": "Picsou konnte den Import nicht abschließen. Versuche es erneut und melde das Problem, falls es weiterhin auftritt.",
       "unknown": "Die Synchronisierung ist aus unbekanntem Grund fehlgeschlagen. Versuche es erneut und melde das Problem, falls es weiterhin auftritt."
     },
-    "title": "Synchronisierung",
+    "connections": "Verbindungen",
     "reportProblem": {
       "action": "Dieses Problem melden",
       "dialogTitle": "Defekten Bankkonnektor melden",
@@ -1200,7 +1199,7 @@
       "TOTP_REQUIRED": "2FA-Code erforderlich"
     },
     "banks": {
-      "title": "Banken",
+      "title": "Europäische Banken",
       "search": "Bank suchen",
       "country": "Land",
       "countriesLoadError": "Nicht alle Länder konnten geladen werden — nur Frankreich verfügbar.",
@@ -1443,7 +1442,7 @@
       "evmHint": "Eine Adresse, alle EVM-Chains — Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base und Avalanche."
     },
     "visibility": {
-      "title": "Alle aktuellen Konten",
+      "title": "Angezeigte Konten",
       "description": "Wähle, welche Konten in der App angezeigt werden. Ein ausgeblendetes Konto wird weiterhin normal synchronisiert — es wird nur aus der Anzeige entfernt.",
       "manualGroup": "Manuell"
     },
@@ -2367,14 +2366,14 @@
         "fetching": "Angemeldet — Konten werden abgerufen…"
       }
     },
-    "searchPlaceholder": "Bank, Broker oder Import suchen...",
+    "searchPlaceholder": "Bank, Broker oder Import suchen…",
     "categoriesLabel": "Synchronisierungskategorien",
     "categories": {
-      "all": "Alle",
       "banks": "Banken",
       "investing": "Broker & Sparen",
       "cryptoAndWealth": "Krypto & Vermögen",
-      "imports": "Importe & Sichtbarkeit"
+      "imports": "Aus einer anderen App importieren",
+      "yourAccounts": "Ihre Konten"
     },
     "disconnectSessionConfirm": "Diese Sitzung trennen? Bereits importierte Konten bleiben erhalten, werden aber nicht mehr automatisch aktualisiert."
   },
@@ -2585,7 +2584,6 @@
       "system": "Bereich & System"
     },
     "sync": {
-      "connections": "Bankverbindungen",
       "connectionsDescription": "Eine Bank, einen Broker oder einen Import hinzufügen und eine abgelaufene Verbindung erneuern.",
       "syncNow": "Jetzt synchronisieren",
       "syncNowDescription": "Alle Konten aktualisieren und sehen, welche eine erneute Anmeldung brauchen."

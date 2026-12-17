@@ -31,10 +31,16 @@ import {
   YomoniLogo,
 } from '@/pages/setup/components/IntegrationLogos'
 
-export type SyncCategory = 'all' | 'banks' | 'investing' | 'cryptoAndWealth' | 'imports'
+/** The groups of the Connections page, in the order it lists them. */
+export type SyncCategory = 'banks' | 'investing' | 'cryptoAndWealth' | 'imports' | 'yourAccounts'
 export type AddAccountCategory = 'all' | 'banks' | 'investing' | 'crypto' | 'manual'
 
-export const SYNC_CATEGORIES: SyncCategory[] = ['all', 'banks', 'investing', 'cryptoAndWealth', 'imports']
+/**
+ * Imports from another app come after the live connectors: a member connects a bank first and
+ * moves from another app once. Which accounts are shown is about accounts already there, so it
+ * closes the list.
+ */
+export const SYNC_CATEGORIES: SyncCategory[] = ['banks', 'investing', 'cryptoAndWealth', 'imports', 'yourAccounts']
 export const ADD_ACCOUNT_CATEGORIES: AddAccountCategory[] = ['all', 'banks', 'investing', 'crypto', 'manual']
 
 export type SyncConnectorId =
@@ -48,6 +54,11 @@ export type AddAccountSourceKey =
   | 'amex' | 'wise' | 'simplefin' | 'yomoni' | 'tr' | 'bourseDirect' | 'degiro' | 'ibkr' | 'amundi' | 'natixis'
   | 'corum' | 'sofidy' | 'premiereBrique' | 'louve' | 'exchanges' | 'wallets' | 'finary' | 'property' | 'manual'
 
+/** A connector's own page on the Connections page; the sync-all dialog's reconnect links open it too. */
+export function connectorPath(id: SyncConnectorId): string {
+  return `/sync?tab=${id}`
+}
+
 export interface ConnectorSearchable {
   labelKey: string
   descKey?: string
@@ -56,12 +67,10 @@ export interface ConnectorSearchable {
 
 type ConnectorBase = {
   id: SyncConnectorId
-  syncCategory: Exclude<SyncCategory, 'all'>
+  syncCategory: SyncCategory
   labelKey: string
   icon: ComponentType<{ className?: string }>
   keywords: string
-  /** Listed first whatever the category chip, and set apart from the connectors below. Keep these entries first in the catalog. */
-  pinned?: true
 }
 
 export type SyncConnectorEntry =
@@ -87,8 +96,8 @@ export interface AddAccountSourceEntry extends ConnectorSearchable {
  * so aliases (e.g. "ibkr", "boursorama", "transferwise") behave identically in both pickers.
  */
 export const CONNECTOR_CATALOG: SyncConnectorEntry[] = [
-  // Pinned: manages existing accounts rather than connecting a new one, so it leads the list in every category.
-  { id: 'visibility', syncCategory: 'imports', pinned: true, labelKey: 'sync.visibility.title', descKey: 'sync.visibility.description', icon: Eye, keywords: 'visibilite masquer afficher comptes' },
+  // Manages existing accounts rather than connecting a new one, so it has a group of its own.
+  { id: 'visibility', syncCategory: 'yourAccounts', labelKey: 'sync.visibility.title', descKey: 'sync.visibility.description', icon: Eye, keywords: 'visibilite masquer afficher comptes' },
 
   { id: 'banks', syncCategory: 'banks', labelKey: 'sync.banks.title', descKey: 'addAccount.desc.banks', icon: EnableBankingLogo, keywords: 'enable banking psd2 open banking', addAccount: { key: 'banks', category: 'banks' } },
   { id: 'bnp', syncCategory: 'banks', labelKey: 'sync.bnp.title', descKey: 'addAccount.desc.bnp', icon: BnpParibasLogo, keywords: 'bnp paribas hello bank', addAccount: { key: 'bnp', category: 'banks' } },
@@ -118,7 +127,8 @@ export const CONNECTOR_CATALOG: SyncConnectorEntry[] = [
   { id: 'sofidy', syncCategory: 'cryptoAndWealth', labelKey: 'sync.sofidy.title', descKey: 'addAccount.desc.sofidy', icon: SofidyLogo, keywords: 'sofidy scpi immobilier', addAccount: { key: 'sofidy', category: 'investing' } },
   { id: 'premiere-brique', syncCategory: 'investing', labelKey: 'sync.premiereBrique.title', descKey: 'addAccount.desc.premiereBrique', icon: PremiereBriqueLogo, keywords: 'la premiere brique lpb crowdfunding crowdlending immobilier pret', addAccount: { key: 'premiereBrique', category: 'investing' } },
   { id: 'louve', syncCategory: 'cryptoAndWealth', labelKey: 'sync.louve.title', descKey: 'addAccount.desc.louve', icon: Buildings, keywords: 'louve invest scpi immobilier', addAccount: { key: 'louve', category: 'investing' } },
-  { id: 'finary', syncCategory: 'cryptoAndWealth', labelKey: 'sync.finary.title', descKey: 'addAccount.desc.finary', icon: FinaryLogo, keywords: 'finary agregateur patrimoine', addAccount: { key: 'finary', category: 'manual' } },
+  // A one-off move from another app, as the other imports, not a connector kept in sync.
+  { id: 'finary', syncCategory: 'imports', labelKey: 'sync.finary.title', descKey: 'addAccount.desc.finary', icon: FinaryLogo, keywords: 'finary agregateur patrimoine', addAccount: { key: 'finary', category: 'manual' } },
 
   { id: 'actual', syncCategory: 'imports', labelKey: 'sync.actual.title', icon: ActualBudgetLogo, keywords: 'actual budget import sqlite' },
   { id: 'homebank', syncCategory: 'imports', labelKey: 'sync.homebank.title', icon: HomeBankLogo, keywords: 'homebank import xhb' },
