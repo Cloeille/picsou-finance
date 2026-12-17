@@ -153,7 +153,8 @@ function CallLogPanel({ isOpen, onClose }: { isOpen: boolean; onClose: () => voi
       title={t('admin.aiActivity.title')}
       subtitle={summary}
       width={640}
-      phoneHeight="tall"
+      // Full height for a list, so its header and pages stay pinned; an empty log hugs its text.
+      phoneHeight={data && data.items.length > 0 ? 'tall' : 'hug'}
       footer={
         total > LIMIT ? (
           <Pagination

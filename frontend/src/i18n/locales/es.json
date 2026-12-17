@@ -2936,7 +2936,7 @@
   "telemetry": {
     "consent": {
       "title": "¿Ayudar a mejorar Picsou?",
-      "intro": "Comparte informes de fallos anónimos y contadores de uso con los desarrolladores de Picsou. Es opcional, se aplica a toda la instancia y puedes cambiarlo en cualquier momento en Administración.",
+      "intro": "Comparte informes de fallos anónimos y contadores de uso con los desarrolladores de Picsou. Es opcional, se aplica a toda la instalación y puedes cambiarlo en cualquier momento en Ajustes, Diagnóstico.",
       "collectedTitle": "Qué se comparte",
       "collected1": "Informes técnicos de errores (tipo de error y ubicación en el código, nunca mensajes de error)",
       "collected2": "Qué pantallas se abren (solo la plantilla de página, p. ej. /accounts/:id)",
@@ -2952,12 +2952,13 @@
       "error": "No se pudo guardar tu elección. Inténtalo de nuevo."
     },
     "section": {
-      "title": "Telemetría anónima",
-      "description": "Informes de fallos y contadores de uso enviados a los desarrolladores de Picsou, solo si lo aceptas. Desactivada por defecto.",
-      "toggle": "Compartir telemetría anónima",
-      "unavailable": "No disponible — esta instancia no tiene configurado ningún servidor de telemetría (DSN).",
-      "privacy": "Solo se envían informes técnicos de errores, plantillas de página (p. ej. /accounts/:id) y nombres de funciones. Nunca se recogen datos financieros, personales ni identificadores, y los informes se depuran en tu navegador y de nuevo en tu servidor.",
-      "error": "No se pudo actualizar el ajuste de telemetría."
+      "title": "Ayuda a mejorar Picsou",
+      "description": "Informes de fallos y contadores de uso anónimos, enviados a los desarrolladores de Picsou si lo aceptas. Empieza desactivado.",
+      "toggle": "Compartir informes anónimos",
+      "toggleHint": "Vale para toda la instalación. Puedes detenerlo en cualquier momento.",
+      "unavailable": "No disponible: esta instalación no tiene configurado ningún servidor de informes.",
+      "privacy": "Solo se envían informes técnicos de errores, patrones de dirección de página (como /accounts/:id) y nombres de funciones. Ningún dato financiero o personal, ningún identificador: los informes se limpian en tu navegador y de nuevo en tu servidor.",
+      "error": "No se pudo cambiar el ajuste."
     }
   },
   "admin": {
@@ -3160,25 +3161,21 @@
       "saved": "Horas de sincronización guardadas"
     },
     "ebDebug": {
-      "title": "Diagnóstico de la API Enable Banking",
-      "description": "Registro de llamadas HTTP intercambiadas con Enable Banking con fines de diagnóstico.",
-      "viewCalls": "Ver llamadas",
-      "sheetTitle": "Llamadas a la API Enable Banking",
-      "callCount_one": "{{count}} llamada en memoria",
-      "callCount_other": "{{count}} llamadas en memoria",
-      "noCallsShort": "Ninguna llamada",
+      "title": "Registro de Enable Banking",
+      "description": "Los últimos intercambios con Enable Banking, guardados en memoria hasta que se reinicie el servidor, para entender una sincronización que falla.",
+      "view": "Abrir el registro",
+      "callCount_one": "{{count}} intercambio en memoria",
+      "callCount_other": "{{count}} intercambios en memoria",
       "refresh": "Actualizar",
-      "exportTxt": "Exportar .txt",
+      "export": "Exportar",
       "clear": "Vaciar",
-      "rawDataWarning": "Estas llamadas contienen datos sin procesar: IBAN, titulares, saldos, transacciones e identificadores de sesión en las URL y respuestas. Revísalos y elimínalos antes de compartir la exportación públicamente.",
-      "loadError": "Error al cargar.",
-      "empty": "Aún no se ha capturado ninguna llamada. Inicia una sincronización de Enable Banking para ver el intercambio aquí.",
-      "colTime": "Hora",
-      "colMethod": "Método",
-      "colEndpoint": "Endpoint",
-      "colStatus": "Estado",
-      "requestBody": "Cuerpo de la solicitud",
-      "responseBody": "Cuerpo de la respuesta"
+      "rawDataTitle": "Datos bancarios sin ocultar",
+      "rawDataWarning": "Los IBAN, titulares, saldos, movimientos e identificadores de sesión aparecen tal como los envía el banco. Quítalos de la exportación antes de compartirla públicamente.",
+      "loadError": "No se pudo cargar el registro.",
+      "empty": "Aún no hay intercambios. Lanza una sincronización de Enable Banking para verlos aquí.",
+      "address": "Dirección",
+      "requestBody": "Solicitud enviada",
+      "responseBody": "Respuesta recibida"
     }
   },
   "error": {

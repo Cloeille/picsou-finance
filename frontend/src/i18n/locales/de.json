@@ -2936,7 +2936,7 @@
   "telemetry": {
     "consent": {
       "title": "Picsou verbessern helfen?",
-      "intro": "Teile anonyme Absturzberichte und Nutzungszähler mit den Picsou-Entwicklern. Das ist freiwillig, gilt für die gesamte Instanz und lässt sich jederzeit in der Administration ändern.",
+      "intro": "Teile anonyme Absturzberichte und Nutzungszähler mit den Picsou-Entwicklern. Das ist freiwillig, gilt für die ganze Installation und lässt sich jederzeit unter Einstellungen, Diagnose ändern.",
       "collectedTitle": "Was geteilt wird",
       "collected1": "Technische Fehlerberichte (Fehlertyp und Codestelle, niemals Fehlermeldungen)",
       "collected2": "Welche Seiten geöffnet werden (nur Seitenvorlage, z. B. /accounts/:id)",
@@ -2952,12 +2952,13 @@
       "error": "Deine Auswahl konnte nicht gespeichert werden. Bitte versuche es erneut."
     },
     "section": {
-      "title": "Anonyme Telemetrie",
-      "description": "Freiwillige Absturzberichte und Nutzungszähler an die Picsou-Entwickler. Standardmäßig aus.",
-      "toggle": "Anonyme Telemetrie teilen",
-      "unavailable": "Nicht verfügbar — auf dieser Instanz ist kein Telemetrie-Server (DSN) konfiguriert.",
-      "privacy": "Es werden nur technische Fehlerberichte, Seitenvorlagen (z. B. /accounts/:id) und Funktionsnamen gesendet. Finanzdaten, personenbezogene Daten und Kennungen werden nie erhoben; Berichte werden im Browser und erneut auf deinem Server bereinigt.",
-      "error": "Die Telemetrie-Einstellung konnte nicht geändert werden."
+      "title": "Hilf, Picsou zu verbessern",
+      "description": "Anonyme Absturzberichte und Nutzungszähler, die an die Picsou-Entwickler gehen, wenn du zustimmst. Anfangs ist es aus.",
+      "toggle": "Anonyme Berichte teilen",
+      "toggleHint": "Gilt für die ganze Installation. Du kannst es jederzeit beenden.",
+      "unavailable": "Nicht verfügbar: Für diese Installation ist kein Berichtsserver eingerichtet.",
+      "privacy": "Gesendet werden nur technische Fehlerberichte, Seitenadressmuster (wie /accounts/:id) und Funktionsnamen. Keine Finanz- oder personenbezogenen Daten, keine Kennung: Berichte werden in deinem Browser und danach noch einmal auf deinem Server bereinigt.",
+      "error": "Die Einstellung konnte nicht geändert werden."
     }
   },
   "admin": {
@@ -3160,25 +3161,21 @@
       "saved": "Synchronisationszeiten gespeichert"
     },
     "ebDebug": {
-      "title": "Enable Banking API-Diagnose",
-      "description": "Protokoll der HTTP-Aufrufe an Enable Banking zu Diagnosezwecken.",
-      "viewCalls": "Aufrufe anzeigen",
-      "sheetTitle": "Enable Banking API-Aufrufe",
-      "callCount_one": "{{count}} Aufruf im Speicher",
-      "callCount_other": "{{count}} Aufrufe im Speicher",
-      "noCallsShort": "Keine Aufrufe",
+      "title": "Enable-Banking-Protokoll",
+      "description": "Die letzten Anfragen an Enable Banking, bis zum Neustart des Servers im Speicher gehalten, um eine fehlschlagende Synchronisierung zu verstehen.",
+      "view": "Protokoll öffnen",
+      "callCount_one": "{{count}} Anfrage im Speicher",
+      "callCount_other": "{{count}} Anfragen im Speicher",
       "refresh": "Aktualisieren",
-      "exportTxt": "Export .txt",
+      "export": "Exportieren",
       "clear": "Leeren",
-      "rawDataWarning": "Diese Aufrufe enthalten Rohdaten: IBANs, Kontoinhaber, Salden, Transaktionen und Sitzungs-IDs in URLs und Antworten. Prüfe und schwärze sie, bevor du den Export öffentlich teilst.",
-      "loadError": "Fehler beim Laden.",
-      "empty": "Noch keine Aufrufe erfasst. Starte eine Enable-Banking-Synchronisierung, um den Datenverkehr hier anzuzeigen.",
-      "colTime": "Zeit",
-      "colMethod": "Methode",
-      "colEndpoint": "Endpunkt",
-      "colStatus": "Status",
-      "requestBody": "Anfragetext",
-      "responseBody": "Antworttext"
+      "rawDataTitle": "Bankdaten im Klartext",
+      "rawDataWarning": "IBANs, Kontoinhaber, Salden, Umsätze und Sitzungs-IDs erscheinen so, wie die Bank sie sendet. Entferne sie aus dem Export, bevor du ihn öffentlich teilst.",
+      "loadError": "Das Protokoll konnte nicht geladen werden.",
+      "empty": "Noch keine Anfrage. Starte eine Enable-Banking-Synchronisierung, um sie hier zu sehen.",
+      "address": "Adresse",
+      "requestBody": "Gesendete Anfrage",
+      "responseBody": "Erhaltene Antwort"
     }
   },
   "error": {

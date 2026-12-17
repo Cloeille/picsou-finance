@@ -3336,7 +3336,7 @@
   "telemetry": {
     "consent": {
       "title": "Help improve Picsou?",
-      "intro": "Share anonymous crash reports and usage counts with the Picsou developers. This is optional, applies to this whole instance, and you can change it at any time in Administration.",
+      "intro": "Share anonymous crash reports and usage counts with the Picsou developers. This is optional, applies to the whole installation, and you can change it at any time in Settings, Diagnostics.",
       "collectedTitle": "What is shared",
       "collected1": "Technical error reports (error type and code location, never error messages)",
       "collected2": "Which screens are opened (page template only, e.g. /accounts/:id)",
@@ -3352,12 +3352,13 @@
       "error": "Could not save your choice. Please try again."
     },
     "section": {
-      "title": "Anonymous telemetry",
-      "description": "Opt-in crash reports and usage counts sent to the Picsou developers. Off by default.",
-      "toggle": "Share anonymous telemetry",
-      "unavailable": "Unavailable — no telemetry server (DSN) is configured on this instance.",
-      "privacy": "Only technical error reports, page templates (e.g. /accounts/:id) and feature names are sent. Financial data, personal data and identifiers are never collected, and reports are scrubbed in your browser and again on your server.",
-      "error": "Could not update the telemetry setting."
+      "title": "Help improve Picsou",
+      "description": "Anonymous crash reports and usage counts, sent to the Picsou developers if you agree. It starts off.",
+      "toggle": "Share anonymous reports",
+      "toggleHint": "Applies to the whole installation. You can stop it at any time.",
+      "unavailable": "Unavailable: this installation has no report server configured.",
+      "privacy": "Only technical error reports, page address patterns (such as /accounts/:id) and feature names are sent. No financial or personal data, no identifier: reports are cleaned in your browser, then again on your server.",
+      "error": "The setting could not be changed."
     }
   },
   "admin": {
@@ -3560,25 +3561,21 @@
       "saved": "Sync times saved"
     },
     "ebDebug": {
-      "title": "Enable Banking API diagnostics",
-      "description": "Log of HTTP calls exchanged with Enable Banking for diagnostic purposes.",
-      "viewCalls": "View calls",
-      "sheetTitle": "Enable Banking API calls",
-      "callCount_one": "{{count}} call in memory",
-      "callCount_other": "{{count}} calls in memory",
-      "noCallsShort": "No calls",
+      "title": "Enable Banking log",
+      "description": "The latest exchanges with Enable Banking, kept in memory until the server restarts, to understand a sync that fails.",
+      "view": "Open the log",
+      "callCount_one": "{{count}} exchange in memory",
+      "callCount_other": "{{count}} exchanges in memory",
       "refresh": "Refresh",
-      "exportTxt": "Export .txt",
+      "export": "Export",
       "clear": "Clear",
-      "rawDataWarning": "These calls contain raw data: IBANs, account holders, balances, transactions, and session IDs in URLs and responses. Review and redact them before sharing the export publicly.",
-      "loadError": "Failed to load calls.",
-      "empty": "No calls captured yet. Run an Enable Banking sync to inspect requests and responses here.",
-      "colTime": "Time",
-      "colMethod": "Method",
-      "colEndpoint": "Endpoint",
-      "colStatus": "Status",
-      "requestBody": "Request body",
-      "responseBody": "Response body"
+      "rawDataTitle": "Bank data in the clear",
+      "rawDataWarning": "IBANs, holders, balances, transactions and session IDs appear as the bank sends them. Remove them from the export before sharing it publicly.",
+      "loadError": "The log could not be loaded.",
+      "empty": "No exchange yet. Run an Enable Banking sync to see them here.",
+      "address": "Address",
+      "requestBody": "Request sent",
+      "responseBody": "Response received"
     }
   },
   "error": {

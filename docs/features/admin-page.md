@@ -1,6 +1,6 @@
 # Feature: Admin Page (instance settings)
 
-> Last updated: 2026-12-17 (automatic categorisation as a summary and a dialog, the request log in a side panel)
+> Last updated: 2026-12-17 (automatic categorisation as a summary and a dialog, the request logs in a side panel, the telemetry switch)
 
 ## Context
 
@@ -96,8 +96,14 @@ Frontend:
   line and « Choisir un service »; the choice happens in a dialog whose address and parallel
   requests sit behind « Avancé ». See [ai-categorization.md](./ai-categorization.md).
 - `frontend/src/pages/admin/sections/AiActivitySection.tsx` — « Journal des demandes » (advanced
-  mode): the categorisation calls in a `DetailPanel` (`phoneHeight="tall"`, so its header and
-  pages stay pinned on a phone), fifty at a time with Astryx `Pagination`.
+  mode): the categorisation calls in a `DetailPanel`, fifty at a time with Astryx `Pagination`.
+  On a phone a log that holds calls takes the sheet's full height (`phoneHeight="tall"`), so its
+  header and footer stay pinned while the list scrolls; an empty one hugs its text.
+- `frontend/src/pages/admin/sections/EnableBankingDebugSection.tsx` — « Journal Enable Banking »
+  (advanced mode), the same panel for the raw bank exchanges: see
+  [Enable Banking call log](#enable-banking-call-log).
+- `frontend/src/pages/admin/sections/TelemetrySection.tsx` — « Aider à améliorer Picsou », the
+  instance-wide telemetry switch: see [telemetry.md](./telemetry.md).
 - `frontend/src/pages/admin/sections/IntegrationsSection.tsx` — five hardcoded keys
   (`enablebanking, boursobank, traderepublic, finary, crypto`) toggled via
   `useToggleIntegration`.
@@ -150,10 +156,14 @@ On submit / toggle ──► PUT or PATCH ──► invalidate adminKeys.setting
 
 ## Enable Banking call log
 
-The admin page's "Diagnostic API Enable Banking" card (`EnableBankingDebugSection.tsx`) opens
-the raw HTTP exchanges with Enable Banking, so a maintainer can ask a user for the provider's
-actual answers when a sync goes wrong (`GET` / `DELETE /api/admin/enablebanking/call-log`,
-admin role only).
+In advanced mode, Settings → Diagnostics shows the « Journal Enable Banking » card
+(`EnableBankingDebugSection.tsx`). « Ouvrir le journal » opens the raw HTTP exchanges with Enable
+Banking in a side panel (a sheet on a phone), so a maintainer can ask a user for the provider's
+actual answers when a sync goes wrong (`GET` / `DELETE /api/admin/enablebanking/call-log`, admin
+role only). Each exchange shows its method and path, its date and time to the second, and the
+status code (red from 300 up); opening one shows the whole address and the bodies, mounted only
+while open. The panel's footer holds « Vider » apart on the left, then refresh and « Exporter »,
+so they stay at hand below a long list; the log is read only while the panel is open.
 
 - **Recording is always on.** Every request to Enable Banking goes through one function, `call`
   in `backend-rs/src/sync/enable_banking/connector.rs`, which records each response it receives
@@ -169,7 +179,7 @@ admin role only).
   send one, and the responses are what diagnose a sync.
 - **Raw, not masked.** IBANs, holder names, balances, transactions and session ids stay as the
   bank sent them, because they are what is being debugged (matching a card to its account needs
-  the IBAN). The dialog states it, and the `.txt` export (`ebCallLogExport.ts`) opens with an
+  the IBAN). The panel states it in a warning above the calls, and the `.txt` export (`ebCallLogExport.ts`) opens with an
   English warning to review the file before sharing it publicly. Both name the session ids: the
   server log only ever shows their fingerprint, the call log shows them whole.
 
@@ -283,8 +293,10 @@ admin role only).
   access shows the full link while a managed profile mints none, creating access and
   resetting a password show their links, a managed profile deletes after a plain
   confirmation while a member who signed in needs their name typed, and the unlink flows.
-- `frontend/src/pages/admin/sections/EnableBankingDebugSection.test.tsx` — the raw-data warning
-  in the dialog and at the top of the export.
+- `frontend/src/pages/admin/sections/EnableBankingDebugSection.test.tsx` — the log is read only
+  once open and counted, the raw-data warning in the panel and at the top of the export, each call
+  by its path and status, one call open at a time with its address and answer, refresh and clear,
+  the empty and error states.
 - `frontend/src/pages/admin/sections/EnableBankingSection.test.tsx` — the step to do and the
   readiness banner follow the stored settings; dirty fields survive a refetch while pristine
   ones take it in; the save trims, says so and sleeps, refuses an empty ID or an address

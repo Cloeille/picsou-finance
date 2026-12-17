@@ -2125,8 +2125,43 @@ handlers.set(key('GET', '/admin/instance-status'), () => ({
   currentVersion: 'demo', update: null, issues: [],
 }))
 // The demo never reaches Enable Banking, so there is no call to log.
-handlers.set(key('GET', '/admin/enablebanking/call-log'), () => [])
-handlers.set(key('DELETE', '/admin/enablebanking/call-log'), () => null)
+// A synthetic sync's exchanges, newest first, so the Enable Banking log can be read and cleared.
+// Every identifier and figure is made up; request bodies are not captured, as on a real server.
+function demoEbCallLog() {
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
+  const base = 'https://api.enablebanking.com'
+  const ok = (minutesAgo: number, method: string, path: string, body: unknown) => ({
+    timestamp: at(minutesAgo), method, url: base + path, requestBody: '', responseStatus: 200, responseBody: JSON.stringify(body),
+  })
+  return [
+    {
+      timestamp: at(2), method: 'GET', url: `${base}/accounts/demo-account-2/transactions?date_from=2026-11-01`,
+      requestBody: '', responseStatus: 429, responseBody: JSON.stringify({ message: 'Too many requests', code: 429 }),
+    },
+    ok(2, 'GET', '/accounts/demo-account-1/transactions?date_from=2026-11-01', {
+      transactions: [
+        { transaction_amount: { amount: '42.10', currency: 'EUR' }, credit_debit_indicator: 'DBIT', remittance_information: ['SUPERMARCHE DU CENTRE'], booking_date: '2026-12-14' },
+        { transaction_amount: { amount: '1850.00', currency: 'EUR' }, credit_debit_indicator: 'CRDT', remittance_information: ['VIR SEPA RECU'], booking_date: '2026-12-01' },
+      ],
+      continuation_key: null,
+    }),
+    ok(3, 'GET', '/accounts/demo-account-1/balances', {
+      balances: [{ balance_amount: { amount: '2431.57', currency: 'EUR' }, balance_type: 'CLBD', reference_date: '2026-12-16' }],
+    }),
+    ok(3, 'GET', '/accounts/demo-account-1/details', {
+      account_id: { iban: 'FR0000000000000000DEMO00001' }, name: 'Compte courant', currency: 'EUR', cash_account_type: 'CACC',
+    }),
+    ok(4, 'POST', '/sessions', { session_id: 'demo-session-0000', accounts: ['demo-account-1', 'demo-account-2'] }),
+    ok(5, 'POST', '/auth', { url: 'https://tilisy.enablebanking.com/demo-authorisation' }),
+    ok(6, 'GET', '/aspsps?country=FR', { aspsps: [{ name: 'Banque de démonstration', country: 'FR' }] }),
+  ]
+}
+let demoEbCalls = demoEbCallLog()
+handlers.set(key('GET', '/admin/enablebanking/call-log'), () => demoEbCalls)
+handlers.set(key('DELETE', '/admin/enablebanking/call-log'), () => {
+  demoEbCalls = []
+  return null
+})
 
 // Desktop Mode lock (not active in web demo)
 handlers.set(key('GET', '/desktop/lock'), () => ({ enabled: false }))

@@ -95,12 +95,12 @@ describe('admin timestamps', () => {
       `time:${localeName(locales)}`
     ))
     const view = render(<EnableBankingDebugSection />)
-    fireEvent.click(screen.getByText('admin.ebDebug.viewCalls'))
+    fireEvent.click(screen.getByText('admin.ebDebug.view'))
 
-    expect(screen.getByText('time:de-DE')).toBeInTheDocument()
+    expect(screen.getByText(/26\.06\.2026 time:de-DE/)).toBeInTheDocument()
 
     appLocale.language = 'es'
     view.rerender(<EnableBankingDebugSection />)
-    expect(screen.getByText('time:es-ES')).toBeInTheDocument()
+    expect(screen.getByText(/26\/06\/2026 time:es-ES/)).toBeInTheDocument()
   })
 })
