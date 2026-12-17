@@ -325,14 +325,20 @@ CREATE INDEX idx_persistent_session_series ON persistent_session(series_id);
   « Déconnecter les autres appareils » behind a confirmation. The last use is written in the
   member's date format.
 
-**Login page:**
-- Add a checkbox `☐ Se souvenir de moi sur cet appareil` below password field.
+**Login page:** the sign-in pages (login, 2FA, activation, SSO progress, the connection check)
+share `components/shared/PublicPage.tsx`: the wordmark over one card, hung from the top so a
+message never makes the card jump. Their password and code fields come from
+`components/shared/AuthFields.tsx`, as in Settings.
+- A checkbox « Se souvenir de moi » with what it does under it, below the password.
+- A field left empty says so under itself; a refused sign-in is said in a banner above the button.
 
 **MFA challenge page (`/login/mfa`):**
-- 6-digit code input, auto-advance, paste support.
+- 6-digit code input, auto-advance, paste support. A code too short is said under the field,
+  and so is a wrong one (« Ce code est incorrect. »), cleared as soon as the code changes; an
+  expired session, too many tries or a network failure go in a banner.
 - Link "Utiliser un code de secours" toggles to a single-line input.
 - Checkbox `☐ Faire confiance à cet appareil pendant 30 jours` (only shown if `requires2fa=true && rememberMe=true` from the original login).
-- "Annuler" returns to `/login` (clears `mfa_challenge` cookie via a `POST /api/auth/logout`-equivalent).
+- « Revenir à la connexion » returns to `/login` (clears `mfa_challenge` cookie via a `POST /api/auth/logout`-equivalent).
 
 **Enroll dialog (4 steps, modal):**
 1. Réauth password.

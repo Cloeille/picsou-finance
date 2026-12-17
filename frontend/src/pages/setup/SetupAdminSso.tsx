@@ -1,6 +1,9 @@
 import { useTranslation } from 'react-i18next'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Text } from '@astryxdesign/core/Text'
 import { Key } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
 import type { SetupSsoInfo } from '@/features/setup/api'
 import { submitSsoStart } from '@/features/sso/start'
 
@@ -9,26 +12,18 @@ export function SetupAdminSso({ sso }: { sso: SetupSsoInfo }) {
   const { t } = useTranslation()
 
   if (!sso.enabled) {
-    return (
-      <p role="alert" className="mx-auto max-w-md rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive">
-        {t('setup.admin.ssoMisconfigured')}
-      </p>
-    )
+    return <Banner role="alert" status="error" title={t('setup.admin.ssoMisconfigured')} />
   }
   return (
-    <div className="mx-auto w-full max-w-md space-y-4">
-      <p className="text-center text-sm text-muted-foreground">
-        {t('setup.admin.ssoHint', { provider: sso.providerName })}
-      </p>
-      {/* rounded-lg like every other wizard CTA */}
+    <div className="flex flex-col gap-4 text-center">
+      <Text color="secondary">{t('setup.admin.ssoHint', { provider: sso.providerName })}</Text>
       <Button
-        type="button"
+        label={t('setup.admin.ssoContinue', { provider: sso.providerName })}
+        variant="primary"
+        icon={<Icon icon={Key} />}
         onClick={() => submitSsoStart({ intent: 'setup' })}
-        className="h-auto min-h-10 w-full whitespace-normal rounded-lg py-2"
-      >
-        <Key aria-hidden="true" />
-        {t('setup.admin.ssoContinue', { provider: sso.providerName })}
-      </Button>
+        className="w-full"
+      />
     </div>
   )
 }

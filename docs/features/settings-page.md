@@ -91,8 +91,8 @@ Sections:
 - `frontend/src/pages/settings/sections/AppearanceSection.tsx`, `AccountCard.tsx`,
   `SystemSection.tsx`, `DeletedAccountsSection.tsx`, `DataExportCard.tsx`
 - `frontend/src/pages/settings/security/` — Security's cards and dialogs; `settings-return.ts`
-  reads and clears the return parameters, `SecurityFields.tsx` holds the password and code fields
-  and `FieldToggle`
+  reads and clears the return parameters; the password and code fields and `FieldToggle` live in
+  `components/shared/AuthFields.tsx`, shared with the sign-in pages
 - `frontend/src/demo/index.ts` and `demo/data/mfa.ts` — the demo's two-factor flow (a real QR code
   for a sample secret, ten recovery codes) and its two devices, so every Security dialog can be
   opened without a server

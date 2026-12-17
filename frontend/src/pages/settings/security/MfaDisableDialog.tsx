@@ -5,7 +5,7 @@ import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import { useMfaDisable } from '@/features/mfa/hooks'
 import { formatApiError, getErrorDetail, getErrorStatus } from '@/lib/errors'
 import { SecurityDialog } from './SecurityDialog'
-import { CodeField, FieldToggle, PasswordField } from './SecurityFields'
+import { CodeField, FieldToggle, PasswordField } from '@/components/shared/AuthFields'
 
 /** Turns two-factor authentication off: the password and a code of the app, or a recovery code. */
 export function MfaDisableDialog({

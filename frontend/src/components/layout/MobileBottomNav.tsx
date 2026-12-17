@@ -4,7 +4,7 @@ import { DotsThreeOutline } from '@phosphor-icons/react'
 import type { Icon as PhosphorIcon } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
 import { prefetchRoute } from '@/app/route-prefetch'
-import { TAB_BAR_ITEMS, isNavActive } from './sidebar-nav-items'
+import { MORE_MENU_ITEMS, TAB_BAR_ITEMS, isNavActive } from './sidebar-nav-items'
 
 const tabClass = (active: boolean) => cn(
   'flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 pt-1.5 pb-1 text-xs font-medium outline-offset-[-2px] transition-colors',
@@ -24,12 +24,12 @@ function TabContent({ icon: Glyph, label, active }: { icon: PhosphorIcon; label:
  * The phone's tab bar, below 1024 px where the menu leaves the screen: the four daily
  * destinations, labelled, and More, which opens the menu with everything else (analysis, family,
  * settings, the account). More is lit while the page shown is one of those, so the bar always
- * says where you are.
+ * says where you are; an error page lights nothing.
  */
 export function MobileBottomNav({ menuOpen, onOpenMenu }: { menuOpen: boolean; onOpenMenu: () => void }) {
   const { t } = useTranslation()
   const { pathname } = useLocation()
-  const elsewhere = !TAB_BAR_ITEMS.some((item) => isNavActive(item, pathname))
+  const elsewhere = MORE_MENU_ITEMS.some((item) => isNavActive(item, pathname))
 
   return (
     <nav

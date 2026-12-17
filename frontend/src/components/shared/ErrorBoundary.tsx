@@ -1,9 +1,10 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Warning, ArrowsClockwise } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { ArrowsClockwise } from '@phosphor-icons/react'
 import { captureException } from '@/lib/telemetry'
-import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
+import { PublicCard, PublicPage } from '@/components/shared/PublicPage'
 
 interface Props {
   children: ReactNode
@@ -17,18 +18,17 @@ interface State {
 function CrashFallback() {
   const { t } = useTranslation()
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center">
-      <div className="flex flex-col items-center gap-6 text-center max-w-sm mx-4">
-        <PicsouWordmark className="h-8 opacity-90" />
-        <Warning className="size-10 text-destructive" />
-        <h1 className="text-lg font-semibold">{t('error.crashTitle')}</h1>
-        <p className="text-sm text-muted-foreground">{t('error.crashDesc')}</p>
-        <Button onClick={() => window.location.reload()}>
-          <ArrowsClockwise className="size-4" />
-          {t('error.reload')}
-        </Button>
-      </div>
-    </div>
+    <PublicPage>
+      <PublicCard title={t('error.crashTitle')} subtitle={t('error.crashDesc')}>
+        <Button
+          label={t('error.reload')}
+          variant="primary"
+          icon={<Icon icon={ArrowsClockwise} />}
+          onClick={() => window.location.reload()}
+          className="w-full"
+        />
+      </PublicCard>
+    </PublicPage>
   )
 }
 

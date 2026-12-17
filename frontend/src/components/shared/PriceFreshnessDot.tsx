@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Tooltip } from '@astryxdesign/core/Tooltip'
 import { formatDate, formatSince } from '@/lib/utils'
 
 interface PriceFreshnessDotProps {
@@ -58,15 +58,14 @@ function getClockSnapshot(): number {
 /**
  * The label is also the element's accessible name: a bare coloured dot conveys nothing to a
  * screen reader, and the tooltip that explains it only exists once the pointer is over it.
- * Relies on the root `TooltipProvider` in `app/providers.tsx`.
+ * Astryx's tooltip, not Radix's: `ui/tooltip.tsx` is in the first load for the root
+ * `TooltipProvider`, and a use of its `Tooltip` anywhere keeps that shared module whole, bringing
+ * Radix's tooltip (its layer, focus and presence code) into the first load with it.
  */
 function Dot({ className, label }: { className: string; label: string }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span role="img" aria-label={label} className={`size-1.5 shrink-0 rounded-full ${className}`} />
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+    <Tooltip content={label}>
+      <span role="img" aria-label={label} className={`size-1.5 shrink-0 rounded-full ${className}`} />
     </Tooltip>
   )
 }

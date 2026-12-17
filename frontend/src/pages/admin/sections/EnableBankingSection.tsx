@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
-import { CodeBlock } from '@astryxdesign/core/CodeBlock'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { FileInput } from '@astryxdesign/core/FileInput'
 import { Icon } from '@astryxdesign/core/Icon'
@@ -13,8 +12,9 @@ import { Step, Stepper } from '@astryxdesign/core/Stepper'
 import { Text } from '@astryxdesign/core/Text'
 import { TextArea } from '@astryxdesign/core/TextArea'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { Check, Copy, DownloadSimple, Key } from '@phosphor-icons/react'
+import { Key } from '@phosphor-icons/react'
 import { CardHeader } from '@/components/shared/CardHeader'
+import { EnableBankingPublicKey } from '@/components/shared/EnableBankingPublicKey'
 import type { AdminEnableBankingSettings } from '@/features/admin/api'
 import {
   useGenerateEnableBankingKeyPair,
@@ -295,73 +295,10 @@ function KeyStep({ present }: { present: boolean }) {
             {generate.error && (
               <Banner status="error" title={t('common.error')} description={extractErrorMessage(generate.error)} role="alert" />
             )}
-            {publicPem && <PublicKey pem={publicPem} />}
+            {publicPem && <EnableBankingPublicKey pem={publicPem} />}
           </div>
         </div>
       </Collapsible>
-    </div>
-  )
-}
-
-function PublicKey({ pem }: { pem: string }) {
-  const { t } = useTranslation()
-  const [copied, setCopied] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(pem)
-      setCopied(true)
-      if (timer.current) clearTimeout(timer.current)
-      timer.current = setTimeout(() => setCopied(false), 1500)
-    } catch {
-      // No clipboard over plain HTTP: the block stays on screen to select, or to download.
-    }
-  }
-
-  function download() {
-    const url = URL.createObjectURL(new Blob([pem], { type: 'application/x-pem-file' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'picsou-enablebanking-public.pem'
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-  }
-
-  return (
-    <div className="flex w-full min-w-0 flex-col gap-3">
-      <Text type="supporting" color="secondary">{t('admin.enableBanking.key.uploadInstruction')}</Text>
-      <CodeBlock
-        code={pem}
-        hasLanguageLabel={false}
-        hasCopyButton={false}
-        isWrapped
-        size="sm"
-        width="100%"
-      />
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          icon={<Icon icon={copied ? Check : Copy} />}
-          className="picsou-touch-hit"
-          label={copied ? t('common.copied') : t('admin.enableBanking.key.copy')}
-          onClick={() => void copy()}
-        />
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          icon={<Icon icon={DownloadSimple} />}
-          className="picsou-touch-hit"
-          label={t('admin.enableBanking.key.download')}
-          onClick={download}
-        />
-      </div>
     </div>
   )
 }

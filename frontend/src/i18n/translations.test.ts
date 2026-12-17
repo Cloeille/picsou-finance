@@ -83,10 +83,10 @@ describe('translations', () => {
   it('picks the setup integrations hint from the count', async () => {
     const t = await translatorFor('fr')
     expect(t('setup.integrations.hint.some', { count: 1 })).toBe(
-      '1 intégration sélectionnée. Nous allons vous guider pour sa configuration.',
+      '1 service coché. Picsou vous guide ensuite pour le connecter.',
     )
     expect(t('setup.integrations.hint.some', { count: 2 })).toBe(
-      "2 intégrations sélectionnées. Nous allons vous guider pour chacune d'elles.",
+      '2 services cochés. Picsou vous guide ensuite pour les connecter un par un.',
     )
   })
 

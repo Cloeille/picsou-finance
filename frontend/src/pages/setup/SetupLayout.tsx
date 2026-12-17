@@ -1,20 +1,12 @@
 import { Outlet, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { useEffect, useMemo } from 'react'
-import { Progress } from '@/components/ui/progress'
-import { cn } from '@/lib/utils'
+import { useEffect } from 'react'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Step, Stepper } from '@astryxdesign/core/Stepper'
+import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
 import { SUPPORTED_LOCALES, resolveLocale } from '@/i18n/locales'
 import { useSetupStatus } from '@/features/setup/hooks'
 import { useAppStore } from '@/stores/app-store'
-
-/**
- * Shell for every setup route. Intentionally minimal — Apple's setup
- * assistants let the content breathe: one top progress strip, a compact
- * language switcher, one "Step N of M" pill, and negative space.
- *
- * The step counter comes from URL path, not a nav state, so a browser
- * refresh keeps the right index visible.
- */
 
 const MAIN_STEPS: { path: string; i18nKey: string }[] = [
   { path: '/setup', i18nKey: 'setup.steps.hello' },
@@ -24,26 +16,30 @@ const MAIN_STEPS: { path: string; i18nKey: string }[] = [
   { path: '/setup/done', i18nKey: 'setup.steps.done' },
 ]
 
+/** The step a path belongs to: the longest prefix, so /setup/integrations/enablebanking is Integrations. */
+function setupStepIndex(pathname: string): number {
+  const match = [...MAIN_STEPS]
+    .sort((a, b) => b.path.length - a.path.length)
+    .find((s) => pathname === s.path || pathname.startsWith(`${s.path}/`))
+  return match ? MAIN_STEPS.indexOf(match) : 0
+}
+
+/**
+ * Shell for every setup route: the wordmark and the language on one row, then the five steps by
+ * name, so the person installing Picsou sees what comes next rather than a count. The step comes
+ * from the address, so a refresh keeps it. The desktop app has a single local step: no steps.
+ */
 export function SetupLayout() {
   const { t, i18n } = useTranslation()
   const location = useLocation()
   const demoMode = useAppStore((s) => s.demoMode)
   const { data: setupStatus } = useSetupStatus(!demoMode)
   const isDesktopMode = Boolean(setupStatus?.desktopMode)
-
-  const { index, total } = useMemo(() => {
-    // Pick the longest-prefix match so sub-routes like /setup/integrations/enablebanking
-    // resolve to the Integrations step, not Hello.
-    const sorted = [...MAIN_STEPS].sort((a, b) => b.path.length - a.path.length)
-    const match = sorted.find(s => location.pathname.startsWith(s.path))
-      ?? MAIN_STEPS[0]
-    const idx = MAIN_STEPS.findIndex(s => s.path === match.path)
-    return { index: idx + 1, total: MAIN_STEPS.length }
-  }, [location.pathname])
+  const activeStep = setupStepIndex(location.pathname)
 
   useEffect(() => {
-    // Preload the Homemade Apple font only on setup routes — dashboard
-    // users pay zero font-cost for the wizard's typography.
+    // Preload the handwritten face of the Hello greeting only on setup routes: the rest of the
+    // app never pays for it (DESIGN.md, the Two-Family Rule's one exception).
     const id = 'picsou-setup-font-preload'
     if (document.getElementById(id)) return
     const link = document.createElement('link')
@@ -56,83 +52,55 @@ export function SetupLayout() {
     document.head.appendChild(link)
   }, [])
 
-  const progressPct = Math.round((index / total) * 100)
   const activeLanguage = resolveLocale(i18n.language).code
-  const switchLang = (lng: string) => {
-    i18n.changeLanguage(lng)
-  }
-
-  const isTopAlignedStep = location.pathname === '/setup/integrations'
+  const isTopAlignedStep = location.pathname.startsWith('/setup/integrations')
 
   return (
-    <div className="relative min-h-dvh bg-background">
-      {!isDesktopMode && (
-        <Progress
-          value={progressPct}
-          aria-label={t('setup.progress.bar', { current: index, total })}
-          className="fixed inset-x-0 top-0 z-50 h-1 rounded-none"
-        />
-      )}
+    <div className="flex min-h-dvh flex-col bg-background">
+      <a
+        href="#setup-main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:inline-flex focus:h-10 focus:items-center focus:rounded-lg focus:bg-primary focus:px-6 focus:text-sm focus:font-medium focus:text-primary-foreground"
+      >
+        {t('setup.a11y.skipToContent')}
+      </a>
 
-      <header className="fixed left-4 right-4 top-4 z-40 flex items-center justify-between gap-3 sm:left-6 sm:right-6 sm:top-6">
-        <div
-          role="radiogroup"
-          aria-label={t('setup.intro.language')}
-          className="inline-flex h-10 shrink-0 items-center gap-0.5 rounded-lg border border-border/60 bg-background/80 p-1 backdrop-blur-md"
-        >
-          {SUPPORTED_LOCALES.map((locale) => (
-            <button
-              key={locale.code}
-              role="radio"
-              type="button"
-              aria-checked={activeLanguage === locale.code}
-              onClick={() => switchLang(locale.code)}
-              className={cn(
-                'inline-flex h-8 min-w-9 items-center justify-center rounded-md px-2.5 text-sm font-medium transition-[background-color,color]',
-                activeLanguage === locale.code
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              {locale.label}
-            </button>
-          ))}
-        </div>
-
-        {!isDesktopMode && (
-          <span
-            className={cn(
-              'inline-flex h-10 min-w-0 items-center rounded-lg border border-border/60',
-              'bg-background/80 px-4 text-sm font-medium tabular-nums text-muted-foreground',
-              'backdrop-blur-md'
-            )}
-            aria-live="polite"
+      <header className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-5 pt-5 sm:px-8 sm:pt-8">
+        <div className="flex items-center justify-between gap-4">
+          <PicsouWordmark className="h-7" />
+          <SegmentedControl
+            label={t('setup.intro.language')}
+            value={activeLanguage}
+            onChange={(code) => void i18n.changeLanguage(code)}
+            size="sm"
           >
-            <span className="truncate">
-              {t('setup.progress.label', { current: index, total })}
-            </span>
-          </span>
+            {SUPPORTED_LOCALES.map((locale) => (
+              <SegmentedControlItem key={locale.code} value={locale.code} label={locale.label} />
+            ))}
+          </SegmentedControl>
+        </div>
+        {!isDesktopMode && (
+          // Below 5 × 112 px the steps fold into the current one's name over the track.
+          <Stepper
+            activeStep={activeStep}
+            label={t('setup.progress.bar', { current: activeStep + 1, total: MAIN_STEPS.length })}
+            density="compact"
+            horizontalOptions={{ minimumStepWidth: 112, collapsedVariant: 'withLabel' }}
+          >
+            {MAIN_STEPS.map((s, i) => (
+              <Step key={s.path} step={i} label={t(s.i18nKey)} />
+            ))}
+          </Stepper>
         )}
       </header>
 
       <main
         id="setup-main"
-        className={cn(
-          'mx-auto flex min-h-dvh w-full max-w-xl flex-col px-5 py-20 sm:max-w-2xl sm:px-8 sm:py-24',
-          isTopAlignedStep ? 'justify-start' : 'justify-center'
-        )}
+        className={
+          'mx-auto flex w-full max-w-xl flex-1 flex-col px-5 pb-16 pt-10 sm:max-w-2xl sm:px-8 ' +
+          (isTopAlignedStep ? 'justify-start' : 'justify-center sm:pb-24')
+        }
       >
-        <a
-          href="#setup-main"
-          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-20 focus:z-[60] focus:inline-flex focus:h-10 focus:items-center focus:rounded-lg focus:bg-primary focus:px-6 focus:text-sm focus:font-medium focus:text-primary-foreground"
-        >
-          {t('setup.a11y.skipToContent')}
-        </a>
-
-        <div
-          key={location.pathname}
-          className="w-full animate-setup-slide-in"
-        >
+        <div key={location.pathname} className="w-full animate-setup-slide-in">
           <Outlet />
         </div>
       </main>
