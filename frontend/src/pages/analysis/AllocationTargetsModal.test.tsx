@@ -453,7 +453,7 @@ describe('AllocationTargetsModal', () => {
     )
 
     // 6 months of 1 850.
-    expect(screen.getByText(/^analysis\.targets\.safetyNetTarget:11\s100\s€$/)).toBeInTheDocument()
+    expect(screen.getByText(/^analysis\.targets\.safetyNetTarget:11\s100\s\u20ac$/)).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('analysis.targets.expenses'), { target: { value: '' } })
     expect(screen.getByText('analysis.targets.safetyNetNoTarget')).toBeInTheDocument()
   })

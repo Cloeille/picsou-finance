@@ -6,6 +6,7 @@ import type { GoalProgress, WealthPyramid } from '@/types/api'
 import { AMOUNT_MASK, NEGATIVE_AMOUNT_CLASS } from '@/lib/money'
 import { useAppStore } from '@/stores/app-store'
 import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 const expenses = vi.hoisted(() => ({ value: 2000 as number | null }))
 const plan = vi.hoisted(() => ({ monthly: 1000 }))
@@ -243,7 +244,7 @@ describe('SimulationSection', () => {
     expect(shockField('EQUITY')).toHaveAttribute('inputmode', 'text')
     expect(screen.getByRole('textbox', { name: /custom\.incomeLossMonths/ })).toHaveAttribute('inputmode', 'numeric')
     // Both detected figures, the savings and the expenses, masked with their currency kept.
-    const masked = AMOUNT_MASK.replace(/\*/g, '\\*')
+    const masked = escapeRegExp(AMOUNT_MASK)
     expect(screen.getAllByText(new RegExp(`^analysis\\.simulation\\.custom\\.keepHint:\\D*${masked}\\D*$`))).toHaveLength(2)
   })
 })
