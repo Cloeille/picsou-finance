@@ -494,22 +494,18 @@
       "title": "Diversifikation",
       "sectors": "Sektoren",
       "countries": "Regionen",
-      "effective": "{{value}} effektive Positionen / {{target}} angestrebt",
-      "coverage": "Berechnet über {{value}} des Aktien- & ETF-Anteils",
-      "unclassified": "nicht klassifiziert",
-      "noData": "Keine Aufteilungsdaten verfügbar",
+      "coverage": "Diese Aufteilung umfasst {{value}} deiner Aktien und ETFs.",
       "noHoldings": "Keine Aktien- oder ETF-Position zu analysieren.",
-      "basisNote": "Bei einem ETF ist das Land die tatsächliche Indexausrichtung; bei einer direkt gehaltenen Aktie das Emissionsland der ISIN. Das sind zwei verschiedene Größen, die hier addiert werden.",
       "views": {
-        "bar": "Balken",
+        "bar": "Liste",
         "donut": "Ring",
         "treemap": "Kacheln"
       },
-      "pendingProfiles": "Branchen- und Länderaufteilungen erscheinen, sobald die Wertpapierprofile analysiert wurden. Klicken Sie unten auf Profile aktualisieren oder klassifizieren Sie sie manuell.",
+      "pendingProfiles": "Die Aufteilung erscheint, sobald deine Wertpapiere erkannt sind. Starte die Abfrage oder ordne sie selbst ein.",
       "unclassifiedAria": "Details zum nicht klassifizierten Betrag anzeigen",
       "unclassifiedAxisAria": "Details zum nicht klassifizierten Betrag für {{dimension}} anzeigen",
       "unclassifiedDialogTitle": "Nicht klassifizierte Positionen",
-      "unclassifiedDialogDescription": "Positionen, die zum nicht klassifizierten Betrag dieser Aufteilung beitragen. Sie können sie manuell einordnen.",
+      "unclassifiedDialogDescription": "Die Wertpapiere, die dieser Aufteilung fehlen. Ordne sie selbst ein, wenn Picsou ihr Profil nicht findet.",
       "unclassifiedDialogEmpty": "Alle Positionen sind in dieser Dimension klassifiziert.",
       "unclassifiedShare": "{{percent}} der Position",
       "unclassifiedReasons": {
@@ -518,7 +514,18 @@
         "NO_DATA": "Profil ohne Daten für diese Dimension",
         "INCOMPLETE_COMPOSITION": "Unvollständige Zusammensetzung"
       },
-      "incompleteCompositionHint": "Teilweise veröffentlichte Zusammensetzung: Der Rest ist nicht bekannt"
+      "incompleteCompositionHint": "Teilweise veröffentlichte Zusammensetzung: Der Rest ist nicht bekannt",
+      "conclusion": {
+        "balanced": "Deine Aktien und ETFs sind gut verteilt, über Sektoren wie über Länder.",
+        "dependence": "Deine größte Abhängigkeit: {{label}}, {{percent}} deiner Aktien und ETFs."
+      },
+      "unclassifiedAmount": "{{amount}} nicht eingeordnet",
+      "breakdownTitle": "Aufteilung",
+      "viewLabel": "Ansicht",
+      "effectiveSectors": "Wie {{value}} gleich gewichtete Sektoren; ab {{target}} ist die Bewertung voll.",
+      "effectiveCountries": "Wie {{value}} gleich gewichtete Regionen; ab {{target}} ist die Bewertung voll.",
+      "axisCount": "{{label}} ({{count}})",
+      "noData": "Hier ist noch kein Wertpapier eingeordnet."
     },
     "projection": {
       "title": "Vermögensprojektion",
@@ -569,21 +576,21 @@
       "inherit": "Picsou entscheiden lassen",
       "inferred": "Automatisch erkannt: {{value}}",
       "tierHint": "Nur setzen, wenn das Wertpapier nicht zur Stufe seines Kontos gehört — etwa ein Gold-ETC oder ein Bitcoin-ETP im Wertpapierdepot.",
-      "scopeHint": "Diese Einordnung gilt für {{ticker}} überall, wo Sie es halten, und übersteht die Synchronisierung.",
       "listTitle": "Einzuordnende Positionen",
-      "missing": "fehlt: {{fields}}",
-      "notLookedUp": "noch nicht abgefragt",
+      "missing": "Fehlt: {{fields}}",
+      "notLookedUp": "Noch nicht abgefragt",
       "refresh": "Jetzt abfragen",
       "refreshQueued": "Abfrage für {{count}} Wertpapiere gestartet. Schauen Sie in einer Minute wieder vorbei.",
       "refreshAlready": "Eine Abfrage läuft bereits.",
       "editAria": "{{ticker}} einordnen",
-      "andMore": "und {{count}} weitere."
+      "andMore_one": "Und {{count}} weitere Position, im Detail.",
+      "andMore_other": "Und {{count}} weitere Positionen, im Detail."
     },
     "drilldown": {
       "holdingCount_one": "aus {{count}} Position",
       "holdingCount_other": "aus {{count}} Positionen",
-      "others_one": "und {{count}} weitere",
-      "others_other": "und {{count}} weitere"
+      "others_one": "{{count}} weitere Position",
+      "others_other": "{{count}} weitere Positionen"
     },
     "alerts": {
       "SINGLE_ASSET_CONCENTRATION": "{{label}} macht {{percent}} Ihres Vermögens aus — ein einzelner Wert trägt das meiste Risiko.",

@@ -506,22 +506,18 @@
       "title": "Diversification",
       "sectors": "Sectors",
       "countries": "Regions",
-      "effective": "{{value}} effective positions / {{target}} targeted",
-      "coverage": "Computed over {{value}} of the stocks & ETFs sleeve",
-      "unclassified": "unclassified",
-      "noData": "No breakdown data available",
+      "coverage": "This breakdown covers {{value}} of your stocks and ETFs.",
       "noHoldings": "No stock or ETF line to analyse.",
-      "basisNote": "For an ETF the country is the index's actual exposure; for a directly held share it is the ISIN's country of issuance. These are different quantities, added together here.",
       "views": {
-        "bar": "Bars",
+        "bar": "List",
         "donut": "Donut",
         "treemap": "Treemap"
       },
-      "pendingProfiles": "Sector and country breakdowns will appear once your holdings' profiles have been analyzed. Click Refresh profiles below or classify them manually.",
+      "pendingProfiles": "The breakdown will appear once your holdings are recognised. Start the lookup or classify them yourself.",
       "unclassifiedAria": "View details of the unclassified amount",
       "unclassifiedAxisAria": "View details of the unclassified amount for {{dimension}}",
       "unclassifiedDialogTitle": "Unclassified positions",
-      "unclassifiedDialogDescription": "Positions contributing to the unclassified amount on this breakdown. You can classify them manually.",
+      "unclassifiedDialogDescription": "The holdings missing from this breakdown. Classify them yourself when Picsou cannot find their profile.",
       "unclassifiedDialogEmpty": "All positions are classified on this dimension.",
       "unclassifiedShare": "{{percent}} of holding",
       "unclassifiedReasons": {
@@ -530,7 +526,18 @@
         "NO_DATA": "Profile has no data for this dimension",
         "INCOMPLETE_COMPOSITION": "Incomplete composition"
       },
-      "incompleteCompositionHint": "Partial published composition: the remainder is unknown"
+      "incompleteCompositionHint": "Partial published composition: the remainder is unknown",
+      "conclusion": {
+        "balanced": "Your stocks and ETFs are well spread, across sectors as across countries.",
+        "dependence": "Your largest dependence: {{label}}, {{percent}} of your stocks and ETFs."
+      },
+      "unclassifiedAmount": "{{amount}} unclassified",
+      "breakdownTitle": "Breakdown",
+      "viewLabel": "Display",
+      "effectiveSectors": "Like {{value}} equally weighted sectors; the score is full from {{target}}.",
+      "effectiveCountries": "Like {{value}} equally weighted regions; the score is full from {{target}}.",
+      "axisCount": "{{label}} ({{count}})",
+      "noData": "No holding is classified here yet."
     },
     "projection": {
       "title": "Wealth projection",
@@ -581,21 +588,21 @@
       "inherit": "Let Picsou decide",
       "inferred": "Detected automatically: {{value}}",
       "tierHint": "Only set this when the security does not belong to its account's tier — a gold ETC or a bitcoin ETP held in a brokerage account, for instance.",
-      "scopeHint": "This classification applies to {{ticker}} wherever you hold it, and survives syncing.",
       "listTitle": "Lines to classify",
-      "missing": "missing: {{fields}}",
-      "notLookedUp": "not looked up yet",
+      "missing": "Missing: {{fields}}",
+      "notLookedUp": "Not looked up yet",
       "refresh": "Look up now",
       "refreshQueued": "Lookup started for {{count}} securities. Check back in a minute.",
       "refreshAlready": "A lookup is already running.",
       "editAria": "Classify {{ticker}}",
-      "andMore": "and {{count}} more."
+      "andMore_one": "And {{count}} more line, in the details.",
+      "andMore_other": "And {{count}} more lines, in the details."
     },
     "drilldown": {
       "holdingCount_one": "across {{count}} holding",
       "holdingCount_other": "across {{count}} holdings",
-      "others_one": "and {{count}} other",
-      "others_other": "and {{count}} others"
+      "others_one": "{{count}} other holding",
+      "others_other": "{{count}} other holdings"
     },
     "alerts": {
       "SINGLE_ASSET_CONCENTRATION": "{{label}} is {{percent}} of your wealth — a single asset carries most of the risk.",

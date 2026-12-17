@@ -1,5 +1,6 @@
 import { Cell, Pie, PieChart, Tooltip } from 'recharts'
 import { ChartContainer, type ChartConfig } from '@/components/ui/chart'
+import { sliceInk } from '@/lib/chart-palette'
 import { squarify } from '@/lib/treemap'
 import { cn, formatPercent } from '@/lib/utils'
 
@@ -12,6 +13,8 @@ export interface ChartItem {
   label: string
   percent: number
   color: string
+  /** Rank in the breakdown, largest first: picks the label ink a tile needs on its green. */
+  index: number
 }
 
 const CHART_CONFIG = { value: { label: 'Part' } } satisfies ChartConfig
@@ -66,7 +69,7 @@ export function BreakdownDonut({
               <div className="rounded-lg border border-border/60 bg-background px-2.5 py-1.5 text-xs shadow-sm">
                 <div className="flex items-center gap-2">
                   <span
-                    className="size-2 shrink-0 rounded-full"
+                    className="size-2 shrink-0 rounded-[2px]"
                     style={{ backgroundColor: entry.color }}
                   />
                   <span className="font-medium text-foreground">{entry.label}</span>
@@ -118,10 +121,15 @@ export function BreakdownTreemap({
           }}
         >
           {w > 12 && h > 16 && (
-            <span className="pointer-events-none absolute inset-x-2 top-1.5 truncate text-xs font-medium text-white/95 drop-shadow-xs">
+            // The ink follows the tile's step of the ramp: white on the deep greens, Forest on the
+            // pale ones and on the grey remainder, each at 4.5:1 or more.
+            <span
+              className="pointer-events-none absolute inset-x-2 top-1.5 truncate text-xs font-medium"
+              style={{ color: item.key === null || item.key === 'other' ? 'var(--color-foreground)' : sliceInk(item.index) }}
+            >
               {item.label}
               {w > 22 && h > 26 && (
-                <span className="block text-xs font-normal text-white/80 tabular-nums">
+                <span className="block text-xs font-normal tabular-nums opacity-85">
                   {formatPercent(item.percent)}
                 </span>
               )}

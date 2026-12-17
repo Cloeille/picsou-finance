@@ -506,22 +506,18 @@
       "title": "Diversification",
       "sectors": "Secteurs",
       "countries": "Zones géographiques",
-      "effective": "{{value}} postes effectifs / {{target}} visés",
-      "coverage": "Cette répartition couvre {{value}} de votre portefeuille d'actions et d'ETF.",
-      "unclassified": "non classé",
-      "noData": "Aucune donnée de répartition disponible",
+      "coverage": "Cette répartition couvre {{value}} de vos actions et ETF.",
       "noHoldings": "Aucune ligne d'actions ou d'ETF à analyser.",
-      "basisNote": "Pour un ETF, le pays est l'exposition réelle de l'indice ; pour une action détenue en direct, c'est le pays d'émission de l'ISIN. Ce sont deux grandeurs différentes, additionnées ici.",
       "views": {
-        "bar": "Lignes",
+        "bar": "Liste",
         "donut": "Anneau",
         "treemap": "Compartiments"
       },
-      "pendingProfiles": "La répartition sectorielle et géographique apparaîtra dès que les profils de vos titres auront été analysés. Cliquez sur « Actualiser les profils » ci-dessous ou classez-les manuellement.",
+      "pendingProfiles": "La répartition apparaîtra une fois vos titres reconnus. Lancez la recherche ou classez-les vous-même.",
       "unclassifiedAria": "Voir le détail du montant non classé",
       "unclassifiedAxisAria": "Voir le détail du montant non classé pour {{dimension}}",
       "unclassifiedDialogTitle": "Positions non classées",
-      "unclassifiedDialogDescription": "Positions qui contribuent au montant non classé sur cette répartition. Vous pouvez les classer manuellement.",
+      "unclassifiedDialogDescription": "Les titres qui manquent à cette répartition. Classez-les vous-même quand Picsou ne trouve pas leur profil.",
       "unclassifiedDialogEmpty": "Toutes les positions sont classées sur cette dimension.",
       "unclassifiedShare": "{{percent}} de la ligne",
       "unclassifiedReasons": {
@@ -530,7 +526,18 @@
         "NO_DATA": "Profil sans données pour cette dimension",
         "INCOMPLETE_COMPOSITION": "Composition incomplète"
       },
-      "incompleteCompositionHint": "Composition publiée partielle : le reste n'est pas connu"
+      "incompleteCompositionHint": "Composition publiée partielle : le reste n'est pas connu",
+      "conclusion": {
+        "balanced": "Vos actions et ETF sont bien répartis, entre secteurs comme entre pays.",
+        "dependence": "Votre plus forte dépendance : {{label}}, {{percent}} de vos actions et ETF."
+      },
+      "unclassifiedAmount": "{{amount}} non classés",
+      "breakdownTitle": "Répartition",
+      "viewLabel": "Affichage",
+      "effectiveSectors": "Comme {{value}} secteurs de même poids ; la note est pleine à partir de {{target}}.",
+      "effectiveCountries": "Comme {{value}} zones de même poids ; la note est pleine à partir de {{target}}.",
+      "axisCount": "{{label}} ({{count}})",
+      "noData": "Aucun titre n'est encore classé ici."
     },
     "projection": {
       "title": "Projection du patrimoine",
@@ -581,21 +588,21 @@
       "inherit": "Laisser Picsou décider",
       "inferred": "Détecté automatiquement : {{value}}",
       "tierHint": "À modifier uniquement si ce titre appartient à un autre palier que son compte.",
-      "scopeHint": "Ce classement s'applique à {{ticker}} partout où vous le détenez, et survit aux synchronisations.",
       "listTitle": "Lignes à classer",
-      "missing": "Informations manquantes : {{fields}}",
-      "notLookedUp": "pas encore recherché",
+      "missing": "Manque : {{fields}}",
+      "notLookedUp": "Pas encore recherché",
       "refresh": "Rechercher maintenant",
       "refreshQueued": "Recherche lancée sur {{count}} titres. Revenez dans une minute.",
       "refreshAlready": "Une recherche est déjà en cours.",
       "editAria": "Classer {{ticker}}",
-      "andMore": "et {{count}} autre(s)."
+      "andMore_one": "Et {{count}} autre ligne, dans le détail.",
+      "andMore_other": "Et {{count}} autres lignes, dans le détail."
     },
     "drilldown": {
       "holdingCount_one": "sur {{count}} ligne",
       "holdingCount_other": "sur {{count}} lignes",
-      "others_one": "et {{count}} autre",
-      "others_other": "et {{count}} autres"
+      "others_one": "{{count}} autre ligne",
+      "others_other": "{{count}} autres lignes"
     },
     "alerts": {
       "SINGLE_ASSET_CONCENTRATION": "{{label}} représente {{percent}} de votre patrimoine : le risque est fortement concentré sur un seul compte.",

@@ -58,7 +58,7 @@ test.describe('Analysis', () => {
     await page.getByRole('tab', { name: 'Diversification' }).click()
     // Coverage is stated rather than renormalised away — a bar over part of the portfolio must
     // not read as one over all of it.
-    await expect(page.getByText(/Cette répartition couvre \d+\s% de votre portefeuille/)).toBeVisible()
+    await expect(page.getByText(/Cette répartition couvre \d+\s% de vos actions et ETF/)).toBeVisible()
     const overallBadge = page.getByRole('button', {
       name: 'Voir le détail du montant non classé',
       exact: true,
