@@ -1,8 +1,8 @@
 import type { TFunction } from 'i18next'
 import type { MoneyFormatter } from '@/lib/money'
-import { formatNumber, formatPercent, formatShare, getCachedDateTimeFormat, toDate } from '@/lib/utils'
+import { formatLocalDate, formatNumber, formatPercent, formatShare, getCachedDateTimeFormat, toDate } from '@/lib/utils'
 import { euroFundLabelKey, hasSyncedEuroFund } from '@/features/accounts/euro-fund'
-import type { Account, LoanSummary, RealEstatePropertyLine } from '@/types/api'
+import type { Account, LoanSummary, PeerLoanDetail, RealEstatePropertyLine } from '@/types/api'
 import type { SummaryFact } from './AccountsSummaryCard'
 import { gainFact } from './summary-facts'
 import type { MonthFlows } from './account-template'
@@ -220,4 +220,69 @@ export function loanFacts(
     facts,
     footnote: coOwned ? t('debt.facts.coOwnedNote', { percent: formatShare(sharePercent, locale) }) : undefined,
   }
+}
+
+/**
+ * A loan to a relative under what is still owed: what was lent and when, the capital back, the
+ * interest it earned, and when it should be repaid with how the repayments keep to the plan. In
+ * plain ink, as a bank loan's: money coming back is neither a gain nor a loss. A closed loan says
+ * why it is closed, since reopening one means deleting its write-off, and a loan repaid in full
+ * has none.
+ */
+export function peerLoanFacts(
+  loan: PeerLoanDetail | undefined,
+  locale: string,
+  t: TFunction,
+  money: MoneyFormatter,
+): { facts: SummaryFact[]; footnote?: string } {
+  if (!loan?.configured) return { facts: [] }
+  const facts: SummaryFact[] = [
+    {
+      id: 'lent',
+      label: t('peerLoan.summary.lent'),
+      value: money.amount(loan.principal),
+      detail: loan.lentAt ? t('peerLoan.facts.lentOn', { date: formatLocalDate(loan.lentAt, locale) }) : undefined,
+    },
+    {
+      id: 'repaid',
+      label: t('peerLoan.summary.principalRepaid'),
+      value: money.amount(loan.principalRepaid),
+      detail: t('peerLoan.facts.ofLoan', { pct: formatPercent(loan.repaidPct, { fractionDigits: 0 }, locale) }),
+    },
+  ]
+  const interest = loan.interestReceived + loan.interestAccrued
+  if (interest > 0) {
+    facts.push({
+      id: 'interest',
+      label: t('peerLoan.facts.interest'),
+      value: money.amount(interest),
+      // What has run but not been paid yet; a closed loan has nothing left to receive.
+      detail: !loan.closedAt && loan.interestAccrued > 0
+        ? t('peerLoan.facts.interestToReceive', { amount: money.amount(loan.interestAccrued) })
+        : undefined,
+    })
+  }
+  if (loan.expectedBack && !loan.closedAt) {
+    const behind = loan.installmentsBehind
+    facts.push({
+      id: 'back',
+      label: t('peerLoan.fields.expectedBack'),
+      value: getCachedDateTimeFormat(locale, 'month-year-long', { month: 'long', year: 'numeric' }).format(toDate(loan.expectedBack)),
+      // Only a plan says whether the repayments keep to it.
+      detail: behind == null
+        ? undefined
+        : behind > 0
+          ? t('peerLoan.forecast.behind', { count: behind })
+          : behind < 0
+            ? t('peerLoan.forecast.ahead', { count: -behind })
+            : t('peerLoan.forecast.onTrack'),
+    })
+  }
+  if (loan.writtenOff > 0) {
+    facts.push({ id: 'writtenOff', label: t('peerLoan.summary.writtenOff'), value: money.amount(loan.writtenOff) })
+  }
+  const footnote = loan.closedAt
+    ? t(loan.writtenOff > 0 ? 'peerLoan.closedHint' : 'peerLoan.facts.repaidInFull')
+    : undefined
+  return { facts, footnote }
 }

@@ -724,23 +724,13 @@
       "WRITE_OFF": "Forderungsverzicht"
     },
     "summary": {
-      "open": "Offen",
       "closed": "Geschlossen",
       "lent": "Verliehen",
-      "remaining": "Restschuld",
-      "repaid": "Zurückgezahlt",
-      "interestCalculated": "Berechnete Zinsen",
-      "interestDue": "Fällige Zinsen",
       "principalRepaid": "Kapital zurückgezahlt",
-      "writtenOff": "Abgeschrieben",
-      "title": "Darlehensübersicht",
-      "period": "{{from}} bis {{to}}"
+      "writtenOff": "Abgeschrieben"
     },
     "forecast": {
-      "title": "Prognose",
       "planTitle": "Simulator",
-      "scheduled": "Geplant bis heute",
-      "actual": "Tatsächlich",
       "plannedInterest": "Geplante Zinsen",
       "behind_one": "{{count}} Rate im Rückstand",
       "behind_other": "{{count}} Raten im Rückstand",
@@ -811,6 +801,19 @@
     "row": {
       "repaid": "{{pct}} zurückgezahlt",
       "expectedBack": "Rückzahlung bis zum {{date}}"
+    },
+    "facts": {
+      "lentOn": "am {{date}}",
+      "ofLoan": "{{pct}} des Darlehens",
+      "interest": "Zinsen",
+      "interestToReceive": "davon {{amount}} noch offen",
+      "repaidInFull": "Dieses Darlehen ist vollständig zurückgezahlt."
+    },
+    "terms": "Konditionen",
+    "curve": {
+      "title": "Restkapital",
+      "planned": "Geplant",
+      "plannedDuration": "Geplante Laufzeit"
     }
   },
   "scpi": {

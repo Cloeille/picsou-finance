@@ -54,6 +54,8 @@ const PAGES = [
   ['/accounts/13', 'Distribution annuelle par part'],
   // A loan's facts, two to a row, and its terms with the account it is tied to on a row of its own.
   ['/accounts/15', 'Compte de prélèvement'],
+  // A loan to a relative: its facts, its curve's legend, and repayment rows with their menus.
+  ['/accounts/16', 'Capital restant'],
   ['/goals', 'Apport immobilier'],
   ['/goals/1/calendar', 'Voyage au Japon'],
 ] as const

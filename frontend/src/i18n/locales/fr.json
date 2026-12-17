@@ -737,23 +737,13 @@
       "WRITE_OFF": "Abandon"
     },
     "summary": {
-      "open": "En cours",
       "closed": "Clôturé",
       "lent": "Prêté",
-      "remaining": "Reste dû",
-      "repaid": "Remboursé",
-      "interestCalculated": "Intérêts calculés",
-      "interestDue": "Intérêts dus",
       "principalRepaid": "Capital remboursé",
-      "writtenOff": "Abandonné",
-      "title": "Suivi du prêt",
-      "period": "Du {{from}} au {{to}}"
+      "writtenOff": "Abandonné"
     },
     "forecast": {
-      "title": "Prévision",
       "planTitle": "Simulateur",
-      "scheduled": "Prévu à ce jour",
-      "actual": "Remboursé à ce jour",
       "plannedInterest": "Intérêts prévus",
       "behind_one": "{{count}} échéance de retard",
       "behind_other": "{{count}} échéances de retard",
@@ -824,6 +814,19 @@
     "row": {
       "repaid": "{{pct}} remboursé",
       "expectedBack": "retour prévu le {{date}}"
+    },
+    "facts": {
+      "lentOn": "le {{date}}",
+      "ofLoan": "{{pct}} du prêt",
+      "interest": "Intérêts",
+      "interestToReceive": "dont {{amount}} à recevoir",
+      "repaidInFull": "Ce prêt est entièrement remboursé."
+    },
+    "terms": "Conditions",
+    "curve": {
+      "title": "Capital restant",
+      "planned": "Prévu",
+      "plannedDuration": "Durée prévue"
     }
   },
   "scpi": {

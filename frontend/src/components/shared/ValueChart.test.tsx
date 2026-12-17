@@ -22,4 +22,29 @@ describe('ValueTooltip', () => {
     expect(screen.getByText('01/07/2026')).toBeInTheDocument()
     expect(screen.queryByText(String(t))).not.toBeInTheDocument()
   })
+
+  it("lists the plan under the amount, and the plan alone past the amount's last date", () => {
+    const t = new Date(2027, 0, 1).getTime()
+    const { unmount } = render(cloneElement(<ValueTooltip seriesName="Restant dû" planName="Prévu" locale="fr-FR" />, {
+      active: true,
+      payload: [
+        { dataKey: 'total', value: 500, payload: { t, total: 500, plan: 450 } },
+        { dataKey: 'plan', value: 450, payload: { t, total: 500, plan: 450 } },
+      ],
+    } as object))
+    expect(screen.getByText('Restant dû')).toBeInTheDocument()
+    expect(screen.getByText('Prévu')).toBeInTheDocument()
+    unmount()
+
+    render(cloneElement(<ValueTooltip seriesName="Restant dû" planName="Prévu" locale="fr-FR" />, {
+      active: true,
+      payload: [
+        { dataKey: 'total', value: null, payload: { t, total: null, plan: 450 } },
+        { dataKey: 'plan', value: 450, payload: { t, total: null, plan: 450 } },
+      ],
+    } as object))
+    expect(screen.queryByText('Restant dû')).not.toBeInTheDocument()
+    expect(screen.getByText('Prévu')).toBeInTheDocument()
+    expect(screen.getByText('01/01/2027')).toBeInTheDocument()
+  })
 })

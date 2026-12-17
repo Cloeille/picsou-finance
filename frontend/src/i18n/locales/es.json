@@ -724,23 +724,13 @@
       "WRITE_OFF": "Condonación"
     },
     "summary": {
-      "open": "En curso",
       "closed": "Cerrado",
       "lent": "Prestado",
-      "remaining": "Pendiente",
-      "repaid": "Devuelto",
-      "interestCalculated": "Intereses calculados",
-      "interestDue": "Intereses pendientes",
       "principalRepaid": "Capital devuelto",
-      "writtenOff": "Condonado",
-      "title": "Resumen del préstamo",
-      "period": "Del {{from}} al {{to}}"
+      "writtenOff": "Condonado"
     },
     "forecast": {
-      "title": "Previsión",
       "planTitle": "Simulador",
-      "scheduled": "Previsto a hoy",
-      "actual": "Real",
       "plannedInterest": "Intereses previstos",
       "behind_one": "{{count}} cuota de retraso",
       "behind_other": "{{count}} cuotas de retraso",
@@ -811,6 +801,19 @@
     "row": {
       "repaid": "{{pct}} devuelto",
       "expectedBack": "devolución prevista el {{date}}"
+    },
+    "facts": {
+      "lentOn": "el {{date}}",
+      "ofLoan": "{{pct}} del préstamo",
+      "interest": "Intereses",
+      "interestToReceive": "de ellos {{amount}} por cobrar",
+      "repaidInFull": "Este préstamo está totalmente devuelto."
+    },
+    "terms": "Condiciones",
+    "curve": {
+      "title": "Capital pendiente",
+      "planned": "Previsto",
+      "plannedDuration": "Plazo previsto"
     }
   },
   "scpi": {

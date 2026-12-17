@@ -157,9 +157,10 @@ curves of the same estimate and listed an empty ledger and monthly statements un
 
 - **Header.** The type and bank above the name; for an owner, "Edit" (an Astryx `Button`), then a
   `MoreMenu`: "Pin to Home" or "Unpin from Home" (`usePinToDashboardItem`; a co-owner has it too,
-  as pinning is the viewer's own display), "Monthly snapshots" (not on a loan to a relative) and
-  "Delete", both the owner's. The pin was a star button of its own whose fill alone said its state.
-- **Summary card.** Cash, investment, SCPI, card, property and loan accounts open on `AccountsSummaryCard`, the
+  as pinning is the viewer's own display), "Monthly snapshots" (not on a loan to a relative),
+  "Close the loan" on an open loan to a relative (`useClosePeerLoanItem`) and "Delete", the
+  owner's. The pin was a star button of its own whose fill alone said its state.
+- **Summary card.** Every account opens on `AccountsSummaryCard`, the
   Accounts page's card: the figure under its name, its curve over a period from the account's own
   line of `GET /api/history` (1200 months, filtered by the period instead of fetched again), and
   its facts (`account-facts.ts`). An investment account's are its gain and what went in, from the
@@ -171,16 +172,20 @@ curves of the same estimate and listed an empty ledger and monthly statements un
   for a co-owned property what the share is worth, with a footnote saying the figures are that
   share. A loan's figure is what is still owed, from its schedule, with no curve of its own: the
   schedule below is the page's curve. The page waits for the schedule rather than show the whole
-  loan's balance and jump to the member's share; without one, the balance alone. A converted
+  loan's balance and jump to the member's share; without one, the balance alone. A loan to a
+  relative's figure is what is still owed too, with what was lent and when, the capital back, the
+  interest and the planned return (`peerLoanFacts`, see [peer-loans.md](./peer-loans.md)); one
+  without its terms has no summary, only its section asking for them. A converted
   account adds its balance in its own currency. The card's name, colour dot and
   type badge are gone: the title already says them.
 - **No curve for a saw.** A current account's balance rises with each pay and falls through the
   month, and a card's debt resets on each statement: `drawsBalanceCurve` leaves their curve, period
   and change out, and a current account shows instead what came in and went out this month
   (`monthFlows`), counted in the account's currency once its ledger holds a transaction.
-- **Own section first.** A loan to a relative opens on its own section, which holds its figures
-  and its one curve, without a ledger or statements. A loan has no ledger either; under its summary
-  come its schedule and its terms (`LoanDetailSection`, see [loans.md](./loans.md)). A property has
+- **Sections under the summary.** A loan has no ledger; under its summary come its schedule and
+  its terms (`LoanDetailSection`, see [loans.md](./loans.md)). A loan to a relative has none
+  either: its capital against the plan, its terms and its repayments (`PeerLoanDetailSection`).
+  It used to open on a section of its own that repeated its figures in two grids. A property has
   no ledger either; under its summary come its loans (`PropertyFinancingCard`, a link each, a balance only
   when there are several, since one would be the "still owed" above), how its value is estimated
   (`PropertyValuationCard`: typed by the owner, or the last estimate's date and reliability, and
@@ -565,7 +570,8 @@ AccountsPage
   statements and delete in the menu, a co-owner left the pin only; an investment account's value
   from its whole history with its gain beside what went in; a current account's month in and out
   instead of a curve, none without a transaction, its ledger by month; a loan to a relative
-  without a summary card or a ledger; a loan under what is still owed from its schedule, without a
+  under what is still owed with its facts, closed from the menu, without a ledger, and no summary
+  while its terms load or before they are entered; a loan under what is still owed from its schedule, without a
   ledger, waiting for its schedule, its balance alone without one; a property under its estimated value with its line's
   figures and no ledger, the real-estate summary asked for on its page only; the livret tabs from
   `?tab=`; the loan's split read on the page and changed from "Edit".
