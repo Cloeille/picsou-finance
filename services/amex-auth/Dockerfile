@@ -16,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
         > /etc/apt/sources.list.d/mozilla.list \
     && printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' > /etc/apt/preferences.d/mozilla \
     && apt-get update && apt-get install -y --no-install-recommends \
-        firefox tigervnc-standalone-server fonts-dejavu fonts-liberation \
+        firefox tigervnc-standalone-server matchbox-window-manager fonts-dejavu fonts-liberation \
     && apt-get purge -y gnupg wget && apt-get autoremove -y \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 

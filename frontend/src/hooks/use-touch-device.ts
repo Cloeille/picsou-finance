@@ -12,6 +12,7 @@ export function useIsTouchDevice() {
   })
 
   React.useEffect(() => {
+    if (typeof window.matchMedia !== "function") return
     const mql = window.matchMedia("(pointer: coarse)")
     const onChange = () => setIsTouch(mql.matches)
     mql.addEventListener("change", onChange)

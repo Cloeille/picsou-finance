@@ -13,6 +13,7 @@ declare module '@novnc/novnc' {
     focusOnClick: boolean
     sendKey(keysym: number, code?: string, down?: boolean): void
     _sendMouse(x: number, y: number, mask: number): void
+    focus(options?: FocusOptions): void
     disconnect(): void
   }
 }

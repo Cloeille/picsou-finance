@@ -703,6 +703,12 @@ class LaunchDisplayTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(kwargs["env"]["PATH"], "/usr/bin")
         self.assertEqual(self.calls[1][1]["env"]["DISPLAY"], self.display_number())
 
+    async def test_a_window_manager_keeps_firefox_maximised_on_the_same_display(self):
+        argv, kwargs = self.calls[1]
+        self.assertEqual(argv, ("matchbox-window-manager", "-use_titlebar", "no"))
+        self.assertEqual(kwargs["env"]["DISPLAY"], self.display_number())
+        self.assertEqual(self.calls[2][0][0], "firefox")
+
     def display_number(self):
         argv, _ = self.calls[0]
         return argv[1]

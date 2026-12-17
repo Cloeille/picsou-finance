@@ -13,6 +13,7 @@ const { instances, FakeRFB } = vi.hoisted(() => {
     resizeSession = true
     focusOnClick = true
     sendKey = vi.fn()
+    focus = vi.fn()
     _sendMouse = vi.fn()
     disconnect = vi.fn()
     listeners: Record<string, Listener[]> = {}
@@ -42,13 +43,51 @@ vi.mock('react-i18next', () => ({
 
 const { RemoteBrowserView } = await import('./RemoteBrowserView')
 
+type ChangeListener = () => void
+let coarsePointer = true
+const pointerListeners = new Set<ChangeListener>()
+
+function mockPointer(coarse: boolean) {
+  coarsePointer = coarse
+  pointerListeners.clear()
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      get matches() {
+        return query === '(pointer: coarse)' ? coarsePointer : false
+      },
+      media: query,
+      addEventListener: (_: string, listener: ChangeListener) => pointerListeners.add(listener),
+      removeEventListener: (_: string, listener: ChangeListener) => pointerListeners.delete(listener),
+    }),
+  })
+}
+
+function setWindowSize(width: number, height: number) {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: height })
+}
+
+function resizeWindow(width: number, height: number) {
+  setWindowSize(width, height)
+  window.dispatchEvent(new Event('resize'))
+}
+
 function setVisibility(state: 'visible' | 'hidden') {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
   document.dispatchEvent(new Event('visibilitychange'))
 }
 
-function renderView() {
+function renderScreen() {
   return render(<RemoteBrowserView processId="abc123" wsPath="/api/amex/webview/view" />)
+}
+
+/** The phone layout with the keyboard bar open: what most tests need. */
+function renderView() {
+  const view = renderScreen()
+  fireEvent.click(screen.getByLabelText('sync.remoteView.keyboardOpen'))
+  return view
 }
 
 function last() {
@@ -60,6 +99,9 @@ describe('RemoteBrowserView', () => {
     instances.length = 0
     vi.useFakeTimers()
     setVisibility('visible')
+    mockPointer(true)
+    setWindowSize(1024, 768)
+    window.localStorage.clear()
   })
 
   afterEach(() => {
@@ -76,7 +118,7 @@ describe('RemoteBrowserView', () => {
     expect(last().url).toBe('ws://localhost:3000/api/amex/webview/view/abc123')
     expect(last().options).toEqual({ shared: true, wsProtocols: ['binary'] })
     expect(last().scaleViewport).toBe(true)
-    expect(last().resizeSession).toBe(false)
+    expect(last().resizeSession).toBe(true)
   })
 
   it('sends one keysym per typed character', () => {
@@ -115,22 +157,6 @@ describe('RemoteBrowserView', () => {
     const event = new Event('pointerdown', { bubbles: true, cancelable: true })
     button.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(true)
-  })
-
-  it('scrolls down one wheel tick (button 5, pressed then released) per press', () => {
-    renderView()
-    fireEvent.click(screen.getByLabelText('sync.remoteView.scrollDown'))
-    const calls = last()._sendMouse.mock.calls
-    expect(calls).toHaveLength(2)
-    expect(calls[0]).toEqual([window.innerWidth / 2, Math.round((window.innerHeight - 56 - 110) / 2), 16])
-    expect(calls[1]).toEqual([window.innerWidth / 2, Math.round((window.innerHeight - 56 - 110) / 2), 0])
-  })
-
-  it('scrolls up with wheel button 4', () => {
-    renderView()
-    fireEvent.click(screen.getByLabelText('sync.remoteView.scrollUp'))
-    const masks = last()._sendMouse.mock.calls.map((call) => call[2])
-    expect(masks).toEqual([8, 0])
   })
 
   it('scrolls one tick per 60 px of vertical swipe and ignores a shorter drag', () => {
@@ -443,8 +469,149 @@ describe('RemoteBrowserView', () => {
     })
   })
 
-  it('shows the hint about fetching the code in another app', () => {
-    renderView()
-    expect(screen.getByText('sync.remoteView.hint')).toBeInTheDocument()
+  describe('fine pointer (PC)', () => {
+    beforeEach(() => mockPointer(false))
+
+    it('shows the screen only: no keyboard button, no bar, no hint', () => {
+      renderScreen()
+      expect(screen.getByLabelText('sync.remoteView.screen')).toBeInTheDocument()
+      expect(screen.queryByLabelText('sync.remoteView.keyboardOpen')).toBeNull()
+      expect(screen.queryByLabelText('sync.remoteView.input')).toBeNull()
+      expect(screen.queryByLabelText('sync.remoteView.backspace')).toBeNull()
+      expect(screen.queryByText('sync.remoteView.hint')).toBeNull()
+    })
+
+    it('hands the keyboard to the canvas: focus on click and focus once connected', () => {
+      renderScreen()
+      expect(last().focusOnClick).toBe(true)
+      expect(last().focus).not.toHaveBeenCalled()
+      last().emit('connect')
+      expect(last().focus).toHaveBeenCalledTimes(1)
+    })
+
+    it('sizes the screen to the window minus the title bar, nothing reserved below', () => {
+      renderScreen()
+      expect(screen.getByLabelText('sync.remoteView.screen')).toHaveStyle({ width: '1024px', height: `${768 - 56}px` })
+    })
+
+    it('follows a window resize once it settled, whatever changed', () => {
+      renderScreen()
+      const screenEl = screen.getByLabelText('sync.remoteView.screen')
+      act(() => resizeWindow(1024, 500))
+      act(() => {
+        vi.advanceTimersByTime(299)
+      })
+      expect(screenEl).toHaveStyle({ height: `${768 - 56}px` })
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(screenEl).toHaveStyle({ width: '1024px', height: `${500 - 56}px` })
+      act(() => resizeWindow(1300, 500))
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+      expect(screenEl).toHaveStyle({ width: '1300px', height: `${500 - 56}px` })
+      expect(instances).toHaveLength(1)
+    })
+
+    it('debounces a burst of resize events into one change', () => {
+      renderScreen()
+      const screenEl = screen.getByLabelText('sync.remoteView.screen')
+      for (const width of [1000, 1100, 1200]) {
+        act(() => resizeWindow(width, 768))
+        act(() => {
+          vi.advanceTimersByTime(200)
+        })
+        expect(screenEl).toHaveStyle({ width: '1024px' })
+      }
+      act(() => {
+        vi.advanceTimersByTime(100)
+      })
+      expect(screenEl).toHaveStyle({ width: '1200px' })
+    })
+  })
+
+  describe('coarse pointer (phone)', () => {
+    it('shows the keyboard button, without the bar, then toggles the bar', () => {
+      renderScreen()
+      const toggle = screen.getByLabelText('sync.remoteView.keyboardOpen')
+      expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByLabelText('sync.remoteView.input')).toBeNull()
+      expect(last().focusOnClick).toBe(false)
+      last().emit('connect')
+      expect(last().focus).not.toHaveBeenCalled()
+
+      fireEvent.click(toggle)
+      const input = screen.getByLabelText('sync.remoteView.input')
+      expect(input).toHaveFocus()
+      expect(screen.getByLabelText('sync.remoteView.keyboardClose')).toHaveAttribute('aria-expanded', 'true')
+      for (const key of ['backspace', 'tab', 'enter']) {
+        expect(screen.getByLabelText(`sync.remoteView.${key}`)).toBeInTheDocument()
+      }
+      expect(screen.queryByLabelText('sync.remoteView.scrollUp')).toBeNull()
+      expect(screen.queryByLabelText('sync.remoteView.scrollDown')).toBeNull()
+
+      fireEvent.click(screen.getByLabelText('sync.remoteView.keyboardClose'))
+      expect(screen.queryByLabelText('sync.remoteView.input')).toBeNull()
+    })
+
+    it('opening and closing the bar never resizes or reconnects the session', () => {
+      renderScreen()
+      const screenEl = screen.getByLabelText('sync.remoteView.screen')
+      const style = screenEl.getAttribute('style')
+      fireEvent.click(screen.getByLabelText('sync.remoteView.keyboardOpen'))
+      fireEvent.click(screen.getByLabelText('sync.remoteView.keyboardClose'))
+      expect(screenEl.getAttribute('style')).toBe(style)
+      expect(instances).toHaveLength(1)
+    })
+
+    it('ignores a height-only change (the soft keyboard)', () => {
+      renderScreen()
+      const screenEl = screen.getByLabelText('sync.remoteView.screen')
+      act(() => resizeWindow(1024, 400))
+      act(() => {
+        vi.advanceTimersByTime(1_000)
+      })
+      expect(screenEl).toHaveStyle({ width: '1024px', height: `${768}px` })
+      act(() => resizeWindow(1024, 768))
+      act(() => {
+        vi.advanceTimersByTime(1_000)
+      })
+      expect(screenEl).toHaveStyle({ height: `${768}px` })
+      expect(instances).toHaveLength(1)
+    })
+
+    it('follows a width change (rotation) with the height read at that moment', () => {
+      renderScreen()
+      const screenEl = screen.getByLabelText('sync.remoteView.screen')
+      act(() => resizeWindow(768, 1024))
+      act(() => {
+        vi.advanceTimersByTime(299)
+      })
+      expect(screenEl).toHaveStyle({ width: '1024px' })
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(screenEl).toHaveStyle({ width: '768px', height: `${1024}px` })
+      expect(instances).toHaveLength(1)
+    })
+
+    it('shows the hint once: dismissed, it stays away on the next mount', () => {
+      const first = renderScreen()
+      expect(screen.getByText('sync.remoteView.hint')).toBeInTheDocument()
+      expect(window.localStorage.getItem('picsou-remote-view-hint-seen')).toBe('1')
+      fireEvent.click(screen.getByLabelText('sync.remoteView.hintDismiss'))
+      expect(screen.queryByText('sync.remoteView.hint')).toBeNull()
+      first.unmount()
+      renderScreen()
+      expect(screen.queryByText('sync.remoteView.hint')).toBeNull()
+    })
+
+    it('keeps the keyboard button and a 44 px target for every control', () => {
+      renderView()
+      for (const label of ['keyboardClose', 'backspace', 'tab', 'enter']) {
+        expect(screen.getByLabelText(`sync.remoteView.${label}`).className).toMatch(/size-(11|12)/)
+      }
+    })
   })
 })

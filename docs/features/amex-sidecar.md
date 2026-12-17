@@ -37,6 +37,8 @@ The WebSocket does not go through the HTTP middleware that checks the key (Starl
 
 **Display and environment.** `Xvnc` runs with `-rfbport -1` (no TCP listener) and `-rfbunixmode 0600`; its socket is `vnc.sock` in a private `mkdtemp` directory (`0700`) removed with the attempt. Xvnc and Firefox get an environment allowlist (`HOME`, `PATH`, `LANG`, `LC_ALL`, `TZ`, `DISPLAY`, `MOZ_*`, `XDG_*`): `APP_SIDECAR_API_KEY` never reaches them. The sidecar process itself is non-dumpable (`hardening.make_undumpable()`, `prctl(PR_SET_DUMPABLE, 0)`, Linux only), so another process of the `amex` UID cannot read `/proc/<pid>/environ` of uvicorn either; it works with `cap_drop: ALL` and `no-new-privileges`.
 
+**Window size follows the client.** A `matchbox-window-manager` (no title bar) runs on the display and keeps Firefox maximised. The web client asks noVNC for `resizeSession`, so Xvnc resizes the desktop to the client's window (SetDesktopSize); without a window manager Firefox would keep its launch size and leave the rest of the screen black. The client sends its layout viewport, not `innerWidth`, so a page zoomed in by iOS does not start a smaller remote screen.
+
 **One viewer, one profile at a time.** A new `/remote/view` socket for an attempt closes the previous one (1008). `start`, `cancel` and `forget` of one profile are serialized and wait for the previous Firefox to finish stopping before the profile is reused or deleted; `forget` also waits for a start in flight and answers 500 if the directory cannot be deleted (a missing directory is fine).
 
 Cookie values, account tokens, URL query strings and payloads are never logged. A cookie value appears nowhere but in the `sessionState` handed to the backend.
@@ -94,7 +96,7 @@ Demo mode ships a fictional AMEX card (account 12, with history and transactions
 
 - `services/amex-auth/main.py` — the `/accounts` contract and parsers
 - `services/amex-auth/remote.py` — attempts, login detection and the `/remote/*` routes, VNC WebSocket proxy
-- `services/amex-auth/display.py` — Xvnc and Firefox processes, graceful stop
+- `services/amex-auth/display.py` — Xvnc, window manager and Firefox processes, graceful stop
 - `services/amex-auth/firefox_profile.py` — mozlz4, session store, cookies, `user.js`
 - `services/amex-auth/session.py` — the `sessionState` and the httpx client
 - `AmexSyncService.java` — account, transaction and history-recovery persistence
