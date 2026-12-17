@@ -22,10 +22,16 @@ use crate::connectors::sidecar::{
 use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
+use crate::ledger::categorize;
 use crate::ledger::members;
 use crate::ledger::model::{Account, AccountType};
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
+use crate::ledger::sidecar_import::{self, SidecarProvider};
+use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
+
+use super::names::display_name_or;
+use super::wallet::{self, Instalment, WalletOperation};
 
 const BANK: SidecarBank = SidecarBank::PremiereBrique;
 pub const PROVIDER: &str = "La Première Brique";
@@ -168,7 +174,15 @@ pub struct Snapshot {
     #[serde(default)]
     pub loans: Vec<Loan>,
     pub loans_total_eur: Option<Decimal>,
+    /// The schedule, paid instalments included: it splits a repayment into capital and interest.
+    /// None when absent or unreadable: the wallet operations are then not imported, the rest is.
+    #[serde(default, deserialize_with = "lenient")]
+    pub instalments: Option<Vec<Instalment>>,
     pub wallet_eur: Option<Decimal>,
+    /// Every wallet operation since the account opened; None when the wallet export failed, or
+    /// when an operation could not be read (the loans and balances are still written).
+    #[serde(default, deserialize_with = "lenient")]
+    pub wallet_operations: Option<Vec<WalletOperation>>,
     /// None when the sidecar could not read the wallet export: the loans and the wallet balance
     /// are still written, the pending subscriptions are left as they were.
     pub pending_subscriptions: Option<Vec<PendingSubscription>>,
@@ -196,11 +210,32 @@ pub struct PendingSubscription {
     pub amount_eur: Decimal,
 }
 
+/// A field only the wallet import reads: one that does not parse leaves that import out, not the
+/// whole read. Only the kind of error is logged, never the values (labels, amounts).
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|v| match serde_json::from_value(v) {
+        Ok(parsed) => Some(parsed),
+        Err(e) => {
+            tracing::warn!(
+                "La Première Brique sent a wallet field that could not be read ({:?}): the wallet \
+                 operations are not imported",
+                e.classify()
+            );
+            None
+        }
+    }))
+}
+
 /// A project name as a key both exports agree on: lower case, letters and digits only. The
 /// wallet's labels carry emoji the loans' names do not; this drops them (and any variation
 /// selector). Composed first (NFC), so an accent written as a combining mark is not dropped
 /// from one name and kept in the other, as the sidecar's own key does.
-fn project_key(name: &str) -> String {
+pub(super) fn project_key(name: &str) -> String {
     name.nfc()
         .filter(|c| c.is_alphanumeric() || c.is_whitespace())
         .flat_map(char::to_lowercase)
@@ -272,6 +307,16 @@ fn validate(snapshot: &Snapshot) -> Result<(), SyncError> {
     Ok(())
 }
 
+/// The wallet operations this read can be trusted with: none when the export failed or did not
+/// add up to the balance, within the sidecar's 5 cents (LPB rounds each withholding line to the
+/// cent). A line missing beyond that would shift the numbered ids of the identical lines after it.
+fn known_operations(snapshot: &Snapshot) -> Option<&Vec<WalletOperation>> {
+    snapshot
+        .wallet_operations
+        .as_ref()
+        .filter(|_| snapshot.wallet_reconciled == Some(true))
+}
+
 /// The subscriptions this read can be trusted with: none when the wallet export failed, or when
 /// the wallet's operations did not add up to its balance (a subscription made between the two
 /// reads would be counted in both). The accounts already written are then left as they were.
@@ -299,7 +344,7 @@ fn lines(snapshot: &Snapshot, imported: &HashSet<String>) -> Vec<Line> {
         .iter()
         .map(|loan| Line {
             external_id: format!("{LOAN_PREFIX}{}", loan.loan_id),
-            name: loan.name.trim().to_owned(),
+            name: display_name_or(&loan.name, PROVIDER),
             account_type: AccountType::Crowdfunding,
             balance: loan.value_eur,
             invested: Some(loan.invested_eur),
@@ -329,7 +374,7 @@ fn lines(snapshot: &Snapshot, imported: &HashSet<String>) -> Vec<Line> {
             }
             None => subscriptions.push(Line {
                 external_id,
-                name: pending.project.trim().to_owned(),
+                name: display_name_or(&pending.project, PROVIDER),
                 account_type: AccountType::Crowdfunding,
                 balance: pending.amount_eur,
                 invested: Some(pending.amount_eur),
@@ -418,10 +463,12 @@ impl SyncStrategy for Strategy {
             upsert(state, conn, line, job.member_id, synced_at).await?;
         }
         let listed: HashSet<&str> = written.iter().map(|l| l.external_id.as_str()).collect();
+        // Compared by external id, never by the account's name: the name is shown without emoji
+        // (`display_name`), which drops some characters the project key keeps.
         let with_loan: HashSet<String> = snapshot
             .loans
             .iter()
-            .map(|l| project_key(&l.name))
+            .map(|l| pending_external_id(&l.name))
             .collect();
         for (external_id, account) in imported {
             let unlisted = !listed.contains(external_id.as_str());
@@ -429,7 +476,7 @@ impl SyncStrategy for Strategy {
             // has a loan by now.
             let unknown = external_id.starts_with(PENDING_PREFIX)
                 && known_subscriptions(snapshot).is_none()
-                && !with_loan.contains(&project_key(&account.name));
+                && !with_loan.contains(&external_id);
             if unlisted
                 && !unknown
                 && !account.is_manual
@@ -438,7 +485,7 @@ impl SyncStrategy for Strategy {
                 close(state, conn, account, synced_at).await?;
             }
         }
-        Ok(())
+        import_wallet_operations(state, conn, snapshot, job.member_id).await
     }
 
     fn describe(&self, snapshot: &Snapshot) -> String {
@@ -449,6 +496,78 @@ impl SyncStrategy for Strategy {
             snapshot.snapshot_complete
         )
     }
+}
+
+/// The wallet's operations as transactions on its account, gross, the withholdings as lines of
+/// their own; one already stored (same key) is not written again.
+async fn import_wallet_operations(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    snapshot: &Snapshot,
+    member_id: i64,
+) -> JobResult<()> {
+    let Some(operations) = known_operations(snapshot) else {
+        if snapshot.wallet_operations.is_some() {
+            match snapshot.wallet_reconciled {
+                Some(false) => tracing::warn!(
+                    "La Première Brique wallet operations do not add up to the balance: \
+                     none imported (member={member_id})"
+                ),
+                _ => tracing::warn!(
+                    "La Première Brique sent no reconciliation of the wallet operations: \
+                     none imported (member={member_id})"
+                ),
+            }
+        }
+        return Ok(());
+    };
+    let Some(instalments) = snapshot.instalments.as_deref() else {
+        // Without the schedule every repayment would be stored whole, and never split later.
+        tracing::warn!(
+            "La Première Brique sent no readable schedule: no wallet operation imported \
+             (member={member_id})"
+        );
+        return Ok(());
+    };
+    // A soft-deleted wallet was not written back: its operations are not either.
+    let Some(account) =
+        accounts::find_by_external_id_and_member(&mut *conn, WALLET_ID, member_id).await?
+    else {
+        return Ok(());
+    };
+    let now = state.clock.now();
+    // Every operation's three forms, in one query: a number written under any of them stays
+    // as written, whatever operation holds it now.
+    let candidate_keys: Vec<String> = wallet::keys(operations)
+        .into_iter()
+        .flat_map(|key| [format!("{key}:capital"), format!("{key}:interest"), key])
+        .collect();
+    let stored: HashSet<String> =
+        transactions::stored_external_ids(&mut *conn, member_id, &candidate_keys)
+            .await?
+            .into_iter()
+            .filter(|t| t.account_id == account.id)
+            .map(|t| t.external_id)
+            .collect();
+    let rows = wallet::transactions(operations, instalments, &stored);
+    let knowledge_base = state.ledger.knowledge_base_on(&mut *conn).await?;
+    let context = categorize::load_context_on(&mut *conn, knowledge_base, member_id, now).await?;
+    let inserted = sidecar_import::import(
+        conn,
+        &account,
+        &rows,
+        &context,
+        SidecarProvider::PremiereBrique,
+        now,
+    )
+    .await?;
+    if inserted > 0 {
+        tracing::info!(
+            "La Première Brique imported {inserted} wallet transactions (account={})",
+            account.id
+        );
+    }
+    Ok(())
 }
 
 /// A subscription account whose project now has a loan with no account of its own takes that
