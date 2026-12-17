@@ -8,21 +8,21 @@ test.describe('Accounts page', () => {
     await page.waitForURL('**/accounts')
   })
 
-  test('should show account cards grid', async ({ page }) => {
-    // Account grid should be visible
-    await expect(page.locator('.grid').first()).toBeVisible()
+  test('lists the accounts by type', async ({ page }) => {
+    await expect(page.getByRole('main').getByRole('heading', { name: 'Comptes courants', level: 2 })).toBeVisible()
   })
 
   test('should filter accounts by type', async ({ page }) => {
-    // Type filters are plain buttons now (no tablist)
-    await page.getByRole('button', { name: 'Actions et fonds' }).click()
-    // The total row should still be visible
-    await expect(page.getByText('Total').first()).toBeVisible()
+    const main = page.getByRole('main')
+    await main.getByRole('tab', { name: 'Actions et fonds' }).click()
+    await expect(main.getByRole('tab', { name: 'Actions et fonds' })).toHaveAttribute('aria-selected', 'true')
+    // One type: its total, and no family headings over a single list.
+    await expect(main.getByRole('tabpanel').getByText('Total', { exact: true })).toBeVisible()
+    await expect(main.getByRole('heading', { level: 2 })).toHaveCount(0)
 
-    // Reset with "Tout" — .first() because the chart's time-range selector
-    // also has a "Tout" button once it loads; the type filter row comes first in the DOM.
-    await page.getByRole('button', { name: 'Tout', exact: true }).first().click()
-    await expect(page.locator('.grid').first()).toBeVisible()
+    // The period control also offers "Tout": the type tab is the one with the tab role.
+    await main.getByRole('tab', { name: 'Tout', exact: true }).click()
+    await expect(main.getByRole('heading', { name: 'Comptes courants', level: 2 })).toBeVisible()
   })
 
   test('should open add account dialog', async ({ page }) => {

@@ -824,6 +824,11 @@ async fn desktop_host_allowlist_blocks_dns_rebinding_and_cross_site_requests() {
             head.starts_with("HTTP/1.1 403 Forbidden\r\n"),
             "expected 403 for Host={host} path={path}, got: {head}"
         );
+        assert!(
+            head.lines()
+                .any(|line| line.eq_ignore_ascii_case("x-frame-options: DENY")),
+            "desktop rejection lacks frame protection: {head}"
+        );
     }
 
     // Missing Host header (HTTP/1.0) is rejected with 403.

@@ -294,7 +294,24 @@ let _demoDeletedAccounts: DeletedAccount[] = [
   },
 ]
 
-handlers.set(key('GET', '/accounts'), () => _demoAccounts)
+// The real API leaves hidden accounts out unless asked: the add-account flow and the hidden
+// accounts list ask, every other screen does not.
+handlers.set(key('GET', '/accounts'), (config) =>
+  config.params?.includeHidden ? _demoAccounts : _demoAccounts.filter(a => !a.hidden))
+handlers.set(key('PUT', '/accounts/:id/visibility'), (config, { id }) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const accountId = Number(id)
+  _demoAccounts = _demoAccounts.map(a => a.id === accountId ? { ...a, hidden: body.hidden === true } : a)
+  return _demoAccounts.find(a => a.id === accountId)
+})
+// An account a demo connector creates joins the mutable list, so the add-account flow finds it
+// at its last step and the Accounts page shows it, as a real connection would.
+function addDemoAccount<T extends { id: number }>(account: T): T {
+  const created = { hidden: false, listPosition: null, listCollapsed: false, isOwner: true, ...account }
+  _demoAccounts = [..._demoAccounts, created as unknown as (typeof _demoAccounts)[number]]
+  handlers.set(key('GET', `/accounts/${account.id}`), () => _demoAccounts.find(a => a.id === account.id))
+  return account
+}
 handlers.set(key('GET', '/accounts/deleted'), () => _demoDeletedAccounts)
 handlers.set(key('POST', '/accounts/:id/restore'), (_config, { id }) => {
   const accountId = Number(id)
@@ -1173,22 +1190,6 @@ handlers.set(key('GET', '/real-estate/summary'), () => ({
   }],
 }))
 
-handlers.set(key('GET', '/real-estate/11/valuations'), () => {
-  const points = [395000, 398000, 401500, 404000, 407500, 409000, 412000]
-  return points.map((value, i) => ({
-    valuedAt: monthStartFromToday(i - (points.length - 1)),
-    estimatedValue: value,
-    lowValue: Math.round(value * 0.88),
-    highValue: Math.round(value * 1.14),
-    pricePerSqm: Math.round(value / 95),
-    provider: 'CEREMA_DV3F',
-    confidence: 'HIGH',
-    sampleSize: 1048,
-    sourceYear: 2025,
-  })).reverse()
-})
-handlers.set(key('GET', '/real-estate/:id/valuations'), () => [])
-
 handlers.set(key('POST', '/accounts/11/valuation/refresh'), () => ({
   status: 'OK',
   mode: 'ESTIMATED',
@@ -1410,7 +1411,7 @@ handlers.set(key('POST', '/sync/initiate'), () => ({
 
 // Sync - complete (real backend: POST /api/sync/complete with { code, state })
 handlers.set(key('POST', '/sync/complete'), () => ([
-  { id: 100, name: 'Demo Bank Account', type: 'CHECKING' as const, provider: 'Demo Bank', currency: 'EUR', currentBalance: 5000, currentBalanceEur: 5000, lastSyncedAt: new Date().toISOString(), isManual: false, color: '#3b82f6', ticker: null, createdAt: new Date().toISOString() }
+  addDemoAccount({ id: Date.now(), name: 'Demo Bank Account', type: 'CHECKING' as const, provider: 'Demo Bank', currency: 'EUR', currentBalance: 5000, currentBalanceEur: 5000, lastSyncedAt: new Date().toISOString(), isManual: false, color: '#3b82f6', ticker: null, logoUrl: null, logoKey: null, createdAt: new Date().toISOString() })
 ]))
 
 // Sync - retry
@@ -1843,6 +1844,23 @@ handlers.set(key('POST', '/amex/webview/cancel/:processId'), () => ({
 }))
 handlers.set(key('GET', '/corum/status'), () => demoIdleSidecar)
 handlers.set(key('GET', '/sofidy/status'), () => demoIdleSidecar)
+// La Première Brique — one sign-in call, no second factor: Connect ends on an active session.
+let demoPremiereBriqueStatus: Record<string, unknown> = demoIdleSidecar
+const activateDemoPremiereBrique = () => {
+  const now = new Date().toISOString()
+  demoPremiereBriqueStatus = {
+    ...demoIdleSidecar, isActive: true, syncStatus: 'SUCCESS', lastSyncStartedAt: now, lastSyncCompletedAt: now,
+  }
+  return demoPremiereBriqueStatus
+}
+handlers.set(key('GET', '/premiere-brique/status'), () => demoPremiereBriqueStatus)
+handlers.set(key('POST', '/premiere-brique/auth'), activateDemoPremiereBrique)
+handlers.set(key('POST', '/premiere-brique/sync'), () =>
+  (demoPremiereBriqueStatus.isActive ? activateDemoPremiereBrique() : demoPremiereBriqueStatus))
+handlers.set(key('DELETE', '/premiere-brique/session'), () => {
+  demoPremiereBriqueStatus = demoIdleSidecar
+  return null
+})
 handlers.set(key('GET', '/louve/status'), () => ({ connected: false, status: null, lastSyncedAt: null }))
 handlers.set(key('GET', '/degiro/status'), () => ({ isActive: false, status: null, lastSyncedAt: null }))
 handlers.set(key('GET', '/finary/status'), () => ({
@@ -1913,9 +1931,9 @@ handlers.set(key('DELETE', '/tr/session'), () => null)
 handlers.set(key('POST', '/crypto/exchange'), (config) => {
   const body = JSON.parse(config.data || '{}')
   const provider = body.type ?? 'BINANCE'
-  return {
+  return addDemoAccount({
     id: Date.now(), name: provider, type: 'CRYPTO' as const, provider, currency: 'EUR', currentBalance: 0, currentBalanceEur: 0, lastSyncedAt: null, isManual: false, color: '#f59e0b', ticker: null, logoUrl: null, logoKey: null, createdAt: new Date().toISOString()
-  }
+  })
 })
 
 // Crypto exchange - sync (one route per mockExchangeStatuses entry: an unmapped route resolves
@@ -1928,8 +1946,8 @@ handlers.set(key('DELETE', '/crypto/exchange/1'), () => null)
 handlers.set(key('DELETE', '/crypto/exchange/2'), () => null)
 
 // Crypto wallet - add
-handlers.set(key('POST', '/crypto/wallet'), () => ({
-  id: Date.now(), name: 'ETH Wallet', type: 'CRYPTO' as const, provider: null, currency: 'ETH', currentBalance: 0, currentBalanceEur: 0, lastSyncedAt: null, isManual: false, color: '#8b5cf6', ticker: 'ETH', createdAt: new Date().toISOString()
+handlers.set(key('POST', '/crypto/wallet'), () => addDemoAccount({
+  id: Date.now(), name: 'ETH Wallet', type: 'CRYPTO' as const, provider: null, currency: 'ETH', currentBalance: 0, currentBalanceEur: 0, lastSyncedAt: null, isManual: false, color: '#8b5cf6', ticker: 'ETH', logoUrl: null, logoKey: null, createdAt: new Date().toISOString()
 }))
 
 // Crypto wallet - sync
@@ -2370,6 +2388,17 @@ for (const s of mockRecurring) {
   handlers.set(key('POST', `/recurring/${s.id}/confirm`), () => ({ ...s, status: 'CONFIRMED' }))
   handlers.set(key('POST', `/recurring/${s.id}/ignore`), () => ({ ...s, status: 'IGNORED' }))
   handlers.set(key('DELETE', `/recurring/${s.id}`), () => ({}))
+  // Full replace like the backend PUT: the request carries every editable field.
+  handlers.set(key('PUT', `/recurring/${s.id}`), (config) => {
+    const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+    const cat = mockCategories.find((c) => c.id === body.categoryId)
+    return {
+      ...s, label: body.label ?? s.label, counterparty: body.counterparty ?? null,
+      expectedAmount: body.expectedAmount ?? s.expectedAmount, cadence: body.cadence ?? s.cadence,
+      nextDueDate: body.nextDueDate ?? null, categoryId: body.categoryId ?? null,
+      categoryName: cat?.name ?? null, categoryColor: cat?.color ?? null,
+    }
+  })
   // Context-aware undo, mirroring the backend: acknowledge a price step (keep the new amount,
   // clear the alert) or reject a silent auto-confirm (send the series back to IGNORED).
   handlers.set(key('POST', `/recurring/${s.id}/undo`), () =>

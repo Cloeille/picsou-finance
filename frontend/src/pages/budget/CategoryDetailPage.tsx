@@ -62,7 +62,7 @@ export function CategoryDetailPage() {
     categorizeMutation.mutate({ id: txId, data: { categoryId, createRule: false } })
   }
 
-  const backLink = <BackLink to="/budget/spending" />
+  const backLink = <BackLink to="/budget" />
 
   if (!Number.isSafeInteger(id) || id <= 0) {
     return (

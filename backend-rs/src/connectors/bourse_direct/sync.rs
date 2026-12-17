@@ -101,15 +101,19 @@ impl SyncStrategy for Strategy {
     type Prepared = Vec<PreparedAccount>;
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Vec<PreparedAccount>> {
-        let fetched: Vec<Option<AccountData>> = client(state)
-            .post_for_list(
-                "/accounts",
-                &json!({ "sessionState": job.plain_state }),
-                PORTFOLIO_TIMEOUT,
-                "Could not fetch Bourse Direct portfolio",
-                SidecarErrorCode::PortfolioIncomplete,
-                "Bourse Direct returned no complete portfolio accounts",
-            )
+        let fetched: Vec<Option<AccountData>> = job
+            .read_snapshot(state, || async {
+                client(state)
+                    .post_for_list(
+                        "/accounts",
+                        &json!({ "sessionState": job.plain_state }),
+                        PORTFOLIO_TIMEOUT,
+                        "Could not fetch Bourse Direct portfolio",
+                        SidecarErrorCode::PortfolioIncomplete,
+                        "Bourse Direct returned no complete portfolio accounts",
+                    )
+                    .await
+            })
             .await?;
         Ok(prepare_accounts(state, fetched).await?)
     }
@@ -238,14 +242,7 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {
 
 /// The daily scheduler's entry (track T8).
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(
-            member_id,
-            "bourse-direct",
-            get_status(state, member_id),
-            || async { queue_sync(state, member_id).await.map(|_| ()) },
-        )
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 fn invalid(message: &str) -> SyncError {

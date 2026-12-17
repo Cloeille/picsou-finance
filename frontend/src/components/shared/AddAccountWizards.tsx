@@ -1,6 +1,10 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
+import { Button as AstryxButton } from '@astryxdesign/core/Button'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Text } from '@astryxdesign/core/Text'
 import { Button } from '@/components/ui/button'
 import { AlertBanner } from '@/components/shared/AlertBanner'
 import { Input } from '@/components/ui/input'
@@ -58,10 +62,10 @@ import {
 export function BackButton({ onClick }: { onClick: () => void }) {
   const { t } = useTranslation()
   return (
-    <Button variant="ghost" size="sm" className="-ml-2 justify-self-start text-muted-foreground hover:text-foreground" onClick={onClick}>
-      <ArrowLeft className="size-4" />
-      {t('common.back')}
-    </Button>
+    // Pulled left by its own inset, so the arrow lines up with the content under it.
+    <div className="-ml-2 self-start">
+      <AstryxButton label={t('common.back')} variant="ghost" size="sm" icon={<Icon icon={ArrowLeft} />} onClick={onClick} />
+    </div>
   )
 }
 
@@ -78,7 +82,26 @@ export function SuccessState({ message }: { message: string }) {
 // Wizard: Banques
 // ---------------------------------------------------------------------------
 
-export function BankWizard({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
+export interface PickedInstitution {
+  id: string
+  name: string
+}
+
+interface BankWizardProps {
+  /** What the member typed in the source list, so the bank search starts from it. */
+  initialQuery?: string
+  /**
+   * The bank picked in the search, until the member agrees to leave for its site: the redirect
+   * takes them out of Picsou, so it waits for a button that says so rather than the pick itself.
+   * Held by the dialog, whose steps tell the search (which institution) from the authorisation.
+   */
+  institution: PickedInstitution | null
+  onInstitution: (institution: PickedInstitution | null) => void
+  onDone: () => void
+  onBack: () => void
+}
+
+export function BankWizard({ initialQuery, institution, onInstitution, onDone, onBack }: BankWizardProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const desktopMode = useAppStore((s) => s.desktopMode)
@@ -130,7 +153,13 @@ export function BankWizard({ onDone, onBack }: { onDone: () => void; onBack: () 
 
   return (
     <>
-      <BackButton onClick={onBack} />
+      <BackButton
+        onClick={() => {
+          if (!institution) return onBack()
+          setError(null)
+          onInstitution(null)
+        }}
+      />
       <div className="space-y-4">
         {error && (
           <AlertBanner
@@ -140,13 +169,46 @@ export function BankWizard({ onDone, onBack }: { onDone: () => void; onBack: () 
             {error}
           </AlertBanner>
         )}
-        <InstitutionSearch
-          layout="modal"
-          onConnect={handleConnect}
-          connecting={initiateMutation.isPending || authWindowOpen}
-        />
+        {institution && (
+          <AuthorizeBank
+            name={institution.name}
+            pending={initiateMutation.isPending || authWindowOpen}
+            onContinue={() => handleConnect(institution.id, institution.name)}
+          />
+        )}
+        {/* Kept mounted while the bank is confirmed, so Back returns to the same search. */}
+        <div hidden={institution !== null}>
+          <InstitutionSearch
+            layout="modal"
+            initialQuery={initialQuery}
+            onConnect={(id, name) => onInstitution({ id, name })}
+            connecting={false}
+          />
+        </div>
       </div>
     </>
+  )
+}
+
+/** The "allow access" step: where the member is going and what Picsou will read, before they go. */
+function AuthorizeBank({ name, pending, onContinue }: { name: string; pending: boolean; onContinue: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex flex-col gap-3">
+      <Heading level={3}>{t('addAccount.authorize.title', { bank: name })}</Heading>
+      <Text>{t('addAccount.authorize.redirect', { bank: name })}</Text>
+      <Text type="supporting" color="secondary">{t('addAccount.authorize.scope')}</Text>
+      <div className="mt-2 flex justify-end">
+        <AstryxButton
+          label={t('addAccount.authorize.continue', { bank: name })}
+          variant="primary"
+          isLoading={pending}
+          // The bank's own site opens next: the arrow out of the box says Picsou is left.
+          endContent={<Icon icon="externalLink" />}
+          onClick={onContinue}
+        />
+      </div>
+    </div>
   )
 }
 
@@ -154,16 +216,11 @@ export function BankWizard({ onDone, onBack }: { onDone: () => void; onBack: () 
 // Wizard: Exchanges
 // ---------------------------------------------------------------------------
 
-export function ExchangeWizard({ onBack }: { onDone: () => void; onBack: () => void }) {
-  const { t } = useTranslation()
-  const [done, setDone] = useState(false)
-
+export function ExchangeWizard({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
   return (
     <>
       <BackButton onClick={onBack} />
-      {done
-        ? <SuccessState message={t('addAccount.exchangeConnected')} />
-        : <CryptoExchangeForm variant="modal" onSuccess={() => setDone(true)} />}
+      <CryptoExchangeForm variant="modal" onSuccess={onDone} />
     </>
   )
 }
@@ -172,16 +229,11 @@ export function ExchangeWizard({ onBack }: { onDone: () => void; onBack: () => v
 // Wizard: Wallets
 // ---------------------------------------------------------------------------
 
-export function WalletWizard({ onBack }: { onDone: () => void; onBack: () => void }) {
-  const { t } = useTranslation()
-  const [done, setDone] = useState(false)
-
+export function WalletWizard({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
   return (
     <>
       <BackButton onClick={onBack} />
-      {done
-        ? <SuccessState message={t('addAccount.walletConnected')} />
-        : <CryptoWalletForm variant="modal" onSuccess={() => setDone(true)} />}
+      <CryptoWalletForm variant="modal" onSuccess={onDone} />
     </>
   )
 }
@@ -190,16 +242,11 @@ export function WalletWizard({ onBack }: { onDone: () => void; onBack: () => voi
 // Wizard: Trade Republic
 // ---------------------------------------------------------------------------
 
-export function TradeRepublicWizard({ onBack }: { onDone: () => void; onBack: () => void }) {
-  const { t } = useTranslation()
-  const [connected, setConnected] = useState(false)
-
+export function TradeRepublicWizard({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
   return (
     <>
       <BackButton onClick={onBack} />
-      {connected
-        ? <SuccessState message={t('addAccount.trConnected')} />
-        : <TradeRepublicLogin variant="modal" onConnected={() => setConnected(true)} />}
+      <TradeRepublicLogin variant="modal" onConnected={onDone} />
     </>
   )
 }

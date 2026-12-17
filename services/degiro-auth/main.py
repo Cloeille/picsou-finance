@@ -29,12 +29,10 @@ Auth flow:
     → {cashEur: 0.0, positions: [{isin, symbol, name, quantity, buyingPrice, currentPrice}]}
 
 Session state is stored in memory only during the auth flow (keyed by processId).
-After auth completes, an opaque {sessionId, intAccount} blob is returned to Java
-for encrypted storage. Unlike the other broker sidecars, this session is
-short-lived (DEGIRO times out the cookie after ~30 min of inactivity, no refresh
-token) — a 401 from DEGIRO always surfaces as HTTP 401 from /portfolio, never
-retried here. Picsou never stores the account's TOTP secret, so there is no
-unattended re-authentication — see
+After auth completes, the backend encrypts the {sessionId, intAccount} blob.
+It carries neither an expiry time nor a refresh token. A scheduled read uses
+the same /portfolio route as a manual import. A refused session surfaces as
+HTTP 401 without a retry. Picsou never stores the account's TOTP secret. See
 docs/decisions/2026-08-05-degiro-session-only-no-stored-totp.md.
 """
 

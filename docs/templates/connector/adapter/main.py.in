@@ -1,0 +1,59 @@
+"""@label@. Supply the bank adapter explicitly, keeping synthetic data in tests only."""
+
+from typing import Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from picsou_sidecar import create_app, otp_field_detail
+
+
+class Request(BaseModel):
+    # Reject unexpected fields, especially credentials accidentally sent on a read.
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+
+class Login(Request):
+    login: str = Field(min_length=1, max_length=100, repr=False)
+    password: SecretStr = Field(min_length=1, max_length=100)
+
+
+class Confirmation(Request):
+    processId: str = Field(min_length=1, max_length=100, repr=False)
+    code: str = Field(pattern=r"^[0-9]{6}$", repr=False)
+
+
+class Read(Request):
+    sessionState: SecretStr = Field(min_length=1)
+
+
+class Adapter(Protocol):
+    async def initiate(self, request: Login) -> str:
+        """Return a short-lived process id for an SMS challenge."""
+        ...
+
+    async def complete(self, request: Confirmation) -> str:
+        """Consume the process once and return the opaque session."""
+        ...
+
+    async def positions(self, request: Read) -> list[dict]:
+        """Return complete EUR plans. Signal incomplete snapshots explicitly."""
+        ...
+
+
+def create_connector(adapter: Adapter):
+    app = create_app(validation_detail=otp_field_detail())
+
+    @app.post("/initiate")
+    async def initiate(body: Login):
+        process = await adapter.initiate(body)
+        return {"processId": process, "mfaRequired": True, "mfaType": "SMS"}
+
+    @app.post("/complete")
+    async def complete(body: Confirmation):
+        return {"sessionState": await adapter.complete(body)}
+
+    @app.post("/positions")
+    async def positions(body: Read):
+        return await adapter.positions(body)
+
+    return app

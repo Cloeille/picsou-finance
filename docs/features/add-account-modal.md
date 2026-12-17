@@ -1,6 +1,6 @@
 # Feature: Add Account Modal
 
-> Last updated: 2026-11-28
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -8,16 +8,35 @@ Creating a new account or connecting a sync provider required two separate entry
 
 ## How it works
 
-The `AddAccountModal` is a state-machine dialog with two levels:
+Adding a bank takes three steps, and a stepper over the dialog says which one the member is on:
 
-1. **Selector screen** — buttons in a grid (Banks, Exchanges, Wallets, Trade Republic, BoursoBank, Bourse Direct, DEGIRO, Interactive Brokers, SimpleFIN, Wise Jars, Amundi, Finary, Property, Manual). Each sync button enters its wizard or panel; the Manual button opens the existing `AccountForm` in a separate dialog.
-2. **Wizard screens** — Each sync type has its own compact wizard with a back button. Each wizard manages its own loading and error state inline.
+1. **Institution** — a search over a list grouped as the Connections page groups it (banks,
+   investing, crypto and wealth), then "Other ways": the property, the hand-kept account and the
+   import from Finary. A connector row shows its name and logo only; a row of "Other ways" adds a
+   line saying what it does, since its name alone does not. When a search of two characters or
+   more is typed, the generic "Banks" row gives way to "Search for "…" among European banks",
+   which opens the Enable Banking search with that text already in it. The bank search is still
+   this step: the member has not picked an institution yet.
+2. **Connection** — the connector's own form (credentials, API key, wallet address, PIN) or, for
+   an Enable Banking bank, an "authorize" screen: where the bank leads, what Picsou will read,
+   and a Continue button. Only Continue asks the backend for the bank's link; picking the bank
+   in the list no longer sends the member away at once.
+3. **Accounts** — the accounts this connection created, each with a switch to show or hide it,
+   and Done. A hidden account keeps syncing; it only leaves the screens. A bank reached through
+   Enable Banking comes back to `/sync/callback`, and `BankSyncTab` shows the same list there,
+   for the accounts the bank shared, then sends the member to Accounts.
+
+The Manual row opens the existing `AccountForm` in a separate dialog; the property row opens the
+property form. Finary keeps its own three steps, so the dialog hides its stepper there rather
+than stack two.
 
 ### Key files
 
 - `frontend/src/features/sync/connector-catalog.ts` — single source of truth for connector metadata, descriptions, search keywords, and `matchesConnectorSearch` shared by `SyncPage` and `AddAccountModal`
-- `frontend/src/components/shared/AddAccountModal.tsx` — dialog shell: `ADD_ACCOUNT_SOURCES` (derived from `connector-catalog.ts`) drives the selector grid, `PANEL_STEPS` renders every Panel-only step (Back button + `<XPanel onConnected={handleDone} />`) from one table
-- `frontend/src/components/shared/AddAccountWizards.tsx` — the modal-only wrappers (`BankWizard`, `ExchangeWizard`, `WalletWizard`, `TradeRepublicWizard`, `RevolutWizard`, `FinaryWizard`) plus `BackButton` / `SuccessState`. They hold what is specific to the modal (Back button, success screen, banner style); the flows themselves are the shared components below
+- `frontend/src/components/shared/AddAccountModal.tsx` — dialog shell and stepper: the source search, `PANEL_STEPS` renders every Panel-only step (Back button + `<XPanel onConnected={…} />`) from one table, and `AddedAccounts` finds the accounts a connection created for the last step
+- `frontend/src/components/shared/AddAccountSourceList.tsx` — the grouped source list (Astryx `List`), the European bank search row, and `SourceDisc`, the round logo holder the bank search reuses
+- `frontend/src/components/shared/AddAccountWizards.tsx` — the modal-only wrappers (`BankWizard`, `ExchangeWizard`, `WalletWizard`, `TradeRepublicWizard`, `RevolutWizard`, `FinaryWizard`) plus `BackButton`. `BankWizard` takes the picked institution from the dialog (the stepper reads it) and shows `AuthorizeBank` once one is picked; the flows themselves are the shared components below
+- `frontend/src/components/sync/ChooseAccounts.tsx` — the last step's list of new accounts with their switches, shared with `BankSyncTab`'s return from the bank
 - `frontend/src/pages/accounts/AccountsPage.tsx` — wires `AddAccountModal` for create, keeps `AccountForm` for edit
 - `frontend/src/features/sync/hooks.ts` — all sync mutation hooks reused by the wizards (built on `useInvalidatingMutation`)
 - `frontend/src/components/ui/input-otp.tsx` — shadcn InputOTP component (installed for TR PIN and verification code)
@@ -28,7 +47,8 @@ The modal and the `/sync` tabs render the same components, so a fix lands on bot
 
 | Shared piece | Used by the modal in | Used by the Sync page in |
 |---|---|---|
-| `features/sync/connector-catalog.ts` (`CONNECTOR_CATALOG`, `ADD_ACCOUNT_SOURCES`, `matchesConnectorSearch`) | selector grid + search | left/mobile connector list + search |
+| `features/sync/connector-catalog.ts` (`CONNECTOR_CATALOG`, `ADD_ACCOUNT_SOURCES`, `ADD_ACCOUNT_GROUPS`, `matchesConnectorSearch`) | grouped source list + search | grouped connector list + search |
+| `components/sync/ChooseAccounts.tsx` | the Accounts step | `BankSyncTab` after `/sync/callback` |
 | `components/sync/*Panel.tsx` (IBKR, SimpleFIN, Wise, Bourso, Caisse d'Epargne, Banque Populaire, Bourse Direct, DEGIRO, Amundi, Fortuneo, Amex, CORUM, Sofidy) | `PANEL_STEPS` | the matching `*Tab` |
 | `components/sync/InstitutionSearch.tsx` | `BankWizard` (`layout="modal"`) | `BankSyncTab` (`layout="page"`) |
 | `components/sync/CryptoExchangeForm.tsx` | `ExchangeWizard` | `CryptoExchangeTab` |
@@ -37,34 +57,46 @@ The modal and the `/sync` tabs render the same components, so a fix lands on bot
 | `features/sync/use-revolut-discovery.ts` + `components/sync/RevolutCredentialsForm.tsx` | `RevolutWizard` | `RevolutTab` |
 | `features/sync/use-finary-import.ts` + `components/sync/FinaryImportSteps.tsx` | `FinaryWizard` | `FinaryTab` |
 
-What stays per screen: the success screen after `onSuccess` (modal), the Cancel button (tab), the error banner style, and the way a Finary session is opened and re-synced (the modal checks TOTP after login; the tab uses auto-sync and can delete the connection). Revolut also differs in what happens to a finished discovery: the tab persists everything found, the modal offers only accounts not yet imported through `RevolutSelectionCard`.
+What stays per screen: the Accounts step after `onSuccess` (modal; Revolut keeps its own success screen, since it imports through `RevolutSelectionCard`), the Cancel button (tab), the error banner style, and the way a Finary session is opened and re-synced (the modal checks TOTP after login; the tab uses auto-sync and can delete the connection). Revolut also differs in what happens to a finished discovery: the tab persists everything found, the modal offers only accounts not yet imported through `RevolutSelectionCard`.
 
 ### Flow
 
 ```
 AccountsPage → "Add account" button
-  └─ AddAccountModal (step = "selector")
-       ├─ Banks → BankWizard
-       │    └─ search institutions → select → initiate OAuth → redirect
-       ├─ Exchanges → ExchangeWizard
-       │    └─ pick type → API key + secret → add → success
-       ├─ Wallets → WalletWizard
-       │    └─ pick chain → address + label → add → success
-       ├─ DEGIRO → DegiroPanel (onConnected → handleDone)
-       ├─ Interactive Brokers → IbkrPanel (onConnected → handleDone)
-       ├─ SimpleFIN → SimplefinPanel (onConnected → handleDone)
-       ├─ Wise Jars → WisePanel (onConnected → handleDone)
-       ├─ Amundi → AmundiPanel (onConnected → handleDone)
-       ├─ Fortuneo → FortuneoPanel (onConnected → handleDone)
-       ├─ American Express → AmexPanel (onConnected → handleDone)
-       ├─ CORUM → CorumPanel (onConnected → handleDone)
-       ├─ Sofidy → SofidyPanel (onConnected → handleDone)
-       ├─ Trade Republic → TradeRepublicWizard
-       │    └─ phone + PIN (InputOTP 4-digit) → verification code (InputOTP 4-digit) → success
-       ├─ Finary → FinaryWizard (3-step)
-       │    └─ login/upload → account mapping → results
+  └─ AddAccountModal (step = "source", stepper on Institution)
+       ├─ Banks, or "Search for "…" among European banks" → BankWizard (still Institution)
+       │    └─ search institutions → pick → AuthorizeBank (Connection) → Continue
+       │         → initiate OAuth → redirect → /sync/callback → BankSyncTab: ChooseAccounts → /accounts
+       ├─ Exchanges → ExchangeWizard: pick type → API key (+ secret) → add ─┐
+       ├─ Wallets → WalletWizard: pick chain → address + label → add ──────┤
+       ├─ Trade Republic → TradeRepublicWizard: phone + PIN → code ─────────┤
+       ├─ DEGIRO, IBKR, SimpleFIN, Wise, Amundi, Fortuneo, Amex, CORUM,     │
+       │  Sofidy, Caisse d'Epargne, Banque Populaire… → <XPanel> ───────────┤
+       │                                                                    └─ Accounts: ChooseAccounts → Done
+       ├─ Finary → FinaryWizard (its own 3 steps, no stepper)
+       ├─ Property → property form
        └─ Manual → AccountForm (separate dialog)
 ```
+
+### The Accounts step
+
+The dialog notes the ids of the accounts it can see (hidden ones included) when it opens. After a
+connector reports success, `AddedAccounts` asks for the list again and keeps the ids it did not
+know. A connector reports success from its own status, which can come before its accounts are
+stored, so the dialog asks every 2 s until a new account shows up, for 20 s at most; after that it
+says none came. A switch moves at once and moves back, with a toast, if the save fails.
+
+### Layout
+
+- **One height for every step** (`min(640px, 100dvh - 2rem)`). The list, a form and the accounts
+  step each scroll inside it, so the dialog does not jump between steps or while searching.
+- **The shell is still the Radix dialog.** The connector panels still use Radix popovers and
+  selects; inside Astryx's modal `<dialog>` (top layer) those would open behind it. The shell
+  moves to Astryx once the panels no longer use Radix.
+- **No search focus on a phone.** With a coarse pointer the dialog focuses itself instead of the
+  search field, so the on-screen keyboard does not cover the list on arrival.
+- **On a phone the stepper folds** into three bars over the current step's name; the dialog adds
+  the gap between the two that Astryx leaves out.
 
 ### Error handling
 
@@ -125,7 +157,7 @@ suggestions, and the typed or picked name is saved as before.
 `ACCOUNT_TYPES` and `accountTypeLabelKey()` (`frontend/src/lib/constants.ts`) are the only
 list of account types and the only way to get one's translation key. Five call sites used to
 carry their own copy — the two type dropdowns (this modal's manual form and its Finary mapping
-step), `AccountTypeBadge`, `HoldingsCard`, a since-removed `PortfolioView` and `HoldingDetailModal` — and three
+step), `AccountTypeBadge`, a since-removed `HoldingsCard` and `PortfolioView` and `HoldingDetailModal` — and three
 of them derived the key from the type name (`type.toLowerCase()`, with special cases bolted on
 for `COMPTE_TITRES` and `REAL_ESTATE`).
 
@@ -136,7 +168,8 @@ four locales, and the partial maps are gone.
 
 ### SyncPage integration
 
-`SyncPage` reads `?tab=` from the URL query params to set the initial tab. This was added for forward-compatibility; the modal does not redirect there — all wizards are inline.
+`SyncPage` opens the connector named by `?tab=` (`connectorPath`), and lists every connector
+without one. The modal does not redirect there: all wizards are inline.
 
 ## Technical choices
 
@@ -170,17 +203,21 @@ assurance-vie and carries an opening date.
   wizard to the verification-code step unless `/tr/auth/initiate` returned a
   process id. TAN completion errors are the only errors that keep the code step
   visible for retry.
-- **Bank OAuth is fire-and-forget** — `window.location.href = data.authLink` redirects the entire page. The modal does not reach a success state; the redirect carries the user away. Error handling (e.g. `REDIRECT_URI_NOT_ALLOWED`) surfaces as a banner before the redirect happens.
+- **Bank OAuth leaves the app** — after Continue, `window.location.href = data.authLink` redirects the entire page, so the modal's Accounts step never shows for a bank: the member comes back on `/sync/callback`, where `BankSyncTab` shows the same list. Error handling (e.g. `REDIRECT_URI_NOT_ALLOWED`) surfaces as a banner on the authorize screen before the redirect happens.
 - **`ENABLEBANKING_REDIRECT_URI` must match the EB portal** — see [bank-sync.md](./bank-sync.md).
-- **Finary wizard is the only multi-step wizard** (3 steps: login/upload → mapping → results). All others are single-step.
+- **Finary has its own steps** (login/upload → mapping → results), so the dialog hides its stepper there.
+- **Group a new connector through `syncCategory`** — the dialog's groups follow the Connections page's; an import lands in "Other ways". `connector-catalog.test.ts` pins this.
 - **Edit flow is unchanged** — `AccountsPage` uses `AccountForm` for editing. The modal is create-only.
 
 ## Tests
 
 - `frontend/src/lib/utils.test.ts` — `formatCurrency` regression case: an invalid code does not throw
   and the raw code appears in the output (issue #9).
-- `frontend/src/features/sync/connector-catalog.test.ts` — locale parity for all catalog keys, search parity between SyncPage and AddAccountModal, case-insensitive `"ibkr"` and alias keyword matching.
-- `frontend/src/components/shared/AddAccountModal.test.tsx` — Trade Republic wizard regression cases; exchange, bank and Finary wizard cases; Bourse Direct, Amundi, IBKR, SimpleFIN, Wise, Amex, CORUM, and Sofidy wizard flow tests (mock panel → `onOpenChange(false)`); source search cases (`"ibkr"`, alias keywords, description text).
+- `frontend/src/features/sync/connector-catalog.test.ts` — locale parity for all catalog keys, search parity between SyncPage and AddAccountModal, case-insensitive `"ibkr"` and alias keyword matching, the dialog's groups and the order of "Other ways".
+- `frontend/src/components/shared/AddAccountModal.test.tsx` — Trade Republic, exchange, bank and Finary wizard cases; every panel connector goes to the Accounts step with only its new account, and Done closes; the switch's immediate move and its revert on failure; the wait for accounts still importing; the grouped list, descriptions on "Other ways" only, the European bank search row, the authorize screen before any link request, the stepper's step, reopening at the list, focus on open with a mouse and on a phone, the desktop app's unavailable rows.
+- `frontend/src/components/shared/AddAccountWizards.test.tsx` — the bank link is followed only when it is `https:`, and only after Continue; Back from the authorize screen returns to the search.
+- `frontend/src/demo/add-account.test.ts` — a demo connection adds its account to the list, and a hidden account leaves the list unless `includeHidden` asks for it.
+- `frontend/e2e/add-account-source-list.spec.ts` — in four languages at 375, 768 and 1280 px: every row's arrow at the same place inside the dialog, no cut text, no sideways scroll, and the dialog keeps its height while the search narrows the list.
 - `CurrencyValidatorTest.java` — accepts valid ISO 4217
   codes, rejects unknown ones, leaves null/blank to `@NotBlank`.
 

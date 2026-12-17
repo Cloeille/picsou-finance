@@ -1,6 +1,6 @@
 # Feature: Peer loans (receivables between individuals)
 
-> Last updated: 2026-11-12
+> Last updated: 2026-12-16
 > Status: ✅ v1 implemented. See
 > [the ADR](../decisions/2026-11-05-peer-loans-receivable.md).
 
@@ -294,22 +294,33 @@ not a side effect of a payment.
 
 ### Frontend
 
-- `components/peer-loan/PeerLoanDetailSection.tsx` renders in `AccountDetailPage` where
-  `LoanDetailSection` does for `LOAN`:
-  - "Loan summary" card (the borrower is already the page title), with the lent → expected
-    back period: lent / repaid (%) / remaining / accrued interest / written off; "capital
-    repaid" is hidden when it is 0 on a written-off loan;
-  - forecast card with the scheduled-vs-actual figures, the drift, and the
-    actual-vs-scheduled chart (`PeerLoanForecastChart`). It is hidden on a closed loan that
-    has no plan and no curve, where it would only show empty figures;
-  - the write-off created by "close the loan" stores the note `PeerLoanService.CLOSURE_NOTE`
-    ("Closure write-off"); the ledger shows it translated (`peerLoan.ledger.closureWriteOffNote`);
-  - repayment ledger with the kind badge, the "dont X € d'intérêts" split, add / edit /
-    delete; capital and interest amounts are green and prefixed `+`, a write-off is red
-    and prefixed `−`; edit and delete are outline buttons with icons, delete in the
-    destructive colour. Editing is hidden once the loan is closed, but the write-off stays
-    deletable: removing it is how the loan is reopened;
-  - "close the loan" action with the residual amount in the confirmation.
+- The account page leads with the summary every account has: what is still owed, then
+  `peerLoanFacts` (`pages/accounts/account-facts.ts`): what was lent and when, the capital
+  repaid and its share of the loan, the interest received and still running, the planned
+  return with how the repayments keep to the plan ("5 payments behind"), and what was written
+  off. In plain ink: money coming back is neither a gain nor a loss. A closed loan's footnote
+  says why: written off, which deleting the write-off undoes, or repaid in full. A loan without
+  its terms has no summary.
+- `components/peer-loan/PeerLoanDetailSection.tsx`, under the summary, renders in
+  `AccountDetailPage` where `LoanDetailSection` does for `LOAN`:
+  - "Capital left": `ValueChart` with the capital stepping on each repayment up to today, the
+    plan dashed in grey to its end, a legend naming both and a "Today" marker. The server
+    carries the last capital into the months to come; the page cuts it at today, since what is
+    not repaid yet is not a fact;
+  - "Terms": the amount, the dates, the rate as agreed (monthly reads monthly), the planned
+    payment, term ("1 year and 1 month", `loanDuration`) and interest, the linked cash account
+    and the note, with "Edit" until the loan is closed. A loan with no cash account says how to
+    keep it out of spending, one with no plan how to get a forecast;
+  - "Repayments": newest first, each its date, kind, note, interest part and "No cash
+    movement", the amount green and prefixed `+`, a write-off red and prefixed `−`, and a menu
+    with edit (until closed) and delete (always: removing the write-off is how a loan is
+    reopened). "Add a repayment" is the page's one primary button. The write-off created by
+    "close the loan" stores the note `PeerLoanService.CLOSURE_NOTE` ("Closure write-off");
+    the ledger shows it translated (`peerLoan.ledger.closureWriteOffNote`).
+  - The old section repeated the figures in two grids of boxes, the second labelling what was
+    still owed "repaid to date", and lined three buttons and two more on every repayment.
+- `useClosePeerLoanItem.tsx` puts "Close the loan" in the page's menu, beside "Delete", with
+  the residual amount in the confirmation.
 - `PeerLoanTermsDialog.tsx` — terms plus the simulator (a duration fills the monthly
   amount, or a monthly amount fills the duration). The rate is entered per year or per
   month; switching the period converts the visible value. The linked cash account is
@@ -331,13 +342,16 @@ not a side effect of a payment.
   it opens the manual form with the peer-loan type already selected, then lands on the
   account detail where **"Configure the loan"** is waiting. A loan recorded after the fact
   can skip the lending outflow there.
-- `components/peer-loan/PeerLoansOverviewCard.tsx` is the member-wide view: total
-  outstanding, open loans and accrued interest, the outstanding curve over 12 months, and
-  one row per borrower with the remaining capital, repayment percentage, plan drift, last
-  payment and expected return. It is shown above the cards in **Accounts → Créances**; a
-  row opens the loan. Closed loans stay in the table with a "Closed" badge and a muted row,
-  so their ledger and their deletion remain reachable. It is facts only: a late badge
-  counts the instalments the plan says are missing, it does not score the borrower.
+- **Accounts → Créances** is the member-wide view, read from the overview: the summary card
+  sums what relatives still owe ("Owed to you") with its curve, the interest accrued is a
+  figure under it, and each borrower is a row with the remaining capital, the share repaid
+  and the expected return; a row opens the loan. A loan behind its plan carries a red badge
+  counting the missing instalments: facts only, it does not score the borrower. Closed
+  loans are listed, with a "Closed" badge, once "Show closed loans" is chosen; when every
+  loan is closed the tab offers that action, so their ledger and their deletion remain
+  reachable. See [accounts-overview.md](./accounts-overview.md#receivables-tab) for why the
+  former overview card, which repeated the total, the curve and every row's amount, was
+  folded into the page.
 - i18n keys in all four locales (`fr`, `en`, `de`, `es`).
 
 ### Key files
@@ -376,7 +390,8 @@ Frontend:
 - `frontend/src/features/peer-loans/{api,hooks}.ts`
 - `frontend/src/components/peer-loan/*` (detail, terms, repayment, create/assign dialogs,
   forecast chart)
-- `frontend/src/components/peer-loan/PeerLoansOverviewCard.tsx` (the member-wide overview)
+- `frontend/src/pages/accounts/AccountRow.tsx` (a loan's progress and late badge),
+  `frontend/src/pages/accounts/summary-facts.ts` (the interest accrued)
 - `frontend/src/pages/accounts/AccountDetailPage.tsx`,
   `frontend/src/pages/accounts/AccountsPage.tsx`
 - `frontend/src/components/shared/AccountForm.tsx`
@@ -416,7 +431,8 @@ Daily snapshot
 Overview in Accounts → Créances
    │
    └─ PeerLoanService.overview() → every configured loan + totals
-        └─ HistoryService on the same account ids → outstanding curve
+        └─ HistoryService on the same account ids → outstanding curve (the page draws
+           its own from the split history it already holds, like every tab)
 
 Close with a residual
    │
@@ -508,10 +524,10 @@ The `db` container has no host port: the database is only reachable by the test 
   dashboard. The explicit close action remains for the other case: abandoning a residual
   that will not be repaid.
 - **A closed loan leaves the current totals, not the record.** It is absent from the
-  dashboard's asset distribution, but the Créances overview always shows it with a "Closed"
+  dashboard's asset distribution and hidden from Accounts → Créances by default, but the
+  "Show closed loans" entry of the header's "More actions" menu lists it with a "Closed"
   badge (so its ledger and its deletion remain reachable), and the net-worth history keeps
-  the write-off. In Accounts, the "Show closed loans" header toggle only controls the
-  cards: the overview table keeps every loan either way.
+  the write-off. With every loan closed, the tab says so and offers that entry as its action.
 - **Deleting the closing write-off reopens the loan.** The marker is cleared when the
   recomputed capital is positive.
 - **The borrower is the account name, not a `FamilyMember`.** `FamilyMember` is a Picsou
@@ -581,11 +597,17 @@ The `db` container has no host port: the database is only reachable by the test 
 - `PeerLoanToolsTest` — all four MCP tools delegate to `PeerLoanService`, validate their
   arguments, refuse a standalone write-off and require the `accounts:*` scope.
 - `PeerLoanDetailSection.test.tsx` — the three delete confirmations (owned cash leg,
-  linked transaction, no cash leg).
+  linked transaction, no cash leg); a closed loan without add or edit but its rows still
+  deletable; the closure note translated; one sign and colour a row; the curve cut at today
+  against the plan, no legend without a plan, none from a single point; the terms as agreed,
+  the hints for a missing cash account or plan; a loan without terms asking for them.
+- `account-facts.test.ts` (`peerLoanFacts`) — the four facts uncoloured, the plan's drift
+  only with a plan, no interest on an interest-free loan, a closed loan's footnote.
 - `demo/peer-loans.test.ts` — the demo emits `peerLoanLink` on both transaction lists,
   drops it when the repayment is deleted, and reports `cashLegOwned` like the API.
-- `PeerLoansOverviewCard.test.tsx` — totals and one row per borrower, the
-  late/on-time/closed badges, and opening a loan by click or keyboard.
+- `AccountGroupList.test.tsx`, `AccountsPage.test.tsx` — a loan's row says how much is
+  repaid and when it is due back, a badge only when late or closed; the Créances total and
+  its interest, no overview table, and every loan closed offering to show them.
 - `constants.test.ts` — the new account type has a label, is not a liability and is not a
   holdings type.
 

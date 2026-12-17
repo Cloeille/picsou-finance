@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowDownLeft, ArrowUpRight, Check, DotsThree, Trash, TrendUp, X } from '@phosphor-icons/react'
+import { ArrowDownLeft, ArrowUpRight, Check, DotsThree, PencilSimple, Trash, TrendUp, X } from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -24,11 +24,12 @@ import { formatBankLabel } from '@/lib/bank-label'
 import { useMoney } from '@/hooks/use-money'
 import type { RecurringSeries } from '@/types/api'
 import { CADENCE_LABEL_KEY, RUNTIME_STATUS_META, STATUS_LABEL_KEY } from './budget-meta'
+import { RecurringForm } from './RecurringForm'
 
 /**
  * One detected or declared recurring series, rendered in the calm 1.2.1 visual language:
  * monochrome directional tile, cleaned French/bank label, actionable status badges only,
- * tabular amount, and quiet confirm / ignore / delete actions.
+ * tabular amount, and quiet confirm / ignore / edit / delete actions.
  */
 export function SubscriptionCard({ series }: { series: RecurringSeries }) {
   const money = useMoney()
@@ -36,6 +37,7 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
   const confirm = useConfirmRecurring()
   const ignore = useIgnoreRecurring()
   const remove = useDeleteRecurring()
+  const [editOpen, setEditOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const busy = confirm.isPending || ignore.isPending || remove.isPending
@@ -175,6 +177,11 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setEditOpen(true)} disabled={busy}>
+                <PencilSimple className="size-4" aria-hidden="true" />
+                {t('common.edit')}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               {series.status === 'IGNORED' && (
                 <>
                   <DropdownMenuItem onSelect={() => confirm.mutate(series.id)} disabled={busy}>
@@ -207,6 +214,9 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
           </DropdownMenu>
         </div>
       </div>
+
+      {/* Mounted only while open, so the form reads the series as it is now each time. */}
+      {editOpen && <RecurringForm open editing={series} onOpenChange={setEditOpen} />}
 
       <ConfirmDialog
         open={deleteOpen}

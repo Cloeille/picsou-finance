@@ -2,13 +2,17 @@ import { useEffect, useMemo } from 'react'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { useTranslation } from 'react-i18next'
 import { useBankCountries } from '@/features/sync/hooks'
-import { formatCountryName } from '@/lib/utils'
+import { cn, formatCountryName } from '@/lib/utils'
 
 interface BankCountrySelectProps {
   value: string
   onChange: (country: string) => void
   /** Suppress the load-error caption when the country picker is an optional enhancement (e.g. manual BankPicker). */
   silentFallback?: boolean
+  /** Replaces the fixed width, for a layout that stacks the picker under the search. */
+  className?: string
+  /** The height and corners of an Astryx field, for a picker that sits beside one. */
+  compact?: boolean
 }
 
 /** Picsou's primary market — the initial/fallback selection everywhere a country picker appears. */
@@ -22,7 +26,7 @@ const FALLBACK_COUNTRIES = [DEFAULT_BANK_COUNTRY]
  * covers) rather than a hardcoded list, so coverage never drifts from reality. The backend
  * already returns codes sorted; this just pins the default market first for convenience.
  */
-export function BankCountrySelect({ value, onChange, silentFallback = false }: BankCountrySelectProps) {
+export function BankCountrySelect({ value, onChange, silentFallback = false, className, compact = false }: BankCountrySelectProps) {
   const { t } = useTranslation()
   const { data: countries, isError, isSuccess } = useBankCountries()
   const hasCountries = !!countries && countries.length > 0
@@ -54,12 +58,17 @@ export function BankCountrySelect({ value, onChange, silentFallback = false }: B
   }, [options, value, onChange])
 
   return (
-    <div className="flex w-32 shrink-0 flex-col gap-1">
+    <div className={cn('flex w-32 shrink-0 flex-col gap-1', className)}>
       <NativeSelect
         value={value}
         onChange={(e) => onChange(e.target.value)}
         aria-label={t('sync.banks.country')}
-        className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground [color-scheme:light] dark:[color-scheme:dark]"
+        className={cn(
+          'w-full border border-input bg-background px-3 text-sm text-foreground [color-scheme:light] dark:[color-scheme:dark]',
+          compact
+            ? 'h-8 rounded-[10px] border-[var(--color-border-control)] bg-[var(--color-background-surface)] hover:bg-[var(--color-background-surface)] dark:bg-[var(--color-background-surface)]'
+            : 'h-10 rounded-md',
+        )}
       >
         {options.map((o) => (
           <option key={o.code} value={o.code}>{o.label}</option>

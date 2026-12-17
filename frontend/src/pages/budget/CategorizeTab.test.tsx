@@ -106,10 +106,10 @@ function renderTab() {
 
 function renderTabWithRoutes() {
   return render(
-    <MemoryRouter initialEntries={['/budget/review']}>
+    <MemoryRouter initialEntries={['/budget/transactions?show=toReview']}>
       <Routes>
-        <Route path="/budget/review" element={<CategorizeTab />} />
-        <Route path="/budget/settings" element={<LocationProbe />} />
+        <Route path="/budget/transactions" element={<CategorizeTab />} />
+        <Route path="/settings" element={<LocationProbe />} />
         <Route path="/admin" element={<LocationProbe />} />
       </Routes>
     </MemoryRouter>,
@@ -308,7 +308,7 @@ describe('CategorizeTab — Manage rules shortcut', () => {
     state.aiData = null
   })
 
-  it('places Manage rules right after Recategorize for every member and navigates to /budget/settings#rules', async () => {
+  it('places Manage rules right after Recategorize for every member and opens the rules in the Budget section of Settings', async () => {
     renderTabWithRoutes()
     openAutomateMenu()
 
@@ -320,7 +320,7 @@ describe('CategorizeTab — Manage rules shortcut', () => {
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'budget.categorize.manageRules' }))
 
-    expect(await screen.findByTestId('location')).toHaveTextContent('/budget/settings#rules')
+    expect(await screen.findByTestId('location')).toHaveTextContent('/settings?tab=budget#rules')
   })
 })
 

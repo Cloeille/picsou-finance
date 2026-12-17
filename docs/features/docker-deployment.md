@@ -1,6 +1,6 @@
 # Feature: Docker deployment
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-14
 
 ## Context
 
@@ -14,8 +14,8 @@ Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (Pos
 - **`banque-populaire-auth`** — Banque Populaire sidecar on the same shared BPCE code (region + keypad + Sécur'Pass login, session-replay reads), published to GHCR as `ghcr.io/cloeille/picsou-finance/banque-populaire-auth`.
 - **`lbp-auth`** — La Banque Postale browser-login sidecar (current account and livrets, on demand), published to GHCR as `ghcr.io/cloeille/picsou-finance/lbp-auth`.
 - **`bnp-auth`** — BNP Paribas / Hello bank! login (customer number, keypad clicked in the member's browser, app approval or SMS code) and account sidecar, on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/bnp-auth`. Opt-in through the Compose profile `bnp` (or `all-connectors`); the backend reaches it at `BNP_AUTH_URL` (`sidecars.tsv` defaults to `http://bnp-auth:8001`); see [`bnp-paribas.md`](bnp-paribas.md).
-- **`bricks-auth`** — Bricks.co login (e-mail, password, e-mailed code) and portfolio sidecar, on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/bricks-auth`. Opt-in through the Compose profile `bricks` (or `all-connectors`); `BRICKS_AUTH_URL` (`sidecars.tsv` defaults to `http://bricks-auth:8001`) is reserved for the backend connector, which follows in a later pull request: until then nothing in Picsou calls this sidecar; see [`bricks.md`](bricks.md).
-- **`premiere-brique-auth`** — La Première Brique login (e-mail and password) and export sidecar (loans, instalments, wallet balance and operations), on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/premiere-brique-auth`. Opt-in through the Compose profile `premiere-brique` (or `all-connectors`); `PREMIERE_BRIQUE_AUTH_URL` (`sidecars.tsv` defaults to `http://premiere-brique-auth:8001`) is reserved for the backend connector, which follows in a later pull request: until then nothing in Picsou calls this sidecar; see [`la-premiere-brique.md`](la-premiere-brique.md).
+- **`bricks-auth`** — Bricks.co login (e-mail, password, e-mailed code) and portfolio sidecar, on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/bricks-auth`. Opt-in through the Compose profile `bricks` (or `all-connectors`); `BRICKS_AUTH_URL` (`sidecars.tsv` defaults to `http://bricks-auth:8001`) is where the backend connector (`/api/bricks`) reaches it; see [`bricks.md`](bricks.md).
+- **`premiere-brique-auth`** — La Première Brique login (e-mail and password) and export sidecar (loans, instalments, wallet balance and operations), on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/premiere-brique-auth`. Opt-in through the Compose profile `premiere-brique` (or `all-connectors`); `PREMIERE_BRIQUE_AUTH_URL` (`sidecars.tsv` defaults to `http://premiere-brique-auth:8001`) is where the backend connector (`/api/premiere-brique`) reaches it; see [`la-premiere-brique.md`](la-premiere-brique.md).
 - **`fortuneo-auth`** — Fortuneo login/2FA, positions and transaction-history sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/fortuneo-auth`.
 - **`revolut-auth`**, **`corum-auth`**, **`sofidy-auth`** — provider sidecars published under the same GHCR repository prefix.
 - **`cmes-auth`** — browserless Crédit Mutuel / CIC Épargne Salariale login/2FA and plans sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. The backend reaches it at `CMES_AUTH_URL` (`sidecars.tsv` defaults to `http://cmes-auth:8001`); see [`cmes-epargne-salariale.md`](cmes-epargne-salariale.md).
@@ -116,6 +116,13 @@ BNP Paribas and Revolut use `camoufox`, including the target CPU's x86_64 or arm
 Their shared browser/addons live in `/opt/camoufox-cache/camoufox`, readable by
 both service users; no IP-geolocation database is downloaded.
 AMEX uses `python` and adds Firefox, TigerVNC and the `websockets` pin in its own Dockerfile. A sidecar Dockerfile otherwise only adds its user and code.
+
+The `chromium-download` stage runs Playwright on the builder's CPU. This avoids
+running its Node downloader under QEMU when building ARM64 images on AMD64.
+`services/base/chromium_target.py` selects the browser for the target CPU and
+checks the ELF headers of Chromium, its headless shell and FFmpeg. Only the
+browser directory crosses stages. The runtime installs its own Playwright wheel
+from the same pin. Keep the platform names in sync with the pinned Debian release.
 
 Camoufox protocol compatibility depends on the Firefox release pinned in
 `services/base/pin_camoufox.py`, not just the Camoufox Python package version.
@@ -629,12 +636,29 @@ and the workflow inventory, then the `ci-ok` gate. `ci.yml` calls that workflow 
 version tag — not on pull requests, so a failing test never produces `nightly` / `latest` /
 semver. `docker.yml` has no `workflow_dispatch`: a manual run would publish without that gate.
 
-On a pull request, the `changes` job selects only the jobs the changed paths can affect
-(`dorny/paths-filter`; any `.github/**` change selects all of them), and a new push cancels
-the stale run. Pushes to `main`, tags and pull requests of 3000 files or more run every job.
-A sidecar change runs only that sidecar's leg of the `sidecar` matrix; a change under
-`services/base` or `.github` runs all of them. Adding a connector folder adds its CI leg
-and its published image without a workflow change.
+On a pull request, the `changes` job selects jobs by path. A new push cancels the stale run.
+Editing one connector selects just that connector for image tests. Changes to `services/base`
+or the CI workflow select all connectors, as do branch pushes, tags and pull requests with
+at least 3000 changed files. Drafts normally skip image tests until marked ready.
+
+The `sidecar` matrix groups up to four selected connectors by base and native architecture.
+Each runner loads its base once and calls `make test-sidecar` separately for each connector.
+Camoufox runs on both x86-64 and ARM64. If a test fails, the runner finishes the remaining
+connectors and fails the job. A retry repeats that batch. Publishing still builds each image
+separately from its pinned base digest. Adding a connector folder updates both matrices.
+
+When CI selects both the backend and sidecars, two sidecar batches can run at once.
+Four pairs of jobs each share one slot within that run. The two lints form one pair,
+the deployment unit tests and Compose checks another. The sidecar base tests share
+with the Compose build, and the workflow inventory shares with Playwright.
+Each job still runs on a fresh machine and has its own result. Either job in a pair
+can start first. Other PRs can run up to six sidecar batches in parallel.
+
+The current full selection can use 20 slots after selection, or 17 on a tag alongside
+the three signed desktop builds. CodeQL uses at most two slots when scanning Rust.
+Docker publication runs up to 12 image builds at once. These limits apply per run.
+Other workflows and simultaneous PRs still compete for the same account capacity.
+
 `ci-ok` fails when a selected job did not succeed or when any job failed or was cancelled,
 so it is the one check branch protection needs.
 
@@ -874,11 +898,15 @@ docker build -f docker/Dockerfile --build-arg APP_VERSION=1.0.13 .
   (`foundation::migrations`) on real PostgreSQL.
 - CI builds the release image and runs `test_deploy_integration.py` against real PostgreSQL,
   the packaged binary, the normal application entrypoint, and its API route. The build goes
-  through Buildx with the GitHub Actions layer cache (its own `release-smoke` scope, plus the
-  release build's `app` scope from `docker.yml`), so crates.io and the npm registry are only
-  contacted when the backend's manifests or `macros` crate, `frontend/package.json` or `frontend/bun.lock` change, or
-  when the cached layers are missing (evicted or cache unavailable). Cold builds from shared runners
-  were rejected by Maven Central with `429 Too Many Requests`.
+  through Buildx with the layer caches kept as tags of the app's package on GHCR
+  (`buildcache-release-smoke`, plus the release build's `buildcache-app` from `docker.yml`), so
+  crates.io and the npm registry are only contacted when the backend's manifests or `macros` crate,
+  `frontend/package.json` or `frontend/bun.lock` change, or when the registry is unavailable. Only
+  a push to `main` writes these tags (the `http` leg here, the base, app and demo builds in
+  `docker.yml`); pull requests, release branches and tags read them, a fork's without a token.
+  The Actions cache held them until its 10 GB eviction deleted layers the indexes still listed:
+  see [BuildKit layer caches in GHCR](../decisions/2026-12-14-buildkit-layer-cache-in-ghcr.md).
+  Cold builds from shared runners were rejected by Maven Central with `429 Too Many Requests`.
 - Build validation: `docker build -f docker/Dockerfile .`.
 - Backend unit tests run separately via `./mvnw test` (not in Docker build — skipped with `-DskipTests`).
 - `LegacyMigrationRenumberingTest` (Testcontainers) upgrades databases built under the old V80–V88

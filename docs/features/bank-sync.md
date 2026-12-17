@@ -1,6 +1,6 @@
 # Feature: Bank Sync
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-16
 
 > **Status (1.3.0).** Enable Banking is the only provider. The Powens adapter of
 > the Java backend was experimental and untested, and was not carried over to the
@@ -306,10 +306,11 @@ offers it — so every retail bank behaves exactly as before — otherwise the
 bank's first declared type, passed through verbatim rather than coerced to
 `business`, so an unrecognised provider value can't turn into an `/auth` the API
 rejects. The resolved type is carried on `InstitutionData.psuType`, surfaced in
-both bank pickers as a **Pro** badge, and echoed back on `/auth`. The badge is
+both bank pickers (a **Pro** badge on the Connections page, a "Business accounts"
+line under the name in the Add account dialog), and echoed back on `/auth`. The mark is
 keyed on `business` exactly, not on "not `personal`": the pass-through above means
 an unrecognised value can reach the picker, and it is not evidence that the bank is
-a professional one — so it renders unbadged.
+a professional one — so it stays unmarked.
 
 **Institution id format.** The id is an opaque round-trip token the client never
 parses, so the PSU type rides along inside it rather than as a second field the
@@ -344,6 +345,159 @@ Every public method of `EnableBankingBankConnector` maps **all** provider failur
 ### Automatic retry of FAILED sessions
 
 `SchedulerService.dailyBankSync()` calls `retry_failed_reporting(memberId)` (after `resync_all_reporting`) for every member. It finds all retryable FAILED requisitions — excluding those with `error_code = 'ENABLE_BANKING_NO_ACCOUNTS'`, since an authorized session that shares no accounts cannot succeed on retry until the member acts in the Enable Banking Control Panel (or re-consents) and reconnects — and calls `retry_sync()` for each. If accounts are now populated, the requisition transitions to LINKED (clearing `error_code`) and accounts are upserted. If a previously pending session is now `AUTHORIZED` with zero accounts, `retry_sync()` persists `error_code = 'ENABLE_BANKING_NO_ACCOUNTS'` so background retries stop from that point on. Enable Banking sessions are valid for the consent length asked at `/auth` (`valid_until`), so there is ample time for banks that take hours to asynchronously populate accounts while still pending (observed: Boursorama ~4 h+). An already-`LINKED` requisition keeps `LINKED` on a transient empty resync.
+
+### Direct connector controls
+
+The [shared controls](../decisions/2026-12-14-connector-controls.md) cover identifiers,
+passwords, phone numbers, one-time codes, submit buttons, sync and disconnect.
+Numeric inputs keep leading zeroes. A bank can still require a virtual keypad,
+a masked code, an app approval or a browser window. The provider owns those steps.
+
+In **Sync all**, a queued request stays busy until the job finishes. A failed
+first import stays visible even if it created no accounts. For a failed sidecar
+job, the completion time is the last attempt. The row explains what happened
+and what to do. **Technical code** reveals only an allowlisted code. A rejected
+session needs a new login and is skipped by the batch. A temporary outage leaves
+a live session available for retry. If the first status check fails for an
+existing account, Retry reads the status again without submitting credentials
+or starting an import. This UI does not schedule imports or replay credentials.
+
+#### Last successful import
+
+The 16 connectors with a job status share two timestamps. A job that commits
+the accounts sets `lastSuccessfulSyncAt` in the same transaction. Queueing
+another job clears `lastSyncCompletedAt`, which records the end of that
+attempt whether it succeeds or fails. Renewing a token can change
+`lastValidatedAt` without updating either import timestamp.
+
+**Sync all** shows the last known success while a job runs. After a failure
+it shows the time of the failed attempt separately. With an older server,
+only a `SUCCESS` result can establish a date from the completion time.
+MCP reports the successful import as `lastSync` for the same sessions.
+
+PostgreSQL V171 and SQLite V18 initialise the new column on
+`sidecar_session` and `lbp_session` only for rows that still show `SUCCESS`.
+An earlier success is unknown if a later failure already replaced it.
+A disconnected or replaced session takes its own history with it.
+
+#### Starting an employee savings connector
+
+Run `make new-connector NAME=example-savings` from the repository root.
+Use lowercase words separated by hyphens. The generator rejects Rust
+keywords such as `self` because the name also identifies a Rust module.
+It writes a new directory under `connector-starters/` and refuses to replace
+an existing draft. Read its `README.md` before moving files. The generator
+leaves the service list, bank registry, database and scheduler untouched.
+
+The [starter](../templates/connector/README.md.in) uses the shared Python
+app and its authentication tests, a six-digit SMS challenge, a Rust
+`SavingsImport` and the React `SidecarSessionPanel`. Its sample bank exists
+only in the adapter tests. Run those tests offline before implementing
+the provider. The generated Rust and React tests exercise the sync and
+sign-in paths once the bank is registered.
+
+`SavingsImport` accepts a nonempty list of complete employee savings plans
+in EUR. It checks each plan against its positions and writes the accounts
+and holdings in the job transaction. A new draft disables automatic retries.
+A portal that rotates sessions during a read or exposes a different product
+needs its own `SyncStrategy`. Keep the shared controls, error contract and
+session lifecycle. See [the registration steps](../conventions/frontend.md#adding-a-browser-sidecar-provider).
+
+#### Registering a connector for background sync
+
+Use the [shared import path](../decisions/2026-12-14-scheduled-sidecars.md).
+Define the source id and session-ending errors on `SidecarBank`. Register the
+handler in `ConnectorSidecars` and add a supported source to `CANONICAL_ORDER`.
+Use `template().resync_reporting(state, member_id)` for a standard stored session.
+The [scheduler](scheduler-catch-up.md) and MCP status reader use that order.
+Check the source's behaviour with an active, pending and expired session before
+enabling background imports.
+
+Caisse d'Épargne, Banque Populaire and DEGIRO can import with an active session
+even though a new login requires the member. Their daily job never submits
+credentials or requests approval. The next slot may fall after session expiry.
+See [scheduled imports](scheduler-catch-up.md#direct-bank-connectors).
+
+#### Recovering a snapshot after a brief outage
+
+During member sync, `job.read_snapshot(state, || ...)` can repeat a read once
+after five seconds. Wrap only the first read with an existing session. Keep
+credential submission, challenges, token renewal and writes outside the
+closure. The [shared import decision](../decisions/2026-12-14-scheduled-sidecars.md)
+lists the eligible transport errors. The public error code alone is ambiguous.
+
+Python adapters use `picsou_sidecar.upstream_unavailable` with the original
+status and the presence of `Retry-After`, or the connection exception. Native
+adapters use `NativeSidecarError::unavailable` or `request_failed`. Keep the
+delay unknown when a browser hides response headers. A rate limit, unknown
+delay or unmarked error response cannot trigger the extra read.
+
+Amex, Amundi, Bourse Direct, BoursoBank, CIC, CMES, CORUM, Fortuneo and
+Sofidy opt in. BNP, Bricks, Natixis, Première Brique and Trade Republic can renew or
+open a session during a fetch. They keep a single attempt in the template.
+La Banque Postale and Revolut have separate sync paths. Enable Banking keeps
+its own policy.
+
+When adding a connector, include it in the request-count test in
+`backend-rs/tests/integration/connectors/sidecar.rs`. Check that a failed
+renewal never sends the credentials twice.
+
+#### Keeping a replacement session when an import fails
+
+BNP Paribas (including Hello bank!), Natixis and La Première Brique use
+`SyncTemplate::read_rotating_snapshot`. A successful JSON response can
+contain a new `sessionState`. The template encrypts a nonblank string and
+commits it before decoding the portfolio. A rejected balance or a failed
+database write can then roll back the financial import without losing the
+replacement. The job still reports the import failure. HTTP failures, error
+envelopes and missing or unusable replacements leave the stored state alone.
+
+Natixis can also [return a renewed session when plan collection fails](../decisions/2026-12-14-natixis-renewal.md).
+American Express, BNP Paribas, Hello bank!, La Banque Postale and La Première Brique can report the same outcome
+after a successful signed-in check, bank page or balance read. The response must contain
+exactly a validated replacement and a recognised `collectionError`. Natixis
+checks the employee and device. The cookie adapters can update only existing
+cookie values and expiry dates within the same scope. The job reports the
+error without importing a portfolio. Yomoni commits a rotated token directly
+against the member's connection revision before requesting the portfolio.
+
+BoursoBank, CIC, CMES and CORUM also use `SyncTemplate::save_renewal` after
+their existing authorised sign-in flow. The write requires the same member,
+bank and active running session. If stale recovery has already queued the
+next attempt, the previous worker cannot fail that attempt. Neither path
+retries a login, stores new credentials or prolongs a revoked session.
+
+#### BPCE session renewal
+
+Caisse d’Épargne and Banque Populaire share `bpce.accounts.AccountRead`.
+A cached bearer must cover the 100-second import budget. With 100 seconds
+or less left, the reader requests a fresh one using the saved session.
+A data call that rejects the bearer allows one retry. A refused bank sign-in
+ends the attempt immediately. The access token stays in memory.
+
+A successful token exchange may replace existing cookie values. The reader
+uses the latest values for subsequent requests in the same import. The
+backend verifies the bank domain, cookie names, paths and unchanged login
+parameters before saving the session encrypted. If collection then fails,
+only `sessionState` and `collectionError` come back. The next sync can reuse
+the new cookies without treating the failed import as an empty portfolio.
+
+The bearer expiry gives no deadline for the underlying bank session. No
+request runs between imports to keep the session open. Overnight acceptance
+still needs testing with each bank.
+
+#### Checking a connector with your own account
+
+1. On your own instance, check the fields in Add account and the bank's tab.
+   Use the normal login flow once. Keep all codes and credentials private.
+2. Check that the first import finishes, that the accounts appear only once
+   and that a manual sync updates the existing accounts. A queued job is still pending.
+3. For a connector included in your daily schedule, check Sync all after the next
+   run before trying a manual sync. If the bank asks for approval, complete it
+   yourself. Do not trigger failed logins to test a limit.
+4. If reporting a problem, use the built-in report preview. Share only the
+   connector slug, technical code, app version and runtime. Keep logs, screenshots,
+   session data, holdings and identifiers out of issues and fixtures.
 
 ### Reporting a broken bank connector
 
@@ -560,7 +714,9 @@ SyncController.initiate() --> SyncService --> BankConnectorPort.initiateConnecti
         |
         v
 User authorizes in browser --> redirect to /sync/callback?code=xxx&state=yyy
-        |                      (frontend POSTs code + state to /api/sync/complete;
+        |                      (frontend POSTs code + state to /api/sync/complete,
+        |                       then lists the accounts it returns with a switch each
+        |                       and goes to /accounts on Done;
         |                       the requisition is resolved by its stored state nonce;
         |                       http::finish_login_completions runs it as its own task,
         |                       so it ends even when the phone's browser drops it, #920)
@@ -686,14 +842,15 @@ Because the text fields (Application ID + Redirect URI) live in Postgres while t
 - `EnableBankingAccountDataTest` -- card resources (type, nature per `details` token, name order, `legacyName`, `XXX` currency); a current account keeps its type and name order; a whole session shaped like a redacted live Boursorama capture (three current accounts, immediate cards with a lone `OTHR`, a deferred card with `OTHR` and `XPCD`)
 - `SyncServiceTest` -- unit tests for upsert logic, retry flow, checkpoint ordering on fetch/upsert failures, and logo matching for both the current and the legacy institution id format
 - `RequisitionLifecycleWriterTest` -- session/nonce transitions and `REQUIRES_NEW` propagation invariant
-- `AddAccountModal.test.tsx` -- the Pro badge shows for a business-only institution, and not for a retail one nor for an unrecognised PSU type
+- `AddAccountModal.test.tsx` -- the "Business accounts" line shows for a business-only institution, and not for a retail one nor for an unrecognised PSU type; the bank's link is asked for only after the authorize screen's Continue
 - `EnableBankingConfigProviderTest` -- DB/env resolution precedence, and `keyId()` falling back to the Application ID vs honoring an explicitly-configured value
 - `EnableBankingBankConnectorTest` -- JWT build / institution search against a mocked provider, plus the pure catalog helpers: `resolvePsuType` (business-only banks, the Swan regression), `toInstitutions` (composite id, de-duplication, country fallback) and `parseInstitutionId` (three-segment, legacy two-segment, unexpected PSU segment)
 - `BankConnectorPortTest` -- `parseInstitutionId` cases (name+country, three-segment id with a PSU type, blank country segment, no separator, name containing `"::"`, `null` input)
 - `SyncControllerTest` -- `GET /countries` returns the service result; rate-limit-exceeded returns 429 without calling the service; `/countries` and `/initiate` use independent buckets
 - `ReportConnectorIssueButton.test.tsx` (frontend) -- prefilled GitHub URL contains only connector id, typed error code, app version, and runtime; free-text bank errors and PII are dropped; dialog shows exact prefilled text with no network calls; hidden in demo mode; wired on sidecar panels and Enable Banking failed rows
 - `BankCountrySelect.test.tsx` (frontend) -- loading fallback (no error shown), live options with default-country-first ordering, `onChange` on selection, visible error on a failed fetch with no prior data, visible error on an empty-but-successful response, error suppressed when stale-but-real data is still shown during a failed background refetch, snap-to-first-available when the current value isn't in the loaded list
-- `InstitutionSearch.test.tsx` (frontend) -- the not-configured notice replaces the countries error and the search error (admin link, member wording), and a transient countries error is rendered full-width
+- `InstitutionSearch.test.tsx` (frontend) -- the not-configured notice replaces the countries error and the search error (admin link, member wording), a transient countries error is rendered full-width, the restricted-mode note shows to an administrator only, and an empty search says no bank of that name serves the country
+- `BankSyncTab.test.tsx` (frontend) -- back from the bank, only the accounts it shared are listed with their switches, and Done goes to Accounts
 - `AdminControllerTest` -- `getSettings` reads the resolved provider; `updateEnableBanking` delegates the 2-arg writer
 - `IntegrationsServiceTest` -- `isEffectivelyEnabled` = stored flag OR detected config (env/DB/session presence)
 - Manual integration testing against real provider APIs

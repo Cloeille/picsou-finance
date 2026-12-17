@@ -1,6 +1,6 @@
 # Feature: Goals
 
-> Last updated: 2026-12-02 (goals gained a type; see goal-recurring-investment.md)
+> Last updated: 2026-12-16 (pace shown on the home page; goals gained a type on 2026-12-02, see goal-recurring-investment.md)
 
 > **Goals now have a type.** This note describes `SAVINGS_TARGET`, which is what every goal was
 > and still is by default. The second shape — a monthly investment with no target and no deadline
@@ -139,8 +139,8 @@ GoalService.setMonthOverride(goalId, yearMonth, amount)
 
 ## Frontend notes
 
-- **Account chips** use `<Badge variant="secondary">` — theme-aware, no per-account color. The `ACCOUNT_COLORS` palette is still used elsewhere (ColorPicker, DistributionPie, AccountCard, FinaryTab) but not in goal cards.
-- **No pace tag**: `isOnTrack` is still computed and returned by the API and the MCP `GoalTools`, but no web screen shows it; the goal detail page shows the pacing figures (months left, required monthly pace, average contribution) instead, while the cards on `GoalsPage` stay focused on current amount, progress bar, percentage reached, and target amount.
+- **Account chips** use `<Badge variant="secondary">` — theme-aware, no per-account color. The `ACCOUNT_COLORS` palette is still used elsewhere (ColorPicker, AccountCard, FinaryTab) but not in goal cards.
+- **Pace on the home page only**: `isOnTrack` is computed and returned by the API and the MCP `GoalTools`. The home page's goals card shows it as "On track" or "Behind" for a target with a deadline, and its to-do card lists each target behind with the monthly amount that would catch up ([home-page.md](./home-page.md)). The goal detail page shows the pacing figures (months left, required monthly pace, average contribution) instead, while the cards on `GoalsPage` stay focused on current amount, progress bar, percentage reached, and target amount.
 - **Calendar badges**: "manu." uses `variant="secondary"`, "modif." uses `variant="outline"` — no raw Tailwind color overrides.
 - **Icons**: `TrendUp`/`TrendDown` come from `@phosphor-icons/react` in the goals pages.
 - **Goal detail chart**: `GoalDetailPage` reuses the shared `NetWorthChart` with the optional `target`, `projection`, and `todayMs` props. The chart draws:

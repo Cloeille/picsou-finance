@@ -239,11 +239,11 @@ pub fn register_decimal_functions(conn: &Connection) -> rusqlite::Result<()> {
     // NUMERIC(p, s) column. A value that already fits comes back as the same text, so a trigger
     // can tell with IS NOT whether there is anything to rewrite.
     // A value that is not a decimal (PostgreSQL's 'NaN', a REAL written by hand) comes back
-    // untouched: rounding never makes a write fail that SQLite accepted before.
+    // untouched, provided the driver can decode it.
     conn.create_scalar_function("dec_round", 2, flags, |ctx| {
         let raw = ctx.get_raw(0);
         let (Ok(Some(value)), Some(scale)) = (from_sqlite_value(raw), arg_scale(ctx, 1)?) else {
-            return Ok(rusqlite::types::Value::from(raw));
+            return ctx.get::<rusqlite::types::Value>(0);
         };
         Ok(rusqlite::types::Value::Text(to_sqlite_text(
             if value.scale() > scale {

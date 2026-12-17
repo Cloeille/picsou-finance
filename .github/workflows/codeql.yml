@@ -59,6 +59,9 @@ jobs:
       actions: read
     strategy:
       fail-fast: false
+      # Rust is first in the selector and dominates full scans. Run the
+      # shorter analyses alongside it. Keep non-Rust selections parallel.
+      max-parallel: ${{ contains(needs.select.outputs.matrix, '"rust"') && 2 || 3 }}
       matrix:
         include: ${{ fromJSON(needs.select.outputs.matrix) }}
     steps:

@@ -1,6 +1,6 @@
 # Feature: SCPI shares
 
-> Last updated: 2026-11-17
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -122,8 +122,8 @@ credentials stored, so a later run logs in again once the budget refills instead
 member to reconnect. Neither path logs the credentials or the exception that carried them, only its
 type.
 
-CORUM runs in the daily 08:00 member sync (`MemberSyncService`, source `corum`, last in the
-canonical order), gated like `cmes`: an active session is queued; an inactive one is reported as
+CORUM runs in the scheduled member sync (source `corum`). An active session is queued.
+An inactive session is reported as
 `NEEDS_REAUTH` (`SESSION_EXPIRED`, `INVALID_CREDENTIALS`), `FAILED` (another stored error) or
 `SKIPPED_NOT_CONNECTED`, and never retried. A login still waiting on CORUM when the member
 disconnects stores nothing: `clearSession` bumps the member's auth generation under the member
@@ -144,6 +144,13 @@ The login is two steps, not one: Sofidy always emails a six-digit code and refus
 session until it is typed, so `/api/sofidy/auth/initiate` returns a process id and
 `/api/sofidy/auth/complete` opens the session. Neither the password nor the code is
 persisted — only the sidecar's cookie jar, encrypted.
+
+The daily job and the optional startup sync use the active session to call
+`/positions`. They skip pending email challenges and never start a login. After
+`SESSION_EXPIRED` the member must sign in again. How long a real session
+survives between imports remains unverified. During a member sync, Sofidy
+and CORUM can [retry a portfolio read once](bank-sync.md#recovering-a-snapshot-after-a-brief-outage)
+after a brief outage. This never repeats a CORUM login or a Sofidy email challenge.
 
 Funds are matched by `scpi_position.sofidy_fund_code`, Sofidy's own `Code_Produit`
 (`DY` for SOFIDYNAMIC), unique per member, with the same two rules as CORUM: a fund with
@@ -284,6 +291,9 @@ same `ScpiPositionService.save` and never sends a CORUM or Sofidy fund code. See
 - `ScpiSyncSessionPostgresTest#corumSyncCreatesTheAccountOnceAndDoesNotRecreateADeletedOne`
   — the same rules on the real schema
 - `ScpiSyncSummary.test.tsx` — per-fund counts, a run with nothing applied is a warning
+- `ScpiDetailSection.test.tsx` — the position without the value the page already states, a
+  fund code only once a sync set one, the distribution label without its input's unit, the date
+  of entitlement formatted; editing, linking and ignoring a fund
 - `ScpiPositionServiceSyncTest` — a synced share is valued at the withdrawal price, not
   CORUM's displayed figure
 - `RealEstateSummaryServiceTest` — a share stays out of the open-data gross

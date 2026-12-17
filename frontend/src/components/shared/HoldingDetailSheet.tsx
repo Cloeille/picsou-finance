@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -44,6 +44,16 @@ export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
   const [mode, setMode] = useState<ChartMode>('price')
   const [classifying, setClassifying] = useState(false)
   const lineId = line?.id ?? null
+  // The sheet opens from a row, not from a Radix trigger, and Radix then hands the focus back to
+  // nothing: a keyboard user closing it started over from the top of the page. The element that
+  // had the focus when a line opened (layout effect: before the sheet takes it) gets it back.
+  // Keyed on the line, so reopening after the classification dialog keeps the row, not the dialog.
+  const openerRef = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (lineId == null) return
+    const active = document.activeElement
+    openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null
+  }, [lineId])
   const [prevLineId, setPrevLineId] = useState(lineId)
   if (lineId !== prevLineId) {
     setPrevLineId(lineId)
@@ -119,7 +129,7 @@ export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
   }, [visibleHistory])
 
   const open = line != null
-  const accountPath = line?.accountId != null ? `/accounts/${line.accountId}` : null
+  const accountPath = line ? `/accounts/${line.accountId}` : null
   const normalizedPathname = location.pathname.replace(/\/+$/, '') || '/'
   const canNavigateToAccount = accountPath != null && normalizedPathname !== accountPath
   const unitPrice = line && line.quantity > 0 ? line.valueEur / line.quantity : 0
@@ -133,6 +143,14 @@ export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
           size="lg"
           aria-describedby={undefined}
           className="p-0"
+          onCloseAutoFocus={(event) => {
+            // Closed for the classification dialog, which takes the focus itself.
+            if (classifying) return
+            const opener = openerRef.current
+            if (!opener?.isConnected) return
+            event.preventDefault()
+            opener.focus()
+          }}
         >
           {line ? (
             <div className="space-y-6 p-6">
@@ -143,7 +161,7 @@ export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
                     <HoldingLogo logoUrl={line.logoUrl} logoUrlDark={line.logoUrlDark} ticker={line.ticker} className="size-8" />
                   )}
                   <SheetTitle className="text-lg">{line.name}</SheetTitle>
-                  {line.ticker && line.accountId !== null && (
+                  {line.ticker && (
                     <Badge variant="outline" className="font-mono text-xs">
                       {line.ticker}
                     </Badge>
@@ -295,7 +313,7 @@ export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
               <HoldingInsightSection ticker={line.ticker} name={line.name} open={open} />
 
               {/* Only the history of synced PEA and securities accounts reads a price alias yet. */}
-              {line.ticker && line.accountId != null && PRICE_ALIAS_ACCOUNT_TYPES.has(line.accountType) && (
+              {line.ticker && PRICE_ALIAS_ACCOUNT_TYPES.has(line.accountType) && (
                 <div className="border-t border-border/60 pt-4">
                   <HoldingPriceAliasField
                     // A new line starts from its own alias, not the previous line's draft or error.
@@ -309,7 +327,7 @@ export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
 
               {/* The second way into the editor: correct a security where you are already
                   looking at it, rather than only from the coverage list on the Analysis page. */}
-              {line.ticker && line.accountId != null && (
+              {line.ticker && (
                 <div className="flex justify-end border-t border-border/60 pt-4">
                   <Button
                     type="button"

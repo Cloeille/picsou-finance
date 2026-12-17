@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Receipt } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/shared/EmptyState'
@@ -13,9 +14,7 @@ import {
   useOpenPeerLoans,
 } from '@/features/peer-loans/hooks'
 import { extractErrorMessage } from '@/lib/errors'
-import { useMerchantLogoUrl } from '@/features/budget/hooks'
-import { useTransactions } from '@/features/budget/hooks'
-import { useCategories, useCategorize } from '@/features/budget/hooks'
+import { useCategories, useCategorize, useMerchantLogoUrl, useTransactions } from '@/features/budget/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -24,6 +23,9 @@ import { DateInput } from '@/components/shared/DateInput'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { CASH_ACCOUNT_TYPES } from '@/lib/constants'
 import type { Transaction } from '@/types/api'
+import { CategorizeTab } from './CategorizeTab'
+
+type Shown = 'all' | 'toReview'
 
 function startOfMonth(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`
@@ -34,7 +36,35 @@ function endOfMonth(d: Date) {
   return `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, '0')}-${String(last.getDate()).padStart(2, '0')}`
 }
 
+/**
+ * `/budget/transactions` — the operations, and the ones still to classify as a filter of the
+ * same tab (`?show=toReview`) rather than a tab of their own: they are operations too, and the
+ * count on the tab already says when some wait.
+ */
 export function BudgetTransactionsPage() {
+  const { t } = useTranslation()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const shown: Shown = searchParams.get('show') === 'toReview' ? 'toReview' : 'all'
+
+  return (
+    <div className="flex flex-col gap-4">
+      <SegmentedControl
+        label={t('budget.transactions.shown')}
+        value={shown}
+        onChange={(next) => setSearchParams(next === 'toReview' ? { show: 'toReview' } : {}, { replace: true })}
+        size="sm"
+        className="self-start"
+      >
+        <SegmentedControlItem value="all" label={t('budget.transactions.all')} />
+        {/* No count here: the tab above already carries it. */}
+        <SegmentedControlItem value="toReview" label={t('budget.transactions.toReview')} />
+      </SegmentedControl>
+      {shown === 'toReview' ? <CategorizeTab /> : <AllTransactions />}
+    </div>
+  )
+}
+
+function AllTransactions() {
   const { t } = useTranslation()
   const navigate = useNavigate()
 
@@ -114,6 +144,8 @@ export function BudgetTransactionsPage() {
 
       {!isLoading && !isError && transactions && transactions.length > 0 && (
         <TransactionsList
+          // The tab above already reads "Operations".
+          hidesTitle
           transactions={transactions}
           logoUrlFor={logoUrlFor}
           categories={categories}
