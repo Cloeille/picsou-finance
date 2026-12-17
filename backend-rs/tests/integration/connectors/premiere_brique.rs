@@ -231,6 +231,14 @@ async fn the_accounts_per_loan_an_earlier_import_wrote_are_removed() {
         draft.current_balance = d(balance);
         accounts::insert(&app.state.db, &draft, now).await.unwrap();
     }
+    // Last seen by an import a few days before this one.
+    let seen: chrono::DateTime<chrono::Utc> = "2026-01-10T08:00:00Z".parse().unwrap();
+    picsou::db::query("UPDATE account SET last_synced_at = $1 WHERE external_account_id = $2")
+        .bind(seen)
+        .bind("premiere_brique_pending_le-sapin")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
     // The first read after them cannot be trusted with the subscriptions: the one the
     // subscription account held is carried over, not dropped.
     answer(
@@ -261,6 +269,16 @@ async fn the_accounts_per_loan_an_earlier_import_wrote_are_removed() {
             .collect::<Vec<_>>(),
         vec![("Mon Sapin", d("300")), ("Projet Alpha", d("750"))]
     );
+    // This read did not confirm it: it keeps the time it was last seen.
+    let carried: Option<chrono::DateTime<chrono::Utc>> = picsou::db::query_scalar(
+        "SELECT h.last_synced_at FROM account_holding h JOIN account a ON a.id = h.account_id \
+         WHERE a.external_account_id = $1 AND h.name = 'Mon Sapin'",
+    )
+    .bind(LOANS)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(carried, Some(seen));
     let live: i64 = picsou::db::query_scalar(
         "SELECT COUNT(*) FROM account WHERE external_account_id LIKE 'premiere_brique_%' \
          AND deleted_at IS NULL",

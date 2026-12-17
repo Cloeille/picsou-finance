@@ -82,8 +82,9 @@ the rest of the import (`migrate_accounts_per_loan`):
 3. the goals that counted an old account count the loans account (`goal_account`), and their
    transactions (typed or imported by the member: the connector writes none there) move to it,
    keeping their ids: a crowdfunding account's balance is its lines', so they stay recorded and
-   move nothing, as before. One whose external id the loans account already holds is the same line
-   twice and goes with the old account;
+   move nothing, as before. Those from a hidden old account arrive budget-neutral: they counted in
+   no budget, and stay out of it whatever the loans account's hiding. One whose external id the
+   loans account already holds is the same line twice and goes with the old account;
 4. the loans account is hidden when they all were (a crowdfunding account takes no ownership
    shares, so there are none to carry over);
 5. they are deleted for good (`DELETE`, only while still the connector's: not manual, same
@@ -93,8 +94,8 @@ the rest of the import (`migrate_accounts_per_loan`):
 
 A loan whose account the member had deleted comes back as a line. On that first import, a
 subscription account is carried over as a line when the read cannot be trusted with the
-subscriptions. When the member deleted the loans account itself, the old accounts are left as they
-are. Loans are not imported as transactions.
+subscriptions. When the member deleted the loans account itself, the old accounts are kept,
+at 0, like accounts an import no longer lists: no stale value counts on. Loans are not imported as transactions.
 
 Names are shown without LPB's emoji (`display_name`, public in the module for the next LPB
 changes): emoji, pictographs and what only shapes them (variation selectors, joiners, skin tones,

@@ -720,8 +720,8 @@ async fn migrate_accounts_per_loan(
     // stays, and goes with the old account.
     let mut moved = 0;
     for account in retired {
-        // From a hidden account into a visible one, they would start counting in the budget and
-        // the expenses: they arrive budget-neutral.
+        // From a hidden account, they counted in no budget: they arrive budget-neutral, so they
+        // stay out of it whether the loans account is hidden now or later shown.
         moved += crate::db::query(
             "UPDATE transaction SET account_id = $1, budget_neutral = (budget_neutral OR $3) \
              WHERE account_id = $2 \
@@ -730,13 +730,14 @@ async fn migrate_accounts_per_loan(
         )
         .bind(loans.id)
         .bind(account.id)
-        .bind(account.hidden && !loans.hidden)
+        .bind(account.hidden)
         .execute(&mut *conn)
         .await?
         .rows_affected();
         // Only while still the connector's: an account turned manual (or given another external
-        // id) since it was read is the member's.
-        crate::db::query(
+        // id) since it was read is the member's. Read locked, so this holds; if it ever did not,
+        // the import fails and rolls back rather than leave the account counted twice.
+        let deleted = crate::db::query(
             "DELETE FROM account WHERE id = $1 AND member_id = $2 AND is_manual = FALSE \
              AND external_account_id = $3",
         )
@@ -744,7 +745,15 @@ async fn migrate_accounts_per_loan(
         .bind(member_id)
         .bind(account.external_account_id.as_deref())
         .execute(&mut *conn)
-        .await?;
+        .await?
+        .rows_affected();
+        if deleted == 0 {
+            return Err(error(
+                SidecarErrorCode::InvalidData,
+                "A La Première Brique account per loan changed during the import",
+            )
+            .into());
+        }
     }
     tracing::info!(
         "La Première Brique migrated {} accounts per loan into the loans account \
