@@ -1,20 +1,16 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CircleNotch, LinkBreak } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Text } from '@astryxdesign/core/Text'
+import { LinkBreak } from '@phosphor-icons/react'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import type { LinkedIdentity } from '@/features/sso/api'
 import { formatSsoApiError } from '@/features/sso/errors'
 import { useUnlinkIdentity } from '@/features/sso/hooks'
 import { getErrorCode } from '@/lib/errors'
 import { ReauthPanel } from './ReauthPanel'
+import { SecurityDialog } from './SecurityDialog'
 import { IdentityLabel } from './SignInMethodsCard'
 
 interface UnlinkIdentityDialogProps {
@@ -26,48 +22,63 @@ interface UnlinkIdentityDialogProps {
   providerName: string
 }
 
+/** Unlinks one provider account from the member's, after the member confirmed who they are. */
 export function UnlinkIdentityDialog({ identity, onOpenChange, resumed, providerName }: UnlinkIdentityDialogProps) {
-  const { t } = useTranslation()
   return (
-    <Dialog open={identity !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t('settings.signInMethods.unlinkTitle')}</DialogTitle>
-          <DialogDescription>{t('settings.signInMethods.unlinkDesc', { provider: providerName })}</DialogDescription>
-        </DialogHeader>
-        {identity && (
-          <>
-            <p className="break-words text-sm font-medium">
-              <IdentityLabel identity={identity} providerName={providerName} />
-            </p>
-            <UnlinkSteps
-              key={identity.id}
-              identityId={identity.id}
-              resumed={resumed}
-              onDone={() => onOpenChange(false)}
-            />
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+    <SecurityDialog open={identity !== null} onOpenChange={onOpenChange}>
+      {identity && (
+        <UnlinkSteps
+          key={identity.id}
+          identity={identity}
+          providerName={providerName}
+          resumed={resumed}
+          onDone={() => onOpenChange(false)}
+        />
+      )}
+    </SecurityDialog>
   )
 }
 
-function UnlinkSteps({ identityId, resumed, onDone }: { identityId: number; resumed: boolean; onDone: () => void }) {
+function UnlinkSteps({
+  identity,
+  providerName,
+  resumed,
+  onDone,
+}: {
+  identity: LinkedIdentity
+  providerName: string
+  resumed: boolean
+  onDone: () => void
+}) {
   const { t } = useTranslation()
   const unlink = useUnlinkIdentity()
   const [confirmed, setConfirmed] = useState(resumed)
   const [expired, setExpired] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const frame = {
+    title: t('settings.signInMethods.unlinkTitle'),
+    subtitle: t('settings.signInMethods.unlinkDesc', { provider: providerName }),
+    onClose: onDone,
+  }
+  // The account in question, named before anything is asked: a member may have linked several.
+  const account = (
+    <Text weight="medium" className="break-words">
+      <IdentityLabel identity={identity} providerName={providerName} />
+    </Text>
+  )
 
   if (!confirmed) {
-    return <ReauthPanel action={`unlink-${identityId}`} expired={expired} onConfirmed={() => setConfirmed(true)} />
+    return (
+      <ReauthPanel {...frame} action={`unlink-${identity.id}`} expired={expired} onConfirmed={() => setConfirmed(true)}>
+        {account}
+      </ReauthPanel>
+    )
   }
 
   const handleConfirm = async () => {
     setError(null)
     try {
-      await unlink.mutateAsync(identityId)
+      await unlink.mutateAsync(identity.id)
       onDone()
     } catch (err: unknown) {
       if (getErrorCode(err) === 'REAUTH_FAILED') {
@@ -80,21 +91,24 @@ function UnlinkSteps({ identityId, resumed, onDone }: { identityId: number; resu
   }
 
   return (
-    <>
-      {error && (
-        <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onDone}>
-          {t('common.cancel')}
-        </Button>
-        <Button type="button" variant="destructive" onClick={() => void handleConfirm()} disabled={unlink.isPending}>
-          {unlink.isPending ? <CircleNotch className="animate-spin" /> : <LinkBreak />}
-          {t('settings.signInMethods.unlink')}
-        </Button>
-      </DialogFooter>
-    </>
+    <DialogLayout
+      {...frame}
+      error={error}
+      footer={
+        <DialogActions>
+          <Button label={t('common.cancel')} variant="secondary" onClick={onDone} className="picsou-touch-hit" />
+          <Button
+            label={t('settings.signInMethods.unlink')}
+            icon={<Icon icon={LinkBreak} />}
+            variant="destructive"
+            isLoading={unlink.isPending}
+            onClick={() => void handleConfirm()}
+            className="picsou-touch-hit"
+          />
+        </DialogActions>
+      }
+    >
+      {account}
+    </DialogLayout>
   )
 }

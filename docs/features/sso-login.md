@@ -1,6 +1,6 @@
 # Feature: SSO login (OIDC), alongside passwords
 
-> Last updated: 2026-11-06
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -59,7 +59,8 @@ Re-authentication (account without a password, e.g. before an export)
  ReauthPanel -> POST ... intent=reauth, redirect=/settings?resume=export
  -> IdP with prompt=login&max_age=0 -> callback -> identity linked to the signed-in user?
  -> auth_time >= start - 60 s? -> reauth_proof cookie -> /settings?resume=export
- -> SecuritySection reopens the export dialog, which the proof now authorizes
+ -> Settings opens Space and system, whose exports card reopens the export dialog,
+    which the proof now authorizes
 
 Linking (Settings -> Sign-in methods)
  reauth_proof first (password + TOTP, or an SSO reauth) -> POST ... intent=link
@@ -162,7 +163,9 @@ Active only when SSO is enabled and `SSO_ADMIN_GROUP` is set (`SsoProperties.adm
 - An admin can remove every identity of another member
   (`DELETE /api/admin/members/{memberId}/identities`, no proof, not on themselves). It bumps the
   member's `tv` and revokes their series. Self-targeting returns a 403 ProblemDetail with
-  `code=SELF_UNLINK_FORBIDDEN`; the admin UI hides this action for the current member.
+  `code=SELF_UNLINK_FORBIDDEN`; the admin UI hides this action for the current member. It names
+  the action and the member's sign-in methods after the provider (`providerName` from
+  `GET /api/auth/sso`), and says "SSO" only when that name cannot be read.
 - A password reset does not remove linked identities: the member can still sign in with the IdP
   after it. If the IdP account is the thing to cut off, the admin removes the identities with
   `DELETE /api/admin/members/{memberId}/identities`.

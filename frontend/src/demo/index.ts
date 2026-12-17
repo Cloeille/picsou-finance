@@ -62,6 +62,7 @@ import { mockUpcomingDividends } from './data/dividends'
 import type { CashflowPeriod, CategorizeRequest, RulePreviewRequest, Transaction } from '@/types/api'
 import { demoLoanSchedule } from './data/loans'
 import { demoPeerLoans } from './data/peer-loans'
+import { DEMO_MFA_QR_URI, DEMO_MFA_SECRET, demoRecoveryCodes } from './data/mfa'
 
 function randomDelay(): number {
   return 200 + Math.random() * 400
@@ -119,69 +120,12 @@ const demoUser = { username: 'demo', role: 'ADMIN', memberId: 1, displayName: 'D
 handlers.set(key('POST', '/auth/login'), () => demoUser)
 handlers.set(key('POST', '/auth/refresh'), () => demoUser)
 
-// Persistent sessions — demo shows one current desktop session
-handlers.set(key('GET', '/auth/sessions'), () => [
-  {
-    id: 1,
-    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-    ipPrefix: '192.168.1',
-    createdAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
-    lastUsedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-    trustedFor2fa: true,
-    current: true,
-  },
-])
-handlers.set(key('DELETE', '/auth/sessions'), () => null)
+// Persistent sessions: served under "Settings — security" below.
 // SSO is never configured in the demo; the sign-in methods are password-only.
 handlers.set(key('GET', '/auth/sso'), () => ({ enabled: false, providerName: 'SSO' }))
 handlers.set(key('GET', '/auth/sign-in-methods'), () => ({
-  hasPassword: true, mfaEnabled: false, identities: [], ssoEnabled: false, providerName: 'SSO', adminGroupManaged: false,
+  hasPassword: true, mfaEnabled: demoMfa.enabled, identities: [], ssoEnabled: false, providerName: 'SSO', adminGroupManaged: false,
 }))
-
-// Access keys — demo shows one active key (read-only)
-handlers.set(key('GET', '/access-keys'), () => [
-  {
-    id: 1,
-    name: 'Demo key',
-    keyPrefix: 'psk_demo',
-    scopes: ['accounts:read', 'transactions:read'],
-    lastUsedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-    expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-    revokedAt: null,
-    createdAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
-  },
-])
-handlers.set(key('POST', '/access-keys'), (config) => {
-  const body = JSON.parse(config.data || '{}')
-  const secret = 'psk_demo_' + Math.random().toString(36).slice(2, 14)
-  return {
-    secret,
-    key: {
-      id: Date.now(),
-      name: body.name ?? 'New key',
-      keyPrefix: secret.slice(0, 12),
-      scopes: body.scopes ?? [],
-      lastUsedAt: null,
-      expiresAt: body.expiresAt ?? null,
-      revokedAt: null,
-      createdAt: new Date().toISOString(),
-    },
-  }
-})
-for (const id of [1]) {
-  handlers.set(key('DELETE', `/access-keys/${id}`), () => ({}))
-  handlers.set(key('DELETE', `/auth/sessions/${id}`), () => ({}))
-}
-
-// Family — the sidebar profile switcher fetches members on every authenticated
-// route, so an unhandled call here (which would fall back to `{}`) breaks the
-// whole shell via `members.filter`. Return a small, realistic family: the demo
-// admin (not switchable) plus one managed member the admin can impersonate.
-handlers.set(key('GET', '/family/members'), () => [
-  { id: 1, displayName: 'Demo', avatarColor: '#6366f1', managed: false, hasLogin: true, activated: true, loginName: 'demo', mfaEnabled: false, hasPassword: true, ssoLinked: false },
-  { id: 2, displayName: 'Léa', avatarColor: '#ec4899', managed: true, hasLogin: false, activated: false, loginName: null, mfaEnabled: false, hasPassword: false, ssoLinked: false },
-])
 
 // Dashboard
 handlers.set(key('GET', '/dashboard'), () => mockDashboard(_demoAccounts))
@@ -2053,12 +1997,17 @@ handlers.set(key('POST', '/crypto/wallet/1/sync'), () => [])
 // Crypto wallet - remove
 handlers.set(key('DELETE', '/crypto/wallet/1'), () => null)
 
-// Admin settings
+// Admin settings. Enable Banking and the categorisation service keep what the demo saves, so
+// their setup can be walked.
+const demoAi = { provider: 'none', model: '', baseUrl: '', apiKeyPresent: false, maxConcurrency: 4 }
+const demoEnableBanking = { applicationId: '', redirectUri: '', privateKeyPresent: false }
+// Not a usable key: a placeholder shaped like the public part the server hands back.
+const DEMO_PUBLIC_PEM = '-----BEGIN PUBLIC KEY-----\nDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOU\nxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREAL\n-----END PUBLIC KEY-----\n'
 handlers.set(key('GET', '/admin/settings'), () => ({
   security: { allowedOrigins: ['http://localhost:5173'], secureCookies: false },
-  enableBanking: { applicationId: '', redirectUri: '', privateKeyPresent: false },
+  enableBanking: { ...demoEnableBanking },
   integrations: {},
-  ai: { provider: 'none', model: '', baseUrl: '', apiKeyPresent: false, maxConcurrency: 4 },
+  ai: { ...demoAi },
   telemetry: { available: false, consent: 'UNSET' },
   syncSchedule: { times: ['08:00'], timezone: 'Europe/Paris' },
 }))
@@ -2070,8 +2019,39 @@ handlers.set(key('GET', '/telemetry/config'), () => ({
 }))
 handlers.set(key('POST', '/telemetry/tunnel'), () => null)
 handlers.set(key('PUT', '/admin/settings/security'), () => ({}))
-handlers.set(key('PUT', '/admin/settings/enablebanking'), () => ({}))
-handlers.set(key('PUT', '/admin/settings/ai'), () => ({}))
+handlers.set(key('PUT', '/admin/settings/enablebanking'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  demoEnableBanking.applicationId = body.applicationId ?? ''
+  demoEnableBanking.redirectUri = body.redirectUri ?? ''
+  return null
+})
+handlers.set(key('POST', '/admin/settings/enablebanking/keypair'), () => {
+  demoEnableBanking.privateKeyPresent = true
+  return { publicKeyPem: DEMO_PUBLIC_PEM, regenerated: false }
+})
+handlers.set(key('POST', '/admin/settings/enablebanking/keypair/import'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  // Like the server, refuse what is not a private key in PEM form.
+  if (!String(body.privatePem ?? '').includes('PRIVATE KEY')) {
+    throw Object.assign(new Error('Invalid key'), { response: { status: 422, data: { detail: 'Invalid PKCS#8 key' } } })
+  }
+  demoEnableBanking.privateKeyPresent = true
+  return { publicKeyPem: DEMO_PUBLIC_PEM, regenerated: false }
+})
+handlers.set(key('PUT', '/admin/settings/ai'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const provider = body.provider ?? 'none'
+  // Like the server: a typed key replaces the saved one, a blank one keeps it for the same service.
+  const keyKept = demoAi.apiKeyPresent && provider === demoAi.provider
+  Object.assign(demoAi, {
+    provider,
+    model: body.model ?? '',
+    baseUrl: body.baseUrl ?? '',
+    apiKeyPresent: provider !== 'none' && (Boolean(body.apiKey) || keyKept),
+    maxConcurrency: body.maxConcurrency ?? 4,
+  })
+  return null
+})
 handlers.set(key('POST', '/admin/settings/ai/test'), () => ({ ok: true, message: 'Demo mode' }))
 handlers.set(key('POST', '/admin/settings/ai/models'), (config) => {
   const body: { provider?: string } =
@@ -2092,91 +2072,165 @@ handlers.set(key('POST', '/admin/settings/ai/models'), (config) => {
   }
 })
 
-// Admin AI call log
-handlers.set(key('GET', '/admin/ai-calls'), () => ({
-  items: [
-    {
-      id: 1,
-      createdAt: new Date(Date.now() - 60_000).toISOString(),
-      memberId: 1,
-      transactionId: 42,
-      merchantLabel: 'LIDL',
-      batchId: 'batch-001',
-      provider: 'anthropic',
-      model: 'claude-haiku-4-5',
-      prompt: 'Categorize the following transaction:\nMerchant: LIDL\nAmount: -45.20\nDate: 2026-06-26',
-      response: '{"slug":"groceries","confidence":0.97}',
-      promptTokens: 38,
-      completionTokens: 12,
-      totalTokens: 50,
-      latencyMs: 320,
-      status: 'OK',
-      error: null,
-      chosenSlug: 'groceries',
-      confidence: 0.97,
-      applied: true,
-    },
-    {
-      id: 2,
-      createdAt: new Date(Date.now() - 3_600_000).toISOString(),
-      memberId: 1,
-      transactionId: 37,
-      merchantLabel: 'UNKNOWN TRANSFER',
-      batchId: 'batch-001',
-      provider: 'anthropic',
-      model: 'claude-haiku-4-5',
-      prompt: 'Categorize the following transaction:\nMerchant: UNKNOWN TRANSFER\nAmount: -200.00\nDate: 2026-06-25',
-      response: null,
-      promptTokens: 42,
-      completionTokens: null,
-      totalTokens: null,
-      latencyMs: null,
-      status: 'ERROR',
-      error: 'Rate limit exceeded',
-      chosenSlug: null,
-      confidence: null,
-      applied: false,
-    },
-  ],
-  total: 2,
-  totalTokens: 50,
-}))
+// Admin AI call log: 64 synthetic requests, newest first, so the log shows every outcome and a
+// second page. Merchants are generic labels; the prompt follows the shape the server sends.
+const DEMO_AI_MERCHANTS: Array<[string, string | null, 'OK' | 'EMPTY' | 'ERROR', boolean]> = [
+  ['SUPERMARCHE DU CENTRE', 'groceries', 'OK', true],
+  ['BOULANGERIE DES HALLES', 'groceries', 'OK', true],
+  ['PHARMACIE DE LA GARE', 'health', 'OK', false],
+  ['VIR SEPA RECU', null, 'EMPTY', false],
+  ['STATION SERVICE A6', 'fuel', 'OK', true],
+  ['CINEMA LE PALACE', 'entertainment', 'OK', false],
+  ['PRLV SEPA ABONNEMENT', null, 'ERROR', false],
+  ['LIBRAIRIE DU PORT', 'shopping', 'OK', true],
+]
+const demoAiCalls = Array.from({ length: 64 }, (_, i) => {
+  const [merchant, slug, status, applied] = DEMO_AI_MERCHANTS[i % DEMO_AI_MERCHANTS.length]
+  const amount = (12.4 + ((i * 7.3) % 90)).toFixed(2)
+  const failed = status === 'ERROR'
+  const confidence = slug ? (applied ? 0.94 : 0.62) : null
+  return {
+    id: 64 - i,
+    createdAt: new Date(Date.now() - (i + 1) * 47 * 60_000).toISOString(),
+    memberId: 1,
+    transactionId: 400 - i,
+    merchantLabel: merchant,
+    batchId: `batch-${String(Math.floor(i / 16) + 1).padStart(3, '0')}`,
+    provider: 'anthropic',
+    model: 'claude-haiku-4-5',
+    prompt: `Categorize this bank transaction.\nMerchant: ${merchant}\nAmount: -${amount}\nCategories: groceries, health, fuel, entertainment, shopping, housing, transport`,
+    response: failed ? null : JSON.stringify({ slug: slug ?? 'unknown', confidence: confidence ?? 0.2 }),
+    promptTokens: 182 + (i % 5) * 3,
+    completionTokens: failed ? null : 14,
+    totalTokens: failed ? null : 196 + (i % 5) * 3,
+    latencyMs: failed ? null : 420 + (i % 7) * 35,
+    status,
+    error: failed ? 'Rate limit exceeded, retry later.' : null,
+    chosenSlug: slug,
+    confidence,
+    applied,
+  }
+})
+handlers.set(key('GET', '/admin/ai-calls'), (config) => {
+  const limit = Number(config.params?.limit) || 50
+  const offset = Number(config.params?.offset) || 0
+  return {
+    items: demoAiCalls.slice(offset, offset + limit),
+    total: demoAiCalls.length,
+    totalTokens: demoAiCalls.reduce((sum, c) => sum + (c.totalTokens ?? 0), 0),
+  }
+})
 
 handlers.set(key('GET', '/admin/instance-status'), () => ({
   currentVersion: 'demo', update: null, issues: [],
 }))
 // The demo never reaches Enable Banking, so there is no call to log.
-handlers.set(key('GET', '/admin/enablebanking/call-log'), () => [])
-handlers.set(key('DELETE', '/admin/enablebanking/call-log'), () => null)
+// A synthetic sync's exchanges, newest first, so the Enable Banking log can be read and cleared.
+// Every identifier and figure is made up; request bodies are not captured, as on a real server.
+function demoEbCallLog() {
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
+  const base = 'https://api.enablebanking.com'
+  const ok = (minutesAgo: number, method: string, path: string, body: unknown) => ({
+    timestamp: at(minutesAgo), method, url: base + path, requestBody: '', responseStatus: 200, responseBody: JSON.stringify(body),
+  })
+  return [
+    {
+      timestamp: at(2), method: 'GET', url: `${base}/accounts/demo-account-2/transactions?date_from=2026-11-01`,
+      requestBody: '', responseStatus: 429, responseBody: JSON.stringify({ message: 'Too many requests', code: 429 }),
+    },
+    ok(2, 'GET', '/accounts/demo-account-1/transactions?date_from=2026-11-01', {
+      transactions: [
+        { transaction_amount: { amount: '42.10', currency: 'EUR' }, credit_debit_indicator: 'DBIT', remittance_information: ['SUPERMARCHE DU CENTRE'], booking_date: '2026-12-14' },
+        { transaction_amount: { amount: '1850.00', currency: 'EUR' }, credit_debit_indicator: 'CRDT', remittance_information: ['VIR SEPA RECU'], booking_date: '2026-12-01' },
+      ],
+      continuation_key: null,
+    }),
+    ok(3, 'GET', '/accounts/demo-account-1/balances', {
+      balances: [{ balance_amount: { amount: '2431.57', currency: 'EUR' }, balance_type: 'CLBD', reference_date: '2026-12-16' }],
+    }),
+    ok(3, 'GET', '/accounts/demo-account-1/details', {
+      account_id: { iban: 'FR0000000000000000DEMO00001' }, name: 'Compte courant', currency: 'EUR', cash_account_type: 'CACC',
+    }),
+    ok(4, 'POST', '/sessions', { session_id: 'demo-session-0000', accounts: ['demo-account-1', 'demo-account-2'] }),
+    ok(5, 'POST', '/auth', { url: 'https://tilisy.enablebanking.com/demo-authorisation' }),
+    ok(6, 'GET', '/aspsps?country=FR', { aspsps: [{ name: 'Banque de démonstration', country: 'FR' }] }),
+  ]
+}
+let demoEbCalls = demoEbCallLog()
+handlers.set(key('GET', '/admin/enablebanking/call-log'), () => demoEbCalls)
+handlers.set(key('DELETE', '/admin/enablebanking/call-log'), () => {
+  demoEbCalls = []
+  return null
+})
 
 // Desktop Mode lock (not active in web demo)
 handlers.set(key('GET', '/desktop/lock'), () => ({ enabled: false }))
 handlers.set(key('PUT', '/desktop/lock'), () => ({ enabled: false }))
 
 // Finary - configured
-// Settings — security (2FA off in demo, one active session)
-handlers.set(key('GET', '/auth/mfa/status'), () => ({
+// Settings — security: 2FA starts off and can be walked through; one active session.
+// The state lives in memory and resets on reload, like the rest of the demo's changes.
+let demoMfa: { enabled: boolean; enrolledAt: string | null; remainingRecoveryCodes: number } = {
   enabled: false,
   enrolledAt: null,
   remainingRecoveryCodes: 0,
-}))
-handlers.set(key('GET', '/auth/sessions'), () => ([
+}
+// A new object at each change: TanStack Query keeps the old reference otherwise.
+handlers.set(key('GET', '/auth/mfa/status'), () => demoMfa)
+handlers.set(key('POST', '/auth/mfa/enroll/init'), () => ({ qrCodeDataUri: DEMO_MFA_QR_URI, secret: DEMO_MFA_SECRET }))
+handlers.set(key('POST', '/auth/mfa/enroll/verify'), () => {
+  const recoveryCodes = demoRecoveryCodes()
+  demoMfa = { enabled: true, enrolledAt: new Date().toISOString(), remainingRecoveryCodes: recoveryCodes.length }
+  return { recoveryCodes }
+})
+handlers.set(key('POST', '/auth/mfa/recovery-codes/regenerate'), () => {
+  const recoveryCodes = demoRecoveryCodes()
+  demoMfa = { ...demoMfa, remainingRecoveryCodes: recoveryCodes.length }
+  return { recoveryCodes }
+})
+handlers.set(key('POST', '/auth/mfa/disable'), () => {
+  demoMfa = { enabled: false, enrolledAt: null, remainingRecoveryCodes: 0 }
+  return null
+})
+// This computer and a phone kept signed in, so a visitor can sign the phone out. A new array at
+// each change: TanStack Query keeps the old reference otherwise.
+let demoSessions = [
   {
     id: 1,
-    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Demo Browser',
-    ipPrefix: '192.168.1.x',
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+    // As the server sends it: the first three bytes and their dot; the list adds the "*".
+    ipPrefix: '192.168.1.',
     createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
     lastUsedAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 87 * 86_400_000).toISOString(),
     trustedFor2fa: false,
     current: true,
   },
-]))
+  {
+    id: 2,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+    ipPrefix: '192.168.1.',
+    createdAt: new Date(Date.now() - 12 * 86_400_000).toISOString(),
+    lastUsedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+    expiresAt: new Date(Date.now() + 78 * 86_400_000).toISOString(),
+    // Trust skips the code of two-factor authentication, which the demo starts without.
+    trustedFor2fa: false,
+    current: false,
+  },
+]
+handlers.set(key('GET', '/auth/sessions'), () => demoSessions)
+handlers.set(key('DELETE', '/auth/sessions/:id'), (_config, params) => {
+  demoSessions = demoSessions.filter(session => String(session.id) !== params.id)
+  return null
+})
+handlers.set(key('DELETE', '/auth/sessions'), () => {
+  demoSessions = demoSessions.filter(session => session.current)
+  return null
+})
 
-// Settings — access keys (MCP). One mutable array backs list/create/revoke so
-// the UI's refetch after a mutation actually reflects it (in-memory only,
-// resets on reload — fine for the demo).
-const demoAccessKeys: {
+// Settings — access keys (MCP). One list backs list/create/revoke, replaced on each change, so
+// the UI's refetch after a mutation reflects it (in memory only, reset on reload).
+let demoAccessKeys: {
   id: number
   name: string
   keyPrefix: string
@@ -2188,9 +2242,10 @@ const demoAccessKeys: {
 }[] = [
   {
     id: 1,
-    name: 'Demo MCP key',
-    keyPrefix: 'pk_demo_a1b2',
-    scopes: ['accounts_read', 'dashboard_read'],
+    name: 'Claude Code',
+    keyPrefix: 'psk_demo_a1b2',
+    // The server's scope ids, which the page turns into words.
+    scopes: ['accounts:read', 'dashboard:read'],
     lastUsedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
     expiresAt: null,
     revokedAt: null,
@@ -2203,25 +2258,21 @@ handlers.set(key('POST', '/access-keys'), (config) => {
   const newKey = {
     id: Math.max(0, ...demoAccessKeys.map((k) => k.id)) + 1,
     name: body.name ?? 'Demo key',
-    keyPrefix: 'pk_demo_c3d4',
+    keyPrefix: 'psk_demo_c3d4',
     scopes: body.scopes ?? [],
     lastUsedAt: null,
     expiresAt: body.expiresAt ?? null,
     revokedAt: null,
     createdAt: new Date().toISOString(),
   }
-  demoAccessKeys.push(newKey)
-  return { secret: 'pk_demo_secret_shown_once_0000000000000000', key: newKey }
+  demoAccessKeys = [...demoAccessKeys, newKey]
+  return { secret: 'psk_demo_secret_shown_once_0000000000000000', key: newKey }
 })
-// Routes are exact-match (no dynamic segments), so revocation is wired for the
-// first few ids — enough for a demo session.
-for (const id of [1, 2, 3, 4, 5]) {
-  handlers.set(key('DELETE', `/access-keys/${id}`), () => {
-    const k = demoAccessKeys.find((x) => x.id === id)
-    if (k) k.revokedAt = new Date().toISOString()
-    return null
-  })
-}
+handlers.set(key('DELETE', '/access-keys/:id'), (_config, { id }) => {
+  // A new object for the revoked key: the cached list keeps the previous one untouched.
+  demoAccessKeys = demoAccessKeys.map((k) => (String(k.id) === id ? { ...k, revokedAt: new Date().toISOString() } : k))
+  return null
+})
 
 // Settings — one MCP client approved through the consent screen. Mutable so a revoke sticks
 // until reload instead of reappearing on the refetch.
@@ -2246,8 +2297,39 @@ handlers.set(key('GET', '/oauth2/consent-info'), (config) => {
     state: config.params?.state ?? null,
   }
 })
-// Family (solo demo profile: no managed members, a small shared view)
-handlers.set(key('GET', '/family/members'), () => [])
+// Family: the demo administrator and one profile they keep, so Members and access has rows to act
+// on. One list backs list/create/delete, replaced on each change (in memory, reset on reload).
+type DemoMember = {
+  id: number; displayName: string; avatarColor: string; managed: boolean; hasLogin: boolean
+  activated: boolean; loginName: string | null; mfaEnabled: boolean; hasPassword: boolean; ssoLinked: boolean
+}
+let demoMembers: DemoMember[] = [
+  { id: 1, displayName: 'Demo', avatarColor: '#10b981', managed: false, hasLogin: true, activated: true, loginName: 'demo', mfaEnabled: false, hasPassword: true, ssoLinked: false },
+  { id: 2, displayName: 'Jane Doe', avatarColor: '#10b981', managed: true, hasLogin: false, activated: false, loginName: null, mfaEnabled: false, hasPassword: false, ssoLinked: false },
+]
+handlers.set(key('GET', '/family/members'), () => demoMembers)
+handlers.set(key('POST', '/family/members'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const member: DemoMember = {
+    id: Math.max(0, ...demoMembers.map((m) => m.id)) + 1,
+    displayName: String(body.displayName ?? ''),
+    avatarColor: '#10b981',
+    managed: true, hasLogin: false, activated: false, loginName: null,
+    mfaEnabled: false, hasPassword: false, ssoLinked: false,
+  }
+  demoMembers = [...demoMembers, member]
+  return member
+})
+// The links a real server would mint: the activation page with a token that never activates.
+handlers.set(key('POST', '/family/members/:id/activate'), (_config, { id }) => {
+  demoMembers = demoMembers.map((m) => (String(m.id) === id ? { ...m, hasLogin: true } : m))
+  return { activationLink: '/activate/demo-activation-token' }
+})
+handlers.set(key('POST', '/family/members/:id/reset-password'), () => ({ resetLink: '/activate/demo-reset-token' }))
+handlers.set(key('DELETE', '/family/members/:id'), (_config, { id }) => {
+  demoMembers = demoMembers.filter((m) => String(m.id) !== id)
+  return null
+})
 // Read from the same fixtures as every other page, so a shared account keeps its name and balance.
 handlers.set(key('GET', '/family/dashboard'), () => {
   const sharedAccounts = _demoAccounts.filter(a => a.id === 1 || a.id === 2).map(a => ({
@@ -2264,13 +2346,28 @@ handlers.set(key('GET', '/family/dashboard'), () => {
     totalSharedNetWorth: sharedAccounts.reduce((sum, a) => sum + a.balanceEur, 0),
   }
 })
+// Sharing per kind of resource, replaced on each save so the refetch after it shows the choice
+// rather than undoing it (in memory, reset on reload).
+type DemoSharing = { sharingLevel: 'NONE' | 'ALL' | 'MANUAL'; sharedResourceIds: number[] }
+let demoSharing: Record<string, DemoSharing> = {
+  ACCOUNT: { sharingLevel: 'ALL', sharedResourceIds: [-1] },
+  GOAL: { sharingLevel: 'ALL', sharedResourceIds: [-1] },
+}
 handlers.set(key('GET', '/family/sharing'), (config) => {
-  const params = (config.params ?? {}) as { resourceType?: string }
-  return {
-    resourceType: params.resourceType ?? 'ACCOUNT',
-    sharingLevel: 'ALL',
-    sharedResourceIds: [],
+  const resourceType = String((config.params as { resourceType?: string } | undefined)?.resourceType ?? 'ACCOUNT')
+  return { resourceType, ...(demoSharing[resourceType] ?? { sharingLevel: 'NONE', sharedResourceIds: [] }) }
+})
+handlers.set(key('PUT', '/family/sharing'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const level = body.sharingLevel as DemoSharing['sharingLevel']
+  demoSharing = {
+    ...demoSharing,
+    [body.resourceType]: {
+      sharingLevel: level,
+      sharedResourceIds: level === 'ALL' ? [-1] : level === 'MANUAL' ? [...(body.sharedResourceIds ?? [])] : [],
+    },
   }
+  return null
 })
 
 handlers.set(key('GET', '/finary/configured'), () => true)

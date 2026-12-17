@@ -1,10 +1,14 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowCounterClockwise, CircleNotch } from '@phosphor-icons/react'
 import { toast } from 'sonner'
-import { AlertBanner } from '@/components/shared/AlertBanner'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { List, ListItem } from '@astryxdesign/core/List'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { ArrowCounterClockwise } from '@phosphor-icons/react'
 import { ErrorState } from '@/components/shared/ErrorState'
-import { Button } from '@/components/ui/button'
 import { useDeletedAccounts, useRestoreAccount } from '@/features/accounts/hooks'
 import { formatApiError, getErrorCode } from '@/lib/errors'
 import { formatDate, getLocale } from '@/lib/utils'
@@ -46,73 +50,58 @@ export function DeletedAccountsSection() {
     })
   }
 
-  if (isLoading) {
-    return <p className="text-sm text-muted-foreground">{t('settings.deletedAccounts.loading')}</p>
-  }
+  if (isLoading) return <Skeleton height={56} />
 
   if (isError) {
-    return <ErrorState
-        messageOnly
-        message={t('settings.deletedAccounts.loadError')}
-        onRetry={() => void refetch()}
-      />
+    return <ErrorState messageOnly message={t('settings.deletedAccounts.loadError')} onRetry={() => void refetch()} />
   }
 
   if (!Array.isArray(accounts) || accounts.length === 0) {
-    return <p className="text-sm text-muted-foreground">{t('settings.deletedAccounts.empty')}</p>
+    return <Text type="supporting" color="secondary">{t('settings.deletedAccounts.empty')}</Text>
   }
 
   const locale = getLocale()
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-3">
       {restoreError && (
-        <AlertBanner variant="inline" role="alert" onDismiss={() => setRestoreError(null)}>
-          {restoreError}
-        </AlertBanner>
+        <Banner
+          status="error"
+          title={restoreError}
+          role="alert"
+          isDismissable
+          dismissLabel={t('common.close')}
+          onDismiss={() => setRestoreError(null)}
+        />
       )}
 
-      <ul className="divide-y rounded-lg border">
-        {accounts.map((account) => {
-          const isRestoring = restoreAccount.isPending && restoringId === account.id
-          return (
-            <li
-              key={account.id}
-              className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="min-w-0 space-y-1">
-                <p className="truncate text-sm font-medium text-foreground">{account.name}</p>
-                <p className="text-xs text-muted-foreground">
-                  <span>{sourceLabel(account, t('settings.deletedAccounts.manual'))}</span>
-                  <span className="mx-1.5" aria-hidden="true">·</span>
-                  <span>
-                    {t('settings.deletedAccounts.deletedOn', {
-                      date: formatDate(account.deletedAt, locale),
-                    })}
-                  </span>
-                </p>
-              </div>
+      <List edge="outset" hasDividers>
+        {accounts.map((account) => (
+          <ListItem
+            key={account.id}
+            label={<span className="break-words">{account.name}</span>}
+            description={
+              <span>
+                <span>{sourceLabel(account, t('settings.deletedAccounts.manual'))}</span>
+                <span className="mx-1.5" aria-hidden="true">·</span>
+                <span>{t('settings.deletedAccounts.deletedOn', { date: formatDate(account.deletedAt, locale) })}</span>
+              </span>
+            }
+            endContent={
               <Button
-                type="button"
-                variant="outline"
+                label={t('settings.deletedAccounts.restore')}
+                icon={<Icon icon={ArrowCounterClockwise} />}
+                variant="secondary"
                 size="sm"
-                className="shrink-0"
-                disabled={restoreAccount.isPending}
+                isLoading={restoreAccount.isPending && restoringId === account.id}
+                // One restore at a time: two at once could both claim the same bank connection.
+                isDisabled={restoreAccount.isPending && restoringId !== account.id}
                 onClick={() => handleRestore(account)}
-              >
-                {isRestoring ? (
-                  <CircleNotch className="size-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <ArrowCounterClockwise className="size-3.5" aria-hidden="true" />
-                )}
-                {isRestoring
-                  ? t('settings.deletedAccounts.restoring')
-                  : t('settings.deletedAccounts.restore')}
-              </Button>
-            </li>
-          )
-        })}
-      </ul>
+              />
+            }
+          />
+        ))}
+      </List>
     </div>
   )
 }

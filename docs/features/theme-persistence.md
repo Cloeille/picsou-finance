@@ -1,6 +1,6 @@
 # Feature: Theme persistence + theme-adaptive rendering (dark / light / system)
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -17,7 +17,7 @@ Theme is stored in `localStorage` under the key `'theme'` (`'light' | 'dark' | '
 - `frontend/src/hooks/use-dark-theme.ts` — observes the root `.dark` class for components that need the applied palette in JavaScript
 - `frontend/src/components/shared/Toaster.tsx` — passes the applied palette to Sonner through `useDarkTheme()`
 - `frontend/src/main.tsx` — calls `initSystemThemeListener()` + `applyTheme(getStoredTheme())` once at startup
-- `frontend/src/pages/settings/SettingsPage.tsx` — UI toggle, reads/writes via `lib/theme`
+- `frontend/src/pages/settings/sections/AppearanceSection.tsx` — the theme control in Settings → Appearance, reads/writes via `lib/theme`
 - `frontend/src/index.css` — CSS variables under `:root` (light, `@custom-variant dark (&:is(.dark *))`) and `.dark` (dark)
 - Theme-adaptive assets/components: `PicsouWordmark.tsx` (used in `AppSidebar.tsx`, `ConnectionGuard.tsx`, `ErrorBoundary.tsx`), `frontend/src/components/ui/dropdown-menu.tsx` (popover panel)
 
@@ -34,7 +34,7 @@ React mounts
        └─ watches matchMedia change
        └─ re-applies theme when OS preference changes (only if theme = 'system')
 
-User changes theme (SettingsPage)
+User changes theme (AppearanceSection)
   └─ setTheme(value)
   └─ useEffect → applyTheme(theme)
        └─ toggles .dark class on document.documentElement

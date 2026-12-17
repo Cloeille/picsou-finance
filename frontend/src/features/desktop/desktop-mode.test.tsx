@@ -213,7 +213,7 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
     expect(screen.getByRole('menuitem', { name: 'settings.logout' })).toBeInTheDocument()
   })
 
-  it('toggles Advanced Mode in SettingsPage and reveals the hidden API tab', () => {
+  it('toggles Advanced Mode in SettingsPage and reveals the hidden Applications section', () => {
     useAuthStore.getState().login(LOCAL_ADMIN)
     useAppStore.setState({ desktopMode: true, desktopLockEnabled: false, advancedMode: false })
 
@@ -225,14 +225,14 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
       </QueryClientProvider>,
     )
 
-    expect(screen.queryByRole('tab', { name: 'settings.tabs.api' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'settings.tabs.api' })).not.toBeInTheDocument()
     const toggle = screen.getByRole('switch', { name: 'desktop.advancedMode.title' })
-    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(toggle).not.toBeChecked()
 
     fireEvent.click(toggle)
 
     expect(useAppStore.getState().advancedMode).toBe(true)
-    expect(screen.getByRole('tab', { name: 'settings.tabs.api' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'settings.tabs.api' })).toBeInTheDocument()
   })
 
   it('enables and disables Desktop password lock from DesktopLockCard', async () => {
@@ -300,7 +300,7 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
     )
 
     expect(await screen.findByText('desktop.lock.mfaRequiresLock')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'settings.mfaEnable' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'settings.mfaEnable' })).toHaveAttribute('aria-disabled', 'true')
 
     act(() => {
       useAppStore.setState({ desktopMode: true, desktopLockEnabled: true })
@@ -314,7 +314,7 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
     )
 
     expect(screen.queryByText('desktop.lock.mfaRequiresLock')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'settings.mfaEnable' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'settings.mfaEnable' })).not.toHaveAttribute('aria-disabled', 'true')
   })
 
   it('disables turning off Desktop password lock while 2FA is active and enables it once 2FA is off', async () => {
@@ -330,7 +330,7 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
     )
 
     expect(await screen.findByText('desktop.lock.disableBlockedByMfa')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'desktop.lock.disableButton' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'desktop.lock.disableButton' })).toHaveAttribute('aria-disabled', 'true')
 
     view.unmount()
     getMfaStatus.mockResolvedValue({ enabled: false, remainingRecoveryCodes: 0 })
@@ -343,7 +343,7 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
 
     expect(await screen.findByText('desktop.lock.statusEnabled')).toBeInTheDocument()
     expect(screen.queryByText('desktop.lock.disableBlockedByMfa')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'desktop.lock.disableButton' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'desktop.lock.disableButton' })).not.toHaveAttribute('aria-disabled', 'true')
   })
 
   it('maps 409 MFA_ACTIVE cleanly when disabling Desktop password lock fails server-side', async () => {

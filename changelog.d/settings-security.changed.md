@@ -1,0 +1,3 @@
+- Settings, Security: two-factor authentication has its own card, with one button, « Activer la double authentification », and recovery codes named as such. Each device kept signed in can be signed out from its own row.
+- Settings, Security: the password, provider and two-factor dialogs ask for the password or the provider first, then show their action; while one-time codes are on screen the dialog cannot be closed until you tick that they are saved.
+- Settings: the data export and the instance archive moved to Space and system, under « Exporter les données ». A return from the provider for an export opens that section.

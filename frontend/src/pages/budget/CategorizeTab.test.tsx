@@ -109,7 +109,6 @@ function renderTabWithRoutes() {
       <Routes>
         <Route path="/budget/transactions" element={<CategorizeTab />} />
         <Route path="/settings" element={<LocationProbe />} />
-        <Route path="/admin" element={<LocationProbe />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -415,7 +414,7 @@ describe('CategorizeTab — Desktop advanced mode prompt', () => {
     state.aiData = null
   })
 
-  it('offers to enable advanced mode on Desktop when admin AI is not set up, then enables it and navigates to /admin?tab=ai', async () => {
+  it('offers to enable advanced mode on Desktop when admin AI is not set up, then enables it and opens the AI section of Settings', async () => {
     renderTabWithRoutes()
     openAutomateMenu()
 
@@ -427,7 +426,7 @@ describe('CategorizeTab — Desktop advanced mode prompt', () => {
     fireEvent.click(item)
 
     expect(useAppStore.getState().advancedMode).toBe(true)
-    expect(await screen.findByTestId('location')).toHaveTextContent('/admin?tab=ai')
+    expect(await screen.findByTestId('location')).toHaveTextContent('/settings?tab=ai')
   })
 
   it('offers the AI action instead of the advanced mode prompt once a provider is set up', async () => {

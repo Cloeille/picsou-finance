@@ -1,6 +1,6 @@
 # Feature: Remote-MCP OAuth for third-party clients (claude.ai)
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -120,7 +120,7 @@ Properties B (no `?memberId=` override) and C (scope-only authorities, never `RO
 
 **Frontend**
 - `pages/oauth/ConsentPage.tsx` (route `/consent`) + `features/oauthConsent/`.
-- `features/connectedApps/` + `pages/settings/sections/ConnectedAppsSection.tsx`.
+- `features/connectedApps/` + `pages/settings/sections/ConnectedAppsSection.tsx` — Settings → Applications, under the access keys: one row per approved app with its permissions in words (`scopeSummary`, shared with the access keys; an unknown scope shows under its own id), the date it was connected and its last use, and a revoke button named after the app (`ConnectedAppsSection.test.tsx`).
 
 **Reverse proxy**
 - None in the app image since #342: `/.well-known/oauth-` is a backend prefix in `SpaPaths.isBackend`, so Spring answers it instead of the SPA fallback.

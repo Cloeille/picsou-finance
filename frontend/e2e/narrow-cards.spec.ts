@@ -178,8 +178,8 @@ test.describe('Two-column cards at 768px', () => {
   })
 
   test('the appearance settings fit their cards', async ({ page }) => {
-    await open(page, '/settings')
-    await expectTextWhole(page, page.getByRole('main').getByRole('button', { name: 'Système', exact: true }))
+    await open(page, '/settings?tab=appearance')
+    await expectTextWhole(page, page.getByRole('main').getByRole('radio', { name: 'Système', exact: true }))
   })
 
   test('the contributors podium fits the page', async ({ page }) => {
@@ -189,8 +189,9 @@ test.describe('Two-column cards at 768px', () => {
 
   test('the instance settings fit their cards', async ({ page }) => {
     await open(page, '/settings')
-    await page.getByRole('main').getByRole('tab', { name: 'Espace et système', exact: true }).click()
-    await expectTextWhole(page, page.getByRole('main').getByText("Gérer les réglages de l'instance Picsou", { exact: true }))
+    await page.getByRole('main').getByRole('link', { name: 'Espace et système', exact: true }).click()
+    // The demo's deleted account: it shows once the page's data has arrived.
+    await expectTextWhole(page, page.getByRole('main').getByText('Épargne vacances', { exact: true }))
   })
 
   // Demo accounts, by id: a PEA and a current account, each with Edit and a menu beside its title.

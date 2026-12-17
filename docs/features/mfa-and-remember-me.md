@@ -1,6 +1,6 @@
 # Feature: 2FA (TOTP) and Remember Me
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-17
 > Status: ✅ Implemented (2026-04-26)
 >
 > Implementation notes vs. original design:
@@ -316,29 +316,14 @@ CREATE INDEX idx_persistent_session_series ON persistent_session(series_id);
 
 **Settings → Security section:**
 
-```
-┌─ Sécurité ─────────────────────────────────────┐
-│ Authentification à deux facteurs                │
-│   ○ Désactivée  [ Activer la 2FA ]              │
-│   ● Activée depuis le 26 avril 2026             │
-│      • 8 codes de secours restants              │
-│      [ Régénérer les codes ]                    │
-│      [ Désactiver la 2FA ]                      │
-│                                                  │
-│ Appareils connectés                             │
-│ ┌──────────────────────────────────────────┐   │
-│ │ 💻 Firefox · macOS · 192.168.1.•         │   │
-│ │ 🔒 De confiance · vu il y a 2 min        │   │
-│ │                            [ Révoquer ]   │   │
-│ ├──────────────────────────────────────────┤   │
-│ │ 📱 Safari · iOS · 192.168.1.•            │   │
-│ │ vu il y a 3 jours                         │   │
-│ │                            [ Révoquer ]   │   │
-│ └──────────────────────────────────────────┘   │
-│                                                  │
-│ [ Révoquer toutes les autres sessions ]         │
-└──────────────────────────────────────────────────┘
-```
+- A card « Double authentification »: its state as a badge, the recovery codes left, and one
+  button, « Activer la double authentification » when it is off; « Nouveaux codes de
+  récupération » and « Désactiver la double authentification » when it is on.
+- A card « Appareils connectés »: one row per device kept signed in (browser and system, the
+  start of its IP address, its last use), « Cet appareil » and « Appareil de confiance » as badges,
+  a « Déconnecter » button on every other row, and, once two or more other devices are listed,
+  « Déconnecter les autres appareils » behind a confirmation. The last use is written in the
+  member's date format.
 
 **Login page:**
 - Add a checkbox `☐ Se souvenir de moi sur cet appareil` below password field.
@@ -390,7 +375,7 @@ All UIs are mobile-responsive (per repo convention).
 **Frontend (modified):**
 - `frontend/src/pages/login/LoginPage.tsx` — add Remember Me checkbox; on `requires2fa=true` redirect to `/login/mfa`.
 - `frontend/src/pages/settings/SettingsPage.tsx` — add Security section.
-- `frontend/src/pages/admin/sections/MembersSection.tsx` — "Disable 2FA" action when target has it enabled.
+- `frontend/src/pages/admin/sections/MembersSection.tsx` — « Désactiver la double authentification » in the member's menu when they have it on (never on oneself), confirmed in a dialog named after them.
 - `App.tsx` / router — add `/login/mfa` route (anonymous-accessible).
 - `frontend/src/i18n/locales/{fr,en,de,es}.json` — all MFA strings (every locale kept in sync).
 

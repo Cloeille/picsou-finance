@@ -1,21 +1,38 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LinkProvider } from '@astryxdesign/core/Link'
+import { MemoryRouter, Route, Routes, type InitialEntry } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { RouterLink } from '@/components/layout/RouterLink'
+import type { WidthTier } from '@/hooks/use-width-tier'
 import { useAppStore } from '@/stores/app-store'
 
-vi.stubGlobal('localStorage', {
-  getItem: () => null,
-  setItem: () => undefined,
-  removeItem: () => undefined,
-  clear: () => undefined,
-})
+function memoryStorage(): Storage {
+  const values = new Map<string, string>()
+  return {
+    get length() {
+      return values.size
+    },
+    clear: () => values.clear(),
+    getItem: (key) => values.get(key) ?? null,
+    key: (index) => [...values.keys()][index] ?? null,
+    removeItem: (key) => void values.delete(key),
+    setItem: (key, value) => void values.set(key, String(value)),
+  }
+}
+vi.stubGlobal('localStorage', memoryStorage())
 vi.stubGlobal('matchMedia', () => ({
   matches: false,
   addEventListener: () => undefined,
   removeEventListener: () => undefined,
 }))
+
+const auth = vi.hoisted(() => ({
+  user: null as null | { username: string; role: 'ADMIN' | 'MEMBER'; memberId?: number },
+}))
+// jsdom has no layout: the tier is set by each test, the wide one by default.
+const layout = vi.hoisted(() => ({ tier: 'wide' as WidthTier }))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -24,28 +41,25 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 vi.mock('@/stores/auth-store', () => ({
-  useAuthStore: (selector: (state: { user: null; setUsername: () => void }) => unknown) =>
-    selector({ user: null, setUsername: vi.fn() }),
+  useAuthStore: (selector: (state: { user: typeof auth.user; setUsername: () => void }) => unknown) =>
+    selector({ user: auth.user, setUsername: vi.fn() }),
 }))
-vi.mock('@/stores/app-store', () => {
-  const state = {
-    demoMode: false,
-    desktopMode: false,
-    dateFormat: 'locale',
-    setDateFormat: vi.fn(),
-    hideAmounts: false,
-    setHideAmounts: vi.fn(),
-    profilePhotos: {},
-    setProfilePhoto: vi.fn(),
-  }
-  return { useAppStore: Object.assign(() => state, { getState: () => state }) }
-})
+vi.mock('@/hooks/use-width-tier', () => ({ useWidthTier: () => [() => undefined, layout.tier] }))
+vi.mock('@/features/admin/hooks', () => ({
+  useInstanceStatus: () => ({ data: undefined, isFetching: false, refetch: vi.fn() }),
+  useAdminSettings: () => ({ data: undefined, isLoading: false, isError: false }),
+}))
 vi.mock('@/hooks/use-money', () => ({
   useMoney: () => ({ format: (value: number) => String(value), amount: (value: number) => String(value) }),
 }))
-// The Budget section renders the budget's own settings, tested with them in ManageTab.test.
+// Each section's own blocks are tested with them; here only which section shows.
 vi.mock('@/pages/budget/ManageTab', () => ({ ManageTab: () => <div>budget settings</div> }))
-vi.mock('./security/SecuritySection', () => ({ SecuritySection: () => null }))
+vi.mock('@/pages/admin/AdminSettingsSection', () => ({
+  AdminSettingsSection: ({ section }: { section: string }) => <div>admin section {section}</div>,
+}))
+vi.mock('./security/SecuritySection', () => ({ SecuritySection: () => <div>security settings</div> }))
+vi.mock('./sections/DataExportCard', () => ({ DataExportCard: () => <div>data export</div> }))
+vi.mock('./security/DesktopLockCard', () => ({ DesktopLockCard: () => null }))
 vi.mock('./sections/AccessKeysSection', () => ({ AccessKeysSection: () => null }))
 vi.mock('./sections/ProfileSection', () => ({ ProfileSection: () => null }))
 vi.mock('./sections/ConnectedAppsSection', () => ({ ConnectedAppsSection: () => null }))
@@ -53,143 +67,159 @@ vi.mock('./sections/DeletedAccountsSection', () => ({ DeletedAccountsSection: ()
 
 const { SettingsPage } = await import('./SettingsPage')
 
-describe('SettingsPage', () => {
-  afterEach(cleanup)
-
-  it('offers installation from the default web settings but not in the desktop app', () => {
-    const state = useAppStore.getState()
-    const client = new QueryClient()
-    const settings = () => (
-      <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={['/settings']}>
-          <SettingsPage />
-        </MemoryRouter>
-      </QueryClientProvider>
-    )
-    const { rerender } = render(settings())
-    const install = () => screen.queryByRole('button', { name: 'settings.install.action' })
-    expect(install()).toBeVisible()
-    try {
-      state.desktopMode = true
-      rerender(settings())
-      expect(install()).not.toBeInTheDocument()
-    } finally {
-      state.desktopMode = false
-    }
-  })
-
-  it('links the About section to the canonical GitHub repository without a What\'s new button', () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={['/settings?tab=system']}>
-          <SettingsPage />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-
-    const repository = 'https://github.com/Cloeille/picsou-finance'
-    expect(screen.getByRole('link', { name: /Cloeille\/picsou-finance/ })).toHaveAttribute(
-      'href',
-      repository,
-    )
-    expect(screen.getByRole('link', { name: 'whatsNew.starGithub' })).toHaveAttribute(
-      'href',
-      repository,
-    )
-    expect(screen.queryByRole('button', { name: 'whatsNew.title' })).not.toBeInTheDocument()
-  })
-
-  it('opens the Contributors page from the About section', async () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={['/settings?tab=system']}>
+function renderSettings(entry: InitialEntry = '/settings') {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={[entry]}>
+        <LinkProvider component={RouterLink}>
           <Routes>
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/settings/contributors" element={<p>contributors route</p>} />
+            <Route path="/sync" element={<p>sync route</p>} />
           </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
+        </LinkProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const nav = () => screen.getByRole('navigation', { name: 'settings.title' })
+const sectionLink = (labelKey: string) => within(nav()).getByRole('link', { name: labelKey })
+
+describe('SettingsPage', () => {
+  beforeEach(() => {
+    auth.user = { username: 'jane', role: 'MEMBER', memberId: 1 }
+    layout.tier = 'wide'
+    useAppStore.setState({ desktopMode: false, advancedMode: false, demoMode: false })
+  })
+  afterEach(cleanup)
+
+  it('lists the sections beside the one shown, Appearance when the address names none', () => {
+    renderSettings()
+
+    expect(sectionLink('settings.tabs.budget')).toHaveAttribute('href', '/settings?tab=budget')
+    expect(sectionLink('settings.tabs.appearance')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('region', { name: 'settings.tabs.appearance' })).toBeInTheDocument()
+    expect(screen.getByRole('radiogroup', { name: 'settings.theme' })).toBeInTheDocument()
+    // Hiding the amounts lives in the frame's eye button; the logos are a budget preference.
+    expect(screen.queryByText('settings.amounts')).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'budget.settings.logoTitle' })).not.toBeInTheDocument()
+  })
+
+  it('keeps Administration for administrators, under its own heading', async () => {
+    renderSettings('/settings?tab=members')
+    expect(within(nav()).queryByText('admin.title')).not.toBeInTheDocument()
+    // A member asking for an administration section gets Appearance instead.
+    expect(sectionLink('settings.tabs.appearance')).toHaveAttribute('aria-current', 'page')
+    cleanup()
+
+    auth.user = { username: 'admin', role: 'ADMIN', memberId: 1 }
+    renderSettings('/settings?tab=ai')
+    expect(within(nav()).getByText('admin.title')).toBeInTheDocument()
+    expect(sectionLink('admin.tabs.ai')).toHaveAttribute('aria-current', 'page')
+    expect(await screen.findByText('admin section ai')).toBeInTheDocument()
+  })
+
+  it('opens the budget settings from ?tab=budget, where the former Budget tab points', () => {
+    renderSettings('/settings?tab=budget#rules')
+
+    expect(sectionLink('settings.tabs.budget')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('region', { name: 'settings.tabs.budget' })).toHaveTextContent('budget settings')
+  })
+
+  it('opens Security on a return from re-authentication, which it reads', () => {
+    renderSettings('/settings?resume=set-password')
+
+    expect(sectionLink('settings.tabs.security')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByText('security settings')).toBeInTheDocument()
+  })
+
+  it('opens Space and system on a return from the re-authentication of an export, where it resumes', () => {
+    renderSettings('/settings?resume=export')
+
+    expect(sectionLink('settings.tabs.system')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByText('data export')).toBeInTheDocument()
+  })
+
+  it('offers installation on the web but not in the desktop app', () => {
+    renderSettings()
+    expect(screen.getByRole('button', { name: 'settings.install.action' })).toBeVisible()
+    cleanup()
+
+    useAppStore.setState({ desktopMode: true })
+    renderSettings()
+    expect(screen.queryByRole('button', { name: 'settings.install.action' })).not.toBeInTheDocument()
+  })
+
+  it('links the source code and the contributors from Espace et système', async () => {
+    renderSettings('/settings?tab=system')
+
+    expect(screen.getByRole('link', { name: /settings\.sourceCode/ })).toHaveAttribute(
+      'href',
+      'https://github.com/Cloeille/picsou-finance',
     )
-
-    const link = screen.getByRole('link', { name: 'settings.contributors.link' })
-    expect(link).toHaveAttribute('href', '/settings/contributors')
-    fireEvent.click(link)
-
+    expect(screen.getByRole('link', { name: /settings\.family/ })).toHaveAttribute('href', '/settings/family')
+    fireEvent.click(screen.getByRole('link', { name: 'settings.contributors.link' }))
     expect(await screen.findByText('contributors route')).toBeInTheDocument()
   })
 
   // The connections page used to be reachable only from the account menu or a reconnect prompt.
-  it('opens the connections page from the Sync tab', async () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={['/settings?tab=sync']}>
-          <Routes>
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/sync" element={<p>sync route</p>} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
+  it('opens the connections page from Synchronisation', async () => {
+    renderSettings('/settings?tab=sync')
 
-    expect(screen.getByRole('tab', { name: 'settings.tabs.sync' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('button', { name: /settings\.sync\.syncNow/ })).toBeInTheDocument()
     // Only an administrator sets the daily sync times.
     expect(screen.queryByText('admin.syncSchedule.title')).not.toBeInTheDocument()
-    const connections = screen.getByRole('link', { name: /settings\.sync\.connections/ })
-    expect(connections).toHaveAttribute('href', '/sync')
-    fireEvent.click(connections)
-
+    fireEvent.click(screen.getByRole('link', { name: /settings\.sync\.connections/ }))
     expect(await screen.findByText('sync route')).toBeInTheDocument()
   })
 
-  it('names username controls and supports roving tabIndex & arrow keys on settings tabs', () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={['/settings']}>
-          <SettingsPage />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-
-    const tabs = screen.getAllByRole('tab')
-    expect(tabs[0].tabIndex).toBe(0)
-    expect(tabs[1].tabIndex).toBe(-1)
-    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs[0].id)
-
-    fireEvent.keyDown(tabs[0], { key: 'ArrowRight' })
-    expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
-    expect(tabs[1]).toHaveFocus()
+  it('edits the username in a dialog from Profile', () => {
+    renderSettings('/settings?tab=profile')
 
     fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
-    expect(screen.getByRole('textbox', { name: 'settings.username' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'common.save' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'common.cancel' })).toBeInTheDocument()
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('textbox', { name: 'settings.username' })).toHaveValue('jane')
+    expect(within(dialog).getByRole('button', { name: 'common.save' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'common.cancel' })).toBeInTheDocument()
   })
 
-  it('keeps the logo choice out of Appearance: it is a budget preference', () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={['/settings']}>
-          <SettingsPage />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
+  describe('on a phone or a tablet', () => {
+    beforeEach(() => {
+      layout.tier = 'narrow'
+    })
 
-    expect(screen.getByRole('tab', { name: 'settings.tabs.appearance' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.queryByRole('switch', { name: 'budget.settings.logoTitle' })).not.toBeInTheDocument()
-    expect(screen.queryByText('budget settings')).not.toBeInTheDocument()
+    it('shows the list of sections alone, each leading to its own page', () => {
+      renderSettings()
+
+      expect(sectionLink('settings.tabs.appearance')).not.toHaveAttribute('aria-current')
+      expect(screen.queryByRole('region')).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { level: 1, name: 'settings.title' })).toBeInTheDocument()
+    })
+
+    it('opens a section on its own page, with the way back to the list', () => {
+      renderSettings({ pathname: '/settings', search: '?tab=appearance', state: { from: '/settings' } })
+
+      expect(screen.queryByRole('navigation', { name: 'settings.title' })).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { level: 1, name: 'settings.tabs.appearance' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'settings.title' })).toHaveAttribute('href', '/settings')
+    })
+
+    it('returns to the page that sent the member to a section', () => {
+      renderSettings({ pathname: '/settings', search: '?tab=budget', state: { from: '/budget/categorize' } })
+
+      expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/budget/categorize')
+    })
   })
 
-  it('opens the budget settings from ?tab=budget, where the former Budget tab now points', () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={['/settings?tab=budget#rules']}>
-          <SettingsPage />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
+  it('shows Applications once advanced mode is on in the desktop app', () => {
+    useAppStore.setState({ desktopMode: true, advancedMode: false })
+    renderSettings()
+    expect(within(nav()).queryByRole('link', { name: 'settings.tabs.api' })).not.toBeInTheDocument()
 
-    expect(screen.getByRole('tab', { name: 'settings.tabs.budget' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tabpanel')).toHaveTextContent('budget settings')
+    fireEvent.click(screen.getByRole('switch', { name: 'desktop.advancedMode.title' }))
+
+    expect(useAppStore.getState().advancedMode).toBe(true)
+    expect(sectionLink('settings.tabs.api')).toHaveAttribute('href', '/settings?tab=api')
   })
 })

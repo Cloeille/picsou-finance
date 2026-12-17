@@ -44,8 +44,20 @@ async function open(page: Page, path: string) {
 
 // Each page with the label that used to be cut, waited for since demo data arrives late.
 const PAGES = [
-  ['/settings', 'Système'],
-  ['/settings/family', 'Sélectionner'],
+  // On a phone Settings is its list of sections, then each section on a page of its own.
+  ['/settings', 'Diagnostics'],
+  ['/settings?tab=appearance', 'Système'],
+  ['/settings?tab=system', 'Comptes supprimés'],
+  // Two-factor and the devices, whose buttons go under their text one to a row.
+  ['/settings?tab=security', 'Appareils connectés'],
+  // The situation's fields one to a row, and the sync times beside their remove buttons.
+  ['/settings?tab=profile', 'Épargne et investissement'],
+  ['/settings?tab=sync', 'Synchronisation bancaire quotidienne'],
+  // The keys' revoke buttons under their text, and the assistant commands that scroll sideways
+  // inside their block rather than widening the page.
+  ['/settings?tab=api', 'Applications connectées'],
+  // The sharing choices, three to a row, kept inside their card.
+  ['/settings/family', 'Choisir'],
   ['/analysis', 'Score de composition'],
   ['/accounts/2', 'Ajouter'],
   // A property's characteristics, two to a row, and its address on one of its own.
@@ -86,9 +98,9 @@ test.describe('Phone layout (360px)', () => {
   })
 
   test('every language of the settings switch is on screen', async ({ page }) => {
-    await open(page, '/settings')
+    await open(page, '/settings?tab=appearance')
     for (const code of ['FR', 'EN', 'DE', 'ES']) {
-      await expect(page.getByRole('main').getByRole('button', { name: code, exact: true })).toBeInViewport({ ratio: 1 })
+      await expect(page.getByRole('main').getByRole('radio', { name: code, exact: true })).toBeInViewport({ ratio: 1 })
     }
   })
 
