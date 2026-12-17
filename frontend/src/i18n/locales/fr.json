@@ -458,8 +458,6 @@
     "title": "Analyse",
     "editTargets": "Mes cibles",
     "error": "Impossible de charger l'analyse",
-    "points": "pts",
-    "targetShort": "Objectif : {{value}}",
     "empty": {
       "title": "Rien à analyser pour l'instant",
       "description": "Ajoutez un premier compte pour que Picsou puisse analyser la répartition de votre patrimoine."
@@ -472,30 +470,18 @@
       "ALTERNATIVE": "Actifs alternatifs"
     },
     "score": {
-      "title": "Score de composition",
-      "safetyNet": "Matelas",
-      "allocation": "Allocation",
-      "cryptoPenalty": "Pénalité crypto",
-      "leverageBonus": "Bonus de levier",
-      "notRated": "Non évalué",
-      "misplaced": "{{value}} de votre patrimoine est à déplacer pour atteindre vos cibles.",
-      "safetyNetUnknownHint": "Renseignez vos dépenses mensuelles obligatoires dans « Mes cibles » pour que le matelas de sécurité soit évalué.",
-      "notRatedYet": "Pas encore de score : renseignez vos dépenses mensuelles dans « Mes cibles », ou investissez au-delà de votre matelas."
+      "cryptoPenalty": "Cryptos peu capitalisées",
+      "leverageBonus": "Bien acheté à crédit",
+      "notRated": "Non évalué"
     },
     "safetyNet": {
-      "title": "Matelas de sécurité et répartition",
-      "ofTarget": "sur une cible de",
       "short": "{{value}} de la cible",
       "covered": "Couvert",
       "excess": "Excédent",
-      "excessHint": "Cet excédent dépasse votre matelas cible et peut être investi.",
       "unknown": "Renseignez vos dépenses mensuelles obligatoires dans « Mes cibles » pour définir la cible de votre matelas.",
-      "dailyCash": "Vos comptes courants portent",
-      "dailyCashHint": "non comptés dans le matelas ni dans la répartition.",
       "inPassbooks": "sur vos livrets d'épargne.",
       "cardTitle": "Matelas de sécurité",
-      "configureCta": "Renseigner mes dépenses",
-      "dailyCashNote": "disponibles sur vos comptes courants, en plus de votre matelas de sécurité."
+      "configureCta": "Renseigner mes dépenses"
     },
     "targets": {
       "title": "Mes cibles d'allocation",
@@ -516,7 +502,6 @@
       "sum": "Total {{value}} / {{max}}",
       "allocationHint": "Les quatre pourcentages doivent totaliser 100%."
     },
-    "targetAmount": "Objectif :",
     "diversification": {
       "title": "Diversification",
       "sectors": "Secteurs",
@@ -618,10 +603,10 @@
       "CUSHION_OVERFUNDED": "Votre matelas de sécurité dépasse sa cible de {{value}} : cet excédent peut être investi."
     },
     "tabs": {
-      "pyramid": "Pyramide",
+      "pyramid": "Équilibre",
       "diversification": "Diversification",
       "projection": "Projection",
-      "simulation": "Simulations"
+      "simulation": "Scénarios"
     },
     "alertsTitle": "Points d'attention",
     "allocationCardTitle": "Répartition par classe d'actifs",
@@ -673,6 +658,31 @@
         "monthlyExpenses": "Dépenses mensuelles (€)",
         "invalid": "Corrigez les champs signalés pour voir le résultat : un choc va de −100 % à +200 % et les mois sans revenus sont un nombre entier de 0 à 120."
       }
+    },
+    "balance": {
+      "conclusion": {
+        "notRated": "Pas encore de note : indiquez vos dépenses essentielles dans « Mes cibles », ou placez de l'argent au-delà de votre matelas.",
+        "cushionShort": "Votre matelas de sécurité couvre {{percent}} de sa cible.",
+        "misplaced": "{{percent}} de ce que vous avez placé est à déplacer pour suivre vos cibles.",
+        "onTarget": "Votre patrimoine suit vos cibles."
+      },
+      "score": "Note : {{score}} sur 100, où 100 veut dire que votre matelas et votre répartition suivent exactement vos cibles.",
+      "howTitle": "Comment la note est calculée",
+      "howBody": "La note mesure l'écart entre votre patrimoine et les cibles que vous avez fixées : le matelas de sécurité compte pour 40 %, la répartition de ce qui est placé pour 60 %. Des cryptos hors des dix plus grandes retirent jusqu'à 10 points ; un bien immobilier acheté à crédit en ajoute jusqu'à 5. La note ne dit pas si vos cibles sont bonnes : les points d'attention, eux, n'en dépendent pas.",
+      "safetyNetPart": "Matelas de sécurité",
+      "allocationPart": "Répartition",
+      "outOf100": "{{value}} sur 100",
+      "minusPoints": "−{{value}}",
+      "plusPoints": "+{{value}}",
+      "tierBar": "{{tier}} : {{percent}} de ce qui est placé",
+      "targetMark": "Cible : {{percent}}",
+      "target": "Cible : {{percent}}, soit {{amount}}",
+      "above": "{{amount}} au-dessus de la cible",
+      "below": "{{amount}} en dessous de la cible",
+      "ofTarget": "sur une cible de {{amount}}",
+      "excessHint": "{{amount}} dépassent la cible et peuvent être placés.",
+      "dailyCash": "{{amount}} sur vos comptes courants, en plus du matelas.",
+      "allocationHint": "Ce qui est placé, hors matelas et comptes courants, comparé à vos cibles."
     }
   },
   "accountTypes": {

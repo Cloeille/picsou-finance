@@ -58,7 +58,7 @@ const PAGES = [
   ['/settings?tab=api', 'Applications connectées'],
   // The sharing choices, three to a row, kept inside their card.
   ['/settings/family', 'Choisir'],
-  ['/analysis', 'Score de composition'],
+  ['/analysis', 'Comment la note est calculée'],
   ['/accounts/2', 'Ajouter'],
   // A property's characteristics, two to a row, and its address on one of its own.
   ['/accounts/11', 'Caractéristiques'],

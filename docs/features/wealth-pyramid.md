@@ -1,6 +1,6 @@
 # Feature: Wealth pyramid (Analysis)
 
-> Last updated: 2026-12-01
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -152,6 +152,22 @@ quarter-million stops being read.
 
 They are observations, not advice. Picsou states that 71 % of a patrimoine sits in one asset; it
 does not say whether that is wrong for this member.
+
+### How the Balance tab says it
+
+The tab is named **Équilibre** (Balance), not Pyramid: the word describes what the member checks,
+the pyramid is how Picsou sorts the accounts. It opens on **one sentence**, the most pressing fact
+first: no score yet, then a cushion short of its target (« Votre matelas de sécurité couvre 50 % de
+sa cible »), then money to move once `misplacedPercent` reaches 5, else « Votre patrimoine suit vos
+cibles ». The score sits under it as « Note : 91 sur 100 » with what 100 means, and its parts
+(cushion, allocation, the crypto penalty and the leverage bonus when they bite) fold under
+« Comment la note est calculée », which also says the score cannot judge the targets themselves.
+
+Each tier is one green bar with its target marked on the same bar, the tier's value, its target
+in percent and in euros, and, past 5 points, the gap in euros (« 17 200 € en dessous de la
+cible »). Tiers carry no colour of their own: their names say which is which, and the app's one
+saturated colour stays emerald. A cushion short of its target shows in amber, the colour of a risk
+to watch; red is kept for failures.
 
 ### Essential-expense estimate
 
@@ -311,7 +327,9 @@ GET /api/analysis/pyramid
 - `AnalysisControllerTest` — the member id comes from `UserContext`
 - `tests/integration/accounts/analysis.rs` — a tracked account in its fund's tier, daily cash on
   the resolved tier, a recurring plan into a tracked account
-- `AnalysisPage.test.tsx`, `AllocationTargetsModal.test.tsx`, `PyramidSection.test.tsx`, `e2e/analysis.spec.ts`
+- `PyramidSection.test.tsx` — the conclusion's order (cushion before money to move), the score's
+  parts folded until asked, a tier gap in euros only past 5 points, the payload without nulls
+- `AnalysisPage.test.tsx`, `AllocationTargetsModal.test.tsx`, `e2e/analysis.spec.ts`
 
 ## Links
 

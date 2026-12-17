@@ -446,8 +446,6 @@
     "title": "Análisis",
     "editTargets": "Mis objetivos",
     "error": "No se pudo cargar el análisis",
-    "points": "pts",
-    "targetShort": "objetivo {{value}}",
     "empty": {
       "title": "Nada que analizar todavía",
       "description": "Añade cuentas para que Picsou pueda valorar cómo está construido tu patrimonio."
@@ -460,30 +458,18 @@
       "ALTERNATIVE": "Activos alternativos"
     },
     "score": {
-      "title": "Puntuación de composición",
-      "safetyNet": "Colchón",
-      "allocation": "Reparto",
-      "cryptoPenalty": "Penalización cripto",
-      "leverageBonus": "Bonus de apalancamiento",
-      "notRated": "sin evaluar",
-      "misplaced": "El {{value}} de tu patrimonio tendría que moverse para alcanzar tus objetivos.",
-      "safetyNetUnknownHint": "Indica tus gastos mensuales obligatorios en «Mis objetivos» para que se evalúe el colchón de seguridad.",
-      "notRatedYet": "Aún sin puntuación: indica tus gastos mensuales en «Mis objetivos» o invierte más allá de tu colchón."
+      "cryptoPenalty": "Criptos de baja capitalización",
+      "leverageBonus": "Inmueble comprado a crédito",
+      "notRated": "sin evaluar"
     },
     "safetyNet": {
-      "title": "Colchón de seguridad y reparto",
-      "ofTarget": "sobre un objetivo de",
       "short": "{{value}} del objetivo",
       "covered": "Cubierto",
       "excess": "Excedente",
-      "excessHint": "Lo que supera el objetivo es liquidez por recolocar: no entra en el reparto de abajo.",
       "unknown": "Indica tus gastos mensuales obligatorios en «Mis objetivos» para definir el objetivo de tu colchón.",
-      "dailyCash": "Tus cuentas corrientes tienen",
-      "dailyCashHint": "no contabilizado ni en el colchón ni en el reparto.",
       "inPassbooks": "en cuentas de ahorro.",
       "cardTitle": "Colchón de seguridad",
-      "configureCta": "Indicar mis gastos",
-      "dailyCashNote": "en cuentas corrientes (fuera del colchón de seguridad)."
+      "configureCta": "Indicar mis gastos"
     },
     "targets": {
       "title": "Mis objetivos de reparto",
@@ -504,7 +490,6 @@
       "sum": "Total {{value}} / {{max}}",
       "allocationHint": "Los cuatro porcentajes deben sumar 100%."
     },
-    "targetAmount": "objetivo",
     "diversification": {
       "title": "Diversificación",
       "sectors": "Sectores",
@@ -606,10 +591,10 @@
       "CUSHION_OVERFUNDED": "{{value}} por encima de su objetivo de colchón: dinero disponible para colocar."
     },
     "tabs": {
-      "pyramid": "Pirámide",
+      "pyramid": "Equilibrio",
       "diversification": "Diversificación",
       "projection": "Proyección",
-      "simulation": "Simulaciones"
+      "simulation": "Escenarios"
     },
     "alertsTitle": "Puntos de atención",
     "allocationCardTitle": "Distribución por clase de activo",
@@ -661,6 +646,31 @@
         "monthlyExpenses": "Gastos mensuales (€)",
         "invalid": "Corrija los campos señalados para ver el resultado: un choque va de −100 % a +200 % y los meses sin ingresos son un número entero de 0 a 120."
       }
+    },
+    "balance": {
+      "conclusion": {
+        "notRated": "Aún no hay nota: indica tus gastos esenciales en «Mis objetivos» o invierte más allá de tu colchón.",
+        "cushionShort": "Tu colchón de seguridad cubre el {{percent}} de su objetivo.",
+        "misplaced": "El {{percent}} de lo que tienes invertido debe moverse para seguir tus objetivos.",
+        "onTarget": "Tu patrimonio sigue tus objetivos."
+      },
+      "score": "Nota: {{score}} sobre 100, donde 100 significa que tu colchón y tu reparto siguen exactamente tus objetivos.",
+      "howTitle": "Cómo se calcula la nota",
+      "howBody": "La nota mide la distancia entre tu patrimonio y los objetivos que has fijado: el colchón de seguridad cuenta un 40 %, el reparto de lo invertido un 60 %. Las criptomonedas fuera de las diez mayores restan hasta 10 puntos; un inmueble comprado a crédito suma hasta 5. La nota no dice si tus objetivos son buenos: los puntos de atención no dependen de ellos.",
+      "safetyNetPart": "Colchón de seguridad",
+      "allocationPart": "Reparto",
+      "outOf100": "{{value}} sobre 100",
+      "minusPoints": "−{{value}}",
+      "plusPoints": "+{{value}}",
+      "tierBar": "{{tier}}: {{percent}} de lo invertido",
+      "targetMark": "Objetivo: {{percent}}",
+      "target": "Objetivo: {{percent}}, es decir {{amount}}",
+      "above": "{{amount}} por encima del objetivo",
+      "below": "{{amount}} por debajo del objetivo",
+      "ofTarget": "de un objetivo de {{amount}}",
+      "excessHint": "{{amount}} superan el objetivo y pueden invertirse.",
+      "dailyCash": "{{amount}} en tus cuentas corrientes, además del colchón.",
+      "allocationHint": "Lo invertido, sin el colchón ni las cuentas corrientes, frente a tus objetivos."
     }
   },
   "accountTypes": {

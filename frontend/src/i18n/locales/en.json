@@ -458,8 +458,6 @@
     "title": "Analysis",
     "editTargets": "My targets",
     "error": "Could not load the analysis",
-    "points": "pts",
-    "targetShort": "target {{value}}",
     "empty": {
       "title": "Nothing to analyse yet",
       "description": "Add accounts so Picsou can judge how your wealth is built."
@@ -472,30 +470,18 @@
       "ALTERNATIVE": "Alternative assets"
     },
     "score": {
-      "title": "Composition score",
-      "safetyNet": "Emergency fund",
-      "allocation": "Allocation",
-      "cryptoPenalty": "Crypto penalty",
-      "leverageBonus": "Leverage bonus",
-      "notRated": "not rated",
-      "misplaced": "{{value}} of your wealth would have to move to hit your targets.",
-      "safetyNetUnknownHint": "Set your compulsory monthly expenses in My targets so the emergency fund can be scored.",
-      "notRatedYet": "No score yet: set your monthly expenses in My targets, or invest beyond your cushion."
+      "cryptoPenalty": "Small-cap crypto",
+      "leverageBonus": "Property bought on credit",
+      "notRated": "not rated"
     },
     "safetyNet": {
-      "title": "Emergency fund and allocation",
-      "ofTarget": "of a target of",
       "short": "{{value}} of target",
       "covered": "Covered",
       "excess": "Excess",
-      "excessHint": "Anything beyond the target is idle cash to redeploy: it does not enter the allocation below.",
       "unknown": "Set your compulsory monthly expenses in My targets to define your emergency fund target.",
-      "dailyCash": "Your current accounts hold",
-      "dailyCashHint": "counted neither in the cushion nor in the allocation.",
       "inPassbooks": "in savings passbooks.",
       "cardTitle": "Safety net",
-      "configureCta": "Set monthly expenses",
-      "dailyCashNote": "in checking accounts (excluded from the safety net)."
+      "configureCta": "Set monthly expenses"
     },
     "targets": {
       "title": "My allocation targets",
@@ -516,7 +502,6 @@
       "sum": "Total {{value}} / {{max}}",
       "allocationHint": "The four percentages must add up to 100%."
     },
-    "targetAmount": "target",
     "diversification": {
       "title": "Diversification",
       "sectors": "Sectors",
@@ -618,10 +603,10 @@
       "CUSHION_OVERFUNDED": "{{value}} beyond your cushion target — money available to put elsewhere."
     },
     "tabs": {
-      "pyramid": "Pyramid",
+      "pyramid": "Balance",
       "diversification": "Diversification",
       "projection": "Projection",
-      "simulation": "Simulations"
+      "simulation": "Scenarios"
     },
     "alertsTitle": "Key observations",
     "allocationCardTitle": "Allocation by asset class",
@@ -673,6 +658,31 @@
         "monthlyExpenses": "Monthly expenses (€)",
         "invalid": "Fix the highlighted fields to see the result: a shock is between −100% and +200%, and months without income are a whole number from 0 to 120."
       }
+    },
+    "balance": {
+      "conclusion": {
+        "notRated": "No score yet: enter your essential expenses in “My targets”, or invest beyond your safety net.",
+        "cushionShort": "Your safety net covers {{percent}} of its target.",
+        "misplaced": "{{percent}} of what you have invested needs moving to follow your targets.",
+        "onTarget": "Your wealth follows your targets."
+      },
+      "score": "Score: {{score}} out of 100, where 100 means your safety net and your allocation follow your targets exactly.",
+      "howTitle": "How the score is worked out",
+      "howBody": "The score measures the gap between your wealth and the targets you set: the safety net counts for 40%, the allocation of what is invested for 60%. Crypto outside the ten largest takes off up to 10 points; property bought on credit adds up to 5. The score does not say whether your targets are good: the points to watch do not depend on them.",
+      "safetyNetPart": "Safety net",
+      "allocationPart": "Allocation",
+      "outOf100": "{{value}} out of 100",
+      "minusPoints": "−{{value}}",
+      "plusPoints": "+{{value}}",
+      "tierBar": "{{tier}}: {{percent}} of what is invested",
+      "targetMark": "Target: {{percent}}",
+      "target": "Target: {{percent}}, i.e. {{amount}}",
+      "above": "{{amount}} above target",
+      "below": "{{amount}} below target",
+      "ofTarget": "of a {{amount}} target",
+      "excessHint": "{{amount}} exceed the target and can be invested.",
+      "dailyCash": "{{amount}} on your current accounts, on top of the safety net.",
+      "allocationHint": "What is invested, outside the safety net and current accounts, against your targets."
     }
   },
   "accountTypes": {

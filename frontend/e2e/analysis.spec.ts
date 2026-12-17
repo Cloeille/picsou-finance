@@ -12,17 +12,16 @@ test.describe('Analysis', () => {
     await expect(page.getByRole('heading', { name: 'Analyse' })).toBeVisible()
   })
 
-  test('should show the composition score and every tier', async ({ page }) => {
+  test('should explain the score and show every tier', async ({ page }) => {
     await page.goto('/analysis')
-    await expect(page.getByText('Score de composition')).toBeVisible()
-    // The cushion is measured in euros above the allocation bars, not as one of them. Scoped to
-    // its card because the sector breakdown further down has its own "Immobilier".
-    const allocation = page
-      .locator('[data-slot="card"]')
-      .filter({ hasText: "Répartition par classe d'actifs" })
-    await expect(allocation).toBeVisible()
+    const balance = page.getByRole('tabpanel', { name: 'Équilibre' })
+    await expect(balance.getByText(/^Note\s: \d+ sur 100/)).toBeVisible()
+    await balance.getByRole('button', { name: 'Comment la note est calculée' }).click()
+    await expect(balance.getByText(/compte pour 40\s%/)).toBeVisible()
+    // The cushion is measured in euros beside the allocation bars, not as one of them.
+    await expect(balance.getByText("Répartition par classe d'actifs")).toBeVisible()
     for (const tier of ['Immobilier', 'Actions et ETF', 'Crypto', 'Actifs alternatifs']) {
-      await expect(allocation.getByText(tier, { exact: true })).toBeVisible()
+      await expect(balance.getByText(tier, { exact: true })).toBeVisible()
     }
   })
 

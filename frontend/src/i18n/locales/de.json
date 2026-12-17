@@ -446,8 +446,6 @@
     "title": "Analyse",
     "editTargets": "Meine Ziele",
     "error": "Analyse konnte nicht geladen werden",
-    "points": "Pkt",
-    "targetShort": "Ziel {{value}}",
     "empty": {
       "title": "Noch nichts zu analysieren",
       "description": "Füge Konten hinzu, damit Picsou den Aufbau deines Vermögens bewerten kann."
@@ -460,30 +458,18 @@
       "ALTERNATIVE": "Alternative Anlagen"
     },
     "score": {
-      "title": "Zusammensetzungs-Score",
-      "safetyNet": "Notgroschen",
-      "allocation": "Aufteilung",
-      "cryptoPenalty": "Krypto-Abzug",
-      "leverageBonus": "Hebel-Bonus",
-      "notRated": "nicht bewertet",
-      "misplaced": "{{value}} deines Vermögens müssten umgeschichtet werden, um deine Ziele zu erreichen.",
-      "safetyNetUnknownHint": "Trage deine monatlichen Fixkosten unter „Meine Ziele“ ein, damit der Notgroschen bewertet werden kann.",
-      "notRatedYet": "Noch keine Bewertung: Trage deine monatlichen Fixkosten unter „Meine Ziele“ ein oder investiere über deinen Notgroschen hinaus."
+      "cryptoPenalty": "Kryptos mit kleiner Marktkapitalisierung",
+      "leverageBonus": "Auf Kredit gekaufte Immobilie",
+      "notRated": "nicht bewertet"
     },
     "safetyNet": {
-      "title": "Notgroschen und Aufteilung",
-      "ofTarget": "von einem Ziel von",
       "short": "{{value}} des Ziels",
       "covered": "Gedeckt",
       "excess": "Überschuss",
-      "excessHint": "Alles über dem Ziel ist umzuschichtendes Geld: es fließt nicht in die Aufteilung unten ein.",
       "unknown": "Trage deine monatlichen Fixkosten unter „Meine Ziele“ ein, um das Ziel für deinen Notgroschen festzulegen.",
-      "dailyCash": "Auf deinen Girokonten liegen",
-      "dailyCashHint": "weder im Notgroschen noch in der Aufteilung gezählt.",
       "inPassbooks": "auf Sparkonten.",
       "cardTitle": "Sicherheitsrücklage",
-      "configureCta": "Ausgaben festlegen",
-      "dailyCashNote": "auf Girokonten (nicht in der Sicherheitsrücklage enthalten)."
+      "configureCta": "Ausgaben festlegen"
     },
     "targets": {
       "title": "Meine Zielaufteilung",
@@ -504,7 +490,6 @@
       "sum": "Summe {{value}} / {{max}}",
       "allocationHint": "Die vier Prozentsätze müssen zusammen 100% ergeben."
     },
-    "targetAmount": "Ziel",
     "diversification": {
       "title": "Diversifikation",
       "sectors": "Sektoren",
@@ -606,10 +591,10 @@
       "CUSHION_OVERFUNDED": "{{value}} über Ihrem Polsterziel — Geld, das anderswo arbeiten könnte."
     },
     "tabs": {
-      "pyramid": "Pyramide",
+      "pyramid": "Gleichgewicht",
       "diversification": "Diversifikation",
       "projection": "Projektion",
-      "simulation": "Simulationen"
+      "simulation": "Szenarien"
     },
     "alertsTitle": "Wichtige Hinweise",
     "allocationCardTitle": "Aufteilung nach Anlageklasse",
@@ -661,6 +646,31 @@
         "monthlyExpenses": "Monatliche Ausgaben (€)",
         "invalid": "Korrigieren Sie die markierten Felder, um das Ergebnis zu sehen: Ein Schock liegt zwischen −100 % und +200 %, die Monate ohne Einkommen sind eine ganze Zahl von 0 bis 120."
       }
+    },
+    "balance": {
+      "conclusion": {
+        "notRated": "Noch keine Bewertung: Gib deine wesentlichen Ausgaben unter „Meine Ziele“ an oder lege Geld über deine Rücklage hinaus an.",
+        "cushionShort": "Deine Sicherheitsrücklage deckt {{percent}} ihres Ziels.",
+        "misplaced": "{{percent}} deiner Anlagen müssten umgeschichtet werden, um deinen Zielen zu folgen.",
+        "onTarget": "Dein Vermögen folgt deinen Zielen."
+      },
+      "score": "Bewertung: {{score}} von 100; 100 bedeutet, dass Rücklage und Aufteilung genau deinen Zielen folgen.",
+      "howTitle": "Wie die Bewertung berechnet wird",
+      "howBody": "Die Bewertung misst den Abstand zwischen deinem Vermögen und den Zielen, die du gesetzt hast: Die Sicherheitsrücklage zählt zu 40 %, die Aufteilung der Anlagen zu 60 %. Kryptowährungen außerhalb der zehn größten ziehen bis zu 10 Punkte ab; eine auf Kredit gekaufte Immobilie bringt bis zu 5 hinzu. Ob deine Ziele gut sind, sagt die Bewertung nicht: Die Hinweise hängen nicht von ihnen ab.",
+      "safetyNetPart": "Sicherheitsrücklage",
+      "allocationPart": "Aufteilung",
+      "outOf100": "{{value}} von 100",
+      "minusPoints": "−{{value}}",
+      "plusPoints": "+{{value}}",
+      "tierBar": "{{tier}}: {{percent}} der Anlagen",
+      "targetMark": "Ziel: {{percent}}",
+      "target": "Ziel: {{percent}}, also {{amount}}",
+      "above": "{{amount}} über dem Ziel",
+      "below": "{{amount}} unter dem Ziel",
+      "ofTarget": "von einem Ziel von {{amount}}",
+      "excessHint": "{{amount}} liegen über dem Ziel und können angelegt werden.",
+      "dailyCash": "{{amount}} auf deinen Girokonten, zusätzlich zur Rücklage.",
+      "allocationHint": "Deine Anlagen ohne Rücklage und Girokonten, verglichen mit deinen Zielen."
     }
   },
   "accountTypes": {
