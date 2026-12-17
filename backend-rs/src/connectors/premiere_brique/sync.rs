@@ -620,11 +620,12 @@ async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<
 /// account: their history first, so the net-worth curve stays the same on every past day, then
 /// the goals they counted in, then they are deleted for good (no restore that would count them
 /// next to the loans account). The history is copied once, by the import that creates the loans
-/// account, and only that of the old accounts hidden as it is. One point a day, from their first point to yesterday: each day is
-/// the sum of every old account's latest value on or before it, as `/history` carries values
-/// forward, with the amount invested equal to the value, as the loans account writes it. A day
-/// already written is kept. The copy is checked on yesterday; if it does not hold, the import
-/// fails and nothing changes, rather than count LPB twice or lose its past.
+/// account, and only that of the old accounts hidden as it is. One point a day, from their first
+/// point to yesterday: each day is the sum of every old account's latest value on or before it,
+/// as `/history` carries values forward, with the amount invested equal to the value, as the loans
+/// account writes it. The loans account was created by this import, so no day of it is written
+/// yet but today's, which the sync writes. All of it runs in the import's transaction: an error
+/// leaves the old accounts as they were.
 async fn migrate_accounts_per_loan(
     state: &AppState,
     conn: &mut DbHandle<'_>,
@@ -663,7 +664,6 @@ async fn migrate_accounts_per_loan(
         .collect::<Vec<_>>();
     rows.sort_by_key(|r| r.date);
     let now = state.clock.now();
-    let mut copied: Option<Decimal> = None;
     if let Some(first) = rows.first().map(|r| r.date) {
         let mut latest: HashMap<i64, Decimal> = HashMap::new();
         let mut pending = rows.iter().peekable();
@@ -679,25 +679,7 @@ async fn migrate_accounts_per_loan(
                 now,
             )
             .await?;
-            copied = Some(value);
             day = day + chrono::Days::new(1);
-        }
-    }
-    if let Some(expected) = copied {
-        let stored = snapshots::find_latest_on_or_before(&mut *conn, loans.id, yesterday, None)
-            .await?
-            .filter(|s| s.date == yesterday)
-            .map(|s| s.balance);
-        if stored != Some(expected) {
-            tracing::warn!(
-                "La Première Brique could not carry the accounts per loan over: the loans account \
-                 holds {stored:?} yesterday, the old accounts {expected} (member={member_id})"
-            );
-            return Err(error(
-                SidecarErrorCode::InvalidData,
-                "The La Première Brique history could not be carried over to the loans account",
-            )
-            .into());
         }
     }
     // The goals that counted an old account count the loans account.

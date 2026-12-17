@@ -78,9 +78,7 @@ the rest of the import (`migrate_accounts_per_loan`):
    that day (as `/history` carries values forward), the amount invested equal to the value. One
    point a day because `/history` reads an account only from its first point inside the window it
    shows (#1300). The net-worth curve is the same on every past day, and no day counts LPB twice;
-2. the copy is checked on yesterday: if the loans account does not hold the old accounts' sum
-   there, the import fails with `INVALID_DATA` and a warning, and nothing changes (neither copied
-   nor deleted), rather than lose LPB's past or count it twice;
+2. all of it runs in the import's transaction: an error leaves the old accounts as they were;
 3. the goals that counted an old account count the loans account (`goal_account`);
 4. the loans account is hidden when they all were (a crowdfunding account takes no ownership
    shares, so there are none to carry over);

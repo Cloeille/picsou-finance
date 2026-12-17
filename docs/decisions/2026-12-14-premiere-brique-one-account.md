@@ -18,7 +18,7 @@ per project still owing capital and per subscription still collecting, written t
 `sidecar::portfolio::write` as CORUM does. A line is a product (`OPERATION` or `RENTAL`) and a
 project key, never the sidecar's loan id, which carries the collection date. A line is valued at
 the capital still owed and costs the same (`average_buy_in`, `provider_pnl_eur` = 0): no gain, no
-loss. The account's cost basis is its value. The wallet stays a `CHECKING` account. The next import migrates the accounts per loan: their history is copied into the loans account (one point a day, checked on yesterday), their goals follow, then they are deleted for good.
+loss. The account's cost basis is its value. The wallet stays a `CHECKING` account. The next import migrates the accounts per loan: their history is copied into the loans account (one point a day, up to yesterday), their goals follow, then they are deleted for good.
 
 ## Alternatives considered
 
