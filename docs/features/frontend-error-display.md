@@ -1,6 +1,6 @@
 # Feature: Frontend Error Display (`formatApiError` / `safeBackendMessage`)
 
-> Last updated: 2026-10-31
+> Last updated: 2026-12-14
 
 ## Context
 
@@ -73,6 +73,18 @@ inline. The first use is bank institution search inside `AddAccountModal`: an
 Enable Banking connector failure is actionable in the modal and should not tear
 down the Accounts page.
 
+### Direct bank connector failures
+
+`features/sync/sidecar-errors.ts` translates typed codes from requests and
+polled jobs. Only sync requests and failed import jobs use the import message
+for `INTERNAL_ERROR`. Sign-in, status checks and disconnects use the general
+server error and keep the technical code available.
+The panel gives local validation errors priority and keeps their report
+button hidden. A legacy problem detail is accepted only when the entire string
+is an allowlisted code. An unknown code falls back to a translated message.
+`ConnectorDiagnostic.tsx` uses the same code filter for the optional disclosure
+in Sync all and in connector error cards. Opening the code sends no request.
+
 ### Key files
 
 - `frontend/src/lib/errors.ts` — `safeBackendMessage`, `extractErrorMessage`,
@@ -95,7 +107,7 @@ Used by:
 - `frontend/src/pages/sync/BankSyncTab.tsx` — replaces hand-written extraction in
   `completeMutation.onError` and `initiateMutation.onError`.
 - `frontend/src/pages/sync/TradeRepublicTab.tsx` — `formatAuthError` fallback.
-- `frontend/src/pages/sync/BoursoTab.tsx` — `formatError` fallback.
+- `frontend/src/components/sync/BoursoPanel.tsx` uses the shared sidecar formatter.
 - `frontend/src/pages/sync/FinaryTab.tsx` — replaces `err instanceof Error ? err.message : ...`.
 - `frontend/src/pages/sync/CryptoExchangeTab.tsx`,
   `frontend/src/pages/sync/CryptoWalletTab.tsx` — error states show

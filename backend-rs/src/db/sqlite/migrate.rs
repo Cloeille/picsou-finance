@@ -45,7 +45,9 @@ const V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER: &str =
 const V16_IBKR_CASH_HISTORY: &str = include_str!("migrations/V16__ibkr_cash_history.sql");
 const V17_PREMIERE_BRIQUE_SIDECAR_SESSION: &str =
     include_str!("migrations/V17__premiere_brique_sidecar_session.sql");
-const V18_SAXO_SIDECAR_SESSION: &str = include_str!("migrations/V18__saxo_sidecar_session.sql");
+const V18_LAST_SUCCESSFUL_SIDECAR_SYNC: &str =
+    include_str!("migrations/V18__last_successful_sidecar_sync.sql");
+const V19_SAXO_SIDECAR_SESSION: &str = include_str!("migrations/V19__saxo_sidecar_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -233,9 +235,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "18",
+            description: "last successful sidecar sync",
+            sql: V18_LAST_SUCCESSFUL_SIDECAR_SYNC,
+            checksum: sha256_checksum(V18_LAST_SUCCESSFUL_SIDECAR_SYNC),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "19",
             description: "saxo sidecar session",
-            sql: V18_SAXO_SIDECAR_SESSION,
-            checksum: sha256_checksum(V18_SAXO_SIDECAR_SESSION),
+            sql: V19_SAXO_SIDECAR_SESSION,
+            checksum: sha256_checksum(V19_SAXO_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -1099,8 +1108,8 @@ mod tests {
     }
 
     #[test]
-    fn v18_accepts_saxo_and_keeps_the_sessions_of_the_other_banks() {
-        // Every bank V17 accepts, with the columns only some may fill. The rebuild copies each row
+    fn v19_accepts_saxo_and_keeps_the_sessions_of_the_other_banks() {
+        // Every bank V18 accepts, with the columns only some may fill. The rebuild copies each row
         // through the new CHECKs, so a bank lost from one of them fails here.
         const BANKS: [&str; 15] = [
             "AMEX",
@@ -1127,27 +1136,33 @@ mod tests {
             "CMES",
             "CORUM",
         ];
-        const STORED: &str = "SELECT group_concat(bank || ':' || session_state || ':' \
-             || coalesce(skipped_accounts, '-') || ':' || coalesce(region, '-') || ':' \
-             || coalesce(encrypted_credentials, '-') || ':' \
-             || coalesce(last_sync_error, '-'), '|') \
+        // Every column, so a column the rebuild drops or moves fails here.
+        const STORED: &str = "SELECT group_concat(quote(id) || ':' || quote(bank) || ':' \
+             || quote(member_id) || ':' || quote(session_state) || ':' \
+             || quote(encrypted_credentials) || ':' || quote(unsupported_contracts) || ':' \
+             || quote(last_validated_at) || ':' || quote(is_active) || ':' || quote(sync_status) \
+             || ':' || quote(last_sync_started_at) || ':' || quote(last_sync_completed_at) || ':' \
+             || quote(last_sync_error) || ':' || quote(last_sync_life_ambiguous) || ':' \
+             || quote(created_at) || ':' || quote(updated_at) || ':' || quote(region) || ':' \
+             || quote(skipped_accounts) || ':' || quote(last_successful_sync_at), '|') \
              FROM (SELECT * FROM sidecar_session WHERE bank <> 'SAXO' ORDER BY id)";
+        const COLUMNS: usize = 18;
         const SAXO: &str =
             "INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('SAXO', 1, '{}')";
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
-        let before_v18: Vec<SqliteMigration> =
-            all.iter().filter(|m| m.version != "18").cloned().collect();
+        let before_v19: Vec<SqliteMigration> =
+            all.iter().filter(|m| m.version != "19").cloned().collect();
         db.with_conn(|conn| {
-            migrate_with(conn, &before_v18)?;
+            migrate_with(conn, &before_v19)?;
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);",
             )?;
             for bank in BANKS {
                 conn.execute(
                     "INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, region, \
-                     encrypted_credentials, sync_status, last_sync_error) \
-                     VALUES (?1, 1, 'state-' || ?1, ?2, ?3, ?4, 'FAILED', ?5)",
+                     encrypted_credentials, sync_status, last_sync_error, last_successful_sync_at) \
+                     VALUES (?1, 1, 'state-' || ?1, ?2, ?3, ?4, 'FAILED', ?5, '2026-12-01T00:00:00.000000Z')",
                     params![
                         bank,
                         (bank == "BOURSO").then_some("[\"x\"]"),
@@ -1161,11 +1176,23 @@ mod tests {
             assert!(conn.execute(SAXO, []).is_err(), "the old CHECK refuses SAXO");
             let before: String = conn.query_row(STORED, [], |r| r.get(0))?;
             assert_eq!(before.split('|').count(), BANKS.len());
+            let columns: i64 = conn.query_row(
+                "SELECT count(*) FROM pragma_table_info('sidecar_session')",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(columns as usize, COLUMNS, "a new column must be added to STORED");
 
             assert_eq!(migrate_with(conn, &all)?, 1);
 
             let after: String = conn.query_row(STORED, [], |r| r.get(0))?;
             assert_eq!(after, before);
+            let columns: i64 = conn.query_row(
+                "SELECT count(*) FROM pragma_table_info('sidecar_session')",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(columns as usize, COLUMNS);
             conn.execute(SAXO, [])?;
             let index: i64 = conn.query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'ix_sidecar_session_member'",
@@ -1175,8 +1202,8 @@ mod tests {
             assert_eq!(index, 1);
             Ok(())
         })
-        .expect("v18");
-        db.verify_schema().expect("schema parity after V18");
+        .expect("v19");
+        db.verify_schema().expect("schema parity after V19");
     }
 
     #[test]

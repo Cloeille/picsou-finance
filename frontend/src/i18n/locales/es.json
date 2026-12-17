@@ -1119,6 +1119,21 @@
     }
   },
   "sync": {
+    "failure": {
+      "statusUnavailable": "No se ha podido comprobar la conexión. Vuelve a intentarlo para actualizar su estado.",
+      "code": "Código técnico",
+      "lastAttempt": "Último intento",
+      "rateLimited": "Demasiados intentos. Espera antes de volver a intentarlo.",
+      "credentials": "El banco ha rechazado tus credenciales. Compruébalas en su web antes de volver a intentarlo.",
+      "actionRequired": "El banco necesita que intervengas. Entra en su web, sigue las instrucciones y vuelve a intentarlo.",
+      "reconnect": "La sesión está inactiva. Vuelve a iniciar sesión para reanudar la sincronización.",
+      "unavailable": "El servicio del banco no está disponible. Inténtalo más tarde.",
+      "incomplete": "El banco ha devuelto una cartera incompleta. Revisa las inversiones en su web y vuelve a intentarlo.",
+      "formatChanged": "El formato de los datos ha cambiado. Informa del problema desde la pestaña del conector.",
+      "invalidData": "El banco ha devuelto datos incoherentes. Inténtalo más tarde e informa del problema si persiste.",
+      "internal": "Picsou no ha podido terminar la importación. Inténtalo de nuevo e informa del problema si persiste.",
+      "unknown": "La sincronización ha fallado por un motivo desconocido. Inténtalo de nuevo e informa del problema si persiste."
+    },
     "title": "Sincronización",
     "reportProblem": {
       "action": "Informar de este problema",
@@ -1544,6 +1559,7 @@
       "syncAll": "Sincronizar todo",
       "syncing": "Sincronizando...",
       "noConnections": "Sin conexiones de sincronización activas",
+      "lastSuccess": "Última sincronización correcta",
       "lastSync": "Última sincronización",
       "openFinary": "Abrir la página de Finary para sincronizar",
       "sessionExpired": "Sesión caducada",
@@ -1618,7 +1634,7 @@
       "disconnectConfirmAction": "Borrar la sesión guardada",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza bajo demanda tus cuentas corrientes, Livret A, LDDS, PEL, LEP, PER (con sus fondos cuando el detalle del asegurador está disponible), seguro de vida, préstamos personales y tarjetas de Caisse d'Epargne. Solo se guardan la sesión y tu identificador, cifrados; nunca tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
+      "scope": "Sincroniza tus cuentas corrientes, Livret A, LDDS, PEL, LEP, PER (con sus fondos cuando el detalle del asegurador está disponible), seguro de vida, préstamos personales y tarjetas de Caisse d'Epargne. Picsou sincroniza estas cuentas a las horas programadas mientras la sesión siga activa. Si caduca, vuelve a iniciar sesión. Picsou cifra la sesión y tu identificador y nunca guarda tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
       "notice": {
         "neverStored": "Picsou nunca ve ni guarda tu contraseña. La pulsas tú mismo en el teclado del banco; solo se envían las posiciones de las teclas, una única vez.",
         "noRetry": "Picsou nunca reintenta un inicio de sesión. Si falla, no se vuelve a enviar nada hasta que envíes el formulario tú mismo.",
@@ -1673,7 +1689,7 @@
       "disconnectConfirmAction": "Borrar la sesión guardada",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza bajo demanda tus cuentas corrientes, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósitos a plazo, participaciones sociales, PER y préstamos personales e hipotecarios de Banque Populaire. Solo se guardan la sesión y tu identificador, cifrados; nunca tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
+      "scope": "Sincroniza tus cuentas corrientes, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósitos a plazo, participaciones sociales, PER y préstamos personales e hipotecarios de Banque Populaire. Picsou sincroniza estas cuentas a las horas programadas mientras la sesión siga activa. Si caduca, vuelve a iniciar sesión. Picsou cifra la sesión y tu identificador y nunca guarda tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
       "notice": {
         "neverStored": "Picsou nunca ve ni guarda tu contraseña. La pulsas tú mismo en el teclado del banco; solo se envían las posiciones de las teclas, una única vez.",
         "noRetry": "Picsou nunca reintenta un inicio de sesión. Si falla, no se vuelve a enviar nada hasta que envíes el formulario tú mismo.",
@@ -1727,7 +1743,7 @@
       "disconnectConfirmAction": "Borrar la sesión guardada",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza bajo demanda tu cuenta corriente y tus libretas (Livret A, LDDS, LEP, Compte sur livret) de La Banque Postale. Solo se guarda la sesión, cifrada.",
+      "scope": "Picsou sincroniza tu cuenta corriente y tus libretas (Livret A, LDDS, LEP, Compte sur livret) de La Banque Postale a petición y a las horas programadas mientras la sesión siga activa. Cuando caduque, vuelve a iniciar sesión y confirma el acceso en la aplicación del banco.",
       "notice": {
         "neverStored": "Picsou nunca ve ni guarda tu contraseña. Pulsas tus seis cifras tú mismo en el teclado mezclado del banco; solo se envían las posiciones de las teclas, una única vez.",
         "noRetry": "Picsou nunca reintenta un inicio de sesión. Si falla, no se vuelve a enviar nada hasta que envíes el formulario tú mismo.",
@@ -1767,11 +1783,13 @@
     },
     "degiro": {
       "title": "DEGIRO",
+      "scope": "Picsou actualiza tu cartera a las horas programadas mientras la sesión siga activa. Si DEGIRO la cierra antes de la próxima sincronización, vuelve a iniciar sesión.",
       "username": "Usuario",
       "password": "Contraseña",
       "totpCode": "Código del autenticador",
       "connect": "Conectar",
       "sync": "Sincronizar",
+      "syncing": "Sincronizando…",
       "clearSession": "Desconectar",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
@@ -2114,7 +2132,7 @@
       "clearSession": "Desconectar",
       "noSession": "Ninguna sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza las participaciones SCPI de su cuenta Sofidy, al precio de reembolso. Un fondo sin cuenta recibe una, o se vincula a la cuenta SCPI con el mismo nombre.",
+      "scope": "A las horas programadas, Picsou actualiza tus participaciones de SCPI de Sofidy al precio de reembolso si la sesión sigue activa. Cuando caduque, vuelve a iniciar sesión con el código que recibas por correo electrónico. Si un fondo no tiene cuenta, Picsou busca una cuenta SCPI del mismo nombre o crea una.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espere, por favor.",
         "invalidCredentials": "Código de asociado o contraseña de Sofidy no válidos.",
@@ -2350,6 +2368,37 @@
     "disconnectSessionConfirm": "¿Desconectar esta sesión? Las cuentas ya importadas se conservan, pero dejarán de actualizarse automáticamente."
   },
   "settings": {
+    "install": {
+      "action": "Instalar Picsou",
+      "mobile": "Abre Picsou desde tu pantalla de inicio.",
+      "desktop": "Abre Picsou en su propia ventana.",
+      "https": "Abre Picsou con una dirección HTTPS cuyo certificado sea de confianza para este dispositivo y vuelve a intentarlo.",
+      "ios": [
+        "En Safari, toca <strong>Compartir</strong>.",
+        "Elige <strong>Añadir a pantalla de inicio</strong>.",
+        "Activa <strong>Abrir como app web</strong> si aparece la opción y toca <strong>Añadir</strong>."
+      ],
+      "android": [
+        "En Chrome, abre el menú <strong>Más</strong>.",
+        "Toca <strong>Instalar y crear acceso directo</strong> o <strong>Añadir a pantalla de inicio</strong>.",
+        "Elige <strong>Instalar</strong> y confirma."
+      ],
+      "edge": [
+        "Abre esta página en <strong>Microsoft Edge</strong>.",
+        "Haz clic en el icono de instalación de la barra de direcciones. También puedes abrir <strong>Más herramientas</strong> y luego <strong>Aplicaciones</strong> en el menú de Edge.",
+        "Elige <strong>Instalar</strong> y confirma."
+      ],
+      "chrome": [
+        "En Chrome, abre el menú <strong>Más</strong>.",
+        "Elige <strong>Enviar, guardar y compartir</strong> y luego <strong>Instalar página como aplicación</strong>.",
+        "Confirma con <strong>Instalar</strong>."
+      ],
+      "mac": [
+        "Abre esta página en <strong>Safari</strong>.",
+        "En el menú <strong>Archivo</strong>, elige <strong>Añadir al Dock</strong>.",
+        "Haz clic en <strong>Añadir</strong>."
+      ]
+    },
     "title": "Ajustes",
     "appearance": "Apariencia",
     "language": "Idioma",
@@ -3904,6 +3953,9 @@
     "recurring": {
       "detect": "Detect",
       "add": "Add",
+      "edit": "Editar pago recurrente",
+      "showAmount": "Mostrar importe",
+      "hideAmount": "Ocultar importe",
       "subtitle": "Subscriptions and recurring payments.",
       "series": "Suscripciones y recurrentes",
       "upcoming": "Upcoming payments",

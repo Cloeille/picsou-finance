@@ -17,6 +17,9 @@ green `make test-…` locally is the CI job. `make help` lists them.
 `make help` prints every target with its options (the `Makefile` is the source of truth). Notes
 the help does not carry:
 
+- `make new-connector NAME=example-savings` creates an isolated draft with
+  [shared connector components and synthetic tests](docs/features/bank-sync.md#starting-an-employee-savings-connector).
+  It does not register a bank or enable background imports.
 - `make dev` keeps its PostgreSQL container `picsou-db` between runs and generates the `JWT_SECRET` and
   `CRYPTO_ENCRYPTION_KEY` once, stored in it, so every checkout decrypts the same data. A
   `picsou-db` created by hand holds none: export the ones you ran it with. Exported values win.
@@ -73,13 +76,15 @@ visual consistency across Picsou and **blocks merge** (both in automated CI via
 is rejected with the matching rule and expected pattern.
 
 ### 1. Typography & readable text sizes
-- **Two bundled font families (`Libre Franklin` + `DM Sans`)**: Picsou uses
+- **Two bundled font families (`Libre Franklin` + `Hubot Sans`)**: Picsou uses
   `'Libre Franklin Variable', sans-serif` (`--font-heading`, `@fontsource-variable/libre-franklin`)
   for the logo and all headings (`h1`–`h3`, `PageHeader`, `CardTitle`, `DialogTitle`, `SheetTitle`,
-  and section titles), and `'DM Sans Variable', sans-serif` (`--font-sans` and `--font-mono`,
-  `@fontsource-variable/dm-sans`) for all body text, tabular amounts, buttons, inputs, tables, and
-  charts (`frontend/src/index.css`). Hierarchy comes from weight and size: never introduce a third
-  font family and never load external CDN fonts. *(Enforced in CI.)*
+  and section titles), and `'Picsou Text', 'Hubot Sans Variable', sans-serif` (`--font-sans` and
+  `--font-mono`) for all body text, tabular amounts, buttons, inputs, tables, and charts. Picsou
+  Text is Hubot Sans (`@fontsource-variable/hubot-sans`) with Libre Franklin's figures, because
+  Hubot Sans slashes its zeros (`frontend/src/index.css`, DESIGN.md §3). Hierarchy comes from
+  weight and size: never introduce a third font family and never load external CDN fonts.
+  *(Enforced in CI.)*
 - **Body & description paragraphs**: always use `text-sm` (`0.875rem`), never `text-xs`, for
   descriptions, hints, scopes, banners, and form help text. Reserve `text-xs` strictly for compact
   metadata (dates, counters, badges, table column headers).

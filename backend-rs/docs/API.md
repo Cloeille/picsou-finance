@@ -1522,6 +1522,14 @@ Called by the SPA's `/sync/callback` page after the bank redirects the browser t
 }
 ```
 
+Trade Republic and the other direct connectors with `syncStatus` report two
+different timestamps. `lastSyncCompletedAt` describes the latest finished
+attempt, including a failure. It clears when a new job is queued.
+`lastSuccessfulSyncAt` records the latest committed import on this session
+and survives a failed attempt, a token refresh or a restart. The server
+omits it until a success is known. A newly authenticated session starts
+without a success timestamp.
+
 ---
 
 #### `POST /api/tr/import`
@@ -1605,6 +1613,7 @@ job is not duplicated; its current status is returned.
   "syncStatus": "SUCCESS",
   "lastSyncStartedAt": "2026-07-20T09:59:40Z",
   "lastSyncCompletedAt": "2026-07-20T10:00:00Z",
+  "lastSuccessfulSyncAt": "2026-07-20T10:00:00Z",
   "lastSyncError": null
 }
 ```
@@ -1690,6 +1699,7 @@ submission failure transitions the persisted job to `FAILED`.
   "syncStatus": "SUCCESS",
   "lastSyncStartedAt": "2026-08-24T09:59:40Z",
   "lastSyncCompletedAt": "2026-08-24T10:00:00Z",
+  "lastSuccessfulSyncAt": "2026-08-24T10:00:00Z",
   "lastSyncError": null
 }
 ```
@@ -2197,6 +2207,7 @@ not duplicated; its current status is returned.
   "syncStatus": "SUCCESS",
   "lastSyncStartedAt": "2026-08-09T09:59:40Z",
   "lastSyncCompletedAt": "2026-08-09T10:00:00Z",
+  "lastSuccessfulSyncAt": "2026-08-09T10:00:00Z",
   "lastSyncError": null
 }
 ```
@@ -2269,8 +2280,9 @@ with `APP_VALIDATION_TIMEOUT`.
 #### `POST /api/saxo/sync`, `GET /api/saxo/status`, `DELETE /api/saxo/session`
 
 Same shapes as Amundi's: `202` with the session status (`syncBuckets` rate limit),
-`200` with `isActive`, `syncStatus`, `lastSyncStartedAt`, `lastSyncCompletedAt`
-and `lastSyncError`, and `204` (imported accounts and history are retained).
+`200` with `isActive`, `syncStatus`, `lastSyncStartedAt`, `lastSyncCompletedAt`,
+`lastSuccessfulSyncAt` and `lastSyncError`, and `204` (imported accounts and history are
+retained).
 
 Domain failures use `422` RFC 7807 responses with a stable `code` property:
 `INVALID_CREDENTIALS`, `INVALID_OTP`, `APP_VALIDATION_TIMEOUT`,

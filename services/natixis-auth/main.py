@@ -16,10 +16,11 @@ Auth flow (an OAuth2 authorization code with PKCE, bridged over SAML):
     → tokens → {sessionState}
   POST /positions {sessionState}
     → refresh-token grant → savings + products → {plans, sessionState}
+    → after rotation only, a failed read can return {sessionState, collectionError}
 
 The refresh token (`offline_access`) is what lets the backend sync without
 anyone at the phone, until Natixis ends the session. It is the only secret
-returned to Java, which encrypts it before storage. The password and the code
+returned to the backend, which encrypts it before storage. The password and the code
 live in memory for one request; neither they nor any token, cookie or
 financial value is ever logged.
 """
@@ -41,6 +42,7 @@ from urllib.parse import parse_qs, quote, urljoin, urlsplit
 import httpx
 from fastapi import HTTPException, Response
 from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail
+from picsou_sidecar.renewal import RenewalOnly, renewal_or_raise
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from operations_parser import finished_demands, operation_fund_ids, parse_operations
@@ -153,10 +155,13 @@ class SessionResponse(BaseModel):
     sessionState: str
 
 
+MAX_SESSION_LENGTH = 10_000
+
+
 class PositionsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    sessionState: str = Field(min_length=2, max_length=10_000)
+    sessionState: str = Field(min_length=2, max_length=MAX_SESSION_LENGTH)
 
 
 class PositionPayload(BaseModel):
@@ -533,7 +538,7 @@ async def _token(client: httpx.AsyncClient, grant: dict[str, str], refused: str 
     if response.status_code != 200:
         raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", f"token answered {response.status_code}")
     tokens = _json(response, "token")
-    if not isinstance(tokens.get("access_token"), str) or not isinstance(tokens.get("refresh_token"), str):
+    if not all(isinstance(tokens.get(key), str) and tokens[key].strip() for key in ("access_token", "refresh_token")):
         raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", "token answer lacks a token")
     return tokens
 
@@ -563,12 +568,15 @@ async def _employee_id(client: httpx.AsyncClient, access_token: str) -> str:
 
 
 def serialize_session(refresh_token: str, device_id: str, employee_id: str) -> str:
-    return json.dumps({
+    state = json.dumps({
         "v": SESSION_STATE_VERSION,
         "refreshToken": refresh_token,
         "deviceId": device_id,
         "employeeId": employee_id,
     }, separators=(",", ":"))
+    if len(state) > MAX_SESSION_LENGTH:
+        raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", "session exceeds the positions request limit")
+    return state
 
 
 def parse_session(raw: str) -> dict[str, str]:
@@ -776,28 +784,29 @@ async def cancel(req: CancelRequest) -> Response:
     return Response(status_code=204)
 
 
-@app.post("/positions", response_model=PositionsResponse)
-async def positions(req: PositionsRequest) -> dict:
+@app.post("/positions", response_model=PositionsResponse | RenewalOnly)
+async def positions(req: PositionsRequest) -> PositionsResponse | RenewalOnly:
     session = parse_session(req.sessionState)
+    replacement = None
     async with _new_client() as client:
-        async with _errors("positions", POSITIONS_DEADLINE_SECONDS):
-            tokens = await _token(client, {"grant_type": "refresh_token", "refresh_token": session["refreshToken"]})
-            try:
-                read = await collect_plans(client, tokens["access_token"], session["employeeId"])
-            except Exception:
+        try:
+            async with _errors("positions", POSITIONS_DEADLINE_SECONDS):
+                tokens = await _token(client, {"grant_type": "refresh_token", "refresh_token": session["refreshToken"]})
+                state = serialize_session(tokens["refresh_token"], session["deviceId"], session["employeeId"])
                 if tokens["refresh_token"] != session["refreshToken"]:
-                    # The error contract carries no session state, so a rotated
-                    # token is lost here and the next sync will need a new code.
-                    log.warning("Natixis rotated the refresh token and the read failed: the session will need a new code")
-                raise
-            # Natixis hands back the same refresh token today; storing whatever it
-            # returns keeps the session alive if it ever starts rotating them.
-            state = serialize_session(tokens["refresh_token"], session["deviceId"], session["employeeId"])
-            operations = read["operations"]
-            return {
-                "sessionState": state,
-                "plans": [PlanPayload.model_validate(p) for p in read["plans"]],
-                "operationsComplete": operations is not None,
-                "operationsFrom": read["operationsFrom"],
-                "operations": operations or [],
-            }
+                    replacement = state
+                read = await collect_plans(client, tokens["access_token"], session["employeeId"])
+                operations = read["operations"]
+                # Validate before leaving the error boundary. FastAPI's later
+                # response validation cannot recover a token from a rejected body.
+                return PositionsResponse(
+                    sessionState=state,
+                    plans=read["plans"],
+                    operationsComplete=operations is not None,
+                    operationsFrom=read["operationsFrom"],
+                    operations=operations or [],
+                )
+        except HTTPException as exc:
+            # Outside the deadline so a timed-out read can still deliver the grant.
+            # A refused session always follows the normal authentication error path.
+            return renewal_or_raise(replacement, exc)

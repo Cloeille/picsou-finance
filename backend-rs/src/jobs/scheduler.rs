@@ -52,8 +52,7 @@ pub async fn monthly_property_valuation(state: &AppState) -> AppResult<usize> {
     Ok(total)
 }
 
-/// Daily at 08:00: sync every member's connected sources via MemberSyncService.resyncScheduled
-/// (which skips unattended DEGIRO sync).
+/// Sync each member’s connected sources at the configured daily slots.
 pub async fn daily_bank_sync(state: &AppState) {
     tracing::info!("Starting daily bank sync for all members");
     let members = match member_ids(state).await {

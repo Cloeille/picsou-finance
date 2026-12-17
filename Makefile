@@ -8,11 +8,12 @@ PYTHON   ?= $(if $(shell command -v python3 2>/dev/null),python3,python)
 
 .PHONY: help changelog dev db dev-backend dev-frontend format deps test test-backend lint-backend unit-backend integration-backend \
         test-frontend lint-frontend unit-frontend test-e2e test-sidecars test-sidecar-base test-sidecar test-repo build desktop release \
-        new-migration
+        new-migration new-connector
 
 help:
 	@echo "make dev                       PostgreSQL in Docker, backend on :8080, Vite on :5173"
 	@echo "make format                    Prettier on the frontend sources"
+	@echo "make new-connector NAME=x      generate an offline savings connector starter in connector-starters/"
 	@echo "make new-migration NAME=x      scaffold the next PostgreSQL + SQLite migration (REMOTE=origin, or REMOTE=upstream from a fork; DRY_RUN=1, NO_FETCH=1)"
 	@echo "make test                      backend, frontend (unit and e2e), every sidecar"
 	@echo "make test-backend [TEST=name]  backend: fmt, clippy, tests (PostgreSQL 16 on 127.0.0.1:55432, trust), then on SQLite"
@@ -83,6 +84,10 @@ format: | frontend/node_modules
 # `deps` reinstalls after a lockfile change; other targets only install when missing.
 deps frontend/node_modules:
 	cd frontend && bun install --frozen-lockfile
+
+# Make exports command-line variables. Read NAME in Python so it never becomes shell code.
+new-connector:
+	$(PYTHON) docs/templates/connector/new.py
 
 # --- migrations --------------------------------------------------------------
 

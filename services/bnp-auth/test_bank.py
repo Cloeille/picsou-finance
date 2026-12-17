@@ -1180,6 +1180,45 @@ class FlowTest(unittest.TestCase):
         self.assertIs(bank.decode_session(result["sessionState"])[0], BNP)
         st["context"].add_cookies.assert_awaited_once()
 
+    def test_only_verified_cookies_survive_a_failed_read_for_both_brands(self):
+        for brand in bank.BRANDS.values():
+            with self.subTest(brand=brand.name):
+                host = brand.site
+                jar = [{"name": "S", "value": "original", "domain": host, "path": "/"}]
+                page = FakePage(f"https://{host}/secure")
+                page.goto = AsyncMock()
+                state = state_for(page, brand)
+                state["context"].cookies.return_value = [dict(jar[0], value="renewed")]
+
+                async def fetch(_page, key, body=None):
+                    if key == bank.INFOS_CLIENT:
+                        return SIGNED_IN
+                    # The error page's cookies must never replace a verified session.
+                    state["context"].cookies.return_value = [dict(jar[0], value="error-page")]
+                    raise bank.fail(502, "UPSTREAM_UNAVAILABLE")
+
+                with patch.object(bank, "launch", AsyncMock(return_value=state)), \
+                        patch.object(bank, "fetch_json", fetch):
+                    result = run(self.client.accounts(bank.encode_session(brand, jar)))
+                self.assertEqual(set(result), {"sessionState", "collectionError"})
+                self.assertEqual(result["collectionError"], "UPSTREAM_UNAVAILABLE")
+                self.assertEqual(bank.decode_session(result["sessionState"]),
+                                 (brand, [dict(jar[0], value="renewed")]))
+
+    def test_closed_browser_keeps_the_last_verified_jar_with_a_complete_snapshot(self):
+        state = state_for(FakePage(SECURE))
+        state["page"].goto = AsyncMock()
+        renewed = [dict(JAR[0], value="renewed")]
+        state["context"].cookies.side_effect = [renewed, RuntimeError("browser closed")]
+
+        async def fetch(_page, key, body=None):
+            return self.ANSWERS[key]
+
+        with patch.object(bank, "launch", AsyncMock(return_value=state)), patch.object(bank, "fetch_json", fetch):
+            result = run(self.client.accounts(bank.encode_session(BNP, JAR)))
+        self.assertEqual(len(result["accounts"]), 1)
+        self.assertEqual(bank.decode_session(result["sessionState"]), (BNP, renewed))
+
     def test_a_dead_session_during_the_snapshot_is_not_an_incomplete_account(self):
         async def fetch(_page, key, body=None):
             if key == bank.INFOS_CLIENT:

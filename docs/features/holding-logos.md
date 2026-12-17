@@ -25,7 +25,10 @@ shared `HoldingLogo` renders them in:
   account and carries the holding's `logoUrl` / `logoUrlDark`. With a mark, it replaces the
   ticker box and the ticker moves to the start of the description line (`AI.PA · 2 shares · PEA`),
   so it stays visible when the image fails. Without one (a holding the sources have no mark
-  for), and always on cash rows, the ticker box stays as before.
+  for), and always on cash rows, the ticker box stays as before. The account-type badge sits
+  under the description while the list is narrower than 30rem and beside the value from there
+  (a container query on the list), so the name keeps its room in the dashboard's two-column
+  layout at 768px.
 
 `logoUrlDark` is a mark drawn for a dark background, set only when the source has a distinct
 one (Apple's is black on the light variant, white on the dark one). `HoldingLogo` picks it when

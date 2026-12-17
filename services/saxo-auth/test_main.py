@@ -62,8 +62,9 @@ class FakePage:
     async def evaluate(self, _script, args):
         url, authorization, _timeout = args
         self.calls.append((url, authorization))
-        status, body = self.answers.get(url, (404, ""))
-        return {"status": status, "text": body if isinstance(body, str) else json.dumps(body)}
+        status, body, *retry_after = self.answers.get(url, (404, ""))
+        answer = {"status": status, "text": body if isinstance(body, str) else json.dumps(body)}
+        return {**answer, "hasRetryAfter": retry_after[0]} if retry_after else answer
 
 
 def run(coroutine):
@@ -524,6 +525,18 @@ class ReadAccountsTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             run(read_accounts(_reader(page, GATEWAY, "Bearer t1")))
         self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
+
+    def test_only_a_brief_outage_known_without_retry_after_invites_a_second_read(self):
+        # (status, Retry-After seen: None when the page could not see the headers, brief)
+        for status, retry_after, brief in [(503, False, True), (502, False, True), (504, False, True),
+                                           (503, None, False), (503, True, False), (429, False, False),
+                                           (403, False, False), (500, False, False), (0, None, False)]:
+            page = FakePage({f"{GATEWAY}/port/v1/clients/me": (status, "", retry_after)})
+            with self.assertRaises(HTTPException) as raised:
+                run(read_accounts(_reader(page, GATEWAY, "Bearer t1")))
+            self.assertEqual((raised.exception.status_code, raised.exception.detail),
+                             (502, "UPSTREAM_UNAVAILABLE"), status)
+            self.assertEqual(bool(raised.exception.headers), brief, (status, retry_after))
 
     def test_no_eur_account_is_an_incomplete_portfolio(self):
         page = FakePage({

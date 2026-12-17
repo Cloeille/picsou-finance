@@ -283,6 +283,39 @@ fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() 
 }
 
 #[test]
+fn a_session_ending_error_always_asks_for_reconnection() {
+    for &bank in SidecarBank::ALL {
+        for code in bank.codes() {
+            if bank.ends_session(code) {
+                assert_eq!(
+                    coded(bank.source(), code),
+                    SyncStatus::NeedsReauth,
+                    "{bank:?} {code}"
+                );
+            }
+        }
+        assert_eq!(
+            coded(bank.source(), SidecarErrorCode::UpstreamUnavailable),
+            SyncStatus::Failed
+        );
+    }
+    for source in ["bnp", "lbp", "caisse-epargne", "banque-populaire"] {
+        assert_eq!(
+            coded(source, SidecarErrorCode::InvalidSessionState),
+            SyncStatus::NeedsReauth
+        );
+    }
+    assert_eq!(
+        coded("sofidy", SidecarErrorCode::SessionExpired),
+        SyncStatus::NeedsReauth
+    );
+    assert_eq!(
+        coded("sofidy", SidecarErrorCode::MfaInvalid),
+        SyncStatus::Failed
+    );
+}
+
+#[test]
 fn sync_exception_status_keeps_transient_unknown_and_non_auth_errors_failed() {
     use SidecarErrorCode::{AuthAttemptExpired, UpstreamUnavailable};
     for source in [

@@ -1,6 +1,6 @@
 # Feature: DEGIRO sync
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-14
 > Status: ✅ **Active — validated end-to-end against a live DEGIRO account**
 > (login incl. TOTP, portfolio sync, holdings resolution). Wired into both
 > the DEGIRO tab in `SyncPage` and the unified "Add account" modal
@@ -40,43 +40,33 @@ browser-automation one.
 2. `POST /api/degiro/auth/complete {processId, code}` → sidecar retries with
    `POST /login/secure/login/totp` plus the 6-digit code, then
    `GET /pa/secure/client` to resolve `intAccount`. Returns an opaque
-   `{sessionId, intAccount}` blob, which Java encrypts via `CryptoEncryption`
-   into `DegiroSession.sessionBlob` — Java never parses this blob's contents.
+   `{sessionId, intAccount}` blob, which the backend encrypts in
+   `degiro_session.session_blob` without inspecting its contents.
    The sidecar does: both values end up in the portfolio URL path, so
    `/portfolio` coerces `intAccount` to an `int` and only accepts a `sessionId`
    made of characters that stay inside a path segment (no `/ ? # % ; @`);
    anything else is a 400.
 
-### Session lifetime — the one thing genuinely different from other integrations
+### Scheduled portfolio reads
 
-DEGIRO's session times out after ~30 minutes of inactivity and there is no
-refresh token, unlike TR/Bourse Direct/Bourso sessions which last days to
-weeks. Rather than storing the account's TOTP *secret* to re-authenticate
-unattended (a materially bigger trust step than a session cookie — see the
-[session-only ADR](../decisions/2026-08-05-degiro-session-only-no-stored-totp.md)),
-Picsou:
+The [daily job](scheduler-catch-up.md), optional startup sync and full member
+sync call `/portfolio` once for an active session. They never call `/initiate`
+or `/complete`. Earlier testing found sessions could expire after about
+30 minutes of inactivity. A scheduled slot can therefore arrive too late.
+The saved session contains an account number and a session id. It provides
+neither a renewal token nor an expiry time. Picsou cannot schedule a refresh
+from that historical observation. It stores no password or TOTP secret and
+does not send requests between imports to keep the session alive.
 
-- Never schedules a background resync for DEGIRO — `DegiroSyncService` is not
-  wired into `SchedulerService.dailyBankSync`. Sync is manual only, from the
-  DEGIRO tab's "Synchronize" button.
-- Flips `DegiroSession.status` to `REAUTH_REQUIRED` when a sync call meets an
-  expired session (`DegiroAdapter.fetchPortfolio` throws `DegiroSessionExpiredException`
-  on an upstream 401), instead of retrying or failing silently. The UI surfaces
-  this as a reconnect prompt, not an error.
+An explicit session expiry sets `REAUTH_REQUIRED`. Further runs skip the
+portfolio until the member signs in again. A temporary outage leaves the
+session active and the last successful import intact. The status update
+checks the member and the encrypted blob used for the read. The account
+write shares that transaction so a late response from a previous login
+cannot overwrite the new portfolio or invalidate the new session.
 
-  That write goes through `DegiroSessionStatusWriter`, a separate bean whose
-  method is `@Transactional(REQUIRES_NEW)`, and **not** by mutating the managed
-  entity: `DegiroSyncService` is `@Transactional` and rethrows after flipping the
-  status, which marks its transaction rollback-only. An in-transaction write would
-  therefore be discarded, the stored status would stay `ACTIVE`, and every later
-  sync would sail past the `REAUTH_REQUIRED` guard in `sync()` and call the sidecar
-  again instead of prompting the user. Same reasoning and same shape as
-  `IbkrStatusWriter` — it has to be a distinct bean, since a `REQUIRES_NEW` method
-  called via `this` would not cross the Spring proxy.
-
-  The expiry condition is carried by a dedicated exception type rather than a
-  `"SESSION_EXPIRED"` message string, so a reworded message can't silently break
-  the transition and the internal marker never reaches a user-facing error.
+The scheduled path has synthetic coverage on both database engines. The
+live observations below concern the interactive flow.
 
 ### Sync scope (v1)
 
@@ -111,15 +101,11 @@ position. Holdings that resolve to the same ticker are merged with
 - `services/degiro-auth/portfolio_parser.py` — dependency-free parsing of DEGIRO's
   `{"value": [{"name", "value"}, ...]}` row shape, unit-tested in isolation
   (mirrors `services/bourse-direct-auth/portfolio_parser.py`)
-- `DegiroAdapter.java` — `WebClient` calls to the sidecar
-- `backend-rs/src/connectors/degiro/mod.rs` — auth orchestration, sync, `REAUTH_REQUIRED` handling
-- `DegiroSessionStatusWriter.java` — commits the `REAUTH_REQUIRED` flip in its own transaction
-- `DegiroSessionExpiredException.java` — typed expiry signal between adapter and service
-- `backend-rs/src/connectors/degiro/mod.rs` — REST endpoints under `/api/degiro/`
-- `backend-rs/src/connectors/degiro/mod.rs`, `DegiroSessionStatus.java`
+- `backend-rs/src/connectors/degiro/mod.rs` — authentication, session checks and portfolio import
+- `backend-rs/src/sync/member_sync.rs` — scheduled and full member sync
 - `backend-rs/migrations/V71__degiro_session.sql`
 - `frontend/src/pages/sync/DegiroTab.tsx` — the DEGIRO tab in `SyncPage`
-- `frontend/src/components/sync/DegiroPanel.tsx` — same auth/sync flow, compact form for the unified "Add account" modal (mirrors `BourseDirectPanel.tsx`)
+- `frontend/src/components/sync/DegiroPanel.tsx` — uses the shared connector controls in both the tab and the wizard. The submit button requires all six TOTP digits.
 - `frontend/src/components/shared/AddAccountModal.tsx` — `degiro` wizard step, renders `DegiroPanel`
 - `frontend/src/features/sync/{api,hooks}.ts` — `degiroApi`, `useDegiroSessionStatus` etc.
 
@@ -129,7 +115,7 @@ position. Holdings that resolve to the same ticker are merged with
 |--------|-----|----------------------|
 | `httpx`-only sidecar, no Playwright | DEGIRO's unofficial API is plain JSON-over-HTTPS; no browser fingerprinting known to be required | Playwright, matching TR/Bourse Direct |
 | Session-only storage, no stored TOTP secret | See [ADR](../decisions/2026-08-05-degiro-session-only-no-stored-totp.md) | Storing the TOTP secret for unattended daily sync |
-| No scheduled background resync | Session lifetime (~30 min) makes a daily job pointless without a stored secret | Wiring into `SchedulerService` like every other integration |
+| [Scheduled portfolio read](../decisions/2026-12-14-scheduled-sidecars.md) | Reuse an active session without prompting for a code | Keeping the session alive with extra requests |
 | Single fixed-ID account per member | DEGIRO's unofficial API exposes one portfolio per login | Per-sub-account modeling (not exposed by the API used here) |
 | Sidecar resolves ISIN before Java sees positions | Reuses the sidecar-owns-provider-quirks pattern; Java stays a typed contract | Passing raw `productId` to Java and resolving there |
 | Shared `APP_SIDECAR_API_KEY` on every route except `/health`, checked before routing; missing key refuses startup | Same contract as every `*-auth` sidecar, see [docker-deployment.md](./docker-deployment.md#sidecar-shared-secret--app_sidecar_api_key) | Trusting the Compose network alone |

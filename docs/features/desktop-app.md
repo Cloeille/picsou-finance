@@ -1,6 +1,6 @@
 # Feature: Desktop app
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-14
 
 ## Opening the unsigned desktop app (macOS Gatekeeper & Windows SmartScreen)
 
@@ -172,6 +172,15 @@ no external database process, and no bundled PostgreSQL server.
   bridge), including when the disconnect lands while the window is still opening; a status poll
   that arrives after the disconnect answers `AUTH_ATTEMPT_EXPIRED` and starts no sync. A WebView
   `processId` is refused by `POST /api/bnp/auth/complete` and stays usable by its own window.
+- On a later read, BNP Paribas and Hello bank! can return a cookie renewal after
+  the session check, and Amex after the balance is parsed. The bridge keeps
+  the original cookie scope. A subsequent collection failure can return
+  `sessionState` and `collectionError` without any accounts. The backend
+  encrypts the renewal independently from the failed import.
+  Revolut keeps its cookies in memory. A successful refresh updates the
+  current session before harvesting accounts. A failed refresh stops the
+  read. A temporary outage leaves the session available for another sync.
+  Disconnecting or signing in again supersedes an in-flight response.
 - **Remaining Chromium sidecars** (amundi, banque-populaire, bourse-direct, caisse-epargne, corum,
   fortuneo, lbp, saxo, tr): `fetch_runtime.py` bundles `runtime/python/` (python-build-standalone,
   SHA-256 checked, Tk/IDLE/pip/headers trimmed, `bin/python3` flattened) and `runtime/sidecars/`

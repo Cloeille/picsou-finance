@@ -164,4 +164,5 @@
 164	168	trade republic trades as transfer	SQL	V168__trade_republic_trades_as_transfer.sql	-375425909	t
 165	169	ibkr cash history	SQL	V169__ibkr_cash_history.sql	775244890	t
 166	170	premiere brique sidecar session	SQL	V170__premiere_brique_sidecar_session.sql	1709428253	t
-167	171	saxo sidecar session	SQL	V171__saxo_sidecar_session.sql	-780016985	t
+167	171	last successful sidecar sync	SQL	V171__last_successful_sidecar_sync.sql	-1118444734	t
+168	172	saxo sidecar session	SQL	V172__saxo_sidecar_session.sql	-780016985	t

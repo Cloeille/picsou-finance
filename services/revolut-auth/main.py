@@ -216,8 +216,9 @@ async def _device_id(ctx) -> str:
         for c in await ctx.cookies():
             if c.get("name") == "revo_device_id":
                 return c.get("value") or ""
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:
+        # A browser failure tells us nothing about the presence of a device cookie.
+        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
     return ""
 
 
@@ -318,11 +319,12 @@ async def api_call(page, path, device_id, method="GET", params=None) -> Dict[str
                                                     "deviceId": device_id, "params": params or {}})
         except Exception as e:  # noqa: BLE001
             msg = str(e).lower()
-            if attempt < 2 and ("context was destroyed" in msg or "execution context" in msg
+            # A failed page evaluation can hide a successful token refresh.
+            if method == "GET" and attempt < 2 and ("context was destroyed" in msg or "execution context" in msg
                                 or "navigation" in msg):
                 await page.wait_for_timeout(1500)
                 continue
-            log.warning("api_call failed for %s %s: %s", method, path, e)
+            log.warning("api_call failed for %s %s error_type=%s", method, path, type(e).__name__)
             return {"status": 0, "data": None}
     return {"status": 0, "data": None}
 
@@ -861,16 +863,23 @@ async def _harvest_from_profile(member_id: str) -> Optional[Dict[str, Any]]:
     if not _has_profile(member_id):
         return None
     log.info("member %s: launching headless browser (session reuse attempt)", member_id)
-    async with _open_camoufox(member_id, headless=True, recover_profile=True) as ctx:
+    # A headless launch failure must leave the saved profile available for the next run.
+    async with _open_camoufox(member_id, headless=True) as ctx:
         page = await ctx.new_page()
         await _settle(page)
         device_id = await _device_id(ctx)
         if not device_id:
             return None
-        if await refresh_access_token(page, device_id) == 401:
+        status = await refresh_access_token(page, device_id)
+        if status == 401:
             return None
-        if (await api_call(page, "/api/retail/token/info", device_id)).get("status") == 401:
+        if not 200 <= status < 300:
+            raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+        status = (await api_call(page, "/api/retail/token/info", device_id)).get("status", 0)
+        if status == 401:
             return None
+        if not 200 <= status < 300:
+            raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
         _set_progress(member_id, "HARVESTING")
         return await harvest_accounts(
             page, device_id, on_progress=lambda n: _set_progress(member_id, "HARVESTING", accountsFound=n))
@@ -881,7 +890,7 @@ async def sync(req: SyncRequest):
     """On-demand sync. First tries to reuse a still-live profile session (no login, no
     mobile approval). If the session is dead/absent, does an automated login (Camoufox
     fills phone+passcode; the user approves the push on their phone), then harvests.
-    Credentials are used for this call only; the sidecar never stores them (Java decides
+    Credentials are used for this call only; the sidecar never stores them (the backend decides
     whether to remember them, encrypted).
 
     Serialized per member: a sync already in flight for this member holds the profile,
@@ -902,14 +911,11 @@ async def sync(req: SyncRequest):
         except HTTPException:
             # A typed harvest failure is not an expired session or a reason to log in again.
             raise
-        except Exception as exc:  # noqa: BLE001
-            # Headless launch/harvest can fail for reasons unrelated to the session itself
-            # (e.g. a broken browser environment) -- don't let that take down the whole
-            # /sync call, fall back to the fresh (headful) login below just like an
-            # absent/dead session would.
-            log.warning("member %s: headless session-reuse attempt failed, "
-                        "falling back to fresh login: %s", safe(req.memberId), safe(exc))
-            reused = None
+        except BrowserLaunchError:
+            return browser_launch_failed()
+        except Exception as exc:
+            log.warning("Revolut profile read failed error_type=%s", type(exc).__name__)
+            raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
         if reused is not None:
             log.info("synced %d accounts (reused session) for member %s in %.1fs",
                      len(reused["accounts"]), req.memberId, time.monotonic() - t0)
@@ -994,3 +1000,21 @@ async def sync(req: SyncRequest):
 @app.get("/progress/{member_id}")
 async def progress(member_id: str):
     return _progress.get(_profile_key(member_id), {"phase": None})
+
+
+@app.delete("/session/{member_id}")
+async def forget_profile(member_id: str):
+    """Only explicit Forget can remove a profile that no longer opens."""
+    # Never normalise an untrusted path component into another member's key.
+    if not re.fullmatch(r"[1-9][0-9]*", member_id):
+        raise HTTPException(400, "INVALID_DATA")
+    async with _member_lock(member_id):
+        _progress.pop(member_id, None)
+        profile = os.path.join(PROFILES_ROOT, member_id)
+        try:
+            await asyncio.to_thread(shutil.rmtree, profile)
+        except FileNotFoundError:
+            return {"cleared": False}
+        except OSError:
+            raise HTTPException(503, "UPSTREAM_UNAVAILABLE") from None
+        return {"cleared": True}

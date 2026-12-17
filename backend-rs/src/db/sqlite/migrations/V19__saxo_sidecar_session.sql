@@ -1,5 +1,5 @@
--- Saxo sessions in sidecar_session (PostgreSQL V171__saxo_sidecar_session). SQLite cannot alter a
--- CHECK constraint in place, so the table is rebuilt from the V17 shape with the same columns,
+-- Saxo sessions in sidecar_session (PostgreSQL V172__saxo_sidecar_session). SQLite cannot alter a
+-- CHECK constraint in place, so the table is rebuilt from the V18 shape with the same columns,
 -- constraints and index, and only SAXO added to the bank list and to the codes check.
 CREATE TABLE sidecar_session_new (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -19,6 +19,7 @@ CREATE TABLE sidecar_session_new (
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')),
     region TEXT,
     skipped_accounts TEXT CONSTRAINT ck_sidecar_session_skipped_accounts CHECK (skipped_accounts IS NULL OR bank = 'BOURSO'),
+    last_successful_sync_at TEXT,
     CONSTRAINT uq_sidecar_session_bank_member UNIQUE (bank, member_id),
     CONSTRAINT ck_sidecar_session_bank CHECK (bank IN ('AMEX', 'AMUNDI', 'BANQUE_POPULAIRE', 'BNP', 'BOURSE_DIRECT', 'BOURSO', 'CAISSE_EPARGNE', 'CIC', 'CMES', 'CORUM', 'FORTUNEO', 'NATIXIS', 'PREMIERE_BRIQUE', 'SAXO', 'SOFIDY', 'TRADE_REPUBLIC')),
     CONSTRAINT ck_sidecar_session_credentials CHECK ((encrypted_credentials IS NULL) OR (bank IN ('BANQUE_POPULAIRE', 'BOURSO', 'CAISSE_EPARGNE', 'CIC', 'CMES', 'CORUM'))),
@@ -31,8 +32,8 @@ CREATE TABLE sidecar_session_new (
     CONSTRAINT fk_sidecar_session_member FOREIGN KEY (member_id) REFERENCES family_member(id) ON DELETE CASCADE
 );
 
-INSERT INTO sidecar_session_new (id, bank, member_id, session_state, encrypted_credentials, unsupported_contracts, last_validated_at, is_active, sync_status, last_sync_started_at, last_sync_completed_at, last_sync_error, last_sync_life_ambiguous, created_at, updated_at, region, skipped_accounts)
-SELECT id, bank, member_id, session_state, encrypted_credentials, unsupported_contracts, last_validated_at, is_active, sync_status, last_sync_started_at, last_sync_completed_at, last_sync_error, last_sync_life_ambiguous, created_at, updated_at, region, skipped_accounts FROM sidecar_session;
+INSERT INTO sidecar_session_new (id, bank, member_id, session_state, encrypted_credentials, unsupported_contracts, last_validated_at, is_active, sync_status, last_sync_started_at, last_sync_completed_at, last_sync_error, last_sync_life_ambiguous, created_at, updated_at, region, skipped_accounts, last_successful_sync_at)
+SELECT id, bank, member_id, session_state, encrypted_credentials, unsupported_contracts, last_validated_at, is_active, sync_status, last_sync_started_at, last_sync_completed_at, last_sync_error, last_sync_life_ambiguous, created_at, updated_at, region, skipped_accounts, last_successful_sync_at FROM sidecar_session;
 
 DROP TABLE sidecar_session;
 ALTER TABLE sidecar_session_new RENAME TO sidecar_session;

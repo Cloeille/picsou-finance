@@ -1,7 +1,8 @@
 //! SofidyController and SofidySyncService over HTTP, the sidecar stubbed: the two-step login
 //! bound to its member by an encrypted reservation, and the snapshot written onto SCPI accounts.
 
-use picsou::ledger::sidecar::SidecarBank;
+use picsou::ledger::sidecar::{SidecarBank, SyncStatus};
+use picsou::sync::member_sync;
 use picsou::testing::{Client, TestApp};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -405,6 +406,94 @@ async fn snapshots_that_cannot_be_written_close_nothing() {
 }
 
 #[tokio::test]
+async fn daily_tick_imports_only_the_active_members_positions_once_without_a_login() {
+    let sidecar = pending_sidecar().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (_, owner) = admin(&app).await;
+    let (other, pending) = member(&app, "other").await;
+    let account = linked_position(&app, owner, "DY", "1", None).await;
+    let untouched = linked_position(&app, pending, "DY", "1", None).await;
+    store_session(&app, BANK, owner, "stored-session").await;
+    assert_eq!(initiate(&other).await.status, 200);
+    sidecar.reset().await;
+    answer(
+        &sidecar,
+        "/positions",
+        snapshot(vec![holding("DY", "SOFIDYNAMIC", "4", Some("250"))], "1000"),
+    )
+    .await;
+
+    // The first tick records the baseline. The next one catches up a missed slot.
+    let scheduler = &app.state.jobs.catch_up;
+    scheduler.tick(Some(&app.state)).await;
+    settle(&app).await;
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
+    app.clock.advance(Duration::from_secs(24 * 60 * 60));
+    scheduler.tick(Some(&app.state)).await;
+    settle(&app).await;
+    scheduler.tick(Some(&app.state)).await;
+    settle(&app).await;
+
+    let calls = sidecar.received_requests().await.unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].url.path(), "/positions");
+    assert_eq!(
+        calls[0].body_json::<Value>().unwrap(),
+        json!({"sessionState": "stored-session"})
+    );
+    assert_eq!(balance(&app, account).await, d("1000"));
+    assert_eq!(balance(&app, untouched).await, d("5000"));
+    assert_eq!(
+        status(&app.login_admin().await).await["syncStatus"],
+        "SUCCESS"
+    );
+}
+
+#[tokio::test]
+async fn failed_worker_start_releases_the_queue_for_the_next_import() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "stored-session").await;
+    let db = &app.state.db;
+    // Refuse only the transition to RUNNING. The QUEUED write has already committed.
+    let trigger = if db.is_sqlite() {
+        "CREATE TRIGGER refuse_start BEFORE UPDATE ON sidecar_session \
+         WHEN NEW.sync_status = 'RUNNING' BEGIN SELECT RAISE(ABORT, 'start failed'); END;"
+    } else {
+        "CREATE FUNCTION refuse_start() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'start failed'; END $$; \
+         CREATE TRIGGER refuse_start BEFORE UPDATE ON sidecar_session \
+         FOR EACH ROW WHEN (NEW.sync_status = 'RUNNING') EXECUTE FUNCTION refuse_start();"
+    };
+    db.execute_batch(trigger).await.unwrap();
+    assert_eq!(client.post("/api/sofidy/sync").send().await.status, 202);
+    settle(&app).await;
+    let failed = status(&client).await;
+    assert_eq!(failed["syncStatus"], "FAILED");
+    assert_eq!(failed["lastSyncError"], "INTERNAL_ERROR");
+    assert_eq!(failed["isActive"], true);
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
+
+    db.execute_batch(if db.is_sqlite() {
+        "DROP TRIGGER refuse_start"
+    } else {
+        "DROP TRIGGER refuse_start ON sidecar_session"
+    })
+    .await
+    .unwrap();
+    answer(
+        &sidecar,
+        "/positions",
+        snapshot(vec![holding("DY", "SOFIDYNAMIC", "4", Some("250"))], "1000"),
+    )
+    .await;
+    member_sync::resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+}
+
+#[tokio::test]
 async fn an_expired_session_ends_and_sync_without_one_asks_to_reconnect() {
     let sidecar = MockServer::start().await;
     Mock::given(method("POST"))
@@ -429,6 +518,12 @@ async fn an_expired_session_ends_and_sync_without_one_asks_to_reconnect() {
     let after = status(&client).await;
     assert_eq!(after["isActive"], false);
     assert_eq!(after["lastSyncError"], "SESSION_EXPIRED");
+    let results = member_sync::resync_scheduled(&app.state, member_id).await;
+    let result = results.iter().find(|r| r.source == "sofidy").unwrap();
+    assert_eq!(result.status, SyncStatus::NeedsReauth);
+    assert_eq!(result.message, "SESSION_EXPIRED");
+    settle(&app).await;
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
     assert_eq!(
         again.json()["detail"],
         "The Sofidy session expired. Please reconnect."
@@ -448,4 +543,251 @@ async fn a_pending_login_reads_as_disconnected_and_cannot_be_synced() {
     assert_eq!(current, json!({ "isActive": false, "syncStatus": "IDLE" }));
     assert_eq!(sync.status, 422);
     assert_eq!(sync.json()["code"], "SESSION_EXPIRED");
+}
+
+async fn outage_once(sidecar: &MockServer) -> std::sync::Arc<tokio::sync::Notify> {
+    let observed = std::sync::Arc::new(tokio::sync::Notify::new());
+    let signal = observed.clone();
+    Mock::given(method("POST"))
+        .and(path("/positions"))
+        .respond_with(move |_: &wiremock::Request| {
+            signal.notify_one();
+            ResponseTemplate::new(502)
+                .insert_header("X-Picsou-Upstream-Transient", "1")
+                .set_body_json(json!({"detail":"UPSTREAM_UNAVAILABLE"}))
+        })
+        .up_to_n_times(1)
+        .mount(sidecar)
+        .await;
+    observed
+}
+
+#[tokio::test]
+async fn scheduled_read_recovers_once_without_a_second_job_or_login() {
+    let sidecar = MockServer::start().await;
+    let first = outage_once(&sidecar).await;
+    answer(
+        &sidecar,
+        "/positions",
+        snapshot(vec![holding("DY", "SOFIDYNAMIC", "4", Some("250"))], "1000"),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "saved").await;
+    let account = linked_position(&app, owner, "DY", "1", None).await;
+
+    member_sync::resync_scheduled(&app.state, owner).await;
+    tokio::time::timeout(Duration::from_secs(5), first.notified())
+        .await
+        .unwrap();
+    // A user clicking Sync during recovery joins the same import.
+    let joined = client.post("/api/sofidy/sync").send().await;
+    assert_eq!(joined.status, 202);
+    assert_eq!(joined.json()["syncStatus"], "RUNNING");
+    settle(&app).await;
+
+    let calls = sidecar.received_requests().await.unwrap();
+    assert_eq!(calls.len(), 2);
+    for call in calls {
+        assert_eq!(call.url.path(), "/positions");
+        assert_eq!(
+            call.body_json::<Value>().unwrap(),
+            json!({"sessionState":"saved"})
+        );
+    }
+    let final_status = status(&client).await;
+    assert_eq!(final_status["syncStatus"], "SUCCESS");
+    assert!(final_status.get("lastSyncError").is_none());
+    assert_eq!(balance(&app, account).await, d("1000"));
+    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 1);
+}
+
+#[tokio::test]
+async fn scheduled_read_stops_after_two_outages_and_preserves_the_portfolio() {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/positions"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&sidecar)
+        .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "saved").await;
+    let account = linked_position(&app, owner, "DY", "1", None).await;
+
+    member_sync::resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 2);
+    let after = status(&client).await;
+    assert_eq!(after["syncStatus"], "FAILED");
+    assert_eq!(after["lastSyncError"], "UPSTREAM_UNAVAILABLE");
+    assert_eq!(after["isActive"], true);
+    assert_eq!(balance(&app, account).await, d("5000"));
+}
+
+#[tokio::test]
+async fn scheduled_read_never_reuses_a_disconnected_or_replaced_session() {
+    let sidecar = MockServer::start().await;
+    let first = outage_once(&sidecar).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "previous").await;
+    member_sync::resync_scheduled(&app.state, owner).await;
+    tokio::time::timeout(Duration::from_secs(5), first.notified())
+        .await
+        .unwrap();
+    assert_eq!(
+        client.delete("/api/sofidy/session").send().await.status,
+        204
+    );
+    store_session(&app, BANK, owner, "replacement").await;
+    settle(&app).await;
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+    let after = status(&client).await;
+    assert_eq!(after["syncStatus"], "IDLE");
+    assert_eq!(after["isActive"], true);
+}
+
+#[tokio::test]
+async fn scheduled_read_never_replays_refusals_unknown_errors_or_bad_data() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    for response in [
+        // Old adapters also used this code for an upstream 429 or 403.
+        ResponseTemplate::new(502).set_body_json(json!({"detail":"UPSTREAM_UNAVAILABLE"})),
+        ResponseTemplate::new(503).set_body_json(json!({"detail":"UPSTREAM_UNAVAILABLE"})),
+        ResponseTemplate::new(503)
+            .insert_header("X-Picsou-Upstream-Transient", "1")
+            .insert_header("Retry-After", "90")
+            .set_body_json(json!({"detail":"UPSTREAM_UNAVAILABLE"})),
+        ResponseTemplate::new(429),
+        ResponseTemplate::new(401),
+        ResponseTemplate::new(503).insert_header("Retry-After", "90"),
+        ResponseTemplate::new(503).set_body_json(json!({"detail":"RATE_LIMITED"})),
+        ResponseTemplate::new(502).set_body_json(json!({"detail":"UNKNOWN"})),
+        ResponseTemplate::new(502).set_body_json(json!({"detail":"PORTFOLIO_INCOMPLETE"})),
+        ResponseTemplate::new(502).set_body_json(json!({"detail":"SESSION_EXPIRED"})),
+        ResponseTemplate::new(422).set_body_json(json!({"detail":"UPSTREAM_UNAVAILABLE"})),
+        ResponseTemplate::new(200).set_body_string("unreadable"),
+    ] {
+        sidecar.reset().await;
+        Mock::given(method("POST"))
+            .and(path("/positions"))
+            .respond_with(response)
+            .mount(&sidecar)
+            .await;
+        store_session(&app, BANK, owner, "saved").await;
+        member_sync::resync_scheduled(&app.state, owner).await;
+        settle(&app).await;
+        assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+        assert_eq!(status(&client).await["syncStatus"], "FAILED");
+        assert_eq!(
+            client.delete("/api/sofidy/session").send().await.status,
+            204
+        );
+    }
+}
+
+#[tokio::test]
+async fn scheduled_read_recovers_when_the_sidecar_drops_the_connection() {
+    // Drop the first connection before any HTTP response. Hand the same port to
+    // the mock so a retry cannot race a rebind or connect to a different test.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let app = TestApp::builder()
+        .with_admin()
+        .env(URL, format!("http://{}", listener.local_addr().unwrap()))
+        .spawn()
+        .await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "saved").await;
+    member_sync::resync_scheduled(&app.state, owner).await;
+    let (connection, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let sidecar = MockServer::builder()
+        .listener(listener.into_std().unwrap())
+        .start()
+        .await;
+    answer(
+        &sidecar,
+        "/positions",
+        snapshot(vec![holding("DY", "SOFIDYNAMIC", "4", Some("250"))], "1000"),
+    )
+    .await;
+    drop(connection);
+    settle(&app).await;
+
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+}
+
+#[tokio::test]
+async fn first_import_and_manual_sync_each_make_one_read_during_an_outage() {
+    let sidecar = pending_sidecar().await;
+    Mock::given(method("POST"))
+        .and(path("/positions"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&sidecar)
+        .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    assert_eq!(initiate(&client).await.status, 200);
+    assert_eq!(complete(&client, "p-1").await.status, 200);
+    settle(&app).await;
+    assert_eq!(status(&client).await["syncStatus"], "FAILED");
+    assert_eq!(client.post("/api/sofidy/sync").send().await.status, 202);
+    settle(&app).await;
+    assert_eq!(status(&client).await["syncStatus"], "FAILED");
+    let calls = sidecar.received_requests().await.unwrap();
+    assert_eq!(
+        calls.iter().map(|r| r.url.path()).collect::<Vec<_>>(),
+        ["/initiate", "/complete", "/positions", "/positions"]
+    );
+}
+
+#[tokio::test]
+async fn scheduled_read_distinguishes_a_native_gateway_outage_from_a_bank_limit() {
+    use picsou::native_sidecars::sofidy::{HOME_PATH, PORTFOLIO_PATH};
+
+    let bank = MockServer::start().await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env(URL, "native://sofidy-auth")
+        .env("SOFIDY_BASE_URL", bank.uri())
+        .spawn()
+        .await;
+    let (client, owner) = admin(&app).await;
+    let saved = json!({"cookies":[{"name":"PHPSESSID","value":"synthetic"}]});
+    store_session(&app, BANK, owner, &saved.to_string()).await;
+    for (response, reads) in [
+        (ResponseTemplate::new(429), 1),
+        (
+            ResponseTemplate::new(503).insert_header("Retry-After", "90"),
+            1,
+        ),
+        (ResponseTemplate::new(503), 2),
+    ] {
+        bank.reset().await;
+        Mock::given(method("GET"))
+            .and(path(HOME_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_string("<html>home</html>"))
+            .mount(&bank)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(PORTFOLIO_PATH))
+            .respond_with(response)
+            .mount(&bank)
+            .await;
+        member_sync::resync_scheduled(&app.state, owner).await;
+        settle(&app).await;
+        let requests = bank.received_requests().await.unwrap();
+        let paths: Vec<_> = requests.iter().map(|request| request.url.path()).collect();
+        assert_eq!(paths, [HOME_PATH, PORTFOLIO_PATH].repeat(reads));
+        let after = status(&client).await;
+        assert_eq!(after["lastSyncError"], "UPSTREAM_UNAVAILABLE");
+        assert_eq!(after["isActive"], true);
+    }
 }

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
@@ -21,8 +21,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { ConnectorField, ConnectorSubmit } from './ConnectorControls'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   Warning,
@@ -37,9 +36,7 @@ import {
   CreditCard,
   Info,
   DeviceMobile,
-  Lock,
   PiggyBank,
-  ShieldCheck,
 } from '@phosphor-icons/react'
 import {
   useBankSyncStatus,
@@ -75,9 +72,11 @@ import {
   useSyncLouve,
 } from '@/features/sync/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
-import { formatTimeAgo, isHttpUrl } from '@/lib/utils'
-import type { Account } from '@/types/api'
-import { extractTypedErrorCode } from '@/lib/connector-report'
+import { formatDateTime, formatTimeAgo, isHttpUrl } from '@/lib/utils'
+import type { Account, SidecarSessionStatus } from '@/types/api'
+import { ConnectorDiagnostic } from './ConnectorDiagnostic'
+import type { SidecarProviderId } from '@/features/sync/providers'
+import { extractTypedErrorCode, sanitizeConnectorErrorCode, SIDECAR_PROVIDER_TO_CONNECTOR_ID } from '@/lib/connector-report'
 import { formatApiError, formatCryptoExchangeError, formatTrAuthError, formatYomoniError, isTrAttemptOverError, isTrInvalidSessionStateError, isTrSessionDeadError } from '@/lib/errors'
 import { TrAppConfirmation } from '@/components/sync/TrAppConfirmation'
 import { syncKeys } from '@/features/sync/keys'
@@ -110,9 +109,12 @@ type SyncConnection = {
   /** The connector's server-side job is queued or running. */
   running?: boolean
   id: string
-  providerType: 'bank' | 'exchange' | 'wallet' | 'tr' | 'finary' | 'bourso' | 'revolut'
-    | 'amundi' | 'fortuneo' | 'bourse-direct' | 'degiro' | 'ibkr' | 'saxo' | 'simplefin' | 'wise' | 'yomoni'
-    | 'amex' | 'corum' | 'sofidy' | 'premiere-brique' | 'louve' | 'caisse-epargne' | 'banque-populaire' | 'lbp' | 'bnp' | 'cmes' | 'natixis' | 'cic'
+  providerType: 'bank' | 'exchange' | 'wallet' | 'tr' | 'finary' | 'revolut' | 'degiro'
+    | 'ibkr' | 'simplefin' | 'wise' | 'yomoni' | 'louve' | (typeof SIDECAR_PROVIDER_TO_CONNECTOR_ID)[SidecarProviderId]
+  syncSidecar?: ReturnType<typeof useProviderSync>['mutate']
+  retryStatus?: () => void
+  failureCode?: string
+  lastFailedAt?: string | null
   name: string
   status: string
   lastSyncedAt: string | null
@@ -123,6 +125,18 @@ type SyncConnection = {
   canReconnect?: boolean
 }
 
+type SessionProvider = Pick<SyncConnection,
+  'name' | 'lastSyncedAt' | 'lastFailedAt' | 'syncSidecar' | 'retryStatus' | 'failureCode' | 'running' | 'canReconnect'
+> & {
+  type: SyncConnection['providerType']
+  provider: string | null
+  ownsAccount?: (account: Account) => boolean
+  active: boolean
+  failed: boolean
+  reauth?: boolean
+  isLoading?: boolean
+  hasSession?: boolean
+}
 
 const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{ className?: string }>> = {
   bank: Bank,
@@ -155,33 +169,6 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
   cic: PiggyBank,
 }
 
-/** Which Sync-page tab each provider re-authenticates on. */
-const REAUTH_TAB: Partial<Record<SyncConnection['providerType'], string>> = {
-  amundi: 'amundi',
-  fortuneo: 'fortuneo',
-  bourso: 'bourso',
-  'bourse-direct': 'bourse-direct',
-  degiro: 'degiro',
-  ibkr: 'ibkr',
-  saxo: 'saxo',
-  simplefin: 'simplefin',
-  yomoni: 'yomoni',
-  wise: 'wise',
-  amex: 'amex',
-  corum: 'corum',
-  sofidy: 'sofidy',
-  'premiere-brique': 'premiere-brique',
-  louve: 'louve',
-  'caisse-epargne': 'caisse-epargne',
-  'banque-populaire': 'banque-populaire',
-  lbp: 'lbp',
-  bnp: 'bnp',
-  cmes: 'cmes',
-  natixis: 'natixis',
-  cic: 'cic',
-  finary: 'finary',
-}
-
 /**
  * The Sync-page tab a row's button opens instead of syncing in place, or undefined when the
  * row syncs inline. Single source of truth for both the row button (`handleSync`) and the
@@ -192,7 +179,8 @@ const REAUTH_TAB: Partial<Record<SyncConnection['providerType'], string>> = {
  */
 function ownTab(c: SyncConnection, revolutReady: boolean): string | undefined {
   if (c.providerType === 'finary') return 'finary'
-  if (c.needsReauth && REAUTH_TAB[c.providerType]) return REAUTH_TAB[c.providerType]
+  // Session connector ids are their tab slugs. Enable Banking reconnects inline.
+  if (c.needsReauth && c.providerType !== 'bank') return c.providerType
   if (c.providerType === 'revolut' && !revolutReady) return 'revolut'
   return undefined
 }
@@ -225,6 +213,57 @@ function isJobRunning(syncStatus: string | undefined): boolean {
   return syncStatus === 'QUEUED' || syncStatus === 'RUNNING'
 }
 
+function sessionDates(status: SidecarSessionStatus | undefined) {
+  // Older backends only expose the completion time. It proves a successful
+  // import only when the corresponding job actually succeeded.
+  return {
+    lastSyncedAt: status?.lastSuccessfulSyncAt
+      ?? (status?.syncStatus === 'SUCCESS' ? status.lastSyncCompletedAt : null) ?? null,
+    lastFailedAt: status?.syncStatus === 'FAILED' ? status.lastSyncCompletedAt : null,
+  }
+}
+
+function SyncTime({ label, at }: { label: string, at: string }) {
+  const { t } = useTranslation()
+  return (
+    <p className="text-sm text-muted-foreground">
+      {t('common.labelColon', { label })}{' '}
+      <time aria-label={label} dateTime={at} title={formatDateTime(at)}>{formatTimeAgo(at)}</time>
+    </p>
+  )
+}
+
+// Keep one mutation observer per bank. Sharing one observer across a batch would
+// only run the last mutate call's callbacks, leaving the other rows spinning.
+function useSidecarRow(
+  id: SidecarProviderId,
+  name: string,
+  provider: string | null = name,
+  ownsAccount?: (account: Account) => boolean,
+): SessionProvider {
+  const { data, isLoading, isError, error, refetch } = useProviderStatus(id)
+  const { mutate } = useProviderSync(id)
+  const unavailable = !data && isError
+  const failed = data?.syncStatus === 'FAILED'
+  return {
+    type: SIDECAR_PROVIDER_TO_CONNECTOR_ID[id], name, provider, ownsAccount,
+    active: data?.isActive === true,
+    isLoading,
+    // A failed status GET gives no evidence that the bank wants a fresh login.
+    retryStatus: unavailable ? () => { void refetch() } : undefined,
+    // A first import can fail before the connector has created a single account.
+    hasSession: data != null && (data.syncStatus !== 'IDLE'
+      || ('savedIdentifier' in data && data.savedIdentifier != null)),
+    canReconnect: data != null && 'canReconnect' in data && data.canReconnect === true,
+    ...sessionDates(data),
+    failed,
+    failureCode: unavailable ? extractTypedErrorCode(error)
+      : failed ? sanitizeConnectorErrorCode(data.lastSyncError) : undefined,
+    running: isJobRunning(data?.syncStatus),
+    syncSidecar: mutate,
+  }
+}
+
 interface SyncAllModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -249,30 +288,14 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const { data: exchanges, isLoading: exchangesLoading } = useCryptoExchangeStatuses()
   const { data: wallets, isLoading: walletsLoading } = useCryptoWallets()
   const { data: trStatus } = useTrSessionStatus()
-  const { data: boursoStatus } = useProviderStatus("bourso")
-  const { data: caisseEpargneStatus } = useProviderStatus("caisseEpargne")
-  const { data: banquePopulaireStatus } = useProviderStatus("banquePopulaire")
-  const { data: lbpStatus } = useProviderStatus("lbp")
-  const { data: bnpStatus } = useProviderStatus("bnp")
   const { data: revolutStatus } = useRevolutStatus()
   const { data: finaryStatus } = useFinaryConnectionStatus()
-  const { data: amundiStatus } = useProviderStatus("amundi")
-  const { data: saxoStatus } = useProviderStatus("saxo")
-  const { data: fortuneoStatus } = useProviderStatus("fortuneo")
-  const { data: bourseDirectStatus } = useProviderStatus("bourseDirect")
   const { data: degiroStatus } = useDegiroSessionStatus()
   const { data: ibkrStatus } = useIbkrStatus()
   const { data: simplefinStatus } = useSimplefinStatus()
   const { data: yomoniStatus } = useYomoniStatus()
   const { data: wiseStatus } = useWiseStatus()
-  const { data: amexStatus } = useProviderStatus("amex")
-  const { data: corumStatus } = useProviderStatus("corum")
-  const { data: sofidyStatus } = useProviderStatus("sofidy")
-  const { data: premiereBriqueStatus } = useProviderStatus("premiereBrique")
   const { data: louveStatus } = useLouveStatus()
-  const { data: cmesStatus } = useProviderStatus("cmes")
-  const { data: natixisStatus } = useProviderStatus("natixis")
-  const { data: cicStatus } = useProviderStatus("cic")
   const { data: accounts } = useAccounts()
 
   // Show TR in modal if: there are active TR accounts, the session is active, or the session
@@ -290,81 +313,20 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const hasRevolutAccount = (accounts?.some(a => a.provider === 'Revolut') ?? false) || hasRevolutSession
   const revolutReady = isRevolutReady(revolutStatus)
 
-  // Mutations
-  /**
-   * The connectors that hold one session per member. Each is listed when its session is live
-   * *or* the user still has accounts from it — a dead session must stay visible and
-   * re-authenticatable rather than disappear from the list, the same rule Trade Republic
-   * already followed. `provider` is the exact string the connector stamps on the accounts it
-   * creates (see each service's PROVIDER constant). CORUM and Sofidy also match an account
-   * through its SCPI fund code: a manual SCPI they adopted keeps the provider the user typed.
-   * Banque Populaire stamps its regional bank's name, so it matches any of those labels.
-   */
-  const sessionProviders = useMemo(() => [
-    {
-      type: 'amundi' as const, name: 'Amundi', provider: 'Amundi Épargne Salariale',
-      active: amundiStatus?.isActive ?? false, lastSyncedAt: amundiStatus?.lastSyncCompletedAt ?? null,
-      failed: amundiStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(amundiStatus?.syncStatus),
-    },
-    {
-      type: 'saxo' as const, name: 'Saxo', provider: 'Saxo',
-      active: saxoStatus?.isActive ?? false, lastSyncedAt: saxoStatus?.lastSyncCompletedAt ?? null,
-      failed: saxoStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(saxoStatus?.syncStatus),
-      // A session whose first sync failed has no account yet: keep it listed to re-authenticate.
-      hasSession: saxoStatus != null && (saxoStatus.isActive || saxoStatus.syncStatus !== 'IDLE'),
-    },
-    {
-      type: 'fortuneo' as const, name: 'Fortuneo', provider: 'Fortuneo',
-      active: fortuneoStatus?.isActive ?? false, lastSyncedAt: fortuneoStatus?.lastSyncCompletedAt ?? null,
-      failed: fortuneoStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(fortuneoStatus?.syncStatus),
-    },
-    {
-      type: 'bourso' as const, name: 'BoursoBank', provider: 'BoursoBank',
-      active: boursoStatus?.isActive ?? false, lastSyncedAt: boursoStatus?.lastSyncCompletedAt ?? null,
-      failed: boursoStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(boursoStatus?.syncStatus),
-    },
-    {
-      type: 'caisse-epargne' as const, name: "Caisse d'Epargne", provider: "Caisse d'Epargne",
-      active: caisseEpargneStatus?.isActive ?? false, lastSyncedAt: caisseEpargneStatus?.lastSyncCompletedAt ?? null,
-      failed: caisseEpargneStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(caisseEpargneStatus?.syncStatus),
-    },
-    {
-      // No exact `provider`: every Banque Populaire label goes through `ownsAccount`, so a
-      // manual account carrying one (picked from the bank catalog or typed) never shows a
-      // session row: this connector never synced it.
-      type: 'banque-populaire' as const, name: 'Banque Populaire', provider: undefined,
-      ownsAccount: (a: Account) =>
-        !a.isManual && a.provider != null && BANQUE_POPULAIRE_PROVIDERS.has(a.provider),
-      active: banquePopulaireStatus?.isActive ?? false, lastSyncedAt: banquePopulaireStatus?.lastSyncCompletedAt ?? null,
-      failed: banquePopulaireStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(banquePopulaireStatus?.syncStatus),
-    },
-    {
-      type: 'lbp' as const, name: 'La Banque Postale', provider: 'La Banque Postale',
-      active: lbpStatus?.isActive ?? false, lastSyncedAt: lbpStatus?.lastSyncCompletedAt ?? null,
-      hasSession: lbpStatus != null
-        && (lbpStatus.isActive || lbpStatus.syncStatus !== 'IDLE' || lbpStatus.savedIdentifier != null),
-      failed: lbpStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(lbpStatus?.syncStatus),
-    },
-    {
-      type: 'bnp' as const, name: 'BNP Paribas / Hello bank!', provider: 'BNP Paribas',
-      active: bnpStatus?.isActive ?? false, lastSyncedAt: bnpStatus?.lastSyncCompletedAt ?? null,
-      hasSession: bnpStatus != null && (bnpStatus.isActive || bnpStatus.syncStatus !== 'IDLE'),
-      failed: bnpStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(bnpStatus?.syncStatus),
-    },
-    {
-      type: 'bourse-direct' as const, name: 'Bourse Direct', provider: 'Bourse Direct',
-      active: bourseDirectStatus?.isActive ?? false, lastSyncedAt: bourseDirectStatus?.lastSyncCompletedAt ?? null,
-      failed: bourseDirectStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(bourseDirectStatus?.syncStatus),
-    },
+  // The provider string matches the accounts the connector stamps. An adopted
+  // manual SCPI keeps its original provider, so also match its fund code.
+  const sessionProviders: SessionProvider[] = [
+    useSidecarRow('amundi', 'Amundi', 'Amundi Épargne Salariale'),
+    useSidecarRow('saxo', 'Saxo'),
+    useSidecarRow('fortuneo', 'Fortuneo'),
+    useSidecarRow('bourso', 'BoursoBank'),
+    useSidecarRow('caisseEpargne', "Caisse d'Epargne"),
+    // Manual accounts picked from the regional bank catalog are not imports.
+    useSidecarRow('banquePopulaire', 'Banque Populaire', null, a =>
+      !a.isManual && a.provider != null && BANQUE_POPULAIRE_PROVIDERS.has(a.provider)),
+    useSidecarRow('lbp', 'La Banque Postale'),
+    useSidecarRow('bnp', 'BNP Paribas / Hello bank!', 'BNP Paribas'),
+    useSidecarRow('bourseDirect', 'Bourse Direct'),
     {
       type: 'degiro' as const, name: 'DEGIRO', provider: 'DEGIRO',
       active: degiroStatus?.isActive ?? false, lastSyncedAt: degiroStatus?.lastSyncedAt ?? null,
@@ -397,33 +359,10 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       // A refused token only clears with a new one, pasted on the Wise Jars tab.
       reauth: wiseStatus?.status === 'REAUTH_REQUIRED',
     },
-    {
-      type: 'amex' as const, name: 'American Express', provider: 'American Express',
-      active: amexStatus?.isActive ?? false, lastSyncedAt: amexStatus?.lastSyncCompletedAt ?? null,
-      failed: amexStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(amexStatus?.syncStatus),
-    },
-    {
-      type: 'corum' as const, name: 'CORUM', provider: 'CORUM',
-      ownsAccount: (a: Account) => a.scpi?.corumFundCode != null,
-      active: corumStatus?.isActive ?? false, lastSyncedAt: corumStatus?.lastSyncCompletedAt ?? null,
-      failed: corumStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(corumStatus?.syncStatus),
-    },
-    {
-      type: 'sofidy' as const, name: 'Sofidy', provider: 'Sofidy',
-      ownsAccount: (a: Account) => a.scpi?.sofidyFundCode != null,
-      active: sofidyStatus?.isActive ?? false, lastSyncedAt: sofidyStatus?.lastSyncCompletedAt ?? null,
-      failed: sofidyStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(sofidyStatus?.syncStatus),
-    },
-    {
-      type: 'premiere-brique' as const, name: 'La Première Brique', provider: 'La Première Brique',
-      active: premiereBriqueStatus?.isActive ?? false, lastSyncedAt: premiereBriqueStatus?.lastSyncCompletedAt ?? null,
-      hasSession: premiereBriqueStatus != null && premiereBriqueStatus.syncStatus !== 'IDLE',
-      failed: premiereBriqueStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(premiereBriqueStatus?.syncStatus),
-    },
+    useSidecarRow('amex', 'American Express'),
+    useSidecarRow('corum', 'CORUM', 'CORUM', a => a.scpi?.corumFundCode != null),
+    useSidecarRow('sofidy', 'Sofidy', 'Sofidy', a => a.scpi?.sofidyFundCode != null),
+    useSidecarRow('premiereBrique', 'La Première Brique'),
     {
       type: 'louve' as const, name: 'Louve Invest', provider: 'Louve Invest',
       ownsAccount: (a: Account) => a.scpi?.louveFundCode != null,
@@ -432,33 +371,11 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       // A refused grant only clears with a new consent, given from the Louve Invest tab.
       reauth: louveStatus?.status === 'REAUTH_REQUIRED',
     },
-    {
-      type: 'cmes' as const, name: 'Crédit Mutuel / CIC Épargne Salariale', provider: 'Crédit Mutuel Épargne Salariale',
-      active: cmesStatus?.isActive ?? false, lastSyncedAt: cmesStatus?.lastSyncCompletedAt ?? null,
-      // A stored session is never IDLE (it is queued as it is created): an expired one is kept
-      // even before its first sync created an account, so the saver can reconnect from here.
-      hasSession: cmesStatus != null && cmesStatus.syncStatus !== 'IDLE',
-      failed: cmesStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(cmesStatus?.syncStatus),
-    },
-    {
-      type: 'natixis' as const, name: 'Natixis Interépargne', provider: 'Natixis Interépargne',
-      active: natixisStatus?.isActive ?? false, lastSyncedAt: natixisStatus?.lastSyncCompletedAt ?? null,
-      hasSession: natixisStatus != null && natixisStatus.syncStatus !== 'IDLE',
-      failed: natixisStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(natixisStatus?.syncStatus),
-    },
-    {
-      // Crédit Mutuel accounts are not matched by provider: Enable Banking names its own the
-      // same, so only a stored session lists the row for that bank.
-      type: 'cic' as const, name: 'CIC / Crédit Mutuel (livrets)', provider: 'CIC',
-      active: cicStatus?.isActive ?? false, lastSyncedAt: cicStatus?.lastSyncCompletedAt ?? null,
-      hasSession: cicStatus != null && cicStatus.syncStatus !== 'IDLE',
-      failed: cicStatus?.syncStatus === 'FAILED',
-      running: isJobRunning(cicStatus?.syncStatus),
-      canReconnect: cicStatus?.canReconnect === true,
-    },
-  ], [cicStatus, cmesStatus, natixisStatus, amexStatus, corumStatus, sofidyStatus, premiereBriqueStatus, louveStatus, amundiStatus, saxoStatus, fortuneoStatus, boursoStatus, caisseEpargneStatus, banquePopulaireStatus, lbpStatus, bnpStatus, bourseDirectStatus, degiroStatus, ibkrStatus, simplefinStatus, wiseStatus, yomoniStatus])
+    useSidecarRow('cmes', 'Crédit Mutuel / CIC Épargne Salariale', 'Crédit Mutuel Épargne Salariale'),
+    useSidecarRow('natixis', 'Natixis Interépargne'),
+    // Crédit Mutuel also names Enable Banking accounts. Only match CIC by name.
+    useSidecarRow('cic', 'CIC / Crédit Mutuel (livrets)', 'CIC'),
+  ]
 
   const retryBankMutation     = useRetryBankSync()
   const reconnectBankMutation = useReconnectBankSync()
@@ -468,15 +385,6 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const initiateTrMutation   = useInitiateTrAuth()
   const reconnectTrMutation  = useReconnectTrAuth()
   const completeTrMutation   = useCompleteTrAuth()
-  const syncBoursoMutation   = useProviderSync("bourso")
-  const syncCaisseEpargneMutation = useProviderSync("caisseEpargne")
-  const syncBanquePopulaireMutation = useProviderSync("banquePopulaire")
-  const syncLbpMutation = useProviderSync("lbp")
-  const syncBnpMutation = useProviderSync("bnp")
-  const syncAmundiMutation       = useProviderSync("amundi")
-  const syncSaxoMutation         = useProviderSync("saxo")
-  const syncFortuneoMutation     = useProviderSync("fortuneo")
-  const syncBourseDirectMutation = useProviderSync("bourseDirect")
   const syncDegiroMutation       = useSyncDegiro()
   const syncIbkrMutation         = useSyncIbkr()
   const syncSimplefinMutation    = useSyncSimplefin()
@@ -484,14 +392,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const syncWiseMutation         = useSyncWise()
   const startRevolutMutation     = useStartRevolutSync()
   const confirmRevolutMutation   = useConfirmRevolutSync()
-  const syncAmexMutation         = useProviderSync("amex")
-  const syncCorumMutation        = useProviderSync("corum")
-  const syncSofidyMutation       = useProviderSync("sofidy")
-  const syncPremiereBriqueMutation = useProviderSync("premiereBrique")
   const syncLouveMutation        = useSyncLouve()
-  const syncCmesMutation = useProviderSync("cmes")
-  const syncNatixisMutation = useProviderSync("natixis")
-  const syncCicMutation = useProviderSync("cic")
 
   // Track syncing state per connection
   const [syncingIds, setSyncingIds] = useState<Set<string>>(new Set())
@@ -511,7 +412,10 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const [trAuthError, setTrAuthError] = useState<string | null>(null)
 
   // Per-connection sync/retry errors, keyed by connection id
-  const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
+  const [rowErrors, setRowErrors] = useState<Record<string, string | {
+    code: string
+    completedAt: string | null
+  }>>({})
 
   // Remembered-Revolut in-place sync: a discovery job runs in the background (202 + progress),
   // polled until it finishes, then everything found is confirmed. Mirrors RevolutTab's quick sync.
@@ -528,7 +432,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     || reconnectBankMutation.isPending
     // A sidecar or Trade Republic sync answers QUEUED at once and keeps running server-side: keep
     // the status hooks mounted until it ends so they refresh the account views when it completes.
-    || sessionProviders.some((p) => p.running)
+    || sessionProviders.some(p => p.running)
     || isJobRunning(trStatus?.syncStatus)
 
   useEffect(() => {
@@ -541,106 +445,115 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
 
   const isLoading = banksLoading || exchangesLoading || walletsLoading
 
-  // Build unified connections list. Memoized so its identity is stable
-  // across renders — otherwise it would invalidate the useCallback hooks
-  // below (and the compiler's exhaustive-deps check) on every render.
-  const connections = useMemo<SyncConnection[]>(() => {
-    const list: SyncConnection[] = []
-    if (banks) {
-      banks
-        .filter(b => b.status !== 'CREATED')
-        .forEach(b => {
-          const noAccounts = b.errorCode === 'ENABLE_BANKING_NO_ACCOUNTS'
-          list.push({
-            id: `bank-${b.id}`,
-            providerType: 'bank',
-            name: b.institutionName,
-            status: noAccounts ? 'NO_ACCOUNTS' : b.status,
-            lastSyncedAt: b.lastSyncedAt,
-            syncId: b.id,
-            needsReauth: noAccounts,
-          })
-        })
-    }
-    if (exchanges) {
-      exchanges.forEach(e => {
-        list.push({
-          id: `exchange-${e.id}`,
-          providerType: 'exchange',
-          name: e.exchangeType,
-          status: e.status,
-          lastSyncedAt: e.lastSyncedAt,
-          syncId: e.id,
+  const connections: SyncConnection[] = []
+  if (banks) {
+    banks
+      .filter(b => b.status !== 'CREATED')
+      .forEach(b => {
+        const noAccounts = b.errorCode === 'ENABLE_BANKING_NO_ACCOUNTS'
+        connections.push({
+          id: `bank-${b.id}`,
+          providerType: 'bank',
+          name: b.institutionName,
+          status: noAccounts ? 'NO_ACCOUNTS' : b.status,
+          lastSyncedAt: b.lastSyncedAt,
+          syncId: b.id,
+          needsReauth: noAccounts,
         })
       })
-    }
-    if (wallets) {
-      wallets.forEach(w => {
-        list.push({
-          id: `wallet-${w.id}`,
-          providerType: 'wallet',
-          name: w.label || `${w.chain} - ${w.address.slice(0, 8)}...`,
-          status: 'CONNECTED',
-          lastSyncedAt: w.lastSyncedAt,
-          syncId: w.id,
-        })
+  }
+  if (exchanges) {
+    exchanges.forEach(e => {
+      connections.push({
+        id: `exchange-${e.id}`,
+        providerType: 'exchange',
+        name: e.exchangeType,
+        status: e.status,
+        lastSyncedAt: e.lastSyncedAt,
+        syncId: e.id,
       })
-    }
-    // Show TR when user has a TR account, regardless of session status
-    if (hasTrAccount) {
-      const trAccount = accounts?.find(a => a.provider === 'Trade Republic')
-      list.push({
-        id: 'tr',
-        providerType: 'tr',
-        name: 'Trade Republic',
-        status: trStatus?.isActive ? 'active' : 'SESSION_EXPIRED',
-        lastSyncedAt: trAccount?.lastSyncedAt ?? null,
+    })
+  }
+  if (wallets) {
+    wallets.forEach(w => {
+      connections.push({
+        id: `wallet-${w.id}`,
+        providerType: 'wallet',
+        name: w.label || `${w.chain} - ${w.address.slice(0, 8)}...`,
+        status: 'CONNECTED',
+        lastSyncedAt: w.lastSyncedAt,
+        syncId: w.id,
       })
-    }
-    for (const provider of sessionProviders) {
-      const hasAccount = accounts?.some(a =>
-        (provider.provider !== undefined && a.provider === provider.provider)
-        || ('ownsAccount' in provider && provider.ownsAccount?.(a) === true)) ?? false
-      const hasSession = 'hasSession' in provider && provider.hasSession === true
-      if (!provider.active && !hasSession && !hasAccount) continue
-      list.push({
-        id: provider.type,
-        providerType: provider.type,
-        name: provider.name,
-        // A failed run is reported as such rather than as "active": the session may well still
-        // be live, but a row that reads healthy while its last sync errored is the state a
-        // user never thinks to look into.
-        status: provider.failed ? 'FAILED' : provider.active ? 'active' : 'SESSION_EXPIRED',
-        lastSyncedAt: provider.lastSyncedAt,
-        // A failure is not automatically a credential problem -- a Flex outage or a rate limit
-        // clears on its own -- so a failed-but-live session keeps its retry button. Only a
-        // session that is gone, or one the provider explicitly flags, goes to its tab.
-        needsReauth: !provider.active || provider.reauth === true,
-        canReconnect: provider.canReconnect,
-        running: 'running' in provider && provider.running === true,
-      })
-    }
-    if (hasRevolutAccount) {
-      const revolutAccount = accounts?.find(a => a.provider === 'Revolut')
-      list.push({
-        id: REVOLUT_CONNECTION_ID,
-        providerType: 'revolut',
-        name: 'Revolut',
-        status: revolutReady ? 'active' : 'SESSION_EXPIRED',
-        lastSyncedAt: revolutAccount?.lastSyncedAt ?? revolutStatus?.lastSyncedAt ?? null,
-      })
-    }
-    if (finaryStatus?.connected) {
-      list.push({
-        id: 'finary',
-        providerType: 'finary',
-        name: 'Finary',
-        status: finaryStatus.status || 'CONNECTED',
-        lastSyncedAt: finaryStatus.lastSyncedAt,
-      })
-    }
-    return list
-  }, [banks, exchanges, wallets, hasTrAccount, accounts, trStatus?.isActive, hasRevolutAccount, revolutReady, revolutStatus?.lastSyncedAt, finaryStatus, sessionProviders])
+    })
+  }
+  // Show TR when user has a TR account, regardless of session status
+  if (hasTrAccount) {
+    const trAccount = accounts?.find(a => a.provider === 'Trade Republic')
+    connections.push({
+      id: 'tr',
+      providerType: 'tr',
+      name: 'Trade Republic',
+      status: !trStatus?.isActive ? 'SESSION_EXPIRED' : trStatus.syncStatus === 'FAILED' ? 'FAILED' : 'active',
+      failureCode: trStatus?.syncStatus === 'FAILED' ? sanitizeConnectorErrorCode(trStatus.lastSyncError) : undefined,
+      running: isJobRunning(trStatus?.syncStatus),
+      ...(hasTrSession ? sessionDates(trStatus) : { lastSyncedAt: trAccount?.lastSyncedAt ?? null }),
+    })
+  }
+  for (const provider of sessionProviders) {
+    if (provider.isLoading) continue
+    const hasAccount = accounts?.some(a =>
+      (provider.provider !== null && a.provider === provider.provider)
+      || provider.ownsAccount?.(a) === true) ?? false
+    if (!provider.active && !provider.hasSession && !hasAccount) continue
+    // A rejected request has no job of its own. Stop showing it once a later
+    // background run takes over, even if the member never clicked Retry.
+    const request = rowErrors[provider.type]
+    const completedAt = provider.lastFailedAt ?? provider.lastSyncedAt
+    const requestCode = !provider.running && typeof request === 'object' && request.completedAt === completedAt
+      ? request.code : undefined
+    const failureCode = requestCode ?? provider.failureCode
+    const { retryStatus } = provider
+    // A live session can have a failed job. Only a rejected session or an
+    // explicit provider instruction should lead the user through login again.
+    const needsReauth = !retryStatus && (!provider.active || provider.reauth === true
+      || failureCode === 'SESSION_EXPIRED' || failureCode === 'INVALID_SESSION_STATE')
+    let status = provider.active ? 'active' : 'SESSION_EXPIRED'
+    if (provider.failed || requestCode) status = 'FAILED'
+    if (retryStatus) status = 'ERROR'
+    connections.push({
+      id: provider.type,
+      providerType: provider.type,
+      name: provider.name,
+      status,
+      retryStatus,
+      lastSyncedAt: provider.lastSyncedAt,
+      needsReauth,
+      canReconnect: provider.canReconnect,
+      syncSidecar: provider.syncSidecar,
+      failureCode: failureCode ?? (provider.failed ? 'UNKNOWN' : undefined),
+      lastFailedAt: provider.lastFailedAt,
+      running: provider.running,
+    })
+  }
+  if (hasRevolutAccount) {
+    const revolutAccount = accounts?.find(a => a.provider === 'Revolut')
+    connections.push({
+      id: REVOLUT_CONNECTION_ID,
+      providerType: 'revolut',
+      name: 'Revolut',
+      status: revolutReady ? 'active' : 'SESSION_EXPIRED',
+      lastSyncedAt: revolutAccount?.lastSyncedAt ?? revolutStatus?.lastSyncedAt ?? null,
+    })
+  }
+  if (finaryStatus?.connected) {
+    connections.push({
+      id: 'finary',
+      providerType: 'finary',
+      name: 'Finary',
+      status: finaryStatus.status || 'CONNECTED',
+      lastSyncedAt: finaryStatus.lastSyncedAt,
+    })
+  }
 
   const clearRowErrorById = useCallback((id: string) => {
     setRowErrors(prev => {
@@ -672,6 +585,18 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       onError: (err: unknown) => setRowErrors(prev => ({ ...prev, [connection.id]: formatError(err) })),
     })
     const formatGeneric = (err: unknown) => formatApiError(err, t, 'common.errors.serverError')
+
+    if (connection.syncSidecar) {
+      connection.syncSidecar(undefined, {
+        onSettled: clearSyncing,
+        onSuccess: clearRowError,
+        onError: err => {
+          const code = extractTypedErrorCode(err)
+          setRowErrors(prev => ({ ...prev, [connection.id]: { code, completedAt: connection.lastFailedAt ?? connection.lastSyncedAt } }))
+        },
+      })
+      return
+    }
 
     switch (connection.providerType) {
       case 'bank':
@@ -715,33 +640,6 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
           },
         })
         break
-      case 'bourso':
-        syncBoursoMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'caisse-epargne':
-        syncCaisseEpargneMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'banque-populaire':
-        syncBanquePopulaireMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'lbp':
-        syncLbpMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'bnp':
-        syncBnpMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'amundi':
-        syncAmundiMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'saxo':
-        syncSaxoMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'fortuneo':
-        syncFortuneoMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'bourse-direct':
-        syncBourseDirectMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
       case 'degiro':
         syncDegiroMutation.mutate(undefined, rowCallbacks(formatGeneric))
         break
@@ -757,29 +655,8 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       case 'wise':
         syncWiseMutation.mutate(undefined, rowCallbacks(formatGeneric))
         break
-      case 'amex':
-        syncAmexMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'corum':
-        syncCorumMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'sofidy':
-        syncSofidyMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'premiere-brique':
-        syncPremiereBriqueMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
       case 'louve':
         syncLouveMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'cmes':
-        syncCmesMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'natixis':
-        syncNatixisMutation.mutate(undefined, rowCallbacks(formatGeneric))
-        break
-      case 'cic':
-        syncCicMutation.mutate(undefined, rowCallbacks(formatGeneric))
         break
       case 'revolut':
         // Remembered credentials: a blank body makes the backend fall back to them. The spinner
@@ -812,29 +689,13 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     syncExchangeMutation,
     syncWalletMutation,
     syncTrMutation,
-    syncBoursoMutation,
-    syncCaisseEpargneMutation,
-    syncBanquePopulaireMutation,
-    syncLbpMutation,
-    syncBnpMutation,
-    syncAmundiMutation,
-    syncSaxoMutation,
-    syncFortuneoMutation,
-    syncBourseDirectMutation,
     syncDegiroMutation,
     syncIbkrMutation,
     syncSimplefinMutation,
     syncYomoniMutation,
     syncWiseMutation,
     startRevolutMutation,
-    syncAmexMutation,
-    syncCorumMutation,
-    syncSofidyMutation,
-    syncPremiereBriqueMutation,
     syncLouveMutation,
-    syncCmesMutation,
-    syncNatixisMutation,
-    syncCicMutation,
     clearRowErrorById,
     queryClient,
     t,
@@ -888,6 +749,10 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   }, [revolutPolling, revolutProgress.data?.running])
 
   const handleSync = useCallback((connection: SyncConnection) => {
+    if (connection.retryStatus) {
+      connection.retryStatus()
+      return
+    }
     // TR without active session: open inline auth instead of syncing
     if (connection.providerType === 'tr' && !trStatus?.isActive) {
       setTrAuthError(null)
@@ -912,12 +777,12 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   // owns a surface (`ownTab`) is excluded, as is TR without a session (inline auth). Those rows
   // keep their own button. The batch calls `syncInPlace` directly, so it can never navigate.
   const isBatchSyncable = useCallback((c: SyncConnection) =>
-    !ownTab(c, revolutReady) &&
+    !c.retryStatus && !ownTab(c, revolutReady) &&
     !(c.providerType === 'bank' && c.needsReauth) &&
     !(c.providerType === 'tr' && !trStatus?.isActive)
   , [trStatus?.isActive, revolutReady])
 
-  const handleSyncAll = useCallback(() => {
+  const handleSyncAll = () => {
     connections
       .filter(isBatchSyncable)
       .forEach(connection => {
@@ -925,7 +790,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
           syncInPlace(connection)
         }
       })
-  }, [connections, syncingIds, syncInPlace, isBatchSyncable])
+  }
 
   // With only Finary rows and expired sessions in the list there is nothing for "Sync all" to
   // do, and an enabled button that quietly does nothing reads as a broken one.
@@ -1018,10 +883,8 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-lg">
         <DialogHeader className="shrink-0">
           <DialogTitle>{t('sync.all.title')}</DialogTitle>
-          <DialogDescription>
-            {connections.length > 0
-              ? t('sync.all.lastSync')
-              : t('sync.all.noConnections')}
+          <DialogDescription className="sr-only">
+            {connections.length > 0 ? t('sync.all.lastSync') : t('sync.all.noConnections')}
           </DialogDescription>
         </DialogHeader>
 
@@ -1049,11 +912,13 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
             {connections.map(connection => {
               const Icon = ProviderIcon[connection.providerType]
               const isSyncing = syncingIds.has(connection.id) || connection.running === true
+              const rowError = rowErrors[connection.id]
+              const failureCode = connection.failureCode
               const isTr = connection.providerType === 'tr'
               const isRevolut = connection.providerType === 'revolut'
               const revolutNeedsEnrolment = isRevolut && !revolutReady && revolutStatus?.webviewLoginSupported !== true
               const tab = ownTab(connection, revolutReady)
-              const actionTitle = tab
+              const actionTitle = connection.retryStatus ? t('common.retry') : tab
                 ? tab === 'finary'
                   ? t('sync.all.openFinary')
                   : tab === 'revolut'
@@ -1067,10 +932,10 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                 <Card key={connection.id} size="sm">
                   <CardContent className="flex flex-col gap-0">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <Icon className="size-5 text-muted-foreground" />
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <Icon className="size-5 shrink-0 text-muted-foreground" />
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-medium">{connection.name}</span>
                             <Badge variant={statusVariant(connection.status)} className="text-xs">
                               {connection.status === 'SESSION_EXPIRED'
@@ -1102,18 +967,18 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                               </Tooltip>
                             )}
                           </div>
-                          <p className="text-sm text-muted-foreground">
-                            {t('common.labelColon', { label: t('sync.all.lastSync') })} {formatTimeAgo(connection.lastSyncedAt)}
-                          </p>
+                          {connection.lastSyncedAt && (
+                            <SyncTime
+                              label={t(connection.syncSidecar || isTr ? 'sync.all.lastSuccess' : 'sync.all.lastSync')}
+                              at={connection.lastSyncedAt}
+                            />
+                          )}
+                          {connection.lastFailedAt && (
+                            <SyncTime label={t('sync.failure.lastAttempt')} at={connection.lastFailedAt} />
+                          )}
                           {connection.providerType === 'bank' && connection.status === 'NO_ACCOUNTS' && (
                             <p className="text-sm text-foreground">
                               {t('sync.banks.noAccountsError')}
-                            </p>
-                          )}
-                          {rowErrors[connection.id] && (
-                            <p className="flex items-center gap-1.5 text-sm text-destructive">
-                              <Warning className="size-3 shrink-0" />
-                              {rowErrors[connection.id]}
                             </p>
                           )}
                         </div>
@@ -1194,6 +1059,20 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                       </div>
                     </div>
 
+                    {typeof rowError === 'string' ? (
+                      <p className="mt-2 flex items-center gap-1.5 text-sm text-destructive">
+                        <Warning className="size-3 shrink-0" />
+                        {rowError}
+                      </p>
+                    ) : failureCode && !isSyncing && !(isTr && trAuthStep !== 'idle') && (
+                      <ConnectorDiagnostic
+                        key={failureCode}
+                        code={failureCode}
+                        statusUnavailable={!!connection.retryStatus}
+                        reconnect={connection.needsReauth || (isTr && !trStatus?.isActive)}
+                      />
+                    )}
+
                     {/* TR inline auth form */}
                     {isTr && trAuthStep !== 'idle' && !trStatus?.isActive && (
                       <div className="mt-3 border-t pt-3">
@@ -1217,41 +1096,20 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                                 <p className="font-mono text-sm" data-testid="tr-modal-masked-phone">{trMaskedPhone}</p>
                               </div>
                             ) : (
-                              <div className="space-y-1">
-                                <Label htmlFor="tr-modal-phone">
-                                  <DeviceMobile className="size-3 inline-block mr-1" />
-                                  {t('sync.tr.phone')}
-                                </Label>
-                                <Input
-                                  id="tr-modal-phone"
-                                  type="tel"
-                                  value={trPhone}
-                                  onChange={e => setTrPhone(e.target.value)}
-                                  placeholder="+49..."
-                                  required
-                                />
-                              </div>
-                            )}
-                            <div className="space-y-1">
-                              <Label htmlFor="tr-modal-pin">
-                                <Lock className="size-3 inline-block mr-1" />
-                                {t('sync.tr.pin')}
-                              </Label>
-                              <Input
-                                id="tr-modal-pin"
-                                type="password"
-                                value={trPin}
-                                onChange={e => setTrPin(e.target.value)}
-                                maxLength={TR_PIN_MAX_LENGTH}
-                                autoComplete="current-password"
-                                required
+                              <ConnectorField
+                                id="tr-modal-phone" kind="phone" label={t('sync.tr.phone')} placeholder="+49..."
+                                value={trPhone} onChange={setTrPhone}
                               />
-                            </div>
+                            )}
+                            <ConnectorField
+                              id="tr-modal-pin" kind="password" label={t('sync.tr.pin')} maxLength={TR_PIN_MAX_LENGTH}
+                              value={trPin} onChange={setTrPin}
+                            />
                             <div className="flex gap-2">
-                              <Button type="submit" size="sm" disabled={initiateTrMutation.isPending || reconnectTrMutation.isPending}>
-                                {(initiateTrMutation.isPending || reconnectTrMutation.isPending) && <CircleNotch className="size-3 animate-spin" />}
-                                {t('sync.tr.connect')}
-                              </Button>
+                              <ConnectorSubmit
+                                busy={initiateTrMutation.isPending || reconnectTrMutation.isPending}
+                                label={t('sync.tr.connect')} layout="compact"
+                              />
                               <Button type="button" size="sm" variant="outline" onClick={resetTrAuth}>
                                 {t('common.cancel')}
                               </Button>
@@ -1263,30 +1121,16 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                         )}
                         {trAuthStep === 'tan' && (
                           <form onSubmit={handleTrComplete} className="space-y-3">
-                            <div className="space-y-1">
-                              <Label htmlFor="tr-modal-tan">
-                                <ShieldCheck className="size-3 inline-block mr-1" />
-                                {trAuthenticator ? t('sync.tr.authenticatorCode') : t('sync.tr.tan')}
-                              </Label>
-                              {trAuthenticator && (
-                                <p className="text-sm text-muted-foreground">{t('sync.tr.authenticatorPrompt')}</p>
-                              )}
-                              <Input
-                                id="tr-modal-tan"
-                                value={trTan}
-                                onChange={e => setTrTan(e.target.value.replace(/\D/g, '').slice(0, trCodeLength))}
-                                inputMode="numeric"
-                                autoComplete="one-time-code"
-                                maxLength={trCodeLength}
-                                autoFocus
-                                required
-                              />
-                            </div>
+                            <ConnectorField
+                              id="tr-modal-tan" kind="otp" label={trAuthenticator ? t('sync.tr.authenticatorCode') : t('sync.tr.tan')}
+                              minLength={trCodeLength} maxLength={trCodeLength} value={trTan} onChange={setTrTan} autoFocus
+                              hint={trAuthenticator ? t('sync.tr.authenticatorPrompt') : undefined}
+                            />
                             <div className="flex gap-2">
-                              <Button type="submit" size="sm" disabled={completeTrMutation.isPending || trTan.length !== trCodeLength}>
-                                {completeTrMutation.isPending && <CircleNotch className="size-3 animate-spin" />}
-                                {t('sync.tr.connect')}
-                              </Button>
+                              <ConnectorSubmit
+                                busy={completeTrMutation.isPending} disabled={trTan.length !== trCodeLength}
+                                label={t('sync.tr.connect')} layout="compact"
+                              />
                               <Button type="button" size="sm" variant="outline" onClick={resetTrAuth}>
                                 {t('common.cancel')}
                               </Button>

@@ -1229,6 +1229,9 @@
     "recurring": {
       "detect": "Detect",
       "add": "Add",
+      "edit": "Edit recurring payment",
+      "showAmount": "Show amount",
+      "hideAmount": "Hide amount",
       "subtitle": "Subscriptions and recurring payments.",
       "series": "Subscriptions and recurring",
       "upcoming": "Upcoming payments",
@@ -1441,6 +1444,21 @@
     }
   },
   "sync": {
+    "failure": {
+      "statusUnavailable": "Could not check the connection. Retry to refresh its status.",
+      "code": "Technical code",
+      "lastAttempt": "Last attempt",
+      "rateLimited": "Too many attempts. Wait before trying again.",
+      "credentials": "The bank rejected your login. Check your credentials on its website before trying again.",
+      "actionRequired": "The bank needs your input. Sign in on its website, follow its instructions and try again.",
+      "reconnect": "The session is inactive. Sign in again to resume syncing.",
+      "unavailable": "The bank’s service is unavailable. Try again later.",
+      "incomplete": "The bank returned an incomplete portfolio. Check your investments on its website and try again.",
+      "formatChanged": "The data format has changed. Report the problem from the connector tab.",
+      "invalidData": "The bank returned inconsistent data. Try again later and report the problem if it persists.",
+      "internal": "Picsou could not finish the import. Try again and report the problem if it persists.",
+      "unknown": "The sync failed for an unknown reason. Try again and report the problem if it persists."
+    },
     "title": "Synchronization",
     "reportProblem": {
       "action": "Report this problem",
@@ -1909,6 +1927,7 @@
       "syncAll": "Sync all",
       "syncing": "Syncing...",
       "noConnections": "No active sync connections",
+      "lastSuccess": "Last successful sync",
       "lastSync": "Last sync",
       "openFinary": "Open Finary page to sync",
       "openRevolut": "Open the Revolut page to connect",
@@ -1983,7 +2002,7 @@
       "disconnectConfirmAction": "Delete the stored session",
       "noSession": "No active session",
       "sessionActive": "Session active",
-      "scope": "Syncs your Caisse d'Epargne current accounts, Livret A, LDDS, PEL, LEP, PER (with its funds when the insurer details are available), life insurance, personal loans and cards on demand. Only the session and your identifier are kept, encrypted; never your password. Contracts Picsou cannot import are listed but never created.",
+      "scope": "Syncs your Caisse d'Epargne current accounts, Livret A, LDDS, PEL, LEP, PER (with its funds when the insurer details are available), life insurance, personal loans and cards. Picsou syncs on schedule while your session is valid. Sign in again if it expires. Picsou encrypts your session and identifier and never stores your password. Contracts Picsou cannot import are listed but never created.",
       "notice": {
         "neverStored": "Picsou never sees or stores your password. You click it on the bank's keypad yourself; only the positions of the keys are sent, once.",
         "noRetry": "Picsou never retries a sign-in. If it fails, nothing is sent again until you submit the form yourself.",
@@ -2038,7 +2057,7 @@
       "disconnectConfirmAction": "Delete the stored session",
       "noSession": "No active session",
       "sessionActive": "Session active",
-      "scope": "Syncs your Banque Populaire current accounts, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, term deposits, cooperative shares, PER, and personal and home loans on demand. Only the session and your identifier are kept, encrypted; never your password. Contracts Picsou cannot import are listed but never created.",
+      "scope": "Syncs your Banque Populaire current accounts, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, term deposits, cooperative shares, PER, and personal and home loans. Picsou syncs on schedule while your session is valid. Sign in again if it expires. Picsou encrypts your session and identifier and never stores your password. Contracts Picsou cannot import are listed but never created.",
       "notice": {
         "neverStored": "Picsou never sees or stores your password. You click it on the bank's keypad yourself; only the positions of the keys are sent, once.",
         "noRetry": "Picsou never retries a sign-in. If it fails, nothing is sent again until you submit the form yourself.",
@@ -2092,7 +2111,7 @@
       "disconnectConfirmAction": "Delete the stored session",
       "noSession": "No active session",
       "sessionActive": "Session active",
-      "scope": "Syncs your La Banque Postale current account and savings books (Livret A, LDDS, LEP, Compte sur livret) on demand. Only the session is kept, encrypted.",
+      "scope": "Picsou syncs your La Banque Postale current account and savings accounts (Livret A, LDDS, LEP, Compte sur livret) on demand and on schedule while your session is valid. When it expires, sign in again and approve the login in the bank’s app.",
       "notice": {
         "neverStored": "Picsou never sees or stores your password. You click your six digits yourself on the bank's shuffled keypad; only the key positions are sent, once.",
         "noRetry": "Picsou never retries a sign-in. If it fails, nothing is sent again until you submit the form yourself.",
@@ -2132,11 +2151,13 @@
     },
     "degiro": {
       "title": "DEGIRO",
+      "scope": "Picsou checks your portfolio on schedule while your session is valid. If DEGIRO ends it before the next sync, sign in again.",
       "username": "Username",
       "password": "Password",
       "totpCode": "Authenticator code",
       "connect": "Connect",
       "sync": "Synchronize",
+      "syncing": "Syncing…",
       "clearSession": "Disconnect",
       "noSession": "No active session",
       "sessionActive": "Active session",
@@ -2382,7 +2403,7 @@
       "clearSession": "Disconnect",
       "noSession": "No active session",
       "sessionActive": "Session active",
-      "scope": "Syncs the SCPI shares in your Sofidy account, valued at the withdrawal price. A fund without an account gets one, or is linked to the SCPI account with the same name.",
+      "scope": "Scheduled syncs update your Sofidy SCPI shares at the withdrawal price while your session is valid. When it expires, sign in again with the code sent by email. For an unlinked fund, Picsou looks for an SCPI account with the same name or creates one.",
       "errors": {
         "tooManyAttempts": "Too many attempts. Please wait.",
         "invalidCredentials": "Invalid Sofidy associate code or password.",
@@ -2672,6 +2693,37 @@
     "disconnectSessionConfirm": "Disconnect this session? Already imported accounts are kept, but will no longer update automatically."
   },
   "settings": {
+    "install": {
+      "action": "Install Picsou",
+      "mobile": "Launch Picsou from your home screen.",
+      "desktop": "Open Picsou in its own window.",
+      "https": "Open Picsou at an HTTPS address with a certificate this device trusts, then try again.",
+      "ios": [
+        "In Safari, tap <strong>Share</strong>.",
+        "Choose <strong>Add to Home Screen</strong>.",
+        "Turn on <strong>Open as Web App</strong> if shown, then tap <strong>Add</strong>."
+      ],
+      "android": [
+        "In Chrome, open the <strong>More</strong> menu.",
+        "Tap <strong>Install and create shortcut</strong> or <strong>Add to Home screen</strong>.",
+        "Choose <strong>Install</strong> and confirm."
+      ],
+      "edge": [
+        "Open this page in <strong>Microsoft Edge</strong>.",
+        "Click the install icon in the address bar. You can also open <strong>More tools</strong>, then <strong>Apps</strong> in the Edge menu.",
+        "Select <strong>Install</strong> and confirm."
+      ],
+      "chrome": [
+        "In Chrome, open the <strong>More</strong> menu.",
+        "Choose <strong>Cast, save, and share</strong>, then <strong>Install page as app</strong>.",
+        "Select <strong>Install</strong> to confirm."
+      ],
+      "mac": [
+        "Open this page in <strong>Safari</strong>.",
+        "In the <strong>File</strong> menu, choose <strong>Add to Dock</strong>.",
+        "Click <strong>Add</strong>."
+      ]
+    },
     "title": "Settings",
     "appearance": "Appearance",
     "language": "Language",

@@ -5,7 +5,7 @@
     "": {
       "name": "picsou",
       "dependencies": {
-        "@fontsource-variable/dm-sans": "^5.3.1",
+        "@fontsource-variable/hubot-sans": "^5.3.1",
         "@fontsource-variable/libre-franklin": "^5.3.1",
         "@hookform/resolvers": "^7.0.13",
         "@novnc/novnc": "1.7.0",
@@ -153,7 +153,7 @@
 
     "@floating-ui/utils": ["@floating-ui/utils@0.2.11", "", {}, "sha512-RiB/yIh78pcIxl6lLMG0CgBXAZ2Y0eVHqMPYugu+9U0AeT6YBeiJpf7lbdJNIugFP5SIjwNRgo4DhR1Qxi26Gg=="],
 
-    "@fontsource-variable/dm-sans": ["@fontsource-variable/dm-sans@5.3.1", "", {}, "sha512-0BcrkzE8zG/6tShi1iXIZ2HXRflTtgtKICxRGOOls/+oxrOhDRbDGdmHvRIe4DY6XcDVP6fukIQJGBSmNEygeg=="],
+    "@fontsource-variable/hubot-sans": ["@fontsource-variable/hubot-sans@5.3.1", "", {}, "sha512-YXrUUXankdrS6Ggq5TbBtOGALIBrScgJEEnTQ8IvSjJytpkhucO3AGzYg2nax/1UKaVYDtOmCGT6Ub8DaqN3Yg=="],
 
     "@fontsource-variable/libre-franklin": ["@fontsource-variable/libre-franklin@5.3.1", "", {}, "sha512-pjWTrc/QID+z7QxHO8mwSiOnRJyu1fPNm85fOQjbtOQjPRl5keeoHryOqu5zeeUx8pf45FfaImVsBzJNgvAQJg=="],
 

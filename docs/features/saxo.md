@@ -89,7 +89,8 @@ Saxo's gateway, else the relay, and only a 404 there moves on to the next one.
    reportable nor a known margin product (CFDs, FX, futures, options), such as a warrant
    (`PORTFOLIO_INCOMPLETE`). The balance must be in EUR (`Currency`), and its
    `NonMarginPositionsValue`, Saxo's own total of those lines, is sent as
-   `providerPositionsValueEur` (missing from Saxo's answer: `PORTFOLIO_INCOMPLETE`).
+   `providerPositionsValueEur` (missing from Saxo's answer, the sidecar fails with
+   `PORTFOLIO_INCOMPLETE`).
 
 The backend (`connectors/saxo/sync.rs`) checks the snapshot again (complete, no duplicate,
 supported type). A snapshot without Saxo's own total (`providerPositionsValueEur`) is
@@ -109,8 +110,9 @@ price date, then today's snapshot. A deleted account is not brought back.
 - `backend-rs/src/connectors/saxo/` — `/api/saxo/*`, queued sync, validation, write
 - `frontend/src/components/sync/SaxoPanel.tsx` — the shared `SidecarSessionPanel`, app approval and
   code retry on
-- `backend-rs/migrations/V171__saxo_sidecar_session.sql`, SQLite `V18__saxo_sidecar_session.sql` —
-  `SAXO` in the `sidecar_session` CHECKs (the SQLite rebuild keeps `skipped_accounts`)
+- `backend-rs/migrations/V172__saxo_sidecar_session.sql`, SQLite `V19__saxo_sidecar_session.sql` —
+  `SAXO` in the `sidecar_session` CHECKs (the SQLite rebuild keeps every column, including
+  `skipped_accounts` and `last_successful_sync_at`)
 
 ## Technical choices
 

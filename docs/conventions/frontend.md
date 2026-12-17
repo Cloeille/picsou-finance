@@ -107,12 +107,21 @@ copying hooks. For a standard provider:
    argument: copy it only for a provider with the same API.
 4. Add the slug to `BANK_CONNECTOR_IDS` and a key to `SIDECAR_PROVIDER_TO_CONNECTOR_ID` in
    `frontend/src/lib/connector-report.ts`. Type-checking fails until both exist.
-5. Mount `SidecarSessionPanel` (`frontend/src/components/sync/SidecarSessionPanel.tsx`) with a
-   `translationPrefix` of `sync.<id>`. Add the `sync.<id>.*` keys to every file in `frontend/src/i18n/locales/`.
-6. Add the provider to Sync all by hand in `frontend/src/components/sync/SyncAllModal.tsx`: a
-   `useProviderStatus('<id>')`, a row in the provider list, a `useProviderSync('<id>')` and its case in
-   the sync dispatch (copy every `amundi` entry of that file; `cic` also reads `canReconnect`, which a
-   standard status does not have). Without it the provider never appears in Sync all.
+5. Mount `SidecarSessionPanel` with `translationPrefix="sync.<id>"`. Set the
+   `panelFields` entry in `providers.ts` from the backend validators. For example,
+   Fortuneo uses `otp: [6, 6]` and Natixis uses `otp: [4, 12]`. Provide the translations
+   in all four locales. For a custom challenge, reuse `ConnectorField`, `ConnectorSubmit`
+   and `ConnectorSessionActions` from `components/sync/ConnectorControls.tsx` around it.
+   Keep the bank's keypad positions and pending challenge in the component.
+6. In `components/sync/SyncAllModal.tsx`, add the icon and one unconditional
+   `useSidecarRow('<id>', 'Display name')` call. Supply a third argument if the
+   account provider differs from the display name. The connector slug is the tab id.
+   The hook handles status, polling, retries and batch dispatch.
+7. For a new error, check the code allowlist in `lib/connector-report.ts` and the
+   message and recovery action in `features/sync/sidecar-errors.ts`. Use
+   `useSidecarErrors` and `ConnectorErrorCard` for custom sidecar panels. Test a
+   queued import that later fails, recovery and an unexpected response on synthetic data.
+   The Sync all batch test checks that each registered provider gets exactly one request.
 
 `SidecarProviderId` is derived from the `sidecarProviders` keys: do not declare a separate ID type.
 
@@ -146,7 +155,7 @@ Routes are declared in `frontend/src/app/routes.tsx`, lazy page components in `f
 ### Tailwind CSS v4
 
 - Theme tokens (light and dark) and the radius scale live in `frontend/src/index.css`.
-- Fonts: **Libre Franklin Variable** (`@fontsource-variable/libre-franklin`, `--font-heading`) for the logo and headings, and **DM Sans Variable** (`@fontsource-variable/dm-sans`, `--font-sans` / `--font-mono`) for everything else (body text, tabular amounts, buttons, inputs, tables, charts). Never add a third family or load remote CDN fonts.
+- Fonts: **Libre Franklin Variable** (`@fontsource-variable/libre-franklin`, `--font-heading`) for the logo and headings, and **Picsou Text** (`--font-sans` / `--font-mono`) for everything else (body text, tabular amounts, buttons, inputs, tables, charts): Hubot Sans Variable (`@fontsource-variable/hubot-sans`) letters with Libre Franklin figures, declared in `index.css`. Never add a third family or load remote CDN fonts.
 
 ### shadcn/ui
 
@@ -163,7 +172,7 @@ Text inputs, text buttons, tabs, dropdown menus, segmented controls, and pill fi
 
 Avoid local `h-6`, `h-7`, `h-8`, `h-9`, `text-xs`, or narrow `px-2` overrides for text controls, and never re-pill a control with a `rounded-full` className that overrides the shadcn `Button`/`Tabs` primitive. OTP slots should follow the same readable `h-10` control rhythm unless a dense, space-constrained surface has a documented reason to shrink them. Reserve smaller sizing for pure icon buttons, badges, dense table data, chart labels, and non-interactive metadata.
 
-On phones (below `sm`), nothing may be wider than the card that holds it; `e2e/mobile-layout.spec.ts` checks the main pages at 360px. A segmented control stretches to the full width with equal items (`flex-1 basis-0 px-4`), with its label above it, until its card is wide enough for the desktop row. Key that switch to the card's width with a container query (`@container` + `@xl:flex-none @xl:px-8`, as on the Settings page), not to the viewport: from 768px the sidebar takes a third of the screen. A card header with toggles or buttons uses `flex-wrap` so they drop under the title. A tab or filter strip that does not fit stays on one row inside `ScrollStrip` (`components/shared/ScrollStrip.tsx`), which fades the edge that hides more items and scrolls the active one (`aria-selected`, `aria-current` or `aria-pressed`) into view. Pass it the live selection as `activeKey` (control the `Tabs` value; a `defaultValue` never changes), and do not strip its built-in `-m-1 p-1`: that is the room the 4px focus ring needs inside the overflow. The strip re-reveals the active item when it changes width, but not after a swipe when only its content grows. Titles wrap (`line-clamp-2`) rather than `truncate` when the name is what the user came to read.
+On phones (below `sm`), nothing may be wider than the card that holds it; `e2e/mobile-layout.spec.ts` checks the main pages at 360px. A segmented control stretches to the full width with equal items (`flex-1 basis-0 px-4`), with its label above it, until its card is wide enough for the desktop row. Key that switch to the card's width with a container query (`@container` + `@xl:flex-none @xl:px-8`, as on the Settings page), not to the viewport: from 768px the sidebar takes a third of the screen. The same goes for a grid of cards or figures in the content column: put `@container` on the page, tab or list root and set the columns with `@[36rem]:grid-cols-3`, not `sm:grid-cols-3`. A cell that spans the row takes the same query, because a viewport `sm:col-span-2` in a one-column grid opens an implicit second column. Viewport breakpoints stay right for dialogs and sheets, which take the screen's width. A card header with toggles or buttons uses `flex-wrap` so they drop under the title. A tab or filter strip that does not fit stays on one row inside `ScrollStrip` (`components/shared/ScrollStrip.tsx`), which fades the edge that hides more items and scrolls the active one (`aria-selected`, `aria-current` or `aria-pressed`) into view. Pass it the live selection as `activeKey` (control the `Tabs` value; a `defaultValue` never changes), and do not strip its built-in `-m-1 p-1`: that is the room the 4px focus ring needs inside the overflow. The strip re-reveals the active item when it changes width, but not after a swipe when only its content grows. Titles wrap (`line-clamp-2`) rather than `truncate` when the name is what the user came to read.
 
 `Label` and `CardDescription` are app-wide readable primitives (`text-sm`). Do not shrink form labels or section descriptions locally unless the element is truly dense metadata rather than an input label.
 

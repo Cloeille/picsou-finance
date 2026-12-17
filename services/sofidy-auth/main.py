@@ -34,7 +34,7 @@ from typing import Any, Literal
 
 import httpx
 from fastapi import HTTPException
-from picsou_sidecar import PendingStore, configure_logging, create_app, safe
+from picsou_sidecar import PendingStore, configure_logging, create_app, safe, upstream_unavailable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from positions_parser import (
@@ -235,7 +235,7 @@ def _is_logged_in(page: str) -> bool:
 async def _home(client: httpx.AsyncClient) -> str:
     response = await client.get(HOME_PATH)
     if response.status_code != 200:
-        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+        raise upstream_unavailable(response.status_code, has_retry_after="retry-after" in response.headers)
     return response.text
 
 
@@ -398,7 +398,7 @@ async def positions(req: SessionRequest) -> SnapshotPayload:
         if response.status_code == 401 or response.status_code == 403:
             raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
         if response.status_code == 429 or response.status_code >= 500:
-            raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+            raise upstream_unavailable(response.status_code, has_retry_after="retry-after" in response.headers)
         if response.status_code != 200:
             raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
         html = response.text
@@ -417,7 +417,7 @@ async def positions(req: SessionRequest) -> SnapshotPayload:
         raise
     except httpx.HTTPError as exc:
         log.warning("Sofidy positions fetch failed")
-        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
+        raise upstream_unavailable(exc) from exc
     except Exception as exc:
         log.error("Unexpected Sofidy positions failure")
         raise HTTPException(status_code=500, detail="INTERNAL_ERROR") from exc

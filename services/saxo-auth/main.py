@@ -16,7 +16,7 @@ from typing import Any, Coroutine, Literal
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fastapi import HTTPException
-from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail
+from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, upstream_unavailable
 from playwright.async_api import (
     Browser,
     BrowserContext,
@@ -421,7 +421,9 @@ async ([url, authorization, timeoutMs]) => {
             headers, credentials: 'same-origin', redirect: 'error',
             signal: AbortSignal.timeout(timeoutMs),
         });
-        return { status: response.status, text: await response.text() };
+        // The gateway is cross-origin: its Retry-After stays hidden, so only the relay can tell.
+        const hasRetryAfter = response.type === 'basic' ? response.headers.has('retry-after') : null;
+        return { status: response.status, text: await response.text(), hasRetryAfter };
     } catch (e) {
         return { status: 0, text: '' };
     }
@@ -880,7 +882,8 @@ class _Reader:
             raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
         if status in (0, 403, 429) or status >= 500:
             # 403 is Saxo's edge refusing the call (or a missing permission), not an ended session.
-            raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+            # Only a 502, 503 or 504 known to come without Retry-After is marked brief.
+            raise upstream_unavailable(status, has_retry_after=answer.get("hasRetryAfter"))
         if status == 404:
             log.warning("Saxo portfolio read refused (status=404)")
             raise _NotServed()

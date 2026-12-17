@@ -38,7 +38,7 @@ use crate::http::json::{Errors, Json, Validate, null_as_false};
 use crate::http::rate_limit::policies;
 use crate::ledger::decimal::{HALF_UP, set_scale};
 use crate::ledger::members;
-use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode};
+use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::routes::Routes;
 
 const BANK: SidecarBank = SidecarBank::Sofidy;
@@ -118,6 +118,7 @@ pub struct InitiateResponse {
     pub last_sync_error: Option<SidecarErrorCode>,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
 }
 
 /// The portfolio as the sidecar reads it; everything is EUR.
@@ -165,6 +166,11 @@ fn template() -> SyncTemplate<Strategy> {
 
 pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {
     template().recover_interrupted(state).await
+}
+
+/// A pending email challenge is an inactive reservation, never a usable session.
+pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
+    template().resync_reporting(state, member_id).await
 }
 
 async fn initiate(
@@ -325,6 +331,7 @@ pub async fn initiate_auth(
             last_sync_error: status.last_sync_error,
             last_sync_started_at: status.last_sync_started_at,
             last_sync_completed_at: status.last_sync_completed_at,
+            last_successful_sync_at: status.last_successful_sync_at,
         });
     }
     let process_id = non_blank(
@@ -352,6 +359,7 @@ pub async fn initiate_auth(
         last_sync_error: None,
         last_sync_started_at: None,
         last_sync_completed_at: None,
+        last_successful_sync_at: None,
     })
 }
 
@@ -548,7 +556,8 @@ impl SyncStrategy for Strategy {
     type Prepared = Snapshot;
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Snapshot> {
-        Ok(fetch_snapshot(state, &job.plain_state).await?)
+        job.read_snapshot(state, || fetch_snapshot(state, &job.plain_state))
+            .await
     }
 
     /// Sofidy quotes no subscription price, so a price typed by hand survives; a linked fund a

@@ -7,6 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.13] — 2026-12-15
+
+### Added
+
+- **Install Picsou from Settings.** Open your instance over HTTPS and select **Install Picsou**
+  in the web app. If your browser offers an installation prompt, you can confirm it directly.
+  Otherwise, Picsou shows the steps for your device, including iPhone, iPad and Windows (#1304).
+
+## [1.3.12] — 2026-12-14
+
+**Upgrading a self-hosted instance?** Update the app and your enabled bank connectors
+together. Back up your database and encryption key before upgrading. The release
+includes new PostgreSQL and SQLite migrations.
+
+### Added
+
+- **Recurring payments (#1282).** In Budget, open a payment’s menu and choose Edit.
+  Change its label, counterparty, amount, frequency, next due date or category without
+  deleting the series or losing its status. In privacy mode, you can edit other
+  fields without revealing the amount.
+- **La Première Brique (#1045, #1107).** Import the capital still owed on each loan,
+  subscriptions to projects still raising funds and your wallet balance. When a project
+  closes, its subscription becomes the loan account. Enable the `premiere-brique`
+  connector on Docker or Kubernetes.
+
+### Changed
+
+- **Bank connections (#1279).** Sync all shows the last successful import even after a
+  failed attempt or session renewal. If a sync fails, you can see what happened, what
+  to do next and, on request, the technical error code. Direct connectors share form
+  controls and check the length of one-time codes for each bank.
+- **Scheduled imports (#1279).** Caisse d’Épargne, Banque Populaire, DEGIRO and Sofidy
+  now use the saved session for scheduled updates. Sign in again if the provider ends
+  the session. A scheduled import that could not start can run at the next slot.
+- **Faster first visits (#1263).** The dashboard and Budget tabs can load sooner even
+  if you open them without hovering over a link first.
+- **Docker builds (#1265).** The build host downloads Chromium for the target
+  architecture when building the shared browser image.
+
+### Fixed
+
+- **Caisse d’Épargne and Banque Populaire (#1279).** Picsou requests a fresh access
+  token if the current one could expire during an import. It keeps verified cookie
+  changes even if the subsequent account read fails.
+- **Session renewals (#1279).** Natixis Interépargne, Yomoni, American Express,
+  BNP Paribas, Hello bank!, La Banque Postale and La Première Brique can now
+  keep a verified session update after an import failure. The previous balances
+  and history stay intact. The bank still decides when you need to sign in again.
+- **Temporary outages (#1279).** Nine direct connectors can retry a scheduled read
+  once after five seconds. Clicking Sync joins an active import. The retry never
+  resubmits passwords or one-time codes. BoursoBank and Revolut avoid unnecessary
+  sign-ins during outages. BNP Paribas and La Banque Postale tell you when an
+  unreadable session requires a new login.
+- **Fortuneo (#1125).** Picsou can find a PEA through the link to the real-time portfolio.
+- **Recurring payments on phones (#1275).** The next due date and category fields
+  fit side by side in the Add and Edit dialogs.
+- **Scrolling (#1262).** Pages, dialogs, sidebars and tables still scroll with the
+  keyboard, wheel, trackpad and touch. Hidden scrollbars no longer change the width
+  of the content. Budget no longer scrolls the page behind the cash flow diagram.
+- **Security dialogs (#1266).** Reopening an export or two-factor authentication
+  dialog starts with empty fields. A previous download cannot close the new form.
+  Recovery codes stay visible until you confirm you saved them.
+
+### Security
+
+- The Linux desktop app updates its GTK bindings to address
+  [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html) (#1260).
+- Picsou sends security headers on early HTTP rejections and prevents HTTP caches
+  from storing MCP event streams. The server and desktop app also update their
+  bundled SQLite and cryptography libraries (#1259).
+
 ## [1.3.11] — 2026-12-13
 
 ### Added

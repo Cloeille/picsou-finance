@@ -36,7 +36,7 @@ export type BankConnectorId = (typeof BANK_CONNECTOR_IDS)[number]
 const BANK_CONNECTOR_ID_SET: ReadonlySet<string> = new Set(BANK_CONNECTOR_IDS)
 
 /** Maps frontend `sidecarProviders` keys to canonical connector report slugs. */
-export const SIDECAR_PROVIDER_TO_CONNECTOR_ID: Record<SidecarProviderId, BankConnectorId> = {
+export const SIDECAR_PROVIDER_TO_CONNECTOR_ID = {
   amex: 'amex',
   amundi: 'amundi',
   banquePopulaire: 'banque-populaire',
@@ -53,7 +53,7 @@ export const SIDECAR_PROVIDER_TO_CONNECTOR_ID: Record<SidecarProviderId, BankCon
   premiereBrique: 'premiere-brique',
   saxo: 'saxo',
   sofidy: 'sofidy',
-}
+} as const satisfies Record<SidecarProviderId, BankConnectorId>
 
 /**
  * Strict allowlist of typed connector error codes (`SidecarErrorCode` plus the

@@ -84,7 +84,7 @@ describe('SaxoPanel', () => {
 
     const otp = await reachCode()
     expect(otp).toHaveAttribute('maxlength', '6')
-    expect(otp).toHaveAttribute('pattern', '[0-9]{6}')
+    expect(otp).toHaveAttribute('pattern', '[0-9]{6,6}')
     fireEvent.change(otp, { target: { value: '12345' } })
     expect(screen.getByRole('button', { name: 'sync.saxo.validate' })).toBeDisabled()
     fireEvent.change(otp, { target: { value: '123456' } })
