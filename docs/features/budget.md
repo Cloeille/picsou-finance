@@ -99,7 +99,7 @@ over an `<Outlet/>` of nested routes (`app/routes.tsx`, tabs in `pages/budget/bu
 
 | Tab | Route | Page | Content |
 |-----|-------|------|---------|
-| This month | `/budget` (index) | `BudgetOverviewPage` | The recap (`OverviewTab`) under the period navigator, then where the money went (`SpendingSection`): the ranked category breakdown with its Cycle / Year choice, then the flow diagram (Sankey in a card ≥ 640px, Flow Bars below) |
+| This month | `/budget` (index) | `BudgetOverviewPage` | Under the period navigator, the amount left (`OverviewTab`, see [This month](#this-month)), the link to the operations to classify, the four most used envelopes and the cycle's next dues; then where the money went (`SpendingSection`): the ranked category breakdown with its Cycle / Year choice, then the flow diagram (Sankey in a card ≥ 640px, Flow Bars below) |
 | | `/budget/spending/:categoryId` | `CategoryDetailPage` | Per-category drill: transactions with `MerchantAvatar`; the This month tab stays current |
 | Transactions | `/budget/transactions` | `BudgetTransactionsPage` | Every operation, or with `?show=toReview` the ones still to categorize (`CategorizeTab`), chosen with a `SegmentedControl`; the tab carries their count |
 | Recurring | `/budget/subscriptions` | `SubscriptionsPage` | KPI strip (monthly recurring expenses / income, net of the next 30 days), recurring series **v2** with Detect / Add in the list header: auto-confirm note + runtime/price badges (`SubscriptionCard`), upcoming agenda, then the "recent changes" feed + undo (`ActivityFeed`) |
@@ -117,8 +117,35 @@ still land: `/budget/spending` → `/budget`, `/budget/review` → `/budget/tran
 > (only seeded defaults do), so the id is the only reliable identifier.
 
 Apple principle: **Review is a nudge, not a tab**. The count rides on the Transactions tab, the home
-page's to-do list and the recap's banner link to the filter, and in the ideal "grandmother" case
+page's to-do list and the This month link to the filter, and in the ideal "grandmother" case
 there is nothing to review.
+
+### This month
+
+The tab opens on one figure, the **amount left** (« Reste à vivre »): what the member will still have
+on the cycle's last day once the dues they know of are paid. `monthOutlook` in
+`pages/budget/month-outlook.ts` adds it up from the cycle's flow (`/cashflow/flow`) and the recurring
+calendar (`/recurring/calendar`):
+
+```
+left so far = income − expenses − (saved − withdrawn) − (sent to other accounts − received from them)
+left at end = left so far + Σ signed recurring dues from today to the cycle's last day
+```
+
+`left so far` is the flow diagram's unspent (or shortfall) node, so the figure and the diagram below
+it never disagree. The parts are listed under the figure, each with its sign; a part that is zero
+(nothing saved, nothing sent out) is left out. A past cycle has no dues ahead: it shows what was left
+on its last day, and the envelopes and dues cards make way for a note. The home page's This month
+card reads the same `useMonthOutlook`, so both pages give one amount.
+
+- **Envelopes**: the four with the highest share spent, green while they hold, red once overspent,
+  each saying what is left or by how much it is overspent; the link opens the Envelopes tab.
+- **Dues**: the recurring payments and income still due this cycle, by date, six at most. The
+  dividends expected by the cycle's end that count in the budget (`countsInBudget`) get one line
+  under them, with a help note: they are gross estimates, often paid into a brokerage account, so
+  they stay out of the amount left.
+- The savings stock and the 60-day capital income card of 1.3 are gone from this tab: the stock is a
+  balance, not money of the month, and lives on Accounts; dividends have their line under the dues.
 
 ### Zero-config categorization
 
@@ -284,8 +311,10 @@ left untouched.
   legend puts share and amount under the asset class on a card narrower than 20rem. The allocation
   donut, like the dashboard's, sets its radii as a share of the chart box, so a two-column card at
   768px shrinks the ring instead of clipping it. Grids take their columns from the tab's width, not
-  the screen's, since the sidebar takes 300px of it: the overview recap is two columns from 24rem
-  and four from 48rem, the recurring KPI strip three from 36rem (with "per month" wrapping under a
+  the screen's, since the sidebar takes 300px of it: the parts of the amount left are a receipt (one
+  line each, amount at the end) below a 40rem card, three columns from there (two for four parts)
+  and one row from 56rem, on a subgrid so the amounts stay level when a label wraps; the envelopes
+  and dues cards sit side by side from 48rem; the recurring KPI strip three from 36rem (with "per month" wrapping under a
   long amount), and a to-categorize row puts its controls beside the title only from a 54rem list.
   `e2e/narrow-cards.spec.ts` checks these at 360, 768 and 1024px, with a check that no text in the
   page is cut by its card or drawn over other text.
@@ -692,7 +721,9 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   `make test-frontend`; the tabs in `budget-nav.test.ts` and `BudgetLayout.test.tsx` (links, current
   tab on a category, the count and what a screen reader hears), the former addresses in
   `KeepHashRedirect.test.tsx` and `app/routes.test.tsx`, the to-classify filter in
-  `BudgetTransactionsPage.test.tsx`, the month page in `BudgetOverviewPage.test.tsx` and
+  `BudgetTransactionsPage.test.tsx`, the month page in `BudgetOverviewPage.test.tsx`,
+  `OverviewTab.test.tsx` (the amount left and its parts, past cycles, dues, dividends line,
+  envelopes), `month-outlook.test.ts` (the sum, the dues window, rounding) and
   `SpendingSection.test.tsx` (breakdown first, Year without moving the anchor); in the browser,
   `e2e/mobile-layout.spec.ts` keeps the current tab whole at 375px after the count arrives
 - **`BudgetSeedWriteOnReadPostgresTest`** — the one Testcontainers integration test (real Postgres

@@ -10,7 +10,7 @@ import { Plus } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
 import { formatPercent } from '@/lib/utils'
 import type { GoalProgress } from '@/types/api'
-import { HomeCardHeader, HomeCardLink } from './HomeSection'
+import { CardTitleRow, CardLink } from '@/components/shared/CardTitleRow'
 
 const SHOWN = 3
 
@@ -30,11 +30,11 @@ export function GoalsCard({ goals }: { goals: readonly GoalProgress[] }) {
 
   return (
     <Card padding={5} height="100%">
-      <HomeCardHeader
+      <CardTitleRow
         title={t('dashboard.goals')}
         action={targets.length > 0
           // Past three, the link says how many more there are.
-          ? <HomeCardLink label={targets.length > SHOWN ? t('dashboard.otherGoals', { count: targets.length - SHOWN }) : t('dashboard.goalsCard.all')} href="/goals" />
+          ? <CardLink label={targets.length > SHOWN ? t('dashboard.otherGoals', { count: targets.length - SHOWN }) : t('dashboard.goalsCard.all')} href="/goals" />
           : undefined}
       />
       {targets.length === 0 ? (
