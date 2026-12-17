@@ -159,6 +159,14 @@ pub fn lines(
             }
         }
     }
+    if subscriptions.is_none() {
+        // Carried over, not confirmed by this read: each keeps the time it was last seen.
+        for draft in &mut pending {
+            if let Some(kept) = stored.iter().find(|h| h.ticker == draft.ticker) {
+                draft.last_synced_at = kept.last_synced_at;
+            }
+        }
+    }
     drafts.extend(pending);
     drafts
 }
@@ -255,6 +263,25 @@ mod tests {
             loan_ticker(&line_key(Some(OPERATION), "Le Cabas"))
         );
         assert_eq!(drafts[1].ticker, subscription_ticker("Résidence Sapin 🎄"));
+    }
+
+    #[test]
+    fn a_subscription_carried_over_keeps_the_time_it_was_last_seen() {
+        let seen = DateTime::from_timestamp(1_765_000_000, 0).unwrap();
+        let mut stored = subscription_line("le sapin", "Le Sapin", d("300"), seen);
+        stored.last_synced_at = Some(seen);
+        let drafts = lines(&[], None, &[stored], synced_at());
+        assert_eq!(drafts[0].last_synced_at, Some(seen));
+        let read = lines(
+            &[],
+            Some(&vec![PendingSubscription {
+                project: "Le Sapin".to_owned(),
+                amount_eur: d("300"),
+            }]),
+            &[],
+            synced_at(),
+        );
+        assert_eq!(read[0].last_synced_at, Some(synced_at()));
     }
 
     #[test]

@@ -539,12 +539,11 @@ async fn write_loans(
                     .as_deref()?
                     .strip_prefix(RETIRED_PENDING_PREFIX)?
                     .replace('-', " ");
-                Some(portfolio::subscription_line(
-                    &key,
-                    &a.name,
-                    a.current_balance,
-                    synced_at,
-                ))
+                // Not confirmed by this read: it keeps the time it was last seen.
+                let mut line =
+                    portfolio::subscription_line(&key, &a.name, a.current_balance, synced_at);
+                line.last_synced_at = a.last_synced_at;
+                Some(line)
             })
             .collect(),
     };
@@ -643,9 +642,21 @@ async fn migrate_accounts_per_loan(
     let Some(loans) =
         accounts::find_by_external_id_and_member(&mut *conn, PORTFOLIO_ID, member_id).await?
     else {
-        // The member deleted the loans account: nothing to migrate into, the old ones stay.
+        // The member deleted the loans account: nothing to migrate into. The old ones stay, at 0,
+        // as accounts an import no longer lists: no stale value counts on.
+        let now = state.clock.now();
+        for account in retired
+            .iter()
+            .filter(|a| a.current_balance != Decimal::ZERO)
+        {
+            let mut account = account.clone();
+            account.current_balance = Decimal::ZERO;
+            account.last_synced_at = Some(now);
+            let account = accounts::update(&mut *conn, &account, now).await?;
+            snapshot(state, conn, &account, Decimal::ZERO, now).await?;
+        }
         tracing::info!(
-            "La Première Brique kept {} accounts per loan: no loans account (member={member_id})",
+            "La Première Brique kept {} accounts per loan at 0: no loans account (member={member_id})",
             retired.len()
         );
         return Ok(());
@@ -709,13 +720,17 @@ async fn migrate_accounts_per_loan(
     // stays, and goes with the old account.
     let mut moved = 0;
     for account in retired {
+        // From a hidden account into a visible one, they would start counting in the budget and
+        // the expenses: they arrive budget-neutral.
         moved += crate::db::query(
-            "UPDATE transaction SET account_id = $1 WHERE account_id = $2 \
+            "UPDATE transaction SET account_id = $1, budget_neutral = (budget_neutral OR $3) \
+             WHERE account_id = $2 \
              AND (external_id IS NULL OR external_id NOT IN (SELECT external_id FROM transaction \
              WHERE account_id = $1 AND external_id IS NOT NULL))",
         )
         .bind(loans.id)
         .bind(account.id)
+        .bind(account.hidden && !loans.hidden)
         .execute(&mut *conn)
         .await?
         .rows_affected();

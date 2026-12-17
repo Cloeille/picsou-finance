@@ -594,7 +594,7 @@ async fn a_hidden_old_account_stays_out_of_the_curve_and_one_restored_later_is_o
     )
     .await;
     // Hidden: in no net worth the member saw, so in no past day of the loans account either.
-    old_account(
+    let hidden = old_account(
         &app,
         member_id,
         "premiere_brique_loan_L2",
@@ -602,6 +602,7 @@ async fn a_hidden_old_account_stays_out_of_the_curve_and_one_restored_later_is_o
         &[("2026-12-13", "4000")],
     )
     .await;
+    add_transaction(&app, hidden, "Hidden note", None).await;
     let before = past_curves(&client, &[], "2026-12-16").await.0;
     answer(
         &sidecar,
@@ -618,6 +619,14 @@ async fn a_hidden_old_account_stays_out_of_the_curve_and_one_restored_later_is_o
     .await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
     assert_same_curve(&past_curves(&client, &[], "2026-12-16").await.0, &before);
+    // Its transaction moved into a visible account: kept, out of the budget as it was.
+    let neutral: bool = picsou::db::query_scalar(
+        "SELECT budget_neutral FROM transaction WHERE description = 'Hidden note'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert!(neutral);
 
     // An old account that shows up after the migration (deleted before it, then restored): it was
     // in no curve, and the loans account's days are written. It goes, the import does not fail.
@@ -677,6 +686,47 @@ async fn descriptions(app: &TestApp, account: i64) -> Vec<String> {
     .fetch_all(&app.state.db)
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn without_a_loans_account_an_old_account_is_kept_at_zero() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "1000")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    // The member deletes the loans account, then an old account comes back from the bin.
+    picsou::db::query(
+        "UPDATE account SET deleted_at = CURRENT_TIMESTAMP WHERE external_account_id = $1",
+    )
+    .bind(LOANS)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L1",
+        false,
+        &[("2026-12-14", "700")],
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    // No stale value counts on: it is kept, at 0, like an account an import no longer lists.
+    assert_eq!(
+        account(&app, "premiere_brique_loan_L1").await.unwrap().3,
+        Decimal::ZERO
+    );
 }
 
 #[tokio::test]
