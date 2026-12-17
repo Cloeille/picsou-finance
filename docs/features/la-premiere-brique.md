@@ -68,7 +68,7 @@ single spaces only (the wallet's labels carry emoji the loans' names do not).
 
 Imports before the single account wrote one account per loan (`premiere_brique_loan_<loanId>`) and
 per subscription (`premiere_brique_pending_<project key>`), found by external id whatever their
-provider label. The next import migrates them into the loans account, in the same transaction as
+provider label. One the member turned manual is theirs: it is neither migrated nor deleted. The next import migrates them into the loans account, in the same transaction as
 the rest of the import (`migrate_accounts_per_loan`):
 
 1. their history: one `DERIVED` point a day (`insert_if_absent`, a day already written is kept), from

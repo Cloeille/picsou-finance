@@ -595,15 +595,17 @@ async fn inherit_settings(
 }
 
 /// The member's live accounts per loan and per subscription, found by their external id: the
-/// provider label is the member's to edit.
+/// provider label is the member's to edit. One the member turned manual is theirs now: it is
+/// neither migrated nor deleted, whatever it holds.
 async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<Vec<Account>> {
     Ok(accounts::find_all_by_member(&mut *conn, member_id)
         .await?
         .into_iter()
         .filter(|a| {
-            a.external_account_id
-                .as_deref()
-                .is_some_and(|id| RETIRED_PREFIXES.iter().any(|p| id.starts_with(p)))
+            !a.is_manual
+                && a.external_account_id
+                    .as_deref()
+                    .is_some_and(|id| RETIRED_PREFIXES.iter().any(|p| id.starts_with(p)))
         })
         .collect())
 }

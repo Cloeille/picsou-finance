@@ -405,12 +405,33 @@ async fn the_migration_keeps_the_past_curve_and_the_goals_and_leaves_nothing_to_
         .await;
     assert_eq!(goal.status, 201, "{}", goal.text());
     let goal_id = goal.json()["id"].as_i64().unwrap();
+    // An old account the member turned manual (and retyped) is theirs: neither copied nor deleted.
+    let mut kept = NewAccount::new(member_id, "Prêt repris", AccountType::PeerLoan);
+    kept.provider = Some("La Première Brique".to_owned());
+    kept.external_account_id = Some("premiere_brique_loan_kept".to_owned());
+    kept.is_manual = true;
+    kept.current_balance = d("50");
+    let kept = accounts::insert(&app.state.db, &kept, now)
+        .await
+        .unwrap()
+        .id;
+    picsou::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+         VALUES ($1, $2, 50, 50, $3, 'DERIVED')",
+    )
+    .bind(kept)
+    .bind("2026-12-14".parse::<chrono::NaiveDate>().unwrap())
+    .bind(now)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    old.push(kept);
     let before = past_curves(&client, &old, "2026-12-16").await;
     assert!(
         before
             .0
             .iter()
-            .any(|(day, total)| day == "2026-12-15" && *total == 1200.0)
+            .any(|(day, total)| day == "2026-12-15" && *total == 1250.0)
     );
 
     answer(
@@ -425,6 +446,10 @@ async fn the_migration_keeps_the_past_curve_and_the_goals_and_leaves_nothing_to_
     .await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
     let loans = account(&app, LOANS).await.unwrap().0;
+    assert_eq!(
+        account(&app, "premiere_brique_loan_kept").await.unwrap().3,
+        d("50")
+    );
     // The copy stops at yesterday: today's point is the one the sync wrote from its lines.
     let today_point: Decimal = picsou::db::query_scalar(
         "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = $2",
@@ -436,9 +461,12 @@ async fn the_migration_keeps_the_past_curve_and_the_goals_and_leaves_nothing_to_
     .unwrap();
     assert_eq!(today_point, d("1200"));
     // Every past day the same, each counted once; today, the loans account alone.
-    assert_eq!(past_curves(&client, &[loans], "2026-12-16").await, before);
+    assert_eq!(
+        past_curves(&client, &[loans, kept], "2026-12-16").await,
+        before
+    );
     let today: Value = client.get("/api/dashboard").send().await.json();
-    assert_eq!(today["totalNetWorth"].as_f64(), Some(1200.0));
+    assert_eq!(today["totalNetWorth"].as_f64(), Some(1250.0));
     // The goal counts the loans account; the old accounts are gone, not in the bin.
     let linked: Vec<i64> =
         picsou::db::query_scalar("SELECT account_id FROM goal_account WHERE goal_id = $1")
@@ -449,7 +477,8 @@ async fn the_migration_keeps_the_past_curve_and_the_goals_and_leaves_nothing_to_
     assert_eq!(linked, vec![loans]);
     // Matched in Rust: in SQL, `_` would also match the loans account's own id.
     let ids: Vec<String> = picsou::db::query_scalar(
-        "SELECT external_account_id FROM account WHERE external_account_id IS NOT NULL",
+        "SELECT external_account_id FROM account \
+         WHERE external_account_id IS NOT NULL AND is_manual = FALSE",
     )
     .fetch_all(&app.state.db)
     .await
@@ -470,7 +499,10 @@ async fn the_migration_keeps_the_past_curve_and_the_goals_and_leaves_nothing_to_
             .await
             .unwrap();
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
-    assert_eq!(past_curves(&client, &[loans], "2026-12-16").await, before);
+    assert_eq!(
+        past_curves(&client, &[loans, kept], "2026-12-16").await,
+        before
+    );
     let again: i64 =
         picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1")
             .bind(loans)
@@ -1297,10 +1329,7 @@ async fn an_unreadable_wallet_operation_leaves_the_wallet_import_out_not_the_rea
     body["walletOperations"] = json!([broken]);
     answer(&sidecar, "/portfolio", body).await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
-    assert_eq!(
-        account(&app, "premiere_brique_loan_L1").await.unwrap().3,
-        d("750")
-    );
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("750"));
     assert_eq!(
         account(&app, "premiere_brique_wallet").await.unwrap().3,
         d("100")
