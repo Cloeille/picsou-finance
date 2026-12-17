@@ -720,6 +720,16 @@ async fn migrate_accounts_per_loan(
     // stays, and goes with the old account.
     let mut moved = 0;
     for account in retired {
+        // A debt the member linked to an old account (any owned account may be linked) is
+        // linked to the loans account: the delete would otherwise clear the link silently.
+        crate::db::query(
+            "UPDATE debt SET linked_account_id = $1 WHERE linked_account_id = $2 AND member_id = $3",
+        )
+        .bind(loans.id)
+        .bind(account.id)
+        .bind(member_id)
+        .execute(&mut *conn)
+        .await?;
         // From a hidden account, they counted in no budget: they arrive budget-neutral, so they
         // stay out of it whether the loans account is hidden now or later shown.
         moved += crate::db::query(

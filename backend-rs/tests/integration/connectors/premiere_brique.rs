@@ -764,6 +764,23 @@ async fn what_the_member_typed_on_an_old_account_moves_to_the_loans_account() {
     .await;
     add_transaction(&app, old, "Note", None).await;
     add_transaction(&app, old, "Imported", Some("csv:1")).await;
+    // A loan of the member's own, linked by hand to the old account.
+    let mut mortgage = NewAccount::new(member_id, "Prêt", AccountType::Loan);
+    mortgage.is_manual = true;
+    let mortgage = accounts::insert(&app.state.db, &mortgage, app.state.clock.now())
+        .await
+        .unwrap()
+        .id;
+    picsou::db::query(
+        "INSERT INTO debt (account_id, member_id, linked_account_id, borrowed_amount) \
+         VALUES ($1, $2, $3, 10000)",
+    )
+    .bind(mortgage)
+    .bind(member_id)
+    .bind(old)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
     answer(
         &sidecar,
         "/portfolio",
@@ -777,6 +794,14 @@ async fn what_the_member_typed_on_an_old_account_moves_to_the_loans_account() {
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
     let loans = account(&app, LOANS).await.unwrap();
     assert_eq!(descriptions(&app, loans.0).await, ["Imported", "Note"]);
+    // The debt's link follows rather than being cleared by the delete.
+    let linked: Option<i64> =
+        picsou::db::query_scalar("SELECT linked_account_id FROM debt WHERE account_id = $1")
+            .bind(mortgage)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(linked, Some(loans.0));
     // A crowdfunding account's balance is its lines': the transactions move nothing.
     assert_eq!(loans.3, d("1000"));
     assert!(account(&app, "premiere_brique_loan_L1").await.is_none());
