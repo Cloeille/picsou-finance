@@ -88,6 +88,24 @@ pub async fn find_synced_by_account<'e>(
     .await
 }
 
+/// Batched counterpart of [`find_synced_by_account`]: the synced (non-manual) ledger of every
+/// account in `account_ids`, in one round-trip, ordered by account then row id.
+pub async fn find_synced_by_accounts<'e>(
+    db: impl DbExec<'e>,
+    account_ids: &[i64],
+) -> sqlx::Result<Vec<Transaction>> {
+    if account_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    crate::db::query_as(&format!(
+        "{} ORDER BY t.account_id, t.id",
+        select("t.account_id = ANY($1) AND t.is_manual = false")
+    ))
+    .bind(account_ids)
+    .fetch_all(db)
+    .await
+}
+
 /// Both bank importers compare these fields only. Keep the two identifiers distinct:
 /// an older connector may have persisted the original id in either column.
 #[derive(DbFromRow)]

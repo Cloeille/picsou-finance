@@ -704,6 +704,47 @@ Known gaps (#664 follow-ups):
   stored before the card was recognised is cleared on its next sync. A rotated card uid therefore
   creates a second card. This predates #664 (the rows were `CHECKING` without an IBAN too).
 
+### Balance-history reconstruction by source
+
+After a sync commits, past balance snapshots are rebuilt from the synced ledger (see
+[fortuneo.md](./fortuneo.md) for the securities replay). Participation is an **affirmative
+allow-list**, not a default: a feed that silently drops rows would offset every earlier day,
+and since `ON CONFLICT DO NOTHING` keeps written rows for good, only feeds proven complete
+over their window are reconstructed. The lists live in `ledger/providers.rs`
+(`COMPLETE_LEDGER_PREFIXES`, `COMPLETE_LEDGER_PROVIDERS`), each entry with the doc line that
+proves it:
+
+- **Enable Banking** (identified by the requisition id, never by the institution name in
+  `provider`): bank-sync.md:28 — the first attach pulls the maximum available window (≈90 days)
+  of booked rows, so the walk-back from today's balance is exact within that window. The first
+  connection and the scheduled cycle both reconstruct it the same way; days before the window
+  are never invented. Covered by the once-per-cycle member sweep (`member_sync::after_import`).
+- **Revolut**: revolut-sidecar.md:96 — the bounded 90-day window is fetched for every real
+  pocket; non-EUR pockets import no transactions at all, so their ledger is empty and nothing
+  is drawn for them. Covered by the member-wide sweep.
+- **BoursoBank** (`bourso_` prefix, per-job sweep): bourso-bank.md:34,59-60 — 90 days of
+  transactions per account from its own `/mouvements` page; aggregated third-party accounts are
+  excluded entirely, so they have no account row and no ledger to walk.
+- **American Express** (`amex_` prefix, per-job sweep): amex-sidecar.md:85 — full provider
+  history on connect, trailing 90-day window refreshed on routine syncs.
+- **Fortuneo**: its own post-commit pass (`ft_` prefix), scoped to accounts whose ledger was
+  reconciled in full.
+- **IBKR**: excluded from the shared sweep; its guarded trade-history importer
+  (`fetched_through`, holdings revision) is the only writer of its history, with the cash it
+  reports day by day.
+
+Every other source (Trade Republic, whose ledger is "deliberately partial",
+trade-republic.md:159; Wise, SimpleFIN, Finary, Louve, the exchanges and wallets; and the
+sidecar banks not yet listed above) stays out of the sweeps until its doc proves a complete
+window — adding one is a one-line entry plus its proving doc line.
+
+Safety guards common to every reconstructed source, on both the cash and the securities path:
+derived days that already have a stored snapshot are reconciled against it within 0.01 EUR (a
+mismatch skips the whole account), the opening balance is checked against the last snapshot
+before the first movement, and backfill inserts never overwrite a stored snapshot
+(`ON CONFLICT DO NOTHING` — a same-day sync upsert can still update that day's stored row,
+only the backfill is fill-only).
+
 ### Key files
 
 - `backend-rs/src/sync/enable_banking/connector.rs` -- PSD2 adapter (RSA JWT, async account linking)

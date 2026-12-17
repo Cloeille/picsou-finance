@@ -700,9 +700,14 @@ async fn execute(state: &AppState, job: SyncJob) {
     })
     .await;
     match outcome {
-        Ok(Some(accounts)) => tracing::info!(
-            "La Banque Postale sync completed (member={member_id}; accounts={accounts})"
-        ),
+        Ok(Some(accounts)) => {
+            tracing::info!(
+                "La Banque Postale sync completed (member={member_id}; accounts={accounts})"
+            );
+            // No post-commit history sweep for La Banque Postale yet: its feed is not on the
+            // proven-complete allow-list (COMPLETE_LEDGER_PREFIXES), so the member-wide cycle
+            // sweep leaves `lbp_` accounts out too until its doc proves a complete window.
+        }
         Ok(None) => {
             tracing::info!("Discarded stale La Banque Postale sync result (member={member_id})");
         }

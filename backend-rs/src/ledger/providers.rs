@@ -22,6 +22,46 @@ pub const BANQUE_POPULAIRE: &str = "Banque Populaire";
 /// The externalAccountId prefix of Banque Populaire accounts.
 pub const BANQUE_POPULAIRE_ID_PREFIX: &str = "bp_";
 
+/// The `external_account_id` prefixes of the sidecar-bank connectors. Source identity is the
+/// prefix (or the requisition id for Enable Banking), never the display `provider` label:
+/// `bnp_` covers both BNP Paribas and Hello bank! (one platform, two labels), and a label like
+/// "Hello Bank" can be user-edited.
+pub const SIDECAR_ID_PREFIXES: &[&str] = &[
+    "amex_",
+    "amundi_",
+    "bp_",
+    "bnp_",
+    "bd_",
+    "bourso_",
+    "ce_",
+    "lbp_",
+    "cic_",
+    "cmes_",
+    "corum",
+    "natixis_",
+    "premiere_brique_",
+    "tr_",
+];
+
+/// The affirmative allow-list of sidecar banks that get a per-job history sweep: only feeds
+/// proven complete over their window (a feed that silently drops rows would offset every earlier
+/// day, and `ON CONFLICT DO NOTHING` would keep the wrong days). Each entry names the doc line
+/// that proves it. Trade Republic (`tr_`) is deliberately absent: trade-republic.md:159 calls
+/// its ledger "deliberately partial (TRANSFER_IN/OUT excluded)".
+pub const COMPLETE_LEDGER_PREFIXES: &[&str] = &[
+    // amex-sidecar.md:85 — full provider history on connect, trailing 90-day window on routine syncs
+    "amex_",
+    // bourso-bank.md:34,59-60 — 90 days per account from its own /mouvements page; aggregated third-party accounts are excluded entirely
+    "bourso_",
+];
+
+/// The affirmative allow-list of non-sidecar providers covered by the member-wide sweep
+/// (Enable Banking accounts are covered by their requisition id instead). Only feeds proven
+/// complete over their window: revolut-sidecar.md:96 — the bounded 90-day window is fetched for
+/// every real pocket, and non-EUR pockets import no transactions at all, so their ledger is
+/// empty and nothing is drawn for them.
+pub const COMPLETE_LEDGER_PROVIDERS: &[&str] = &["Revolut"];
+
 /// Providers that report an authoritative EUR valuation of every holding: a partial market total
 /// would understate them, so their own total wins when a line cannot be priced.
 pub const PROVIDER_VALUED: &[&str] = &[
