@@ -38,7 +38,8 @@
     "moreActions": "More actions",
     "showAmount": "Show amount",
     "hideAmount": "Hide amount",
-    "copied": "Copied"
+    "copied": "Copied",
+    "confirmPhraseMismatch": "Type {{phrase}} exactly, capitals included."
   },
   "nav": {
     "dashboard": "Home",
@@ -147,10 +148,6 @@
     "totalLiabilities": "Total liabilities",
     "liabilities": "Liabilities",
     "loanParamsUnconfigured": "Parameters not configured",
-    "amountDue": "Amount due",
-    "dueOn": "Due {{date}}",
-    "lastStatement": "Last statement",
-    "debitedOn": "Debited {{date}}",
     "viewAllHistory": "View all-time",
     "rangeTitles": {
       "24H": "Last 24 hours",
@@ -226,7 +223,7 @@
     "debts": {
       "repaidLabel": "Repayment of {{name}}",
       "repaid": "{{share}} repaid",
-      "repaidMonthly": "{{share}} repaid · {{amount}} a month"
+      "monthly": "{{amount}} a month"
     }
   },
   "transactions": {
@@ -352,8 +349,8 @@
       "paidOn": "Paid on {{date}}",
       "paidAround": "Paid around {{date}}",
       "detachedOn": "Ex-dividend on {{date}}",
-      "paymentDateUnknown": "payment date unknown",
-      "keptInEnvelope": "they stay in the envelope",
+      "paymentDateUnknown": "Payment date unknown",
+      "keptInEnvelope": "They stay in the envelope",
       "showMore_one": "Show the next one",
       "showMore_other": "Show the next {{count}}",
       "announced": "Announced",
@@ -411,7 +408,8 @@
       "submit": "Export",
       "success": "Export complete: {{filename}}",
       "empty": "No account to export",
-      "all": "All accounts"
+      "all": "All accounts",
+      "noneSelected": "Choose at least one account."
     },
     "amex": {
       "amountDue": "Amount to pay",
@@ -559,7 +557,7 @@
       "tier": "Tier",
       "today": "Today",
       "atHorizon": "In {{count}} years",
-      "atAge": "age {{age}}",
+      "atAge": "Age {{age}}",
       "customRateLabel": "Try another return",
       "customRateHint": "Enter a return to compare it with the reference.",
       "customRateResult": "In {{years}} years: {{amount}}, of which {{gains}} in gains.",
@@ -582,9 +580,7 @@
         "range": "Depending on the markets",
         "custom": "Your return"
       },
-      "referenceLegend": "Reference, {{rate}} a year",
       "rangeLegend": "Depending on the markets, {{low}} to {{high}} a year",
-      "customLegend": "Your return, {{rate}} a year",
       "rangeValue": "{{low}} to {{high}}",
       "allocationHint": "What your monthly investments do to your mix at the reference return, against your targets.",
       "targetInEuros": "In euros",
@@ -747,7 +743,7 @@
         "misplaced": "{{percent}} of what you have invested needs moving to follow your targets.",
         "onTarget": "Your wealth follows your targets."
       },
-      "score": "Score: {{score}} out of 100, where 100 means your safety net and your allocation follow your targets exactly.",
+      "score": "Score: {{score}} out of 100",
       "howTitle": "How the score is worked out",
       "howBody": "The score measures the gap between your wealth and the targets you set: the safety net counts for 40%, the allocation of what is invested for 60%. Crypto outside the ten largest takes off up to 10 points; property bought on credit adds up to 5. The score does not say whether your targets are good: the points to watch do not depend on them.",
       "safetyNetPart": "Safety net",
@@ -931,8 +927,7 @@
       "noteTooLong": "{{max}} characters at most."
     },
     "row": {
-      "repaid": "{{pct}} repaid",
-      "expectedBack": "due back {{date}}"
+      "repaid": "{{pct}} repaid"
     },
     "facts": {
       "lentOn": "on {{date}}",
@@ -1319,7 +1314,7 @@
     },
     "months": {
       "title": "Month by month",
-      "hint": "Choose a month to correct what you put aside or its objective.",
+      "hint": "Choose a month to correct it.",
       "summary_one": "Of the {{total}} months gone by, {{count}} met its objective.",
       "summary_other": "Of the {{total}} months gone by, {{count}} met their objective.",
       "summaryAll_one": "The month gone by met its objective.",
@@ -1404,10 +1399,7 @@
       "withdrawn": "Taken from savings",
       "sentOut": "Sent to other accounts",
       "receivedIn": "Received from other accounts",
-      "upcoming": "Dues ahead",
-      "upcomingCount_zero": "None by {{date}}",
-      "upcomingCount_one": "{{count}} by {{date}}",
-      "upcomingCount_other": "{{count}} by {{date}}"
+      "upcoming": "Dues ahead"
     },
     "overview": {
       "envelopes": "Envelopes",
@@ -1507,7 +1499,6 @@
     },
     "savings": {
       "title": "Where your savings go",
-      "hint": "What you paid into each of your savings and investment accounts.",
       "totalYtd": "{{amount}} paid into your savings and investment accounts since the start of the year.",
       "empty": "Nothing went into your savings or investment accounts in this period.",
       "error": "Your savings could not be loaded."
@@ -1523,7 +1514,6 @@
       "detect": "Search my transactions",
       "detectDone": "Search finished",
       "toConfirm": "To confirm",
-      "toConfirmHint": "Picsou spotted these payments coming back in your transactions. Confirm the ones to follow.",
       "confirmed": "{{name}} added to your recurring payments",
       "ignoredSuggestion": "{{name}} ignored. You’ll find it among the ignored payments.",
       "ignored": "{{name}} ignored",
@@ -1555,10 +1545,8 @@
       "noCategory": "No category",
       "variable": "Variable amount",
       "amountRange": "Between {{min}} and {{max}}",
-      "autoAdded": "Added automatically",
       "expectedOn": "Expected on {{date}}",
       "lastSeenOn": "Last seen on {{date}}",
-      "nextOn": "Next on {{date}}",
       "priceStep": "Went from {{from}} to {{to}} on {{date}}",
       "runtime": {
         "stale": "Inactive",
@@ -1601,7 +1589,6 @@
     },
     "category": {
       "title": "Categories",
-      "hint": "Rename, recolor or archive your categories.",
       "add": "New category",
       "edit": "Edit category",
       "name": "Name",
@@ -1666,7 +1653,8 @@
         "keywords_all": "Each of these words appears in the transaction.",
         "keywords_any": "At least one of these words appears in the transaction."
       },
-      "deleted": "Rule “{{pattern}}” deleted"
+      "deleted": "Rule “{{pattern}}” deleted",
+      "noWord": "Keep at least one word of the label."
     },
     "settings": {
       "cycleTitle": "Payday",
@@ -1723,7 +1711,8 @@
       "filters": "Filters",
       "filtersCount": "Filters ({{count}})",
       "seeOperations": "Show operations",
-      "clearFilters": "Clear filters"
+      "clearFilters": "Clear filters",
+      "totals": "Totals"
     }
   },
   "addAccount": {
@@ -1926,7 +1915,8 @@
         "alreadyImported": "Already imported",
         "transactions_one": "{{count}} transaction",
         "transactions_other": "{{count}} transactions",
-        "allImported": "All your Revolut accounts are already imported."
+        "allImported": "All your Revolut accounts are already imported.",
+        "noneSelected": "Tick at least one account to import."
       },
       "webview": {
         "hint": "Sign in directly on the official Revolut web app in a dedicated window. Picsou never sees your credentials.",
@@ -2296,7 +2286,8 @@
       "nothingToImport": "Every account is skipped: there is nothing to import.",
       "accountAction": "What to do with {{name}}",
       "categoryParentKindMismatchTitle": "Not the same type as its parent category",
-      "kindMismatchPending": "A category flagged above cannot be created: match it to an existing category or choose Uncategorized."
+      "kindMismatchPending": "A category flagged above cannot be created: match it to an existing category or choose Uncategorized.",
+      "currencyInvalid": "Enter a three-letter currency code, such as EUR."
     },
     "all": {
       "title": "Sync accounts",
@@ -3040,7 +3031,18 @@
       "imports": "Import from another app",
       "yourAccounts": "Your accounts"
     },
-    "disconnectSessionConfirm": "Disconnect this session? Already imported accounts are kept, but will no longer update automatically."
+    "disconnectSessionConfirm": "Disconnect this session? Already imported accounts are kept, but will no longer update automatically.",
+    "field": {
+      "missing": "Fill in this field.",
+      "digitsExact": "Enter {{digits}} digits.",
+      "digitsRange": "Enter {{min}} to {{max}} digits.",
+      "invalid": "Check this entry.",
+      "chooseOne": "Choose one from the list."
+    },
+    "keypad": {
+      "incomplete": "Enter every digit before confirming."
+    },
+    "fileMissing": "Choose a file first."
   },
   "settings": {
     "install": {
@@ -3171,7 +3173,7 @@
     "sessionsRevokeAllOthers": "Sign out other devices",
     "profile": {
       "title": "Your situation",
-      "description": "Nothing is required and everything stays with you. Your age feeds the projections and your net income the savings rate of your goals; the rest goes along with your exported data.",
+      "description": "Nothing is required. Your age feeds the projections and your net income the savings rate of your goals.",
       "birthDate": "Date of birth",
       "currentAge": "{{age}} years old",
       "retirementAge": "Target retirement age",
@@ -3184,9 +3186,8 @@
       "taxHouseholdParts": "Tax household shares",
       "dependents": "Dependents",
       "annualGrossIncome": "Annual gross income (€)",
-      "incomeHint": "The gross figure from your payslip. Fiscal context — the savings rate is computed on the net below.",
       "netPay": "What actually reaches the account",
-      "netPayHint": "Both figures are on your payslip. Gross is not enough: social contributions come off first, at a rate that depends on your status.",
+      "netPayHint": "Both figures are on your payslip.",
       "monthlyNetBeforeTax": "Monthly net before tax (€)",
       "withholdingTaxRate": "Withholding tax rate (%)",
       "netIncomeDerived": "Monthly net received:",
@@ -3300,7 +3301,9 @@
     "sessionsRevokeDevice": "Sign out {{device}}",
     "dataExport": {
       "title": "Export data"
-    }
+    },
+    "memberGroup": "Your settings",
+    "mfaAcknowledgeMissing": "Tick the box once the codes are put away."
   },
   "accessKeys": {
     "sectionTitle": "Access keys",
@@ -3313,7 +3316,6 @@
     "lastUsed": "Last used {{value}}",
     "lastUsedNever": "Never used",
     "expires": "Expires {{value}}",
-    "expiresNever": "Never expires",
     "revoke": "Revoke",
     "createTitle": "Create access key",
     "createDescription": "Choose a name and the permissions this key may use. You can revoke it at any time.",
@@ -3456,7 +3458,9 @@
     "copySecret": "Copy the key",
     "revokedOn": "Revoked on {{value}}",
     "expiredOn": "Expired on {{value}}",
-    "connectHttpsWarningDetail": "A key sent to this address would cross the network unencrypted. Serve Picsou over HTTPS before you connect an assistant."
+    "connectHttpsWarningDetail": "A key sent to this address would cross the network unencrypted. Serve Picsou over HTTPS before you connect an assistant.",
+    "nameRequired": "Give it a name.",
+    "scopeRequired": "A key without a permission could do nothing."
   },
   "oauthConsent": {
     "title": "Allow {{app}} to access your Picsou data?",
@@ -3524,7 +3528,7 @@
     "title": "Administration",
     "ai": {
       "title": "Automatic categorisation",
-      "description": "An artificial intelligence service sorts the transactions your rules leave without a category. It is optional.",
+      "description": "An artificial intelligence service sorts the transactions your rules leave without a category.",
       "empty": "No service chosen: only your rules sort transactions.",
       "addProvider": "Choose a service",
       "configureProvider": "Choose a service",
@@ -3560,7 +3564,6 @@
     },
     "security": {
       "title": "Site access",
-      "description": "The addresses Picsou is opened from, and how the session is protected.",
       "originsLabel": "Allowed addresses",
       "originsHint": "The address you type to open Picsou, such as https://picsou.example.com. A page from another address cannot use your session.",
       "originLabel": "Address {{index}}",
@@ -3617,12 +3620,12 @@
         "showPublic": "Show the key's public part",
         "uploadInstruction": "Paste this block into the Enable Banking application, where the public key goes.",
         "copy": "Copy the public part",
-        "download": "Download the file"
+        "download": "Download the file",
+        "pasteEmpty": "Paste the private key first."
       }
     },
     "members": {
       "title": "Members",
-      "description": "The people in the household, their access to Picsou and how they sign in.",
       "add": "Add a member",
       "addDescription": "Each member has their own accounts and goals.",
       "displayName": "Name",
@@ -3660,7 +3663,8 @@
       "resetTitle": "Reset link for {{name}}",
       "resetHint": "Send this link to {{name}}, who will choose a new password there. It stays valid for 7 days.",
       "copyLink": "Copy the link",
-      "noMembers": "No members"
+      "noMembers": "No members",
+      "nameRequired": "Enter their name."
     },
     "aiActivity": {
       "title": "Request log",
@@ -3709,13 +3713,13 @@
     },
     "syncSchedule": {
       "title": "Daily bank sync",
-      "descriptionCity": "One to four sync times a day, on {{city}} time ({{zone}}). Changes apply without a restart.",
-      "descriptionZone": "One to four sync times a day, on {{zone}} time. Changes apply without a restart.",
+      "descriptionCity": "One to four sync times a day, on {{city}} time ({{zone}}).",
+      "descriptionZone": "One to four sync times a day, on {{zone}} time.",
       "timeLabel": "Sync time {{index}}",
       "addTime": "Add a time",
       "removeTime": "Remove sync time {{index}}",
       "snapshotsNote": "Balance snapshots are still taken once a day, right after the first sync.",
-      "quotaNote": "Banks commonly allow four automatic accesses a day per account. Picsou runs at most four automatic syncs a day, the startup sync included. Each sync also retries failed connections, which uses the same quota.",
+      "quotaNote": "Banks commonly allow four automatic accesses a day per account: Picsou runs at most four automatic syncs a day, the startup sync included.",
       "invalid": "Fill in every time and use each one only once.",
       "saved": "Sync times saved"
     },
@@ -4258,7 +4262,8 @@
     "rowsSkipped_one": "{{count}} row skipped",
     "rowsSkipped_other": "{{count}} rows skipped",
     "rowsDuplicate_one": "{{count}} line already in the account, left out",
-    "rowsDuplicate_other": "{{count}} lines already in the account, left out"
+    "rowsDuplicate_other": "{{count}} lines already in the account, left out",
+    "amountMissing": "Choose the amount column, or the debit and credit ones."
   },
   "realized": {
     "title": "Realized gains",
@@ -4381,7 +4386,7 @@
     },
     "financing": {
       "title": "Financing",
-      "until": "until {{date}}"
+      "until": "Until {{date}}"
     },
     "summary": {
       "net": "Net value",

@@ -180,9 +180,6 @@ function ProfileForm({
       </ProfileGroup>
 
       <ProfileGroup title={t('settings.profile.groups.taxAndIncome')}>
-        <Text type="supporting" color="secondary">
-          {t('settings.profile.incomeHint')}
-        </Text>
         <div className={FIELDS}>
           <NumericField
             label={t('settings.profile.annualGrossIncome')}

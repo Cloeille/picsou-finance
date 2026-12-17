@@ -126,10 +126,12 @@ one is set, "Clear filters": side by side they left 167px each at 375px, where "
 catégories" needs about 200, and on lines of their own they pushed the first operation below the
 fold. Both open as a bottom sheet on a phone (`presentation="adaptive"`).
 
-**Summary:** the card opens on the number of rows shown and what they add up to, money in and money
-out, one pair per currency (`currencyTotals`): an amount is in its row's `nativeCurrency`, and two
-currencies are never added together. With rows ticked, the same line (a `group` named "Actions on
-the selection") shows the count, the net total of the ticked rows, a "Move to…" `Selector` that
+**Summary:** the card opens on the number of rows shown, alone on its line, and closes, as a
+statement does, on what they add up to: money in over money out, each figure under the amounts it
+sums (a `group` named "Totals"), one pair per currency (`currencyTotals`): an amount is in its
+row's `nativeCurrency`, and two currencies are never added together. Beside the count, the two
+sums made one long run of figures. With rows ticked, the line above the rows (a `group` named
+"Actions on the selection") shows the count, a rule, the net total of the ticked rows, a "Move to…" `Selector` that
 files them all and "Unselect all"; it then sticks to the top of the scroll area, in the card's
 colour, with a drawn rule under it once rows pass beneath. Both states keep one height and the
 card's padding, so ticking a row moves nothing. It is not Astryx's `TableSelectionToolbar`: that

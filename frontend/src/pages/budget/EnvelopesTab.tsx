@@ -73,11 +73,15 @@ function EnvelopeRow({ budget, onEdit, onDelete }: { budget: Budget; onEdit: () 
               variant={budget.overBudget ? 'error' : 'accent'}
             />
           </span>
-          <Text type="supporting" color="secondary" hasTabularNumbers>
-            {spentOfLimit}
-            {/* Whole: "Sous-" alone at a line's end reads as a word cut short. */}
-            {budget.rollup && <> · <span className="whitespace-nowrap">{t('budget.envelope.includesSubcategories')}</span></>}
-          </Text>
+          {/* What was spent of the cap, and what the cap counts, at either end of the line: joined
+              by « · », the two read as one run. */}
+          <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <Text type="supporting" color="secondary" hasTabularNumbers>{spentOfLimit}</Text>
+            {budget.rollup && (
+              // Whole: "Sous-" alone at a line's end reads as a word cut short.
+              <Text type="supporting" color="secondary" className="whitespace-nowrap">{t('budget.envelope.includesSubcategories')}</Text>
+            )}
+          </span>
         </span>
       }
       endContent={
@@ -175,7 +179,7 @@ export function EnvelopesTab() {
         />
       )}
       {budgets && budgets.length > 0 && (
-        <List edge="outset" hasDividers>
+        <List edge="outset" hasDividers className="picsou-list-ends-card">
           {sortEnvelopes(budgets).map((b) => (
             <EnvelopeRow
               key={b.id}

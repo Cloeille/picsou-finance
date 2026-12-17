@@ -4,9 +4,8 @@ import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveCont
 import { useMoney } from '@/hooks/use-money'
 import {
   AXIS_PROPS,
+  calendarAxis,
   calendarTickLabel,
-  calendarTicks,
-  calendarUnit,
   fittedTickFormatter,
   fittedYTicks,
   markerAnchor,
@@ -158,14 +157,14 @@ export function ValueChart({ points, label, marker, planLabel, forecastLabel, le
     const yWidth = ticksWidth(yTicks, yFormat)
     const t0 = points[0]?.t ?? 0
     const t1 = points.at(-1)?.t ?? 0
-    const unit = calendarUnit(t0, t1)
     const plotWidth = width > 0 ? width - yWidth - 2 * SIDE_MARGIN : 0
+    const { unit, ticks } = calendarAxis(t0, t1, plotWidth)
     return {
       yWidth,
       unit,
       // None until the chart has measured itself: every boundary at once, a day's 24 hours
       // among them, would overlap for the first frame.
-      xTicks: plotWidth > 0 ? calendarTicks(t0, t1, plotWidth, unit) : [],
+      xTicks: plotWidth > 0 ? ticks : [],
       xFormat: (t: number) => calendarTickLabel(t, unit, locale),
       markerAnchor: marker ? markerAnchor(marker.t, t0, t1, plotWidth) : 'middle',
     }

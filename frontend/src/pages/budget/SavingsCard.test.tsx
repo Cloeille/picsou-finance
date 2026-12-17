@@ -71,8 +71,9 @@ describe('SavingsCard', () => {
 
   it('gives no total for the cycle, which the amount set aside above already says, net', () => {
     renderCard()
-    expect(screen.getByText('budget.savings.hint')).toBeInTheDocument()
     expect(screen.queryByText(/budget\.savings\.totalYtd/)).toBeNull()
+    // Nor a sentence restating the title over the rows.
+    expect(screen.queryByText(/budget\.savings\.hint/)).toBeNull()
   })
 
   it('totals the year to date, up to the cycle chosen above', () => {

@@ -94,8 +94,9 @@ from an automation with a `transactions:write` key. See [Transaction hook](./tra
 - `frontend/vite.config.ts` — dev proxy `/mcp` → `VITE_API_TARGET`.
 
 Each key row says what the key may do in words (`scopeSummary`: "Read: Accounts, Dashboard", or
-"Read: all" for a whole group), never the server's scope ids, then its prefix, last use and the date
-that matters for its state: when it expires, when it expired, or when it was revoked. A revoked key
+"Read: all" for a whole group), never the server's scope ids, then, one a line, its last use, the date that matters for its
+state (when it expires, when it expired, or when it was revoked; nothing for a key without an
+end) and its prefix. A revoked key
 has no revoke button left. Each revoke button is named after its key for a screen reader.
 
 The create dialog (600 px, Astryx `Dialog` with a `DialogForm`) asks for a name, an expiry preset
@@ -104,7 +105,8 @@ The create dialog (600 px, Astryx `Dialog` with a `DialogForm`) asks for a name,
 group is partly ticked; from mixed it completes the group, as a header checkbox does. Each group's
 list is a named `role="group"`, so a screen reader can tell the two "Accounts" apart. The name field
 takes the focus, except on a touch screen, where it would open the keyboard over the form. Create
-stays disabled until the key has a name and at least one permission.
+pressed without a name or without a permission says which is missing, under the name or under
+the permissions.
 
 The "Connect an assistant" card shows a tab per client (`McpQuickConnect.tsx`, command builders in
 `features/accessKeys/snippets.ts`) with one-command Streamable HTTP setups for **Claude Code**,

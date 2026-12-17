@@ -58,6 +58,8 @@ function ExportArchiveForm({ resumed, close }: { resumed: boolean; close: () => 
   const [password, setPassword] = useState('')
   const [totpCode, setTotpCode] = useState('')
   const [error, setError] = useState<string | null>(null)
+  // Download stays pressable: what is missing is said under its field once pressed.
+  const [attempted, setAttempted] = useState(false)
   const [reauthConfirmed, setReauthConfirmed] = useState(resumed)
   const [reauthExpired, setReauthExpired] = useState(false)
   const [windowRefused, setWindowRefused] = useState(false)
@@ -77,16 +79,25 @@ function ExportArchiveForm({ resumed, close }: { resumed: boolean; close: () => 
         : 'form'
 
   const length = passphraseLength(passphrase)
-  const tooShort = length > 0 && length < ARCHIVE_MIN_PASSPHRASE_CHARS
-  const mismatch = confirmation.length > 0 && confirmation !== passphrase
+  // A short passphrase and a confirmation that differs are said as typed; an empty field once
+  // Download is pressed.
+  const tooShort = (attempted || length > 0) && length < ARCHIVE_MIN_PASSPHRASE_CHARS
+  const mismatch = (attempted || confirmation.length > 0) && confirmation !== passphrase
   const credentialsReady = !asksCredentials || (usesCode ? totpCode.length === 6 : password.length > 0)
+  const credentialsError = attempted && !credentialsReady
+    ? t(usesCode ? 'auth.mfaCodeMissing' : 'auth.passwordMissing')
+    : undefined
   const canSubmit = length >= ARCHIVE_MIN_PASSPHRASE_CHARS && confirmation === passphrase && credentialsReady
 
   const frame = { title: t('settings.archive.title'), subtitle: t('settings.archive.description'), onClose: close }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!canSubmit || exportMutation.isPending) return
+    if (exportMutation.isPending) return
+    if (!canSubmit) {
+      setAttempted(true)
+      return
+    }
     setError(null)
     try {
       await exportMutation.mutateAsync({
@@ -151,7 +162,6 @@ function ExportArchiveForm({ resumed, close }: { resumed: boolean; close: () => 
               label={t('settings.archive.download')}
               icon={<Icon icon={DownloadSimple} />}
               variant="primary"
-              isDisabled={!canSubmit}
               isLoading={exportMutation.isPending}
               className="picsou-touch-hit"
             />
@@ -197,9 +207,9 @@ function ExportArchiveForm({ resumed, close }: { resumed: boolean; close: () => 
         </div>
 
         {asksCredentials && (usesCode ? (
-          <CodeField value={totpCode} onChange={setTotpCode} />
+          <CodeField value={totpCode} onChange={setTotpCode} error={credentialsError} />
         ) : (
-          <PasswordField label={t('settings.currentPassword')} value={password} onChange={setPassword} />
+          <PasswordField label={t('settings.currentPassword')} value={password} onChange={setPassword} error={credentialsError} />
         ))}
 
         {needsLock && <Banner status="error" title={t('settings.archive.needsLock')} role="alert" />}

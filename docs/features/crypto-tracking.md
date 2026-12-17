@@ -29,8 +29,9 @@ receive an `ExchangeCredentials` record with a redacted string representation.
 
 The form picks the exchange from a list (four names do not fit side by side on a phone) and shows
 exchanges and networks by their names (`features/sync/crypto-names.ts`), never the API codes. The
-region list is not a native field, so Connect stays off until a region is chosen and Enter in a
-text field submits nothing. The secret has an eye beside it to check what was pasted. On the Sync
+region list is not a native field: Connect pressed without a region says so under the list, and
+Enter in a text field submits nothing until one is chosen. An empty key or secret says so under
+itself, never in the browser's bubble. The secret has an eye beside it to check what was pasted. On the Sync
 page the connections and wallets are one list each: a row names a connection that is not working,
 never one that is, and a wallet without a label is named by its network. The add form opens in
 place of its button and takes the focus; closing it gives the focus back to the button. A wallet

@@ -1,3 +1,5 @@
+import { afterEach } from 'vitest'
+
 // jsdom 31 declares <dialog> but implements none of it, while Astryx's Dialog opens and closes
 // one through `open`, `showModal()` and `close()`. These stand-ins do what a browser does to the
 // element (the attribute, the `close` event); the top layer, the focus trap and the backdrop are
@@ -28,3 +30,16 @@ if (typeof HTMLDialogElement !== 'undefined') {
     this.dispatchEvent(new Event('close'))
   }
 }
+
+// Astryx speaks a field's error through two live regions it adds to <body> once and keeps, as a
+// page does. Between tests they would carry one test's message into the next, where a lookup of
+// the page's alert finds the stale region first. Each test starts from an empty body instead;
+// Astryx attaches the regions again on its next message. A file that runs under Node (the Vite
+// config's own test) has no document to clean.
+afterEach(() => {
+  if (typeof document === 'undefined') return
+  for (const region of document.querySelectorAll('[data-astryx-live-region]')) {
+    region.textContent = ''
+    region.remove()
+  }
+})

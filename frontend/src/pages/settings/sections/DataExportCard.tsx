@@ -58,7 +58,7 @@ export function DataExportCard() {
             <Banner status="error" title={ssoErrorMessage(t, arrival.code)} role="alert" />
           </div>
         )}
-        <List edge="outset" hasDividers>
+        <List edge="outset" hasDividers className="picsou-list-ends-card">
           <ListItem
             startContent={<Icon icon={FileZip} />}
             label={<span>{t('settings.exportButton')}</span>}

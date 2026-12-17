@@ -87,7 +87,8 @@ with its own summary and ledger.
 
 A payment is **one amount**. The split is derived, not entered: the calculator returns
 `interestPart` and `capitalPart` for each row, so the ledger can show "dont X € d'intérêts"
-while the dialog asks for a single amount. `kind` now only distinguishes a write-off (and
+under the row's amount while the dialog asks for a single amount. The row's kind, the member's
+note and "No cash movement" each take a line of their own under the date. `kind` now only distinguishes a write-off (and
 an explicit interest-only entry remains possible through the API).
 
 Because the cash leg is one movement with one budget category, the interest part is tracked

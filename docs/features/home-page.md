@@ -67,7 +67,7 @@ and All filters: they detail one family of accounts, which is what that page fil
 - `frontend/src/pages/dashboard/AllocationCard.tsx`, `home-allocation.ts` — the allocation
 - `frontend/src/features/accounts/asset-groups.ts` — account type to group, shared with Accounts
 - `frontend/src/pages/dashboard/GoalsCard.tsx`, `LiabilitiesCard.tsx`, `FavouriteAccounts.tsx`
-- `frontend/src/lib/chart-axis.ts` — `calendarTicks`, `calendarTickLabel`: time-axis labels
+- `frontend/src/lib/chart-axis.ts` — `calendarAxis`, `calendarTicks`, `calendarTickLabel`: time-axis labels
 
 ### Flow
 
@@ -89,7 +89,7 @@ goalSummaries ─► GoalsCard          liabilities ─► LiabilitiesCard
 | One period for the page | The change, the curve and the pinned accounts' performance answer the same question | A period inside the chart card: the hero and the chart disagreed |
 | 1M, 3M, 1Y, All | On a household's wealth, mostly property and savings, 24 hours and 7 days show noise | Keep 24H/7D/YTD: they stay on a holding's own chart |
 | Change of the figure, not portfolio PnL | The figure is what the member reads; its change is what they expect beside it | PnL under the net worth: read as a rise of everything |
-| Calendar ticks on a time scale | Labels on whole hours (up to 2 days), midnights (up to 10), Mondays (up to 45), month or year starts, by the local clock, thinned to the chart's own width once it has measured itself, keeping the latest | Recharts' sample ticks: uneven, crowded on phones |
+| Calendar ticks on a time scale | Labels on whole hours (up to 2 days), midnights (up to 10), Mondays (up to 45), month or year starts, by the local clock, thinned to the chart's own width once it has measured itself, keeping the latest, or January for months; months rather than one or two year labels just past eighteen months (`calendarAxis`), and a January month label reads its year | Recharts' sample ticks: uneven, crowded on phones |
 | Ranked bars in one green for the allocation | Shares of a whole beside their amounts read at a glance; one hue keeps colour for status | The donut with one hue per account: twenty slices, a legend to decode |
 | Allocation by the Accounts page's groups | The member meets the same families on both pages | Account by account: the long tail drowns the picture |
 | Goal pace only with a deadline | Without a date, "on track" means nothing | A pace on every goal |

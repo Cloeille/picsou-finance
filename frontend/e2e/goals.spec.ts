@@ -76,11 +76,12 @@ test.describe('Goals page', () => {
 
     // Over the plan's own amount: refused here, before the 422 has to say it.
     await expect(dialog.getByText(/^500\s€ répartis, soit 100\s€ de plus que le montant mensuel\.$/)).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    // Never greyed out: a press saves nothing and the dialog stays on the split.
+    await dialog.getByRole('button', { name: 'Enregistrer' }).click()
+    await expect(dialog).toBeVisible()
 
     await dialog.getByLabel('Montant mensuel sur AAPL').fill('250')
     await expect(dialog.getByText(/^250\s€ répartis, il reste 150\s€\.$/)).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Enregistrer' })).toBeEnabled()
   })
 
   test('should compare the savings rate against the French average', async ({ page }) => {

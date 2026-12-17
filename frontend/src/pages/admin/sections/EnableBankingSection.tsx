@@ -222,6 +222,11 @@ function KeyStep({ present }: { present: boolean }) {
   }
 
   async function importPasted() {
+    // Import is never greyed out: pressed with nothing pasted, it says so under the field.
+    if (pasted.trim().length === 0) {
+      setPasteError(t('admin.enableBanking.key.pasteEmpty'))
+      return
+    }
     setPasteError(null)
     const ok = await importPem(pasted.trim(), 'paste')
     if (ok) setPasted('')
@@ -270,7 +275,6 @@ function KeyStep({ present }: { present: boolean }) {
               className="picsou-touch-hit"
               label={t('admin.enableBanking.key.pasteImport')}
               isLoading={importing === 'paste'}
-              isDisabled={pasted.trim().length === 0}
               onClick={() => void importPasted()}
             />
           </div>

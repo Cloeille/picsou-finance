@@ -81,7 +81,7 @@ export function WisePanel({ onConnected }: WisePanelProps = {}) {
         placeholder={t('sync.wise.tokenPlaceholder')} value={token} onChange={setToken}
       />
       <ConnectorSubmit
-        busy={connectMutation.isPending} disabled={!token.trim()}
+        busy={connectMutation.isPending}
         label={t(tokenRefused ? 'sync.wise.replaceToken' : 'sync.wise.connect')}
       />
     </form>

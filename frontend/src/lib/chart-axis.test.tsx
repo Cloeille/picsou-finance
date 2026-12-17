@@ -3,6 +3,7 @@ import { render } from '@testing-library/react'
 import { Line, LineChart, YAxis } from 'recharts'
 import { AXIS_MASK, makeMoneyFormatter } from './money'
 import {
+  calendarAxis,
   calendarTickLabel,
   calendarTicks,
   calendarUnit,
@@ -216,8 +217,26 @@ describe('calendar time axis', () => {
     expect(calendarTicks(at(2026, 12, 16), at(2026, 12, 16), 600)).toEqual([])
   })
 
+  // The bug: a goal's nineteen months were labelled « 2027 » alone, the year axis's one boundary.
+  it('labels months rather than one or two years just past eighteen months', () => {
+    const goal = calendarAxis(at(2026, 3, 1), at(2027, 9, 30), 540)
+    expect(goal.unit).toBe('month')
+    expect(goal.ticks.length).toBeGreaterThanOrEqual(5)
+    expect(goal.ticks.length).toBeLessThanOrEqual(Math.floor(540 / 48))
+
+    // Every other month from January, which reads its year.
+    expect(goal.ticks).toContain(at(2027, 1, 1))
+    expect(goal.ticks.map((t) => new Date(t).getMonth() % 2)).toEqual(goal.ticks.map(() => 0))
+
+    const history = calendarAxis(at(2021, 1, 1), at(2026, 12, 16), 540)
+    expect(history.unit).toBe('year')
+    expect(history.ticks).toHaveLength(5)
+  })
+
   it('writes short months, a day with its month, and years', () => {
     expect(calendarTickLabel(at(2026, 9, 1), 'month', 'fr-FR')).toBe('sept.')
+    // January stands for its year, so an axis across one says which side is which.
+    expect(calendarTickLabel(at(2027, 1, 1), 'month', 'fr-FR')).toBe('2027')
     expect(calendarTickLabel(at(2026, 12, 28), 'week', 'fr-FR')).toBe('28\u00a0déc.')
     expect(calendarTickLabel(at(2026, 1, 1), 'year', 'fr-FR')).toBe('2026')
     expect(calendarTickLabel(at(2026, 12, 14), 'day', 'fr-FR')).toBe('14\u00a0déc.')

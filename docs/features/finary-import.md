@@ -98,9 +98,9 @@ The Sync page (`FinaryTab`) and the add-account dialog (`FinaryWizard`) draw the
 - **Mapping.** One row per Finary account: its name, the institution, Picsou's name for its type
   (never Finary's category code) and its number of transactions, then a segmented control Skip /
   Match / Create. Match opens a picker of Picsou accounts, each with its type and balance on a
-  second line; Create opens name, type, institution, currency and colour. Import stays off, with a
-  sentence saying why, while every row is skipped or a row is incomplete (`incompleteMapping`: a
-  match without an account, a new account without a name), which the backend would refuse.
+  second line; Create opens name, type, institution, currency and colour. Import pressed while
+  every row is skipped or a row is incomplete (`incompleteMapping`: a match without an account, a
+  new account without a name), which the backend would refuse, imports nothing and says why.
 - **Result.** The four counts in one ink, then the imported accounts with their colour, type in
   words and balance.
 

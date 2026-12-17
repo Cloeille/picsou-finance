@@ -148,10 +148,16 @@ describe('OperationsTab period', () => {
 })
 
 describe('OperationsTab totals and search', () => {
-  it('counts the rows and adds money in and out', () => {
+  it('counts the rows above them and adds money in and out under them', () => {
     renderTab()
-    expect(screen.getByText('budget.operations.count:3')).toBeInTheDocument()
-    expect(screen.getAllByText('budget.cashflow.income')).toHaveLength(1)
+    const count = screen.getByText('budget.operations.count:3')
+    // The count stands alone: beside it, the two sums made one long line of figures.
+    expect(count.parentElement).not.toHaveTextContent('budget.cashflow')
+    const totals = screen.getByRole('group', { name: 'budget.operations.totals' })
+    expect(within(totals).getByText('budget.cashflow.income')).toBeInTheDocument()
+    expect(within(totals).getByText('budget.cashflow.expense')).toBeInTheDocument()
+    // After the rows, as on a statement.
+    expect(screen.getAllByRole('row').at(-1)!.compareDocumentPosition(totals) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getAllByRole('row')).toHaveLength(ROWS.length + 1)
   })
 

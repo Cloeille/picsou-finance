@@ -109,7 +109,6 @@ export function CategoriesCard() {
     <Card padding={5}>
       <CardHeader
         title={t('budget.category.title')}
-        hint={t('budget.category.hint')}
         actions={
           // Secondary: the settings page has no one action above the others.
           <Button

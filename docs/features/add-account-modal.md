@@ -243,7 +243,7 @@ assurance-vie and carries an opening date.
 ## Gotchas / Pitfalls
 
 - **Never replace wizard content with a parent-level overlay during mutations.** When the wizard unmounts and remounts after an error, any `setError(...)` called on the old instance is silently ignored by React 18. Each wizard must stay mounted while its mutation is in flight.
-- **Trade Republic verification code length comes from `auth/initiate`** — 4 digits by text, 6 from an authenticator app; the field's `maxLength` follows it, and Connect stays disabled until the code is complete.
+- **Trade Republic verification code length comes from `auth/initiate`** — 4 digits by text, 6 from an authenticator app; the field's `maxLength` follows it, and Connect pressed with a short code says how many digits it needs, under the field.
 - **Trade Republic initiation errors stay on credentials** — never move the
   wizard to the verification-code step unless `/tr/auth/initiate` returned a
   process id. TAN completion errors are the only errors that keep the code step

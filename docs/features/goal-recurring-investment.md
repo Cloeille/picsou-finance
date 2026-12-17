@@ -347,13 +347,21 @@ in its deepest green; the other three become a band from the lowest scenario to 
 greens a few points apart read as one thick stroke, and the question is "how much, roughly?",
 which has one answer and a spread. The per-series toggles went with them: they existed so that
 comparing two curves did not mean reading through the other three, and a range has nothing to
-hide. Contributions are a dashed grey line; a rate the member types is a dashed ink line, applied
-as it is typed, its result written beside the field.
+hide. The band is a wash of a lighter green fading downwards, with a fine edge on each side, and
+the reference line has no dot at rest (DESIGN.md "Charts"). What will have been paid in is a grey area under the curves, so
+the gap above it reads as growth; a rate the member types is a dashed ink line, applied as it is
+typed, its result written beside the field. The legend sits above the plot and names the band by
+its lowest and highest rates; the reference's rate is in the sentence, said once.
 
-**The Y axis is zero-anchored on a round step** (1, 2, 2.5 or 5 × 10ⁿ) that fits the highest
-curve in at most four intervals with 5 % of headroom. The previous ceiling rounded 640 k up to
-1 M and left a third of the chart empty. Years are labelled every five (every two over ten
-years), and the chart keeps 20 px on its right for the last year's label.
+The chart is drawn like the home page's (`ValueChart`): the amounts on a right-hand axis, a solid
+grid, and a tooltip that gives the date, then the age on its own line, then one line per series.
+The first version had a heavy flat band cut off square at the horizon, its axis on the left, and a
+legend under the plot.
+
+**The Y axis is zero-anchored on a round step** (1, 2, 2.5 or 5 × 10ⁿ, `projectionMoneyAxis` in
+`projection-axis.ts`) that fits the highest curve in at most five intervals, the top 6 % above
+it. The previous ceiling rounded 641 k up to 800 k and left the top fifth of the chart empty.
+Years are labelled every two up to ten years, every five beyond (`projectionYearTicks`).
 
 The mix view stacks the tiers in steps of the same green ramp as the diversification slices,
 spread over its length so neighbours stay apart, with a card-coloured edge between bands. On a
@@ -392,6 +400,8 @@ the form warns when the end date it holds has already passed.
 - `frontend/src/pages/goals/AllocationPicker.tsx` — the split editor
 - `frontend/src/pages/goals/SavingsRateSummary.tsx`, `plan-math.ts` — the savings rate, plan status
   and schedule, and their pure helpers
+- `frontend/src/pages/analysis/projection-axis.ts` — the amount axis's round steps and the year
+  labels; `ProjectionTooltipFrame.tsx` — the tooltip both views share
 - `frontend/src/pages/analysis/ProjectionSection.tsx`,
   `AllocationTrajectory.tsx` — the two views, both labelled by `useProjectionDateLabel`;
   `projection-rounding.ts` — the precision a projected amount is shown to

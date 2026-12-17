@@ -1,4 +1,4 @@
-import { Children, type ReactNode } from 'react'
+import { Children, useEffect, useRef, type ReactNode } from 'react'
 import {
   ArrowsClockwise, DeviceMobile, EnvelopeSimple, Key, Lock, ShieldCheck, SignOut, type Icon as PhosphorIcon,
 } from '@phosphor-icons/react'
@@ -9,6 +9,7 @@ import { Spinner } from '@astryxdesign/core/Spinner'
 import { StatusDot } from '@astryxdesign/core/StatusDot'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
+import { useNativeFieldError } from '@/hooks/use-native-field-error'
 import { POSITIVE_AMOUNT_CLASS } from '@/lib/money'
 import { cn } from '@/lib/utils'
 
@@ -40,14 +41,34 @@ interface ConnectorFieldProps {
   autoFocus?: boolean
   /** A password shown in clear, for an eye button beside the field that the caller draws. */
   revealed?: boolean
+  /** A message the caller's own check gives, under the field; the browser's checks give theirs. */
+  error?: string
 }
 
 /** Numeric identifiers, PINs and OTPs are strings. A leading zero is significant. */
 export function ConnectorField({
   id, label, kind, icon, format, minLength, maxLength, value, onChange, required = true, disabled, hint,
-  placeholder, autoFocus, revealed = false,
+  placeholder, autoFocus, revealed = false, error,
 }: ConnectorFieldProps) {
+  const { t } = useTranslation()
   const digits = kind === 'otp' || format === 'digits'
+  const inputRef = useRef<HTMLInputElement>(null)
+  // What the browser's checks found when the form was sent, said under the field.
+  const invalid = useNativeFieldError((validity) =>
+    validity.valueMissing || validity.customError
+      ? t('sync.field.missing')
+      : digits && minLength != null && minLength === maxLength
+        ? t('sync.field.digitsExact', { digits: minLength })
+        : digits && minLength != null && maxLength != null
+          ? t('sync.field.digitsRange', { min: minLength, max: maxLength })
+          : t('sync.field.invalid'),
+  )
+  const blank = required && value !== '' && value.trim() === ''
+  // Spaces alone pass the browser's `required`; they are as empty as no text to the bank.
+  useEffect(() => {
+    inputRef.current?.setCustomValidity(blank ? t('sync.field.missing') : '')
+  }, [blank, t])
+  const message = error ?? invalid.message
   const { autoComplete, icon: defaultIcon } = FIELD_DEFAULTS[kind]
   const FieldIcon = icon ?? defaultIcon
   const secret = kind === 'password' || kind === 'token'
@@ -64,6 +85,8 @@ export function ConnectorField({
   return (
     <TextInput
       {...constraints}
+      ref={inputRef}
+      {...invalid.fieldProps}
       id={id}
       type={type}
       label={label}
@@ -79,9 +102,11 @@ export function ConnectorField({
       hasSpellCheck={false}
       isDisabled={disabled}
       value={value}
+      status={message ? { type: 'error', message } : undefined}
       onChange={(raw) => {
         const filtered = digits ? raw.replace(/\D/g, '')
           : format === 'alphanumeric' ? raw.replace(/[^A-Za-z0-9]/g, '') : raw
+        invalid.clear()
         onChange(maxLength == null ? filtered : filtered.slice(0, maxLength))
       }}
     />
@@ -90,17 +115,20 @@ export function ConnectorField({
 
 interface SubmitProps {
   busy: boolean
-  disabled?: boolean
   label: string
   busyLabel?: string
   layout?: 'compact' | 'full'
+  /** Runs on every press, before the browser checks the fields: for a check of the caller's own,
+      such as a list the browser cannot see, to say its message alongside theirs. */
+  onPress?: () => void
 }
 
 /**
  * The form's one primary action. While busy its spinner stands in for the words and its name
  * says what is happening, so a screen reader hears "Connecting…" rather than the idle verb.
+ * It is never greyed out for a missing entry: pressed, the form's fields say what is missing.
  */
-export function ConnectorSubmit({ busy, disabled, label, busyLabel = label, layout }: SubmitProps) {
+export function ConnectorSubmit({ busy, label, busyLabel = label, layout, onPress }: SubmitProps) {
   return (
     <div className={layout === 'full' ? undefined : 'flex'}>
       <Button
@@ -110,7 +138,7 @@ export function ConnectorSubmit({ busy, disabled, label, busyLabel = label, layo
         size={layout === 'compact' ? 'sm' : 'md'}
         width={layout === 'full' ? '100%' : undefined}
         isLoading={busy}
-        isDisabled={disabled}
+        onClick={onPress}
       />
     </div>
   )

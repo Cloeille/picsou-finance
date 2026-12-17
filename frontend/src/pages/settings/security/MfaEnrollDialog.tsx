@@ -41,10 +41,17 @@ function MfaEnrollForm({ close, locked, setLocked }: RecoveryCodeControls & { cl
   const [qrUri, setQrUri] = useState<string | null>(null)
   const [secret, setSecret] = useState<string | null>(null)
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
+  // The step whose button was pressed with its field incomplete: the message stays on that step
+  // only, and the buttons are never greyed out.
+  const [attempted, setAttempted] = useState<Step | null>(null)
 
   const handleStep1 = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!currentPassword || enrollInit.isPending) return
+    if (enrollInit.isPending) return
+    if (!currentPassword) {
+      setAttempted(1)
+      return
+    }
     setError(null)
     try {
       const data = await enrollInit.mutateAsync({ currentPassword })
@@ -61,7 +68,11 @@ function MfaEnrollForm({ close, locked, setLocked }: RecoveryCodeControls & { cl
 
   const handleStep3 = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (locked || code.length !== 6) return
+    if (locked) return
+    if (code.length !== 6) {
+      setAttempted(3)
+      return
+    }
     setLocked(true)
     setError(null)
     try {
@@ -101,7 +112,6 @@ function MfaEnrollForm({ close, locked, setLocked }: RecoveryCodeControls & { cl
             type="submit"
             label={t('settings.mfaContinue')}
             variant="primary"
-            isDisabled={!currentPassword}
             isLoading={enrollInit.isPending}
             className="picsou-touch-hit"
           />
@@ -138,7 +148,6 @@ function MfaEnrollForm({ close, locked, setLocked }: RecoveryCodeControls & { cl
             type="submit"
             label={t('settings.mfaConfirm')}
             variant="primary"
-            isDisabled={code.length !== 6}
             isLoading={locked}
             className="picsou-touch-hit"
           />
@@ -161,7 +170,13 @@ function MfaEnrollForm({ close, locked, setLocked }: RecoveryCodeControls & { cl
         footer={<DialogActions>{STEPS.actions}</DialogActions>}
       >
         {step === 1 && (
-          <PasswordField label={t('settings.currentPassword')} value={currentPassword} onChange={setCurrentPassword} autoFocus />
+          <PasswordField
+            label={t('settings.currentPassword')}
+            value={currentPassword}
+            onChange={setCurrentPassword}
+            autoFocus
+            error={attempted === 1 && !currentPassword ? t('auth.passwordMissing') : undefined}
+          />
         )}
         {step === 2 && qrUri && secret && (
           <>
@@ -181,7 +196,14 @@ function MfaEnrollForm({ close, locked, setLocked }: RecoveryCodeControls & { cl
             </div>
           </>
         )}
-        {step === 3 && <CodeField value={code} onChange={setCode} autoFocus />}
+        {step === 3 && (
+          <CodeField
+            value={code}
+            onChange={setCode}
+            autoFocus
+            error={attempted === 3 && code.length !== 6 ? t('auth.mfaCodeMissing') : undefined}
+          />
+        )}
       </DialogLayout>
     </form>
   )

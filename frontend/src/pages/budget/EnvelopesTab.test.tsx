@@ -120,6 +120,8 @@ describe('EnvelopesTab', () => {
     renderTab()
     const row = screen.getByRole('link', { name: /Logement/ })
     expect(within(row).getByText('budget.envelope.includesSubcategories')).toBeInTheDocument()
+    // At the end of its line, not joined to what was spent.
+    expect(row).not.toHaveTextContent('·')
     expect(within(screen.getByRole('link', { name: /Courses/ })).queryByText('budget.envelope.includesSubcategories')).toBeNull()
   })
 

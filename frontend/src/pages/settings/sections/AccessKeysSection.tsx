@@ -6,6 +6,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
 import { Dialog } from '@astryxdesign/core/Dialog'
+import { FieldStatus } from '@astryxdesign/core/FieldStatus'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
 import { Selector } from '@astryxdesign/core/Selector'
@@ -172,7 +173,8 @@ function KeyRow({ accessKey, onRevoke }: { accessKey: AccessKey; onRevoke: () =>
   const use = accessKey.lastUsedAt
     ? t('accessKeys.lastUsed', { value: formatSince(accessKey.lastUsedAt, t) })
     : t('accessKeys.lastUsedNever')
-  // The date that matters for the key's state: when it stopped working, or when it will.
+  // The date that matters for the key's state: when it stopped working, or when it will. A key
+  // without an end says nothing: no date already says it never expires.
   const expiry =
     status === 'revoked' && accessKey.revokedAt
       ? t('accessKeys.revokedOn', { value: formatDate(accessKey.revokedAt) })
@@ -180,7 +182,7 @@ function KeyRow({ accessKey, onRevoke }: { accessKey: AccessKey; onRevoke: () =>
         ? t('accessKeys.expiredOn', { value: formatDate(accessKey.expiresAt) })
         : accessKey.expiresAt
           ? t('accessKeys.expires', { value: formatDate(accessKey.expiresAt) })
-          : t('accessKeys.expiresNever')
+          : null
 
   return (
     <ActionRow
@@ -196,10 +198,11 @@ function KeyRow({ accessKey, onRevoke }: { accessKey: AccessKey; onRevoke: () =>
           {scopeSummary(accessKey.scopes, t).map((line) => (
             <span key={line} className="block">{line}</span>
           ))}
-          {/* The prefix tells two keys of the same name apart, as the client's settings show it. */}
-          <span className="block">
-            <span className="font-mono">{accessKey.keyPrefix}…</span> · {use} · {expiry}
-          </span>
+          {/* One fact a line: joined by « · », the prefix, the last use and the date read as one
+              run. The prefix tells two keys of the same name apart, as the client's settings show it. */}
+          <span className="block">{use}</span>
+          {expiry && <span className="block">{expiry}</span>}
+          <span className="block font-mono">{accessKey.keyPrefix}…</span>
         </>
       }
     >
@@ -225,6 +228,11 @@ function CreateKeyForm({ onClose, onCreated }: { onClose: () => void; onCreated:
   const [name, setName] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const [expiry, setExpiry] = useState<ExpiryPreset>(DEFAULT_EXPIRY_PRESET)
+  // Create stays pressable: a missing name or permission is said under its field once pressed,
+  // and each message goes as soon as its field is filled.
+  const [attempted, setAttempted] = useState(false)
+  const nameMissing = name.trim() === ''
+  const scopeMissing = selected.length === 0
   const hintId = useId()
   // The name first, as the old form did, but not on a phone: its keyboard would hide the form.
   const [coarsePointer] = useState(() => window.matchMedia('(pointer: coarse)').matches)
@@ -243,10 +251,12 @@ function CreateKeyForm({ onClose, onCreated }: { onClose: () => void; onCreated:
   }
 
   function submit() {
-    const trimmed = name.trim()
-    if (!trimmed || selected.length === 0) return
+    if (nameMissing || scopeMissing) {
+      setAttempted(true)
+      return
+    }
     createKey.mutate(
-      { name: trimmed, scopes: selected, expiresAt: resolveExpiryIso(expiry) },
+      { name: name.trim(), scopes: selected, expiresAt: resolveExpiryIso(expiry) },
       { onSuccess: onCreated },
     )
   }
@@ -259,7 +269,6 @@ function CreateKeyForm({ onClose, onCreated }: { onClose: () => void; onCreated:
       onSubmit={submit}
       submitLabel={t('accessKeys.create')}
       submitting={createKey.isPending}
-      canSubmit={!!name.trim() && selected.length > 0}
       error={createKey.isError ? formatApiError(createKey.error, t, 'accessKeys.error') : null}
     >
       {/* One under the other: the name's hint would push its box below the expiry's beside it. */}
@@ -270,6 +279,7 @@ function CreateKeyForm({ onClose, onCreated }: { onClose: () => void; onCreated:
         onChange={setName}
         width="100%"
         hasAutoFocus={!coarsePointer}
+        status={attempted && nameMissing ? { type: 'error', message: t('accessKeys.nameRequired') } : undefined}
         {...({ maxLength: 100 } as Record<string, unknown>)}
       />
       <div className="sm:max-w-60">
@@ -291,6 +301,9 @@ function CreateKeyForm({ onClose, onCreated }: { onClose: () => void; onCreated:
           <Heading level={3} id={`${hintId}-title`}>{t('accessKeys.permissionsLabel')}</Heading>
           <Text id={hintId} type="supporting" color="secondary">{t('accessKeys.selectScopeHint')}</Text>
         </div>
+        {attempted && scopeMissing && (
+          <FieldStatus type="error" variant="detached" message={t('accessKeys.scopeRequired')} />
+        )}
         <ScopeGroup
           label={t('accessKeys.groupRead')}
           scopes={READ_SCOPES}

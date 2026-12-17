@@ -145,6 +145,8 @@ export function BpceSessionPanel({
   const [lostCompletionAt, setLostCompletionAt] = useState<number | null>(null)
   // Synchronous guard: state updates are async, so a fast double click could
   // otherwise reach the bank twice.
+  // Set by the first press of Connect: the region list then says when nothing is picked.
+  const [regionAttempted, setRegionAttempted] = useState(false)
   const submitting = useRef(false)
   // Set once the login completed and its first sync was queued: the caller is told
   // "connected" only when that sync succeeded, so the accounts exist by then.
@@ -438,6 +440,7 @@ export function BpceSessionPanel({
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
+            if (incomplete) return
             void submit()
           }}
         >
@@ -449,6 +452,7 @@ export function BpceSessionPanel({
               options={regions.map((option) => ({ value: option.value, label: option.label }))}
               value={region || undefined}
               onChange={setRegion}
+              status={regionAttempted && region === "" ? { type: "error", message: t("sync.field.chooseOne") } : undefined}
               hasSearch={regions.length > 8}
               searchPlaceholder={t("common.search")}
               presentation="adaptive"
@@ -490,7 +494,8 @@ export function BpceSessionPanel({
             </div>
           )}
           <ConnectorSubmit
-            busy={pending} disabled={incomplete} label={t(key("connect"))} busyLabel={t(key("connecting"))}
+            busy={pending} label={t(key("connect"))} busyLabel={t(key("connecting"))}
+            onPress={() => setRegionAttempted(true)}
           />
         </form>
       )}

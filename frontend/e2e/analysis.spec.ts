@@ -41,8 +41,11 @@ test.describe('Analysis', () => {
     await page.getByRole('button', { name: 'Mes cibles' }).click()
     // In the dialog: the allocation chart behind it names its slices too.
     const dialog = page.getByRole('dialog')
-    await dialog.getByLabel('Crypto').fill('40')
-    await expect(dialog.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await dialog.getByLabel('Crypto (%)').fill('40')
+    // Never greyed out: the total says what is over, and a press leaves the dialog open.
+    await expect(dialog.getByText(/de trop/)).toBeVisible()
+    await dialog.getByRole('button', { name: 'Enregistrer' }).click()
+    await expect(dialog).toBeVisible()
   })
 
   test('should show the sector and geographic breakdowns', async ({ page }) => {

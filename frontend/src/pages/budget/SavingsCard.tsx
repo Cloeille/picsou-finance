@@ -39,11 +39,13 @@ export function SavingsCard() {
     const rows = [...data.contributions].sort((a, b) => b.amount - a.amount)
     body = (
       <div className="flex flex-col gap-2">
-        <Text type="supporting" color="secondary">
-          {period === 'YTD'
-            ? t('budget.savings.totalYtd', { amount: money.amount(data.totalContributions) })
-            : t('budget.savings.hint')}
-        </Text>
+        {/* The year's total only: the cycle's is the amount set aside above, net. Under the card's
+            title the rows need no sentence to say what they are. */}
+        {period === 'YTD' && (
+          <Text type="supporting" color="secondary">
+            {t('budget.savings.totalYtd', { amount: money.amount(data.totalContributions) })}
+          </Text>
+        )}
         <div className="-mx-3 flex flex-col gap-0.5">
           {rows.map((row) => (
             <ShareRow

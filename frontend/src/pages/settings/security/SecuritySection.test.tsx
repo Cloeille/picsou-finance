@@ -191,7 +191,10 @@ describe('SecuritySection', () => {
     fireEvent.keyDown(dialog, { key: 'Escape' })
     expect(dialog).toHaveAttribute('open')
     expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
-    expect(button(en.settings.mfaDone)).toHaveAttribute('aria-disabled', 'true')
+    // Done is never greyed out: pressed before the box is ticked, it says so and the codes stay.
+    fireEvent.click(button(en.settings.mfaDone))
+    expect(within(dialog).getAllByText(en.settings.mfaAcknowledgeMissing).length).toBeGreaterThan(0)
+    expect(dialog).toHaveAttribute('open')
     fireEvent.click(within(dialog).getByRole('checkbox'))
     fireEvent.click(button(en.settings.mfaDone))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())

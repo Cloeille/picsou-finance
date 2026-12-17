@@ -6,6 +6,7 @@ import type { AccessKey, AccessKeyCreated } from '@/features/accessKeys/api'
 import { READ_SCOPES } from '@/features/accessKeys/scopes'
 import { chooseSelectorOption } from '@/test/astryx-selector'
 import { escapeRegExp } from '@/test/escape-regexp'
+import { SHOWN } from '@/test/visible-text'
 
 // The page's own address decides the HTTP warning; the rule itself is tested in transport.test.ts.
 const transport = vi.hoisted(() => ({ plainHttpRemote: false }))
@@ -143,6 +144,10 @@ describe('AccessKeysSection', () => {
     expect(screen.getByText(/Revoked on 02-03-2026/)).toBeInTheDocument()
     // An expired key's date is in the past tense.
     expect(screen.getByText(/Expired on 01-02-2026/)).toBeInTheDocument()
+    // One fact a line, and a key without an end says nothing of one.
+    expect(screen.getByText('Expired on 01-02-2026')).toBeInTheDocument()
+    expect(screen.getAllByText('psk_synt…')).toHaveLength(3)
+    expect(screen.queryByText(/never expires/i)).not.toBeInTheDocument()
   })
 
   it('wires the client tabs to their panel and switches between commands and Claude Desktop JSON', () => {
@@ -188,8 +193,12 @@ describe('AccessKeysSection', () => {
     expect(within(dialog).getByLabelText(ak.nameLabel)).toHaveFocus()
     const create = within(dialog).getByRole('button', { name: ak.create })
     fireEvent.change(within(dialog).getByLabelText(ak.nameLabel), { target: { value: 'Read-only key' } })
-    // A name alone is not enough: a key without a permission could do nothing.
-    expect(create).toHaveAttribute('aria-disabled', 'true')
+    // A name alone is not enough: a key without a permission could do nothing. The button stays
+    // pressable and says so instead of being greyed out.
+    expect(create).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(create)
+    expect(mutate).not.toHaveBeenCalled()
+    expect(within(dialog).getAllByText(ak.scopeRequired).length).toBeGreaterThan(0)
 
     const readGroup = within(dialog).getByRole('checkbox', { name: ak.groupRead })
     fireEvent.click(readGroup)
@@ -207,6 +216,7 @@ describe('AccessKeysSection', () => {
         name: ak.scopes.accounts_write.label,
       }),
     )
+    expect(within(dialog).queryByText(ak.scopeRequired, SHOWN)).not.toBeInTheDocument()
     fireEvent.click(create)
     expect(mutate).toHaveBeenCalledTimes(1)
     const payload = mutate.mock.calls[0][0] as { name: string; scopes: string[] }

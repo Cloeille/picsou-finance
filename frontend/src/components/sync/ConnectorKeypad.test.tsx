@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { ConnectorKeypad } from './ConnectorKeypad'
+import { SHOWN } from '@/test/visible-text'
 
 const LABELS = { cancel: 'Cancel', clear: 'Clear', validate: 'Validate' }
 
@@ -83,15 +84,17 @@ describe('ConnectorKeypad', () => {
     await waitFor(() => expect(screen.getByLabelText('Customer number')).toHaveFocus())
   })
 
-  it('offers Validate only when the entry is complete, and Clear only once a key is pressed', () => {
+  it('says digits are missing when Validate is pressed early, and offers Clear only once a key is pressed', () => {
     const { rerender } = render(<Keypad />)
-    // Astryx buttons say they are disabled with aria-disabled, and swallow the click.
-    expect(screen.getByRole('button', { name: 'Validate' })).toHaveAttribute('aria-disabled', 'true')
+    // Validate is never greyed out; Clear is, while there is nothing to clear.
+    expect(screen.getByRole('button', { name: 'Validate' })).not.toHaveAttribute('aria-disabled')
     expect(screen.getByRole('button', { name: 'Clear' })).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Validate' }))
+    expect(screen.getAllByText('sync.keypad.incomplete').length).toBeGreaterThan(0)
 
     rerender(<Keypad canValidate enteredCount={6} />)
 
-    expect(screen.getByRole('button', { name: 'Validate' })).not.toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByText('sync.keypad.incomplete', SHOWN)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Clear' })).not.toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByRole('img', { name: '6 entered' }).querySelectorAll('[data-dot]')).toHaveLength(6)
   })

@@ -31,10 +31,16 @@ function RecoveryCodesForm({ close, locked, setLocked }: RecoveryCodeControls & 
   const [error, setError] = useState<string | null>(null)
   const [generated, setGenerated] = useState<string[] | null>(null)
   const ready = currentPassword.length > 0 && code.length === 6
+  // The button is never greyed out: a press says under each field what is missing.
+  const [attempted, setAttempted] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (locked || !ready) return
+    if (locked) return
+    if (!ready) {
+      setAttempted(true)
+      return
+    }
     setLocked(true)
     setError(null)
     try {
@@ -81,15 +87,24 @@ function RecoveryCodesForm({ close, locked, setLocked }: RecoveryCodeControls & 
               type="submit"
               label={t('settings.mfaRegenerateConfirm')}
               variant="primary"
-              isDisabled={!ready}
               isLoading={locked}
               className="picsou-touch-hit"
             />
           </DialogActions>
         }
       >
-        <PasswordField label={t('settings.currentPassword')} value={currentPassword} onChange={setCurrentPassword} autoFocus />
-        <CodeField value={code} onChange={setCode} />
+        <PasswordField
+          label={t('settings.currentPassword')}
+          value={currentPassword}
+          onChange={setCurrentPassword}
+          autoFocus
+          error={attempted && !currentPassword ? t('auth.passwordMissing') : undefined}
+        />
+        <CodeField
+          value={code}
+          onChange={setCode}
+          error={attempted && code.length !== 6 ? t('auth.mfaCodeMissing') : undefined}
+        />
       </DialogLayout>
     </form>
   )

@@ -105,7 +105,9 @@ interface DialogFormProps {
   onSubmit: () => void | Promise<unknown>
   submitLabel: string
   submitting?: boolean
-  /** Greyed out, with the reason the fields give: nothing changed, a required value missing. */
+  /** False only when there is nothing to save (nothing changed, nothing to act on): the button is
+      greyed out then. A missing or wrong entry never greys it out: `onSubmit` refuses it and the
+      field says why under it. */
   canSubmit?: boolean
   /** What a failed save said, in words; the dialog stays open on it so the member can retry. */
   error?: string | null
@@ -139,7 +141,7 @@ export function DialogForm({
       noValidate
       onSubmit={(e) => {
         e.preventDefault()
-        // Enter in a field submits too, even while the button is greyed out or the save is under
+        // Enter in a field submits too, even while there is nothing to save or the save is under
         // way: nothing is sent then.
         if (!canSubmit || submitting) return
         // A refused entry takes the focus to the first field it marked, so a keyboard or screen

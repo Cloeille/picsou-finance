@@ -31,7 +31,8 @@ function positiveAmount(raw: string): number | null {
  * The goal form, mounted only while its dialog is open, so each opening starts with no error
  * shown. A missing name, amount, date or account says so under its field once Save is pressed,
  * rather than greying the button out with no reason given. Only an over-allocated split says so
- * at once and greys the button out: the member is looking at the total that went past.
+ * at once, in red under the split: the member is looking at the total that went past. Save then
+ * refuses it like any other error.
  */
 export function GoalForm({
   editing,
@@ -105,7 +106,9 @@ export function GoalForm({
   }
 
   function submit() {
-    if (Object.values(errors).some(Boolean)) {
+    // An over-allocation is said as it is typed, in red under the split; Save stays pressable
+    // and simply refuses it, as it refuses a missing field.
+    if (overAllocated || Object.values(errors).some(Boolean)) {
       setAttempted(true)
       return
     }
@@ -119,7 +122,6 @@ export function GoalForm({
       onSubmit={submit}
       submitLabel={t('common.save')}
       submitting={saving}
-      canSubmit={!overAllocated}
       error={error}
     >
       {/* The shape is chosen once: a target and a plan keep different figures, so an existing

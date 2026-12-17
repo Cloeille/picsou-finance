@@ -1,14 +1,16 @@
 import { useTranslation } from 'react-i18next'
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import { Text } from '@astryxdesign/core/Text'
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
+import { ChartContainer, ChartTooltip, type ChartConfig } from '@/components/ui/chart'
 import { useProjectionDateLabel } from '@/features/analysis/hooks'
 import { useMoney } from '@/hooks/use-money'
 import { sliceColor } from '@/lib/chart-palette'
 import { formatPercent } from '@/lib/utils'
 import type { AllocationPoint, WealthTier } from '@/types/api'
-import { AXIS_PROPS, AXIS_PROPS_FLUSH } from '@/lib/chart-axis'
+import { AXIS_PROPS, ticksWidth } from '@/lib/chart-axis'
 import { roundProjected } from './projection-rounding'
+import { projectionYearTicks } from './projection-axis'
+import { ProjectionTooltipFrame, ProjectionTooltipLine } from './ProjectionTooltipFrame'
 
 /** Bottom to top, heaviest first — the order the pyramid itself reads in. */
 const TIER_ORDER: WealthTier[] = [
@@ -61,45 +63,49 @@ export function AllocationTrajectory({ allocation }: { allocation: AllocationPoi
 
   const last = allocation[allocation.length - 1]
   const first = allocation[0]
-  const step = allocation.length - 1 <= 10 ? 2 : 5
-  const ticks = rows.filter((_, i) => i % step === 0).map((row) => String(row.date))
+  const shareTicks = [0, 25, 50, 75, 100]
+  const shareLabel = (value: number) => formatPercent(value, { fractionDigits: 0 })
 
   return (
     <div className="flex flex-col gap-4">
       <ChartContainer config={config} className="aspect-auto h-[260px] w-full sm:h-[320px]">
-        <AreaChart data={rows} margin={{ left: 0, right: 20, top: 8, bottom: 0 }}>
-          <CartesianGrid vertical={false} strokeDasharray="3 3" />
+        {/* Drawn as the amount beside it: years under the plot, shares on the right, solid rules. */}
+        <AreaChart data={rows} margin={{ left: 16, right: 0, top: 8, bottom: 0 }}>
+          <CartesianGrid vertical={false} stroke="var(--border)" />
           <XAxis
             dataKey="date"
             {...AXIS_PROPS}
-            ticks={ticks}
+            ticks={projectionYearTicks(rows.map((row) => String(row.date)))}
             interval={0}
             tickFormatter={(value: string) => value.slice(0, 4)}
           />
           <YAxis
-            {...AXIS_PROPS_FLUSH}
-            width={44}
+            orientation="right"
+            {...AXIS_PROPS}
+            width={ticksWidth(shareTicks, shareLabel)}
             domain={[0, 100]}
-            ticks={[0, 25, 50, 75, 100]}
-            tickFormatter={(value: number) => formatPercent(value, { fractionDigits: 0 })}
+            ticks={shareTicks}
+            tickFormatter={shareLabel}
           />
           <ChartTooltip
-            content={
-              <ChartTooltipContent
-                indicator="line"
-                labelFormatter={(value) => dateLabel(String(value))}
-                formatter={(value, name, item) => (
-                  <>
-                    <span className="w-1 self-stretch rounded-[2px]" style={{ backgroundColor: item.color }} />
-                    <span className="flex flex-1 items-center justify-between gap-3 leading-none">
-                      <span className="text-muted-foreground">{config[String(name)]?.label}</span>
-                      <span className="font-medium text-foreground tabular-nums">
-                        {formatPercent(Number(value))}
-                      </span>
-                    </span>
-                  </>
-                )}
-              />
+            cursor={{ stroke: 'var(--border)' }}
+            content={({ active, label }) =>
+              active ? (
+                <ProjectionTooltipFrame label={dateLabel(String(label))}>
+                  {/* Top to bottom, as the bands are stacked. */}
+                  {[...TIER_ORDER].reverse().map((tier) => {
+                    const share = allocation.find((point) => point.date === label)?.tiers.find((s) => s.tier === tier)
+                    return share ? (
+                      <ProjectionTooltipLine
+                        key={tier}
+                        swatch={<span aria-hidden="true" className="size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: TIER_COLOR[tier] }} />}
+                        name={t(`analysis.tiers.${tier}`)}
+                        value={formatPercent(share.percent)}
+                      />
+                    ) : null
+                  })}
+                </ProjectionTooltipFrame>
+              ) : null
             }
           />
           {/* Full bands with a card-coloured edge: translucent greens stacked on each other
@@ -115,6 +121,9 @@ export function AllocationTrajectory({ allocation }: { allocation: AllocationPoi
               fillOpacity={1}
               strokeWidth={1.5}
               dot={false}
+              // No dot on hover: drawn in the band's card-coloured stroke, it was a black hole on
+              // the dark card; the cursor and the tooltip already mark the year.
+              activeDot={false}
             />
           ))}
         </AreaChart>

@@ -54,14 +54,18 @@ describe('ConfirmDialog', () => {
     const action = screen.getByRole('button', { name: 'common.delete' })
     await waitFor(() => expect(field).toHaveFocus())
 
-    expect(action).toHaveAttribute('aria-disabled', 'true')
+    // Never greyed out: pressed early, it says what is missing under the field.
+    expect(action).not.toHaveAttribute('aria-disabled')
     fireEvent.click(action)
     expect(onConfirm).not.toHaveBeenCalled()
+    expect(screen.getAllByText(/^common\.confirmPhraseMismatch/).length).toBeGreaterThan(0)
 
     fireEvent.change(field, { target: { value: 'savings' } })
-    expect(action).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(action)
+    expect(onConfirm).not.toHaveBeenCalled()
     fireEvent.change(field, { target: { value: 'Savings' } })
-    expect(action).not.toHaveAttribute('aria-disabled')
+    // Astryx keeps a status it announced in its live region, so the field itself is asked.
+    expect(field).not.toHaveAttribute('aria-invalid', 'true')
     fireEvent.click(action)
     expect(onConfirm).toHaveBeenCalledOnce()
   })

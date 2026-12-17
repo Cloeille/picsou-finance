@@ -18,17 +18,16 @@ integrations, AI and categorisation, Diagnostics) and decides which this member 
 Applications waits for advanced mode, Administration for an administrator in advanced mode. The web
 app is always in advanced mode; the desktop app turns it on from Appearance.
 
-The page measures its own width with `useWidthTier`, not the viewport's:
+At every width, `/settings` is the list alone, each row leading to its section, which opens on a
+page of its own under its name. Its Back link returns to the page that sent the member there (the
+Budget, for its AI button) or to the list. The list used to stand beside the section shown on a wide
+screen; with the app's sidebar on its left, that made two columns of links side by side.
 
-- **Wide** (52rem of page or more, a 1280 px window beside the sidebar): the list stands beside the
-  section shown. `/settings` alone shows Appearance. The row of the section shown is selected and
-  announced as the current page (`aria-current="page"`).
-- **Narrower** (phones, tablets, 1024 px beside the sidebar): `/settings` is the list alone, each row
-  leading to its section, which opens on a page of its own under its name. Its Back link returns to
-  the page that sent the member there (the Budget, for its AI button) or to the list.
+The list measures its own width with `useWidthTier`, not the viewport's: on a wide page (52rem or
+more) an administrator's two groups, "Your settings" and Administration, stand side by side, each
+under its name, so a row's arrow stays near its label. A member's list alone has no heading.
 
-`requestedSection` sends an address that names no section the member may open to the default:
-Appearance when wide, the list otherwise. A return from a sign-in provider or a re-authentication
+`requestedSection` sends an address that names no section the member may open to the list. A return from a sign-in provider or a re-authentication
 (`?resume=`, `?sso=`, `?ssoError=`) opens Security, whose cards read those parameters, except the
 return of an export (`resume=export` or `resume=archive`), which opens Space and system, where the
 exports are. On the desktop app without its lock, Security holds nothing a member can use (no
@@ -86,8 +85,8 @@ Sections:
 
 - `frontend/src/pages/settings/settings-sections.ts` — the sections, who may open which, the
   address of each, the `/admin` redirect targets
-- `frontend/src/pages/settings/SettingsPage.tsx` — the two layouts, the header and its Back link
-- `frontend/src/pages/settings/SettingsNav.tsx` — the list, beside a section or as the page
+- `frontend/src/pages/settings/SettingsPage.tsx` — the list or a section, the header and its Back link
+- `frontend/src/pages/settings/SettingsNav.tsx` — the list, its groups side by side on a wide page
 - `frontend/src/pages/settings/sections/AppearanceSection.tsx`, `AccountCard.tsx`,
   `SystemSection.tsx`, `DeletedAccountsSection.tsx`, `DataExportCard.tsx`
 - `frontend/src/pages/settings/security/` — Security's cards and dialogs; `settings-return.ts`
@@ -106,26 +105,25 @@ Sections:
 /settings?tab=ai ──► requestedSection(params, { isAdvancedMode, isAdmin })
                         │ visible ──► 'ai'          │ not visible ──► null
                         ▼                           ▼
-            wide: list + section          wide: list + Appearance
-            narrow: section page          narrow: the list alone
-                    + Back (state.from or /settings)
+            section page                  the list alone
+            + Back (state.from or /settings)
 ```
 
 ## Technical choices
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
-| A list of sections, not tabs | Eleven sections do not fit a strip of tabs at any width; a list reads the same on a phone and beside a section | A wrapping or scrolling tab strip (the former one wrapped onto two lines at 768 and 1024 px) |
-| Layout from the page's width (`useWidthTier`) | The sidebar takes a different share of the window at each size; 52rem of page is where a section beside the list still has room | Viewport media queries |
+| A list of sections, not tabs | Eleven sections do not fit a strip of tabs at any width; a list reads the same on a phone and on a desktop | A wrapping or scrolling tab strip (the former one wrapped onto two lines at 768 and 1024 px) |
+| The list as a page of its own at every width | Beside the app's sidebar, a list beside the section made two columns of links side by side | The list beside the section on a wide screen (the layout until 2026-12-17) |
+| The groups' layout from the list's width (`useWidthTier`) | The sidebar takes a different share of the window at each size | Viewport media queries |
 | Administration inside Settings | One place for every setting; an administrator finds the instance's beside their own | A separate `/admin` page reached from the account menu |
 | `/admin` kept as a redirect | Bookmarks, the account menu of older builds and links in notes keep working | Removing the route |
-| Back only on a section's own page | Every app link carries where it was followed from, the sidebar's included, so a wide page would offer a Back to wherever the member happened to be | A Back link in the wide layout too |
 | Administration's sections loaded apart (`lazyWithRetry`) | Most members never open them, and they bring the bank connector's, the AI's and the members' screens | Bundling them into the Settings chunk |
 
 ## Gotchas / Pitfalls
 
-- jsdom has no layout: `useWidthTier` reads width 0 as `wide`, so unit tests see the two-column
-  layout unless they mock the hook (`SettingsPage.test.tsx` does, for the phone tests).
+- jsdom has no layout: `useWidthTier` reads width 0 as `wide`; `SettingsPage.test.tsx` mocks the
+  hook.
 - The Security cards and the exports card read `?resume=`, `?sso=` and `?ssoError=` and clean them:
   those addresses must keep opening the section whose card resumes them, or a re-authentication
   would land on Appearance and lose its action. `EXPORT_RESUMES` in `settings-sections.ts` and
@@ -138,16 +136,14 @@ Sections:
   user agent, and Chrome, Edge and Firefox on iOS go by `CriOS`, `EdgiOS` and `FxiOS`.
 - A section the member may not open is not an error: the address falls back silently, which keeps
   old desktop links to `?tab=api` working before advanced mode is on.
-- Astryx `ListItem` sets `aria-current="true"` on a selected row; the nav passes `"page"` itself,
-  since the row is a link to a page.
 
 ## Tests
 
 - `frontend/src/pages/settings/settings-sections.test.ts` — who sees which section, the fallback,
   the return from sign-in, every `/admin` redirect target.
-- `frontend/src/pages/settings/SettingsPage.test.tsx` — the list beside the section, the current
-  page, Administration for administrators only, the phone list and section pages with their Back
-  link, installation, the links of Space and system and Synchronisation, the username dialog,
+- `frontend/src/pages/settings/SettingsPage.test.tsx` — the list as the page and no list beside a
+  section, Administration for administrators only under its own heading, the section pages with
+  their Back link, installation, the links of Space and system and Synchronisation, the username dialog,
   advanced mode revealing Applications.
 - `frontend/src/pages/admin/AdminPage.test.tsx` — the redirect, its state and advanced mode.
 - `frontend/src/pages/admin/AdminSettingsSection.test.tsx` — each section's blocks, the desktop

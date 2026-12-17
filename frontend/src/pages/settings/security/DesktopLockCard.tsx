@@ -88,7 +88,8 @@ function EnableLockForm({ close }: { close: () => void }) {
     e.preventDefault()
     if (updateLock.isPending) return
     setError(null)
-    // The server's rules, said under the field before the round trip.
+    // The server's rules, said under the field before the round trip: Enable is never greyed
+    // out, so an empty field is said here too.
     if (newPassword.length < 8) return setFieldError({ field: 'new', message: t('desktop.lock.passwordTooShort') })
     if (newPassword !== confirmPassword) {
       return setFieldError({ field: 'confirm', message: t('desktop.lock.passwordMismatch') })
@@ -117,7 +118,6 @@ function EnableLockForm({ close }: { close: () => void }) {
               type="submit"
               label={t('desktop.lock.enableConfirm')}
               variant="primary"
-              isDisabled={!newPassword || !confirmPassword}
               isLoading={updateLock.isPending}
               className="picsou-touch-hit"
             />
@@ -166,10 +166,16 @@ function DisableLockForm({ close }: { close: () => void }) {
   const updateLock = useUpdateDesktopLock()
   const [currentPassword, setCurrentPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
+  // Turn off is never greyed out: pressed with no password, it says so under the field.
+  const [attempted, setAttempted] = useState(false)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!currentPassword || updateLock.isPending) return
+    if (updateLock.isPending) return
+    if (!currentPassword) {
+      setAttempted(true)
+      return
+    }
     setError(null)
     try {
       await updateLock.mutateAsync({ enabled: false, currentPassword })
@@ -200,7 +206,6 @@ function DisableLockForm({ close }: { close: () => void }) {
               type="submit"
               label={t('desktop.lock.disableConfirm')}
               variant="destructive"
-              isDisabled={!currentPassword}
               isLoading={updateLock.isPending}
               className="picsou-touch-hit"
             />
@@ -212,6 +217,7 @@ function DisableLockForm({ close }: { close: () => void }) {
           value={currentPassword}
           onChange={setCurrentPassword}
           autoFocus
+          error={attempted && !currentPassword ? t('auth.passwordMissing') : undefined}
         />
       </DialogLayout>
     </form>

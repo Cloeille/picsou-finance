@@ -38,7 +38,8 @@
     "moreActions": "Más acciones",
     "showAmount": "Mostrar importe",
     "hideAmount": "Ocultar importe",
-    "copied": "Copiado"
+    "copied": "Copiado",
+    "confirmPhraseMismatch": "Escribe {{phrase}} exactamente, con mayúsculas."
   },
   "nav": {
     "dashboard": "Inicio",
@@ -147,10 +148,6 @@
     "favouriteAccounts": "Cuentas favoritas",
     "liabilities": "Pasivos",
     "loanParamsUnconfigured": "Parámetros no configurados",
-    "amountDue": "Importe a pagar",
-    "dueOn": "Vence el {{date}}",
-    "lastStatement": "Último extracto",
-    "debitedOn": "Cargado el {{date}}",
     "viewAllHistory": "Ver todo el historial",
     "rangeTitles": {
       "24H": "Últimas 24 horas",
@@ -226,7 +223,7 @@
     "debts": {
       "repaidLabel": "Amortización de {{name}}",
       "repaid": "{{share}} amortizado",
-      "repaidMonthly": "{{share}} amortizado · {{amount}} al mes"
+      "monthly": "{{amount}} al mes"
     }
   },
   "accounts": {
@@ -342,8 +339,8 @@
       "paidOn": "Pagado el {{date}}",
       "paidAround": "Pagado hacia el {{date}}",
       "detachedOn": "Ex-dividendo el {{date}}",
-      "paymentDateUnknown": "fecha de pago desconocida",
-      "keptInEnvelope": "permanecen en la envoltura",
+      "paymentDateUnknown": "Fecha de pago desconocida",
+      "keptInEnvelope": "Permanecen en la envoltura",
       "showMore_one": "Ver el siguiente",
       "showMore_other": "Ver los {{count}} siguientes",
       "announced": "Anunciado",
@@ -394,7 +391,8 @@
       "submit": "Exportar",
       "success": "Exportación completada: {{filename}}",
       "empty": "Ninguna cuenta para exportar",
-      "all": "Todas las cuentas"
+      "all": "Todas las cuentas",
+      "noneSelected": "Elige al menos una cuenta."
     },
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",
@@ -572,9 +570,7 @@
         "range": "Según los mercados",
         "custom": "Tu rentabilidad"
       },
-      "referenceLegend": "Referencia, {{rate}} al año",
       "rangeLegend": "Según los mercados, del {{low}} al {{high}} al año",
-      "customLegend": "Tu rentabilidad, {{rate}} al año",
       "rangeValue": "{{low}} a {{high}}",
       "allocationHint": "Lo que tus inversiones mensuales hacen con tu reparto a la rentabilidad de referencia, frente a tus objetivos.",
       "targetInEuros": "En euros",
@@ -737,7 +733,7 @@
         "misplaced": "El {{percent}} de lo que tienes invertido debe moverse para seguir tus objetivos.",
         "onTarget": "Tu patrimonio sigue tus objetivos."
       },
-      "score": "Nota: {{score}} sobre 100, donde 100 significa que tu colchón y tu reparto siguen exactamente tus objetivos.",
+      "score": "Nota: {{score}} sobre 100",
       "howTitle": "Cómo se calcula la nota",
       "howBody": "La nota mide la distancia entre tu patrimonio y los objetivos que has fijado: el colchón de seguridad cuenta un 40 %, el reparto de lo invertido un 60 %. Las criptomonedas fuera de las diez mayores restan hasta 10 puntos; un inmueble comprado a crédito suma hasta 5. La nota no dice si tus objetivos son buenos: los puntos de atención no dependen de ellos.",
       "safetyNetPart": "Colchón de seguridad",
@@ -921,8 +917,7 @@
       "noteTooLong": "{{max}} caracteres como máximo."
     },
     "row": {
-      "repaid": "{{pct}} devuelto",
-      "expectedBack": "devolución prevista el {{date}}"
+      "repaid": "{{pct}} devuelto"
     },
     "facts": {
       "lentOn": "el {{date}}",
@@ -1309,7 +1304,7 @@
     },
     "months": {
       "title": "Mes a mes",
-      "hint": "Elige un mes para corregir lo que apartaste o su objetivo.",
+      "hint": "Elige un mes para corregirlo.",
       "summary_one": "De los {{total}} meses transcurridos, {{count}} alcanzó su objetivo.",
       "summary_other": "De los {{total}} meses transcurridos, {{count}} alcanzaron su objetivo.",
       "summaryAll_one": "El mes transcurrido alcanzó su objetivo.",
@@ -1868,7 +1863,8 @@
       "nothingToImport": "Todas las cuentas se omiten: no hay nada que importar.",
       "accountAction": "Qué hacer con {{name}}",
       "categoryParentKindMismatchTitle": "Tipo distinto de su categoría principal",
-      "kindMismatchPending": "Una categoría señalada arriba no se puede crear: asóciela a una categoría existente o elija Sin categoría."
+      "kindMismatchPending": "Una categoría señalada arriba no se puede crear: asóciela a una categoría existente o elija Sin categoría.",
+      "currencyInvalid": "Escribe un código de moneda de tres letras, como EUR."
     },
     "all": {
       "title": "Sincronizar cuentas",
@@ -2386,7 +2382,8 @@
         "alreadyImported": "Already imported",
         "transactions_one": "{{count}} transacción",
         "transactions_other": "{{count}} transacciones",
-        "allImported": "All your Revolut accounts are already imported."
+        "allImported": "All your Revolut accounts are already imported.",
+        "noneSelected": "Marca al menos una cuenta para importar."
       },
       "webview": {
         "hint": "Inicia sesión directamente en el portal oficial de Revolut en una ventana dedicada. Picsou nunca ve tus credenciales.",
@@ -2656,7 +2653,18 @@
       "imports": "Importar desde otra aplicación",
       "yourAccounts": "Tus cuentas"
     },
-    "disconnectSessionConfirm": "¿Desconectar esta sesión? Las cuentas ya importadas se conservan, pero dejarán de actualizarse automáticamente."
+    "disconnectSessionConfirm": "¿Desconectar esta sesión? Las cuentas ya importadas se conservan, pero dejarán de actualizarse automáticamente.",
+    "field": {
+      "missing": "Rellena este campo.",
+      "digitsExact": "Escribe {{digits}} dígitos.",
+      "digitsRange": "Escribe de {{min}} a {{max}} dígitos.",
+      "invalid": "Revisa este dato.",
+      "chooseOne": "Elige una opción de la lista."
+    },
+    "keypad": {
+      "incomplete": "Introduce todas las cifras antes de validar."
+    },
+    "fileMissing": "Elige primero un archivo."
   },
   "settings": {
     "install": {
@@ -2787,7 +2795,7 @@
     "sessionsRevokeAllOthers": "Cerrar sesión en otros dispositivos",
     "profile": {
       "title": "Tu situación",
-      "description": "Nada es obligatorio y todo se queda contigo. Tu edad alimenta las proyecciones y tus ingresos netos la tasa de ahorro de tus objetivos; el resto acompaña a tus datos exportados.",
+      "description": "Nada es obligatorio. Tu edad alimenta las proyecciones y tus ingresos netos la tasa de ahorro de tus objetivos.",
       "birthDate": "Fecha de nacimiento",
       "currentAge": "{{age}} años",
       "retirementAge": "Edad de jubilación objetivo",
@@ -2800,9 +2808,8 @@
       "taxHouseholdParts": "Partes fiscales",
       "dependents": "Personas a cargo",
       "annualGrossIncome": "Ingresos brutos anuales (€)",
-      "incomeHint": "El importe bruto de tu nómina. Contexto fiscal — la tasa de ahorro se calcula sobre el neto de abajo.",
       "netPay": "Lo que llega realmente a la cuenta",
-      "netPayHint": "Ambas cifras están en tu nómina. El bruto no basta: primero se descuentan las cotizaciones sociales, a un tipo que depende de tu situación.",
+      "netPayHint": "Ambas cifras están en tu nómina.",
       "monthlyNetBeforeTax": "Neto mensual antes de impuestos (€)",
       "withholdingTaxRate": "Tipo de retención (%)",
       "netIncomeDerived": "Neto mensual percibido:",
@@ -2916,7 +2923,9 @@
     "sessionsRevokeDevice": "Cerrar sesión en {{device}}",
     "dataExport": {
       "title": "Exportar datos"
-    }
+    },
+    "memberGroup": "Tus ajustes",
+    "mfaAcknowledgeMissing": "Marca la casilla cuando hayas guardado los códigos."
   },
   "accessKeys": {
     "sectionTitle": "Claves de acceso",
@@ -2929,7 +2938,6 @@
     "lastUsed": "Último uso {{value}}",
     "lastUsedNever": "Nunca usada",
     "expires": "Caduca el {{value}}",
-    "expiresNever": "No caduca nunca",
     "revoke": "Revocar",
     "createTitle": "Crear clave de acceso",
     "createDescription": "Elige un nombre y los permisos que esta clave puede usar. Puedes revocarla en cualquier momento.",
@@ -3072,7 +3080,9 @@
     "copySecret": "Copiar la clave",
     "revokedOn": "Revocada el {{value}}",
     "expiredOn": "Caducada el {{value}}",
-    "connectHttpsWarningDetail": "Una clave enviada a esta dirección viajaría sin cifrar por la red. Sirve Picsou por HTTPS antes de conectar un asistente."
+    "connectHttpsWarningDetail": "Una clave enviada a esta dirección viajaría sin cifrar por la red. Sirve Picsou por HTTPS antes de conectar un asistente.",
+    "nameRequired": "Dale un nombre.",
+    "scopeRequired": "Una clave sin permisos no podría hacer nada."
   },
   "telemetry": {
     "consent": {
@@ -3106,7 +3116,6 @@
     "title": "Administración",
     "security": {
       "title": "Acceso al sitio",
-      "description": "Las direcciones desde las que se abre Picsou y la protección de la sesión.",
       "originsLabel": "Direcciones permitidas",
       "originsHint": "La dirección que escribes para abrir Picsou, como https://picsou.example.com. Una página de otra dirección no puede usar tu sesión.",
       "originLabel": "Dirección {{index}}",
@@ -3163,12 +3172,12 @@
         "showPublic": "Mostrar la parte pública de la clave",
         "uploadInstruction": "Pega este bloque en la aplicación de Enable Banking, donde va la clave pública.",
         "copy": "Copiar la parte pública",
-        "download": "Descargar el archivo"
+        "download": "Descargar el archivo",
+        "pasteEmpty": "Pega primero la clave privada."
       }
     },
     "members": {
       "title": "Miembros",
-      "description": "Las personas del hogar, su acceso a Picsou y cómo inician sesión.",
       "add": "Añadir un miembro",
       "addDescription": "Cada miembro tiene sus propias cuentas y objetivos.",
       "displayName": "Nombre",
@@ -3206,11 +3215,12 @@
       "resetTitle": "Enlace de restablecimiento de {{name}}",
       "resetHint": "Envía este enlace a {{name}}, que elegirá ahí una nueva contraseña. Sigue siendo válido 7 días.",
       "copyLink": "Copiar el enlace",
-      "noMembers": "Ningún miembro"
+      "noMembers": "Ningún miembro",
+      "nameRequired": "Indica su nombre."
     },
     "ai": {
       "title": "Categorización automática",
-      "description": "Un servicio de inteligencia artificial ordena los movimientos que tus reglas dejan sin categoría. Es opcional.",
+      "description": "Un servicio de inteligencia artificial ordena los movimientos que tus reglas dejan sin categoría.",
       "empty": "Ningún servicio elegido: solo tus reglas ordenan los movimientos.",
       "addProvider": "Elegir un servicio",
       "configureProvider": "Elegir un servicio",
@@ -3291,13 +3301,13 @@
     },
     "syncSchedule": {
       "title": "Sincronización bancaria diaria",
-      "descriptionCity": "De una a cuatro horas de sincronización al día, según la hora de {{city}} ({{zone}}). Los cambios se aplican sin reiniciar.",
-      "descriptionZone": "De una a cuatro horas de sincronización al día, en hora {{zone}}. Los cambios se aplican sin reiniciar.",
+      "descriptionCity": "De una a cuatro horas de sincronización al día, según la hora de {{city}} ({{zone}}).",
+      "descriptionZone": "De una a cuatro horas de sincronización al día, en hora {{zone}}.",
       "timeLabel": "Hora {{index}}",
       "addTime": "Añadir una hora",
       "removeTime": "Quitar la hora {{index}}",
       "snapshotsNote": "Los saldos se siguen registrando una vez al día, justo después de la primera sincronización.",
-      "quotaNote": "Los bancos suelen permitir cuatro accesos automáticos al día por cuenta. Picsou realiza como máximo cuatro sincronizaciones automáticas al día, incluida la del arranque. Cada sincronización también reintenta las conexiones fallidas, lo que usa la misma cuota.",
+      "quotaNote": "Los bancos suelen permitir cuatro accesos automáticos al día por cuenta: Picsou realiza como máximo cuatro sincronizaciones automáticas al día, incluida la del arranque.",
       "invalid": "Rellena cada hora y usa cada una solo una vez.",
       "saved": "Horas de sincronización guardadas"
     },
@@ -3801,7 +3811,8 @@
     "rowsSkipped_one": "{{count}} fila omitida",
     "rowsSkipped_other": "{{count}} filas omitidas",
     "rowsDuplicate_one": "{{count}} línea ya presente en la cuenta, descartada",
-    "rowsDuplicate_other": "{{count}} líneas ya presentes en la cuenta, descartadas"
+    "rowsDuplicate_other": "{{count}} líneas ya presentes en la cuenta, descartadas",
+    "amountMissing": "Elige la columna del importe, o las del débito y el crédito."
   },
   "realized": {
     "title": "Plusvalías realizadas",
@@ -3924,7 +3935,7 @@
     },
     "financing": {
       "title": "Financiación",
-      "until": "hasta {{date}}"
+      "until": "Hasta {{date}}"
     },
     "summary": {
       "net": "Valor neto",
@@ -4196,10 +4207,7 @@
       "withdrawn": "Sacado del ahorro",
       "sentOut": "Enviado a otras cuentas",
       "receivedIn": "Recibido de otras cuentas",
-      "upcoming": "Pagos previstos",
-      "upcomingCount_zero": "Ninguno hasta el {{date}}",
-      "upcomingCount_one": "{{count}} hasta el {{date}}",
-      "upcomingCount_other": "{{count}} hasta el {{date}}"
+      "upcoming": "Pagos previstos"
     },
     "overview": {
       "envelopes": "Envelopes",
@@ -4299,7 +4307,6 @@
     },
     "savings": {
       "title": "A dónde va tu ahorro",
-      "hint": "Lo que has ingresado en cada una de tus cuentas de ahorro e inversión.",
       "totalYtd": "{{amount}} ingresados desde principios de año en tus cuentas de ahorro e inversión.",
       "empty": "En este periodo no ha entrado nada en tus cuentas de ahorro o inversión.",
       "error": "No se ha podido cargar tu ahorro."
@@ -4315,7 +4322,6 @@
       "detect": "Buscar en los movimientos",
       "detectDone": "Búsqueda terminada",
       "toConfirm": "Por confirmar",
-      "toConfirmHint": "Picsou ha detectado estos pagos que se repiten en tus movimientos. Confirma los que quieras seguir.",
       "confirmed": "{{name}} añadido a tus pagos recurrentes",
       "ignoredSuggestion": "{{name}} ignorado. Lo encontrarás entre los pagos ignorados.",
       "ignored": "{{name}} ignorado",
@@ -4347,10 +4353,8 @@
       "noCategory": "Sin categoría",
       "variable": "Importe variable",
       "amountRange": "Entre {{min}} y {{max}}",
-      "autoAdded": "Añadido automáticamente",
       "expectedOn": "Previsto el {{date}}",
       "lastSeenOn": "Último el {{date}}",
-      "nextOn": "Próximo el {{date}}",
       "priceStep": "Pasó de {{from}} a {{to}} el {{date}}",
       "runtime": {
         "stale": "Inactivo",
@@ -4393,7 +4397,6 @@
     },
     "category": {
       "title": "Categorías",
-      "hint": "Cambia el nombre o el color de tus categorías, o archívalas.",
       "add": "Nueva categoría",
       "edit": "Editar categoría",
       "name": "Nombre",
@@ -4458,7 +4461,8 @@
         "keywords_all": "Cada una de estas palabras aparece en el movimiento.",
         "keywords_any": "Al menos una de estas palabras aparece en el movimiento."
       },
-      "deleted": "Regla «{{pattern}}» eliminada"
+      "deleted": "Regla «{{pattern}}» eliminada",
+      "noWord": "Conserva al menos una palabra del concepto."
     },
     "settings": {
       "cycleTitle": "Día de cobro",
@@ -4515,7 +4519,8 @@
       "filters": "Filtros",
       "filtersCount": "Filtros ({{count}})",
       "seeOperations": "Ver los movimientos",
-      "clearFilters": "Borrar filtros"
+      "clearFilters": "Borrar filtros",
+      "totals": "Totales"
     }
   },
   "oauthConsent": {

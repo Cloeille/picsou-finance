@@ -67,6 +67,8 @@ function ExportDataForm({ resumed, close }: { resumed: boolean; close: () => voi
   const asksCredentials = !passwordless && !(desktopUnlocked && !windowRefused)
   const usesCode = mfaStatus?.enabled === true
   const ready = !asksCredentials || (usesCode ? totpCode.length === 6 : password.length > 0)
+  // The button is never greyed out: a press says under each field what is missing.
+  const [attempted, setAttempted] = useState(false)
   const step = signInMethods.isPending
     ? 'loading'
     : !signInMethods.data
@@ -79,7 +81,11 @@ function ExportDataForm({ resumed, close }: { resumed: boolean; close: () => voi
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!ready || exportMutation.isPending) return
+    if (exportMutation.isPending) return
+    if (!ready) {
+      setAttempted(true)
+      return
+    }
     setError(null)
     try {
       await exportMutation.mutateAsync({
@@ -140,7 +146,6 @@ function ExportDataForm({ resumed, close }: { resumed: boolean; close: () => voi
               label={t('settings.exportDownload')}
               icon={<Icon icon={DownloadSimple} />}
               variant="primary"
-              isDisabled={!ready}
               isLoading={exportMutation.isPending}
               className="picsou-touch-hit"
             />
@@ -148,9 +153,20 @@ function ExportDataForm({ resumed, close }: { resumed: boolean; close: () => voi
         }
       >
         {asksCredentials && (usesCode ? (
-          <CodeField value={totpCode} onChange={setTotpCode} autoFocus />
+          <CodeField
+            value={totpCode}
+            onChange={setTotpCode}
+            autoFocus
+            error={attempted && totpCode.length !== 6 ? t('auth.mfaCodeMissing') : undefined}
+          />
         ) : (
-          <PasswordField label={t('settings.currentPassword')} value={password} onChange={setPassword} autoFocus />
+          <PasswordField
+            label={t('settings.currentPassword')}
+            value={password}
+            onChange={setPassword}
+            autoFocus
+            error={attempted && !password ? t('auth.passwordMissing') : undefined}
+          />
         ))}
         {/* The switch on the right, level with its label as in Appearance: Astryx's own
             description would centre it on the label and hint together. */}

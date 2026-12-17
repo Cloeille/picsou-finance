@@ -51,6 +51,8 @@ describe('chart and card date-only formatting across time zones', () => {
     const money = { amount: String } as unknown as Parameters<typeof loanFacts>[4]
     expect(loanFacts(summary, null, 'en-US', t, money).facts.find((fact) => fact.id === 'end')?.value).toBe('July 2036')
     render(<MemoryRouter><PropertyFinancingCard line={line} /></MemoryRouter>)
-    expect(screen.getByText('Bank · property.financing.until July 2040')).toBeInTheDocument()
+    // The lender and the end date, one a line.
+    expect(screen.getByText('Bank')).toBeInTheDocument()
+    expect(screen.getByText('property.financing.until July 2040')).toBeInTheDocument()
   })
 })

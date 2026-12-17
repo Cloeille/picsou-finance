@@ -80,10 +80,11 @@ export function DeletedAccountsSection() {
           <ListItem
             key={account.id}
             label={<span className="break-words">{account.name}</span>}
+            // Where it came from and when it was deleted, one a line: joined by « · », the two
+            // read as one run.
             description={
-              <span>
+              <span className="flex flex-col">
                 <span>{sourceLabel(account, t('settings.deletedAccounts.manual'))}</span>
-                <span className="mx-1.5" aria-hidden="true">·</span>
                 <span>{t('settings.deletedAccounts.deletedOn', { date: formatDate(account.deletedAt, locale) })}</span>
               </span>
             }

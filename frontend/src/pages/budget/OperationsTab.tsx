@@ -398,9 +398,9 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
           <div ref={measure} className="relative flex flex-col gap-4">
             {/* Where the line above the rows rests: once this leaves the scroll area, the line sticks. */}
             <div ref={marker} aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px" />
-            {/* The line above the rows: what the rows shown add up to, or, once rows are ticked,
-                what those add up to and the action on them. One box of one height either way, so
-                ticking a row never moves the table, and inside the card's padding like the rest. */}
+            {/* The line above the rows: how many there are, or, once rows are ticked, what those
+                add up to and the action on them. One box of one height either way, so ticking a
+                row never moves the table, and inside the card's padding like the rest. */}
             {shown.length > 0 && (
               <div
                 className={cn(
@@ -416,9 +416,12 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
               >
                 {ticking ? (
                   <div role="group" aria-label={t('budget.operations.bulkActions')} className="flex min-h-8 flex-wrap items-center justify-between gap-x-6 gap-y-2">
-                    <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                       {/* Spoken as the count changes: the ticks themselves say nothing of the total. */}
                       <span aria-live="polite"><Text weight="medium">{t('budget.operations.selected', { count: ticked.length })}</Text></span>
+                      {/* A rule between the count and the sum: side by side, unparted, they ran on
+                          as one line of figures. */}
+                      <span aria-hidden className="h-4 w-px bg-[var(--color-border)]" />
                       <Totals rows={ticked} net />
                     </div>
                     <div className="flex items-center gap-2">
@@ -445,9 +448,9 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
                     </div>
                   </div>
                 ) : (
-                  <div className="flex min-h-8 flex-wrap items-center gap-x-6 gap-y-1">
+                  // The count alone: money in and out close the list, under the amounts.
+                  <div className="flex min-h-8 items-center">
                     <Text weight="medium">{t('budget.operations.count', { count: shown.length })}</Text>
-                    <Totals rows={shown} />
                   </div>
                 )}
               </div>
@@ -501,6 +504,21 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
                 />
               </div>
             )}
+
+            {/* What the rows add up to, closing the list the way a statement does, each figure
+                under the amounts it sums. Every row counts, those not drawn yet included. */}
+            {shown.length > 0 && (
+              <div
+                role="group"
+                aria-label={t('budget.operations.totals')}
+                className={cn(
+                  'flex justify-end border-t border-[var(--color-border)] pt-3',
+                  tier === 'narrow' ? '-mx-4 px-4' : '-mx-5 px-5',
+                )}
+              >
+                <Totals rows={shown} />
+              </div>
+            )}
           </div>
         </Card>
       )}
@@ -550,13 +568,17 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
 }
 
 /**
- * Money in and money out of `rows`, or their difference with `net` (a selection is read as one
- * sum), one group per currency.
+ * Money in and money out of `rows`, one under the other with the amounts lined up at the end, or
+ * their difference with `net` (a selection is read as one sum), one group per currency.
  */
 function Totals({ rows, net = false }: { rows: readonly Transaction[]; net?: boolean }) {
   const { t } = useTranslation()
   return (
-    <dl className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+    <dl
+      className={net
+        ? 'flex flex-wrap items-baseline gap-x-6 gap-y-1'
+        : 'grid grid-cols-[auto_auto] items-baseline gap-x-6 gap-y-1 [&>div]:contents [&_dd]:text-end'}
+    >
       {currencyTotals(rows).flatMap(({ currency, income, expense, net: sum }) => (net
         ? [{ key: `${currency}-net`, label: t('budget.operations.total'), value: sum }]
         : [

@@ -32,24 +32,26 @@ function useSeriesText(series: RecurringSeries, today: string) {
   // The bank's wording, cleaned for display; what it left out stays readable in the details.
   const { title, detail } = formatBankLabel(series.label, language, (key, opts) => t(key, opts))
 
-  const meta: string[] = [t(CADENCE_LABEL_KEY[series.cadence])]
-  if (series.categoryName) meta.push(series.categoryName)
+  // What the series is, in two words at most: its cadence and its category. Everything else is a
+  // fact of its own and takes a line of its own: joined to these by dots, a row read as one run
+  // of four or five things.
+  const meta = [t(CADENCE_LABEL_KEY[series.cadence]), series.categoryName].filter(Boolean).join(' · ')
+  const notes: string[] = []
   if (series.variable) {
     // The range the detector saw says more than "variable": what to expect, low to high.
     const bounds = [series.amountMin, series.amountMax].filter((v): v is number => v != null).map(Math.abs)
     const [low, high] = [Math.min(...bounds), Math.max(...bounds)]
-    meta.push(bounds.length === 2 && low !== high
+    notes.push(bounds.length === 2 && low !== high
       ? t('budget.recurring.amountRange', { min: money.amount(low), max: money.amount(high) })
       : t('budget.recurring.variable'))
   }
-  if (series.status === 'CONFIRMED' && series.autoConfirmed) meta.push(t('budget.recurring.autoAdded'))
   const due = dueState(series, today)
-  // The row's end says "late" or "inactive"; the date behind it goes here.
-  if (due.kind === 'late' && series.nextDueDate) meta.push(t('budget.recurring.expectedOn', { date: day(series.nextDueDate) }))
-  if (due.kind === 'stale' && series.lastSeenDate) meta.push(t('budget.recurring.lastSeenOn', { date: day(series.lastSeenDate) }))
-  if (detail) meta.push(detail)
+  // The row's end says "late" or "inactive"; the date behind it goes on a line of its own.
+  if (due.kind === 'late' && series.nextDueDate) notes.push(t('budget.recurring.expectedOn', { date: day(series.nextDueDate) }))
+  if (due.kind === 'stale' && series.lastSeenDate) notes.push(t('budget.recurring.lastSeenOn', { date: day(series.lastSeenDate) }))
+  if (detail) notes.push(detail)
 
-  // The same words as the due line, for a row too narrow to give it a column.
+  // Under the amount: when the next one comes, or why none is expected.
   const dueText = (() => {
     switch (due.kind) {
       case 'late': return t('budget.recurring.runtime.late')
@@ -60,7 +62,7 @@ function useSeriesText(series: RecurringSeries, today: string) {
     }
   })()
 
-  return { title, meta: meta.join(' · '), due, dueText, day, dateLocale }
+  return { title, meta, notes, due, dueText, day, dateLocale }
 }
 
 /** The red dot of a late payment. The word names the state; the dot repeats it, a delay being one of red's uses. */
@@ -75,20 +77,43 @@ function LateDot() {
 
 /**
  * Under the amount: when the next one comes ("demain", "dans 3 jours" within the week, where the
- * count reads faster than a date), or why none is expected.
+ * count reads faster than a date), or why none is expected. A narrow row gives it a line of its
+ * own under the details instead, from the start of the line.
  */
 function DueLine({ series, today }: { series: RecurringSeries; today: string }) {
   const { due, dueText } = useSeriesText(series, today)
   if (!dueText) return null
   if (due.kind === 'late') {
     return (
-      <span className="flex items-center justify-end gap-1.5">
+      <span className="flex items-center justify-start gap-1.5 @md:justify-end">
         <LateDot />
         <Text type="supporting">{dueText}</Text>
       </span>
     )
   }
   return <Text type="supporting" color="secondary" hasTabularNumbers>{dueText}</Text>
+}
+
+/**
+ * The details, then the date: beside each other where the row has room, the date under the amount;
+ * in a narrow row the date takes a line of its own, since beside it the two words of the details
+ * broke after the dot (« Mensuel · » over « Logement »). The row is the container measured.
+ */
+function DetailsAndDue({ meta, series, today, showDue }: { meta: string; series: RecurringSeries; today: string; showDue: boolean }) {
+  // One grid, so the date exists once: a single column stacks it, two set it at the end.
+  return (
+    <span className="grid grid-cols-1 items-baseline gap-x-3 @md:grid-cols-[minmax(0,1fr)_auto]">
+      <Text type="supporting" color="secondary">{meta}</Text>
+      {showDue && <span className="@md:text-right"><DueLine series={series} today={today} /></span>}
+    </span>
+  )
+}
+
+/** The row's other facts, one a line: each joined to the one before it read as a run. */
+function Notes({ notes }: { notes: readonly string[] }) {
+  return notes.map((note) => (
+    <Text key={note} type="supporting" color="secondary" className="block">{note}</Text>
+  ))
 }
 
 function PriceStepLine({ series, today }: { series: RecurringSeries; today: string }) {
@@ -144,7 +169,7 @@ export function RecurringRow({ series, today, onEdit, onDelete }: RecurringRowPr
   const confirm = useConfirmRecurring()
   const ignore = useIgnoreRecurring()
   const undo = useUndoRecurring()
-  const { title, meta, due, dueText } = useSeriesText(series, today)
+  const { title, meta, notes, due, dueText } = useSeriesText(series, today)
   const busy = confirm.isPending || ignore.isPending || undo.isPending
   const ignored = series.status === 'IGNORED'
   const failed = (err: unknown) => toast.error(extractErrorMessage(err, t('common.error')))
@@ -188,8 +213,6 @@ export function RecurringRow({ series, today, onEdit, onDelete }: RecurringRowPr
   return (
     <ListItem
       align="first-line"
-      // The row measures itself: in a narrow one the date leads the details instead of taking a
-      // column of its own, where the details broke after every word.
       className="@container"
       startContent={<MerchantAvatar label={title} />}
       label={
@@ -209,21 +232,8 @@ export function RecurringRow({ series, today, onEdit, onDelete }: RecurringRowPr
       }
       description={
         <span className="flex flex-col gap-0.5">
-          <SplitLine
-            start={
-              <Text type="supporting" color="secondary">
-                {showDue && (
-                  <span className="@md:hidden">
-                    {due.kind === 'late' && <span className="mr-1.5 inline-flex align-middle"><LateDot /></span>}
-                    {/* One text with its separator, so the words exist once as such in the row. */}
-                    <span className={due.kind === 'late' ? 'text-[var(--color-text-primary)]' : undefined}>{`${dueText} · `}</span>
-                  </span>
-                )}
-                {meta}
-              </Text>
-            }
-            end={showDue && <span className="hidden @md:block"><DueLine series={series} today={today} /></span>}
-          />
+          <DetailsAndDue meta={meta} series={series} today={today} showDue={showDue} />
+          <Notes notes={notes} />
           <PriceStepLine series={series} today={today} />
         </span>
       }
@@ -250,7 +260,7 @@ export function SuggestionRow({ series, today }: { series: RecurringSeries; toda
   const { t } = useTranslation()
   const confirm = useConfirmRecurring()
   const ignore = useIgnoreRecurring()
-  const { title, meta, due, day } = useSeriesText(series, today)
+  const { title, meta, notes, dueText } = useSeriesText(series, today)
   const busy = confirm.isPending || ignore.isPending
   const failed = (err: unknown) => toast.error(extractErrorMessage(err, t('common.error')))
 
@@ -264,6 +274,7 @@ export function SuggestionRow({ series, today }: { series: RecurringSeries; toda
   return (
     <ListItem
       align="first-line"
+      className="@container"
       startContent={<MerchantAvatar label={title} />}
       label={
         <SplitLine
@@ -277,9 +288,10 @@ export function SuggestionRow({ series, today }: { series: RecurringSeries; toda
       }
       description={
         <span className="flex flex-col gap-2">
-          <Text type="supporting" color="secondary">
-            {due.kind === 'on' ? `${meta} · ${t('budget.recurring.nextOn', { date: day(due.date) })}` : meta}
-          </Text>
+          <span className="flex flex-col gap-0.5">
+            <DetailsAndDue meta={meta} series={series} today={today} showDue={dueText != null} />
+            <Notes notes={notes} />
+          </span>
           <span className="flex flex-wrap gap-2">
             <Button
               label={t('common.confirm')}

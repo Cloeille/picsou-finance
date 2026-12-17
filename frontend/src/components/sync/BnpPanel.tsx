@@ -685,7 +685,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
             value={code} onChange={setCode} disabled={authState === "SENDING_CODE"}
           />
           <ConnectorSubmit
-            busy={authState === "SENDING_CODE"} disabled={!CODE_PATTERN.test(code)}
+            busy={authState === "SENDING_CODE"}
             label={t("sync.bnp.sendCode")} busyLabel={t("sync.bnp.sendingCode")}
           />
         </form>

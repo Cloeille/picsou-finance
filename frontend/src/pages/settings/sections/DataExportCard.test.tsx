@@ -188,8 +188,11 @@ describe('DataExportCard', () => {
     fireEvent.click(exportRow())
     const dialog = await screen.findByRole('dialog')
     const download = await within(dialog).findByRole('button', { name: en.settings.exportDownload })
-    // Nothing to send before the password is typed.
-    expect(download).toHaveAttribute('aria-disabled', 'true')
+    // Nothing is sent before the password is typed: a press says it is missing.
+    expect(download).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(download)
+    expect(within(dialog).getAllByText(en.auth.passwordMissing).length).toBeGreaterThan(0)
+    expect(api.download).not.toHaveBeenCalled()
     fireEvent.change(await within(dialog).findByLabelText(en.settings.currentPassword), { target: { value: 's3cret' } })
     const snapshots = within(dialog).getByRole('switch', { name: en.settings.exportIncludeSnapshots })
     // Its hint, drawn beside it rather than by the switch, is still read with it.

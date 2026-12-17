@@ -38,7 +38,8 @@
     "moreActions": "Weitere Aktionen",
     "showAmount": "Betrag anzeigen",
     "hideAmount": "Betrag ausblenden",
-    "copied": "Kopiert"
+    "copied": "Kopiert",
+    "confirmPhraseMismatch": "Gib {{phrase}} genau ein, mit Groß- und Kleinschreibung."
   },
   "nav": {
     "dashboard": "Start",
@@ -147,10 +148,6 @@
     "favouriteAccounts": "Favorisierte Konten",
     "liabilities": "Verbindlichkeiten",
     "loanParamsUnconfigured": "Parameter nicht konfiguriert",
-    "amountDue": "Fälliger Betrag",
-    "dueOn": "Fällig am {{date}}",
-    "lastStatement": "Letzte Abrechnung",
-    "debitedOn": "Abgebucht am {{date}}",
     "viewAllHistory": "Gesamten Zeitraum anzeigen",
     "rangeTitles": {
       "24H": "Letzte 24 Stunden",
@@ -226,7 +223,7 @@
     "debts": {
       "repaidLabel": "Tilgung von {{name}}",
       "repaid": "{{share}} getilgt",
-      "repaidMonthly": "{{share}} getilgt · {{amount}} im Monat"
+      "monthly": "{{amount}} pro Monat"
     }
   },
   "accounts": {
@@ -343,7 +340,7 @@
       "paidAround": "Zahlung um den {{date}}",
       "detachedOn": "Ex-Tag am {{date}}",
       "paymentDateUnknown": "Zahltag unbekannt",
-      "keptInEnvelope": "sie bleiben im Mantel",
+      "keptInEnvelope": "Sie bleiben im Mantel",
       "showMore_one": "Die nächste anzeigen",
       "showMore_other": "Die nächsten {{count}} anzeigen",
       "announced": "Angekündigt",
@@ -394,7 +391,8 @@
       "submit": "Exportieren",
       "success": "Export abgeschlossen: {{filename}}",
       "empty": "Keine Konten zum Exportieren",
-      "all": "Alle Konten"
+      "all": "Alle Konten",
+      "noneSelected": "Wähle mindestens ein Konto."
     },
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",
@@ -572,9 +570,7 @@
         "range": "Je nach Marktlage",
         "custom": "Deine Rendite"
       },
-      "referenceLegend": "Referenz, {{rate}} pro Jahr",
       "rangeLegend": "Je nach Marktlage, {{low}} bis {{high}} pro Jahr",
-      "customLegend": "Deine Rendite, {{rate}} pro Jahr",
       "rangeValue": "{{low}} bis {{high}}",
       "allocationHint": "Was deine monatlichen Anlagen bei der Referenzrendite aus deiner Aufteilung machen, gemessen an deinen Zielen.",
       "targetInEuros": "In Euro",
@@ -737,7 +733,7 @@
         "misplaced": "{{percent}} deiner Anlagen müssten umgeschichtet werden, um deinen Zielen zu folgen.",
         "onTarget": "Dein Vermögen folgt deinen Zielen."
       },
-      "score": "Bewertung: {{score}} von 100; 100 bedeutet, dass Rücklage und Aufteilung genau deinen Zielen folgen.",
+      "score": "Bewertung: {{score}} von 100",
       "howTitle": "Wie die Bewertung berechnet wird",
       "howBody": "Die Bewertung misst den Abstand zwischen deinem Vermögen und den Zielen, die du gesetzt hast: Die Sicherheitsrücklage zählt zu 40 %, die Aufteilung der Anlagen zu 60 %. Kryptowährungen außerhalb der zehn größten ziehen bis zu 10 Punkte ab; eine auf Kredit gekaufte Immobilie bringt bis zu 5 hinzu. Ob deine Ziele gut sind, sagt die Bewertung nicht: Die Hinweise hängen nicht von ihnen ab.",
       "safetyNetPart": "Sicherheitsrücklage",
@@ -921,8 +917,7 @@
       "noteTooLong": "Höchstens {{max}} Zeichen."
     },
     "row": {
-      "repaid": "{{pct}} zurückgezahlt",
-      "expectedBack": "Rückzahlung bis zum {{date}}"
+      "repaid": "{{pct}} zurückgezahlt"
     },
     "facts": {
       "lentOn": "am {{date}}",
@@ -1309,7 +1304,7 @@
     },
     "months": {
       "title": "Monat für Monat",
-      "hint": "Wähle einen Monat, um den zurückgelegten Betrag oder sein Ziel zu korrigieren.",
+      "hint": "Wähle einen Monat, um ihn zu korrigieren.",
       "summary_one": "Von den {{total}} vergangenen Monaten hat {{count}} sein Ziel erreicht.",
       "summary_other": "Von den {{total}} vergangenen Monaten haben {{count}} ihr Ziel erreicht.",
       "summaryAll_one": "Der vergangene Monat hat sein Ziel erreicht.",
@@ -1868,7 +1863,8 @@
       "nothingToImport": "Alle Konten werden übersprungen: Es gibt nichts zu importieren.",
       "accountAction": "Was mit {{name}} geschehen soll",
       "categoryParentKindMismatchTitle": "Anderer Typ als die übergeordnete Kategorie",
-      "kindMismatchPending": "Eine oben markierte Kategorie kann nicht erstellt werden: Ordnen Sie sie einer bestehenden Kategorie zu oder wählen Sie Ohne Kategorie."
+      "kindMismatchPending": "Eine oben markierte Kategorie kann nicht erstellt werden: Ordnen Sie sie einer bestehenden Kategorie zu oder wählen Sie Ohne Kategorie.",
+      "currencyInvalid": "Gib einen dreistelligen Währungscode ein, etwa EUR."
     },
     "all": {
       "title": "Konten synchronisieren",
@@ -2386,7 +2382,8 @@
         "alreadyImported": "Already imported",
         "transactions_one": "{{count}} Transaktion",
         "transactions_other": "{{count}} Transaktionen",
-        "allImported": "All your Revolut accounts are already imported."
+        "allImported": "All your Revolut accounts are already imported.",
+        "noneSelected": "Wähle mindestens ein Konto zum Importieren."
       },
       "webview": {
         "hint": "Melde dich direkt im offiziellen Revolut Webportal in einem eigenen Fenster an. Picsou sieht deine Zugangsdaten nie.",
@@ -2656,7 +2653,18 @@
       "imports": "Aus einer anderen App importieren",
       "yourAccounts": "Ihre Konten"
     },
-    "disconnectSessionConfirm": "Diese Sitzung trennen? Bereits importierte Konten bleiben erhalten, werden aber nicht mehr automatisch aktualisiert."
+    "disconnectSessionConfirm": "Diese Sitzung trennen? Bereits importierte Konten bleiben erhalten, werden aber nicht mehr automatisch aktualisiert.",
+    "field": {
+      "missing": "Fülle dieses Feld aus.",
+      "digitsExact": "Gib {{digits}} Ziffern ein.",
+      "digitsRange": "Gib {{min}} bis {{max}} Ziffern ein.",
+      "invalid": "Prüfe diese Eingabe.",
+      "chooseOne": "Wähle einen Eintrag aus der Liste."
+    },
+    "keypad": {
+      "incomplete": "Gib alle Ziffern ein, bevor du bestätigst."
+    },
+    "fileMissing": "Wähle zuerst eine Datei."
   },
   "settings": {
     "install": {
@@ -2787,7 +2795,7 @@
     "sessionsRevokeAllOthers": "Andere Geräte abmelden",
     "profile": {
       "title": "Deine Situation",
-      "description": "Nichts ist Pflicht, und alles bleibt bei dir. Dein Alter fließt in die Projektionen ein, dein Nettoeinkommen in die Sparquote deiner Ziele; der Rest begleitet deine exportierten Daten.",
+      "description": "Nichts ist Pflicht. Dein Alter fließt in die Projektionen ein, dein Nettoeinkommen in die Sparquote deiner Ziele.",
       "birthDate": "Geburtsdatum",
       "currentAge": "{{age}} Jahre",
       "retirementAge": "Angestrebtes Rentenalter",
@@ -2800,9 +2808,8 @@
       "taxHouseholdParts": "Steuerliche Anteile",
       "dependents": "Unterhaltsberechtigte",
       "annualGrossIncome": "Jährliches Bruttoeinkommen (€)",
-      "incomeHint": "Der Bruttobetrag deiner Gehaltsabrechnung. Steuerlicher Kontext — die Sparquote wird auf den Nettobetrag unten berechnet.",
       "netPay": "Was tatsächlich auf dem Konto ankommt",
-      "netPayHint": "Beide Angaben stehen auf deiner Gehaltsabrechnung. Brutto allein genügt nicht: zuerst gehen die Sozialabgaben ab, zu einem Satz, der von deinem Status abhängt.",
+      "netPayHint": "Beide Angaben stehen auf deiner Gehaltsabrechnung.",
       "monthlyNetBeforeTax": "Monatliches Netto vor Steuern (€)",
       "withholdingTaxRate": "Quellensteuersatz (%)",
       "netIncomeDerived": "Monatliches Netto:",
@@ -2916,7 +2923,9 @@
     "sessionsRevokeDevice": "{{device}} abmelden",
     "dataExport": {
       "title": "Daten exportieren"
-    }
+    },
+    "memberGroup": "Ihre Einstellungen",
+    "mfaAcknowledgeMissing": "Setze das Häkchen, sobald die Codes aufbewahrt sind."
   },
   "accessKeys": {
     "sectionTitle": "Zugriffsschlüssel",
@@ -2929,7 +2938,6 @@
     "lastUsed": "Zuletzt verwendet {{value}}",
     "lastUsedNever": "Nie verwendet",
     "expires": "Läuft ab am {{value}}",
-    "expiresNever": "Läuft nie ab",
     "revoke": "Widerrufen",
     "createTitle": "Zugriffsschlüssel erstellen",
     "createDescription": "Wähle einen Namen und die Berechtigungen für diesen Schlüssel. Du kannst ihn jederzeit widerrufen.",
@@ -3072,7 +3080,9 @@
     "copySecret": "Schlüssel kopieren",
     "revokedOn": "Widerrufen am {{value}}",
     "expiredOn": "Abgelaufen am {{value}}",
-    "connectHttpsWarningDetail": "Ein an diese Adresse gesendeter Schlüssel ginge unverschlüsselt über das Netzwerk. Stelle Picsou über HTTPS bereit, bevor du einen Assistenten verbindest."
+    "connectHttpsWarningDetail": "Ein an diese Adresse gesendeter Schlüssel ginge unverschlüsselt über das Netzwerk. Stelle Picsou über HTTPS bereit, bevor du einen Assistenten verbindest.",
+    "nameRequired": "Gib ihr einen Namen.",
+    "scopeRequired": "Ein Schlüssel ohne Berechtigung könnte nichts tun."
   },
   "telemetry": {
     "consent": {
@@ -3106,7 +3116,6 @@
     "title": "Administration",
     "security": {
       "title": "Zugriff auf die Seite",
-      "description": "Die Adressen, über die Picsou geöffnet wird, und der Schutz der Sitzung.",
       "originsLabel": "Erlaubte Adressen",
       "originsHint": "Die Adresse, die du eingibst, um Picsou zu öffnen, etwa https://picsou.example.com. Eine Seite von einer anderen Adresse kann deine Sitzung nicht nutzen.",
       "originLabel": "Adresse {{index}}",
@@ -3163,12 +3172,12 @@
         "showPublic": "Öffentlichen Teil des Schlüssels anzeigen",
         "uploadInstruction": "Füge diesen Block in der Enable-Banking-Anwendung dort ein, wo der öffentliche Schlüssel hingehört.",
         "copy": "Öffentlichen Teil kopieren",
-        "download": "Datei herunterladen"
+        "download": "Datei herunterladen",
+        "pasteEmpty": "Füge zuerst den privaten Schlüssel ein."
       }
     },
     "members": {
       "title": "Mitglieder",
-      "description": "Die Personen im Haushalt, ihr Zugang zu Picsou und wie sie sich anmelden.",
       "add": "Mitglied hinzufügen",
       "addDescription": "Jedes Mitglied hat eigene Konten und Ziele.",
       "displayName": "Name",
@@ -3206,11 +3215,12 @@
       "resetTitle": "Link zum Zurücksetzen für {{name}}",
       "resetHint": "Sende diesen Link an {{name}}, um dort ein neues Passwort zu wählen. Er bleibt 7 Tage gültig.",
       "copyLink": "Link kopieren",
-      "noMembers": "Keine Mitglieder"
+      "noMembers": "Keine Mitglieder",
+      "nameRequired": "Gib den Namen ein."
     },
     "ai": {
       "title": "Automatische Kategorisierung",
-      "description": "Ein Dienst mit künstlicher Intelligenz ordnet die Buchungen ein, die deine Regeln ohne Kategorie lassen. Er ist freiwillig.",
+      "description": "Ein Dienst mit künstlicher Intelligenz ordnet die Buchungen ein, die deine Regeln ohne Kategorie lassen.",
       "empty": "Kein Dienst gewählt: Nur deine Regeln ordnen die Buchungen ein.",
       "addProvider": "Dienst wählen",
       "configureProvider": "Dienst wählen",
@@ -3291,13 +3301,13 @@
     },
     "syncSchedule": {
       "title": "Tägliche Banksynchronisation",
-      "descriptionCity": "Ein bis vier Synchronisationszeiten pro Tag, nach der Uhrzeit von {{city}} ({{zone}}). Änderungen gelten ohne Neustart.",
-      "descriptionZone": "Ein bis vier Synchronisationszeiten pro Tag, nach {{zone}}. Änderungen gelten ohne Neustart.",
+      "descriptionCity": "Ein bis vier Synchronisationszeiten pro Tag, nach der Uhrzeit von {{city}} ({{zone}}).",
+      "descriptionZone": "Ein bis vier Synchronisationszeiten pro Tag, nach {{zone}}.",
       "timeLabel": "Uhrzeit {{index}}",
       "addTime": "Uhrzeit hinzufügen",
       "removeTime": "Uhrzeit {{index}} entfernen",
       "snapshotsNote": "Kontostände werden weiterhin einmal täglich erfasst, direkt nach der ersten Synchronisation.",
-      "quotaNote": "Banken erlauben meist vier automatische Zugriffe pro Tag und Konto. Picsou führt höchstens vier automatische Synchronisationen pro Tag aus, die beim Start eingeschlossen. Jede Synchronisation wiederholt auch fehlgeschlagene Verbindungen, was dasselbe Kontingent nutzt.",
+      "quotaNote": "Banken erlauben meist vier automatische Zugriffe pro Tag und Konto: Picsou führt höchstens vier automatische Synchronisationen pro Tag aus, die beim Start eingeschlossen.",
       "invalid": "Fülle jede Uhrzeit aus und verwende jede nur einmal.",
       "saved": "Synchronisationszeiten gespeichert"
     },
@@ -3801,7 +3811,8 @@
     "rowsSkipped_one": "{{count}} Zeile übersprungen",
     "rowsSkipped_other": "{{count}} Zeilen übersprungen",
     "rowsDuplicate_one": "{{count}} Zeile bereits im Konto, ausgelassen",
-    "rowsDuplicate_other": "{{count}} Zeilen bereits im Konto, ausgelassen"
+    "rowsDuplicate_other": "{{count}} Zeilen bereits im Konto, ausgelassen",
+    "amountMissing": "Wähle die Betragsspalte oder die Spalten für Soll und Haben."
   },
   "realized": {
     "title": "Realisierte Gewinne",
@@ -3924,7 +3935,7 @@
     },
     "financing": {
       "title": "Finanzierung",
-      "until": "bis {{date}}"
+      "until": "Bis {{date}}"
     },
     "summary": {
       "net": "Nettowert",
@@ -4196,10 +4207,7 @@
       "withdrawn": "Aus Ersparnissen entnommen",
       "sentOut": "An andere Konten gesendet",
       "receivedIn": "Von anderen Konten erhalten",
-      "upcoming": "Anstehende Zahlungen",
-      "upcomingCount_zero": "Keine bis {{date}}",
-      "upcomingCount_one": "{{count}} bis {{date}}",
-      "upcomingCount_other": "{{count}} bis {{date}}"
+      "upcoming": "Anstehende Zahlungen"
     },
     "overview": {
       "envelopes": "Envelopes",
@@ -4299,7 +4307,6 @@
     },
     "savings": {
       "title": "Wohin dein Erspartes geht",
-      "hint": "Was du auf jedes deiner Spar- und Anlagekonten eingezahlt hast.",
       "totalYtd": "{{amount}} seit Jahresbeginn auf deine Spar- und Anlagekonten eingezahlt.",
       "empty": "In diesem Zeitraum ging nichts auf deine Spar- oder Anlagekonten.",
       "error": "Dein Erspartes konnte nicht geladen werden."
@@ -4315,7 +4322,6 @@
       "detect": "In den Buchungen suchen",
       "detectDone": "Suche abgeschlossen",
       "toConfirm": "Zu bestätigen",
-      "toConfirmHint": "Picsou hat diese wiederkehrenden Zahlungen in deinen Buchungen gefunden. Bestätige die, die du verfolgen möchtest.",
       "confirmed": "{{name}} zu deinen wiederkehrenden Zahlungen hinzugefügt",
       "ignoredSuggestion": "{{name}} ignoriert. Zu finden unter den ignorierten Zahlungen.",
       "ignored": "{{name}} ignoriert",
@@ -4347,10 +4353,8 @@
       "noCategory": "Keine Kategorie",
       "variable": "Variabler Betrag",
       "amountRange": "Zwischen {{min}} und {{max}}",
-      "autoAdded": "Automatisch hinzugefügt",
       "expectedOn": "Erwartet am {{date}}",
       "lastSeenOn": "Zuletzt am {{date}}",
-      "nextOn": "Nächste am {{date}}",
       "priceStep": "Von {{from}} auf {{to}} am {{date}}",
       "runtime": {
         "stale": "Inaktiv",
@@ -4393,7 +4397,6 @@
     },
     "category": {
       "title": "Kategorien",
-      "hint": "Benenne deine Kategorien um, färbe sie neu oder archiviere sie.",
       "add": "Neue Kategorie",
       "edit": "Kategorie bearbeiten",
       "name": "Name",
@@ -4458,7 +4461,8 @@
         "keywords_all": "Jedes dieser Wörter kommt im Umsatz vor.",
         "keywords_any": "Mindestens eines dieser Wörter kommt im Umsatz vor."
       },
-      "deleted": "Regel „{{pattern}}“ gelöscht"
+      "deleted": "Regel „{{pattern}}“ gelöscht",
+      "noWord": "Behalte mindestens ein Wort der Bezeichnung."
     },
     "settings": {
       "cycleTitle": "Zahltag",
@@ -4515,7 +4519,8 @@
       "filters": "Filter",
       "filtersCount": "Filter ({{count}})",
       "seeOperations": "Buchungen anzeigen",
-      "clearFilters": "Filter zurücksetzen"
+      "clearFilters": "Filter zurücksetzen",
+      "totals": "Summen"
     }
   },
   "oauthConsent": {

@@ -98,10 +98,9 @@ function CallRow({
   const { t } = useTranslation()
   const outcome = callOutcome(call)
   const when = formatDateTime(call.createdAt, locale)
-  const meta =
-    call.totalTokens != null
-      ? `${when} · ${t('admin.aiActivity.tokens', { count: call.totalTokens, tokens: formatNumber(call.totalTokens, locale) })}`
-      : when
+  const tokens = call.totalTokens != null
+    ? t('admin.aiActivity.tokens', { count: call.totalTokens, tokens: formatNumber(call.totalTokens, locale) })
+    : null
   return (
     <li className="border-b border-border last:border-b-0">
       <Collapsible
@@ -119,7 +118,11 @@ function CallRow({
               </Text>
               <Badge variant={outcome.variant} label={t(outcome.key)} className="mt-0.5 shrink-0" />
             </span>
-            <Text type="supporting" color="secondary">{meta}</Text>
+            {/* The date and the tokens at either end of the line: joined by « · », they read as one run. */}
+            <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <Text type="supporting" color="secondary">{when}</Text>
+              {tokens && <Text type="supporting" color="secondary" hasTabularNumbers>{tokens}</Text>}
+            </span>
           </span>
         }
       >

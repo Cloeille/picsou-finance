@@ -79,7 +79,7 @@ export function YomoniPanel({ onConnected }: YomoniPanelProps = {}) {
         value={password} onChange={setPassword}
       />
       <ConnectorSubmit
-        busy={connectMutation.isPending} disabled={!email.trim() || !password}
+        busy={connectMutation.isPending}
         label={t(needsReauth ? 'sync.yomoni.reconnect' : 'sync.yomoni.connect')}
       />
     </form>

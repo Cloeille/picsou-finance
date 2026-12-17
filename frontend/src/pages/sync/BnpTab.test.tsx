@@ -100,7 +100,8 @@ describe('BnpTab', () => {
   it('shows the ten bank keys and sends positions, never digits, after six clicks', async () => {
     await reachKeypad()
     expect(keyButtons().map((b) => b.textContent)).toEqual(KEYS)
-    expect(validateButton()).toHaveAttribute('aria-disabled', 'true')
+    // Never greyed out: pressed early, the keypad says digits are missing.
+    expect(validateButton()).not.toHaveAttribute('aria-disabled')
 
     // The member's password is 1-3-5-7-9-0: they click the keys showing those digits.
     for (const digit of ['1', '3', '5', '7', '9', '0']) fireEvent.click(keyButtons()[KEYS.indexOf(digit)])

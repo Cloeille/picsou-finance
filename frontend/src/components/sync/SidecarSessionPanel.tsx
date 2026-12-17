@@ -707,7 +707,7 @@ export function SidecarSessionPanel({
             minLength={minCode} maxLength={maxCode} value={code} onChange={setCode}
           />
           <ConnectorSubmit
-            busy={complete.isPending} disabled={code.length < minCode || code.length > maxCode}
+            busy={complete.isPending}
             label={t(key("validate"))} busyLabel={t(key("validating"))}
           />
         </form>

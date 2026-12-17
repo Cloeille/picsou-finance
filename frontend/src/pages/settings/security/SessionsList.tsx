@@ -121,12 +121,12 @@ function SessionRow({
           {session.trustedFor2fa && <Badge variant="success" label={t('settings.sessionsTrusted')} />}
         </span>
       }
+      // When it was last used, then where from, one a line: joined by « · », they read as one run.
       description={
-        <>
+        <span className="flex flex-col">
+          <span>{lastUsed}</span>
           {session.ipPrefix && <span className="font-mono">{session.ipPrefix}*</span>}
-          {session.ipPrefix && ' · '}
-          {lastUsed}
-        </>
+        </span>
       }
     >
       {/* This device signs out from the account menu, as everywhere else. */}

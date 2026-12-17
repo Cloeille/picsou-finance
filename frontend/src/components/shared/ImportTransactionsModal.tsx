@@ -82,6 +82,8 @@ function ImportWizard({ accountId, onOpenChange }: { accountId: number; onOpenCh
   const [feesIncluded, setFeesIncluded] = useState(false)
   const [invertSign, setInvertSign] = useState(false)
   const [result, setResult] = useState<TransactionImportResultResponse | null>(null)
+  // Import is never greyed out: pressed with no amount column, it says so under the field.
+  const [attempted, setAttempted] = useState(false)
 
   const previewMutation = usePreviewImport(accountId)
   const executeMutation = useExecuteImport(accountId)
@@ -221,15 +223,14 @@ function ImportWizard({ accountId, onOpenChange }: { accountId: number; onOpenCh
           <Button
             label={t('import.back')}
             variant="secondary"
-            onClick={() => { setPreview(null); setFile(null); setError(null) }}
+            onClick={() => { setPreview(null); setFile(null); setError(null); setAttempted(false) }}
             className="picsou-touch-hit"
           />
           <Button
             label={t('import.import')}
             variant="primary"
-            onClick={() => void handleImport()}
+            onClick={() => (missingAmount ? setAttempted(true) : void handleImport())}
             isLoading={executeMutation.isPending}
-            isDisabled={missingAmount}
             className="picsou-touch-hit"
           />
         </DialogActions>
@@ -288,6 +289,9 @@ function ImportWizard({ accountId, onOpenChange }: { accountId: number; onOpenCh
               options={columnOptions}
               value={mapping?.[key] != null ? String(mapping[key]) : NO_COLUMN}
               onChange={value => setField(key, value)}
+              status={key === 'amount' && attempted && missingAmount
+                ? { type: 'error', message: t('import.amountMissing') }
+                : undefined}
             />
           ))}
         </div>

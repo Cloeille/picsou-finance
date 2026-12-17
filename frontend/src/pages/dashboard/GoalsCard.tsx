@@ -43,7 +43,7 @@ export function GoalsCard({ goals }: { goals: readonly GoalProgress[] }) {
           <Button label={t('goals.addGoal')} variant="secondary" size="sm" icon={<Icon icon={Plus} />} href="/goals" />
         </div>
       ) : (
-        <List density="compact" edge="outset" hasDividers>
+        <List density="compact" edge="outset" hasDividers className="picsou-list-ends-card">
           {targets.slice(0, SHOWN).map(goal => {
             const percent = goal.percentComplete ?? 0
             // Without a deadline there is no pace to keep: the backend's `isOnTrack` is a default

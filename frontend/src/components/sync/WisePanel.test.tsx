@@ -85,16 +85,18 @@ describe('WisePanel', () => {
       expect(screen.getByText('sync.wise.scopeNote')).toBeInTheDocument()
     })
 
-    it('keeps Connect disabled for an empty or whitespace-only token', async () => {
+    it('says an empty or whitespace-only token is missing rather than greying Connect out', async () => {
       apiGet.mockResolvedValue(DISCONNECTED)
 
       renderPanel()
 
       const input = await screen.findByLabelText('sync.wise.token')
-      expect(connectButton()).toHaveAttribute('aria-disabled', 'true')
+      expect(connectButton()).not.toHaveAttribute('aria-disabled')
+      fireEvent.click(connectButton())
+      expect(screen.getAllByText('sync.field.missing').length).toBeGreaterThan(0)
 
       fireEvent.change(input, { target: { value: '   ' } })
-      expect(connectButton()).toHaveAttribute('aria-disabled', 'true')
+      fireEvent.click(connectButton())
       fireEvent.submit(input.closest('form')!)
       expect(apiPost).not.toHaveBeenCalled()
     })

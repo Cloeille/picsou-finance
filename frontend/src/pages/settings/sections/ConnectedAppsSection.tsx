@@ -46,9 +46,10 @@ export function ConnectedAppsSection() {
                   {scopeSummary(app.scopes, t).map((line) => (
                     <span key={line} className="block">{line}</span>
                   ))}
+                  {/* When it was connected and when it was last used, one a line: joined by « · »,
+                      the two read as one run. */}
+                  <span className="block">{t('connectedApps.issued', { value: formatDate(app.issuedAt) })}</span>
                   <span className="block">
-                    {t('connectedApps.issued', { value: formatDate(app.issuedAt) })}
-                    {' · '}
                     {app.lastUsedAt
                       ? t('connectedApps.lastUsed', { value: formatSince(app.lastUsedAt, t) })
                       : t('connectedApps.lastUsedNever')}

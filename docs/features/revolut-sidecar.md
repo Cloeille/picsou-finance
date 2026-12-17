@@ -236,7 +236,7 @@ and while polling for approval; shared app initialization does not replace it.
   built from the shared connector parts: it names an open session only, and the last sync is a line under it.
 - `frontend/src/components/sync/RevolutSelectionCard.tsx` — Add-account selection (only not-imported;
   child-check implies parent-check, unticking a wallet unticks its pockets). *Select all* is partly
-  ticked while some accounts are, and Import stays off until one is. The add-account wizard waits
+  ticked while some accounts are. Import pressed with none ticked says so under the list. The add-account wizard waits
   for the Revolut status before it draws a way in, so the phone form never flashes before the
   remembered-session button. `features/sync/revolut-phase.ts` — shared phase and error labels.
 - `frontend/src/features/sync/{api.ts,hooks.ts}` (`useSyncProgress`/`useStartRevolutSync`/`useConfirmRevolutSync`),

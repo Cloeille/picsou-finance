@@ -67,8 +67,9 @@ describe('ConnectedAppsSection', () => {
     expect(screen.getByText('Read: Accounts, Goals')).toBeInTheDocument()
     // A write scope this version does not know yet still shows, under its own id.
     expect(screen.getByText(`Write & actions: ${en.accessKeys.scopes.goals_write.label}, custom:scope`)).toBeInTheDocument()
-    expect(screen.getByText(/Connected on 26-11-2026/)).toBeInTheDocument()
-    expect(screen.getByText(new RegExp(ca.lastUsedNever))).toBeInTheDocument()
+    // One a line.
+    expect(screen.getByText('Connected on 26-11-2026')).toBeInTheDocument()
+    expect(screen.getByText(ca.lastUsedNever)).toBeInTheDocument()
   })
 
   it('revokes the app the member confirmed, named on its button', async () => {

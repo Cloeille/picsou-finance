@@ -213,6 +213,20 @@ describe('PeerLoanDetailSection on a closed loan', () => {
   })
 })
 
+describe('PeerLoanDetailSection ledger rows', () => {
+  it('puts each fact of a repayment on a line of its own, and its interest under its amount', () => {
+    detail.current = loan([row({ note: 'After the holidays', interestPart: 7.24, hasCashLeg: false })])
+    renderSection()
+
+    const item = screen.getAllByRole('listitem')[0]
+    for (const line of ['Repayment', 'After the holidays', 'No cash movement']) {
+      expect(within(item).getByText(line)).toBeInTheDocument()
+    }
+    expect(within(item).getByText(/^of which .*7[.,]24.* interest$/)).toBeInTheDocument()
+    expect(item).not.toHaveTextContent('·')
+  })
+})
+
 describe('PeerLoanDetailSection signed ledger amounts', () => {
   it('renders repayments with a single sign and semantic colour, and keeps zero unsigned and neutral', () => {
     detail.current = loan([

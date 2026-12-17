@@ -26,7 +26,7 @@ The import is one panel, in a card of a form's width on the Sync page, as the Fi
 
 - **Upload.** The dashed drop zone is `FileDropZone`, shared with the Finary import; on a phone its button opens the file picker. A `.qif` asks for the account currency (marked required) and says what a QIF lacks; any other file offers the backup password, marked optional.
 - **Review.** One line counts the operations found, another the forecast rows left out. Each source account is a row with its balance, its opening balance under its name, and a segmented choice: Skip, Match or Create. Match opens a list of compatible Picsou accounts, each with its kind and balance; Create shows the name and type. Each category row has a list (Create, Match an existing category, Uncategorized) and, beside it, the new name or the target. A category whose kind differs from its parent's carries a warning while it is still set to Create. A sample of operations follows.
-- **Import held.** Back and Import close the review. Import stays off, with the reason written above it, while every account is skipped, while a flagged category is still set to Create, or while a match lacks its target or a creation its name.
+- **Import held.** Back and Import close the review. Import pressed while every account is skipped, while a flagged category is still set to Create, or while a match lacks its target or a creation its name, imports nothing and writes the reason beside it. Preview pressed with no file, or with a QIF whose currency is not three letters, says so under the drop zone or the currency.
 - **Confirmation and result.** The dialog's button is named Import, as the one that opened it. The result lists the six counters as rows.
 
 ### Key files

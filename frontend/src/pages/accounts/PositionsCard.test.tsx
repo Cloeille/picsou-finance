@@ -208,7 +208,7 @@ describe('PositionsCard', () => {
     expect(screen.queryByRole('img', { name: 'accounts.priceLive' })).not.toBeInTheDocument()
   })
 
-  it('writes the quantity in the interface language, and a coin in its own unit', () => {
+  it('names a share by its ticker and a coin by its count in its own unit, in the interface language', () => {
     document.documentElement.lang = 'fr'
     setPortfolio([{ ...holding, quantity: 1234.5 }, coin, euroFund])
 
@@ -218,7 +218,8 @@ describe('PositionsCard', () => {
       // Testing Library folds the U+00A0 into a plain space, so the exact text is read off the node.
       expect(rows[0].querySelector('[data-position-what]')?.textContent).toBe('0,032 BTC · Wallet')
       expect(rows[1].querySelector('[data-position-what]')?.textContent).toBe('PER Caisse d’Epargne')
-      expect(rows[2].querySelector('[data-position-what]')?.textContent).toBe('AI.PA · 1\u00a0234,5 dashboard.shares · PEA')
+      // Two words: the count of shares is in the position's sheet.
+      expect(rows[2].querySelector('[data-position-what]')?.textContent).toBe('AI.PA · PEA')
     } finally {
       document.documentElement.lang = ''
     }

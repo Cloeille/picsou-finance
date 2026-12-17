@@ -66,8 +66,8 @@ export function visibleSections(access: SectionAccess): SettingsSection[] {
 const EXPORT_RESUMES = new Set(['export', 'archive'])
 
 /**
- * The section an address asks for, if this member may open it; null when it names none, which a
- * phone shows as the list of sections and a wider screen as Appearance. A return from a sign-in
+ * The section an address asks for, if this member may open it; null when it names none, or one this
+ * member may not open, which shows the list of sections. A return from a sign-in
  * provider or from a re-authentication lands on the section that started it, which reads its
  * parameters: Space and system for an export, Security otherwise.
  */

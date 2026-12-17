@@ -83,17 +83,19 @@ describe('SimplefinPanel', () => {
       expect(link).toHaveAttribute('href', 'https://bridge.simplefin.org/simplefin/create')
     })
 
-    it('keeps Connect disabled for an empty or whitespace-only token', async () => {
+    it('says an empty or whitespace-only token is missing rather than greying Connect out', async () => {
       apiGet.mockResolvedValue(DISCONNECTED)
 
       renderPanel()
 
       const input = await screen.findByLabelText('sync.simplefin.token')
-      expect(connectButton()).toHaveAttribute('aria-disabled', 'true')
+      expect(connectButton()).not.toHaveAttribute('aria-disabled')
+      fireEvent.click(connectButton())
+      expect(screen.getAllByText('sync.field.missing').length).toBeGreaterThan(0)
 
       fireEvent.change(input, { target: { value: '   ' } })
-      expect(connectButton()).toHaveAttribute('aria-disabled', 'true')
-      // Enter-key submission bypasses the disabled button; the handler must still refuse.
+      fireEvent.click(connectButton())
+      // A submit that skips the browser's checks is still refused by the handler.
       fireEvent.submit(input.closest('form')!)
       expect(apiPost).not.toHaveBeenCalled()
     })

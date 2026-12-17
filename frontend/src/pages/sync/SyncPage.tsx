@@ -136,6 +136,7 @@ function ConnectionList() {
             {groups.map(({ category, entries }) => (
               <Card key={category} padding={5}>
                 <List
+                  className="picsou-list-ends-card"
                   density="compact"
                   edge="outset"
                   hasDividers

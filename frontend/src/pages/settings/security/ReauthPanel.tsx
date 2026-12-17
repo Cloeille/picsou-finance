@@ -110,10 +110,16 @@ function PasswordConfirmation({
   const [totpCode, setTotpCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const ready = password.length > 0 && (!mfaEnabled || totpCode.length === 6)
+  // The button is never greyed out: a press says under each field what is missing.
+  const [attempted, setAttempted] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!ready || reauth.isPending) return
+    if (reauth.isPending) return
+    if (!ready) {
+      setAttempted(true)
+      return
+    }
     setError(null)
     try {
       await reauth.mutateAsync(mfaEnabled ? { password, totpCode } : { password })
@@ -138,7 +144,6 @@ function PasswordConfirmation({
               type="submit"
               label={t('reauth.confirm')}
               variant="primary"
-              isDisabled={!ready}
               isLoading={reauth.isPending}
               className="picsou-touch-hit"
             />
@@ -146,8 +151,20 @@ function PasswordConfirmation({
         }
       >
         {frame.children}
-        <PasswordField label={t('settings.currentPassword')} value={password} onChange={setPassword} autoFocus />
-        {mfaEnabled && <CodeField value={totpCode} onChange={setTotpCode} />}
+        <PasswordField
+          label={t('settings.currentPassword')}
+          value={password}
+          onChange={setPassword}
+          autoFocus
+          error={attempted && !password ? t('auth.passwordMissing') : undefined}
+        />
+        {mfaEnabled && (
+          <CodeField
+            value={totpCode}
+            onChange={setTotpCode}
+            error={attempted && totpCode.length !== 6 ? t('auth.mfaCodeMissing') : undefined}
+          />
+        )}
       </DialogLayout>
     </form>
   )

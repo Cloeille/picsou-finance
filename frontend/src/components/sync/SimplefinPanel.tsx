@@ -108,7 +108,7 @@ export function SimplefinPanel({ onConnected }: SimplefinPanelProps = {}) {
             id="simplefin-token" kind="token" label={t('sync.simplefin.token')}
             placeholder={t('sync.simplefin.tokenPlaceholder')} value={token} onChange={setToken}
           />
-          <ConnectorSubmit busy={connecting} disabled={!token.trim()} label={t('sync.simplefin.connect')} />
+          <ConnectorSubmit busy={connecting} label={t('sync.simplefin.connect')} />
         </form>
       )}
 

@@ -4,58 +4,56 @@ import { Icon } from '@astryxdesign/core/Icon'
 import { List, ListItem } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
 import { CaretRight } from '@phosphor-icons/react'
-import { settingsPath, type SettingsSectionId } from './settings-paths'
+import { useWidthTier } from '@/hooks/use-width-tier'
+import { settingsPath } from './settings-paths'
 import type { SettingsSection } from './settings-sections'
 
-interface SettingsNavProps {
-  sections: SettingsSection[]
-  /** The section shown beside the list; none while the list is the whole page. */
-  current: SettingsSectionId | null
-  /**
-   * `menu`: the list is the page, on a phone or a tablet, each row leading to its section.
-   * `side`: the list stands beside the section shown, which it marks.
-   */
-  variant: 'menu' | 'side'
-}
-
-/** Settings' sections, the member's own then, for an administrator, the instance's. */
-export function SettingsNav({ sections, current, variant }: SettingsNavProps) {
+/**
+ * Settings' sections, the member's own then, for an administrator, the instance's: the whole
+ * Settings page, each row leading to its section's own page.
+ */
+export function SettingsNav({ sections }: { sections: SettingsSection[] }) {
   const { t } = useTranslation()
+  const [measure, tier] = useWidthTier<HTMLElement>()
   const groups = [
-    { key: 'member', title: null, items: sections.filter((s) => !s.admin) },
+    { key: 'member', title: t('settings.memberGroup'), items: sections.filter((s) => !s.admin) },
     { key: 'admin', title: t('admin.title'), items: sections.filter((s) => s.admin) },
   ].filter((group) => group.items.length > 0)
+  // A member's list alone needs no heading; beside Administration's, each group names itself.
+  const titled = groups.length > 1
 
   return (
-    <nav aria-label={t('settings.title')} className="flex flex-col gap-6">
-      {groups.map((group) => {
-        const list = (
-          <List edge="outset" hasDividers={variant === 'menu'} density={variant === 'side' ? 'compact' : undefined}>
-            {group.items.map((section) => (
-              <ListItem
-                key={section.id}
-                startContent={<Icon icon={section.icon} />}
-                label={<span>{t(section.labelKey)}</span>}
-                endContent={variant === 'menu' ? <Icon icon={CaretRight} color="secondary" /> : undefined}
-                href={settingsPath(section.id)}
-                isSelected={variant === 'side' && section.id === current}
-                // The row is a link to a page: it is the current page, not merely a selected item.
-                aria-current={variant === 'side' && section.id === current ? 'page' : undefined}
-              />
-            ))}
-          </List>
-        )
-        return (
-          <div key={group.key} className="flex flex-col gap-2">
-            {group.title && (
-              <Text type="label" color="secondary" className={variant === 'side' ? undefined : 'px-1'}>
-                {group.title}
-              </Text>
-            )}
-            {variant === 'menu' ? <Card padding={2}>{list}</Card> : list}
-          </div>
-        )
-      })}
+    // Side by side on a wide page: one list across it would leave each row's arrow a screen away
+    // from its name.
+    <nav
+      ref={measure}
+      aria-label={t('settings.title')}
+      className={tier === 'wide' ? 'grid grid-cols-2 items-start gap-6' : 'flex flex-col gap-6'}
+    >
+      {groups.map((group) => (
+        <div key={group.key} className="flex flex-col gap-2">
+          {titled && (
+            <Text type="label" color="secondary">
+              {group.title}
+            </Text>
+          )}
+          <Card padding={0}>
+            {/* Rows reach the card's edges, the first and last taking its corners: in the card's
+                padding, a hovered row touched the sides but stopped short of the top. */}
+            <List edge="bleed" density="spacious" hasDividers>
+              {group.items.map((section) => (
+                <ListItem
+                  key={section.id}
+                  startContent={<Icon icon={section.icon} />}
+                  label={<span>{t(section.labelKey)}</span>}
+                  endContent={<Icon icon={CaretRight} color="secondary" />}
+                  href={settingsPath(section.id)}
+                />
+              ))}
+            </List>
+          </Card>
+        </div>
+      ))}
     </nav>
   )
 }

@@ -48,7 +48,7 @@ export function TodoCard({ items, onFixBanks }: TodoCardProps) {
           <Text color="secondary">{t('dashboard.todo.empty')}</Text>
         </div>
       ) : (
-        <List density="compact" edge="outset" hasDividers>
+        <List density="compact" edge="outset" hasDividers className="picsou-list-ends-card">
           {items.map((item) => {
             switch (item.kind) {
               case 'bank':

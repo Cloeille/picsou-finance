@@ -123,24 +123,26 @@ describe('BanquePopulaireTab', () => {
       expect(document.querySelector('input[type="password"]')).toBeNull()
     })
 
-    it('keeps Connect disabled until a region and an identifier are given', async () => {
+    // Connect is never greyed out: a press says under each field what is missing.
+    it('says a region and an identifier are needed, and sends nothing until both are given', async () => {
       renderTab()
       await regionSelect()
-      // Astryx buttons say they are disabled with aria-disabled, and swallow the click.
-      expect(connectButton()).toHaveAttribute('aria-disabled', 'true')
+      expect(connectButton()).not.toHaveAttribute('aria-disabled')
+      fireEvent.click(connectButton())
+      expect(screen.getAllByText('sync.field.chooseOne').length).toBeGreaterThan(0)
+      expect(screen.getAllByText('sync.field.missing').length).toBeGreaterThan(0)
 
       fireEvent.change(screen.getByLabelText('sync.banquePopulaire.customerId'), {
         target: { value: '1234' },
       })
-      expect(connectButton()).toHaveAttribute('aria-disabled', 'true')
+      fireEvent.click(connectButton())
+      expect(apiPost).not.toHaveBeenCalled()
 
       await chooseSelectorOption(regionTrigger, 'BRED')
-      expect(connectButton()).not.toHaveAttribute('aria-disabled', 'true')
 
       fireEvent.change(screen.getByLabelText('sync.banquePopulaire.customerId'), {
         target: { value: '' },
       })
-      expect(connectButton()).toHaveAttribute('aria-disabled', 'true')
       fireEvent.click(connectButton())
       expect(apiPost).not.toHaveBeenCalled()
     })

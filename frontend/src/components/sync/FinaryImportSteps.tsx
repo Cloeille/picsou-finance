@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
 import { Field } from '@astryxdesign/core/Field'
+import { FieldStatus } from '@astryxdesign/core/FieldStatus'
 import { Icon } from '@astryxdesign/core/Icon'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Selector } from '@astryxdesign/core/Selector'
@@ -86,7 +87,9 @@ export function FinaryLoginForm({ busy, onLogin, autoFocus = false }: {
       />
       {/* The eye beside the field rather than inside it: Astryx's field has no slot for it, and
           an input group would read the label twice. */}
-      <div className="flex items-end gap-2">
+      {/* Level with the field rather than its foot: a message under the field after a press would
+          otherwise carry the eye down with it. The label above is one 20 px line, then 4 px. */}
+      <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <ConnectorField
             id="finary-password"
@@ -104,11 +107,11 @@ export function FinaryLoginForm({ busy, onLogin, autoFocus = false }: {
           isIconOnly
           variant="secondary"
           onClick={() => setShowPassword((shown) => !shown)}
+          className="mt-6"
         />
       </div>
       <ConnectorSubmit
         busy={busy}
-        disabled={!email || !password}
         label={t('sync.finary.login')}
         layout="full"
       />
@@ -128,14 +131,16 @@ export function FinaryTotpForm({ code, busy, onCodeChange, onSubmit, autoFocus =
 }) {
   const { t } = useTranslation()
   return (
+    // Verify under the field, as in every other code form: beside it, a message under the field
+    // after a press would leave the button level with the message rather than the field.
     <form
-      className="flex items-end gap-2"
+      className="flex flex-col items-start gap-3"
       onSubmit={(event) => {
         event.preventDefault()
         if (code.length === 6) onSubmit()
       }}
     >
-      <div className="min-w-0 flex-1">
+      <div className="w-full">
         <ConnectorField
           id="finary-totp"
           kind="otp"
@@ -153,7 +158,6 @@ export function FinaryTotpForm({ code, busy, onCodeChange, onSubmit, autoFocus =
         label={t('sync.finary.verify')}
         variant="primary"
         isLoading={busy}
-        isDisabled={code.length !== 6}
       />
     </form>
   )
@@ -192,7 +196,7 @@ interface FinaryMappingStepProps {
   mappings: FinaryAccountMapping[]
   loading: boolean
   hasSkipAll: boolean
-  /** A row matched to no account, or a new account with no name: Import waits for it. */
+  /** A row matched to no account, or a new account with no name: Import says so when pressed. */
   hasIncomplete: boolean
   onBack: () => void
   onImport: () => void
@@ -217,6 +221,8 @@ export function FinaryMappingStep({
 }: FinaryMappingStepProps) {
   const { t } = useTranslation()
   const money = useMoney()
+  // Import is never greyed out: pressed while a row holds it back, it says so over the buttons.
+  const [attempted, setAttempted] = useState(false)
 
   return (
     <div className="flex flex-col gap-4">
@@ -233,9 +239,13 @@ export function FinaryMappingStep({
                   {/* Two lines before the cut: the name is what tells the rows apart. */}
                   <Text weight="medium" display="block" maxLines={2}>{account.finaryName}</Text>
                   {/* Picsou's name for the kind of account, not Finary's internal category. */}
+                  {/* What and where in two words, then the count on a line of its own: three parts
+                      joined by « · » read as one run. */}
                   <Text type="supporting" color="secondary" display="block">
-                    {[account.finaryInstitution, t(accountTypeLabelKey(account.suggestedType)),
-                      t('sync.finary.operations', { count: account.transactionCount })].filter(Boolean).join(' · ')}
+                    {[account.finaryInstitution, t(accountTypeLabelKey(account.suggestedType))].filter(Boolean).join(' · ')}
+                  </Text>
+                  <Text type="supporting" color="secondary" display="block">
+                    {t('sync.finary.operations', { count: account.transactionCount })}
                   </Text>
                 </div>
                 <Text weight="semibold" hasTabularNumbers className="shrink-0">
@@ -334,11 +344,13 @@ export function FinaryMappingStep({
         })}
       </ul>
 
-      {/* Why Import is off, said where the member looks for the button. */}
-      {(hasSkipAll || hasIncomplete) && (
-        <Text type="supporting" color="secondary">
-          {t(hasSkipAll ? 'sync.finary.nothingToImport' : 'sync.finary.incomplete')}
-        </Text>
+      {/* What holds the import back, said once Import is pressed, where the member looks. */}
+      {attempted && (hasSkipAll || hasIncomplete) && (
+        <FieldStatus
+          type="error"
+          variant="detached"
+          message={t(hasSkipAll ? 'sync.finary.nothingToImport' : 'sync.finary.incomplete')}
+        />
       )}
 
       {/* After the list, where the review ends. */}
@@ -356,8 +368,7 @@ export function FinaryMappingStep({
           variant="primary"
           width={variant === 'modal' ? '100%' : undefined}
           isLoading={loading}
-          isDisabled={hasSkipAll || hasIncomplete}
-          onClick={onImport}
+          onClick={() => (hasSkipAll || hasIncomplete ? setAttempted(true) : onImport())}
         />
       </div>
     </div>
