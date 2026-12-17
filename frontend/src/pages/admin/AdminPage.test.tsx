@@ -65,11 +65,11 @@ describe('AdminPage back control', () => {
   })
 
   it('returns to the caller when location.state.from is provided', () => {
-    renderPage({ pathname: '/admin', search: '?tab=ai', state: { from: '/budget/review' } })
+    renderPage({ pathname: '/admin', search: '?tab=ai', state: { from: '/budget/transactions?show=toReview' } })
 
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute(
       'href',
-      '/budget/review',
+      '/budget/transactions?show=toReview',
     )
   })
 

@@ -1,59 +1,29 @@
-import { Suspense, useState, useMemo } from 'react'
+import { Suspense, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useLocation } from 'react-router'
-import { useDashboard, useNetWorthIntraday, usePnl } from '@/features/dashboard/hooks'
-import { useHistory } from '@/features/history/hooks'
+import { Button as AstryxButton } from '@astryxdesign/core/Button'
+import { Card as AstryxCard } from '@astryxdesign/core/Card'
+import { Icon } from '@astryxdesign/core/Icon'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { useDashboard } from '@/features/dashboard/hooks'
 import { useBankSyncStatus } from '@/features/sync/hooks'
-import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { useUncategorized } from '@/features/budget/hooks'
 import { PageHeader } from '@/components/shared/PageHeader'
-import { NetWorthChart } from '@/components/shared/NetWorthChart'
-import { DistributionPie } from '@/components/shared/DistributionPie'
-import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton'
 import { ErrorState } from '@/components/shared/ErrorState'
-import { HoldingsCard } from '@/components/shared/HoldingsCard'
-import { LiabilitiesCard } from '@/components/shared/LiabilitiesCard'
-import { RealEstateSummaryCard } from '@/components/property/RealEstateSummaryCard'
-import { type TimeRange } from '@/components/shared/TimeRangeSelector'
 import { lazyWithRetry } from '@/lib/chunk-reload'
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  CardAction,
-} from '@/components/ui/card'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import {
-  Item,
-  ItemContent,
-  ItemDescription,
-  ItemFooter,
-  ItemGroup,
-} from '@/components/ui/item'
-import { Button } from '@/components/ui/button'
-import { Progress } from '@/components/ui/progress'
-import { TrendUp, TrendDown, Plus, ArrowsClockwise, CaretDown, Warning } from '@phosphor-icons/react'
+import { ArrowsClockwise, Plus } from '@phosphor-icons/react'
+import { AllocationCard } from './AllocationCard'
 import { FavouriteAccounts } from './FavouriteAccounts'
-import { buildBackState } from '@/lib/back-navigation'
-import { NEGATIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
-import { cn, formatPercent, toLocalIsoDate } from '@/lib/utils'
-
-type WealthMode = 'net' | 'gross' | 'financial'
-
-// Financial wealth = liquid and investable assets only. Checking is the day-to-day
-// cash excluded by design; real estate is tangible property; physical precious
-// metals are tangible movables; OTHER has an unknown nature and must not inflate
-// the figure by default. A peer loan is a real asset but neither liquid nor
-// invested, so it counts in net and gross wealth only. SCPI stays in: a share
-// of a real-estate fund is an intangible, exchangeable security. CROWDFUNDING stays in
-// too: a bond on a project is money the member placed to earn a return, unlike a loan
-// to someone they know.
-const EXCLUDED_FINANCIAL = new Set(['CHECKING', 'LOAN', 'REAL_ESTATE', 'PRECIOUS_METALS', 'PEER_LOAN', 'OTHER'])
+import { GoalsCard } from './GoalsCard'
+import { PERIODS, pnlFromDate, type Period } from '@/lib/periods'
+import { buildTodo } from './home-todo'
+import { LiabilitiesCard } from './LiabilitiesCard'
+import { MonthCard } from './MonthCard'
+import { TodoCard } from './TodoCard'
+import { WealthCard } from './WealthCard'
+import { EXCLUDED_FINANCIAL, type WealthMode } from './wealth-mode'
+import { toLocalIsoDate } from '@/lib/utils'
 
 const AddAccountModal = lazyWithRetry(() =>
   import('@/components/shared/AddAccountModal').then((m) => ({ default: m.AddAccountModal })),
@@ -62,131 +32,77 @@ const SyncAllModal = lazyWithRetry(() =>
   import('@/components/sync/SyncAllModal').then((m) => ({ default: m.SyncAllModal })),
 )
 
+/**
+ * The top grid follows the width of this page, not of the screen (container queries on the
+ * root): the menu takes 260 px from 1024 px on, so the same screen can leave 700 px or 1100 px.
+ * Three columns need about 1040 px, two about 670 px.
+ */
+const TOP_GRID = 'grid grid-cols-1 gap-4 @2xl:grid-cols-2 @min-[65rem]:grid-cols-12'
+const HERO_CELL = '@2xl:col-span-2 @min-[65rem]:col-span-8'
+const SIDE_CELL =
+  'grid gap-4 @2xl:col-span-2 @2xl:grid-cols-2 @min-[65rem]:col-span-4 @min-[65rem]:flex @min-[65rem]:flex-col'
+
 export function DashboardPage() {
   const { t } = useTranslation()
-  const location = useLocation()
+  // One "today" for the page's life, so the period, the cards and their tests agree on it.
+  const [now] = useState(() => new Date())
   const [showSyncModal, setShowSyncModal] = useState(false)
   const [hasActiveSync, setHasActiveSync] = useState(false)
   const [showAddAccountModal, setShowAddAccountModal] = useState(false)
   const [addAccountMounted, setAddAccountMounted] = useState(false)
-  const [range, setRange] = useState<TimeRange>('1Y')
+  const [range, setRange] = useState<Period>('1Y')
   const [wealthMode, setWealthMode] = useState<WealthMode>('net')
   const mountSyncModal = showSyncModal || hasActiveSync
 
   const { data, isLoading, isError, refetch } = useDashboard()
   const { data: bankConnections } = useBankSyncStatus()
-  const failedBanks = bankConnections?.filter(b => b.status === 'FAILED') ?? []
+  const { data: uncategorized } = useUncategorized()
 
-  // Account IDs filtered by the selected wealth mode — drives both the headline value
-  // and the history chart so the curve never includes categories the mode excludes.
-  const chartAccountIds = useMemo(() => {
-    if (!data) return []
-    switch (wealthMode) {
-      case 'gross':
-        // Assets only (no liabilities), receivables included
-        return data.assets.map(d => d.accountId)
-      case 'financial':
-        // Financial assets: drop everything in EXCLUDED_FINANCIAL (checking,
-        // loans, real estate, physical metals, peer loans, OTHER)
-        return data.assets
-          .filter(d => !EXCLUDED_FINANCIAL.has(d.accountType))
-          .map(d => d.accountId)
-      default:
-        // Net worth: all accounts including liabilities and receivables
-        return [...data.assets.map(d => d.accountId), ...data.liabilities.map(l => l.accountId)]
-    }
-  }, [data, wealthMode])
-  // Accounts that actually have holdings/tickers — used for PnL only.
-  // Mirrors the chart filter: in "financial" mode we still drop excluded categories
-  // (e.g. a real-estate or metals account carrying holdings).
-  const investmentAccountIds = useMemo(() => {
-    if (!data) return []
-    return data.assets
-      .filter(d => d.hasHoldings)
-      .filter(d => wealthMode !== 'financial' || !EXCLUDED_FINANCIAL.has(d.accountType))
-      .map(d => d.accountId)
-  }, [data, wealthMode])
-  const historyMonths = useMemo(() => {
-    if (range === 'ALL') return 1200
-    if (range === '3M') return 3
-    if (range === '1M' || range === '7D') return 1
-    if (range === 'YTD') return new Date().getMonth() + 1
-    return 12
-  }, [range])
-  // `/api/dashboard` already returns 12 months of top-level net-worth history (split=false),
-  // which NetWorthChart filters client-side for 7D/1M/3M/YTD/1Y. Only fetch `/api/history`
-  // when the chart needs a wider window (ALL) or a filtered wealth mode (gross/financial).
-  const needsRemoteHistory = range !== '24H' && (wealthMode !== 'net' || range === 'ALL')
-  const { data: history, isFetching: isHistoryFetching } = useHistory(
-    chartAccountIds,
-    historyMonths,
-    false,
-    needsRemoteHistory,
-  )
-  const chartHistory = needsRemoteHistory
-    ? (history ?? (wealthMode === 'net' ? data?.netWorthHistory : undefined))
-    : data?.netWorthHistory
-  const { data: intraday } = useNetWorthIntraday(chartAccountIds, range === '24H')
-
-  // Compute fromDate for PnL range
-  const pnlFromDate = useMemo(() => {
-    const now = new Date()
-    let from: Date
-    switch (range) {
-      case '24H': from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1); break
-      case '7D': from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7); break
-      case '1M': from = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()); break
-      case '3M': from = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()); break
-      case 'YTD': from = new Date(now.getFullYear(), 0, 1); break
-      case '1Y': from = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break
-      default: return undefined // ALL → live PnL only
-    }
-    return toLocalIsoDate(from)
-  }, [range])
-
-  const { data: pnlData } = usePnl(investmentAccountIds, pnlFromDate)
   const holdingAccountIds = useMemo(
     () => new Set(data?.assets.filter(d => d.hasHoldings).map(d => d.accountId) ?? []),
     [data],
   )
 
-  // Compute wealth value based on selected mode
-  const wealthValue = useMemo(() => {
-    if (!data) return 0
-    const sumAccounts = (items: typeof data.assets, exclude?: Set<string>) =>
-      items
-        .filter(d => !exclude || !exclude.has(d.accountType))
-        .reduce((s, d) => s + d.balanceEur, 0)
-
-    switch (wealthMode) {
-      case 'gross':
-        return sumAccounts(data.assets)
-      case 'financial':
-        return sumAccounts(data.assets, EXCLUDED_FINANCIAL)
-      default:
-        return data.totalNetWorth
-    }
-  }, [data, wealthMode])
-
-  // Distribution shown beside the hero: in financial mode it mirrors the same
-  // filter as the headline value and the history curve, so the donut never
-  // shows a category the figure excludes. Percentages are recomputed over the
-  // filtered total — the backend shares cover the whole portfolio.
+  // In financial mode the allocation mirrors the figure's filter, so it never shows a group the
+  // figure leaves out. Its shares are worked out over what remains.
   const displayDistribution = useMemo(() => {
     if (!data) return []
-    if (wealthMode !== 'financial') return data.distribution
-    const filtered = data.distribution.filter(d => !EXCLUDED_FINANCIAL.has(d.accountType))
-    const total = filtered.reduce((s, d) => s + d.balanceEur, 0)
-    if (total <= 0) return filtered.map(d => ({ ...d, percentage: 0 }))
-    return filtered.map(d => ({ ...d, percentage: (d.balanceEur / total) * 100 }))
+    return wealthMode === 'financial'
+      ? data.distribution.filter(d => !EXCLUDED_FINANCIAL.has(d.accountType))
+      : data.distribution
   }, [data, wealthMode])
 
-  // ALL uses live PnL; selected ranges use only their range PnL. Unknown is not zero.
-  const pnl = range === 'ALL' ? (pnlData?.pnl ?? null) : (pnlData?.rangePnl ?? null)
-  const pnlPct = range === 'ALL'
-    ? (pnlData?.pnlPercent ?? null)
-    : (pnlData?.rangePnlPercent ?? null)
-  const pnlColor = signedAmountClass(pnl)
+  const syncLabel = t('dashboard.syncAccounts')
+  // One title, the period that drives every figure of the page, one action. On a narrow header
+  // the period fills the row and the sync button keeps its icon only.
+  const header = (
+    <PageHeader
+      title={t('dashboard.title')}
+      actions={
+        <div className="flex w-full items-center gap-2 @[40rem]:w-auto">
+          <div className="min-w-0 flex-1 @[40rem]:w-[272px] @[40rem]:flex-none">
+            <SegmentedControl
+              label={t('dashboard.period')}
+              value={range}
+              onChange={(v) => setRange(v as Period)}
+              size="sm"
+              layout="fill"
+            >
+              {PERIODS.map((r) => (
+                <SegmentedControlItem key={r} value={r} label={t(`dashboard.periods.${r}`)} />
+              ))}
+            </SegmentedControl>
+          </div>
+          <span className="hidden @[40rem]:block">
+            <AstryxButton label={syncLabel} icon={<Icon icon={ArrowsClockwise} />} variant="secondary" onClick={() => setShowSyncModal(true)} />
+          </span>
+          <span className="@[40rem]:hidden">
+            <AstryxButton label={syncLabel} icon={<Icon icon={ArrowsClockwise} />} variant="secondary" isIconOnly onClick={() => setShowSyncModal(true)} />
+          </span>
+        </div>
+      }
+    />
+  )
 
   if (isError) {
     return (
@@ -198,280 +114,92 @@ export function DashboardPage() {
   }
 
   if (isLoading || !data) {
-    return <LoadingSkeleton />
+    // The header does not wait for the figures, and the placeholders take the grid and about
+    // the height of the cards they stand for, so little moves when the figures arrive.
+    return (
+      <div className="@container space-y-6" aria-busy="true">
+        {header}
+        <div className={TOP_GRID}>
+          <div className={HERO_CELL}><Skeleton height={420} /></div>
+          <div className={SIDE_CELL}>
+            <Skeleton height={200} />
+            <Skeleton height={200} />
+          </div>
+        </div>
+      </div>
+    )
   }
-
-  const wealthModeOptions: { value: WealthMode; key: string }[] = [
-    { value: 'net', key: 'netWorth' },
-    { value: 'gross', key: 'grossWorth' },
-    { value: 'financial', key: 'financialWorth' },
-  ]
 
   const hasNoAccounts =
     data.assets.length === 0 &&
     data.liabilities.length === 0 &&
     data.totalNetWorth === 0
 
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t('dashboard.title')}
-        actions={
-          <Button
-            variant="outline"
-            size="default"
-            className="h-10 min-w-44 px-6 text-sm"
-            onClick={() => setShowSyncModal(true)}
-          >
-            <ArrowsClockwise className="size-4" />
-            {t('dashboard.syncAccounts')}
-          </Button>
-        }
-      />
+  const todo = buildTodo({
+    banks: bankConnections,
+    uncategorizedCount: uncategorized?.length,
+    liabilities: data.liabilities,
+    goals: data.goalSummaries,
+    today: toLocalIsoDate(now),
+  })
 
-      {/* First-account CTA for an empty space */}
+  // The bottom row: allocation and goals always, debts when there are any. Three cards share
+  // the wide grid in thirds and two in halves; on two columns the debts take a row of their own.
+  const hasDebts = data.liabilities.length > 0
+  const bottomCell = hasDebts ? '@min-[65rem]:col-span-4' : '@min-[65rem]:col-span-6'
+
+  return (
+    <div className="@container space-y-6">
+      {header}
+
+      {/* First-account call to action for an empty space */}
       {hasNoAccounts && (
-        <Card className="rounded-xl bg-card">
-          <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1">
-              <p className="text-sm font-bold text-foreground">
-                {t('desktop.emptyDashboard.title')}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {t('desktop.emptyDashboard.description')}
-              </p>
+        <AstryxCard padding={5}>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-1">
+              <Text weight="semibold">{t('desktop.emptyDashboard.title')}</Text>
+              <Text color="secondary">{t('desktop.emptyDashboard.description')}</Text>
             </div>
-            <Button
-              type="button"
+            <AstryxButton
+              label={t('desktop.emptyDashboard.cta')}
+              icon={<Icon icon={Plus} />}
+              variant="primary"
               onClick={() => {
                 setAddAccountMounted(true)
                 setShowAddAccountModal(true)
               }}
-              className="shrink-0"
-            >
-              <Plus className="size-4" aria-hidden="true" />
-              {t('desktop.emptyDashboard.cta')}
-            </Button>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Failed bank sync banner */}
-      {failedBanks.length > 0 && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/20 bg-destructive/10 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <Warning className="size-4 shrink-0 text-destructive" />
-            <p className="text-sm font-medium text-destructive">
-              {t('dashboard.bankSyncFailed', {
-                count: failedBanks.length,
-                institution: failedBanks[0].institutionName,
-              })}
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="shrink-0 border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
-            onClick={() => setShowSyncModal(true)}
-          >
-            {t('dashboard.fixConnections')}
-          </Button>
-        </div>
-      )}
-
-      {/* Wealth hero */}
-      <Card>
-        <CardContent>
-          <div className="flex items-center">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button className="inline-flex items-center gap-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground">
-                  {t(`dashboard.${wealthModeOptions.find(m => m.value === wealthMode)!.key}`)}
-                  <CaretDown className="size-3.5" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="start"
-                className="w-64 min-w-64 border border-border bg-background p-1.5 ring-0 before:hidden"
-              >
-                {wealthModeOptions.map(m => (
-                  <DropdownMenuItem
-                    key={m.value}
-                    onClick={() => setWealthMode(m.value)}
-                    className={wealthMode === m.value ? 'font-semibold text-foreground' : ''}
-                  >
-                    {t(`dashboard.${m.key}`)}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-          <CurrencyDisplay value={wealthValue} className="text-4xl font-bold" />
-
-          {(data.totalLiabilities ?? 0) > 0 && wealthMode === 'net' && (
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm tabular-nums">
-              <span>
-                <span className="text-muted-foreground">
-                  {t('common.labelColon', { label: t('dashboard.totalAssets') })}{' '}
-                </span>
-                <CurrencyDisplay value={data.totalNetWorth + (data.totalLiabilities ?? 0)} />
-              </span>
-              <span className={NEGATIVE_AMOUNT_CLASS} aria-hidden="true">-</span>
-              <span>
-                <span className="text-muted-foreground">
-                  {t('common.labelColon', { label: t('dashboard.totalLiabilities') })}{' '}
-                </span>
-                <CurrencyDisplay value={data.totalLiabilities ?? 0} className={NEGATIVE_AMOUNT_CLASS} />
-              </span>
-            </div>
-          )}
-
-          <div
-            className="mt-3 flex items-center gap-2"
-            data-testid="portfolio-performance"
-          >
-            <span className="sr-only">{t('dashboard.portfolioPerformance')}</span>
-            {pnl != null ? (
-              <>
-                {pnl >= 0
-                  ? <TrendUp className={pnlColor || 'text-muted-foreground'} size={18} />
-                  : <TrendDown className={pnlColor} size={18} />}
-                <span
-                  className={cn('text-sm font-medium', pnlColor)}
-                >
-                  <CurrencyDisplay value={pnl} showSign />
-                  {pnlPct !== null && (
-                    <span className="ml-1 font-normal text-muted-foreground">
-                      ({formatPercent(pnlPct, { signed: true })})
-                    </span>
-                  )}
-                </span>
-              </>
-            ) : (
-              <span className="text-sm font-medium text-muted-foreground">{t('goals.noData')}</span>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-
-      <FavouriteAccounts holdingAccountIds={holdingAccountIds} pnlFromDate={pnlFromDate} />
-
-      {/* Charts row */}
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card className="h-[420px]">
-          <CardHeader>
-            {/* Titled by wealth mode — the curve plots (net/gross/financial) wealth,
-                not gain/loss (issue #18). */}
-            <CardTitle>{t(`dashboard.evolution.${wealthMode}`)}</CardTitle>
-          </CardHeader>
-          <CardContent className="min-h-0 flex-1">
-            <NetWorthChart
-              data={chartHistory ?? []}
-              intraday={intraday ?? []}
-              range={range}
-              onRangeChange={setRange}
-              totalLabel={t(
-                wealthMode === 'gross'
-                  ? 'dashboard.grossWorth'
-                  : wealthMode === 'financial'
-                    ? 'dashboard.financialWorth'
-                    : 'dashboard.netWorth',
-              )}
-              loading={chartHistory === undefined && isHistoryFetching}
             />
-          </CardContent>
-        </Card>
+          </div>
+        </AstryxCard>
+      )}
 
-        <DistributionPie data={displayDistribution} />
+      {/* The figure and its curve, and beside them what needs a decision and the month so far. */}
+      <div className={TOP_GRID}>
+        <div className={HERO_CELL}>
+          <WealthCard data={data} mode={wealthMode} onModeChange={setWealthMode} range={range} now={now} />
+        </div>
+        <div className={SIDE_CELL}>
+          <TodoCard items={todo} onFixBanks={() => setShowSyncModal(true)} />
+          {/* Grows in the stacked column, so the column ends level with the hero card. */}
+          <div className="@min-[65rem]:flex-1">
+            <MonthCard />
+          </div>
+        </div>
       </div>
 
-      {/* Property wealth: gross, mortgage debt and the equity between them. Renders nothing
-          when the member owns no visible property or SCPI. */}
-      {data.assets.some(d => d.accountType === 'REAL_ESTATE' || d.accountType === 'SCPI') && (
-        <RealEstateSummaryCard />
-      )}
+      <FavouriteAccounts holdingAccountIds={holdingAccountIds} pnlFromDate={pnlFromDate(range, now)} range={range} />
 
-      {/* Goals section */}
-      <Card>
-        <CardHeader>
-          <CardTitle>{t('dashboard.goals')}</CardTitle>
-          {data.goalSummaries.length > 0 && (
-            <CardAction>
-              <Button variant="outline" size="sm" asChild>
-                <Link to="/goals">
-                  <Plus />
-                  {t('dashboard.newGoal')}
-                </Link>
-              </Button>
-            </CardAction>
-          )}
-        </CardHeader>
-        <CardContent>
-          {data.goalSummaries.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t('dashboard.noGoals')}</p>
-          ) : (
-            <ItemGroup className="gap-3">
-              {/* Savings targets only — the backend already filters recurring plans out of
-                  goalSummaries, and this card is built entirely around a completion percentage. */}
-              {data.goalSummaries
-                .filter((g) => g.percentComplete != null && g.targetAmount != null)
-                .sort((a, b) => (b.percentComplete ?? 0) - (a.percentComplete ?? 0))
-                .slice(0, 3)
-                .map((goal) => (
-                <Link
-                  key={goal.id}
-                  to={`/goals/${goal.id}`}
-                  state={buildBackState(location)}
-                  className="block rounded-xl transition-colors hover:bg-muted/70"
-                >
-                  <Item
-                    variant="muted"
-                    className="flex-col items-stretch rounded-xl px-4 py-3 gap-4 cursor-pointer"
-                  >
-                    <ItemContent className="gap-3">
-                      <ItemDescription className="cn-font-heading text-sm font-semibold text-foreground">
-                        {goal.name}
-                      </ItemDescription>
-                      <CurrencyDisplay
-                        value={goal.currentTotal}
-                        className="text-3xl font-semibold tabular-nums"
-                      />
-                      <Progress value={goal.percentComplete ?? 0} />
-                    </ItemContent>
-                    <ItemFooter>
-                      <span className="text-sm text-muted-foreground">
-                        {formatPercent(goal.percentComplete ?? 0, { fractionDigits: 0 })} {t('dashboard.achieved')}
-                      </span>
-                      <CurrencyDisplay
-                        value={goal.targetAmount ?? 0}
-                        className="text-sm font-medium tabular-nums"
-                      />
-                    </ItemFooter>
-                  </Item>
-                </Link>
-              ))}
-              {data.goalSummaries.length > 3 && (
-                <Button variant="ghost" size="sm" className="w-full" asChild>
-                  <Link to="/goals">
-                    {t('dashboard.otherGoals', { count: data.goalSummaries.length - 3 })}
-                  </Link>
-                </Button>
-              )}
-            </ItemGroup>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Liabilities overview */}
-      {data.liabilities.length > 0 && (
-        <LiabilitiesCard
-          liabilities={data.liabilities}
-          totalMonthlyPayment={data.totalMonthlyPayment ?? null}
-        />
-      )}
-
-      {/* Holdings overview */}
-      <HoldingsCard />
+      {/* Real estate, SCPI and the list of positions left this page for Accounts, where the
+          properties and the investment accounts are listed. */}
+      <div className={TOP_GRID}>
+        <div className={bottomCell}><AllocationCard items={displayDistribution} /></div>
+        <div className={bottomCell}><GoalsCard goals={data.goalSummaries} /></div>
+        {hasDebts && (
+          <div className={`@2xl:col-span-2 ${bottomCell}`}>
+            <LiabilitiesCard liabilities={data.liabilities} />
+          </div>
+        )}
+      </div>
 
       {/* Sync all modal (mounted only while open or finishing an in-modal sync) */}
       {mountSyncModal && (

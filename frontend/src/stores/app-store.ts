@@ -32,8 +32,11 @@ interface AppState {
   hideAmounts: boolean
   /** Local custom profile photos keyed by memberId (or "self"), stored as compact 192px data URLs. */
   profilePhotos: Record<string, string>
-  /** Latest What's New release version already opened by the user. */
-  lastSeenWhatsNewVersion: string | null
+  /**
+   * Release whose card the user closed. The card stays hidden for that version only and comes
+   * back with the next release.
+   */
+  dismissedWhatsNewVersion: string | null
   toggleSidebar: () => void
   setDemoMode: (enabled: boolean) => void
   setDesktopStatus: (desktopMode: boolean, desktopLockEnabled: boolean, legacyPostgresDetected?: boolean) => void
@@ -47,7 +50,7 @@ interface AppState {
   toggleHideAmounts: () => void
   setHideAmounts: (hidden: boolean) => void
   setProfilePhoto: (key: string, dataUrl: string | null) => void
-  markWhatsNewSeen: (version: string) => void
+  dismissWhatsNew: (version: string) => void
 }
 
 /**
@@ -76,7 +79,7 @@ export const useAppStore = create<AppState>()(
       telemetryConsentDismissed: false,
       hideAmounts: false,
       profilePhotos: {},
-      lastSeenWhatsNewVersion: null,
+      dismissedWhatsNewVersion: null,
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setDemoMode: (enabled) => set({ demoMode: enabled }),
       setDesktopStatus: (desktopMode, desktopLockEnabled, legacyPostgresDetected) =>
@@ -103,7 +106,7 @@ export const useAppStore = create<AppState>()(
           else delete next[key]
           return { profilePhotos: next }
         }),
-      markWhatsNewSeen: (version) => set({ lastSeenWhatsNewVersion: version }),
+      dismissWhatsNew: (version) => set({ dismissedWhatsNewVersion: version }),
     }),
     {
       name: 'picsou-app',
@@ -118,7 +121,7 @@ export const useAppStore = create<AppState>()(
         // a refresh away from showing everything.
         hideAmounts: s.hideAmounts,
         profilePhotos: s.profilePhotos,
-        lastSeenWhatsNewVersion: s.lastSeenWhatsNewVersion,
+        dismissedWhatsNewVersion: s.dismissedWhatsNewVersion,
       }),
     }
   )

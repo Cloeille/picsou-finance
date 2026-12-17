@@ -4,12 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import {
-  Warning,
-  ArrowsClockwise,
-  UploadSimple,
-  SignOut,
-} from '@phosphor-icons/react'
+import { UploadSimple } from '@phosphor-icons/react'
 import {
   useClearTrSession,
   useImportTrCsv,
@@ -20,7 +15,8 @@ import { useAccounts } from '@/features/accounts/hooks'
 import { useConnectorError } from '@/features/sync/use-connector-error'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { formatTrAuthError, trErrorMessage } from '@/lib/errors'
-import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
+import { ConnectorErrorCard } from '@/components/sync/ConnectorDiagnostic'
+import { ConnectorSessionActions } from '@/components/sync/ConnectorControls'
 import { TradeRepublicLogin } from '@/components/sync/TradeRepublicLogin'
 
 export function TradeRepublicTab() {
@@ -120,51 +116,24 @@ export function TradeRepublicTab() {
       </Card>
 
       {visibleError && (
-        <Card size="sm" className="border-destructive/30">
-          <CardContent className="flex flex-wrap items-center gap-3">
-            <Warning className="size-5 shrink-0 text-destructive" />
-            <p className="min-w-0 flex-1 text-sm text-destructive">{visibleError}</p>
-            {canReportError && <ReportConnectorIssueButton connectorId="trade-republic" errorCode={visibleErrorCode} />}
-            {error && (
-              <Button size="sm" variant="outline" onClick={() => setError(null)}>
-                {t('common.retry')}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+        <ConnectorErrorCard
+          message={visibleError} code={visibleErrorCode}
+          connectorId={canReportError ? 'trade-republic' : undefined}
+          onRetry={error ? () => setError(null) : undefined}
+        />
       )}
 
-      {/* Connected controls */}
       {isConnected && (
-        <div className="flex flex-wrap gap-3">
-          <Button onClick={handleSync} disabled={requestingSync}>
-            <ArrowsClockwise className={requestingSync ? 'animate-spin' : undefined} />
-            {requestingSync ? t('sync.tr.syncing') : t('sync.tr.sync')}
-          </Button>
-
+        <ConnectorSessionActions
+          translationPrefix="sync.tr" syncing={requestingSync} disconnecting={logoutMutation.isPending}
+          onSync={handleSync} onDisconnect={() => setConfirmingDisconnect(true)}
+        >
           <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={importCsvMutation.isPending}>
             <UploadSimple />
             {t('sync.tr.importCsv')}
           </Button>
-
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => setConfirmingDisconnect(true)}
-            disabled={logoutMutation.isPending}
-          >
-            <SignOut aria-hidden="true" />
-            {t('sync.tr.clearSession')}
-          </Button>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv"
-            className="hidden"
-            onChange={handleCsvChange}
-          />
-        </div>
+          <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={handleCsvChange} />
+        </ConnectorSessionActions>
       )}
 
       <ConfirmDialog

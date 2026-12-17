@@ -2,14 +2,23 @@ import { describe, it, expect } from 'vitest'
 import { render } from '@testing-library/react'
 import { Line, LineChart, YAxis } from 'recharts'
 import { AXIS_MASK, makeMoneyFormatter } from './money'
-import { fittedTickFormatter, fittedYTicks, ticksWidth, yAxisWidth } from './chart-axis'
+import {
+  calendarTickLabel,
+  calendarTicks,
+  calendarUnit,
+  fittedTickFormatter,
+  fittedYTicks,
+  markerAnchor,
+  ticksWidth,
+  yAxisWidth,
+} from './chart-axis'
 
 const thousandsTwoDecimals = (v: number) => `${(v / 1_000).toFixed(2)}k`
 const signedThousands = (v: number) => {
   const abs = Math.abs(v)
   return `${v < 0 ? '-' : ''}${(abs / 1000).toFixed(0)}k`
 }
-// AccountsStackedChart's PnL formatter: one decimal under 10k, none above.
+// A PnL formatter of the kind the old accounts chart used: one decimal under 10k, none above.
 const pnlTick = (v: number) => {
   const abs = Math.abs(v)
   const formatted = abs >= 1000 ? `${(abs / 1000).toFixed(abs >= 10000 ? 0 : 1)}k` : abs.toFixed(0)
@@ -19,7 +28,9 @@ const pnlTick = (v: number) => {
 // What Recharts leaves the tick text: the axis width minus `tickMargin` (8) and the default
 // `tickSize` (6), which offsets the text even when `tickLine={false}`.
 const textRoom = (width: number) => width - 8 - 6
-const labelPx = (label: string) => label.length * 7.5
+// Widest Picsou Text figure at 12px (Libre Franklin's, 8.3px at weight 500), rounded up: a label
+// of figures only is the worst case.
+const labelPx = (label: string) => label.length * 8.5
 
 /** The Y tick labels Recharts actually draws for a series, through a default axis. */
 function renderedTicks(values: number[], format: (value: number) => string): string[] {
@@ -145,5 +156,90 @@ describe('fittedTickFormatter', () => {
     const format = fittedTickFormatter(ticks, money)
     const longest = Math.max(...ticks.map((v) => format(v).length))
     expect(textRoom(ticksWidth(ticks, format))).toBeGreaterThanOrEqual(labelPx('x'.repeat(longest)))
+  })
+})
+
+describe('calendar time axis', () => {
+  const at = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime()
+
+  it('labels hours over a day, days over a week, weeks up to a month and a half, months up to eighteen, years beyond', () => {
+    expect(calendarUnit(at(2026, 12, 15), at(2026, 12, 16))).toBe('hour')
+    expect(calendarUnit(at(2026, 12, 9), at(2026, 12, 16))).toBe('day')
+    expect(calendarUnit(at(2026, 11, 16), at(2026, 12, 16))).toBe('week')
+    expect(calendarUnit(at(2026, 9, 16), at(2026, 12, 16))).toBe('month')
+    expect(calendarUnit(at(2025, 12, 16), at(2026, 12, 16))).toBe('month')
+    expect(calendarUnit(at(2023, 1, 1), at(2026, 12, 16))).toBe('year')
+  })
+
+  it('puts month ticks on the first day of each month, not on the samples', () => {
+    const ticks = calendarTicks(at(2026, 9, 16), at(2026, 12, 16), 0)
+    expect(ticks).toEqual([at(2026, 10, 1), at(2026, 11, 1), at(2026, 12, 1)])
+  })
+
+  it('puts week ticks on Mondays', () => {
+    // 16 November 2026 is a Monday, 16 December a Wednesday.
+    const ticks = calendarTicks(at(2026, 11, 16), at(2026, 12, 16), 0, 'week')
+    expect(ticks.map((t) => new Date(t).getDay())).toEqual([1, 1, 1, 1, 1])
+    expect(ticks[0]).toBe(at(2026, 11, 16))
+  })
+
+  it('puts day ticks on midnights and hour ticks on whole hours, by the local clock', () => {
+    const days = calendarTicks(at(2026, 12, 9) + 9 * 3_600_000, at(2026, 12, 16) + 9 * 3_600_000, 0, 'day')
+    expect(days).toEqual([10, 11, 12, 13, 14, 15, 16].map((d) => at(2026, 12, d)))
+    const t0 = at(2026, 12, 15) + 14.5 * 3_600_000
+    const hours = calendarTicks(t0, t0 + 3 * 3_600_000, 0, 'hour')
+    expect(hours.map((t) => new Date(t).getHours())).toEqual([15, 16, 17])
+    expect(hours.every((t) => new Date(t).getMinutes() === 0)).toBe(true)
+  })
+
+  it('drops a boundary too close to either end for its label to stay inside the plot', () => {
+    // A year of months over 600 px: 1 January 2026 sits 0.4 px from the left end.
+    const ticks = calendarTicks(at(2026, 1, 1) - 3_600_000, at(2026, 12, 31), 600, 'month')
+    expect(ticks).not.toContain(at(2026, 1, 1))
+    expect(ticks.at(-1)).toBe(at(2026, 12, 1))
+  })
+
+  it('thins the labels to the width and keeps the latest one that fits', () => {
+    const t0 = at(2025, 12, 16)
+    const t1 = at(2026, 12, 16)
+    const wide = calendarTicks(t0, t1, 700)
+    expect(wide).toHaveLength(12)
+    expect(wide.at(-1)).toBe(at(2026, 12, 1))
+    const narrow = calendarTicks(t0, t1, 260)
+    expect(narrow.length).toBeLessThanOrEqual(Math.floor(260 / 48))
+    // On 260 px, 1 December sits 11 px from the right end, too close for its label: thinning
+    // counts back from 1 November.
+    expect(narrow.at(-1)).toBe(at(2026, 11, 1))
+  })
+
+  it('returns nothing for an empty or single-instant span', () => {
+    expect(calendarTicks(at(2026, 12, 16), at(2026, 12, 16), 600)).toEqual([])
+  })
+
+  it('writes short months, a day with its month, and years', () => {
+    expect(calendarTickLabel(at(2026, 9, 1), 'month', 'fr-FR')).toBe('sept.')
+    expect(calendarTickLabel(at(2026, 12, 28), 'week', 'fr-FR')).toBe('28\u00a0déc.')
+    expect(calendarTickLabel(at(2026, 1, 1), 'year', 'fr-FR')).toBe('2026')
+    expect(calendarTickLabel(at(2026, 12, 14), 'day', 'fr-FR')).toBe('14\u00a0déc.')
+    expect(calendarTickLabel(at(2026, 12, 14) + 14 * 3_600_000, 'hour', 'fr-FR')).toBe('14:00')
+  })
+})
+
+describe('markerAnchor', () => {
+  const t0 = 0
+  const t1 = 1000
+
+  it('centres the label on a line away from the ends', () => {
+    expect(markerAnchor(500, t0, t1, 400)).toBe('middle')
+  })
+
+  it('starts the label at a line near the left end, ends it at one near the right', () => {
+    // 20 px and 390 px into a 400 px plot: half an 80 px label would leave the card.
+    expect(markerAnchor(50, t0, t1, 400)).toBe('start')
+    expect(markerAnchor(975, t0, t1, 400)).toBe('end')
+  })
+
+  it('centres it before the chart has measured itself', () => {
+    expect(markerAnchor(0, t0, t1, 0)).toBe('middle')
   })
 })

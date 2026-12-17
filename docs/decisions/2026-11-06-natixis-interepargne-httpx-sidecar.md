@@ -105,10 +105,9 @@ flow needs a browser, the cheaper and faster httpx path wins.
 - **The `RelayState` the SPA posts is the literal string `"undefined"`**, a
   JavaScript bug the server accepts. The sidecar mirrors it. If Natixis fixes it,
   the sidecar follows whatever `relayState` the IdP returns.
-- **A rotated refresh token would be lost on a failed read**, because the error
-  contract carries no session state. Natixis does not rotate today. If it starts, a
-  partial read costs a new code at the next sync, and the sidecar logs a warning
-  when that happens.
+- **The original adapter lost a rotated refresh token on a failed read.**
+  The observed sample kept the same token. The [renewal decision](./2026-12-14-natixis-renewal.md)
+  supersedes this trade-off for sessions where the token changes.
 - **The login depends on a fixed `client_id` and redirect URI.** A change to
   either fails closed with `UPSTREAM_FORMAT_CHANGED`.
 

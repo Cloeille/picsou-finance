@@ -1,6 +1,6 @@
 # Feature: Frontend utility library (`frontend/src/lib/utils.ts`)
 
-> Last updated: 2026-11-30 (`isHttpUrl`, chart/card `toDate` usage)
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -33,7 +33,6 @@ Shared formatting functions used across the frontend. Centralised in one file to
 | `withDrawableSpaces` | `(formatted) => string` | Replaces U+202F with U+00A0; applied by every number formatter here and in `money.ts` |
 | `formatTimeAgo` | `(dateStr, locale=getLocale())` | `"il y a 3 heures"` via `Intl.RelativeTimeFormat` |
 | `ageAt` | `(birthDate, at) => number \| null` | `('1998-09-20', '2042-08-31')` → `43`; completed years between two `yyyy-MM-dd` dates |
-| `todayLabel` | `(locale=getLocale(), date=new Date())` | `"Mardi 8 avril 2026"` (weekday + full date, sentence-cased) |
 | `safeRedirect` | `(redirect, fallback='/')` | Returns the path only if it starts with `/`, else fallback |
 | `isHttpUrl` | `(value) => boolean` | True only for absolute `http:` or `https:` URLs (guards external OAuth / IdP navigations) |
 
@@ -58,17 +57,18 @@ Shared formatting functions used across the frontend. Centralised in one file to
 
 All numeric inputs across Picsou (account balances & loan fields, goal target, month override/manual contribution, transaction qty/price/amount, holding qty/buy-in, month-end balances) use `NumericInput` + `parseAmount`.
 
-### Page header date
+### Page header
 
-`frontend/src/components/shared/PageHeader.tsx` uses `todayLabel(locale, headerDate)` as its default surtitle so top-level pages keep the same dated header rhythm. The header stores the date once at mount, then formats it from the active i18n language (`fr-FR` / `en-US`) so changing the app language updates the visible weekday and month names without needing a page reload. Pass an explicit `surtitle` only when a page needs a different label.
+`frontend/src/components/shared/PageHeader.tsx` no longer prints today's date: that line headed
+every page, details included, and said nothing about the page. A page passes a `surtitle` only
+when it has something to say there, such as an account's type and bank. Beside the title, the
+actions line up with its last line, and the title keeps the top of the row whatever their
+height; `--page-header-height` (2.5rem) reserves one line of title or buttons, so the first card
+starts at the same place on every top-level page.
 
-`frontend/src/i18n/index.ts` also synchronizes `<html lang>` after init and on
+`frontend/src/i18n/index.ts` synchronizes `<html lang>` after init and on
 every language change, so lower-level helpers and charts that call `getLocale()`
 inherit the same language as the visible app.
-
-`todayLabel` sentence-cases the first character after `Intl.DateTimeFormat`
-returns the localized string, so French headers show `Lundi 6 juillet 2026`
-rather than `lundi 6 juillet 2026`.
 
 ### Date input — `DateInput` (hybrid native/desktop)
 
@@ -119,7 +119,7 @@ Wired into the four date fields: `AddTransactionModal` (transaction date),
 - **`formatDate` format resolution**: reads `useAppStore.getState().dateFormat` at call time (`'locale'` or `'iso'`). The optional `format` parameter overrides the store value — used by callers that need a specific format regardless of user preference.
 - **Store import in `utils.ts`**: `formatDate` imports `useAppStore` directly — safe because `app-store.ts` has no dependency on `utils.ts` (no circular dependency).
 - **`formatPercent` expects points** (50 = 50 %), not a ratio. A 0–1 ratio (recurring-series `confidence`, goal-calendar ratios) must be multiplied by 100 first.
-- **Amount axes use `money.tick`**, never a `toFixed` ladder: it is the compact currency format at two fraction digits (`60 k €`, `1,25 M €`, `€60K`), masked to `***` in privacy mode. German CLDR does not compact thousands (`-250.000 €`), so `AccountsStackedChart` sizes its axis with `yAxisWidth(values, money.tick)` (`lib/chart-axis.ts`), `NetWorthChart` and `BalanceHistoryChart` measure their fitted ticks with `ticksWidth(ticks, money.tick)`, and the other money axes take `width={MONEY_AXIS_WIDTH}` (84px). The label is ~66px at 12px in the bundled sans font, and Recharts anchors it at `width − tickMargin (8) − tickSize (6)`, reserving the tick size even with `tickLine={false}`: 76px clipped the minus sign by 4px, 80px leaves none to spare. Recharts' `width="auto"` was tried and dropped the net-worth axis entirely (Recharts 3.8). `money-guard.test.ts` requires every `<YAxis>` to pass `tickFormatter={money.tick}`, or an identifier bound in the same file to `fittedTickFormatter(ticks, money)` (which returns `money.tick` while privacy mode is on), and every `<ChartTooltipContent>` to pass a `formatter` (or to be `MoneyChartTooltip`); the percent-scale `AllocationTrajectory` is the one allowlisted axis.
+- **Amount axes use `money.tick`**, never a `toFixed` ladder: it is the compact currency format at two fraction digits (`60 k €`, `1,25 M €`, `€60K`), masked to `***` in privacy mode. German CLDR does not compact thousands (`-250.000 €`), so a default `<YAxis>` sizes itself with `yAxisWidth(values, money.tick)` (`lib/chart-axis.ts`), `NetWorthChart`, `BalanceHistoryChart` and `ValueChart` measure their fitted ticks with `ticksWidth(ticks, money.tick)`, and the other money axes take `width={MONEY_AXIS_WIDTH}` (84px). The label is ~66px at 12px in the bundled sans font, and Recharts anchors it at `width − tickMargin (8) − tickSize (6)`, reserving the tick size even with `tickLine={false}`: 76px clipped the minus sign by 4px, 80px leaves none to spare. Recharts' `width="auto"` was tried and dropped the net-worth axis entirely (Recharts 3.8). `money-guard.test.ts` requires every `<YAxis>` to pass `tickFormatter={money.tick}`, or an identifier bound in the same file to `fittedTickFormatter(ticks, money)` (which returns `money.tick` while privacy mode is on), and every `<ChartTooltipContent>` to pass a `formatter` (or to be `MoneyChartTooltip`); the percent-scale `AllocationTrajectory` is the one allowlisted axis.
 - **`ageAt` works on the string parts, never through `Date`.** It is asked about points twenty
   years out, and building two `Date` objects to subtract them would reintroduce the very
   local-midnight problem `toDate` exists to avoid, for no gain. It returns `null` on a malformed

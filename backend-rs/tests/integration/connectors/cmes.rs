@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::support::{admin, answer, app_with_sidecar, count, d, member, n, session_of, settle};
+use super::support::{
+    admin, answer, app_with_sidecar, count, d, member, n, seed_relabelled, session_of, settle,
+};
 
 const URL: &str = "CMES_AUTH_URL";
 const BANK: SidecarBank = SidecarBank::Cmes;
@@ -960,6 +962,37 @@ async fn a_fund_line_without_an_isin_stores_none() {
             .await
             .unwrap();
     assert_eq!(held, ("CMES-F1".into(), None));
+}
+
+#[tokio::test]
+async fn a_relabelled_account_is_inherited_or_closed_like_any_other() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/positions",
+        json!([plan("pee-new", &["pee-old"], "100")]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    for (id, name, kind, manual) in [
+        ("cmes_gone", "PERCO", "EMPLOYEE_SAVINGS", false),
+        ("cmes_kept_by_hand", "Prêt", "PEER_LOAN", true),
+        ("cmes_pee-old", "PEE — ACME", "EMPLOYEE_SAVINGS", false),
+    ] {
+        seed_relabelled(&app, member_id, id, name, kind, manual).await;
+    }
+
+    login(&sidecar, &app, &client).await;
+
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("cmes_gone".into(), d("0")),
+            ("cmes_kept_by_hand".into(), d("50")),
+            ("cmes_pee-new".into(), d("100")),
+        ]
+    );
 }
 
 const CIC: &str = "CIC";

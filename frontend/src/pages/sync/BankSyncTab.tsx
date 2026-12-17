@@ -4,8 +4,11 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
+import { Card as AstryxCard } from '@astryxdesign/core/Card'
+import { Heading } from '@astryxdesign/core/Heading'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { EmptyState } from '@/components/shared/EmptyState'
+import { ChooseAccounts } from '@/components/sync/ChooseAccounts'
 import { InstitutionSearch } from '@/components/sync/InstitutionSearch'
 import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
 import {
@@ -13,7 +16,6 @@ import {
   Trash,
   Bank,
   CircleNotch,
-  CheckCircle,
   Warning,
   ArrowSquareOut,
   PiggyBank,
@@ -114,6 +116,9 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
 
   const [deleteId, setDeleteId] = useState<number | null>(null)
   const [callbackStatus, setCallbackStatus] = useState<CallbackStatus | null>(null)
+  // The accounts the bank shared on its way back: the add-account flow's last step, which the
+  // redirect to the bank's site carried out of the dialog, is held here.
+  const [sharedIds, setSharedIds] = useState<ReadonlySet<number> | null>(null)
   const callbackErr = useConnectorError()
   const initiateErr = useConnectorError()
   const retryErr = useConnectorError()
@@ -136,7 +141,8 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
 
   const completeCallback = useCallback((code: string, state: string | null) => {
     completeSync({ code, state }, {
-      onSuccess: () => {
+      onSuccess: (accounts) => {
+        setSharedIds(new Set(accounts.map((account) => account.id)))
         setCallbackStatus('done')
         setCallbackError(null)
         cleanBankCallbackUrl()
@@ -282,27 +288,36 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
 
   return (
     <div className="space-y-6">
-      {/* OAuth callback status */}
-      {callbackStatus && (
+      {callbackStatus === 'done' && sharedIds && (
+        <AstryxCard padding={5}>
+          <div className="flex flex-col gap-4">
+            <Heading level={2}>{t('addAccount.chooseAccounts.title')}</Heading>
+            <ChooseAccounts
+              ids={sharedIds}
+              onDone={() => {
+                setCallbackStatus(null)
+                navigate('/accounts')
+              }}
+            />
+          </div>
+        </AstryxCard>
+      )}
+
+      {/* OAuth callback status, while the code is exchanged and if that fails */}
+      {callbackStatus && callbackStatus !== 'done' && (
         <Card className={
-          callbackStatus === 'done' ? 'border-emerald-500/30 bg-emerald-500/5' :
-          callbackStatus === 'error' ? 'border-destructive/30 bg-destructive/5' :
-          'border-border/60 bg-muted/40'
+          callbackStatus === 'error' ? 'border-destructive/30 bg-destructive/5' : 'border-border/60 bg-muted/40'
         }>
           <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-start">
             <div className="flex min-w-0 flex-1 items-start gap-2.5">
               {callbackStatus === 'completing' && (
                 <CircleNotch className="mt-0.5 size-4 shrink-0 animate-spin text-primary" />
               )}
-              {callbackStatus === 'done' && (
-                <CheckCircle className="mt-0.5 size-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
-              )}
               {callbackStatus === 'error' && (
                 <Warning className="mt-0.5 size-4 shrink-0 text-destructive" />
               )}
               <span className="min-w-0 flex-1 text-sm font-medium">
                 {callbackStatus === 'completing' && t('sync.banks.callbackCompleting')}
-                {callbackStatus === 'done' && t('sync.banks.callbackDone')}
                 {callbackStatus === 'error' && `${t('sync.banks.callbackError')}${callbackErr.error ? `: ${callbackErr.error}` : ''}`}
               </span>
             </div>

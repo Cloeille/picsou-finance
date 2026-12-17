@@ -1,8 +1,12 @@
 import { useState } from 'react'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { useTranslation } from 'react-i18next'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Icon } from '@astryxdesign/core/Icon'
+import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
+import { Text } from '@astryxdesign/core/Text'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NumericInput } from '@/components/shared/NumericInput'
@@ -11,9 +15,10 @@ import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { useIgnoreScpiFund, useUpdateScpiPosition } from '@/features/accounts/hooks'
 import { useMoney } from '@/hooks/use-money'
-import { CaretDown } from '@phosphor-icons/react'
+import { useWidthTier } from '@/hooks/use-width-tier'
+import { CaretDown, PencilSimple } from '@phosphor-icons/react'
 import { formatApiError } from '@/lib/errors'
-import { cn, parseAmount } from '@/lib/utils'
+import { cn, formatDate, formatQuantity, localeFromLanguage, parseAmount } from '@/lib/utils'
 import type { Account, DistributionFrequency, DividendPolicy, ScpiPositionRequest, ScpiProvider } from '@/types/api'
 
 const selectControlClassName =
@@ -29,11 +34,14 @@ function distributionFrequencyKey(frequency: DistributionFrequency | null | unde
 
 /**
  * The share, the two prices, and nothing that belongs to a house.
- * The balance shown above this card is the withdrawal value, never the subscription price.
+ * The value at the head of the page is the withdrawal value, never the subscription price.
  */
 export function ScpiDetailSection({ account }: { account: Account }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const money = useMoney()
+  // Two columns on a phone, three wider, as a property's characteristics.
+  const [measure, tier] = useWidthTier<HTMLDivElement>()
   const updatePosition = useUpdateScpiPosition()
   const ignoreFund = useIgnoreScpiFund()
   const [fundToIgnore, setFundToIgnore] = useState<{ provider: ScpiProvider; fundCode: string } | null>(null)
@@ -99,97 +107,76 @@ export function ScpiDetailSection({ account }: { account: Account }) {
   }
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
-        <CardTitle className="text-base">{t('scpi.position')}</CardTitle>
+    <Card padding={5}>
+      <div className="flex items-center justify-between gap-3">
+        <Heading level={2}>{t('scpi.position')}</Heading>
         {canEdit && position && !editing && (
-          <Button size="sm" variant="outline" onClick={startEditing}>
-            {t('scpi.edit')}
+          // "Modifier" as the page header's is: the accessible name says which one this is.
+          <Button
+            label={t('scpi.editPosition')}
+            variant="ghost"
+            size="sm"
+            icon={<Icon icon={PencilSimple} />}
+            onClick={startEditing}
+          >
+            {t('common.edit')}
           </Button>
         )}
-      </CardHeader>
-      <CardContent className="space-y-4">
+      </div>
+      <div className="mt-4 space-y-4">
         {position?.valuationStatus === 'PRICE_INCOMPLETE' && (
-          <p className="text-sm text-muted-foreground">{t('scpi.incomplete')}</p>
+          <Text type="supporting" color="secondary">{t('scpi.incomplete')}</Text>
         )}
 
+        {/* The shares times the withdrawal price is the value at the head of the page: it is
+            not repeated here. A provider's fund code is shown only once a sync has set one. */}
         {position && (!editing || !canEdit) && (
-          <dl className="grid grid-cols-2 gap-4 text-sm">
-            <div>
-              <dt className="text-muted-foreground">{t('scpi.shareCount')}</dt>
-              <dd className="tabular-nums font-medium">{money.quantity(position.shareCount)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('scpi.withdrawalValue')}</dt>
-              <dd>
-                {position.withdrawalValueEur != null
-                  ? <CurrencyDisplay value={position.withdrawalValueEur} />
-                  : '—'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('scpi.withdrawalPrice')}</dt>
-              <dd>
-                {position.withdrawalPriceEur != null
-                  ? <CurrencyDisplay value={position.withdrawalPriceEur} />
-                  : '—'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('scpi.subscriptionPrice')}</dt>
-              <dd>
-                {position.subscriptionPriceEur != null
-                  ? <CurrencyDisplay value={position.subscriptionPriceEur} />
-                  : '—'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('scpi.dividendPolicy')}</dt>
-              <dd>{t(position.dividendPolicy === 'REINVEST' ? 'scpi.reinvest' : 'scpi.cash')}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('scpi.annualDistribution')}</dt>
-              <dd>
-                {position.annualDistributionPerShareEur != null
-                  ? <CurrencyDisplay value={position.annualDistributionPerShareEur} />
-                  : '—'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('scpi.distributionFrequency')}</dt>
-              <dd>{t(distributionFrequencyKey(position.distributionFrequency))}</dd>
-            </div>
+          <MetadataList ref={measure} columns={tier === 'narrow' ? 2 : 3}>
+            <MetadataListItem label={t('scpi.shareCount')}>{money.quantity(formatQuantity(position.shareCount))}</MetadataListItem>
+            <MetadataListItem label={t('scpi.withdrawalPrice')}>
+              {position.withdrawalPriceEur != null ? <CurrencyDisplay value={position.withdrawalPriceEur} /> : '—'}
+            </MetadataListItem>
+            {position.subscriptionPriceEur != null && (
+              <MetadataListItem label={t('scpi.subscriptionPrice')}>
+                <CurrencyDisplay value={position.subscriptionPriceEur} />
+              </MetadataListItem>
+            )}
+            <MetadataListItem label={t('scpi.dividendPolicy')}>
+              {t(position.dividendPolicy === 'REINVEST' ? 'scpi.reinvest' : 'scpi.cash')}
+            </MetadataListItem>
+            {position.annualDistributionPerShareEur != null && (
+              // The form's label carries "(€)" for its input; here the amount says it.
+              <MetadataListItem label={t('scpi.annualDistributionPerShare')}>
+                <CurrencyDisplay value={position.annualDistributionPerShareEur} />
+              </MetadataListItem>
+            )}
+            <MetadataListItem label={t('scpi.distributionFrequency')}>
+              {t(distributionFrequencyKey(position.distributionFrequency))}
+            </MetadataListItem>
             {position.jouissanceDate && (
-              <div>
-                <dt className="text-muted-foreground">{t('scpi.jouissanceDate')}</dt>
-                <dd>{position.jouissanceDate}</dd>
-              </div>
+              <MetadataListItem label={t('scpi.jouissanceDate')}>{formatDate(position.jouissanceDate, locale)}</MetadataListItem>
             )}
             {([
               ['CORUM', 'scpi.corumFundCode', position.corumFundCode],
               ['SOFIDY', 'scpi.sofidyFundCode', position.sofidyFundCode],
               ['LOUVE', 'scpi.louveFundCode', position.louveFundCode],
-            ] as const).map(([provider, label, code]) => (
-              <div key={provider}>
-                <dt className="text-muted-foreground">{t(label)}</dt>
-                <dd className="flex items-center gap-2">
-                  <span>{code || '—'}</span>
-                  {code && canEdit && (
+            ] as const).filter(([, , code]) => code).map(([provider, label, code]) => (
+              <MetadataListItem key={provider} label={t(label)}>
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>{code}</span>
+                  {canEdit && (
                     <Button
-                      type="button"
+                      label={t('scpi.ignoreFund')}
+                      variant="secondary"
                       size="sm"
-                      variant="outline"
-                      className="h-7 px-2.5 text-xs"
-                      disabled={ignoreFund.isPending}
-                      onClick={() => setFundToIgnore({ provider, fundCode: code })}
-                    >
-                      {t('scpi.ignoreFund')}
-                    </Button>
+                      isDisabled={ignoreFund.isPending}
+                      onClick={() => setFundToIgnore({ provider, fundCode: code! })}
+                    />
                   )}
-                </dd>
-              </div>
+                </span>
+              </MetadataListItem>
             ))}
-          </dl>
+          </MetadataList>
         )}
 
         {canEdit && editing && (
@@ -300,17 +287,19 @@ export function ScpiDetailSection({ account }: { account: Account }) {
             )}
             <div className="flex justify-end gap-2">
               {position && (
-                <Button type="button" variant="outline" onClick={() => setEditing(false)}>
-                  {t('common.cancel')}
-                </Button>
+                <Button label={t('common.cancel')} variant="secondary" onClick={() => setEditing(false)} />
               )}
-              <Button type="button" onClick={save} disabled={!canSave || updatePosition.isPending}>
-                {t('scpi.save')}
-              </Button>
+              <Button
+                label={t('scpi.save')}
+                variant="primary"
+                isDisabled={!canSave}
+                isLoading={updatePosition.isPending}
+                onClick={() => void save()}
+              />
             </div>
           </div>
         )}
-      </CardContent>
+      </div>
       <ConfirmDialog
         open={fundToIgnore != null}
         onOpenChange={(open) => { if (!open) setFundToIgnore(null) }}

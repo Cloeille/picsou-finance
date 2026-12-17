@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { ArrowsClockwise, Bank, SignOut, CircleNotch, Warning, CheckCircle } from '@phosphor-icons/react'
+import { ArrowsClockwise, Bank, CircleNotch, CheckCircle } from '@phosphor-icons/react'
 import {
   useRevolutStatus,
   useForgetRevolut,
@@ -13,7 +13,8 @@ import {
 import { isRevolutReady, revolutPhaseLabel } from '@/features/sync/revolut-phase'
 import { useRevolutDiscovery, useRevolutWebview } from '@/features/sync/use-revolut-discovery'
 import { RevolutCredentialsForm, type RevolutCredentials } from '@/components/sync/RevolutCredentialsForm'
-import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
+import { ConnectorErrorCard } from '@/components/sync/ConnectorDiagnostic'
+import { ConnectorSessionActions } from '@/components/sync/ConnectorControls'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { formatApiError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/utils'
@@ -125,18 +126,7 @@ export function RevolutTab() {
 
       {/* Error state */}
       {errorMsg && (
-        <Card size="sm" className="border-destructive/30">
-          <CardContent>
-            <div className="flex flex-wrap items-center gap-3">
-              <Warning className="size-5 text-destructive shrink-0" />
-              <p role="alert" className="min-w-0 text-sm text-destructive flex-1">{errorMsg}</p>
-              <ReportConnectorIssueButton connectorId="revolut" errorCode={errorCode} />
-              <Button size="sm" variant="outline" onClick={() => setErrorMsg(null)}>
-                {t('sync.banks.retry')}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+        <ConnectorErrorCard message={errorMsg} code={errorCode} connectorId="revolut" onRetry={() => setErrorMsg(null)} />
       )}
 
       {/* Desktop WebView interactive login waiting / fetching state */}
@@ -194,67 +184,36 @@ export function RevolutTab() {
         </Card>
       )}
 
-      {webviewSupported && !webviewInProgress ? (
-        revolutReady ? (
-          <div className="flex flex-wrap gap-3">
-            <Button onClick={handleQuickSync} disabled={busy}>
-              {busy ? <CircleNotch className="animate-spin" /> : <ArrowsClockwise />}
-              {busy ? t('sync.revolut.syncing') : t('sync.revolut.sync')}
-            </Button>
-
+      {revolutReady && !webviewInProgress ? (
+        <ConnectorSessionActions
+          translationPrefix="sync.revolut" syncing={busy} disconnecting={busy || forgetMutation.isPending}
+          disconnectLabel={t('sync.revolut.forget')} onSync={handleQuickSync} onDisconnect={() => setConfirmingForget(true)}
+        >
+          {webviewSupported && (
             <Button type="button" variant="outline" onClick={() => void startWebview()} disabled={busy}>
               <Bank />
               {t('sync.revolut.webview.reconnect')}
             </Button>
-
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => setConfirmingForget(true)}
-              disabled={busy || forgetMutation.isPending}
-            >
-              <SignOut aria-hidden="true" />
-              {t('sync.revolut.forget')}
+          )}
+        </ConnectorSessionActions>
+      ) : webviewSupported && !webviewInProgress ? (
+        <Card size="sm">
+          <CardContent className="space-y-4">
+            <p className="text-sm text-muted-foreground">{t('sync.revolut.webview.hint')}</p>
+            <Button type="button" disabled={busy} onClick={() => void startWebview()}>
+              {webviewStarting ? <ArrowsClockwise className="animate-spin" /> : <Bank />}
+              {webviewStarting ? t('sync.revolut.syncing') : t('sync.revolut.webview.connect')}
             </Button>
-          </div>
-        ) : (
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <p className="text-sm text-muted-foreground">{t('sync.revolut.webview.hint')}</p>
-              <Button type="button" disabled={busy} onClick={() => void startWebview()}>
-                {webviewStarting ? <ArrowsClockwise className="animate-spin" /> : <Bank />}
-                {webviewStarting ? t('sync.revolut.syncing') : t('sync.revolut.webview.connect')}
-              </Button>
-            </CardContent>
-          </Card>
-        )
+          </CardContent>
+        </Card>
       ) : !webviewSupported ? (
-        revolutReady ? (
-          <div className="flex flex-wrap gap-3">
-            <Button onClick={handleQuickSync} disabled={busy}>
-              {busy ? <CircleNotch className="animate-spin" /> : <ArrowsClockwise />}
-              {busy ? t('sync.revolut.syncing') : t('sync.revolut.sync')}
-            </Button>
-
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => setConfirmingForget(true)}
-              disabled={busy || forgetMutation.isPending}
-            >
-              <SignOut aria-hidden="true" />
-              {t('sync.revolut.forget')}
-            </Button>
-          </div>
-        ) : (
-          <RevolutCredentialsForm
-            variant="page"
-            value={credentials}
-            onChange={setCredentials}
-            onSubmit={handleFormSync}
-            busy={busy}
-          />
-        )
+        <RevolutCredentialsForm
+          variant="page"
+          value={credentials}
+          onChange={setCredentials}
+          onSubmit={handleFormSync}
+          busy={busy}
+        />
       ) : null}
 
       <ConfirmDialog

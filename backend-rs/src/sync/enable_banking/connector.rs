@@ -4,10 +4,8 @@
 use std::time::Duration;
 
 use chrono::NaiveDate;
-use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Method, StatusCode};
-use rsa::pkcs1::EncodeRsaPrivateKey;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +15,8 @@ use super::error::EbError;
 use super::wire::{fingerprint, java_split, safe};
 use crate::AppState;
 use crate::native_sidecars::common::{ReadBodyError, read_capped_text};
+
+use crate::setup_auth::enable_banking::sign_jwt;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
@@ -74,14 +74,6 @@ fn missing(field: &str) -> EbError {
     ))
 }
 
-#[derive(Serialize)]
-struct Claims<'a> {
-    iss: &'a str,
-    aud: &'a str,
-    iat: i64,
-    exp: i64,
-}
-
 /// buildJwt: kid and issuer from the settings, valid one hour.
 async fn build_jwt(state: &AppState) -> Result<String, EbError> {
     let config = &state.sync.enable_banking.config;
@@ -98,22 +90,14 @@ async fn build_jwt(state: &AppState) -> Result<String, EbError> {
             "Enable Banking private key is missing on the server. Open Settings → Integrations → Enable Banking and generate or import the key pair (the Application ID, Key ID and redirect URL are not enough — a private key is also required).",
         )
     })?;
-    let der = key
-        .to_pkcs1_der()
-        .map_err(|e| EbError::Other(crate::error::AppError::internal(e)))?;
-    let encoding = EncodingKey::from_rsa_der(der.as_bytes());
-    let mut header = Header::new(Algorithm::RS256);
-    header.typ = None;
-    header.kid = Some(key_id);
-    let now = state.clock.now().timestamp();
-    let claims = Claims {
-        iss: &application_id,
-        aud: "api.enablebanking.com",
-        iat: now,
-        exp: now + 3600,
-    };
-    jsonwebtoken::encode(&header, &claims, &encoding)
-        .map_err(|e| EbError::Other(crate::error::AppError::internal(e)))
+    sign_jwt(
+        key,
+        key_id,
+        &application_id,
+        state.clock.now().timestamp(),
+        3600,
+    )
+    .map_err(EbError::Other)
 }
 
 /// Spring's HttpStatusCode.toString: "503 SERVICE_UNAVAILABLE".

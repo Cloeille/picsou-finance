@@ -1,6 +1,6 @@
 # Feature: Portfolio diversification (sector + geography)
 
-> Last updated: 2026-12-05
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -255,7 +255,11 @@ and "deliberately unclassified" cannot diverge.
 - `frontend/src/lib/treemap.ts` — the layout, shared with the account distribution chart
 - `frontend/src/pages/analysis/BreakdownChart.tsx`, `SliceContributors.tsx`
 - `frontend/src/pages/analysis/DiversificationSection.tsx`, `UnclassifiedBreakdownDialog.tsx`, `unclassified.ts`, `frontend/src/lib/chart-palette.ts`
-- `frontend/src/pages/analysis/HoldingClassificationModal.tsx` — the editor, shared by both entry points
+- `frontend/src/pages/analysis/HoldingClassificationModal.tsx` — the editor, shared by the
+  analysis and the holding panel: an Astryx `Dialog` with three `Selector`s, whose "Let Picsou
+  decide" is a value of its own (`inherit`, sent as null) and whose unlisted sector and region sit
+  apart below a divider; what the sources found is written under its field, never pre-selected.
+  Being an Astryx layer, it opens over the holding panel, which stays open beneath.
 
 ### Flow
 

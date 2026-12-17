@@ -248,7 +248,7 @@ describe('WisePanel', () => {
 
       renderPanel()
       fireEvent.click(await screen.findByRole('button', { name: 'sync.wise.disconnect' }))
-      const dialog = await screen.findByRole('dialog')
+      const dialog = await screen.findByRole('alertdialog')
       expect(within(dialog).getByText('sync.wise.disconnectConfirm')).toBeInTheDocument()
       fireEvent.click(within(dialog).getByRole('button', { name: 'common.delete' }))
 

@@ -1,9 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { CategorizeTab } from './CategorizeTab'
-import { chooseSelectOption } from '@/test/radix-select'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
 import type { AiJobStatus } from '@/types/api'
@@ -11,6 +10,8 @@ import type { AiJobStatus } from '@/types/api'
 const mocks = vi.hoisted(() => ({
   startAiMutate: vi.fn(),
   categorizeMutate: vi.fn(),
+  categorizeMany: vi.fn(),
+  toastError: vi.fn(),
   usePreviewRule: vi.fn(),
   invalidateQueries: vi.fn(),
   recategorizeMutate: vi.fn(),
@@ -21,7 +22,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('sonner', () => ({
   toast: Object.assign((...args: unknown[]) => mocks.toastInfo(...args), {
     success: (...args: unknown[]) => mocks.toastSuccess(...args),
-    error: vi.fn(),
+    error: (...args: unknown[]) => mocks.toastError(...args),
   }),
 }))
 
@@ -55,6 +56,7 @@ vi.mock('@/features/budget/hooks', () => ({
   useCategorizeAiStatus: () => ({ data: state.aiData }),
   useStartCategorizeAi: () => ({ mutate: mocks.startAiMutate, isPending: false }),
   useCategorize: () => ({ mutate: mocks.categorizeMutate, isPending: false }),
+  useCategorizeMany: () => ({ mutateAsync: mocks.categorizeMany }),
   usePreviewRule: (...args: unknown[]) => mocks.usePreviewRule(...args),
   useMerchantLogoUrl: () => () => null,
 }))
@@ -85,10 +87,7 @@ function aiJob(overrides: Partial<AiJobStatus> = {}): AiJobStatus {
 }
 
 function openAutomateMenu() {
-  fireEvent.pointerDown(screen.getByRole('button', { name: 'budget.categorize.automate' }), {
-    button: 0,
-    ctrlKey: false,
-  })
+  fireEvent.click(screen.getByRole('button', { name: 'budget.categorize.automate' }))
 }
 
 function LocationProbe() {
@@ -106,43 +105,222 @@ function renderTab() {
 
 function renderTabWithRoutes() {
   return render(
-    <MemoryRouter initialEntries={['/budget/review']}>
+    <MemoryRouter initialEntries={['/budget/transactions?show=toReview']}>
       <Routes>
-        <Route path="/budget/review" element={<CategorizeTab />} />
-        <Route path="/budget/settings" element={<LocationProbe />} />
+        <Route path="/budget/transactions" element={<CategorizeTab />} />
+        <Route path="/settings" element={<LocationProbe />} />
         <Route path="/admin" element={<LocationProbe />} />
       </Routes>
     </MemoryRouter>,
   )
 }
 
-describe('CategorizeTab — AI suggestions', () => {
-  beforeEach(() => {
-    useAuthStore.setState({ user: { username: 'alice', role: 'ADMIN', memberId: 1, displayName: 'Alice' }, isAuthenticated: true })
-    useAppStore.setState({ desktopMode: false, advancedMode: false })
-    state.settings = { aiAvailable: false }
-    state.txs = []
-    state.categories = [TRANSPORT]
-    state.aiData = null
-    mocks.startAiMutate.mockReset()
-    mocks.invalidateQueries.mockReset()
+const BAKERY = tx({ id: 9003, date: '2026-06-18', merchantLabel: 'Boulangerie du Coin', counterparty: null, amount: -8.4 })
+
+type ToastOptions = {
+  duration: number
+  cancel: { label: string; onClick: () => void }
+  action: { label: string; onClick: () => void }
+}
+
+function rowOf(name: string) {
+  return screen.getByText(name).closest('li') as HTMLElement
+}
+
+/** Chooses a category the way a member does: the light control first, then the Selector it mounts. */
+async function file(name: string, category: string) {
+  const row = rowOf(name)
+  fireEvent.click(within(row).getByRole('button', { name: /budget\.operations\.categoryOf/ }))
+  const trigger = within(row).getByRole('button', { name: /budget\.operations\.categoryOf/ })
+  const listbox = document.getElementById(trigger.getAttribute('aria-controls') ?? '') as HTMLElement
+  await act(async () => {
+    fireEvent.click(within(listbox).getByRole('option', { name: category }))
+  })
+}
+
+function lastFiledNotice(): [string, ToastOptions] {
+  return mocks.toastSuccess.mock.calls.at(-1) as [string, ToastOptions]
+}
+
+function resetEach() {
+  useAuthStore.setState({ user: { username: 'alice', role: 'ADMIN', memberId: 1, displayName: 'Alice' }, isAuthenticated: true })
+  useAppStore.setState({ desktopMode: false, advancedMode: false })
+  state.settings = { aiAvailable: false }
+  state.txs = []
+  state.categories = [TRANSPORT]
+  state.aiData = null
+  for (const mock of Object.values(mocks)) mock.mockReset()
+  mocks.categorizeMany.mockResolvedValue(undefined)
+}
+
+describe('CategorizeTab — one gesture', () => {
+  beforeEach(resetEach)
+
+  it('files a row as soon as its category is chosen: it leaves, and the notice offers Undo and a rule', async () => {
+    state.txs = [tx(), BAKERY]
+    renderTab()
+    await file('SNCF', 'Transport')
+
+    expect(mocks.categorizeMany).toHaveBeenCalledWith([{ id: 9002, categoryId: 4 }])
+    expect(screen.queryByText('SNCF')).not.toBeInTheDocument()
+    expect(screen.getByText('Boulangerie du Coin')).toBeInTheDocument()
+
+    const [message, options] = lastFiledNotice()
+    expect(message).toBe('budget.operations.filed')
+    expect(options.duration).toBe(10_000)
+    expect(options.action.label).toBe('common.undo')
+    // The rule comes after the choice, in the notice, never as a step before it.
+    expect(options.cancel.label).toBe('budget.categorize.createRule')
+    expect(screen.queryByRole('button', { name: 'budget.categorize.createRule' })).not.toBeInTheDocument()
   })
 
-  it('leaves rows clean without AI suggestion tags even when a suggestion exists', () => {
+  it('puts the row back, with no category, when Undo is pressed', async () => {
+    state.txs = [tx(), BAKERY]
+    renderTab()
+    await file('SNCF', 'Transport')
+    const [, options] = lastFiledNotice()
+
+    await act(async () => options.action.onClick())
+    expect(mocks.categorizeMany).toHaveBeenLastCalledWith([{ id: 9002, categoryId: null }])
+    expect(screen.getByText('SNCF')).toBeInTheDocument()
+    expect(mocks.toastSuccess).toHaveBeenLastCalledWith('budget.operations.undone')
+  })
+
+  it('shows the row again and says so when filing fails', async () => {
+    state.txs = [tx()]
+    mocks.categorizeMany.mockRejectedValue(new Error('offline'))
+    renderTab()
+    await file('SNCF', 'Transport')
+
+    expect(screen.getByText('SNCF')).toBeInTheDocument()
+    expect(mocks.toastError).toHaveBeenCalled()
+    expect(mocks.toastSuccess).not.toHaveBeenCalled()
+  })
+
+  it('hands the focus to the next row once the one filed has left', async () => {
+    state.txs = [tx(), BAKERY]
+    renderTab()
+    await file('SNCF', 'Transport')
+
+    // Without this the focus falls back to the page and a keyboard member starts over from the top.
+    expect(document.activeElement?.closest('[data-tx]')).toHaveAttribute('data-tx', '9003')
+    expect(document.activeElement).toHaveAttribute('aria-haspopup', 'listbox')
+  })
+
+  it('learns the rule offered by the notice from the words chosen, for the category just picked', async () => {
+    state.txs = [tx({ merchantLabel: 'SNCF Voyageurs' })]
+    mocks.usePreviewRule.mockImplementation((matchType: string, pattern: string) => {
+      if (!pattern) return { data: undefined, isPending: true, isFetching: false, isError: false }
+      const transactions = matchType === 'KEYWORDS_ANY'
+        ? [
+            { id: 9002, label: 'SNCF Voyageurs', date: '2026-06-20', amount: -68, currentCategoryName: 'Transport' },
+            { id: 9010, label: 'Voyageurs du Monde', date: '2026-06-18', amount: -120, currentCategoryName: null },
+          ]
+        : [{ id: 9002, label: 'SNCF Voyageurs', date: '2026-06-20', amount: -68, currentCategoryName: 'Transport' }]
+      return { data: { matchCount: transactions.length, transactions }, isPending: false, isFetching: false, isError: false }
+    })
+    renderTab()
+    expect(mocks.usePreviewRule).not.toHaveBeenCalled()
+
+    await file('SNCF Voyageurs', 'Transport')
+    const [, options] = lastFiledNotice()
+    act(() => options.cancel.onClick())
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('budget.categorize.ruleHint')).toBeInTheDocument()
+    expect(mocks.usePreviewRule).toHaveBeenCalledWith('KEYWORDS_ALL', 'sncf voyageurs')
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'budget.rule.matchAny' }))
+    expect(await within(dialog).findByRole('checkbox', { name: /Voyageurs du Monde/ })).toBeChecked()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'budget.rule.confirm' }))
+
+    expect(mocks.categorizeMutate).toHaveBeenCalledWith(
+      {
+        id: 9002,
+        data: {
+          categoryId: 4,
+          createRule: true,
+          rulePattern: 'sncf voyageurs',
+          ruleMatchType: 'KEYWORDS_ANY',
+          applyToTransactionIds: [9002, 9010],
+        },
+      },
+      expect.any(Object),
+    )
+    const [, handlers] = mocks.categorizeMutate.mock.calls[0] as [unknown, { onSuccess: () => void }]
+    act(() => handlers.onSuccess())
+    expect(mocks.toastSuccess).toHaveBeenLastCalledWith('budget.categorize.ruleCreated')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('never preselects a category nor tags a row with an AI suggestion', () => {
     state.txs = [tx({ aiSuggestedCategoryId: 4, aiConfidence: 92 })]
     renderTab()
 
-    expect(screen.getByRole('combobox')).toHaveAttribute('data-value', '')
+    expect(within(rowOf('SNCF')).getByRole('button', { name: /budget\.operations\.categoryOf/ }))
+      .toHaveTextContent('budget.categorize.selectCategory')
     expect(screen.queryByText('budget.categorize.aiSuggested')).not.toBeInTheDocument()
   })
 
-  it('does not preselect or show a chip when there is no suggestion', () => {
+  it('says the list is clear once nothing is left to classify', async () => {
     state.txs = [tx()]
     renderTab()
+    await file('SNCF', 'Transport')
 
-    expect(screen.getByRole('combobox')).toHaveAttribute('data-value', '')
-    expect(screen.queryByText('budget.categorize.aiSuggested')).not.toBeInTheDocument()
+    expect(screen.getByText('budget.categorize.empty')).toBeInTheDocument()
+    expect(screen.getByText('budget.categorize.emptyHint')).toBeInTheDocument()
   })
+
+  it('offers a search only past a handful of rows', () => {
+    state.txs = [tx({ id: 1 }), tx({ id: 2 }), tx({ id: 3 })]
+    const { unmount } = renderTab()
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+    unmount()
+
+    state.txs = [1, 2, 3, 4, 5].map((id) => tx({ id, merchantLabel: `Shop ${id}` }))
+    renderTab()
+    expect(screen.getByRole('searchbox')).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'shop 4' } })
+    expect(screen.getByText('Shop 4')).toBeInTheDocument()
+    expect(screen.queryByText('Shop 2')).not.toBeInTheDocument()
+  })
+
+  it('hands the focus to the first operation left once the rule dialog closes', async () => {
+    state.txs = [tx(), tx({ id: 9003, merchantLabel: 'Boulangerie', counterparty: 'BOULANGERIE' })]
+    mocks.usePreviewRule.mockReturnValue({ data: undefined, isPending: true, isFetching: false, isError: false })
+    renderTab()
+    await file('SNCF', 'Transport')
+    const [, options] = lastFiledNotice()
+
+    // The notice's button holds the focus when it opens the dialog, then leaves with the notice.
+    const notice = document.createElement('button')
+    document.body.append(notice)
+    notice.focus()
+    act(() => options.cancel.onClick())
+    notice.remove()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'common.cancel' }))
+
+    await waitFor(() => expect(document.activeElement?.closest('[data-tx]')).toHaveAttribute('data-tx', '9003'))
+    expect(document.activeElement).toHaveAttribute('aria-haspopup', 'listbox')
+  })
+
+  it('cleans raw English Trade Republic titles and strips UUIDs/IBANs in French', () => {
+    state.txs = [
+      tx({ id: 1, merchantLabel: 'Incoming Transfer From De Montclair (fr76000000000000000000000000)', amount: 200 }),
+      tx({ id: 2, merchantLabel: 'Outgoing Transfer For Camille De Montclair', amount: -28.67 }),
+      tx({ id: 3, merchantLabel: 'Interest Payment For Payout Collection 00000000-0000-7000-8000-000000000001', amount: 0.2 }),
+      tx({ id: 4, merchantLabel: '00000000-0000-4000-8000-000000000002', amount: -222.25 }),
+    ]
+    renderTab()
+
+    expect(screen.getByText('Virement entrant de De Montclair')).toBeInTheDocument()
+    expect(screen.getByText('Virement sortant vers Camille De Montclair')).toBeInTheDocument()
+    expect(screen.getByText("Versement d'intérêts")).toBeInTheDocument()
+    expect(screen.getByText('Opération sans libellé')).toBeInTheDocument()
+  })
+})
+
+describe('CategorizeTab — Automate menu', () => {
+  beforeEach(resetEach)
 
   // There used to be a member switch on top of the provider: configuring an AI was not enough,
   // and the menu offered nothing until a second setting elsewhere was turned on.
@@ -175,21 +353,6 @@ describe('CategorizeTab — AI suggestions', () => {
     options.onSuccess({ categorized: 3 })
     expect(mocks.toastSuccess).toHaveBeenCalledWith('budget.categorize.recategorized')
   })
-
-  it('cleans raw English Trade Republic titles and strips UUIDs/IBANs in French', () => {
-    state.txs = [
-      tx({ id: 1, merchantLabel: 'Incoming Transfer From De Montclair (fr76000000000000000000000000)', amount: 200 }),
-      tx({ id: 2, merchantLabel: 'Outgoing Transfer For Camille De Montclair', amount: -28.67 }),
-      tx({ id: 3, merchantLabel: 'Interest Payment For Payout Collection 00000000-0000-7000-8000-000000000001', amount: 0.2 }),
-      tx({ id: 4, merchantLabel: '00000000-0000-4000-8000-000000000002', amount: -222.25 }),
-    ]
-    renderTab()
-
-    expect(screen.getByText('Virement entrant de De Montclair')).toBeInTheDocument()
-    expect(screen.getByText('Virement sortant vers Camille De Montclair')).toBeInTheDocument()
-    expect(screen.getByText("Versement d'intérêts")).toBeInTheDocument()
-    expect(screen.getByText('Opération sans libellé')).toBeInTheDocument()
-  })
 })
 
 describe('CategorizeTab — AI progress + resume', () => {
@@ -204,12 +367,15 @@ describe('CategorizeTab — AI progress + resume', () => {
     mocks.invalidateQueries.mockReset()
   })
 
-  it('shows the progress label and disables the button while the job is running', () => {
+  it('shows the progress in place of the menu, busy and unavailable, while the job is running', () => {
     state.aiData = aiJob({ running: true, processed: 3, total: 10 })
     renderTab()
 
+    // Astryx keeps a loading button focusable and says it is busy rather than disabling it.
     const btn = screen.getByRole('button', { name: /budget\.categorize\.aiProgress/i })
-    expect(btn).toBeDisabled()
+    expect(btn).toHaveAttribute('aria-busy', 'true')
+    expect(btn).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByRole('button', { name: 'budget.categorize.automate' })).not.toBeInTheDocument()
   })
 
   it('calls startAi.mutate when the AI menu action is clicked (not running)', async () => {
@@ -308,7 +474,7 @@ describe('CategorizeTab — Manage rules shortcut', () => {
     state.aiData = null
   })
 
-  it('places Manage rules right after Recategorize for every member and navigates to /budget/settings#rules', async () => {
+  it('places Manage rules right after Recategorize for every member and opens the rules in the Budget section of Settings', async () => {
     renderTabWithRoutes()
     openAutomateMenu()
 
@@ -320,129 +486,6 @@ describe('CategorizeTab — Manage rules shortcut', () => {
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'budget.categorize.manageRules' }))
 
-    expect(await screen.findByTestId('location')).toHaveTextContent('/budget/settings#rules')
-  })
-})
-
-describe('CategorizeTab — RuleWordPicker integration', () => {
-  beforeEach(() => {
-    useAuthStore.setState({
-      user: { username: 'sam', role: 'MEMBER', memberId: 2, displayName: 'Sam' },
-      isAuthenticated: true,
-    })
-    useAppStore.setState({ desktopMode: false, advancedMode: false })
-    state.settings = { aiAvailable: false }
-    state.txs = [tx({ id: 9002, merchantLabel: 'SNCF Voyageurs' })]
-    state.categories = [TRANSPORT]
-    state.aiData = null
-    mocks.categorizeMutate.mockReset()
-    mocks.usePreviewRule.mockReset()
-  })
-
-  it('mounts RuleWordPicker only when open and submits only the matching preview ids on assign', async () => {
-    mocks.usePreviewRule.mockImplementation((matchType: string, pattern: string) => {
-      if (!pattern) return { data: undefined, isPending: true, isFetching: false, isError: false }
-      const transactions =
-        matchType === 'KEYWORDS_ANY' && pattern === 'sncf voyageurs'
-          ? [
-              { id: 9002, label: 'SNCF Voyageurs', date: '2026-06-20', amount: -68, currentCategoryName: null },
-              { id: 9010, label: 'Voyageurs du Monde', date: '2026-06-18', amount: -120, currentCategoryName: null },
-            ]
-          : [{ id: 9002, label: 'SNCF Voyageurs', date: '2026-06-20', amount: -68, currentCategoryName: null }]
-      return {
-        data: { matchCount: transactions.length, transactions },
-        isPending: false,
-        isFetching: false,
-        isError: false,
-      }
-    })
-
-    renderTab()
-    expect(mocks.usePreviewRule).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByRole('button', { name: 'budget.categorize.createRule' }))
-    expect(mocks.usePreviewRule).toHaveBeenCalledWith('KEYWORDS_ALL', 'sncf voyageurs')
-
-    fireEvent.click(screen.getByRole('button', { name: 'budget.rule.matchAny' }))
-    expect(await screen.findByText('Voyageurs du Monde')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'budget.rule.createRule' }))
-
-    chooseSelectOption(screen.getByRole('combobox', { name: 'budget.categorize.selectCategory' }), 'Transport')
-    fireEvent.click(screen.getByRole('button', { name: 'budget.categorize.assign' }))
-
-    expect(mocks.categorizeMutate).toHaveBeenCalledWith(
-      {
-        id: 9002,
-        data: {
-          categoryId: 4,
-          createRule: true,
-          rulePattern: 'sncf voyageurs',
-          ruleMatchType: 'KEYWORDS_ANY',
-          applyToTransactionIds: [9002, 9010],
-        },
-      },
-      expect.any(Object),
-    )
-  })
-
-  it('truncates long rule patterns inside the active-rule badge without hiding the match count', async () => {
-    const longLabel = 'Very Long Synthetic Merchant Statement Reference Number Alpha Beta Gamma Delta'
-    state.txs = [tx({ id: 9003, merchantLabel: longLabel })]
-    mocks.usePreviewRule.mockReturnValue({
-      data: {
-        matchCount: 2,
-        transactions: [
-          { id: 9003, label: longLabel, date: '2026-06-20', amount: -50, currentCategoryName: null },
-          { id: 9004, label: longLabel, date: '2026-05-20', amount: -50, currentCategoryName: null },
-        ],
-      },
-      isPending: false,
-      isFetching: false,
-      isError: false,
-    })
-
-    renderTab()
-    fireEvent.click(screen.getByRole('button', { name: 'budget.categorize.createRule' }))
-    fireEvent.click(screen.getByRole('button', { name: 'budget.rule.createRule' }))
-
-    const badge = (await screen.findByText('budget.rule.ruleActive')).closest('[data-slot="badge"]')
-    expect(badge).not.toBeNull()
-    expect(badge).toHaveClass('max-w-full', 'min-w-0', 'shrink')
-    expect(screen.getByText('budget.rule.ruleActive')).toHaveClass('truncate')
-    expect(screen.getByText('(+2)')).toHaveClass('shrink-0')
-  })
-
-  it('attaches a single window resize listener regardless of row count and scopes hoisted rule picker per row', async () => {
-    const addSpy = vi.spyOn(window, 'addEventListener')
-    state.txs = [
-      tx({ id: 9101, merchantLabel: 'Alpha Bakery' }),
-      tx({ id: 9102, merchantLabel: 'Beta Cinema' }),
-      tx({ id: 9103, merchantLabel: 'Gamma Transit' }),
-      tx({ id: 9104, merchantLabel: 'Delta Market' }),
-      tx({ id: 9105, merchantLabel: 'Epsilon Books' }),
-    ]
-    mocks.usePreviewRule.mockReturnValue({
-      data: { matchCount: 0, transactions: [] },
-      isPending: false,
-      isFetching: false,
-      isError: false,
-    })
-
-    try {
-      renderTab()
-      const resizeAdds = addSpy.mock.calls.filter(([event]) => event === 'resize')
-      expect(resizeAdds).toHaveLength(1)
-
-      // Open rule picker specifically for row 2 ("Beta Cinema") and confirm.
-      const ruleButtons = screen.getAllByRole('button', { name: 'budget.categorize.createRule' })
-      fireEvent.click(ruleButtons[1])
-      expect(mocks.usePreviewRule).toHaveBeenCalledWith('KEYWORDS_ALL', 'beta cinema')
-      fireEvent.click(screen.getByRole('button', { name: 'budget.rule.createRule' }))
-
-      // Only row 2 gets the active-rule badge; other rows stay untouched.
-      expect(await screen.findAllByText('budget.rule.ruleActive')).toHaveLength(1)
-    } finally {
-      addSpy.mockRestore()
-    }
+    expect(await screen.findByTestId('location')).toHaveTextContent('/settings?tab=budget#rules')
   })
 })

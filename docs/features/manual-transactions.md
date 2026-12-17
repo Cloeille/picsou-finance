@@ -1,6 +1,6 @@
 # Feature: Manual Transactions
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -87,6 +87,11 @@ their ticker is still the raw ISIN (on any account but crypto, never an `XF000` 
 A user-supplied "Nom" always wins over the resolved name. The same logic runs for both add and edit (`addTransaction` and `updateTransaction` share `applyInstrumentFields`).
 
 ### Balance derivation (cash accounts)
+
+The history rebuild reads date, amount and native currency in reverse ledger order.
+It resolves exchange rates before replacing derived snapshots in batches. The delete
+is restricted to the account and to derived rows selected by the reconstruction plan.
+Hand-entered statements remain anchors.
 
 A cash account is a type for which `AccountType.isLedger()` is true. An investment account
 recomputes its holdings instead, and a valued account (`SCPI`, `REAL_ESTATE`,
@@ -247,5 +252,5 @@ After submit, `useAddTransaction` / `useUpdateTransaction` / `useDeleteTransacti
 - `HoldingComputeServiceTest` — 11 unit tests: BUY-only, multi-BUY VWAP, BUY+SELL, fully-sold position, null ticker/quantity skipping, multiple tickers, existing holding update, plus position name = newest transaction's name and name-preserved-when-transactions-have-none.
 - `ManualTransactionServiceTest` (`tests/integration/ledger/manual_transactions.rs`) — manual cash add (balance anchored via the helper + snapshots rebuilt), synced cash add (transaction saved, balance/snapshots untouched), investment add (holdings recomputed, for both manual and synced accounts), non-owned account rejection, manual delete, synced-account delete (no reconstruct), synced-transaction delete rejection, not-found rejection, ISIN input → resolved ticker/name/description, plain-ticker uppercased with the user "Nom" winning, omitted/blank currency defaulting to the account currency, explicit foreign currency converting the balance without snapshot drift, blank currency on update preserving the stored currency, and HTTP endpoint rollback with 422 on missing FX rate.
 - `FinaryPersistenceHelperTest` (`tests/integration/ledger/manual_ledger.rs`) — statement preservation: hand-entered snapshots survive a rebuild (never deleted, dates skipped, no derived row before the oldest statement, a manual today wins over the anchor); balance anchoring (no statement → sum of every transaction, statement → statement plus later transactions, foreign-currency anchor converted back, foreign-currency transactions converted into the account currency with 422 on missing/zero rate).
-- `TransactionsList.test.tsx` — localized BUY, SELL, DIVIDEND, and FEE fallbacks, provider-description preservation, localized search, and date-heading behavior.
+- `TransactionsList.test.tsx` — localized BUY, SELL, DIVIDEND, and FEE fallbacks, provider-description preservation, localized search, date-heading behavior, and one account's ledger by month (the next month with a transaction, a search across every month, no account name, the title left to a tab).
 - `OpenFigiIsinConverterTest` — 4 unit tests for the `isIsin()` detector: valid ISINs, case/whitespace normalization, rejects tickers/non-ISIN strings, rejects null/blank.

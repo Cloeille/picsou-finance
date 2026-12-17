@@ -29,7 +29,7 @@ describe('CurrencyDisplay', () => {
     expect(span().textContent).not.toBe(eur)
   })
 
-  it('leaves unsigned amounts neutral by default with DM Sans tabular numerals', () => {
+  it('leaves unsigned amounts neutral by default with tabular numerals', () => {
     const { container } = render(<CurrencyDisplay value={3884.37} />)
     const el = container.querySelector('span')!
     expect(el.textContent).toContain('3\u00a0884,37')

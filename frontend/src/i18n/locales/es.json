@@ -31,7 +31,6 @@
     "done": "Hecho",
     "labelColon": "{{label}}:",
     "errorTitle": "Error",
-    "skipToContent": "Skip to main content",
     "category": "Category",
     "notFound": "Elemento no encontrado.",
     "actionsFor": "Acciones para {{name}}",
@@ -40,31 +39,30 @@
       "KB": "{{value}} KB",
       "MB": "{{value}} MB",
       "GB": "{{value}} GB"
-    }
+    },
+    "undo": "Deshacer"
   },
   "nav": {
-    "dashboard": "Panel",
-    "dashboard.desc": "Resumen y patrimonio",
+    "dashboard": "Inicio",
     "accounts": "Cuentas",
-    "accounts.desc": "Saldos y transacciones",
     "goals": "Objetivos",
-    "goals.desc": "Sigue tu ahorro",
-    "sync": "Sincronización",
     "settings": "Ajustes",
-    "settings.desc": "Preferencias y cuenta",
     "family": "Familia",
-    "family.desc": "Vista compartida",
     "account": "Mi cuenta",
     "managedProfile": "Perfil gestionado",
     "switchProfile": "Cambiar de perfil",
     "unknownProfile": "Perfil desconocido",
     "admin": "Administración",
     "analysis": "Análisis",
-    "analysis.desc": "Reparto y diversificación",
     "hideAmounts": "Ocultar importes",
     "showAmounts": "Mostrar importes",
-    "budget": "Budget",
-    "budget.desc": "Spending & cashflow"
+    "budget": "Presupuesto",
+    "main": "Navegación",
+    "household": "Hogar",
+    "more": "Más",
+    "tabBar": "Navegación principal",
+    "privacyShortcut": "Alt+Mayús+H",
+    "topBar": "Acceso rápido"
   },
   "auth": {
     "login": "Iniciar sesión",
@@ -113,19 +111,14 @@
     }
   },
   "dashboard": {
-    "title": "Panel",
-    "netWorth": "Patrimonio neto total",
+    "title": "Inicio",
+    "netWorth": "Patrimonio neto",
     "grossWorth": "Patrimonio bruto",
     "financialWorth": "Activos financieros",
     "syncAccounts": "Sincronizar cuentas",
-    "bankSyncFailed_one": "{{institution}} no se ha podido sincronizar.",
-    "bankSyncFailed_other": "{{count}} conexiones bancarias no se han podido sincronizar.",
-    "fixConnections": "Corregir conexiones",
     "invested": "Capital invertido",
-    "marketsClosed": "Mercados cerrados — sin datos intradía disponibles",
+    "marketsClosed": "Mercados cerrados: ninguna cotización en las últimas 24 horas",
     "noHistoryForRange": "Sin historial para este periodo",
-    "distribution": "Distribución",
-    "accountsLabel": "cuentas",
     "ranges": {
       "24H": "24H",
       "7D": "7D",
@@ -135,31 +128,24 @@
       "1Y": "1A",
       "ALL": "Todo"
     },
-    "allocation": "Asignación",
+    "allocation": {
+      "title": "Distribución",
+      "helpLabel": "Qué cuenta la distribución",
+      "help": "Tu patrimonio por familia de cuentas, como en Cuentas, sin deudas ni el dinero que has prestado. En modo Financiero cuenta las mismas cuentas que la cifra.",
+      "empty": "Sin activos en esta vista."
+    },
     "goals": "Objetivos",
     "goalsDescription": "Objetivos de ahorro activos",
     "noGoals": "Sin objetivos definidos",
-    "newGoal": "Nuevo objetivo",
     "achieved": "conseguido",
     "otherGoals_one": "{{count}} objetivo más",
     "otherGoals_other": "{{count}} objetivos más",
-    "holdings": "Posiciones",
     "holdingsDescription": "Tu cartera de un vistazo",
-    "searchHoldings": "Buscar posiciones o tickers...",
-    "allHoldings": "Todo",
     "shares": "participaciones",
     "totalLiabilities": "Total de pasivos",
-    "totalAssets": "Total de activos",
-    "evolution": {
-      "net": "Evolución del patrimonio neto",
-      "gross": "Evolución de los activos brutos",
-      "financial": "Evolución de los activos financieros"
-    },
     "portfolioPerformance": "portfolio performance",
     "favouriteAccounts": "Cuentas favoritas",
     "liabilities": "Pasivos",
-    "monthlyPayment": "Cuota mensual",
-    "perMonthSuffix": "/mes",
     "loanParamsUnconfigured": "Parámetros no configurados",
     "amountDue": "Importe a pagar",
     "dueOn": "Vence el {{date}}",
@@ -175,7 +161,69 @@
       "1Y": "Últimos 12 meses",
       "ALL": "Todo el historial"
     },
-    "distributionTitle": "Distribución de cuentas"
+    "period": "Periodo",
+    "periods": {
+      "1M": "1M",
+      "3M": "3M",
+      "1Y": "1A",
+      "ALL": "Todo"
+    },
+    "periodChange": {
+      "1M": "en 1 mes",
+      "3M": "en 3 meses",
+      "1Y": "en 12 meses",
+      "ALL": "desde el inicio"
+    },
+    "amountShown": "Importe mostrado",
+    "modes": {
+      "net": "Neto",
+      "gross": "Bruto",
+      "financial": "Financiero"
+    },
+    "modeHelpLabel": "¿Qué incluye este importe?",
+    "modeHelp": "Neto: todo lo que tienes menos lo que debes. Bruto: sin restar las deudas. Financiero: el dinero invertido, SCPI incluidas, sin cuentas corrientes, inmuebles, metales preciosos, dinero prestado ni cuentas «Otros».",
+    "owned": "Tienes",
+    "owed": "Debes",
+    "repayments": "Cuotas de préstamos",
+    "perMonth": "{{amount}} al mes",
+    "todo": {
+      "title": "Pendiente",
+      "empty": "Nada pendiente. Todo está al día.",
+      "bank_one": "Volver a conectar {{institution}}",
+      "bank_other": "Volver a conectar {{count}} bancos",
+      "bankHint": "La última sincronización falló",
+      "review_one": "{{count}} movimiento por categorizar",
+      "review_other": "{{count}} movimientos por categorizar",
+      "reviewHint": "Para que tu presupuesto cuadre",
+      "card": "{{amount}} se cargarán el {{date}}",
+      "goal": "{{name}} se está retrasando",
+      "goalHint": "{{amount}} al mes para cumplir el plazo",
+      "goalHintNoAmount": "El plazo está en riesgo"
+    },
+    "month": {
+      "title": "Este mes",
+      "helpLabel": "Sobre este mes",
+      "help": "Ingresos y gastos de tu ciclo de presupuesto en curso. Lo que queda descuenta también lo ahorrado y los pagos previstos, como en el Presupuesto. Las transferencias entre tus cuentas corrientes no cuentan.",
+      "in": "Ingresado",
+      "out": "Gastado",
+      "spentShare": "Parte de los ingresos ya gastada",
+      "left": "Te quedarán {{amount}} el {{date}}, una vez hechos los pagos conocidos.",
+      "over": "Te faltarán {{amount}} el {{date}}, una vez hechos los pagos conocidos.",
+      "empty": "Aún no hay movimientos en este ciclo.",
+      "error": "No se ha podido cargar el presupuesto de este mes."
+    },
+    "goalsCard": {
+      "all": "Ver todo",
+      "onTrack": "A tiempo",
+      "late": "Con retraso",
+      "progressLabel": "Progreso de {{name}}",
+      "progress": "{{current}} de {{target}}"
+    },
+    "debts": {
+      "repaidLabel": "Amortización de {{name}}",
+      "repaid": "{{share}} amortizado",
+      "repaidMonthly": "{{share}} amortizado · {{amount}} al mes"
+    }
   },
   "accounts": {
     "corumLifeOperation": {
@@ -207,16 +255,25 @@
     "title": "Cuentas",
     "addAccount": "Añadir cuenta",
     "editAccount": "Editar cuenta",
-    "deleteAccount": "Eliminar cuenta",
-    "deleteConfirm": "¿Eliminar esta cuenta y todos sus datos?",
+    "deleteConfirm": "Sus operaciones y su historial se borrarán de Picsou para siempre. En su banco no cambia nada.",
     "deleteRemovesConnection": "La conexión {{connection}} se eliminará también y dejará de sincronizarse.",
     "noAccounts": "Sin cuentas",
     "balance": "Saldo",
     "lastSync": "Última sincronización",
     "lastValuation": "Última valoración",
     "viaProvider": "vía {{provider}}",
+    "shareBadge": "Tu parte: {{percent}}",
+    "borrowed": "Prestado",
+    "stillOwed": "Pendiente de pago",
+    "owedToYou": "Por cobrar",
+    "moreActions": "Más acciones",
+    "unrealisedGain": "Plusvalía latente",
+    "unrealisedLoss": "Minusvalía latente",
+    "unrealisedGainHelpLabel": "¿Qué es la plusvalía latente?",
+    "unrealisedGainHelp": "Cuánto valen sus inversiones por encima de lo que aportó desde el principio. Solo es suya cuando vende.",
     "holdings": "Posiciones",
     "transactions": "Transacciones",
+    "showMonth": "Ver {{month}}",
     "noTransactions": "No hay transacciones en esta cuenta.",
     "addTransaction": "Añadir transacción",
     "editTransaction": "Editar transacción",
@@ -243,8 +300,6 @@
     "priceAsOf": "Precio del {{date}} — el proveedor de precios no respondió",
     "syncStale": "Sincronizado {{time}}",
     "syncStaleTooltip": "Esta cuenta no se ha sincronizado recientemente. Inicia una sincronización o vuelve a conectar el proveedor.",
-    "history": "Historial",
-    "valueAndInvested": "Valor y capital invertido",
     "manual": "Manual",
     "takeOverHint": "Márcalo para llevar esta cuenta a mano cuando el banco ya no la actualiza. El último saldo importado pasa a ser el punto de partida y las transacciones que añadas después se suman a él. La sincronización ya no modificará esta cuenta.",
     "takeOverUnsupported": "Solo las cuentas de efectivo sincronizadas mediante Enable Banking pueden pasar a gestión manual.",
@@ -265,7 +320,9 @@
     "logoBlockchain": "Cartera blockchain",
     "logoLedger": "Ledger",
     "total": "Total",
-    "currentBalance": "Saldo actual",
+    "monthIncoming": "Entradas en {{month}}",
+    "monthOutgoing": "Salidas en {{month}}",
+    "inCurrency": "En {{currency}}",
     "currentDebt": "Deuda de tarjeta",
     "cardNature": {
       "label": "Tipo de tarjeta",
@@ -278,32 +335,23 @@
     "lifeEuroFundBalance": "Fondo en euros (última sincronización)",
     "dividends": {
       "title": "Dividendos por venir",
-      "carousel": "Carrusel de dividendos por venir",
-      "prev": "Dividendos anteriores",
-      "next": "Dividendos siguientes",
-      "exDate": "Fecha ex-dividendo",
-      "paymentDate": "Pago",
-      "paymentUnknown": "Fecha desconocida",
-      "estimated": "estimada",
+      "paidOn": "Pagado el {{date}}",
+      "paidAround": "Pagado hacia el {{date}}",
+      "detachedOn": "Ex-dividendo el {{date}}",
+      "paymentDateUnknown": "fecha de pago desconocida",
+      "keptInEnvelope": "permanecen en la envoltura",
+      "showMore_one": "Ver el siguiente",
+      "showMore_other": "Ver los {{count}} siguientes",
       "announced": "Anunciado",
       "estimatedBasis": "Estimado",
-      "perShare": "por acción",
       "empty": "Ningún dividendo previsto",
       "refreshWeekly": "Los historiales de dividendos se actualizan cada semana.",
       "error": "No se han podido cargar los dividendos por venir.",
-      "yearTotal": "a 12 meses",
-      "cadence": {
-        "MONTHLY": "Mensual",
-        "QUARTERLY": "Trimestral",
-        "SEMI_ANNUAL": "Semestral",
-        "ANNUAL": "Anual"
-      }
+      "yearTotal": "a 12 meses"
     },
     "snapshots": "Registros mensuales",
     "addSnapshot": "Guardar",
     "monthlyHistory": "Saldo a fin de mes",
-    "balanceHistory": "Evolución del saldo",
-    "pnl": "Ganancia",
     "filters": {
       "ALL": "Todo",
       "STOCKS": "Acciones y fondos",
@@ -314,17 +362,19 @@
       "REAL_ESTATE": "Inmobiliario",
       "RECEIVABLES": "Créditos",
       "DEBTS": "Deudas",
-      "OTHER": "Otros",
-      "more": "Más"
+      "OTHER": "Otros"
     },
     "showClosedLoans": "Mostrar préstamos cerrados",
     "hideClosedLoans": "Ocultar préstamos cerrados",
+    "allLoansClosed": "Todos sus préstamos están cerrados",
     "reorder": "Reordenar",
     "doneReordering": "Terminar",
     "moveUp": "Subir",
     "moveDown": "Bajar",
     "collapseAccount": "Plegar cuenta",
-    "pinToDashboard": "Fijar en el panel",
+    "tabOverview": "Resumen",
+    "pinToDashboard": "Fijar en el inicio",
+    "unpinFromDashboard": "Quitar del inicio",
     "expandAccount": "Desplegar cuenta",
     "collapsedRecap_one": "{{count}} cuenta plegada",
     "collapsedRecap_other": "{{count}} cuentas plegadas",
@@ -343,8 +393,6 @@
       "success": "Exportación completada: {{filename}}",
       "empty": "Ninguna cuenta para exportar"
     },
-    "tabOverview": "Overview",
-    "changeCategory": "Change category",
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",
     "importSuccess_other": "{{count}} transactions imported",
@@ -359,7 +407,14 @@
       "debitedOn": "Cargado el",
       "miles": "Millas ganadas este ciclo"
     },
-    "colorSwatch": "Color {{index}}"
+    "colorSwatch": "Color {{index}}",
+    "positions": {
+      "title": "Posiciones",
+      "columns": "Valor y plusvalía latente",
+      "search": "Buscar posiciones",
+      "priceFrom": "Último precio conocido: {{date}}"
+    },
+    "deleteTitle": "¿Eliminar {{name}}?"
   },
   "analysis": {
     "title": "Análisis",
@@ -669,23 +724,13 @@
       "WRITE_OFF": "Condonación"
     },
     "summary": {
-      "open": "En curso",
       "closed": "Cerrado",
       "lent": "Prestado",
-      "remaining": "Pendiente",
-      "repaid": "Devuelto",
-      "interestCalculated": "Intereses calculados",
-      "interestDue": "Intereses pendientes",
       "principalRepaid": "Capital devuelto",
-      "writtenOff": "Condonado",
-      "title": "Resumen del préstamo",
-      "period": "Del {{from}} al {{to}}"
+      "writtenOff": "Condonado"
     },
     "forecast": {
-      "title": "Previsión",
       "planTitle": "Simulador",
-      "scheduled": "Previsto a hoy",
-      "actual": "Real",
       "plannedInterest": "Intereses previstos",
       "behind_one": "{{count}} cuota de retraso",
       "behind_other": "{{count}} cuotas de retraso",
@@ -698,27 +743,13 @@
       "remainingHint": "Saldo restante (máximo por reembolso):"
     },
     "overview": {
-      "title": "Préstamos entre particulares",
-      "subtitle": "Quién debe qué y cómo van las devoluciones.",
-      "totalOutstanding": "Total pendiente",
-      "openLoans": "Préstamos en curso",
       "interestAccrued": "Intereses devengados",
-      "curveTitle": "Pendiente total en 12 meses",
-      "columns": {
-        "borrower": "Prestatario",
-        "remaining": "Pendiente",
-        "repaid": "Devuelto",
-        "status": "Estado",
-        "lastPayment": "Último pago",
-        "expectedBack": "Devolución prevista"
-      },
       "status": {
-        "closed": "Cerrado",
         "behind_one": "{{count}} cuota de retraso",
-        "behind_other": "{{count}} cuotas de retraso",
-        "onTime": "Al día",
-        "noPlan": "Sin plan"
-      }
+        "behind_other": "{{count}} cuotas de retraso"
+      },
+      "interestAccruedHelpLabel": "¿Qué son los intereses devengados?",
+      "interestAccruedHelp": "Los intereses que han generado sus préstamos y que aún no le han pagado."
     },
     "fromTransaction": {
       "action": "Crear un préstamo entre particulares",
@@ -766,6 +797,23 @@
       "simulation": "No se pudo calcular esta previsión.",
       "amount": "El importe debe ser mayor que cero.",
       "paidOn": "La fecha es obligatoria."
+    },
+    "row": {
+      "repaid": "{{pct}} devuelto",
+      "expectedBack": "devolución prevista el {{date}}"
+    },
+    "facts": {
+      "lentOn": "el {{date}}",
+      "ofLoan": "{{pct}} del préstamo",
+      "interest": "Intereses",
+      "interestToReceive": "de ellos {{amount}} por cobrar",
+      "repaidInFull": "Este préstamo está totalmente devuelto."
+    },
+    "terms": "Condiciones",
+    "curve": {
+      "title": "Capital pendiente",
+      "planned": "Previsto",
+      "plannedDuration": "Plazo previsto"
     }
   },
   "scpi": {
@@ -779,7 +827,6 @@
     "shareCount": "Número de participaciones",
     "subscriptionPrice": "Precio de suscripción",
     "withdrawalPrice": "Precio de reembolso",
-    "withdrawalValue": "Valor al precio de reembolso",
     "subscriptionHint": "Se muestra junto al saldo, nunca como saldo. Las comisiones de entrada están en este precio.",
     "corumFundCode": "Código de fondo CORUM",
     "corumFundHint": "Opcional. La sincronización CORUM vincula sus fondos por sí sola; escriba un código solo para forzar una vinculación.",
@@ -800,14 +847,8 @@
     "isin": "ISIN",
     "incomplete": "Falta el precio de reembolso: se conserva el saldo anterior.",
     "position": "Posición",
-    "edit": "Modificar",
     "save": "Guardar",
     "summary": {
-      "title": "Inversión inmobiliaria indirecta",
-      "gross": "Valor al reembolso",
-      "debt": "Crédito vinculado",
-      "net": "Neto",
-      "hint": "Fuera de la estimación por metro cuadrado. El precio de suscripción no entra en este total.",
       "incomplete": "Una participación sigue usando su último saldo conocido: falta el precio de reembolso."
     },
     "sync": {
@@ -838,7 +879,9 @@
     "seenFund": "Fondo encontrado por una sincronización",
     "seenFundNone": "Ninguno — entrada manual",
     "seenFundHint": "Rellena el nombre y el código del fondo, para que la próxima sincronización actualice esta cuenta.",
-    "seenFundIgnored": "ignorado — elegirlo lo vuelve a sincronizar"
+    "seenFundIgnored": "ignorado — elegirlo lo vuelve a sincronizar",
+    "editPosition": "Editar la posición",
+    "annualDistributionPerShare": "Distribución anual por participación"
   },
   "debt": {
     "borrowedAmount": "Importe prestado",
@@ -854,31 +897,43 @@
     "fileFees": "Gastos de apertura",
     "capital": "Capital",
     "interest": "Intereses",
-    "interestAndInsurance": "Intereses y seguro",
-    "paidInstallments": "Cuotas pagadas",
-    "remainingInstallments": "Cuotas restantes",
-    "capitalRepaidPct": "Has amortizado el {{pct}} del capital del préstamo",
-    "summary": "Resumen",
-    "totalCost": "Coste total del préstamo",
-    "totalRepaid": "Total amortizado",
     "remainingBalance": "Capital pendiente",
-    "remainingToRepay": "Pendiente de amortizar",
-    "remainingToRepayPct": "Pendiente de amortizar (%)",
-    "amortizationChart": "Curva de amortización",
     "today": "Hoy",
-    "loanProgress": "Progreso del préstamo",
-    "monthlyBreakdown": "Desglose mensual",
     "noLinkedAsset": "Sin inmueble vinculado",
-    "linkedAssetHint": "Vincular este préstamo a un inmueble es lo que permite calcular el patrimonio inmobiliario neto."
+    "linkedAssetHint": "Vincular este préstamo a un inmueble es lo que permite calcular el patrimonio inmobiliario neto.",
+    "schedule": "Cuadro de amortización",
+    "terms": "El préstamo",
+    "duration": "Plazo",
+    "durationYears_one": "{{count}} año",
+    "durationYears_other": "{{count}} años",
+    "durationMonths_one": "{{count}} mes",
+    "durationMonths_other": "{{count}} meses",
+    "durationYearsAndMonths": "{{years}} y {{months}}",
+    "creditCost": "Coste del crédito",
+    "paidSoFar": "Pagado hasta ahora",
+    "financedProperty": "Inmueble financiado",
+    "facts": {
+      "withInterest": "de los que {{interest}} de intereses",
+      "withInterestAndInsurance": "de los que {{interest}} de intereses y {{insurance}} de seguro",
+      "end": "Fin del préstamo",
+      "paymentsLeft_one": "Queda {{count}} cuota",
+      "paymentsLeft_other": "Quedan {{count}} cuotas",
+      "remainingCost": "Coste pendiente",
+      "remainingCostHelpLabel": "Qué incluye el coste pendiente",
+      "remainingCostHelp": "Los intereses y el seguro que quedan por pagar hasta el final del préstamo, además del capital pendiente.",
+      "capitalRepaid": "Capital amortizado",
+      "ofBorrowed": "{{pct}} del préstamo",
+      "coOwnedNote": "Usted posee el {{percent}} de este préstamo. Los importes solo cuentan su parte."
+    },
+    "paidFrom": "Cuenta de cargo"
   },
   "portfolio": {
-    "cash": "Efectivo",
     "value": "Valor"
   },
   "holdings": {
     "priceAlias": {
       "label": "Sigue la cotización de",
-      "placeholder": "ISIN o ticker, por ejemplo FR0000120073",
+      "placeholder": "ISIN o ticker",
       "help": "Para una línea sin cotización propia (acciones con prima de fidelidad, clase de fondo no cotizada) de un PEA o cuenta de valores sincronizada: toma la cotización de este título, uno a uno, y se recalcula el histórico de la cuenta.",
       "save": "Guardar",
       "loadError": "No se pudo cargar la cotización que sigue esta línea.",
@@ -891,6 +946,7 @@
     "deleteConfirm": "¿Eliminar «{{name}}» de esta cuenta? Esta acción no se puede deshacer.",
     "ticker": "Ticker",
     "name": "Nombre",
+    "position": "Posición",
     "unitPrice": "Precio unitario",
     "pnl": "Ganancia",
     "pnlPercent": "Ganancia %",
@@ -911,7 +967,7 @@
     "editTitle": "Editar {{ticker}}",
     "perShare": "/ participación",
     "insight": {
-      "title": "Insight",
+      "title": "Composición",
       "companies": "Empresas",
       "countries": "Países",
       "sectors": "Sectores",
@@ -970,7 +1026,36 @@
         "SG": "Singapur",
         "XU": "No cotizado",
         "other": "Otros"
-      }
+      },
+      "view": "Vista"
+    },
+    "chartShows": "Qué muestra la curva",
+    "ranges": {
+      "24H": "24 h",
+      "7D": "7 d",
+      "1M": "1 mes",
+      "3M": "3 meses",
+      "1Y": "1 año",
+      "ALL": "Todo"
+    },
+    "periodChange": {
+      "24H": "en 24 horas",
+      "7D": "en 7 días",
+      "1M": "en 1 mes",
+      "3M": "en 3 meses",
+      "YTD": "desde el 1 de enero",
+      "1Y": "en 12 meses",
+      "ALL": "desde el inicio"
+    },
+    "advanced": "Avanzado",
+    "kind": "Tipo",
+    "rangesShort": {
+      "24H": "24H",
+      "7D": "7D",
+      "1M": "1M",
+      "3M": "3M",
+      "1Y": "1A",
+      "ALL": "Todo"
     }
   },
   "positions": {
@@ -1076,10 +1161,8 @@
   },
   "addAccount": {
     "title": "Añadir cuenta",
+    "searchPlaceholder": "Buscar una entidad",
     "manual": "Manual",
-    "exchangeConnected": "¡Exchange conectado!",
-    "walletConnected": "¡Wallet en seguimiento!",
-    "trConnected": "¡Trade Republic conectado!",
     "desc": {
       "banks": "Conecta tus bancos vía OAuth",
       "exchanges": "Binance, Kraken, Meria, OKX",
@@ -1098,6 +1181,7 @@
       "amex": "Tarjeta de crédito American Express: saldo y transacciones",
       "corum": "SCPI y seguro de vida CORUM Life: participaciones, valoración y operaciones",
       "sofidy": "Participaciones de SCPI Sofidy, al precio de reembolso",
+      "premiereBrique": "Crowdlending inmobiliario de La Première Brique: préstamos, proyectos en financiación y monedero",
       "louve": "Participaciones de SCPI compradas a través de Louve Invest, solo lectura, al precio de reembolso",
       "yomoni": "Seguro de vida Suravenir de gestión delegada, con el detalle de las posiciones",
       "property": "Casa, piso, terreno…",
@@ -1108,16 +1192,47 @@
       "lbp": "Cuenta corriente, Livret A y LEP en La Banque Postale",
       "bnp": "Cuentas corrientes, ahorro, valores y seguro de vida en BNP Paribas o Hello bank!"
     },
-    "categories": {
-      "all": "Todo",
-      "banks": "Bancos",
-      "investing": "Bolsa y Ahorro",
-      "crypto": "Cripto",
-      "manual": "Patrimonio y Manual"
+    "manualSource": "Entrada manual",
+    "otherWays": "Otras formas de añadir",
+    "searchEuropeanBanks": "Buscar «{{query}}» entre los bancos europeos",
+    "stepsLabel": "Pasos para añadir una cuenta",
+    "steps": {
+      "source": "Entidad",
+      "connect": "Conexión",
+      "accounts": "Cuentas"
+    },
+    "authorize": {
+      "title": "Autorizar el acceso a {{bank}}",
+      "redirect": "Picsou te lleva al sitio de {{bank}} para autorizar la lectura de tus cuentas. Inicias sesión allí: Picsou nunca ve tus credenciales.",
+      "scope": "Picsou lee tus cuentas corrientes, y tus cuentas de ahorro cuando el banco las comparte. Añade un PEA o un seguro de vida con su propia conexión o a mano.",
+      "continue": "Continuar a {{bank}}"
+    },
+    "chooseAccounts": {
+      "title": "Tus cuentas",
+      "intro": "Elige las cuentas que se muestran. Una cuenta oculta sigue sincronizándose sin aparecer en pantalla.",
+      "looking": "Buscando las cuentas nuevas…",
+      "none": "Ninguna cuenta nueva por ahora. Las que aún se estén importando aparecerán en Cuentas una vez sincronizadas.",
+      "show": "Mostrar {{name}}",
+      "done": "Terminar"
     }
   },
   "sync": {
-    "title": "Sincronización",
+    "failure": {
+      "statusUnavailable": "No se ha podido comprobar la conexión. Vuelve a intentarlo para actualizar su estado.",
+      "code": "Código técnico",
+      "lastAttempt": "Último intento",
+      "rateLimited": "Demasiados intentos. Espera antes de volver a intentarlo.",
+      "credentials": "El banco ha rechazado tus credenciales. Compruébalas en su web antes de volver a intentarlo.",
+      "actionRequired": "El banco necesita que intervengas. Entra en su web, sigue las instrucciones y vuelve a intentarlo.",
+      "reconnect": "La sesión está inactiva. Vuelve a iniciar sesión para reanudar la sincronización.",
+      "unavailable": "El servicio del banco no está disponible. Inténtalo más tarde.",
+      "incomplete": "El banco ha devuelto una cartera incompleta. Revisa las inversiones en su web y vuelve a intentarlo.",
+      "formatChanged": "El formato de los datos ha cambiado. Informa del problema desde la pestaña del conector.",
+      "invalidData": "El banco ha devuelto datos incoherentes. Inténtalo más tarde e informa del problema si persiste.",
+      "internal": "Picsou no ha podido terminar la importación. Inténtalo de nuevo e informa del problema si persiste.",
+      "unknown": "La sincronización ha fallado por un motivo desconocido. Inténtalo de nuevo e informa del problema si persiste."
+    },
+    "connections": "Conexiones",
     "reportProblem": {
       "action": "Informar de este problema",
       "dialogTitle": "Informar de un conector bancario averiado",
@@ -1139,24 +1254,24 @@
       "TOTP_REQUIRED": "Código 2FA requerido"
     },
     "banks": {
-      "title": "Bancos",
+      "title": "Bancos europeos",
       "search": "Buscar un banco",
       "country": "País",
       "countriesLoadError": "No se pudieron cargar todos los países — solo Francia disponible.",
       "notConfigured": "Enable Banking aún no está configurado. Configúrelo en Administración (Bancos e integraciones) para buscar y conectar sus bancos.",
       "notConfiguredMember": "Enable Banking aún no está configurado. Pida al administrador de Picsou que lo configure para buscar y conectar sus bancos.",
       "configureEnableBanking": "Configurar",
-      "searchPlaceholder": "p. ej. BNP Paribas...",
+      "searchPlaceholder": "p. ej. BNP Paribas",
       "searchError": "No se pueden buscar bancos en este momento.",
       "connected": "Conexiones activas",
       "noConnections": "Sin conexiones bancarias",
+      "noResults": "Ningún banco con ese nombre en este país.",
       "connect": "Conectar",
       "retry": "Reintentar",
       "reconnect": "Volver a conectar el banco",
       "delete": "Eliminar",
       "deleteConfirm": "¿Eliminar esta conexión bancaria?",
       "callbackCompleting": "Recuperando cuentas...",
-      "callbackDone": "¡Cuentas sincronizadas!",
       "callbackError": "Error de sincronización",
       "noAccountsError": "Enable Banking autorizó la conexión pero no compartió ninguna cuenta. En modo restringido, Enable Banking solo devuelve las cuentas vinculadas en el Control Panel de Enable Banking a la aplicación configurada para esta instancia de Picsou (una cuenta de Enable Banking aparte no funcionará, y sincronizar las cuentas personales de otros miembros requiere levantar la restricción con Enable Banking). Vincula allí las cuentas elegibles y vuelve a conectar. También puede ocurrir si no se seleccionó ninguna cuenta en la pantalla de consentimiento del banco.",
       "restrictedModeNote": "En modo restringido, aquí solo son accesibles las cuentas vinculadas en el Control Panel de Enable Banking a la aplicación configurada por el administrador de Picsou.",
@@ -1168,7 +1283,8 @@
       "wiseJarsFailed": "Falló la última sincronización de tus Jars de Wise.",
       "wiseJarsOpen": "Abrir Wise Jars",
       "proBadge": "Pro",
-      "proBadgeTitle": "Cuenta de empresa — este banco solo atiende a clientes profesionales"
+      "proBadgeTitle": "Cuenta de empresa — este banco solo atiende a clientes profesionales",
+      "proDescription": "Cuentas de empresa"
     },
     "tr": {
       "title": "Trade Republic",
@@ -1239,7 +1355,7 @@
         "openPositions": "En la sección Open Positions, elige la opción Summary y marca al menos estos campos: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price y Level Of Detail.",
         "accountInformation": "En la sección Account Information, marca Account ID, Currency y Date Opened (inicio del historial de operaciones). La divisa base de la cuenta debe ser el euro.",
         "trades": "Para importar también el historial de operaciones, añade la sección Trades con la opción Execution y marca al menos: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Trade ID, Orig Trade ID, Trade Date, Buy/Sell, Quantity, Trade Price, IB Commission, IB Commission Currency, Net Cash y Level Of Detail. Sin ella, solo se sincronizan las posiciones actuales.",
-        "cashReport": "Para incluir el efectivo de la cuenta, añade la sección Cash Report con la opción Base Currency Summary y al menos Currency y Ending Cash. Sin ella, la cuenta solo vale sus posiciones.",
+        "cashReport": "Para incluir el efectivo de la cuenta, añade la sección Cash Report con las opciones Base Currency Summary y Breakout by Day, y al menos Currency, From Date, To Date y Ending Cash. Breakout by Day permite que el historial cuente el efectivo de cada día. Sin la sección, la cuenta solo vale sus posiciones.",
         "delivery": "Al final de la página, elige el formato XML y el periodo Last Business Day, sin desglose por día (Breakout by Day en No). Guarda y anota el identificador de la consulta (Query ID) que aparece en la lista.",
         "token": "En la misma página, en Flex Web Service Configuration, activa el servicio y genera un token. Por defecto, IBKR lo hace caducar a las 6 horas: en Expires After, elige una duración larga (hasta un año) para que la sincronización diaria siga funcionando, y genera uno nuevo antes de que caduque. Después pega el token y el ID de la consulta Flex en el formulario de Picsou."
       }
@@ -1382,7 +1498,7 @@
       "evmHint": "Una sola dirección, todas las cadenas EVM — Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base y Avalanche."
     },
     "visibility": {
-      "title": "Todas las cuentas actuales",
+      "title": "Cuentas visibles",
       "description": "Elige qué cuentas aparecen en la aplicación. Una cuenta oculta sigue sincronizándose con normalidad — solo se retira de la pantalla.",
       "manualGroup": "Manual"
     },
@@ -1542,6 +1658,7 @@
       "syncAll": "Sincronizar todo",
       "syncing": "Sincronizando...",
       "noConnections": "Sin conexiones de sincronización activas",
+      "lastSuccess": "Última sincronización correcta",
       "lastSync": "Última sincronización",
       "openFinary": "Abrir la página de Finary para sincronizar",
       "sessionExpired": "Sesión caducada",
@@ -1616,7 +1733,7 @@
       "disconnectConfirmAction": "Borrar la sesión guardada",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza bajo demanda tus cuentas corrientes, Livret A, LDDS, PEL, LEP, PER (con sus fondos cuando el detalle del asegurador está disponible), seguro de vida, préstamos personales y tarjetas de Caisse d'Epargne. Solo se guardan la sesión y tu identificador, cifrados; nunca tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
+      "scope": "Sincroniza tus cuentas corrientes, Livret A, LDDS, PEL, LEP, PER (con sus fondos cuando el detalle del asegurador está disponible), seguro de vida, préstamos personales y tarjetas de Caisse d'Epargne. Picsou sincroniza estas cuentas a las horas programadas mientras la sesión siga activa. Si caduca, vuelve a iniciar sesión. Picsou cifra la sesión y tu identificador y nunca guarda tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
       "notice": {
         "neverStored": "Picsou nunca ve ni guarda tu contraseña. La pulsas tú mismo en el teclado del banco; solo se envían las posiciones de las teclas, una única vez.",
         "noRetry": "Picsou nunca reintenta un inicio de sesión. Si falla, no se vuelve a enviar nada hasta que envíes el formulario tú mismo.",
@@ -1671,7 +1788,7 @@
       "disconnectConfirmAction": "Borrar la sesión guardada",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza bajo demanda tus cuentas corrientes, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósitos a plazo, participaciones sociales, PER y préstamos personales e hipotecarios de Banque Populaire. Solo se guardan la sesión y tu identificador, cifrados; nunca tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
+      "scope": "Sincroniza tus cuentas corrientes, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósitos a plazo, participaciones sociales, PER y préstamos personales e hipotecarios de Banque Populaire. Picsou sincroniza estas cuentas a las horas programadas mientras la sesión siga activa. Si caduca, vuelve a iniciar sesión. Picsou cifra la sesión y tu identificador y nunca guarda tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
       "notice": {
         "neverStored": "Picsou nunca ve ni guarda tu contraseña. La pulsas tú mismo en el teclado del banco; solo se envían las posiciones de las teclas, una única vez.",
         "noRetry": "Picsou nunca reintenta un inicio de sesión. Si falla, no se vuelve a enviar nada hasta que envíes el formulario tú mismo.",
@@ -1725,7 +1842,7 @@
       "disconnectConfirmAction": "Borrar la sesión guardada",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza bajo demanda tu cuenta corriente y tus libretas (Livret A, LDDS, LEP, Compte sur livret) de La Banque Postale. Solo se guarda la sesión, cifrada.",
+      "scope": "Picsou sincroniza tu cuenta corriente y tus libretas (Livret A, LDDS, LEP, Compte sur livret) de La Banque Postale a petición y a las horas programadas mientras la sesión siga activa. Cuando caduque, vuelve a iniciar sesión y confirma el acceso en la aplicación del banco.",
       "notice": {
         "neverStored": "Picsou nunca ve ni guarda tu contraseña. Pulsas tus seis cifras tú mismo en el teclado mezclado del banco; solo se envían las posiciones de las teclas, una única vez.",
         "noRetry": "Picsou nunca reintenta un inicio de sesión. Si falla, no se vuelve a enviar nada hasta que envíes el formulario tú mismo.",
@@ -1765,11 +1882,13 @@
     },
     "degiro": {
       "title": "DEGIRO",
+      "scope": "Picsou actualiza tu cartera a las horas programadas mientras la sesión siga activa. Si DEGIRO la cierra antes de la próxima sincronización, vuelve a iniciar sesión.",
       "username": "Usuario",
       "password": "Contraseña",
       "totpCode": "Código del autenticador",
       "connect": "Conectar",
       "sync": "Sincronizar",
+      "syncing": "Sincronizando…",
       "clearSession": "Desconectar",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
@@ -2113,7 +2232,7 @@
       "clearSession": "Desconectar",
       "noSession": "Ninguna sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza las participaciones SCPI de su cuenta Sofidy, al precio de reembolso. Un fondo sin cuenta recibe una, o se vincula a la cuenta SCPI con el mismo nombre.",
+      "scope": "A las horas programadas, Picsou actualiza tus participaciones de SCPI de Sofidy al precio de reembolso si la sesión sigue activa. Cuando caduque, vuelve a iniciar sesión con el código que recibas por correo electrónico. Si un fondo no tiene cuenta, Picsou busca una cuenta SCPI del mismo nombre o crea una.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espere, por favor.",
         "invalidCredentials": "Código de asociado o contraseña de Sofidy no válidos.",
@@ -2129,6 +2248,38 @@
         "formatChanged": "El formato del sitio de Sofidy ha cambiado. Se han conservado sus datos existentes.",
         "invalidData": "Sofidy ha devuelto datos incoherentes. Se han conservado sus datos existentes.",
         "serverError": "No se ha podido conectar con Sofidy. Inténtelo de nuevo."
+      }
+    },
+    "premiereBrique": {
+      "title": "La Première Brique",
+      "login": "Correo electrónico",
+      "password": "Contraseña",
+      "otpCode": "Código de seguridad",
+      "otpPrompt": "La Première Brique no pide ningún código.",
+      "appValidationPrompt": "La Première Brique no pide ninguna validación.",
+      "appValidationHint": "Esta página se actualiza sola.",
+      "connect": "Conectar",
+      "connecting": "Conectando…",
+      "validate": "Validar",
+      "validating": "Validando…",
+      "sync": "Sincronizar",
+      "queued": "Sincronización en cola…",
+      "syncing": "Sincronizando…",
+      "syncSuccess": "Sincronización de La Première Brique completada.",
+      "clearSession": "Desconectar",
+      "noSession": "Ninguna sesión activa",
+      "sessionActive": "Sesión activa",
+      "scope": "Sincroniza sus préstamos de La Première Brique (capital pendiente, una cuenta por préstamo), sus suscripciones a proyectos aún en financiación y el saldo de su monedero. Una cuenta abierta con Google, Apple o LinkedIn necesita antes una contraseña: créela con «Mot de passe oublié» en el sitio de La Première Brique.",
+      "errors": {
+        "tooManyAttempts": "Demasiados intentos. Espere un momento.",
+        "invalidCredentials": "Correo o contraseña de La Première Brique incorrectos.",
+        "captchaBlocked": "La verificación antirrobot de La Première Brique bloqueó el acceso (conexión o lectura de la cartera). Vuelva a intentarlo más tarde.",
+        "appValidationTimeout": "La conexión no se confirmó a tiempo. Vuelva a empezar.",
+        "sessionExpired": "La sesión de La Première Brique ha caducado. Vuelva a conectarse.",
+        "portfolioIncomplete": "Los préstamos y el calendario de La Première Brique no coinciden. Se han conservado sus datos existentes.",
+        "formatChanged": "El formato del sitio de La Première Brique ha cambiado. Se han conservado sus datos existentes.",
+        "invalidData": "La Première Brique ha devuelto datos incoherentes. Se han conservado sus datos existentes.",
+        "serverError": "No se puede conectar con La Première Brique. Vuelva a intentarlo."
       }
     },
     "louve": {
@@ -2272,18 +2423,49 @@
         "fetching": "Sesión iniciada — recuperando tus cuentas…"
       }
     },
-    "searchPlaceholder": "Buscar un banco, bróker o importación...",
+    "searchPlaceholder": "Buscar un banco, bróker o importación…",
     "categoriesLabel": "Categorías de sincronización",
     "categories": {
-      "all": "Todo",
       "banks": "Bancos",
       "investing": "Bolsa y Ahorro",
       "cryptoAndWealth": "Cripto y Patrimonio",
-      "imports": "Importaciones y Visibilidad"
+      "imports": "Importar desde otra aplicación",
+      "yourAccounts": "Tus cuentas"
     },
     "disconnectSessionConfirm": "¿Desconectar esta sesión? Las cuentas ya importadas se conservan, pero dejarán de actualizarse automáticamente."
   },
   "settings": {
+    "install": {
+      "action": "Instalar Picsou",
+      "mobile": "Abre Picsou desde tu pantalla de inicio.",
+      "desktop": "Abre Picsou en su propia ventana.",
+      "https": "Abre Picsou con una dirección HTTPS cuyo certificado sea de confianza para este dispositivo y vuelve a intentarlo.",
+      "ios": [
+        "En Safari, toca <strong>Compartir</strong>.",
+        "Elige <strong>Añadir a pantalla de inicio</strong>.",
+        "Activa <strong>Abrir como app web</strong> si aparece la opción y toca <strong>Añadir</strong>."
+      ],
+      "android": [
+        "En Chrome, abre el menú <strong>Más</strong>.",
+        "Toca <strong>Instalar y crear acceso directo</strong> o <strong>Añadir a pantalla de inicio</strong>.",
+        "Elige <strong>Instalar</strong> y confirma."
+      ],
+      "edge": [
+        "Abre esta página en <strong>Microsoft Edge</strong>.",
+        "Haz clic en el icono de instalación de la barra de direcciones. También puedes abrir <strong>Más herramientas</strong> y luego <strong>Aplicaciones</strong> en el menú de Edge.",
+        "Elige <strong>Instalar</strong> y confirma."
+      ],
+      "chrome": [
+        "En Chrome, abre el menú <strong>Más</strong>.",
+        "Elige <strong>Enviar, guardar y compartir</strong> y luego <strong>Instalar página como aplicación</strong>.",
+        "Confirma con <strong>Instalar</strong>."
+      ],
+      "mac": [
+        "Abre esta página en <strong>Safari</strong>.",
+        "En el menú <strong>Archivo</strong>, elige <strong>Añadir al Dock</strong>.",
+        "Haz clic en <strong>Añadir</strong>."
+      ]
+    },
     "title": "Ajustes",
     "appearance": "Apariencia",
     "language": "Idioma",
@@ -2456,10 +2638,10 @@
       "sync": "Sincronización",
       "security": "Seguridad",
       "api": "API y Apps",
-      "system": "Espacio y Sistema"
+      "system": "Espacio y Sistema",
+      "budget": "Presupuesto"
     },
     "sync": {
-      "connections": "Conexiones bancarias",
       "connectionsDescription": "Añadir un banco, un bróker o una importación, y volver a conectar una conexión caducada.",
       "syncNow": "Sincronizar ahora",
       "syncNowDescription": "Actualizar todas sus cuentas y ver cuáles necesitan que vuelva a conectarse."
@@ -3439,9 +3621,12 @@
     "details": {
       "title": "Características",
       "costBasis": "Coste total",
-      "currentValue": "Valor actual",
-      "gain": "Plusvalía",
-      "coOwnedNote": "Posees el {{percent}} de este inmueble. Los totales solo cuentan tu parte."
+      "coOwnedNote": "Posees el {{percent}} de este inmueble. Los totales solo cuentan tu parte.",
+      "yourShare": "Su parte",
+      "gainHelp": "Cuánto vale el inmueble por encima de su precio de compra, gastos de adquisición incluidos. Solo es suya cuando vende.",
+      "netHelp": "Lo que es suyo: el valor del inmueble menos el préstamo que queda por pagar.",
+      "surfaceArea": "Superficie habitable",
+      "edit": "Editar las características"
     },
     "valuation": {
       "title": "Valoración",
@@ -3476,35 +3661,30 @@
         "GEOCODING_FAILED": "No se pudo localizar la dirección. Revísala e inténtalo de nuevo.",
         "NO_COMPARABLE_DATA": "No hay transacciones comparables en este municipio.",
         "PROVIDER_UNAVAILABLE": "El servicio de datos no está disponible temporalmente. Se conserva el valor anterior."
-      }
+      },
+      "lastValued": "Última estimación el {{date}}",
+      "applied": "El valor del inmueble se ha actualizado."
     },
     "financing": {
       "title": "Financiación",
-      "gross": "Valor bruto",
-      "debt": "Capital pendiente",
-      "net": "Valor neto",
-      "equityShare": "El {{pct}} del inmueble es realmente tuyo"
+      "until": "hasta {{date}}"
     },
     "summary": {
-      "title": "Patrimonio inmobiliario",
-      "gross": "Bruto",
-      "debt": "Deuda",
-      "net": "Neto",
-      "gain": "Plusvalía",
-      "loanToValue": "Ratio de endeudamiento: {{pct}} del valor de los inmuebles",
-      "rentalIncome": "Ingresos por alquiler mensuales:"
+      "net": "Valor neto",
+      "debtShare": "{{pct}} del valor",
+      "netHelpLabel": "¿Qué es el valor neto?",
+      "netHelp": "Lo que es suyo: el valor de sus inmuebles menos el préstamo que queda por pagar.",
+      "gainHelp": "Cuánto valen sus inmuebles por encima de su precio de compra, gastos de adquisición incluidos. Solo es suya cuando vende.",
+      "monthlyRent": "Alquiler al mes"
     },
     "ownership": {
       "title": "Reparto de propiedad",
+      "edit": "Editar el reparto",
       "hint": "Indica la parte de cada miembro. Cada uno solo cuenta su parte en su patrimonio.",
       "total": "Total asignado",
       "overAllocated": "La suma supera el 100 %.",
       "unassigned": "El {{percent}} no está asignado a nadie: esa parte se considera fuera de Picsou y no cuenta en el patrimonio de nadie.",
       "saveError": "No se pudo guardar el reparto"
-    },
-    "chart": {
-      "title": "Evolución de la estimación",
-      "costBasis": "Coste total"
     },
     "adjustments": {
       "NO_ELEVATOR": "Planta alta sin ascensor",
@@ -3529,7 +3709,7 @@
       "EXTRA_BATHROOMS": "Más de un baño"
     },
     "add": {
-      "source": "Inmobiliario",
+      "source": "Inmueble",
       "title": "Añadir un inmueble",
       "action": "Añadir un inmueble",
       "submit": "Crear el inmueble",
@@ -3543,7 +3723,8 @@
       "feesHint": "Los gastos forman el coste total: la plusvalía se mide sobre ese total, no solo sobre el precio de compra.",
       "notEstimable": "Este tipo de inmueble no tiene un precio por m² fiable; su valor se introduce manualmente.",
       "error": "No se pudo crear el inmueble"
-    }
+    },
+    "estimatedValue": "Valor estimado"
   },
   "export": {
     "sheet": {
@@ -3684,7 +3865,6 @@
     }
   },
   "transactions": {
-    "detail": "Transaction detail",
     "account": "Account",
     "filterFrom": "From",
     "filterTo": "To",
@@ -3698,15 +3878,12 @@
   },
   "budget": {
     "surtitle": "FINANCES",
-    "title": "Budget & Cashflow",
+    "title": "Presupuesto",
     "tab": {
-      "overview": "Overview",
-      "envelopes": "Envelopes",
-      "cashflow": "Cashflow",
-      "recurring": "Recurring",
-      "categorize": "To categorize",
-      "transactions": "Transactions",
-      "manage": "Manage"
+      "envelopes": "Sobres",
+      "recurring": "Recurrentes",
+      "transactions": "Movimientos",
+      "thisMonth": "Este mes"
     },
     "a11y": {
       "edit": "Edit {{name}}",
@@ -3732,7 +3909,9 @@
       "cycle": "Cycle",
       "ytd": "Year",
       "prev": "Previous period",
-      "next": "Next period"
+      "next": "Next period",
+      "label": "Periodo",
+      "dates": "Fechas"
     },
     "asset": {
       "current": "Checking",
@@ -3740,39 +3919,57 @@
       "investment": "Investment",
       "other": "Other"
     },
+    "outlook": {
+      "title": "Disponible para gastar",
+      "titlePast": "Sobrante del ciclo",
+      "helpLabel": "Cómo se calcula este importe",
+      "help": "Tus ingresos del ciclo, menos tus gastos, el dinero que has ahorrado y el que has enviado a cuentas que Picsou no ve, más los pagos recurrentes previstos antes de que termine el ciclo. Las transferencias entre tus cuentas corrientes no cuentan.",
+      "leftBy": "Lo que te quedará el {{date}}, una vez hechos los pagos conocidos.",
+      "shortBy": "Lo que te faltará el {{date}}, una vez hechos los pagos conocidos.",
+      "wasLeft": "Lo que te quedaba al final del ciclo, el {{date}}.",
+      "wasShort": "Lo que te faltó al final del ciclo, el {{date}}.",
+      "income": "Ingresado",
+      "expense": "Gastado",
+      "saved": "Ahorrado",
+      "withdrawn": "Sacado del ahorro",
+      "sentOut": "Enviado a otras cuentas",
+      "receivedIn": "Recibido de otras cuentas",
+      "upcoming": "Pagos previstos",
+      "upcomingCount_zero": "Ninguno hasta el {{date}}",
+      "upcomingCount_one": "{{count}} hasta el {{date}}",
+      "upcomingCount_other": "{{count}} hasta el {{date}}"
+    },
     "overview": {
-      "netThisCycle": "Net this cycle",
-      "incomeVsExpense": "{{income}} de ingresos y {{expense}} de gastos",
       "envelopes": "Envelopes",
-      "onTrack": "Everything on track",
-      "overBudget_one": "{{count}} envelope over budget",
-      "overBudget_other": "{{count}} envelopes over budget",
-      "upcoming30": "Upcoming (30 d)",
-      "upcomingCount_one": "{{count}} payment due",
-      "upcomingCount_other": "{{count}} payments due",
-      "investable": "Savings & invest.",
-      "contributedThisCycle": "{{amount}} aportados en este ciclo",
-      "toCategorize_one": "{{count}} transaction to categorize",
-      "toCategorize_other": "{{count}} transactions to categorize",
-      "topEnvelopes": "Most-used envelopes",
-      "pastPeriodNote": "Envelope budgets and upcoming charges always reflect the current cycle.",
+      "toCategorize_one": "{{count}} movimiento por categorizar",
+      "toCategorize_other": "{{count}} movimientos por categorizar",
+      "pastPeriodNote": "Los sobres y los próximos pagos solo se muestran para el ciclo en curso.",
       "error": "Couldn't load the overview.",
-      "capitalIncome": "Ingresos de capital por venir",
-      "capitalIncomeGross": "Importes brutos estimados",
-      "capitalIncomeEmpty": "Ningún ingreso de capital previsto en los próximos 60 días.",
-      "reinvested": "Reinvertido",
       "staysInEnvelope": "Permanece en la envoltura",
-      "capitalizedOutside": "capitalizados, fuera del presupuesto"
+      "envelopeOver": "Superado en {{amount}}",
+      "envelopeLeft": "Quedan {{amount}}",
+      "envelopesError": "No se han podido cargar los sobres.",
+      "noEnvelopes": "Aún no hay sobres. Un sobre fija un límite de gasto para una categoría.",
+      "envelopesSpent": "{{spent}} gastados de {{limit}} previstos en este ciclo.",
+      "allEnvelopes": "Ver todo",
+      "dues": "Próximos pagos",
+      "duesUntil": "Hasta el {{date}}",
+      "noDues": "No hay pagos conocidos hasta el {{date}}.",
+      "moreDues_one": "Y {{count}} más antes de que termine el ciclo.",
+      "moreDues_other": "Y {{count}} más antes de que termine el ciclo.",
+      "dividendsAhead": "{{amount}} de rentas del capital previstas hasta el {{date}}",
+      "dividendsHelpLabel": "Sobre las rentas del capital",
+      "dividendsHelp": "Dividendos y distribuciones de SCPI estimados, antes de impuestos. Suelen ingresarse en una cuenta de valores y no cuentan en el importe disponible. El detalle está en la página de cada cuenta."
     },
     "cashflow": {
-      "income": "Income",
-      "expense": "Expense",
-      "net": "Net"
+      "income": "Ingresos",
+      "expense": "Gastos",
+      "net": "Saldo neto"
     },
     "flow": {
       "subtitle": "How your money moves.",
-      "diagram": "This cycle's flow",
-      "breakdown": "Where your money goes",
+      "diagram": "Flujo de este ciclo",
+      "breakdown": "Adónde va tu dinero",
       "inflows": "In",
       "outflows": "Distribución de ingresos",
       "empty": "No flow to show for this period.",
@@ -3781,9 +3978,9 @@
       "colDirection": "Direction",
       "colName": "Item",
       "colAmount": "Amount",
-      "transactionsCount_one": "{{count}} transaction",
-      "transactionsCount_other": "{{count}} transactions",
-      "includeTransfers": "Ahorro y transferencias",
+      "transactionsCount_one": "{{count}} movimiento",
+      "transactionsCount_other": "{{count}} movimientos",
+      "includeTransfers": "Incluir ahorro y transferencias",
       "node": {
         "hub": "Budget",
         "incomeOther": "Other income",
@@ -3798,7 +3995,11 @@
         "transferOut": "Transferencias salientes",
         "transferIn": "Transferencias entrantes",
         "withdrawalAccount": "Retiro · {{name}}"
-      }
+      },
+      "diagramYtd": "Flujo del año",
+      "breakdownEmpty": "Ningún gasto en este periodo.",
+      "showDiagram": "Mostrar el diagrama",
+      "hideDiagram": "Ocultar el diagrama"
     },
     "detail": {
       "back": "Back to spending",
@@ -3838,6 +4039,9 @@
     "recurring": {
       "detect": "Detect",
       "add": "Add",
+      "edit": "Editar pago recurrente",
+      "showAmount": "Mostrar importe",
+      "hideAmount": "Ocultar importe",
       "subtitle": "Subscriptions and recurring payments.",
       "series": "Suscripciones y recurrentes",
       "upcoming": "Upcoming payments",
@@ -3897,7 +4101,6 @@
       "deleteDescription": "¿Eliminar «{{name}}»? Las transacciones asociadas se conservan."
     },
     "categorize": {
-      "subtitle": "Assign a category to unclassified transactions.",
       "recategorize": "Re-categorize",
       "recategorized_one": "{{count}} operación categorizada automáticamente.",
       "recategorized_other": "{{count}} operaciones categorizadas automáticamente.",
@@ -3905,25 +4108,23 @@
       "categorizeAi": "Categorize with AI",
       "aiSuggested": "IA: {{name}} · {{confidence}}",
       "selectCategory": "Pick a category",
-      "assign": "Assign",
       "empty": "Everything is categorized",
       "emptyHint": "New transactions to classify will appear here.",
       "error": "Couldn't load transactions to categorize.",
       "aiProgress": "AI categorizing… {{processed}}/{{total}}",
       "aiDone": "AI done: {{applied}} applied, {{suggested}} suggested",
       "createRule": "Create rule",
-      "editRule": "Edit rule",
       "manageRules": "Gestionar reglas",
       "configureAi": "Configurar IA",
       "aiSettings": "Ajustes de IA",
       "enableAdvancedMode": "Activar el modo avanzado",
       "enableAdvancedModeHint": "Necesario para configurar la categorización con IA",
-      "searchPlaceholder": "Buscar operaciones...",
-      "incoming": "Entrada",
-      "outgoing": "Salida",
       "incomeGroup": "Ingresos",
       "expenseGroup": "Gastos",
-      "automate": "Automatizar"
+      "automate": "Automatizar",
+      "transferGroup": "Ahorro y transferencias",
+      "ruleCreated": "Regla creada: las operaciones que coincidan irán a {{category}}.",
+      "ruleHint": "Las operaciones cuya descripción contenga las palabras elegidas irán a {{category}}."
     },
     "category": {
       "title": "Categories",
@@ -3963,18 +4164,20 @@
         "keywords_all": "All words (AND)",
         "keywords_any": "Any word (OR)"
       },
-      "wordPickerTitle": "Select words to match",
-      "matchMode": "Match mode",
-      "matchAll": "All words (AND)",
-      "matchAny": "Any word (OR)",
-      "previewLoading": "Loading preview…",
-      "previewCount_one": "{{count}} transaction will change",
-      "previewCount_other": "{{count}} transactions will change",
-      "previewCapped": "Showing first 200 of {{count}} matches",
-      "createRule": "Create rule",
-      "ruleActive": "Rule: {{pattern}}",
+      "wordPickerTitle": "Palabras del concepto que reconocer",
+      "matchMode": "El concepto debe contener",
+      "matchAll": "Todas estas palabras",
+      "matchAny": "Una de estas palabras",
+      "previewLoading": "Buscando las operaciones afectadas…",
+      "previewCount_one": "{{count}} operación más coincide",
+      "previewCount_other": "{{count}} operaciones más coinciden",
+      "previewCapped": "Las 200 primeras de {{count}}",
       "deleteTitle": "Eliminar regla",
-      "deleteDescription": "¿Eliminar la regla «{{pattern}}»? Las transacciones ya categorizadas no se modifican."
+      "deleteDescription": "¿Eliminar la regla «{{pattern}}»? Las transacciones ya categorizadas no se modifican.",
+      "previewCount_zero": "Por ahora no coincide ninguna otra operación",
+      "previewList": "Operaciones que la regla clasificará",
+      "confirm": "Crear la regla",
+      "previewHint": "Desmarque las que no deben ir a {{category}}."
     },
     "settings": {
       "cycleTitle": "Payday",
@@ -3985,7 +4188,7 @@
       "logoHint": "Descarga en línea, a través de tu servidor Picsou, los logos de marcas y bancos en lugar de las iniciales. Desactivado por defecto y puramente visual.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
-      "aiAvailableHint": "Ejecútela desde «Automatizar» en la pestaña Por categorizar. Solo trata las operaciones que sus reglas no reconocieron.",
+      "aiAvailableHint": "Ejecútela desde «Automatizar», en los movimientos por categorizar del Presupuesto. Solo trata los movimientos que sus reglas no reconocieron.",
       "aiMissingAdmin": "No hay ninguna IA configurada. Configure una para categorizar las operaciones restantes.",
       "aiMissingMember": "No hay ninguna IA configurada en este Picsou. El administrador puede añadir una.",
       "aiHint": "Let a model suggest categories for the merchants your rules and the brand list don't recognize. Off by default; it only runs on transactions left uncategorized.",
@@ -4002,7 +4205,34 @@
       },
       "aiThresholdLabel": "Confidence threshold",
       "aiThresholdHint": "Below this, the AI leaves a suggestion instead of applying the category.",
-      "error": "No se pudieron cargar los ajustes."
+      "error": "No se pudieron cargar los ajustes.",
+      "preferencesTitle": "Preferencias del presupuesto"
+    },
+    "transactions": {
+      "shown": "Movimientos mostrados",
+      "all": "Todos",
+      "toReview": "Por categorizar",
+      "toReviewCount_one": "{{count}} movimiento por categorizar",
+      "toReviewCount_other": "{{count}} movimientos por categorizar"
+    },
+    "operations": {
+      "date": "Fecha",
+      "operation": "Movimiento",
+      "amount": "Importe",
+      "categoryOf": "Categoría de {{label}}",
+      "count_one": "{{count}} movimiento",
+      "count_other": "{{count}} movimientos",
+      "selected_one": "{{count}} seleccionado",
+      "selected_other": "{{count}} seleccionados",
+      "total": "Total",
+      "clearSelection": "Quitar la selección",
+      "bulkActions": "Acciones sobre la selección",
+      "fileAs": "Clasificar en…",
+      "filed": "{{label}} clasificado en {{category}}",
+      "filedMany_one": "{{count}} movimiento clasificado en {{category}}",
+      "filedMany_other": "{{count}} movimientos clasificados en {{category}}",
+      "undone": "Cambio deshecho",
+      "showMore": "Mostrar {{count}} más"
     }
   },
   "oauthConsent": {
@@ -4034,7 +4264,8 @@
     "subAccountsCount_other": "{{count}} subcuentas"
   },
   "savings": {
-    "configSection": "Savings configuration",
+    "configSection": "Configuración de la cuenta de ahorro",
+    "rateTab": "Tipo e intereses",
     "product": "Product",
     "products": {
       "LIVRET_A": "Livret A",
@@ -4059,9 +4290,9 @@
     "projectionFullYear": "Full year estimate",
     "projectionNextCapitalization": "Next capitalization",
     "projectionDisclaimer": "This is an estimate. The bank's annual credit is authoritative.",
-    "suggestionsBanner_one": "{{count}} savings account to configure",
-    "suggestionsBanner_other": "{{count}} savings accounts to configure",
-    "configureSavings": "Configure"
+    "suggestionsBanner_one": "{{count}} cuenta de ahorro por configurar",
+    "suggestionsBanner_other": "{{count}} cuentas de ahorro por configurar",
+    "configureSavings": "Configurar"
   },
   "activation": {
     "title": "Activa tu cuenta",
@@ -4130,10 +4361,10 @@
     "checkUpdates": "Buscar actualizaciones",
     "howToUpdate": "Cómo actualizar",
     "updateInstructions": "Para actualizar tu instancia de Docker, ejecuta:",
-    "copied": "Copiado",
-    "copy": "Copiar",
-    "cardTitle": "Descubre Picsou {{version}}",
-    "seeMore": "Ver todo en GitHub"
+    "seeMore": "Ver todo en GitHub",
+    "cardLabel": "Novedades · {{version}}",
+    "readMore": "Leer más",
+    "dismiss": "Ocultar hasta la próxima versión"
   },
   "desktop": {
     "unavailable": "No en la app de escritorio",

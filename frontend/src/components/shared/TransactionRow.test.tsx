@@ -160,3 +160,22 @@ describe('TransactionRow keyboard activation', () => {
     expect(event.defaultPrevented).toBe(false)
   })
 })
+
+describe('TransactionRow account name', () => {
+  const row = { ...tx(-12), accountName: 'Main account', category: 'Groceries' }
+
+  it('names the account beside the category on a list spanning accounts', () => {
+    render(<TransactionRow transaction={row} />)
+    expect(screen.getByText('Main account, Groceries')).toBeInTheDocument()
+  })
+
+  it("leaves it off on the account's own page, and the line too when nothing else is left", () => {
+    const { unmount } = render(<TransactionRow transaction={row} hideAccount />)
+    expect(screen.getByText('Groceries')).toBeInTheDocument()
+    expect(screen.queryByText(/Main account/)).not.toBeInTheDocument()
+    unmount()
+
+    const { container } = render(<TransactionRow transaction={{ ...row, category: null }} hideAccount />)
+    expect(container.querySelectorAll('p')).toHaveLength(1)
+  })
+})

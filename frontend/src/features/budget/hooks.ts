@@ -147,9 +147,32 @@ export function useCategorize() {
   return useInvalidatingMutation({
     mutationFn: ({ id, data }: { id: number; data: CategorizeRequest }) =>
       budgetApi.categorize(id, data),
-    // Categorizing a transaction moves money into envelopes/cashflow, may learn a rule,
-    // and updates the category badges shown in cached account transaction ledgers.
+    // This covers the rule list, budget totals and transaction badges on every page.
+    // A second invalidation in the caller would restart the active requests.
     onSuccess: () => {
+      void invalidateAccountTransactions(queryClient)
+    },
+    invalidates: [ROOT, ['dashboard']],
+  })
+}
+
+/**
+ * Files several operations at once, or puts them back with `categoryId: null`: the Operations
+ * table's own changes, its bulk action and every undo. The batch refreshes once, and does so even
+ * when one request failed, since the others may have gone through before it.
+ */
+export function useCategorizeMany() {
+  const queryClient = useQueryClient()
+  return useInvalidatingMutation({
+    mutationFn: async (items: readonly { id: number; categoryId: number | null }[]) => {
+      const results = await Promise.allSettled(
+        items.map((item) => budgetApi.categorize(item.id, { categoryId: item.categoryId, createRule: false })),
+      )
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+      if (failed) throw failed.reason
+    },
+    when: 'settled',
+    onSettled: () => {
       void invalidateAccountTransactions(queryClient)
     },
     invalidates: [ROOT, ['dashboard']],
@@ -311,15 +334,23 @@ export function useRecurringCalendar(horizonDays = 60) {
   })
 }
 
+// The activity feed is computed from the current series (label, amount, status), so every
+// series mutation can change it: an edit renames or reprices an entry, a delete or ignore
+// removes one. Refresh it with the list and the calendar, as detect and undo already do.
 function useRecurringMutation<TArgs>(fn: (args: TArgs) => Promise<unknown>) {
   return useInvalidatingMutation({
     mutationFn: fn,
-    invalidates: [['budget', 'recurring'], ['budget', 'calendar']],
+    invalidates: [['budget', 'recurring'], ['budget', 'calendar'], ['budget', 'activity']],
   })
 }
 
 export function useCreateRecurring() {
   return useRecurringMutation((data: RecurringSeriesRequest) => budgetApi.createRecurring(data))
+}
+
+export function useUpdateRecurring() {
+  return useRecurringMutation(({ id, data }: { id: number; data: RecurringSeriesRequest }) =>
+    budgetApi.updateRecurring(id, data))
 }
 
 export function useConfirmRecurring() {
@@ -368,6 +399,8 @@ export function useTransactions(params: {
   return useQuery({
     queryKey: ['budget', 'transactions', params],
     queryFn: () => budgetApi.searchTransactions(params.from, params.to, params.accountId, params.categoryId),
+    // The Operations tab knows its range only once the member's cycle start day has loaded.
+    enabled: params.from !== '' && params.to !== '',
     staleTime: QUERY_STALE_TIMES.budget,
   })
 }

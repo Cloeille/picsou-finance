@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import { Toaster } from '@/components/shared/Toaster'
 import { applyTheme } from '@/lib/theme'
+import indexCss from '@/index.css?raw'
 
 function setOsDarkMode(dark: boolean) {
   vi.stubGlobal('matchMedia', (query: string) => ({
@@ -74,5 +75,20 @@ describe('Toaster theme', () => {
 
     await act(async () => applyTheme('system'))
     await waitFor(() => expect(toaster).toHaveAttribute('data-sonner-theme', 'dark'))
+  })
+})
+
+describe('Toaster placement', () => {
+  // The tab bar of phones and tablets is fixed to the bottom below 1024 px; Sonner's own 16 and
+  // 24 px offsets put a notice, and its Undo button, over the bar's labels.
+  it('keeps notices above the tab bar below 1024 px', async () => {
+    const toaster = await renderToaster()
+    const style = toaster?.getAttribute('style') ?? ''
+    expect(style).toContain('--offset-bottom: var(--picsou-toast-bottom)')
+    expect(style).toContain('--mobile-offset-bottom: var(--picsou-toast-bottom-phone)')
+
+    const css = indexCss.replace(/\s+/g, ' ')
+    expect(css).toMatch(/@media \(width < 64rem\) \{ :root \{ --picsou-toast-bottom: calc\(3\.5rem \+ 1px \+ 1rem \+ env\(safe-area-inset-bottom\)\);/)
+    expect(css).toContain('--picsou-toast-bottom-phone: var(--picsou-toast-bottom);')
   })
 })

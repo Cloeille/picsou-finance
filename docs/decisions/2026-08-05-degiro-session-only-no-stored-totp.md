@@ -1,7 +1,7 @@
 # ADR: DEGIRO integration stores only the session, never the TOTP secret
 
 > Date: 2026-08-05
-> Status: ✅ Active
+> Status: ✅ Active. The [scheduled import decision](2026-12-14-scheduled-sidecars.md#short-lived-sessions) replaces the manual-only scheduling rule.
 
 ## Context
 

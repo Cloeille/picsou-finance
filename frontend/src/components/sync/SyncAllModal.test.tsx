@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
+import { SIDECAR_PROVIDER_TO_CONNECTOR_ID } from '@/lib/connector-report'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
 const { apiGet, apiPost, apiDelete, navigate } = vi.hoisted(() => ({
@@ -48,8 +49,9 @@ const TR_ACCOUNT = {
 }
 
 /** Routes every GET the modal's status hooks fire; TR session is inactive. */
-function mockStatusEndpoints(exchanges: unknown[] = []) {
+function mockStatusEndpoints(exchanges: unknown[] = [], sidecars?: Map<string, unknown>) {
   apiGet.mockImplementation((url: string) => {
+    if (sidecars?.has(url)) return Promise.resolve({ data: sidecars.get(url) })
     switch (url) {
       case '/sync/status':
         return Promise.resolve({ data: banksFixture })
@@ -313,7 +315,7 @@ describe('SyncAllModal Trade Republic inline auth', () => {
 
     renderModal()
     const trRow = (await screen.findByText('Trade Republic')).closest('[data-slot="card"]') as HTMLElement
-    fireEvent.click(within(trRow).getByRole('button'))
+    fireEvent.click(within(trRow).getByRole('button', { name: /sync\.tr\.connect/ }))
 
     expect(await screen.findByTestId('tr-modal-masked-phone')).toHaveTextContent('+33 * ** ** ** 78')
     expect(screen.queryByLabelText('sync.tr.phone')).not.toBeInTheDocument()
@@ -331,7 +333,7 @@ describe('SyncAllModal Trade Republic inline auth', () => {
 
     renderModal()
     const trRow = (await screen.findByText('Trade Republic')).closest('[data-slot="card"]') as HTMLElement
-    fireEvent.click(within(trRow).getByRole('button'))
+    fireEvent.click(within(trRow).getByRole('button', { name: /sync\.tr\.connect/ }))
     fireEvent.change(await screen.findByLabelText('sync.tr.pin'), { target: { value: 'pw' } })
     fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
 
@@ -653,6 +655,148 @@ describe('SyncAllModal session providers', () => {
     expect(within(row).queryByText('sync.connectionStatus.active')).not.toBeInTheDocument()
   })
 
+  it('syncs each registered sidecar once and releases every row after a batch', async () => {
+    const ids = Object.values(SIDECAR_PROVIDER_TO_CONNECTOR_ID)
+    const active = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'SUCCESS' }
+    mockStatusEndpoints([], new Map(ids.map(id => [`/${id}/status`, active])))
+    apiPost.mockResolvedValue({ data: active })
+    renderModal()
+
+    const rows = () => screen.getAllByRole('button', { name: 'sync.all.syncOne' })
+    await waitFor(() => expect(rows()).toHaveLength(ids.length))
+    fireEvent.click(screen.getByRole('button', { name: /sync\.all\.syncAll/ }))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(ids.length))
+    for (const id of ids) expect(apiPost).toHaveBeenCalledWith(`/${id}/sync`)
+    await waitFor(() => rows().forEach(button => expect(button).toBeEnabled()))
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('re-reads an unavailable status without attempting a login or a sync', async () => {
+    accountsFixture = [AMUNDI_ACCOUNT]
+    const normal = apiGet.getMockImplementation()!
+    let offline = true
+    apiGet.mockImplementation((url: string) => {
+      if (offline && url === '/amundi/status') return Promise.reject(new Error('private bank detail'))
+      return normal(url)
+    })
+    renderModal()
+    const row = within((await screen.findByText('Amundi')).closest('[data-slot="card"]') as HTMLElement)
+    expect(await row.findByText('sync.failure.statusUnavailable')).toBeInTheDocument()
+    expect(row.queryByText('sync.all.sessionExpired')).not.toBeInTheDocument()
+    expect(row.queryByText(/private bank detail/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /sync\.all\.syncAll/ })).toBeDisabled()
+    offline = false
+    amundiStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'SUCCESS' }
+    fireEvent.click(row.getByRole('button', { name: 'common.retry' }))
+    expect(await row.findByText('sync.connectionStatus.active')).toBeInTheDocument()
+    expect(apiPost).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('routes a rejected session to its own tab and excludes it from later batches', async () => {
+    amundiStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'SUCCESS' }
+    apiPost.mockRejectedValueOnce({ response: { status: 422, data: { code: 'SESSION_EXPIRED' } } })
+    renderModal()
+    const row = within((await screen.findByText('Amundi')).closest('[data-slot="card"]') as HTMLElement)
+    fireEvent.click(row.getByRole('button', { name: 'sync.all.syncOne' }))
+    expect(await row.findByText('sync.failure.reconnect')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /sync\.all\.syncAll/ })).toBeDisabled()
+    fireEvent.click(row.getByRole('button', { name: 'sync.all.reconnect' }))
+    expect(navigate).toHaveBeenCalledWith('/sync?tab=amundi')
+    expect(apiPost).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the last successful sync separately from a later failed attempt', async () => {
+    const success = '2026-08-09T08:00:00Z'
+    const attempt = '2026-08-10T08:00:00Z'
+    amundiStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'FAILED',
+      lastSuccessfulSyncAt: success, lastSyncCompletedAt: attempt, lastSyncError: 'PORTFOLIO_INCOMPLETE' }
+    renderModal()
+    const row = within((await screen.findByText('Amundi')).closest('[data-slot="card"]') as HTMLElement)
+    expect(row.getByLabelText('sync.all.lastSuccess')).toHaveAttribute('datetime', success)
+    expect(row.getByLabelText('sync.failure.lastAttempt')).toHaveAttribute('datetime', attempt)
+    expect(row.getByText('sync.failure.incomplete')).toBeInTheDocument()
+  })
+
+  it('never promotes a failed first attempt to a successful sync', async () => {
+    amundiStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'FAILED',
+      lastSyncCompletedAt: '2026-08-10T08:00:00Z', lastSyncError: 'UPSTREAM_UNAVAILABLE' }
+    renderModal()
+    const row = within((await screen.findByText('Amundi')).closest('[data-slot="card"]') as HTMLElement)
+    expect(row.getByLabelText('sync.failure.lastAttempt')).toHaveAttribute('datetime', '2026-08-10T08:00:00Z')
+    expect(row.queryByLabelText('sync.all.lastSuccess')).not.toBeInTheDocument()
+  })
+
+  it.each(['QUEUED', 'RUNNING'])('retains the last successful sync while %s', async syncStatus => {
+    amundiStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus,
+      lastSuccessfulSyncAt: '2026-08-09T08:00:00Z' }
+    renderModal()
+    const row = within((await screen.findByText('Amundi')).closest('[data-slot="card"]') as HTMLElement)
+    expect(row.getByLabelText('sync.all.lastSuccess')).toHaveAttribute('datetime', '2026-08-09T08:00:00Z')
+    expect(row.queryByLabelText('sync.failure.lastAttempt')).not.toBeInTheDocument()
+  })
+
+  it('uses a confirmed success from older servers and keeps Trade Republic attempt dates separate', async () => {
+    amundiStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'SUCCESS',
+      lastSyncCompletedAt: '2026-08-09T08:00:00Z' }
+    trStatus = { ...TR_NO_SESSION, isActive: true, syncStatus: 'FAILED',
+      lastSuccessfulSyncAt: '2026-08-07T08:00:00Z', lastSyncCompletedAt: '2026-08-10T08:00:00Z',
+      lastSyncError: 'UPSTREAM_UNAVAILABLE' }
+    renderModal()
+    const savings = within((await screen.findByText('Amundi')).closest('[data-slot="card"]') as HTMLElement)
+    expect(savings.getByLabelText('sync.all.lastSuccess')).toHaveAttribute('datetime', '2026-08-09T08:00:00Z')
+    const broker = within((await screen.findByText('Trade Republic')).closest('[data-slot="card"]') as HTMLElement)
+    expect(broker.getByLabelText('sync.all.lastSuccess')).toHaveAttribute('datetime', '2026-08-07T08:00:00Z')
+    expect(broker.getByLabelText('sync.failure.lastAttempt')).toHaveAttribute('datetime', '2026-08-10T08:00:00Z')
+  })
+
+  it('explains a background failure and reveals only its technical code on request', async () => {
+    amundiStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'FAILED',
+      lastSyncError: 'PORTFOLIO_INCOMPLETE', lastSyncCompletedAt: '2026-08-10T08:00:00Z' }
+    renderModal()
+
+    const row = within((await screen.findByText('Amundi')).closest('[data-slot="card"]') as HTMLElement)
+    expect(row.getByText('sync.failure.incomplete')).toBeInTheDocument()
+    expect(row.queryByText('PORTFOLIO_INCOMPLETE')).not.toBeInTheDocument()
+    const details = row.getByRole('button', { name: 'sync.failure.code', expanded: false })
+    fireEvent.click(details)
+    expect(row.getByText('PORTFOLIO_INCOMPLETE')).toBeInTheDocument()
+    expect(apiPost).not.toHaveBeenCalled()
+    fireEvent.click(details)
+    expect(row.queryByText('PORTFOLIO_INCOMPLETE')).not.toBeInTheDocument()
+  })
+
+  it('keeps a failed first import visible without echoing unexpected bank data', async () => {
+    amundiStatus = { ...AMUNDI_INACTIVE, syncStatus: 'FAILED', lastSyncError: 'private bank detail' }
+    renderModal()
+
+    const row = within((await screen.findByText('Amundi')).closest('[data-slot="card"]') as HTMLElement)
+    expect(row.getByText('sync.failure.reconnect')).toBeInTheDocument()
+    expect(row.queryByText(/private bank detail/)).not.toBeInTheDocument()
+    expect(row.queryByText('sync.failure.code')).not.toBeInTheDocument()
+    fireEvent.click(row.getByRole('button', { name: 'sync.all.reconnect' }))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=amundi'))
+    expect(apiPost).not.toHaveBeenCalled()
+  })
+
+  it('replaces a failed job with the latest request error and clears it on a successful retry', async () => {
+    amundiStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'FAILED', lastSyncError: 'UPSTREAM_UNAVAILABLE' }
+    apiPost.mockRejectedValueOnce({ response: { status: 429, data: { detail: 'private bank detail' } } })
+    renderModal()
+
+    const row = within((await screen.findByText('Amundi')).closest('[data-slot="card"]') as HTMLElement)
+    expect(row.getByText('sync.failure.unavailable')).toBeInTheDocument()
+    fireEvent.click(row.getByRole('button', { name: 'sync.all.syncOne' }))
+    expect(await row.findByText('sync.failure.rateLimited')).toBeInTheDocument()
+    expect(row.queryByText('sync.failure.unavailable')).not.toBeInTheDocument()
+    expect(row.queryByText(/private bank detail/)).not.toBeInTheDocument()
+    amundiStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'SUCCESS' }
+    apiPost.mockResolvedValueOnce({ data: amundiStatus })
+    fireEvent.click(row.getByRole('button', { name: 'sync.all.syncOne' }))
+    await waitFor(() => expect(row.queryByText('sync.failure.rateLimited')).not.toBeInTheDocument())
+    expect(row.getByText('sync.connectionStatus.active')).toBeInTheDocument()
+  })
+
   /** A Flex outage or a rate limit clears on its own, so a failed-but-live row keeps its retry. */
   it('still allows a retry when the session is live and only the run failed', async () => {
     amundiStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'FAILED', lastSyncError: 'INTERNAL_ERROR' }
@@ -660,7 +804,7 @@ describe('SyncAllModal session providers', () => {
     renderModal()
 
     const row = (await screen.findByText('Amundi')).closest('[data-slot="card"]') as HTMLElement
-    fireEvent.click(within(row).getByRole('button'))
+    fireEvent.click(within(row).getByRole('button', { name: 'sync.all.syncOne' }))
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amundi/sync'))
     expect(navigate).not.toHaveBeenCalled()
@@ -828,7 +972,7 @@ describe('SyncAllModal session providers', () => {
     renderModal()
 
     const row = (await screen.findByText('Crédit Mutuel / CIC Épargne Salariale')).closest('[data-slot="card"]') as HTMLElement
-    fireEvent.click(within(row).getByRole('button'))
+    fireEvent.click(within(row).getByRole('button', { name: 'sync.all.reconnect' }))
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=cmes'))
     expect(apiPost).not.toHaveBeenCalledWith('/cmes/sync')
   })
@@ -917,7 +1061,7 @@ describe('SyncAllModal session providers', () => {
     const title = await screen.findByText('CIC / Crédit Mutuel (livrets)')
     const row = title.closest('[data-slot="card"]')
     if (!(row instanceof HTMLElement)) throw new Error('Missing CIC connection card')
-    fireEvent.click(within(row).getByRole('button'))
+    fireEvent.click(within(row).getByRole('button', { name: 'sync.all.reconnect' }))
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=cic&reconnect=1'))
     expect(apiPost).not.toHaveBeenCalledWith('/cic/sync')

@@ -55,13 +55,62 @@ fn resolve(location: &Path, path: &str) -> Option<PathBuf> {
     Some(out)
 }
 
-async fn readable_file(path: &Path) -> Option<(Vec<u8>, SystemTime)> {
-    let meta = tokio::fs::metadata(path).await.ok()?;
-    if !meta.is_file() {
-        return None;
-    }
-    let content = tokio::fs::read(path).await.ok()?;
-    Some((content, meta.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
+struct Asset {
+    seconds: u64,
+    etag: String,
+    // A validated cache hit has no body. An empty file still has Some(Vec::new()).
+    body: Option<Vec<u8>>,
+}
+
+async fn readable_file(path: &Path, hashed: bool, validators: Option<&str>) -> Option<Asset> {
+    let path = path.to_owned();
+    let validators = validators.map(str::to_owned);
+    // Keep metadata and I/O in one blocking task. Only fingerprinted assets already use
+    // mtime and length as validators. The SPA entry point still requires a content digest.
+    tokio::task::spawn_blocking(move || {
+        let matches = |etag: &str| {
+            validators
+                .as_deref()
+                .is_some_and(|v| v.split(',').any(|t| t.trim() == etag || t.trim() == "*"))
+        };
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        let seconds = meta
+            .modified()
+            .unwrap_or(SystemTime::UNIX_EPOCH)
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let tag = |len: u64| format!("W/\"{seconds:x}-{len:x}\"");
+        if hashed && validators.is_some() {
+            let etag = tag(meta.len());
+            if matches(&etag) {
+                // Metadata alone is accessible even when reading the file is forbidden.
+                std::fs::File::open(path).ok()?;
+                return Some(Asset {
+                    seconds,
+                    etag,
+                    body: None,
+                });
+            }
+        }
+        let content = std::fs::read(path).ok()?;
+        let etag = if hashed {
+            tag(content.len() as u64)
+        } else {
+            format!("W/\"{}\"", hex::encode(Md5::digest(&content)))
+        };
+        let body = (!matches(&etag)).then_some(content);
+        Some(Asset {
+            seconds,
+            etag,
+            body,
+        })
+    })
+    .await
+    .ok()?
 }
 
 /// None means Spring's 404 (no such static resource).
@@ -72,29 +121,26 @@ pub async fn serve(location: &Path, path: &str, request_headers: &HeaderMap) -> 
         path.to_owned()
     };
     let file = resolve(location, &requested)?;
-    let (served, (content, modified)) = match readable_file(&file).await {
+    let hashed = is_hashed_asset(path);
+    let validators = request_headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok());
+    let (
+        served,
+        Asset {
+            seconds,
+            etag,
+            body,
+        },
+    ) = match readable_file(&file, hashed, validators).await {
         Some(found) => (file, found),
         None if has_static_extension(&requested) => return None,
         None => {
             let index = location.join(INDEX);
-            let found = readable_file(&index).await?;
+            let found = readable_file(&index, false, validators).await?;
             (index, found)
         }
     };
-    let hashed = is_hashed_asset(path);
-    let seconds = modified
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let etag = if hashed {
-        format!("W/\"{seconds:x}-{:x}\"", content.len())
-    } else {
-        format!("W/\"{}\"", hex::encode(Md5::digest(&content)))
-    };
-    let not_modified = request_headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag || t.trim() == "*"));
     let mut builder = Response::builder().header(header::ETAG, &etag).header(
         header::LAST_MODIFIED,
         httpdate::fmt_http_date(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)),
@@ -112,12 +158,12 @@ pub async fn serve(location: &Path, path: &str, request_headers: &HeaderMap) -> 
     } else {
         builder = builder.header(header::CACHE_CONTROL, "no-cache");
     }
-    if not_modified {
+    let Some(content) = body else {
         return builder
             .status(StatusCode::NOT_MODIFIED)
             .body(Body::empty())
             .ok();
-    }
+    };
     let mime = mime_guess::from_path(&served).first_or_octet_stream();
     let content_type = if mime.type_() == "text" || mime.essence_str() == "application/javascript" {
         format!("{};charset=UTF-8", mime.essence_str())

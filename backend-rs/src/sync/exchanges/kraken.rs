@@ -44,7 +44,8 @@ const NOT_BASE64: &str =
 /// Kraken's fee credits: a balance, but not an asset.
 const FEE_CREDITS: &str = "KFEE";
 
-/// Kraken's legacy asset codes, and its own names for BTC and DOGE.
+/// Kraken's legacy asset codes, and its own names for BTC, DOGE and XNO (Nano, listed under its
+/// pre-rebrand code).
 const LEGACY_NAMES: &[(&str, &str)] = &[
     ("XXBT", "BTC"),
     ("XBT", "BTC"),
@@ -59,6 +60,7 @@ const LEGACY_NAMES: &[(&str, &str)] = &[
     ("XXMR", "XMR"),
     ("XXRP", "XRP"),
     ("XZEC", "ZEC"),
+    ("NANO", "XNO"),
     ("ZAUD", "AUD"),
     ("ZCAD", "CAD"),
     ("ZCHF", "CHF"),
@@ -68,6 +70,9 @@ const LEGACY_NAMES: &[(&str, &str)] = &[
     ("ZKRW", "KRW"),
     ("ZUSD", "USD"),
 ];
+
+/// Tickers this adapter synced before LEGACY_NAMES mapped them.
+const RENAMED_TICKERS: &[(&str, &str)] = &[("NANO", "XNO")];
 
 pub struct Kraken<'a> {
     http: &'a reqwest::Client,
@@ -230,6 +235,10 @@ fn position_of(key: &str) -> Option<(Product, String)> {
 
 #[async_trait]
 impl ExchangePort for Kraken<'_> {
+    fn renamed_tickers(&self) -> &'static [(&'static str, &'static str)] {
+        RENAMED_TICKERS
+    }
+
     async fn fetch_positions(
         &self,
         credentials: &ExchangeCredentials,
@@ -302,6 +311,30 @@ mod tests {
                 position_of(key),
                 Some((product, symbol.to_owned())),
                 "{key}"
+            );
+        }
+    }
+
+    /// Kraken still lists Nano under its pre-rebrand name; the coin's ticker is XNO.
+    #[test]
+    fn nano_balance_is_reported_as_xno() {
+        for key in ["NANO", "nano", "NANO.HOLD"] {
+            assert_eq!(
+                position_of(key),
+                Some((Product::Spot, "XNO".to_owned())),
+                "{key}"
+            );
+        }
+    }
+
+    /// A renamed ticker is the one the old balance key now syncs as.
+    #[test]
+    fn renamed_tickers_are_what_the_old_key_now_reports() {
+        for (old, new) in RENAMED_TICKERS {
+            assert_eq!(
+                position_of(old),
+                Some((Product::Spot, (*new).to_owned())),
+                "{old}"
             );
         }
     }

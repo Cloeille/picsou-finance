@@ -12,7 +12,9 @@ use serde_json::json;
 use super::Bank;
 use super::prepare::AccountsSnapshot;
 use crate::AppState;
-use crate::connectors::sidecar::{SidecarClient, SyncError};
+use crate::connectors::sidecar::{
+    JobResult, SidecarClient, SyncError, SyncJob, cookie_renewal::account_renewal,
+};
 use crate::ledger::sidecar::SidecarErrorCode;
 
 const ACCOUNTS_TIMEOUT: Duration = Duration::from_secs(120);
@@ -140,21 +142,34 @@ pub async fn complete(
     Ok(body.session_state)
 }
 
-/// POST /accounts: every importable contract with its transactions, all or nothing.
+/// A token exchange can rotate the SSO cookies before the financial read finishes.
 pub async fn fetch_accounts(
     state: &AppState,
-    bank: &Bank,
-    plain_state: &str,
-) -> Result<AccountsSnapshot, SyncError> {
-    SidecarClient::new(state, bank.codes, SidecarErrorCode::SessionExpired)
+    bank: &'static Bank,
+    job: &SyncJob,
+) -> JobResult<AccountsSnapshot> {
+    let message = format!("Could not fetch {} accounts", bank.provider());
+    let client = SidecarClient::new(state, bank.codes, SidecarErrorCode::SessionExpired);
+    let payload: serde_json::Value = client
         .post(
             "/accounts",
-            &json!({ "sessionState": plain_state }),
+            &json!({ "sessionState": job.plain_state }),
             ACCOUNTS_TIMEOUT,
-            &format!("Could not fetch {} accounts", bank.provider()),
+            &message,
             Some(SidecarErrorCode::SessionExpired),
         )
-        .await
+        .await?;
+    let invalid = || client.coded(SidecarErrorCode::UpstreamUnavailable, &message);
+    if payload.get("sessionState").is_some() || payload.get("collectionError").is_some() {
+        let (plain, failure) =
+            account_renewal(bank.codes, &job.plain_state, &payload).ok_or_else(invalid)?;
+        // Persist only a rotation of the same session, even if balance validation later fails.
+        bank.template().save_renewal(state, job, plain).await?;
+        if let Some(code) = failure {
+            return Err(client.coded(code, &message).into());
+        }
+    }
+    Ok(serde_json::from_value(payload).map_err(|_| invalid())?)
 }
 
 /// One request, no retry. The statuses only the login contract defines (408, 409, 422, 429) are

@@ -27,3 +27,26 @@ export function yearAnchor(y: number, currentYear: number, todayIso: string): st
 export function cycleAnchor(y: number, m: number, cycleStartDay: number): string {
   return `${y}-${pad2(m)}-${pad2(cycleStartDay)}`
 }
+
+function isoOfUtc(date: Date): string {
+  return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`
+}
+
+/**
+ * The pay cycle holding `iso`, cut as the server cuts it (`cycle_for` in
+ * `backend-rs/src/budget/cycle.rs`): from `cycleStartDay` of one month to the day before it in the
+ * next, the calendar month when the day is 1. The day is 1 to 28, so no month is short of it.
+ */
+export function cycleRange(iso: string, cycleStartDay: number): { from: string; to: string } {
+  const [y, m, d] = iso.split('-').map(Number)
+  // Date.UTC rolls a month index of -1 back into the previous year.
+  const start = new Date(Date.UTC(y, d >= cycleStartDay ? m - 1 : m - 2, cycleStartDay))
+  const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, cycleStartDay - 1))
+  return { from: isoOfUtc(start), to: isoOfUtc(end) }
+}
+
+/** The calendar year holding `iso`, whole: a future-dated operation of this year still shows. */
+export function yearRange(iso: string): { from: string; to: string } {
+  const y = yearOf(iso)
+  return { from: `${y}-01-01`, to: `${y}-12-31` }
+}

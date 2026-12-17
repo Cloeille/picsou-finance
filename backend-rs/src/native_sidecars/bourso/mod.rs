@@ -1029,6 +1029,16 @@ impl NativeBourso {
 
     async fn home(&self, session: &SessionClient) -> Result<String, NativeError> {
         let resp = session.get("/", true).await?;
+        // An outage page also lacks the signed-in marker. Treating it as a
+        // logout would discard a usable session or resubmit saved credentials.
+        let status = resp.status();
+        if matches!(
+            status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+        ) || status.is_server_error()
+        {
+            return Err(NativeError::unavailable(status, resp.headers()));
+        }
         read_text(resp).await
     }
 
@@ -1311,10 +1321,7 @@ impl NativeBourso {
                 status.as_u16()
             );
             if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-                return Err(NativeError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "UPSTREAM_UNAVAILABLE",
-                ));
+                return Err(NativeError::unavailable(status, response.headers()));
             }
             return Err(NativeError::new(
                 StatusCode::BAD_GATEWAY,
@@ -1366,10 +1373,7 @@ impl NativeBourso {
         if status != StatusCode::OK {
             tracing::warn!("BoursoBank {kind} page failed (HTTP {})", status.as_u16());
             if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-                return Err(NativeError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "UPSTREAM_UNAVAILABLE",
-                ));
+                return Err(NativeError::unavailable(status, response.headers()));
             }
         }
         let text = read_text(response).await?;
@@ -1765,7 +1769,7 @@ fn http_err(err: reqwest::Error) -> NativeError {
         err.is_timeout(),
         err.is_connect()
     );
-    NativeError::new(StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE")
+    NativeError::request_failed(&err)
 }
 
 #[cfg(test)]

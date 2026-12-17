@@ -16,7 +16,8 @@ import {
  * Narrow-container fallback that `CashflowSankey` renders: the same flow data as two stacked,
  * largest-first proportion-bar lists (money in, money out). A Sankey is unreadable without
  * room for its label columns, so we trade the crossing ribbons for plain bars that still rank each
- * source/sink by share of its side. No width measurement needed — pure CSS widths.
+ * source/sink by share of its side. The bars take the diagram's role colours (`flowNodeColor`);
+ * no colour dot, since the name beside each bar already says what it is.
  */
 
 function FlowBarRow({
@@ -37,18 +38,11 @@ function FlowBarRow({
   return (
     <div>
       <div className="flex items-center justify-between gap-3 text-sm">
-        <span className="flex min-w-0 items-center gap-2">
-          <span
-            aria-hidden="true"
-            className="inline-block size-2.5 shrink-0 rounded-full"
-            style={{ backgroundColor: color }}
-          />
-          <span className="truncate">{label}</span>
-        </span>
+        <span className="min-w-0 truncate">{label}</span>
         <CurrencyDisplay value={bar.value} className="shrink-0 font-medium tabular-nums" />
       </div>
       <div
-        className="mt-1 h-2 w-full overflow-hidden rounded-full bg-muted"
+        className="mt-1 h-2 w-full overflow-hidden rounded-full bg-[var(--color-border-emphasized)]"
         role="progressbar"
         aria-label={label}
         aria-valuemin={0}

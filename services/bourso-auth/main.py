@@ -38,7 +38,7 @@ from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
 from fastapi import HTTPException
-from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail
+from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, upstream_unavailable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from accounts_parser import (
@@ -388,7 +388,11 @@ async def _login(client: httpx.AsyncClient, customer_id: str, password: str) -> 
 
 
 async def _home(client: httpx.AsyncClient) -> str:
-    return (await client.get("/", follow_redirects=True)).text
+    response = await client.get("/", follow_redirects=True)
+    # An outage page lacks the signed-in marker too. It must not trigger a new login.
+    if response.status_code in (408, 429) or response.status_code >= 500:
+        raise upstream_unavailable(response.status_code, has_retry_after="retry-after" in response.headers)
+    return response.text
 
 
 def is_fraud_education_page(home: str) -> bool:
@@ -525,7 +529,7 @@ async def _fetch_trading_account(
             response.status_code,
         )
         if response.status_code == 429 or response.status_code >= 500:
-            raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+            raise upstream_unavailable(response.status_code, has_retry_after="retry-after" in response.headers)
         raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
     try:
         payload = response.json()
@@ -552,7 +556,7 @@ async def _positions_page(client: httpx.AsyncClient, account_href: str, kind: st
     if response.status_code != 200:
         log.warning("BoursoBank %s page failed (HTTP %s)", kind, response.status_code)
         if response.status_code == 429 or response.status_code >= 500:
-            raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+            raise upstream_unavailable(response.status_code, has_retry_after="retry-after" in response.headers)
     return response
 
 
@@ -996,7 +1000,7 @@ async def accounts(req: AccountsRequest) -> AccountsResponse:
         raise
     except httpx.HTTPError as exc:
         log.warning("BoursoBank accounts fetch failed", exc_info=True)
-        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
+        raise upstream_unavailable(exc) from exc
     except Exception as exc:
         log.exception("Unexpected BoursoBank accounts failure")
         raise HTTPException(status_code=500, detail="INTERNAL_ERROR") from exc

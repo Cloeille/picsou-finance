@@ -1,0 +1,291 @@
+import '@testing-library/jest-dom/vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { PortfolioLine } from '@/features/accounts/hooks'
+import { NEGATIVE_AMOUNT_CLASS, POSITIVE_AMOUNT_CLASS } from '@/lib/money'
+import { StubImage } from '@/test/stubImage'
+
+const { sheetRender } = vi.hoisted(() => ({ sheetRender: vi.fn() }))
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: Record<string, unknown>) => {
+      if (key === 'accounts.perEuroFundBalance') return 'PER euro fund (last sync)'
+      return options ? `${key}(${Object.values(options).join(',')})` : key
+    },
+    i18n: { language: 'en', resolvedLanguage: 'en' },
+  }),
+}))
+vi.mock('@/features/accounts/hooks', () => ({ usePortfolio: vi.fn() }))
+vi.mock('@/hooks/use-money', () => ({
+  useMoney: () => ({ amount: (value: number) => `amount(${value})`, quantity: (value: string) => value }),
+}))
+vi.mock('@/lib/utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/utils')>()),
+  formatDate: (value: string) => value,
+}))
+vi.mock('@/components/shared/HoldingDetailSheet', () => ({
+  HoldingDetailSheet: ({ line }: { line: PortfolioLine | null }) => {
+    sheetRender(line)
+    return line ? <div data-testid="holding-sheet">{line.ticker}</div> : null
+  },
+}))
+
+const { usePortfolio } = await import('@/features/accounts/hooks')
+const { PositionsCard } = await import('./PositionsCard')
+
+const holding: PortfolioLine = {
+  id: '1-AI.PA',
+  name: 'Air Liquide',
+  ticker: 'AI.PA',
+  quantity: 2,
+  accountId: 1,
+  accountName: 'PEA',
+  accountType: 'PEA',
+  accountColor: '#000000',
+  valueEur: 200,
+  costBasisEur: 180,
+  averageBuyIn: 90,
+  quoteCurrency: 'EUR',
+  pnlEur: 20,
+  pnlPercent: 11.1,
+  priceUpdatedAt: '2026-08-19T11:59:00Z',
+  priceAsOf: null,
+  priceStale: false,
+}
+
+const euroFund: PortfolioLine = {
+  ...holding,
+  id: 'per-euro-fund-7',
+  name: 'PER Caisse d’Epargne',
+  nameKey: 'accounts.perEuroFundBalance',
+  ticker: 'EUR',
+  isCash: true,
+  quantity: 0,
+  accountId: 7,
+  accountName: 'PER Caisse d’Epargne',
+  accountType: 'PER',
+  valueEur: 350,
+  costBasisEur: null,
+  averageBuyIn: null,
+  pnlEur: null,
+  pnlPercent: null,
+  priceUpdatedAt: null,
+}
+
+const coin: PortfolioLine = {
+  ...holding,
+  id: '9-BTC',
+  name: 'Bitcoin',
+  ticker: 'BTC',
+  quantity: 0.032,
+  accountId: 9,
+  accountName: 'Wallet',
+  accountType: 'CRYPTO',
+  valueEur: 2704,
+}
+
+/** Nine lines of one account, enough for the search field. */
+function manyLines(accountId = 1): PortfolioLine[] {
+  return Array.from({ length: 9 }, (_, index) => ({
+    ...holding,
+    id: `${accountId}-T${index}`,
+    name: `Company ${index}`,
+    ticker: `T${index}`,
+    accountId,
+    valueEur: 100 + index,
+  }))
+}
+
+function setPortfolio(data: PortfolioLine[], state: Partial<ReturnType<typeof usePortfolio>> = {}) {
+  vi.mocked(usePortfolio).mockReturnValue({
+    data,
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+    ...state,
+  } as unknown as ReturnType<typeof usePortfolio>)
+}
+
+const ids = (...accountIds: number[]) => new Set(accountIds)
+
+beforeEach(() => {
+  vi.mocked(usePortfolio).mockReset()
+  sheetRender.mockReset()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('PositionsCard', () => {
+  it("lists the given accounts' lines, largest first, and nothing for an account without one", () => {
+    setPortfolio([
+      { ...holding, id: 'small', name: 'Small', valueEur: 50 },
+      { ...holding, id: 'other', name: 'Elsewhere', accountId: 2, valueEur: 900 },
+      { ...holding, id: 'large', name: 'Large', valueEur: 500 },
+    ])
+
+    const { container, rerender } = render(<PositionsCard accountIds={ids(1)} />)
+
+    expect(screen.getByRole('heading', { name: 'accounts.positions.title' })).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Large'),
+      expect.stringContaining('Small'),
+    ])
+    expect(screen.queryByText('Elsewhere')).not.toBeInTheDocument()
+
+    rerender(<PositionsCard accountIds={ids(3)} />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('names the value and the gain once, in the header, not on every row', () => {
+    setPortfolio([holding, { ...holding, id: 'second', name: 'Second' }])
+
+    render(<PositionsCard accountIds={ids(1)} />)
+
+    expect(screen.getAllByText('accounts.positions.columns')).toHaveLength(1)
+    expect(screen.queryByText('portfolio.value')).not.toBeInTheDocument()
+    // A screen reader reaches a row alone, without the header: the gain is named there too.
+    expect(screen.getAllByText('accounts.unrealisedGain')).toHaveLength(2)
+    expect(screen.getAllByText('accounts.unrealisedGain')[0]).toHaveClass('sr-only')
+  })
+
+  it('offers a search from nine lines, by name, translated label, ticker or account', () => {
+    setPortfolio([...manyLines(), euroFund])
+
+    render(<PositionsCard accountIds={ids(1, 7)} />)
+    const search = screen.getByRole('searchbox', { name: 'accounts.positions.search' })
+
+    fireEvent.change(search, { target: { value: 'last sync' } })
+    expect(screen.getByText('PER euro fund (last sync)')).toBeInTheDocument()
+    expect(screen.queryByText('Company 0')).not.toBeInTheDocument()
+
+    fireEvent.change(search, { target: { value: 't4' } })
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.getByText('Company 4')).toBeInTheDocument()
+
+    fireEvent.change(search, { target: { value: 'nothing like it' } })
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+    expect(screen.getByText('common.noResults')).toBeInTheDocument()
+  })
+
+  it('shows no search for a few lines, and drops a query typed on a longer tab', () => {
+    setPortfolio([...manyLines(), coin])
+
+    const { rerender } = render(<PositionsCard accountIds={ids(1, 9)} />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'company' } })
+    expect(screen.queryByText('Bitcoin')).not.toBeInTheDocument()
+
+    // The crypto tab: one line, no field, and the query typed under "All" no longer applies.
+    rerender(<PositionsCard accountIds={ids(9)} />)
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+    expect(screen.getByText('Bitcoin')).toBeInTheDocument()
+  })
+
+  it("opens a holding's sheet on a click or Enter, and leaves a euro fund still", () => {
+    setPortfolio([euroFund, holding])
+
+    render(<PositionsCard accountIds={ids(1, 7)} />)
+
+    expect(screen.queryByRole('button', { name: /PER euro fund/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('PER euro fund (last sync)'))
+    expect(sheetRender).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: /Air Liquide/ }))
+    expect(screen.getByTestId('holding-sheet')).toHaveTextContent('AI.PA')
+  })
+
+  it("flags a price that is not today's with its date, and says nothing of a live one", () => {
+    setPortfolio([{ ...holding, id: 'stale', name: 'Stale fund', priceAsOf: '2026-08-18', priceStale: true }, holding])
+
+    render(<PositionsCard accountIds={ids(1)} />)
+
+    const [stale, live] = screen.getAllByRole('listitem')
+    expect(stale).toHaveTextContent('accounts.positions.priceFrom(2026-08-18)')
+    expect(live).not.toHaveTextContent('accounts.positions.priceFrom')
+    expect(screen.queryByRole('img', { name: 'accounts.priceLive' })).not.toBeInTheDocument()
+  })
+
+  it('writes the quantity in the interface language, and a coin in its own unit', () => {
+    document.documentElement.lang = 'fr'
+    setPortfolio([{ ...holding, quantity: 1234.5 }, coin, euroFund])
+
+    try {
+      render(<PositionsCard accountIds={ids(1, 7, 9)} />)
+      const rows = screen.getAllByRole('listitem')
+      // Testing Library folds the U+00A0 into a plain space, so the exact text is read off the node.
+      expect(rows[0].querySelector('[data-position-what]')?.textContent).toBe('0,032 BTC · Wallet')
+      expect(rows[1].querySelector('[data-position-what]')?.textContent).toBe('PER Caisse d’Epargne')
+      expect(rows[2].querySelector('[data-position-what]')?.textContent).toBe('AI.PA · 1\u00a0234,5 dashboard.shares · PEA')
+    } finally {
+      document.documentElement.lang = ''
+    }
+  })
+
+  it('colours a gain or a loss by its sign and leaves zero plain', () => {
+    setPortfolio([
+      { ...holding, id: 'gain', name: 'GainCo', valueEur: 300, pnlPercent: 12.5 },
+      { ...holding, id: 'loss', name: 'LossCo', valueEur: 200, pnlPercent: -4.2 },
+      { ...holding, id: 'flat', name: 'FlatCo', valueEur: 100, pnlPercent: 0 },
+    ])
+
+    render(<PositionsCard accountIds={ids(1)} />)
+
+    expect(screen.getByText(/^\+12[.,]5\s?%$/)).toHaveClass(POSITIVE_AMOUNT_CLASS)
+    expect(screen.getByText(/^-4[.,]2\s?%$/)).toHaveClass(NEGATIVE_AMOUNT_CLASS)
+    const flat = screen.getByText(/^0[.,]0\s?%$/)
+    expect(flat).not.toHaveClass(POSITIVE_AMOUNT_CLASS)
+    expect(flat).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+  })
+
+  it("shows the holding's mark when one was resolved, and the dark one under the dark palette", async () => {
+    vi.stubGlobal('Image', StubImage)
+    document.documentElement.classList.add('dark')
+    setPortfolio([
+      { ...holding, logoUrl: '/api/instrument-logos/AI.PA', logoUrlDark: '/api/instrument-logos/AI.PA?variant=dark' },
+    ])
+
+    try {
+      const { container } = render(<PositionsCard accountIds={ids(1)} />)
+      await waitFor(() => {
+        expect(container.querySelector('img')).toHaveAttribute('src', '/api/instrument-logos/AI.PA?variant=dark')
+      })
+      expect(container.querySelector('img')).toHaveAttribute('alt', 'AI.PA')
+    } finally {
+      document.documentElement.classList.remove('dark')
+    }
+  })
+
+  it('draws the kind of asset where no mark is known, never initials', async () => {
+    vi.stubGlobal('Image', StubImage)
+    setPortfolio([
+      { ...holding, logoUrl: null },
+      { ...coin, logoUrl: '/api/instrument-logos/broken' },
+      { ...euroFund, logoUrl: '/api/instrument-logos/EUR' },
+    ])
+
+    const { container } = render(<PositionsCard accountIds={ids(1, 7, 9)} />)
+
+    await waitFor(() => expect(container.querySelector('img')).toBeNull())
+    const [coinRow, fundRow, holdingRow] = screen.getAllByRole('listitem')
+    expect(holdingRow.querySelector('[data-position-mark]')).toHaveAttribute('data-position-mark', 'STOCKS')
+    expect(coinRow.querySelector('[data-position-mark]')).toHaveAttribute('data-position-mark', 'CRYPTO')
+    // A euro fund has no issuer: no mark is even looked up.
+    expect(fundRow.querySelector('[data-position-mark]')).toHaveAttribute('data-position-mark', 'EURO_FUND')
+    expect(fundRow.querySelector('[data-slot="avatar"]')).toBeNull()
+    expect(holdingRow).not.toHaveTextContent(/\bAL\b/)
+  })
+
+  it('says the positions could not be loaded rather than hiding the card, and retries', () => {
+    const refetch = vi.fn()
+    setPortfolio([], { isError: true, error: new Error('boom'), refetch } as never)
+
+    render(<PositionsCard accountIds={ids(1)} />)
+
+    expect(screen.getByRole('heading', { name: 'accounts.positions.title' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(refetch).toHaveBeenCalled()
+  })
+})

@@ -62,6 +62,13 @@ async fn admin_ids(app: &TestApp) -> (i64, i64) {
         .expect("admin user")
 }
 
+fn assert_private_event_stream(response: &reqwest::Response) {
+    let headers = response.headers();
+    assert_eq!(headers["x-accel-buffering"], "no");
+    let cache = headers["cache-control"].to_str().unwrap();
+    assert!(cache.split(',').any(|s| s.trim() == "no-store"), "{cache}");
+}
+
 /// Helper for driving Streamable HTTP sessions cleanly.
 struct StreamableClient {
     http: reqwest::Client,
@@ -147,6 +154,9 @@ impl StreamableClient {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_owned();
+        if content_type.starts_with("text/event-stream") {
+            assert_private_event_stream(&resp);
+        }
         let text = resp.text().await.expect("body text");
         (status, content_type, text)
     }
@@ -738,6 +748,7 @@ async fn streamable_http_get_sse_receives_keep_alive_ping_and_closes_on_delete()
         .await
         .unwrap();
     assert_eq!(sse_resp.status(), StatusCode::OK);
+    assert_private_event_stream(&sse_resp);
     let mut stream = sse_resp.bytes_stream();
 
     let mut seen = String::new();
@@ -834,6 +845,7 @@ async fn sse_transport_drives_full_handshake_tool_call_and_keep_alive_pings() {
             .await
             .unwrap();
         assert_eq!(sse.status(), StatusCode::OK);
+        assert_private_event_stream(&sse);
         let mut stream = sse.bytes_stream();
         let mut buf = String::new();
 
@@ -1825,6 +1837,24 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
         .await;
     let (uid, mid) = app.create_member("sync-alice", "pass12345678").await;
 
+    let last_success = app.state.clock.now() - chrono::Duration::days(1);
+    for (bank, code) in [
+        ("SOFIDY", "SESSION_EXPIRED"),
+        ("BNP", "INVALID_SESSION_STATE"),
+    ] {
+        picsou::db::query(
+            "INSERT INTO sidecar_session (bank, member_id, session_state, is_active, sync_status, last_sync_error, last_sync_completed_at, last_successful_sync_at) \
+             VALUES ($1, $2, 'unused-state', false, 'FAILED', $3, $4, $5)",
+        )
+        .bind(bank)
+        .bind(mid)
+        .bind(code)
+        .bind(app.state.clock.now())
+        .bind(last_success)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
     // Seed a Wise connection in REAUTH_REQUIRED and an Enable Banking requisition in
     // ENABLE_BANKING_NO_ACCOUNTS to check get_sync_status.
     picsou::db::query(
@@ -1884,6 +1914,25 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
     // get_sync_status: includes all sources, reports Wise and Enable Banking NO_ACCOUNTS as
     // NEEDS_REAUTH, never leaks secrets.
     let status = mcp.call_tool_ok(2, "get_sync_status", json!({})).await;
+    for &source in picsou::sync::member_sync::CANONICAL_ORDER {
+        if picsou::ledger::sidecar::SidecarBank::from_source(source).is_some() {
+            assert_eq!(
+                status
+                    .lines()
+                    .filter(|l| l.starts_with(&format!("{source}:")))
+                    .count(),
+                1,
+                "{source}"
+            );
+        }
+    }
+    assert!(status.contains("sofidy: NEEDS_REAUTH"));
+    assert!(status.contains("bnp: NEEDS_REAUTH"));
+    assert!(status.contains(&format!(
+        "bnp: NEEDS_REAUTH lastSync={}",
+        last_success.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+    )));
+    assert!(!status.contains("unused-state"));
     assert!(status.contains("wise: NEEDS_REAUTH"));
     assert!(status.contains("reauth=true"));
     let eb_line = status
@@ -1921,6 +1970,9 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
         let out = mcp.call_tool_ok(step, tool, json!({})).await;
         if tool == "trigger_broker_sync" {
             assert!(out.contains("yomoni: SKIPPED_NOT_CONNECTED"), "{out}");
+            assert!(out.contains("sofidy: NEEDS_REAUTH"), "{out}");
+            assert!(out.contains("bnp: NEEDS_REAUTH"), "{out}");
+            assert!(!out.contains("unused-state"));
         }
         assert!(
             !out.contains("cooldown"),
@@ -3158,4 +3210,41 @@ mod hook {
         assert_eq!(body["transaction"]["nativeCurrency"], "AED");
         assert_eq!(rows(&app, account.id).await, 1);
     }
+}
+
+#[tokio::test]
+async fn broker_sync_reports_an_unreadable_bricks_session_as_needing_reauth() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    let (uid, mid) = app.create_member("bricks-bob", "pass12345678").await;
+    // What a sync leaves when the sidecar answers INVALID_SESSION_STATE: the row deactivated.
+    picsou::db::query(
+        "INSERT INTO sidecar_session (bank, member_id, session_state, last_validated_at, is_active, sync_status, last_sync_error) \
+         VALUES ('BRICKS', $1, 'unreadable', now(), false, 'FAILED', 'INVALID_SESSION_STATE')",
+    )
+    .bind(mid)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let key = app
+        .create_access_key(uid, &["sync:read", "sync:trigger"])
+        .await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+
+    let triggered = mcp.call_tool_ok(2, "trigger_broker_sync", json!({})).await;
+    assert!(
+        triggered
+            .lines()
+            .any(|line| line.starts_with("bricks: NEEDS_REAUTH")),
+        "{triggered}"
+    );
+    let status = mcp.call_tool_ok(3, "get_sync_status", json!({})).await;
+    let line = status
+        .lines()
+        .find(|line| line.starts_with("bricks:"))
+        .unwrap_or_else(|| panic!("missing bricks line in:\n{status}"));
+    assert!(line.contains("NEEDS_REAUTH"), "{line}");
 }
