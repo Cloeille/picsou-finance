@@ -33,4 +33,31 @@ test.describe('Accounts page', () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
     await expect(page.getByRole('dialog')).not.toBeVisible()
   })
+
+  test("a position's classification opens centred over its details, which stay open", async ({ page }) => {
+    await page.goto('/accounts/2')
+    await page.getByRole('main').getByText('NVIDIA Corp.', { exact: true }).click()
+    const details = page.getByRole('dialog', { name: 'NVIDIA Corp.' })
+    await expect(details).toBeVisible()
+
+    await details.getByRole('button', { name: 'Avancé' }).click()
+    await details.getByRole('button', { name: 'Classer' }).click()
+    const classify = page.getByRole('dialog', { name: 'Classer ce titre' })
+    await expect(classify).toBeVisible()
+    await expect(details).toBeVisible()
+
+    // The account page lays its children out with `space-y-*`; a modal is one of them in the
+    // DOM, and that spacing once took its auto margins, pinning it to the top of the screen.
+    // Measured once the opening animation has settled.
+    await expect.poll(async () => {
+      const box = await classify.boundingBox()
+      const viewport = page.viewportSize()
+      if (!box || !viewport) return Infinity
+      return Math.round(Math.abs(box.y - (viewport.height - box.height) / 2))
+    }).toBeLessThanOrEqual(1)
+
+    await classify.getByRole('button', { name: 'Annuler' }).click()
+    await expect(classify).toBeHidden()
+    await expect(details).toBeVisible()
+  })
 })

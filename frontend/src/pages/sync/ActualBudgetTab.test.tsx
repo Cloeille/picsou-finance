@@ -154,9 +154,10 @@ describe('ActualBudgetTab', () => {
     expect(await screen.findByText('sync.actual.largeDeletion sync.actual.planSummary 0/250/0 '
       + 'sync.actual.confirmDescription')).toBeInTheDocument()
     const confirm = screen.getByRole('button', { name: 'common.confirm' })
-    expect(confirm).toBeDisabled()
+    // Astryx keeps a button that may not be pressed focusable and says so with aria-disabled.
+    expect(confirm).toHaveAttribute('aria-disabled', 'true')
     fireEvent.change(screen.getByPlaceholderText('250'), { target: { value: '250' } })
-    expect(confirm).toBeEnabled()
+    expect(confirm).not.toHaveAttribute('aria-disabled', 'true')
     apiPost.mockResolvedValueOnce({ data: { ...result, transactionsDeleted: 250 } })
     fireEvent.click(confirm)
     await screen.findByText('sync.actual.transactionsDeleted')

@@ -1,24 +1,18 @@
-import { useEffect, useMemo } from 'react'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { useTranslation } from 'react-i18next'
-import { useBankCountries } from '@/features/sync/hooks'
-import { cn, formatCountryName } from '@/lib/utils'
+import { useBankCountryOptions } from '@/features/sync/bank-countries'
+import { cn } from '@/lib/utils'
 
 interface BankCountrySelectProps {
   value: string
   onChange: (country: string) => void
-  /** Suppress the load-error caption when the country picker is an optional enhancement (e.g. manual BankPicker). */
+  /** Suppress the load-error caption when the country picker is an optional enhancement. */
   silentFallback?: boolean
   /** Replaces the fixed width, for a layout that stacks the picker under the search. */
   className?: string
   /** The height and corners of an Astryx field, for a picker that sits beside one. */
   compact?: boolean
 }
-
-/** Picsou's primary market — the initial/fallback selection everywhere a country picker appears. */
-export const DEFAULT_BANK_COUNTRY = 'FR'
-
-const FALLBACK_COUNTRIES = [DEFAULT_BANK_COUNTRY]
 
 /**
  * Country picker for the bank search step (AddAccountModal's BankWizard, BankSyncTab).
@@ -28,8 +22,7 @@ const FALLBACK_COUNTRIES = [DEFAULT_BANK_COUNTRY]
  */
 export function BankCountrySelect({ value, onChange, silentFallback = false, className, compact = false }: BankCountrySelectProps) {
   const { t } = useTranslation()
-  const { data: countries, isError, isSuccess } = useBankCountries()
-  const hasCountries = !!countries && countries.length > 0
+  const { options, hasCountries, isError, isSuccess } = useBankCountryOptions(value, onChange)
 
   // Show the "couldn't load" message whenever we're genuinely stuck on the France-only
   // fallback (the request failed, or it succeeded but came back empty) — but NOT while the
@@ -37,25 +30,6 @@ export function BankCountrySelect({ value, onChange, silentFallback = false, cla
   // success, since the message would then be false ("showing France only" while the full
   // list is actually rendered).
   const showLoadError = !silentFallback && !hasCountries && (isError || isSuccess)
-
-  const options = useMemo(() => {
-    const codes = hasCountries ? countries : FALLBACK_COUNTRIES
-    const ordered = codes.includes(DEFAULT_BANK_COUNTRY)
-      ? [DEFAULT_BANK_COUNTRY, ...codes.filter((c) => c !== DEFAULT_BANK_COUNTRY)]
-      : codes
-    return ordered.map((code) => ({ code, label: formatCountryName(code) }))
-  }, [countries, hasCountries])
-
-  // If the current value isn't in the loaded list (e.g. the active provider has no
-  // DEFAULT_BANK_COUNTRY coverage), the native <NativeSelect> would render blank while searches
-  // silently kept filtering by the invisible stale value — snap to the first real option.
-  // `onChange` is a useState setter from both call sites (referentially stable across
-  // renders), so including it here doesn't risk a thrashing loop.
-  useEffect(() => {
-    if (options.length > 0 && !options.some((o) => o.code === value)) {
-      onChange(options[0].code)
-    }
-  }, [options, value, onChange])
 
   return (
     <div className={cn('flex w-32 shrink-0 flex-col gap-1', className)}>

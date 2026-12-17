@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { setupLocale } from './helpers'
+import { escapeRegExp, setupLocale } from './helpers'
 
 // Cards are narrowest in the two-column grids at 768px and 1024px, where the sidebar takes a
 // third of the screen, and on phones. The account pages are checked there too: their header
@@ -348,7 +348,7 @@ test.describe('Phones at 360px', () => {
       await open(page, '/budget')
       await page.getByRole('main').getByRole('radio', { name: period, exact: true }).click()
       for (const name of ['Logement', 'Courses', 'Restaurants', 'Abonnements']) {
-        const row = page.getByRole('main').getByRole('link', { name: new RegExp(`^${name}\\b`) })
+        const row = page.getByRole('main').getByRole('link', { name: new RegExp(`^${escapeRegExp(name)}\\b`) })
         await expectWhole(row.getByText(name, { exact: true }))
       }
     })

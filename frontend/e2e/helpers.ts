@@ -29,3 +29,6 @@ export async function login(page: Page) {
 }
 
 export { setupLocale }
+
+/** Escapes text for a RegExp, as `src/test/escape-regexp.ts` does for the unit tests. */
+export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

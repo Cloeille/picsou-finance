@@ -27,7 +27,7 @@
     "next": "Weiter",
     "close": "Schließen",
     "today": "Heute",
-    "currency": "EUR",
+    "currency": "Währung",
     "done": "Fertig",
     "labelColon": "{{label}}:",
     "errorTitle": "Error",
@@ -117,7 +117,7 @@
     "financialWorth": "Finanzvermögen",
     "syncAccounts": "Konten synchronisieren",
     "invested": "Investiertes Kapital",
-    "marketsClosed": "Die Märkte sind geschlossen — keine Intraday-Daten verfügbar",
+    "marketsClosed": "Die Märkte sind geschlossen: kein Kurs in den letzten 24 Stunden",
     "noHistoryForRange": "Kein Verlauf für diesen Zeitraum",
     "ranges": {
       "24H": "24H",
@@ -255,8 +255,7 @@
     "title": "Konten",
     "addAccount": "Konto hinzufügen",
     "editAccount": "Konto bearbeiten",
-    "deleteAccount": "Konto löschen",
-    "deleteConfirm": "Dieses Konto und alle zugehörigen Daten löschen?",
+    "deleteConfirm": "Seine Buchungen und sein Verlauf werden endgültig aus Picsou gelöscht. Bei Ihrer Bank ändert sich nichts.",
     "deleteRemovesConnection": "Die Verbindung {{connection}} wird mit entfernt und synchronisiert nicht mehr.",
     "noAccounts": "Keine Konten",
     "balance": "Saldo",
@@ -288,7 +287,7 @@
     "description": "Beschreibung",
     "amount": "Betrag",
     "tickerOrIsin": "Ticker oder ISIN",
-    "tickerOrIsinPlaceholder": "IWDA.AS, IE00B4L5Y983, BTC...",
+    "tickerOrIsinPlaceholder": "IWDA.AS, IE00B4L5Y983, BTC…",
     "preciousMetalProduct": "Produkt",
     "preciousMetalProductPlaceholder": "Produkt wählen",
     "preciousMetalCatalogueLoading": "Katalog wird geladen…",
@@ -386,15 +385,13 @@
       "button": "Daten exportieren",
       "title": "Daten exportieren",
       "description": "Wählen Sie die zu exportierenden Konten. Die Excel-Datei enthält ein Blatt pro Konto mit dessen Positionen und Details.",
-      "selectAll": "Alle auswählen",
-      "selectNone": "Auswahl aufheben",
       "selected_one": "{{count}} Konto ausgewählt",
       "selected_other": "{{count}} Konten ausgewählt",
       "submit": "Exportieren",
       "success": "Export abgeschlossen: {{filename}}",
-      "empty": "Keine Konten zum Exportieren"
+      "empty": "Keine Konten zum Exportieren",
+      "all": "Alle Konten"
     },
-    "changeCategory": "Change category",
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",
     "importSuccess_other": "{{count}} transactions imported",
@@ -415,6 +412,25 @@
       "columns": "Wert und nicht realisierter Gewinn",
       "search": "Positionen durchsuchen",
       "priceFrom": "Letzter bekannter Kurs: {{date}}"
+    },
+    "deleteTitle": "{{name}} löschen?",
+    "transactionForm": {
+      "direction": "Richtung",
+      "side": "Auftrag",
+      "dateRequired": "Wählen Sie ein Datum.",
+      "tickerRequired": "Geben Sie einen Ticker oder eine ISIN ein.",
+      "productRequired": "Wählen Sie ein Produkt.",
+      "descriptionRequired": "Geben Sie eine Beschreibung ein.",
+      "amountInvalid": "Geben Sie einen Betrag ungleich null ein.",
+      "priceInvalid": "Geben Sie einen Preis von null oder mehr ein.",
+      "feesInvalid": "Gebühren können nicht negativ sein."
+    },
+    "form": {
+      "nameRequired": "Geben Sie einen Namen ein.",
+      "nameTooLong": "Höchstens 100 Zeichen.",
+      "amountInvalid": "Geben Sie einen Betrag von null oder mehr ein.",
+      "rateInvalid": "Geben Sie einen Satz zwischen 0 und 100 ein.",
+      "scpiInEuros": "Eine SCPI wird in Euro geführt."
     }
   },
   "analysis": {
@@ -669,7 +685,8 @@
     "linkedAccountHint": "Erforderlich: das Konto, das die Rückzahlungen erhält, damit das Vermögen korrekt bleibt.",
     "termsHint": {
       "noCashLeg": "Der Geldabfluss ist bereits im Saldo des Zahlungskontos enthalten: Es wird keine Buchung erstellt.",
-      "syncedAccount": "Synchronisiertes Konto: Picsou schreibt keine Zahlungsbewegung."
+      "syncedAccount": "Synchronisiertes Konto: Picsou schreibt keine Zahlungsbewegung.",
+      "linkedAccount": "Das Konto, von dem das Geld abging und auf dem die Rückzahlungen eingehen."
     },
     "setupHint": "Geben Sie den verliehenen Betrag und das Girokonto ein, um die Nachverfolgung zu starten.",
     "saved": "Bedingungen gespeichert.",
@@ -681,12 +698,13 @@
     "editTerms": "Bedingungen bearbeiten",
     "addRepayment": "Rückzahlung hinzufügen",
     "editRepayment": "Rückzahlung bearbeiten",
-    "withCashLeg": "Zahlungsbewegung erstellen",
     "repaymentsTitle": "Rückzahlungen",
     "empty": "Noch keine Rückzahlung erfasst.",
     "repaymentHint": {
       "single": "Aufgelaufene Zinsen werden zuerst verrechnet, der Rest reduziert das Kapital.",
-      "noCashLeg": "Das Kapital sinkt ohne Bankeingang: für eine Verrechnung oder eine bereits erfasste Zahlung."
+      "noCashLeg": "Das Darlehen sinkt, ohne dass Geld auf einem Konto eingeht: für eine Verrechnung oder eine bereits anderswo erfasste Zahlung.",
+      "withAccrued": "Die {{amount}} aufgelaufenen Zinsen werden zuerst abgezogen, der Rest reduziert das Kapital.",
+      "remaining": "Noch offen: {{amount}}"
     },
     "ledger": {
       "interestPart": "davon {{amount}} Zinsen",
@@ -707,8 +725,8 @@
       "rateMonthly": "Monatszins",
       "plannedMonths": "Geplante Laufzeit (Monate)",
       "plannedMonthly": "Geplante Monatsrate",
-      "linkedAccount": "Verknüpftes Girokonto",
-      "outflowAlreadyBooked": "Der Geldabfluss ist bereits im Kontosaldo enthalten",
+      "linkedAccount": "Verknüpftes Konto",
+      "outflowAlreadyBooked": "Dieser Abfluss ist bereits im Kontostand enthalten",
       "selectLinkedAccount": "Konto auswählen",
       "note": "Notiz",
       "paidOn": "Datum",
@@ -731,7 +749,7 @@
       "writtenOff": "Abgeschrieben"
     },
     "forecast": {
-      "planTitle": "Simulator",
+      "planTitle": "Prognose",
       "plannedInterest": "Geplante Zinsen",
       "behind_one": "{{count}} Rate im Rückstand",
       "behind_other": "{{count}} Raten im Rückstand",
@@ -740,8 +758,7 @@
       "onTrack": "Im Plan",
       "disclaimer": "Unverbindliche Prognose.",
       "simulationResult": "{{months}} Monate · {{monthlyPayment}}/Monat · {{interest}} Zinsen",
-      "accruedHint": "Bisher aufgelaufene Zinsen:",
-      "remainingHint": "Restschuld (Höchstbetrag pro Rückzahlung):"
+      "planHint": "Eine Laufzeit ergibt die Monatsrate, eine Monatsrate die Laufzeit. Eine Schätzung, nie eine Verpflichtung."
     },
     "overview": {
       "interestAccrued": "Aufgelaufene Zinsen",
@@ -755,22 +772,23 @@
     "fromTransaction": {
       "action": "Privatdarlehen erstellen",
       "title": "Darlehen aus dieser Buchung erstellen",
-      "description": "Das Geld ist bereits abgeflossen: Diese Buchung wird die Cash-Seite des Darlehens, ohne kopiert zu werden.",
+      "description": "Dieses Geld hat das Konto bereits verlassen: Die Buchung wird zur Auszahlung des Darlehens und wird nicht doppelt gezählt.",
       "beneficiaryHint": "Dieser Name wird der Kontoname und identifiziert das Darlehen.",
-      "beneficiaryRequired": "Der Darlehensnehmer ist erforderlich.",
+      "beneficiaryRequired": "Geben Sie einen Darlehensnehmer ein.",
       "confirm": "Darlehen erstellen",
       "created": "Darlehen erstellt.",
-      "assignAction": "Einer Rückzahlung zuordnen"
+      "assignAction": "Als Rückzahlung erfassen"
     },
     "assignRepayment": {
-      "title": "Einer Rückzahlung zuordnen",
-      "description": "Die Buchung wird die Cash-Seite der Rückzahlung, ohne kopiert zu werden.",
+      "title": "Als Rückzahlung erfassen",
+      "description": "Dieses Geld zahlt ein Darlehen zurück: Die Buchung wird zur Rückzahlung des gewählten Darlehens und wird nicht doppelt gezählt.",
       "loan": "Darlehen",
       "selectLoan": "Darlehen auswählen",
       "loanRequired": "Wählen Sie ein Darlehen.",
       "noLoans": "Kein offenes Darlehen.",
-      "confirm": "Zuordnen",
-      "created": "Rückzahlung erfasst."
+      "confirm": "Erfassen",
+      "created": "Rückzahlung erfasst.",
+      "remaining": "Noch {{amount}} offen"
     },
     "linkedTransaction": "Verknüpft mit dem Darlehen von {{name}}",
     "actions": {
@@ -794,10 +812,11 @@
       "rateNegative": "Der Zinssatz darf nicht negativ sein.",
       "linkedAccount": "Das Girokonto ist erforderlich.",
       "lentAt": "Das Datum des Darlehens ist erforderlich.",
-      "plan": "Geben Sie eine Laufzeit oder eine Monatsrate an, nicht beides.",
+      "plan": "Geben Sie eine Laufzeit oder eine Monatsrate ein.",
       "simulation": "Diese Prognose konnte nicht berechnet werden.",
       "amount": "Der Betrag muss größer als null sein.",
-      "paidOn": "Das Datum ist erforderlich."
+      "paidOn": "Das Datum ist erforderlich.",
+      "noteTooLong": "Höchstens {{max}} Zeichen."
     },
     "row": {
       "repaid": "{{pct}} zurückgezahlt",
@@ -815,6 +834,10 @@
       "title": "Restkapital",
       "planned": "Geplant",
       "plannedDuration": "Geplante Laufzeit"
+    },
+    "cashLeg": {
+      "into": "Das Geld geht auf {{account}} ein",
+      "intoLinked": "Das Geld geht auf dem verknüpften Konto ein"
     }
   },
   "scpi": {
@@ -830,17 +853,17 @@
     "withdrawalPrice": "Rücknahmepreis",
     "subscriptionHint": "Neben dem Saldo angezeigt, nie als Saldo. Die Einstiegsgebühren stecken in diesem Preis.",
     "corumFundCode": "CORUM-Fondscode",
-    "corumFundHint": "Optional. Die CORUM-Synchronisierung verknüpft ihre Fonds selbst; geben Sie einen Code nur ein, um eine Verknüpfung zu erzwingen.",
+    "corumFundHint": "Die CORUM-Synchronisierung verknüpft ihre Fonds selbst; geben Sie einen Code nur ein, um eine Verknüpfung zu erzwingen.",
     "sofidyFundCode": "Sofidy-Fondscode",
-    "sofidyFundHint": "Optional. Die Sofidy-Synchronisierung verknüpft ihre Fonds selbst; geben Sie einen Code nur ein, um eine Verknüpfung zu erzwingen.",
+    "sofidyFundHint": "Die Sofidy-Synchronisierung verknüpft ihre Fonds selbst; geben Sie einen Code nur ein, um eine Verknüpfung zu erzwingen.",
     "louveFundCode": "Louve-Invest-Fondscode",
-    "louveFundHint": "Optional. Die Louve-Invest-Synchronisierung verknüpft ihre Fonds selbst; geben Sie einen Code (z. B. aurore) nur ein, um eine Verknüpfung zu erzwingen.",
+    "louveFundHint": "Die Louve-Invest-Synchronisierung verknüpft ihre Fonds selbst; geben Sie einen Code (z. B. aurore) nur ein, um eine Verknüpfung zu erzwingen.",
     "dividendPolicy": "Dividenden",
     "cash": "Ausgezahlt",
     "reinvest": "Reinvestiert",
     "jouissanceDate": "Datum der Nutzungsberechtigung",
     "annualDistribution": "Jährliche Ausschüttung je Anteil (€)",
-    "annualDistributionHint": "Optional, aber Betrag und Rhythmus gehören zusammen: beides oder keins. Schätzt die kommenden Zahlungen. Reinvestierte Beträge bleiben außerhalb des Budgets.",
+    "annualDistributionHint": "Betrag und Rhythmus gehören zusammen: beides oder keins. Schätzt die kommenden Zahlungen. Reinvestierte Beträge bleiben außerhalb des Budgets.",
     "distributionFrequency": "Ausschüttungsrhythmus",
     "frequencyMonthly": "Monatlich",
     "frequencyQuarterly": "Vierteljährlich",
@@ -882,7 +905,16 @@
     "seenFundHint": "Füllt Name und Fondscode aus, damit die nächste Synchronisierung dieses Konto aktualisiert.",
     "seenFundIgnored": "ignoriert — Auswahl synchronisiert ihn wieder",
     "editPosition": "Position bearbeiten",
-    "annualDistributionPerShare": "Jährliche Ausschüttung je Anteil"
+    "annualDistributionPerShare": "Jährliche Ausschüttung je Anteil",
+    "noPosition": "Für dieses Konto ist keine Position erfasst.",
+    "addPosition": "Position erfassen",
+    "validation": {
+      "shareCount": "Geben Sie eine Anzahl Anteile von null oder mehr ein.",
+      "frequencyRequired": "Wählen Sie, wie oft diese Ausschüttung gezahlt wird.",
+      "distributionRequired": "Geben Sie den Betrag pro Anteil ein.",
+      "isin": "Eine ISIN hat 12 Zeichen.",
+      "codeTooLong": "Höchstens {{max}} Zeichen."
+    }
   },
   "debt": {
     "borrowedAmount": "Kreditsumme",
@@ -934,7 +966,7 @@
   "holdings": {
     "priceAlias": {
       "label": "Folgt dem Kurs von",
-      "placeholder": "ISIN oder Ticker, z. B. FR0000120073",
+      "placeholder": "ISIN oder Ticker",
       "help": "Für eine Position ohne eigenen Kurs (Treueprämien-Aktien, nicht notierte Fondsklasse) in einem synchronisierten PEA oder Wertpapierdepot: Sie übernimmt den Kurs dieses Wertpapiers im Verhältnis 1:1, und der Verlauf des Kontos wird neu berechnet.",
       "save": "Speichern",
       "loadError": "Der verfolgte Kurs konnte nicht geladen werden.",
@@ -961,14 +993,14 @@
     "capitalInvested": "Investiertes Kapital",
     "avgBuyIn": "Ø Kaufkurs",
     "totalInvested": "Gesamt investiert",
-    "quantitySyncedHint": "Die Menge stammt aus der On-Chain-/Exchange-Synchronisierung und kann hier nicht bearbeitet werden.",
-    "costBasisHint": "Legen Sie Ihren tatsächlichen Einstandswert fest, damit Gewinn/Verlust widerspiegelt, was Sie wirklich investiert haben — die Bearbeitung eines Feldes aktualisiert das andere.",
+    "quantitySyncedHint": "Die Menge kommt aus der Synchronisierung des Wallets oder der Börse: Korrigieren Sie sie dort.",
+    "costBasisHint": "Was Sie wirklich bezahlt haben, damit der Gewinn stimmt. Ein Feld auszufüllen berechnet das andere.",
     "quantityInvalid": "Geben Sie eine Menge größer als null ein.",
     "costBasisInvalid": "Der Einstandswert darf nicht negativ sein.",
     "editTitle": "{{ticker}} bearbeiten",
     "perShare": "/ Anteil",
     "insight": {
-      "title": "Insight",
+      "title": "Zusammensetzung",
       "companies": "Unternehmen",
       "countries": "Länder",
       "sectors": "Sektoren",
@@ -1027,7 +1059,36 @@
         "SG": "Singapur",
         "XU": "Nicht börsennotiert",
         "other": "Sonstige"
-      }
+      },
+      "view": "Ansicht"
+    },
+    "chartShows": "Was die Kurve zeigt",
+    "ranges": {
+      "24H": "24 Std.",
+      "7D": "7 T.",
+      "1M": "1 Mon.",
+      "3M": "3 Mon.",
+      "1Y": "1 J.",
+      "ALL": "Alles"
+    },
+    "periodChange": {
+      "24H": "in 24 Stunden",
+      "7D": "in 7 Tagen",
+      "1M": "in 1 Monat",
+      "3M": "in 3 Monaten",
+      "YTD": "seit dem 1. Januar",
+      "1Y": "in 12 Monaten",
+      "ALL": "seit Beginn"
+    },
+    "advanced": "Erweitert",
+    "kind": "Art",
+    "rangesShort": {
+      "24H": "24h",
+      "7D": "7T",
+      "1M": "1M",
+      "3M": "3M",
+      "1Y": "1J",
+      "ALL": "Alle"
     }
   },
   "positions": {
@@ -1134,7 +1195,6 @@
   "addAccount": {
     "title": "Konto hinzufügen",
     "searchPlaceholder": "Institut suchen",
-    "manual": "Manuell",
     "desc": {
       "banks": "Verbinde deine Banken per OAuth",
       "exchanges": "Binance, Kraken, Meria, OKX",
@@ -1186,7 +1246,8 @@
       "none": "Vorerst kein neues Konto. Konten, die noch importiert werden, erscheinen nach der Synchronisierung unter Konten.",
       "show": "{{name}} anzeigen",
       "done": "Fertig"
-    }
+    },
+    "loanTermsFailed": "Der Kredit wurde angelegt, seine Konditionen aber nicht gespeichert: Geben Sie sie auf seiner Seite ein."
   },
   "sync": {
     "failure": {
@@ -3483,7 +3544,6 @@
     "importCsv": "CSV importieren",
     "title": "Transaktionen aus CSV importieren",
     "uploadHint": "CSV-Datei hierher ziehen oder auswählen",
-    "chooseFile": "Datei auswählen",
     "mapColumns": "Spalten zuordnen",
     "delimiter": "Trennzeichen",
     "delimiterComma": "Komma (,)",
@@ -3492,14 +3552,9 @@
     "decimal": "Dezimaltrennzeichen",
     "dateFormat": "Datumsformat",
     "feesIncluded": "Gebühren sind bereits im Betrag enthalten",
-    "preview": "Vorschau",
-    "rowsTotal": "{{count}} Zeilen",
     "none": "— keine —",
     "back": "Zurück",
     "import": "Importieren",
-    "rowsImported": "{{count}} Transaktionen importiert",
-    "rowsSkipped": "{{count}} Zeilen übersprungen",
-    "rowsDuplicate": "{{count}} Zeilen bereits im Konto, ausgelassen",
     "invertSign": "Ausgaben sind in dieser Datei positiv (jeden Betrag umkehren)",
     "cashHint": "Ordnen Sie entweder eine vorzeichenbehaftete Betragsspalte oder die Soll- und Habenspalten zu.",
     "rowLabel": "Zeile {{row}}",
@@ -3516,7 +3571,18 @@
       "description": "Buchungstext",
       "debit": "Soll",
       "credit": "Haben"
-    }
+    },
+    "file": "CSV-Datei",
+    "previewTitle": "Vorschau, {{rows}}",
+    "options": "Datei lesen",
+    "rowsTotal_one": "{{count}} Zeile",
+    "rowsTotal_other": "{{count}} Zeilen",
+    "rowsImported_one": "{{count}} Transaktion importiert",
+    "rowsImported_other": "{{count}} Transaktionen importiert",
+    "rowsSkipped_one": "{{count}} Zeile übersprungen",
+    "rowsSkipped_other": "{{count}} Zeilen übersprungen",
+    "rowsDuplicate_one": "{{count}} Zeile bereits im Konto, ausgelassen",
+    "rowsDuplicate_other": "{{count}} Zeilen bereits im Konto, ausgelassen"
   },
   "realized": {
     "title": "Realisierte Gewinne",
@@ -3549,7 +3615,6 @@
       "propertyType": "Objektart",
       "category": "Kategorie",
       "description": "Beschreibung",
-      "choose": "Auswählen…",
       "unknown": "Nicht angegeben",
       "address": "Adresse",
       "street": "Straße und Hausnummer",
@@ -3564,7 +3629,6 @@
       "bedrooms": "Schlafzimmer",
       "constructionYear": "Baujahr",
       "energyClass": "Energieklasse (DPE)",
-      "details": "Details",
       "floorNumber": "Etage",
       "floorsTotal": "Etagen im Gebäude",
       "hasElevator": "Aufzug",
@@ -3587,7 +3651,8 @@
       "createTitle": "Objekt beschreiben",
       "intro": "Objektart, Wohnfläche und Adresse angeben, um die automatische Bewertung zu aktivieren.",
       "saveError": "Objekt konnte nicht gespeichert werden",
-      "bathrooms": "Badezimmer"
+      "bathrooms": "Badezimmer",
+      "categoryNone": "Nicht angegeben"
     },
     "details": {
       "title": "Merkmale",
@@ -3634,7 +3699,9 @@
         "PROVIDER_UNAVAILABLE": "Der Datendienst ist vorübergehend nicht erreichbar. Der bisherige Wert bleibt erhalten."
       },
       "lastValued": "Zuletzt geschätzt am {{date}}",
-      "applied": "Der Wert der Immobilie wurde aktualisiert."
+      "applied": "Der Wert der Immobilie wurde aktualisiert.",
+      "never": "Noch nicht geschätzt",
+      "estimateNow": "Schätzen"
     },
     "financing": {
       "title": "Finanzierung",
@@ -3693,9 +3760,22 @@
       "addressHint": "Die Adresse bestimmt die Gemeinde und ermöglicht erst die automatische Bewertung.",
       "feesHint": "Die Nebenkosten ergeben die Gesamtkosten: Der Wertzuwachs wird daran gemessen, nicht nur am Kaufpreis.",
       "notEstimable": "Für diese Objektart gibt es keinen verlässlichen Quadratmeterpreis; der Wert bleibt manuell.",
-      "error": "Immobilie konnte nicht angelegt werden"
+      "error": "Immobilie konnte nicht angelegt werden",
+      "steps": {
+        "kind": "Die Immobilie",
+        "place": "Adresse und Fläche",
+        "cost": "Kaufpreis"
+      }
     },
-    "estimatedValue": "Geschätzter Wert"
+    "estimatedValue": "Geschätzter Wert",
+    "validation": {
+      "kindRequired": "Wählen Sie die Art der Immobilie.",
+      "surfaceRequired": "Geben Sie die Wohnfläche ein: Die Schätzung braucht sie.",
+      "addressRequired": "Geben Sie die Adresse ein: Die Schätzung braucht sie.",
+      "purchasePrice": "Geben Sie den Kaufpreis ein, auch ungefähr.",
+      "wholeNumber": "Geben Sie eine ganze Zahl zwischen {{min}} und {{max}} ein.",
+      "tooLong": "Höchstens {{max}} Zeichen."
+    }
   },
   "export": {
     "sheet": {
@@ -3836,7 +3916,6 @@
     }
   },
   "transactions": {
-    "detail": "Transaction detail",
     "account": "Account",
     "filterFrom": "From",
     "filterTo": "To",
@@ -4136,17 +4215,20 @@
         "keywords_all": "All words (AND)",
         "keywords_any": "Any word (OR)"
       },
-      "wordPickerTitle": "Select words to match",
-      "matchMode": "Match mode",
-      "matchAll": "All words (AND)",
-      "matchAny": "Any word (OR)",
-      "previewLoading": "Loading preview…",
-      "previewCount_one": "{{count}} transaction will change",
-      "previewCount_other": "{{count}} transactions will change",
-      "previewCapped": "Showing first 200 of {{count}} matches",
-      "createRule": "Create rule",
+      "wordPickerTitle": "Zu erkennende Wörter im Buchungstext",
+      "matchMode": "Der Buchungstext muss enthalten",
+      "matchAll": "Alle diese Wörter",
+      "matchAny": "Eines dieser Wörter",
+      "previewLoading": "Betroffene Buchungen werden gesucht…",
+      "previewCount_one": "{{count}} weitere Buchung passt",
+      "previewCount_other": "{{count}} weitere Buchungen passen",
+      "previewCapped": "Die ersten 200 von {{count}}",
       "deleteTitle": "Regel löschen",
-      "deleteDescription": "Regel „{{pattern}}“ löschen? Bereits kategorisierte Transaktionen bleiben unverändert."
+      "deleteDescription": "Regel „{{pattern}}“ löschen? Bereits kategorisierte Transaktionen bleiben unverändert.",
+      "previewCount_zero": "Vorerst passt keine weitere Buchung",
+      "previewList": "Buchungen, die die Regel zuordnet",
+      "confirm": "Regel erstellen",
+      "previewHint": "Entfernen Sie den Haken bei denen, die nicht zu {{category}} gehören."
     },
     "settings": {
       "cycleTitle": "Payday",

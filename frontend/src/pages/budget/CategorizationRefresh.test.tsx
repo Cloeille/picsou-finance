@@ -1,9 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { expect, it, vi } from 'vitest'
 import { budgetApi } from '@/features/budget/api'
-import { chooseSelectOption } from '@/test/radix-select'
 import type { SpendingDetailResponse, Transaction } from '@/types/api'
 import { BudgetPeriodProvider } from './BudgetPeriodContext'
 import { BudgetTransactionsPage } from './BudgetTransactionsPage'
@@ -23,7 +22,10 @@ vi.mock('@/features/budget/api', () => ({
   budgetApi: {
     searchTransactions: vi.fn(),
     getCategoryDetail: vi.fn(),
-    listCategories: async () => [{ id: 2, name: 'Groceries' }],
+    listCategories: async () => [{
+      id: 2, name: 'Groceries', kind: 'EXPENSE', color: null, icon: null,
+      isDefault: true, archived: false, sortOrder: 1, parentId: null,
+    }],
     getSettings: async () => ({ cycleStartDay: 1 }),
     categorize: vi.fn().mockResolvedValue(undefined),
   },
@@ -61,9 +63,20 @@ it.each(['/budget/transactions', '/budget/spending/1'])('refreshes %s once after
   )
 
   fireEvent.click(await screen.findByText('Market'))
-  const sheet = within(await screen.findByRole('dialog'))
-  chooseSelectOption(await sheet.findByRole('combobox'), 'Groceries')
-  fireEvent.click(sheet.getByText('common.confirm'))
+  // The details file the operation as soon as a category is chosen: nothing to confirm.
+  const sheet = within(await screen.findByRole('dialog', { name: 'Market' }))
+  const picker = await sheet.findByRole('button', { name: /budget\.operations\.categoryOf/ })
+  fireEvent.click(picker)
+  // Read again once open: the picker's trigger names its list only then.
+  const listbox = await waitFor(() => {
+    const trigger = sheet.getByRole('button', { name: /budget\.operations\.categoryOf/ })
+    const list = document.getElementById(trigger.getAttribute('aria-controls') ?? '')
+    expect(list).not.toBeNull()
+    return list as HTMLElement
+  })
+  await act(async () => {
+    fireEvent.click(await within(listbox).findByRole('option', { name: 'Groceries' }))
+  })
   if (path === '/budget/transactions') {
     await screen.findByRole('button', { name: /Groceries/ })
     expect(search).toHaveBeenCalledTimes(2)

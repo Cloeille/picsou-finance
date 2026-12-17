@@ -2,7 +2,8 @@ import '@testing-library/jest-dom/vitest'
 import { chooseSelectOption, getSelectOptionValues } from '@/test/radix-select'
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import { BankCountrySelect, DEFAULT_BANK_COUNTRY } from './BankCountrySelect'
+import { BankCountrySelect } from './BankCountrySelect'
+import { DEFAULT_BANK_COUNTRY } from '@/features/sync/bank-countries'
 import { useBankCountries } from '@/features/sync/hooks'
 
 vi.mock('react-i18next', () => ({

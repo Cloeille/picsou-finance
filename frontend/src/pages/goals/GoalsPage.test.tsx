@@ -160,7 +160,7 @@ describe('GoalsPage goal cards', () => {
     expect(screen.getByRole('menuitem', { name: 'common.edit' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('menuitem', { name: 'common.delete' }))
 
-    const confirm = screen.getByRole('dialog')
+    const confirm = screen.getByRole('alertdialog')
     expect(within(confirm).getByText('goals.deleteGoal')).toBeInTheDocument()
     expect(within(confirm).getByText('goals.deleteGoalConfirm:New car')).toBeInTheDocument()
   })

@@ -120,19 +120,27 @@ export function yAxisWidth(
   return ticksWidth(getNiceTickValues(domain, 5, true, 'adaptive'), format, tickMargin, tickSize)
 }
 
-/** Calendar step of a time axis: Mondays, first days of months, or New Year's Days. */
-export type CalendarUnit = 'week' | 'month' | 'year'
+/**
+ * Calendar step of a time axis: whole hours, midnights, Mondays, first days of months, or New
+ * Year's Days. Hours and days serve a security's quote over a day or a week; an account's
+ * history spans a month at least.
+ */
+export type CalendarUnit = 'hour' | 'day' | 'week' | 'month' | 'year'
 
 /**
  * Width a label of each unit takes at the charts' `text-xs`, gap to its neighbour included. A
- * month is at most five glyphs ("févr.", "sept.", "März"), a year four figures, a week a day and
- * a short month ("28 déc.", "Dec 28").
+ * month is at most five glyphs ("févr.", "sept.", "März"), a year four figures, a week or a day
+ * a day and a short month ("28 déc.", "Dec 28"), an hour five ("14:00", "02 PM" in English).
  */
-const CALENDAR_LABEL_SLOT: Record<CalendarUnit, number> = { week: 60, month: 48, year: 48 }
+const CALENDAR_LABEL_SLOT: Record<CalendarUnit, number> = { hour: 52, day: 60, week: 60, month: 48, year: 48 }
 
 /** The unit that labels a span of `t0`..`t1` (epoch ms) without crowding or emptying the axis. */
 export function calendarUnit(t0: number, t1: number): CalendarUnit {
   const days = (t1 - t0) / 86_400_000
+  // A day's quotes: a Monday or a midnight would leave a single label, or none.
+  if (days <= 2) return 'hour'
+  // A week: one label a day, where Mondays would give one.
+  if (days <= 10) return 'day'
   if (days <= 45) return 'week'
   // Past about eighteen months, a label per month no longer fits beside the menu.
   return days > 540 ? 'year' : 'month'
@@ -144,12 +152,18 @@ function calendarBoundaries(t0: number, t1: number, unit: CalendarUnit): number[
   const next = (d: Date) =>
     unit === 'year' ? new Date(d.getFullYear() + 1, 0, 1)
       : unit === 'month' ? new Date(d.getFullYear(), d.getMonth() + 1, 1)
-        : new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7)
+        : unit === 'week' ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7)
+          : unit === 'day' ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)
+            // By the clock, not by adding an hour of milliseconds: the local hours stay whole
+            // across a change of summer time.
+            : new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1)
   let cur =
     unit === 'year' ? new Date(start.getFullYear(), 0, 1)
       : unit === 'month' ? new Date(start.getFullYear(), start.getMonth(), 1)
         // The first Monday on or after t0: getDay() is 0 on Sunday.
-        : new Date(start.getFullYear(), start.getMonth(), start.getDate() + ((8 - start.getDay()) % 7))
+        : unit === 'week' ? new Date(start.getFullYear(), start.getMonth(), start.getDate() + ((8 - start.getDay()) % 7))
+          : unit === 'day' ? new Date(start.getFullYear(), start.getMonth(), start.getDate())
+            : new Date(start.getFullYear(), start.getMonth(), start.getDate(), start.getHours())
   const ticks: number[] = []
   for (; cur.getTime() <= t1; cur = next(cur)) {
     if (cur.getTime() >= t0) ticks.push(cur.getTime())
@@ -190,7 +204,10 @@ export function calendarTicks(
 export function calendarTickLabel(t: number, unit: CalendarUnit, locale: string): string {
   const d = new Date(t)
   if (unit === 'year') return String(d.getFullYear())
-  const opts: Intl.DateTimeFormatOptions = unit === 'week' ? { day: 'numeric', month: 'short' } : { month: 'short' }
+  const opts: Intl.DateTimeFormatOptions =
+    unit === 'hour' ? { hour: '2-digit', minute: '2-digit' }
+      : unit === 'month' ? { month: 'short' }
+        : { day: 'numeric', month: 'short' }
   // The day and its month must not break apart in a narrow label.
   return new Intl.DateTimeFormat(locale, opts).format(d).replace(' ', ' ')
 }

@@ -25,19 +25,28 @@ Displays: merchant avatar, name, category badge (plain text, not interactive), a
 
 ### `TransactionDetailSheet` (`components/shared/TransactionDetailSheet.tsx`)
 
-Sheet (mobile bottom) / Dialog (desktop) — same responsive pattern as the rest of the app.
+A `DetailPanel` (`components/shared/DetailPanel.tsx`): an Astryx `Drawer` at the side from 768 px,
+which keeps the list in sight, and an Astryx `BottomSheet` on a phone. The panel keeps the last
+operation drawn while it slides out, so its content does not blank during the exit.
 
 Props:
 - `transaction: Transaction | null`
-- `account?: string` — account display name, shown when in cross-account context
 - `categories?: Category[]`
-- `onCategorize?: (txId: number, categoryId: number) => void`
+- `onCategorize?: (tx: Transaction, categoryId: number) => void`
 - `onEdit?: (tx: Transaction) => void`
-- `onDelete?: (txId: number) => void`
+- `onDelete?: (txId: number) => Promise<void>`
+- peer-loan actions (`onCreatePeerLoan`, `onAssignRepayment` and their `can…` guards)
 - `open: boolean`
 - `onClose: () => void`
 
-Content: merchant avatar + name, raw description, amount (+ native currency if different), date, account name (if provided), category picker (select + Confirm, pre-filled with current category), edit/delete buttons for manual transactions.
+Content: the operation's name as the panel's title, its raw description under it when it differs,
+the merchant's picture beside the amount and the long date, the account, then the category in the
+same `CategoryPicker` as the Operations table. Choosing a category files the operation at once and
+closes the panel: there is no Confirm button. Every caller passes `useFileOperations`
+(`pages/budget/useFileOperations.ts`), so the notice "<operation> filed under <category>" offers
+Undo for ten seconds on the Budget, on a category's page and on an account's page alike. A
+manual operation gets Edit and Delete along the bottom edge; Delete asks first in `ConfirmDialog`
+and the panel stays open under it, so a failed attempt can be retried.
 
 ### `TransactionsList` (refactored)
 
@@ -51,7 +60,7 @@ On an account's own page it gets `singleAccount`: it opens on the latest month w
 
 ## Fix — CategoryDetailPage
 
-`CategoryDetailPage` was missing `categories` and `onCategorize` props on `TransactionsList`. Fix: import `useCategories` + `useCategorize` from `features/budget/hooks` and pass them, mirroring `AccountDetailPage`.
+`CategoryDetailPage` was missing `categories` and `onCategorize` props on `TransactionsList`. Fix: import `useCategories` from `features/budget/hooks` and pass a categorize handler, mirroring `AccountDetailPage` (both now go through `useFileOperations`).
 
 ## Backend Endpoint
 
@@ -156,6 +165,6 @@ Every demo ledger row belongs to the main checking account. Its account view use
 
 | Page | categories | onCategorize | account shown |
 |------|-----------|--------------|---------------|
-| `AccountDetailPage` | ✓ (via `useCategories`) | ✓ (via `useCategorize`) | no |
-| `CategoryDetailPage` | ✓ (fix) | ✓ (fix) | no |
+| `AccountDetailPage` | ✓ (via `useCategories`) | ✓ (via `useFileOperations`) | no |
+| `CategoryDetailPage` | ✓ (fix) | ✓ (via `useFileOperations`) | no |
 | `OperationsTab` (`/budget/transactions`) | ✓ | ✓ (in the row, the detail sheet and in bulk) | yes |

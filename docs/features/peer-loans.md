@@ -321,21 +321,32 @@ not a side effect of a payment.
     still owed "repaid to date", and lined three buttons and two more on every repayment.
 - `useClosePeerLoanItem.tsx` puts "Close the loan" in the page's menu, beside "Delete", with
   the residual amount in the confirmation.
-- `PeerLoanTermsDialog.tsx` — terms plus the simulator (a duration fills the monthly
-  amount, or a monthly amount fills the duration). The rate is entered per year or per
-  month; switching the period converts the visible value. The linked cash account is
+- The four dialogs below are Astryx `Dialog`s drawn by `DialogForm`: each opens from the saved
+  values (it is mounted only while open), marks a missing or wrong value on its own field and
+  moves the focus there, and says a refused save under the fields while it stays open. The
+  callers no longer toast the refusal.
+- `PeerLoanTermsDialog.tsx` — terms plus the forecast, in the order a member tells the loan:
+  amount and date, the linked account ("Linked account", with a line saying it is the one the
+  money left from and where repayments arrive), then the rate beside its period (a segmented
+  "Annual / Monthly"; switching converts the visible value), the expected return beside the
+  note, and the forecast. A duration fills the monthly amount and a monthly amount the
+  duration; **saving with only one of them typed runs the calculator first** rather than
+  refusing. Figures show in the member's notation ("2,9" in French). The linked account is
   required; the borrower is the account name. **On the first configuration of a manual
   cash account**, a checkbox can skip the lending outflow when the typed balance already
-  includes it (a loan recorded after the fact).
-- `PeerLoanRepaymentDialog.tsx` — one date and one amount; the calculator applies the
-  accrued interest first and the ledger row shows the split. **"Create the cash movement"
-  is on by default**; turning it off records a compensation (the receivable falls, no bank
-  deposit) and the ledger marks the row "No cash movement".
-- `CreatePeerLoanDialog.tsx` — opened from an outgoing transaction's detail sheet;
-  prefills the borrower from the merchant label and links the transaction as the lending
-  leg.
-- `AssignRepaymentDialog.tsx` — opened from an incoming transaction; picks an open loan,
-  then links the transaction as the repayment's cash leg (interest first, capital next).
+  includes it (a loan recorded after the fact); a synced account greys it out and says why.
+- `PeerLoanRepaymentDialog.tsx` — one date and one amount; what is still owed sits under the
+  title, the accrued interest deducted first in the line above the fields, and the calendar
+  stops at today, as the server does. **"The money arrives in {linked account}" is ticked by
+  default**; unticked, it records a compensation (the receivable falls, no bank deposit), says
+  so, and the ledger marks the row "No cash movement". A row linked to an existing transaction
+  or a write-off offers no "Edit": the server refuses both.
+- `CreatePeerLoanDialog.tsx` — opened from an outgoing transaction's detail sheet ("Create a
+  loan from this transaction", the transaction and its amount under the title); prefills the
+  borrower from the merchant label and links the transaction as the lending leg.
+- `AssignRepaymentDialog.tsx` — opened from an incoming transaction ("Record as a
+  repayment"); picks an open loan in an Astryx `Selector`, each with what is still owed on
+  it, then links the transaction as the repayment's cash leg (interest first, capital next).
 - `AccountForm` hides the balance, currency, bank, ticker and manual fields for a peer
   loan and labels the name "Borrower".
 - `AccountsPage` gains a `RECEIVABLES` filter and a **"Create a loan"** header action:
@@ -596,8 +607,13 @@ The `db` container has no host port: the database is only reachable by the test 
   rate expressed in the stated period and the planned interest.
 - `PeerLoanToolsTest` — all four MCP tools delegate to `PeerLoanService`, validate their
   arguments, refuse a standalone write-off and require the `accounts:*` scope.
+- `PeerLoanTermsDialog.test.tsx`, `PeerLoanRepaymentDialog.test.tsx`,
+  `CreatePeerLoanDialog.test.tsx` (with `AssignRepaymentDialog`) — the local date by default,
+  the rate without floating-point noise and in the member's notation, each missing value on its
+  field, the plan completed on save, the linked account named, the loans listed with what is
+  owed, and a refusal said in the dialog, which stays open.
 - `PeerLoanDetailSection.test.tsx` — the three delete confirmations (owned cash leg,
-  linked transaction, no cash leg); a closed loan without add or edit but its rows still
+  linked transaction, no cash leg); no edit on a linked row; a closed loan without add or edit but its rows still
   deletable; the closure note translated; one sign and colour a row; the curve cut at today
   against the plan, no legend without a plan, none from a single point; the terms as agreed,
   the hints for a missing cash account or plan; a loan without terms asking for them.

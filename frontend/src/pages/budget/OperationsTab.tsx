@@ -28,7 +28,7 @@ import { TransactionDetailSheet } from '@/components/shared/TransactionDetailShe
 import { AssignRepaymentDialog } from '@/components/peer-loan/AssignRepaymentDialog'
 import { CreatePeerLoanDialog } from '@/components/peer-loan/CreatePeerLoanDialog'
 import { useAccounts } from '@/features/accounts/hooks'
-import { useBudgetSettings, useCategories, useCategorizeMany, useMerchantLogoUrl, useTransactions } from '@/features/budget/hooks'
+import { useBudgetSettings, useCategories, useMerchantLogoUrl, useTransactions } from '@/features/budget/hooks'
 import {
   useAssignPeerLoanRepayment,
   useCreatePeerLoanFromTransaction,
@@ -36,13 +36,13 @@ import {
 } from '@/features/peer-loans/hooks'
 import { useWidthTier } from '@/hooks/use-width-tier'
 import { CASH_ACCOUNT_TYPES } from '@/lib/constants'
-import { extractErrorMessage } from '@/lib/errors'
 import { cn, localeFromLanguage } from '@/lib/utils'
-import type { Category, Transaction } from '@/types/api'
+import type { Transaction } from '@/types/api'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 import { CategoryPicker } from './CategoryPicker'
 import { PeriodNavigator } from './PeriodNavigator'
-import { UNDO_TOAST_MS, categoryIdOf, categoryOptions, currencyTotals, matchesSearch, operationLabel, shortDay } from './operations'
+import { categoryOptions, currencyTotals, matchesSearch, operationLabel, shortDay } from './operations'
+import { useFileOperations } from './useFileOperations'
 import { cycleRange, pad2, yearRange } from './period-navigator-helpers'
 
 /**
@@ -128,7 +128,6 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
   const query = useTransactions({ from: range.from, to: range.to, accountId, categoryId })
   // `mutateAsync` alone: it keeps its identity while the mutation object changes with every state,
   // which would redraw every memoized cell on each request.
-  const { mutateAsync: categorizeMany } = useCategorizeMany()
   const logoUrlFor = useMerchantLogoUrl()
 
   const shown = useMemo(
@@ -166,42 +165,8 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
 
   const options = useMemo(() => categoryOptions(categories, t), [categories, t])
 
-  /**
-   * Files `items` under `target` and offers to put each back where it was. The previous category
-   * of each row is read before the change, so the undo restores a mixed selection exactly.
-   */
-  const file = useCallback(async (items: readonly Transaction[], target: Category) => {
-    const changed = items.filter((tx) => categoryIdOf(tx, categories) !== target.id)
-    if (changed.length === 0) return
-    const previous = changed.map((tx) => ({ id: tx.id, categoryId: categoryIdOf(tx, categories) }))
-    try {
-      await categorizeMany(changed.map((tx) => ({ id: tx.id, categoryId: target.id })))
-    } catch (err) {
-      toast.error(extractErrorMessage(err, t('common.error')))
-      return
-    }
-    setSelectedKeys(new Set())
-    const message = changed.length === 1
-      ? t('budget.operations.filed', { label: operationLabel(changed[0], t), category: target.name })
-      : t('budget.operations.filedMany', { count: changed.length, category: target.name })
-    toast.success(message, {
-      duration: UNDO_TOAST_MS,
-      action: {
-        label: t('common.undo'),
-        onClick: () => {
-          categorizeMany(previous).then(
-            () => toast.success(t('budget.operations.undone')),
-            (err: unknown) => toast.error(extractErrorMessage(err, t('common.error'))),
-          )
-        },
-      },
-    })
-  }, [categories, categorizeMany, t])
-
-  const fileById = useCallback((items: readonly Transaction[], id: string | null) => {
-    const target = categories?.find((c) => String(c.id) === id)
-    if (target) void file(items, target)
-  }, [categories, file])
+  const clearTicks = useCallback(() => setSelectedKeys(new Set()), [])
+  const { fileById } = useFileOperations(categories, clearTicks)
 
   // Stable, so the memoized cells skip a redraw when only the ticked rows change.
   const fileOne = useCallback((tx: Transaction, id: string) => fileById([tx], id), [fileById])
@@ -498,10 +463,7 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
         onClose={() => setDetail(null)}
         logoUrlFor={logoUrlFor}
         categories={categories}
-        onCategorize={(txId, id) => {
-          const tx = query.data?.find((row) => row.id === txId)
-          if (tx) fileById([tx], String(id))
-        }}
+        onCategorize={(tx, id) => fileById([tx], String(id))}
         onCreatePeerLoan={setPeerLoanTx}
         canCreatePeerLoan={(tx) => tx.amount < 0 && isCash(tx)}
         onAssignRepayment={setRepaymentTx}
@@ -513,16 +475,12 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
         onOpenChange={(open) => { if (!open) setPeerLoanTx(null) }}
         transaction={peerLoanTx}
         loading={createPeerLoan.isPending}
+        // A refusal rejects into the dialog, which says it and stays open.
         onSubmit={async (data) => {
-          try {
-            const created = await createPeerLoan.mutateAsync(data)
-            toast.success(t('peerLoan.fromTransaction.created'))
-            setPeerLoanTx(null)
-            navigate(`/accounts/${created.accountId}`)
-          } catch (err) {
-            toast.error(extractErrorMessage(err, t('common.error')))
-            throw err
-          }
+          const created = await createPeerLoan.mutateAsync(data)
+          toast.success(t('peerLoan.fromTransaction.created'))
+          setPeerLoanTx(null)
+          navigate(`/accounts/${created.accountId}`)
         }}
       />
 
@@ -533,15 +491,10 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
         loans={openLoans.data ?? []}
         loading={assignRepayment.isPending}
         onSubmit={async (loanAccountId, data) => {
-          try {
-            await assignRepayment.mutateAsync({ accountId: loanAccountId, data })
-            toast.success(t('peerLoan.assignRepayment.created'))
-            setRepaymentTx(null)
-            navigate(`/accounts/${loanAccountId}`)
-          } catch (err) {
-            toast.error(extractErrorMessage(err, t('common.error')))
-            throw err
-          }
+          await assignRepayment.mutateAsync({ accountId: loanAccountId, data })
+          toast.success(t('peerLoan.assignRepayment.created'))
+          setRepaymentTx(null)
+          navigate(`/accounts/${loanAccountId}`)
         }}
       />
     </div>

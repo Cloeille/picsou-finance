@@ -23,6 +23,15 @@ describe('ValueTooltip', () => {
     expect(screen.queryByText(String(t))).not.toBeInTheDocument()
   })
 
+  it('adds the hour on a curve over a day, whose points all share one date', () => {
+    const t = new Date(2026, 11, 16, 14, 30).getTime()
+    render(cloneElement(<ValueTooltip seriesName="Prix unitaire" locale="fr-FR" withTime />, {
+      active: true,
+      payload: [{ value: 880, payload: { t } }],
+    } as object))
+    expect(screen.getByText('16/12/2026 14:30')).toBeInTheDocument()
+  })
+
   it("lists the plan under the amount, and the plan alone past the amount's last date", () => {
     const t = new Date(2027, 0, 1).getTime()
     const { unmount } = render(cloneElement(<ValueTooltip seriesName="Restant dû" planName="Prévu" locale="fr-FR" />, {

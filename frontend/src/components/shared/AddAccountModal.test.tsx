@@ -1,5 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { getSelectOptionValues } from '@/test/radix-select'
+import { chooseSelectorOption } from '@/test/astryx-selector'
+import { useState } from 'react'
+import { toast } from 'sonner'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/i18n/locales/en.json'
@@ -671,6 +674,54 @@ describe('AddAccountModal source list', () => {
 
     expect(screen.queryByRole('button', { name: 'amundi-wizard' })).not.toBeInTheDocument()
     expect(screen.getByRole('searchbox')).toBeInTheDocument()
+  })
+})
+
+describe('AddAccountModal manual entry', () => {
+  beforeEach(() => {
+    createAccount.mockReset()
+    updateDebtMetadata.mockReset()
+    institutionSearch.current = { data: undefined, isError: false, isLoading: false, error: null }
+  })
+
+  // The source list closes as the form opens, as it does in the app.
+  function Harness() {
+    const [open, setOpen] = useState(true)
+    return <AddAccountModal open={open} onOpenChange={setOpen} />
+  }
+
+  function openManualForm() {
+    render(<Harness />)
+    pickSource('addAccount.manualSource')
+  }
+
+  it('says a refused creation in the form, which keeps what was typed', async () => {
+    createAccount.mockRejectedValue({ response: { status: 400, data: { detail: 'Ce nom est déjà pris.' } } })
+    openManualForm()
+
+    fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Livret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    expect(await screen.findByText('Ce nom est déjà pris.')).toBeInTheDocument()
+    expect(screen.getByLabelText('accounts.accountName')).toHaveValue('Livret')
+  })
+
+  it('closes on a loan whose terms were not saved, and says where to enter them', async () => {
+    const toastError = vi.spyOn(toast, 'error')
+    createAccount.mockResolvedValue({ id: 5 })
+    updateDebtMetadata.mockRejectedValue(new Error('boom'))
+    openManualForm()
+
+    await chooseSelectorOption(() => screen.getByRole('button', { name: /accounts\.accountType/ }), 'accountTypes.loan')
+    fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Prêt immo' } })
+    fireEvent.change(screen.getByLabelText(/debt\.borrowedAmount/), { target: { value: '200000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('addAccount.loanTermsFailed'))
+    expect(updateDebtMetadata).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 5, data: expect.objectContaining({ borrowedAmount: 200000 }) }),
+    )
+    await waitFor(() => expect(screen.queryByLabelText('accounts.accountName')).not.toBeInTheDocument())
   })
 })
 

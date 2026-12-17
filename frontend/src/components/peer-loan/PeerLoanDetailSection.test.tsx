@@ -135,7 +135,7 @@ async function openDeleteDialog(repayment: PeerLoanRepayment) {
   renderSection()
   openRowMenu()
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
-  return screen.getByRole('dialog')
+  return screen.getByRole('alertdialog')
 }
 
 describe('PeerLoanDetailSection delete confirmation', () => {
@@ -159,6 +159,25 @@ describe('PeerLoanDetailSection delete confirmation', () => {
     expect(within(dialog).getByText(/will be deleted\. The loan balance/)).toBeInTheDocument()
     expect(within(dialog).queryByText(/cash movement/)).not.toBeInTheDocument()
     expect(within(dialog).queryByText(/linked transaction/)).not.toBeInTheDocument()
+  })
+})
+
+describe('PeerLoanDetailSection edit action', () => {
+  it('offers an edit on a repayment Picsou wrote', async () => {
+    detail.current = loan([row({ hasCashLeg: true, cashLegOwned: true })])
+    renderSection()
+
+    openRowMenu()
+    expect(await screen.findByRole('menuitem', { name: 'Edit' })).toBeInTheDocument()
+  })
+
+  it('offers none on a repayment linked to a transaction, which the server refuses to edit', async () => {
+    detail.current = loan([row({ hasCashLeg: true, cashLegOwned: false })])
+    renderSection()
+
+    openRowMenu()
+    expect(await screen.findByRole('menuitem', { name: 'Delete' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
   })
 })
 

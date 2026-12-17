@@ -1,0 +1,1 @@
+- **Export and administrator windows in the new design.** The account export lists accounts by family, as on the Accounts page, with one box to tick or clear them all; a failed export is explained in the window. The instance status and anonymous telemetry windows follow the same design, and a failed telemetry choice is explained in the window instead of a passing notification.

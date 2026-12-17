@@ -118,9 +118,21 @@ The header names the two figures once ("Value and unrealised gain") and wraps un
 whole where it does not fit beside it (German on a phone); each gain also carries a visually hidden
 label, since a screen reader reaches a row without its header. A live price says nothing: the green
 "live" dot only told that all was well. A search appears from nine lines, by name, translated label,
-ticker or account; a tab too short for it ignores a query typed on a longer one. A holding opens
-`HoldingDetailSheet`, which gives the focus back to its row on closing. Rows off screen skip layout
-(`content-visibility: auto`): an exchange can list a hundred coins.
+ticker or account; a tab too short for it ignores a query typed on a longer one. Rows off screen
+skip layout (`content-visibility: auto`): an exchange can list a hundred coins.
+
+A holding opens `HoldingDetailSheet` in the operations' panel (`DetailPanel`: a 560 px Astryx
+drawer from 768 px, a bottom sheet on a phone), named after the line, its ticker and account type
+under the name. Its curve (`ValueChart`) shows one share's price, or the whole line beside what
+went in, dashed. Seven periods: 24 hours (hours on the axis and in the tooltip), 7 days, 1 and 3
+months, the year to date labelled with the year ("2026"), 1 year and everything; a phone's row
+shows the short marks of a stock app ("1M", "1A"). The change under the figure (`PeriodChange`)
+runs from the curve's first point to its last, never from the line's own value, which can come
+from another source, and names its period. Then the facts: quantity, what went in with the price
+per share, the unrealised gain with its share under it, the account (a link, plain text on that
+account's own page), the kind and the last update. A fund's composition follows; behind a folded
+"Advanced", the price alias of a PEA or securities line and "Classify", whose dialog opens over
+the panel. Closing gives the focus back to the row.
 
 ### Connections
 
@@ -431,7 +443,9 @@ weighting and EUR conversion, and appends a live point.
 - `backend-rs/migrations/V91__account_opened_at.sql`
 - `frontend/src/pages/accounts/AccountsPage.tsx` — header, type tabs, summary, category cards and the grouped list
 - `frontend/src/pages/accounts/AccountsSummaryCard.tsx` — the selection's figure, change, curve and facts; `showsCurve`
-- `frontend/src/pages/accounts/AccountDetailPage.tsx` — an account's page, laid out by its template
+- `frontend/src/pages/accounts/AccountDetailPage.tsx` — an account's page, laid out by its template;
+  an account the server answers 404 for is said missing, with no retry, and only a failed load
+  offers one
 - `frontend/src/pages/accounts/account-template.ts` — `accountTemplate`, `drawsBalanceCurve`, `monthFlows`
 - `frontend/src/pages/accounts/account-facts.ts` — an account page's facts: in its currency, the month's flows, an investment's, a card's
 - `frontend/src/components/accounts/usePinToDashboardItem.tsx` — the page menu's pin entry
@@ -556,8 +570,11 @@ AccountsPage
   euro fund not; an old price flagged with its date and a live one silent; quantities in the
   interface language and a coin in its unit; the gain's colour by sign; the mark, the dark mark,
   the kind glyph in place of initials; the error state with retry. `AccountsPage.test.tsx` checks
-  which accounts each tab hands it. `HoldingDetailSheet.test.tsx` checks the focus going back to
-  the row that opened the sheet.
+  which accounts each tab hands it. `HoldingDetailSheet.test.tsx` checks the drawer and the
+  bottom sheet, the focus going back to the row, the seven periods and their short marks, the
+  markets closed over 24 hours, the price or the line beside what went in, the change over the
+  chosen window only, the gain shown once, the kind, and "Advanced" with the classification
+  opening over the panel. `e2e/accounts.spec.ts` opens that classification centred on screen.
 - `frontend/src/pages/sync/SyncPage.test.tsx` — the groups in order with Finary among the imports,
   links rather than tabs, no panel loaded before one is chosen, an unknown connector falling back
   to the list, the search (aliases, descriptions, empty groups dropped, no result), a connector's

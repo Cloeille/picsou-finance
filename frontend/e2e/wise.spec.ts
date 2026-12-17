@@ -20,7 +20,7 @@ test('connects then disconnects from the Wise Jars connection page', async ({ pa
   await expect(page.locator('#wise-token')).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Déconnecter', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Supprimer' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Supprimer' }).click()
 
   await expect(page.locator('#wise-token')).toBeVisible()
   await expect(page.getByText('••••demo')).toHaveCount(0)

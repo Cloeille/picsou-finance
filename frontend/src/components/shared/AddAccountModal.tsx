@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { Step, Stepper } from '@astryxdesign/core/Stepper'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { MagnifyingGlass } from '@phosphor-icons/react'
@@ -16,6 +17,7 @@ import {
 } from '@/components/shared/AddAccountWizards'
 import { AddAccountSourceList } from '@/components/shared/AddAccountSourceList'
 import { AccountForm } from '@/components/shared/AccountForm'
+import { formatApiError } from '@/lib/errors'
 import { AddPropertyModal } from '@/components/property/AddPropertyModal'
 import { ChooseAccounts } from '@/components/sync/ChooseAccounts'
 import { BourseDirectPanel } from '@/components/sync/BourseDirectPanel'
@@ -109,6 +111,7 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
   const [step, setStep] = useState<ModalStep>('source')
   const [query, setQuery] = useState('')
   const [showManualForm, setShowManualForm] = useState(false)
+  const [manualError, setManualError] = useState<string | null>(null)
   const [showPropertyForm, setShowPropertyForm] = useState(false)
   const manualDefaults = useMemo(
     () => (defaultType ? { type: defaultType } : undefined),
@@ -162,22 +165,36 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
       institutionId: data.institutionId,
       openedAt: data.openedAt || undefined,
     }
-    const created = await createAccount.mutateAsync(request)
+    setManualError(null)
+    let created
+    try {
+      created = await createAccount.mutateAsync(request)
+    } catch (err) {
+      // Said in the form, which stays open with what was typed, so the member can retry.
+      setManualError(formatApiError(err, t))
+      return
+    }
 
     if (data.type === 'LOAN' && data.borrowedAmount && data.borrowedAmount > 0) {
-      await updateDebt.mutateAsync({
-        id: created.id,
-        data: {
-          borrowedAmount: data.borrowedAmount,
-          interestRate: data.interestRatePct != null ? data.interestRatePct / 100 : undefined,
-          monthlyPayment: data.monthlyPayment,
-          insuranceMonthly: data.insuranceMonthly,
-          fileFees: data.fileFees,
-          lenderName: data.provider,
-          startDate: data.startDate || undefined,
-          endDate: data.endDate || undefined,
-        },
-      })
+      try {
+        await updateDebt.mutateAsync({
+          id: created.id,
+          data: {
+            borrowedAmount: data.borrowedAmount,
+            interestRate: data.interestRatePct != null ? data.interestRatePct / 100 : undefined,
+            monthlyPayment: data.monthlyPayment,
+            insuranceMonthly: data.insuranceMonthly,
+            fileFees: data.fileFees,
+            lenderName: data.provider,
+            startDate: data.startDate || undefined,
+            endDate: data.endDate || undefined,
+          },
+        })
+      } catch {
+        // The account exists by now: saving again from the form would create a second one. It
+        // closes, and the loan's page is where its terms can be entered again.
+        toast.error(t('addAccount.loanTermsFailed'))
+      }
     }
 
     setShowManualForm(false)
@@ -232,12 +249,13 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
         open={manualOpen}
         onOpenChange={(next) => {
           setShowManualForm(next)
+          setManualError(null)
           if (!next && defaultType) onOpenChange(false)
         }}
         onSubmit={handleManualSubmit}
         defaultValues={manualDefaults}
-        title={t('addAccount.manual')}
-        loading={createAccount.isPending}
+        loading={createAccount.isPending || updateDebt.isPending}
+        error={manualError}
       />
     </>
   )

@@ -181,7 +181,7 @@ describe('RevolutTab', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'sync.revolut.forget' }))
     expect(apiDelete).not.toHaveBeenCalled()
-    const dialog = screen.getByRole('dialog')
+    const dialog = screen.getByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'sync.revolut.forget' }))
 
     await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/revolut/session'))

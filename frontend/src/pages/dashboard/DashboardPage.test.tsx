@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DashboardData, GoalProgress } from '@/types/api'
 import { makeMoneyFormatter } from '@/lib/money'
 import { localeFromLanguage } from '@/lib/utils'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 const allocationSpy = vi.hoisted(() => vi.fn())
 const wealthChartSpy = vi.hoisted(() => vi.fn())
@@ -78,7 +79,7 @@ const fr = makeMoneyFormatter({ hidden: false, locale: localeFromLanguage('fr') 
 const eur = (value: number, maximumFractionDigits?: number) =>
   fr.amount(value, undefined, maximumFractionDigits === undefined ? undefined : { maximumFractionDigits })
 // Intl separates groups and the currency with no-break spaces: match any space.
-const amount = (text: string) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s/g, '\\s'))
+const amount = (text: string) => new RegExp(escapeRegExp(text).replace(/\s/g, '\\s'))
 
 // Wednesday 16 December 2026, 10:00 local time.
 const NOW = new Date(2026, 11, 16, 10)

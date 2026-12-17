@@ -8,12 +8,13 @@ import { BackLink } from '@/components/shared/BackLink'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { TransactionsList } from '@/components/shared/TransactionsList'
-import { useCategoryDetail, useCategories, useCategorize, useMerchantLogoUrl } from '@/features/budget/hooks'
-import type { CashflowPeriod, ChildSpend } from '@/types/api'
+import { useCategoryDetail, useCategories, useMerchantLogoUrl } from '@/features/budget/hooks'
+import type { CashflowPeriod, ChildSpend, Transaction } from '@/types/api'
 import { FALLBACK_COLOR } from './budget-meta'
 import { PeriodToggle } from './budget-utils'
 import { PeriodNavigator } from './PeriodNavigator'
 import { useBudgetPeriod } from './BudgetPeriodContext'
+import { useFileOperations } from './useFileOperations'
 
 /**
  * `/budget/spending/:categoryId` — one category's transactions over the period. Keyed by
@@ -56,11 +57,9 @@ export function CategoryDetailPage() {
   const { data, isLoading, isError, refetch } = useCategoryDetail(id, period, anchor)
   const logoUrlFor = useMerchantLogoUrl()
   const { data: categories } = useCategories()
-  const categorizeMutation = useCategorize()
-
-  function handleCategorize(txId: number, categoryId: number) {
-    categorizeMutation.mutate({ id: txId, data: { categoryId, createRule: false } })
-  }
+  // As on the operations: filed at once, with Undo in the notice.
+  const { fileById } = useFileOperations(categories)
+  const handleCategorize = (tx: Transaction, categoryId: number) => fileById([tx], String(categoryId))
 
   const backLink = <BackLink to="/budget" />
 

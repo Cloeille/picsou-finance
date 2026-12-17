@@ -19,8 +19,8 @@ shared `HoldingLogo` renders them in:
   disc with the holding name's initials so the column does not jump. A line without a name (an
   exchange coin), or whose name is only its ticker (a dividend with no known name), keeps an empty
   disc: its only initials would repeat the ticker printed beside it.
-- `HoldingDetailSheet`: the mark beside the title, only when there is one. That header never
-  had a disc, so an absent mark leaves it unchanged.
+- `HoldingDetailSheet`: the mark beside the figure at the top of the panel, at 44 px, or the
+  disc with the name's initials, as on the line that opened it.
 - `PositionsCard` (the Accounts page's positions, under the account list since the 2026-12
   redesign; a `HoldingsCard` on the dashboard before): each portfolio line is one holding in one
   account and carries the holding's `logoUrl` / `logoUrlDark`. The ticker always starts the line

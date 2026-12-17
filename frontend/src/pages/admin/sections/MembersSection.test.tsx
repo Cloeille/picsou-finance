@@ -97,7 +97,7 @@ async function openUnlink(name: string) {
   const opened = await openActionsMenu(name)
   if (!opened) throw new Error(`no actions menu for ${name}`)
   fireEvent.click(screen.getByRole('menuitem', { name: en.admin.members.unlinkSso }))
-  return screen.findByRole('dialog')
+  return screen.findByRole('alertdialog')
 }
 
 describe('MembersSection sign-in methods', () => {
@@ -147,7 +147,7 @@ describe('MembersSection sign-in methods', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: en.admin.members.unlinkSso }))
 
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(adminUnlinkIdentities).toHaveBeenCalledTimes(1)
     expect(adminUnlinkIdentities.mock.calls[0][0]).toBe(DORA.id)
     await waitFor(async () => expect(await signInMethods('Dora')).toEqual([]))
@@ -159,7 +159,7 @@ describe('MembersSection sign-in methods', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: en.common.cancel }))
 
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(adminUnlinkIdentities).not.toHaveBeenCalled()
   })
 
@@ -170,13 +170,13 @@ describe('MembersSection sign-in methods', () => {
     const confirm = within(dialog).getByRole('button', { name: en.admin.members.unlinkSso })
 
     fireEvent.click(confirm)
-    await waitFor(() => expect(confirm).toBeDisabled())
+    await waitFor(() => expect(confirm).toHaveAttribute('aria-disabled', 'true'))
     fireEvent.click(confirm)
     fireEvent.keyDown(dialog, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
 
     const reopened = await openUnlink('Dora')
-    expect(within(reopened).getByRole('button', { name: en.admin.members.unlinkSso })).toBeDisabled()
+    expect(within(reopened).getByRole('button', { name: en.admin.members.unlinkSso })).toHaveAttribute('aria-disabled', 'true')
     expect(adminUnlinkIdentities).toHaveBeenCalledTimes(1)
   })
 
@@ -187,9 +187,9 @@ describe('MembersSection sign-in methods', () => {
     const dialog = await openUnlink('Dora')
     const confirm = within(dialog).getByRole('button', { name: en.admin.members.unlinkSso })
     fireEvent.click(confirm)
-    await waitFor(() => expect(confirm).toBeDisabled())
+    await waitFor(() => expect(confirm).toHaveAttribute('aria-disabled', 'true'))
     fireEvent.keyDown(dialog, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     await act(async () => { failUnlink({ response: { status: 500, data: {} } }) })
 
     expect(toast.error).toHaveBeenCalledWith(en.admin.members.unlinkSsoFailed.replace('{{name}}', 'Dora'), {
@@ -197,7 +197,7 @@ describe('MembersSection sign-in methods', () => {
     })
     const carol = await openUnlink('Carol')
     expect(within(carol).queryByRole('alert')).not.toBeInTheDocument()
-    expect(within(carol).getByRole('button', { name: en.admin.members.unlinkSso })).toBeEnabled()
+    expect(within(carol).getByRole('button', { name: en.admin.members.unlinkSso })).not.toHaveAttribute('aria-disabled')
   })
 
   it('leaves the next member\'s confirmation open when an earlier unlink succeeds', async () => {
@@ -207,14 +207,14 @@ describe('MembersSection sign-in methods', () => {
     const dialog = await openUnlink('Dora')
     const confirm = within(dialog).getByRole('button', { name: en.admin.members.unlinkSso })
     fireEvent.click(confirm)
-    await waitFor(() => expect(confirm).toBeDisabled())
+    await waitFor(() => expect(confirm).toHaveAttribute('aria-disabled', 'true'))
     fireEvent.keyDown(dialog, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     const carol = await openUnlink('Carol')
 
     await act(async () => { finishUnlink({}) })
 
-    expect(screen.getByRole('dialog')).toBe(carol)
+    expect(screen.getByRole('alertdialog')).toBe(carol)
     expect(toast.error).not.toHaveBeenCalled()
   })
 
@@ -226,6 +226,6 @@ describe('MembersSection sign-in methods', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: en.admin.members.unlinkSso }))
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(en.common.errors.serverError)
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
   })
 })
