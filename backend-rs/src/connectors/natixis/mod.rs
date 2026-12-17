@@ -657,13 +657,15 @@ async fn reconcile_operations(
     member_id: i64,
 ) -> JobResult<()> {
     let mut by_account: BTreeMap<String, (i64, Vec<&PreparedOperation>)> = BTreeMap::new();
-    for account in
-        accounts::find_all_by_member_and_provider(&mut *conn, member_id, PROVIDER).await?
+    // By external id, as for closing: the member can edit the provider label.
+    for account in accounts::find_all_by_member_and_external_id_prefix(
+        &mut *conn,
+        member_id,
+        EXTERNAL_ID_PREFIX,
+    )
+    .await?
     {
-        if let Some(id) = account
-            .external_account_id
-            .filter(|id| id.starts_with(EXTERNAL_ID_PREFIX))
-        {
+        if let Some(id) = account.external_account_id {
             by_account.insert(id, (account.id, Vec::new()));
         }
     }

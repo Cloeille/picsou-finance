@@ -144,7 +144,8 @@ The session table allows one CMES login per member, so this only happens on a ch
 Imported accounts are found by their `cmes_` external id, since the member can edit the provider.
 A plan that a complete fetch no longer lists (closed or transferred) is closed at zero, unless the
 member converted its account to a manual one: balance 0, holdings removed, a zero snapshot for the
-day. It is not soft-deleted, since a soft-deleted
+day. That exception holds only while CMES no longer lists the plan: a listed plan is synced again and
+its account stops being manual. It is not soft-deleted, since a soft-deleted
 account reads as removed by the user and is never imported again; a plan that reappears is
 updated normally. Only complete fetches get there: an empty list or a plan flagged incomplete
 fails the sync first.

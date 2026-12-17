@@ -106,7 +106,8 @@ be listed here like the BPCE parser does.)
 
 An imported account a complete snapshot no longer lists is closed at zero, not
 soft-deleted, so it can come back. It is found by its `lbp_` external id, since the
-member can edit the provider; one converted to a manual account is left alone.
+member can edit the provider; one converted to a manual account is left alone while the bank no
+longer lists it. An account the bank still lists is synced again and stops being manual.
 
 No real empty state has ever been observed: a synthesis page with an account-list
 container but zero cards only parses as `[]` together with an explicit

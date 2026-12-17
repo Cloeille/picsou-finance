@@ -793,3 +793,37 @@ async fn an_unlisted_plan_closes_at_zero_whatever_its_provider_label() {
         ]
     );
 }
+
+#[tokio::test]
+async fn a_relabelled_plan_keeps_its_operations() {
+    let sidecar = MockServer::start().await;
+    let mut gone = operation("op-gone", "BUY", "2024-06-01");
+    gone["planExternalId"] = json!("gone");
+    answer(&sidecar, "/positions", positions(json!([gone]))).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (_, member_id) = admin(&app).await;
+    seed_relabelled(
+        &app,
+        member_id,
+        "natixis_gone",
+        "PERCO",
+        "EMPLOYEE_SAVINGS",
+        false,
+    )
+    .await;
+
+    login(&app, &sidecar).await;
+
+    let rows: Vec<(String, String)> = picsou::db::query_as(
+        "SELECT t.external_id, a.external_account_id FROM \"transaction\" t \
+         JOIN account a ON a.id = t.account_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![("natixis_op-gone".into(), "natixis_gone".into())],
+        "an operation of a plan the member relabelled still lands on its account"
+    );
+}
