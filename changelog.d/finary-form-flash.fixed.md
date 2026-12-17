@@ -1,1 +1,0 @@
-- Adding Finary while already signed in no longer shows the sign-in form for a moment before the sync button.

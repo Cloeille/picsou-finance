@@ -1,1 +1,0 @@
-- **Settings → Members and access: site access in plain words.** Each address Picsou opens from has its own field, saved as the exact address a browser sends, and an address without `https://` is refused before saving. Picsou warns when HTTPS-only sessions are turned on while you reach it over plain HTTP, and reloading the server's own list sits under Advanced.

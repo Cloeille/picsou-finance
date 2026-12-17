@@ -1,1 +1,0 @@
-- **Windows centred again.** A window opened from some pages, such as an account's, sat at the top of the screen instead of its middle.

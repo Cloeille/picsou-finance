@@ -1,1 +1,0 @@
-- **Settings → Artificial intelligence shows the categorisation service as a summary.** The chosen service can be tested, edited or removed from it, and choosing one happens in a window where the address and the number of requests at once sit under Advanced. A new Anthropic, OpenAI or OpenRouter service starts with 8 requests at once, as intended, instead of 4.

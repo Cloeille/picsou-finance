@@ -1,1 +1,0 @@
-- **A button is never greyed out because a field is empty or wrong.** Pressed, it says what is missing under that field and moves the focus there: the bank connections, a bank's keypad, the file imports, the security and export windows, access keys, members, the allocation targets, goals and rules. A button still waits while something is saving, or when there is nothing to save.

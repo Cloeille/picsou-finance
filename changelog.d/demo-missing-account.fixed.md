@@ -1,1 +1,0 @@
-- **In the demo, an account page that no longer exists says so.** An account added by hand is gone after a reload; its page now says it cannot be found instead of showing an empty account, and anywhere in Picsou an account the server no longer has is no longer offered a retry that could not bring it back.

@@ -1,1 +1,0 @@
-- **Reporting a connector problem in the new design.** The window that shows the exact text sent to GitHub follows the rest of the app, and its button reads the same on a red error banner as anywhere else.

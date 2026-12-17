@@ -1,1 +1,0 @@
-- Notices no longer use blue or yellow: information and warnings sit on a neutral grey with their icon, successes use Picsou's emerald, and a goal behind its pace is marked in red on the home page. The banners for a lost server connection and for a desktop update now say what happened in a short title, with the details beneath.

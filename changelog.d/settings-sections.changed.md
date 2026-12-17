@@ -1,4 +1,0 @@
-- Settings: a list of sections, each opening on a page of its own with the way back to the list, at every width: no second column of links beside the sidebar. Administration's members, banks, artificial intelligence and diagnostics are sections of it for administrators; links to the former Administration page open the right one.
-- Settings, Appearance: one control each for the theme, the language and the date format, with today's date in the format chosen. Hiding the amounts is the eye in the frame, on every page.
-- Settings, Profile: the username changes in a dialog that says why a name is refused, and a removed photo comes back from the notification's Undo. The situation card says what each figure is used for.
-- Settings, Space and system: the household's sharing, the deleted accounts to restore, the version with its updates, the source code and the contributors.

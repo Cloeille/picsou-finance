@@ -1,1 +1,0 @@
-- **Adding or editing an SCPI asks the same questions in the new design.** The position is edited in a window, as when adding one; each field that cannot be saved says why, the provider fund codes sit behind « Avancé », and a refused save is explained in the window. A long field label no longer squeezes its « Facultatif » mark into a column of its own on a phone.
