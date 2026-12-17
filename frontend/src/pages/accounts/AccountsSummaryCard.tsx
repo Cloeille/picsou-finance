@@ -42,6 +42,11 @@ interface AccountsSummaryCardProps {
   footnote?: string
   /** Today, injected so the period's first day is the same for the figure and its tests. */
   now: Date
+  /**
+   * Whether the figure has a curve, with its period and change. A current account's or a card's
+   * balance is a saw over the month: its page shows the month's movements instead.
+   */
+  showsCurve?: boolean
 }
 
 /**
@@ -82,12 +87,16 @@ export function AccountsSummaryCard({
   facts = [],
   footnote,
   now,
+  showsCurve = true,
 }: AccountsSummaryCardProps) {
   const { t } = useTranslation()
   const money = useMoney()
   const [period, setPeriod] = useState<Period>('1Y')
 
-  const points = useMemo(() => (history ? pointsInRange(history, period, now) : null), [history, period, now])
+  const points = useMemo(
+    () => (showsCurve && history ? pointsInRange(history, period, now) : null),
+    [showsCurve, history, period, now],
+  )
   // A change needs two readings: with one, or none, no change is claimed and no curve drawn.
   const first = points && points.length >= 2 ? points[0].total : null
   const delta = first != null ? value - first : null
@@ -118,7 +127,7 @@ export function AccountsSummaryCard({
             )}
           </div>
           {/* Fills its own row once the card is too narrow to hold it beside the figure. */}
-          <div className="w-full @[34rem]:w-[272px]">
+          {showsCurve && <div className="w-full @[34rem]:w-[272px]">
             <SegmentedControl
               label={t('dashboard.period')}
               value={period}
@@ -130,10 +139,10 @@ export function AccountsSummaryCard({
                 <SegmentedControlItem key={p} value={p} label={t(`dashboard.periods.${p}`)} />
               ))}
             </SegmentedControl>
-          </div>
+          </div>}
         </div>
 
-        {points == null ? (
+        {!showsCurve ? null : points == null ? (
           <Skeleton height={220} />
         ) : points.length < 2 ? (
           <div className="flex h-[220px] items-center justify-center">

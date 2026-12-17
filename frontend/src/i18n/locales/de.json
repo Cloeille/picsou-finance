@@ -273,6 +273,7 @@
     "unrealisedGainHelp": "Um wie viel Ihre Anlagen mehr wert sind als das, was Sie seit Beginn eingezahlt haben. Er gehört Ihnen erst beim Verkauf.",
     "holdings": "Bestände",
     "transactions": "Transaktionen",
+    "showMonth": "{{month}} anzeigen",
     "noTransactions": "Keine Transaktionen auf diesem Konto.",
     "addTransaction": "Transaktion hinzufügen",
     "editTransaction": "Transaktion bearbeiten",
@@ -299,8 +300,6 @@
     "priceAsOf": "Kurs vom {{date}} — der Kursanbieter hat nicht geantwortet",
     "syncStale": "Synchronisiert {{time}}",
     "syncStaleTooltip": "Dieses Konto wurde seit längerer Zeit nicht synchronisiert. Starte eine Synchronisierung oder verbinde den Anbieter erneut.",
-    "history": "Verlauf",
-    "valueAndInvested": "Wert und investiertes Kapital",
     "manual": "Manuell",
     "takeOverHint": "Aktivieren, um dieses Konto von Hand zu führen, wenn die Bank es nicht mehr aktualisiert. Der zuletzt importierte Saldo wird zum Ausgangspunkt, danach erfasste Buchungen kommen hinzu. Die Synchronisierung ändert dieses Konto nicht mehr.",
     "takeOverUnsupported": "Nur über Enable Banking synchronisierte Geldkonten können auf manuelle Verwaltung umgestellt werden.",
@@ -321,7 +320,9 @@
     "logoBlockchain": "Blockchain-Wallet",
     "logoLedger": "Ledger",
     "total": "Gesamt",
-    "currentBalance": "Aktueller Saldo",
+    "monthIncoming": "Eingänge im {{month}}",
+    "monthOutgoing": "Ausgänge im {{month}}",
+    "inCurrency": "In {{currency}}",
     "currentDebt": "Kreditkartenschuld",
     "cardNature": {
       "label": "Kartentyp",
@@ -378,7 +379,9 @@
     "moveUp": "Nach oben",
     "moveDown": "Nach unten",
     "collapseAccount": "Konto einklappen",
-    "pinToDashboard": "An das Dashboard anheften",
+    "tabOverview": "Übersicht",
+    "pinToDashboard": "Auf der Startseite anheften",
+    "unpinFromDashboard": "Von der Startseite lösen",
     "expandAccount": "Konto ausklappen",
     "collapsedRecap_one": "{{count}} eingeklapptes Konto",
     "collapsedRecap_other": "{{count}} eingeklappte Konten",
@@ -397,7 +400,6 @@
       "success": "Export abgeschlossen: {{filename}}",
       "empty": "Keine Konten zum Exportieren"
     },
-    "tabOverview": "Overview",
     "changeCategory": "Change category",
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",
@@ -4160,7 +4162,8 @@
     "subAccountsCount_other": "{{count}} Unterkonten"
   },
   "savings": {
-    "configSection": "Savings configuration",
+    "configSection": "Sparkonto-Einstellungen",
+    "rateTab": "Zinssatz und Zinsen",
     "product": "Product",
     "products": {
       "LIVRET_A": "Livret A",

@@ -47,7 +47,7 @@ const PAGES = [
   ['/settings', 'Système'],
   ['/settings/family', 'Sélectionner'],
   ['/analysis', 'Score de composition'],
-  ['/accounts/2', '+ Ajouter'],
+  ['/accounts/2', 'Ajouter'],
   ['/goals', 'Apport immobilier'],
   ['/goals/1/calendar', 'Voyage au Japon'],
 ] as const

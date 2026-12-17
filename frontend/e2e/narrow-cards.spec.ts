@@ -243,7 +243,7 @@ test.describe('Two-column cards at 768px', () => {
     await expectTextWhole(page, page.getByRole('main').getByText("Gérer les réglages de l'instance Picsou", { exact: true }))
   })
 
-  // Demo accounts, by id: a PEA with three header buttons and a current account.
+  // Demo accounts, by id: a PEA and a current account, each with Edit and a menu beside its title.
   for (const [path, title] of [['/accounts/2', 'PEA BoursoBank'], ['/accounts/4', 'Compte Courant BNP']]) {
     test(`the title of ${title} keeps its room beside its buttons`, async ({ page }) => {
       await open(page, path)

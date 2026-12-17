@@ -28,8 +28,9 @@ account included.
 
 ### Frontend
 
-- Account page header: a "Pin to dashboard" outline toggle button (`PinToDashboardButton`,
-  `aria-pressed`, filled emerald star when pinned, error toast on failure).
+- Account page header: a "Pin to Home" entry in the page's "More actions" menu, "Unpin from Home"
+  once pinned (`usePinToDashboardItem`, an error toast on failure). It was a star toggle of its
+  own beside Edit, whose fill alone said whether the account was pinned.
 - Home page: `FavouriteAccounts` renders one card per pinned visible account below the wealth,
   to-do and month cards, in the account list order, linked to the account page. Each card shows
   the live EUR valuation (`currentBalanceEur`, weighted by `sharePercent` for shared accounts,
