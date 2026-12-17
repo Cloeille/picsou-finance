@@ -1,8 +1,6 @@
 import '@testing-library/jest-dom/vitest'
-import type { ReactElement } from 'react'
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TooltipProvider } from '@/components/ui/tooltip'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -20,7 +18,6 @@ vi.mock('@/lib/utils', async (importOriginal) => ({
 const { PriceFreshnessDot } = await import('./PriceFreshnessDot')
 
 const NOW = new Date('2026-08-19T12:00:00Z')
-const renderInTooltip = (ui: ReactElement) => render(<TooltipProvider>{ui}</TooltipProvider>)
 
 describe('PriceFreshnessDot', () => {
   beforeEach(() => {
@@ -34,7 +31,7 @@ describe('PriceFreshnessDot', () => {
   })
 
   it('marks a recently synced bank fallback amber when its NAV date is old', () => {
-    renderInTooltip(
+    render(
       <PriceFreshnessDot
         priceUpdatedAt={new Date(NOW.getTime() - 60_000).toISOString()}
         staleAsOf="2026-08-18"
@@ -47,7 +44,7 @@ describe('PriceFreshnessDot', () => {
   })
 
   it('marks a recent price live when no stale backend date is present', () => {
-    renderInTooltip(
+    render(
       <PriceFreshnessDot
         priceUpdatedAt={new Date(NOW.getTime() - 60_000).toISOString()}
         staleAsOf={null}
@@ -61,7 +58,7 @@ describe('PriceFreshnessDot', () => {
     const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
     const updatedAt = new Date(NOW.getTime() - 60_000).toISOString()
 
-    const { unmount } = renderInTooltip(
+    const { unmount } = render(
       <>
         <PriceFreshnessDot priceUpdatedAt={updatedAt} />
         <PriceFreshnessDot priceUpdatedAt={updatedAt} />
@@ -83,7 +80,7 @@ describe('PriceFreshnessDot', () => {
 
   it('does not start any interval when staleAsOf is set or priceUpdatedAt is null', () => {
     const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
-    renderInTooltip(
+    render(
       <>
         <PriceFreshnessDot priceUpdatedAt={null} />
         <PriceFreshnessDot priceUpdatedAt={NOW.toISOString()} staleAsOf="2026-08-18" />
