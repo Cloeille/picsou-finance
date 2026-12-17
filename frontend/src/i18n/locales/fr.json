@@ -208,8 +208,8 @@
       "in": "Rentré",
       "out": "Dépensé",
       "spentShare": "Part des revenus déjà dépensée",
-      "left": "Il vous restera {{amount}} le {{date}}, une fois passées les échéances connues.",
-      "over": "Il vous manquera {{amount}} le {{date}}, une fois passées les échéances connues.",
+      "left": "Restant au {{date}}",
+      "over": "Manquant au {{date}}",
       "empty": "Aucune opération sur ce cycle pour l’instant.",
       "error": "Le budget de ce mois n’a pas pu être chargé."
     },
@@ -222,8 +222,7 @@
     },
     "debts": {
       "repaidLabel": "Remboursement : {{name}}",
-      "repaid": "{{share}} remboursé",
-      "monthly": "{{amount}} par mois"
+      "repaid": "{{share}} remboursé"
     }
   },
   "transactions": {
@@ -470,7 +469,6 @@
       "covered": "Couvert",
       "excess": "Excédent",
       "unknown": "Renseignez vos dépenses mensuelles obligatoires dans « Mes cibles » pour définir la cible de votre matelas.",
-      "inPassbooks": "sur vos livrets d'épargne.",
       "cardTitle": "Matelas de sécurité",
       "configureCta": "Renseigner mes dépenses"
     },
@@ -512,7 +510,6 @@
         "treemap": "Compartiments"
       },
       "pendingProfiles": "La répartition apparaîtra une fois vos titres reconnus. Lancez la recherche ou classez-les vous-même.",
-      "unclassifiedAria": "Voir le détail du montant non classé",
       "unclassifiedAxisAria": "Voir le détail du montant non classé pour {{dimension}}",
       "unclassifiedDialogTitle": "Positions non classées",
       "unclassifiedDialogDescription": "Les titres qui manquent à cette répartition. Classez-les vous-même quand Picsou ne trouve pas leur profil.",
@@ -535,19 +532,14 @@
       "effectiveSectors": "Comme {{value}} secteurs de même poids ; la note est pleine à partir de {{target}}.",
       "effectiveCountries": "Comme {{value}} zones de même poids ; la note est pleine à partir de {{target}}.",
       "axisCount": "{{label}} ({{count}})",
-      "noData": "Aucun titre n'est encore classé ici."
+      "noData": "Aucun titre n'est encore classé ici.",
+      "coverageLabel": "Couverture",
+      "scoreHelp": "À propos de la note : {{dimension}}"
     },
     "projection": {
       "years": "{{count}} ans",
-      "basis": "Point de départ : {{base}} déjà placés, puis {{monthly}} chaque mois par vos investissements mensuels.",
       "createRecurringLink": "Créer un investissement mensuel",
       "nothingToProject": "Définissez un investissement mensuel dans Objectifs pour voir une projection.",
-      "scenarios": {
-        "PESSIMISTIC": "Pessimiste",
-        "CAUTIOUS": "Prudent",
-        "REFERENCE": "Référence",
-        "OPTIMISTIC": "Optimiste"
-      },
       "contributed": "Vos versements",
       "views": {
         "wealth": "Montant",
@@ -559,7 +551,6 @@
       "atHorizon": "À {{count}} ans",
       "atAge": "{{age}} ans",
       "customRateLabel": "Tester un autre rendement",
-      "customRateHint": "Entrez un rendement pour le comparer à la référence.",
       "customRateResult": "À {{years}} ans : {{amount}}, dont {{gains}} de gains.",
       "planEnded": "Votre plan « {{name}} » s'est terminé le {{date}}.",
       "planUpcoming": "Votre plan « {{name}} » commence le {{date}}.",
@@ -568,13 +559,10 @@
       "horizonLabel": "Horizon",
       "viewLabel": "Affichage",
       "conclusion": "Dans {{years}} ans, votre épargne placée atteindrait environ {{amount}}.",
-      "reference": "Au rendement de référence de {{rate}} par an, pour {{contributed}} placés en tout. Selon les marchés, entre {{low}} et {{high}}.",
-      "basisNoMonthly": "Point de départ : {{base}} déjà placés, sans versement chaque mois pour l'instant.",
       "scope": "Ce point de départ compte votre matelas de sécurité, vos actions et ETF et vos cryptos. L'immobilier, les prêts et les actifs alternatifs n'en font pas partie : ce n'est donc pas votre patrimoine.",
       "detected": "D'après vos apports des derniers mois, vous placez environ {{amount}} par mois.",
       "howTitle": "Comment la projection est calculée",
       "howBody": "Chaque mois, ce qui est placé rapporte son rendement, puis le versement du mois s'y ajoute. Les marchés font varier les actions et les cryptos, pas le matelas de sécurité : chaque hypothèse ajoute ou retire quelques points à leur rendement. Ce n'est pas une prévision.",
-      "scenarioValue": "{{amount}} à {{rate}} par an",
       "series": {
         "reference": "Référence",
         "range": "Selon les marchés",
@@ -587,7 +575,14 @@
       "noTarget": "Aucune",
       "customRateUnit": "En % par an.",
       "customRateInvalid": "Un nombre de 0 à 100.",
-      "todayValue": "Aujourd'hui : {{value}}"
+      "todayValue": "Aujourd'hui : {{value}}",
+      "facts": {
+        "rate": "Rendement de référence",
+        "rateValue": "{{rate}} par an",
+        "base": "Déjà placé",
+        "monthly": "Chaque mois",
+        "noMonthly": "Rien pour l'instant"
+      }
     },
     "classification": {
       "title": "Classer ce titre",
@@ -693,8 +688,6 @@
         "incomeLoss_one": "{{count}} mois sans revenus",
         "incomeLoss_other": "{{count}} mois sans revenus"
       },
-      "conclusion": "Votre patrimoine net passerait de {{before}} à {{after}}, soit {{change}} ({{percent}}).",
-      "conclusionNoPercent": "Votre patrimoine net passerait de {{before}} à {{after}}, soit {{change}}.",
       "unchanged": "Ce scénario ne change pas votre patrimoine net, qui reste de {{amount}}.",
       "recovery": {
         "savings": "En plaçant {{monthly}} par mois à {{rate}} par an, il retrouverait son niveau d'aujourd'hui dans {{duration}}.",
@@ -734,6 +727,13 @@
         "CRYPTO": "Crypto",
         "ALTERNATIVE": "Actifs alternatifs",
         "CASH": "Liquidités"
+      },
+      "facts": {
+        "label": "Résultat du scénario",
+        "before": "Patrimoine net aujourd'hui",
+        "recovery": "Retour au niveau d'aujourd'hui",
+        "recoveryHelpLabel": "Sur quelles hypothèses",
+        "never": "Pas d'ici {{years}} ans"
       }
     },
     "balance": {
@@ -743,7 +743,6 @@
         "misplaced": "{{percent}} de ce que vous avez placé est à déplacer pour suivre vos cibles.",
         "onTarget": "Votre patrimoine suit vos cibles."
       },
-      "score": "Note : {{score}} sur 100",
       "howTitle": "Comment la note est calculée",
       "howBody": "La note mesure l'écart entre votre patrimoine et les cibles que vous avez fixées : le matelas de sécurité compte pour 40 %, la répartition de ce qui est placé pour 60 %. Des cryptos hors des dix plus grandes retirent jusqu'à 10 points ; un bien immobilier acheté à crédit en ajoute jusqu'à 5. La note ne dit pas si vos cibles sont bonnes : les points d'attention, eux, n'en dépendent pas.",
       "safetyNetPart": "Matelas de sécurité",
@@ -753,13 +752,14 @@
       "plusPoints": "+{{value}}",
       "tierBar": "{{tier}} : {{percent}} de ce qui est placé",
       "targetMark": "Cible : {{percent}}",
-      "target": "Cible : {{percent}}, soit {{amount}}",
-      "above": "{{amount}} au-dessus de la cible",
-      "below": "{{amount}} en dessous de la cible",
-      "ofTarget": "sur une cible de {{amount}}",
       "excessHint": "{{amount}} dépassent la cible et peuvent être placés.",
       "dailyCash": "{{amount}} sur vos comptes courants, en plus du matelas.",
-      "allocationHint": "Ce qui est placé, hors matelas et comptes courants, comparé à vos cibles."
+      "allocationHint": "Ce qui est placé, hors matelas et comptes courants, comparé à vos cibles.",
+      "scoreLabel": "Note",
+      "targetLabel": "Cible",
+      "dailyCashLabel": "Comptes courants",
+      "aboveTarget": "{{amount}} au-dessus de la cible de {{percent}}",
+      "belowTarget": "{{amount}} en dessous de la cible de {{percent}}"
     }
   },
   "accountTypes": {
@@ -1272,17 +1272,17 @@
         "late": "En retard",
         "reached": "Atteint"
       },
-      "remaining": "Encore {{amount}} d'ici {{month}}, soit {{monthly}} par mois.",
-      "remainingNoDeadline": "Encore {{amount}} pour atteindre la cible.",
+      "remainingNoDeadline": "Reste à réunir",
       "overdue": "L'échéance de {{month}} est passée : il manque {{amount}}.",
       "reached": "Cible atteinte.",
       "reachedOver": "Cible dépassée de {{amount}}.",
-      "pace": "Vous y mettez {{amount}} par mois en moyenne.",
-      "paceNone": "Rien n'y a été ajouté ces trois derniers mois.",
+      "pace": "Versé en moyenne par mois",
+      "paceNone": "Rien ces 3 derniers mois",
       "perMonth": "par mois",
       "onAccount": "Sur {{account}}, qui vaut {{amount}} aujourd'hui.",
       "scheduleUntil": "Mois {{current}} sur {{total}}, jusqu'en {{month}}.",
-      "untilMonth": "Jusqu'en {{month}}."
+      "untilMonth": "Jusqu'en {{month}}.",
+      "monthlyUntil": "Par mois jusqu'en {{month}}"
     },
     "form": {
       "name": "Nom de l'objectif",
@@ -1389,17 +1389,15 @@
       "titlePast": "Reste du cycle",
       "helpLabel": "Comment ce montant est calculé",
       "help": "Vos revenus du cycle, moins vos dépenses, l'argent versé sur votre épargne et celui envoyé vers des comptes que Picsou ne voit pas, plus les échéances récurrentes attendues d'ici la fin du cycle. Les virements entre vos comptes courants n'en font pas partie.",
-      "leftBy": "Ce qu'il vous restera le {{date}}, une fois passées les échéances connues.",
-      "shortBy": "Ce qui vous manquera le {{date}}, une fois passées les échéances connues.",
-      "wasLeft": "Ce qu'il vous restait à la fin du cycle, le {{date}}.",
-      "wasShort": "Ce qui vous a manqué à la fin du cycle, le {{date}}.",
       "income": "Rentré",
       "expense": "Dépensé",
       "saved": "Mis de côté",
       "withdrawn": "Repris sur l'épargne",
       "sentOut": "Envoyé vers d'autres comptes",
       "receivedIn": "Reçu d'autres comptes",
-      "upcoming": "Échéances à venir"
+      "upcoming": "Échéances à venir",
+      "atDate": "Au {{date}}",
+      "cycleEnd": "À la fin du cycle, le {{date}}"
     },
     "overview": {
       "envelopes": "Enveloppes",
@@ -1410,16 +1408,17 @@
       "staysInEnvelope": "Reste dans l'enveloppe",
       "envelopesError": "Les enveloppes n'ont pas pu être chargées.",
       "noEnvelopes": "Aucune enveloppe pour l'instant. Une enveloppe fixe un plafond de dépenses à une catégorie.",
-      "envelopesSpent": "{{spent}} dépensés sur {{limit}} prévus ce cycle.",
       "allEnvelopes": "Tout voir",
       "dues": "Échéances",
       "duesUntil": "D'ici le {{date}}",
       "noDues": "Aucune échéance connue d'ici le {{date}}.",
       "moreDues_one": "Et {{count}} autre avant la fin du cycle.",
       "moreDues_other": "Et {{count}} autres avant la fin du cycle.",
-      "dividendsAhead": "{{amount}} de revenus du capital attendus d'ici le {{date}}",
       "dividendsHelpLabel": "À propos des revenus du capital",
-      "dividendsHelp": "Dividendes et distributions de SCPI estimés, avant impôts. Souvent versés sur un compte-titres, ils ne comptent pas dans le reste à vivre. Le détail est sur la page de chaque compte."
+      "dividendsHelp": "Dividendes et distributions de SCPI estimés, avant impôts. Souvent versés sur un compte-titres, ils ne comptent pas dans le reste à vivre. Le détail est sur la page de chaque compte.",
+      "spentThisCycle": "Dépensé ce cycle",
+      "ofLimit": "sur {{limit}} prévus",
+      "dividendsLabel": "Revenus du capital attendus"
     },
     "cashflow": {
       "income": "Entrées",
@@ -1510,7 +1509,6 @@
       "series": "Vos récurrents",
       "expenses": "Dépenses",
       "income": "Revenus",
-      "perMonth": "par mois",
       "detect": "Chercher dans les opérations",
       "detectDone": "Recherche terminée",
       "toConfirm": "À confirmer",
@@ -1525,8 +1523,6 @@
       "ignoredCount_other": "{{count}} paiements ignorés",
       "ignoredHint": "Picsou ne les suit pas et ne vous les proposera plus.",
       "upcoming": "Prochaines échéances",
-      "upcomingHint_one": "{{count}} échéance d’ici le {{date}}, {{amount}} au total",
-      "upcomingHint_other": "{{count}} échéances d’ici le {{date}}, {{amount}} au total",
       "noUpcoming": "Aucune échéance d’ici le {{date}}",
       "noSeries": "Aucun paiement récurrent pour le moment",
       "noSeriesHint": "Picsou les repère dans vos opérations après chaque synchronisation. Vous pouvez aussi en ajouter un vous-même.",
@@ -1545,8 +1541,6 @@
       "noCategory": "Sans catégorie",
       "variable": "Montant variable",
       "amountRange": "Entre {{min}} et {{max}}",
-      "expectedOn": "Attendu le {{date}}",
-      "lastSeenOn": "Dernier passage le {{date}}",
       "priceStep": "Passé de {{from}} à {{to}} le {{date}}",
       "runtime": {
         "stale": "Inactif",
@@ -1559,7 +1553,20 @@
       },
       "deleteTitle": "Supprimer le paiement récurrent",
       "deleteDescription": "Supprimer « {{name}} » ? Vos opérations restent intactes.",
-      "deleteDetectedHint": "S’il revient dans vos opérations, Picsou vous le proposera de nouveau. Pour ne plus le voir, ignorez-le plutôt."
+      "deleteDetectedHint": "S’il revient dans vos opérations, Picsou vous le proposera de nouveau. Pour ne plus le voir, ignorez-le plutôt.",
+      "expensesPerMonth": "Dépenses par mois",
+      "incomePerMonth": "Revenus par mois",
+      "lateSince": "En retard depuis le {{date}}",
+      "staleSince": "Plus vu depuis le {{date}}",
+      "aboutSeries": "À propos de {{name}}",
+      "upcomingTotal": "Total d'ici le {{date}}",
+      "per": {
+        "WEEKLY": "par semaine",
+        "BIWEEKLY": "toutes les 2 semaines",
+        "QUARTERLY": "par trimestre",
+        "YEARLY": "par an"
+      },
+      "aboutIgnored": "À propos des paiements ignorés"
     },
     "categorize": {
       "recategorize": "Recatégoriser",
@@ -4341,7 +4348,7 @@
       "title": "Estimation",
       "refresh": "Réestimer",
       "estimate": "Estimation",
-      "range": "Fourchette :",
+      "rangeLabel": "Fourchette",
       "pricePerSqm": "Prix au m²",
       "sampleSize": "Transactions",
       "sourceYear": "Millésime",
@@ -4352,10 +4359,11 @@
       "manualMode": "Valorisation manuelle",
       "manualNotApplied": "Le mode manuel est actif : cette estimation n'a pas modifié la valeur du bien.",
       "error": "L'estimation a échoué",
-      "confidence": {
-        "HIGH": "Fiabilité élevée",
-        "MEDIUM": "Fiabilité moyenne",
-        "LOW": "Fiabilité faible"
+      "confidenceLabel": "Fiabilité",
+      "confidenceLevel": {
+        "HIGH": "Élevée",
+        "MEDIUM": "Moyenne",
+        "LOW": "Faible"
       },
       "scaleValue": {
         "communes": "Commune",
@@ -4371,7 +4379,7 @@
         "NO_COMPARABLE_DATA": "Aucune transaction comparable dans cette commune.",
         "PROVIDER_UNAVAILABLE": "Le service de données est momentanément indisponible. La valeur précédente est conservée."
       },
-      "lastValued": "Dernière estimation le {{date}}",
+      "lastValuedLabel": "Dernière estimation",
       "applied": "La valeur du bien a été mise à jour.",
       "never": "Pas encore estimé",
       "estimateNow": "Estimer"

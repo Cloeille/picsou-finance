@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { useLocation, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
 import { Icon } from '@astryxdesign/core/Icon'
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { Text } from '@astryxdesign/core/Text'
 import { ArrowDownLeft, Coins, PencilSimple, Trash } from '@phosphor-icons/react'
 import type { Category, Transaction } from '@/types/api'
@@ -124,12 +124,12 @@ export function TransactionDetailSheet({
 
       {facts > 0 && (
         // One fact takes the whole width: half of a narrow sheet would wrap an account's name.
-        <MetadataList columns={facts} label={{ position: 'top' }}>
-          {tx.accountName && <MetadataListItem label={t('transactions.account')}>{tx.accountName}</MetadataListItem>}
+        <FactTable>
+          {tx.accountName && <FactRow label={t('transactions.account')} value={tx.accountName} />}
           {!canCategorize && tx.category && (
-            <MetadataListItem label={t('common.category')}>{tx.category}</MetadataListItem>
+            <FactRow label={t('common.category')} value={tx.category} />
           )}
-        </MetadataList>
+        </FactTable>
       )}
 
       {canCategorize && (

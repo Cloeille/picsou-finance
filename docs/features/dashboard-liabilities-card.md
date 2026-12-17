@@ -78,11 +78,12 @@ with the outstanding amount at the end in neutral ink (a mortgage being repaid i
   ```
   Name                                X €
   [====------]
-  32 % repaid                1 050 € a month
+  32 % repaid
   ```
   - Progress bar: Astryx `ProgressBar`, its label naming the loan for screen readers
-  - The two facts sit at either end of the line under the bar, never joined into one run
-  - The monthly payment only when the loan has one
+  - One fact under the bar, the share repaid. The monthly payment left the line on 2026-12-17: two
+    facts at either end of one line read as one run, and the net worth card above already gives
+    the repayments a month
 - Unconfigured loan:
   ```
   Name                                X €
