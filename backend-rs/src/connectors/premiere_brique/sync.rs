@@ -417,10 +417,11 @@ impl SyncStrategy for Strategy {
         )
         .await?;
         let retired = retired_accounts(conn, job.member_id).await?;
+        let first = created.is_some();
         if let Some(account) = created {
             inherit_settings(state, conn, account, &retired).await?;
         }
-        migrate_accounts_per_loan(state, conn, job.member_id, &retired).await?;
+        migrate_accounts_per_loan(state, conn, job.member_id, &retired, first).await?;
         import_wallet_operations(state, conn, snapshot, job.member_id).await
     }
 
@@ -613,7 +614,8 @@ async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<
 /// The accounts per loan and per subscription earlier imports wrote, migrated into the loans
 /// account: their history first, so the net-worth curve stays the same on every past day, then
 /// the goals they counted in, then they are deleted for good (no restore that would count them
-/// next to the loans account). One point a day, from their first point to yesterday: each day is
+/// next to the loans account). The history is copied once, by the import that creates the loans
+/// account, and only that of the old accounts hidden as it is. One point a day, from their first point to yesterday: each day is
 /// the sum of every old account's latest value on or before it, as `/history` carries values
 /// forward, with the amount invested equal to the value, as the loans account writes it. A day
 /// already written is kept. The copy is checked on yesterday; if it does not hold, the import
@@ -623,6 +625,7 @@ async fn migrate_accounts_per_loan(
     conn: &mut DbHandle<'_>,
     member_id: i64,
     retired: &[Account],
+    first: bool,
 ) -> JobResult<()> {
     if retired.is_empty() {
         return Ok(());
@@ -638,8 +641,17 @@ async fn migrate_accounts_per_loan(
         return Ok(());
     };
     let ids: Vec<i64> = retired.iter().map(|a| a.id).collect();
+    // Only the import that creates the loans account copies history: an old account that shows
+    // up later (one the member deleted before the migration, then restored) was in no curve the
+    // member saw, and its days are the loans account's already. And only the accounts the curve
+    // showed: hidden ones count in no net worth, so they are copied only into a hidden account.
+    let copied_ids: Vec<i64> = retired
+        .iter()
+        .filter(|a| first && a.hidden == loans.hidden)
+        .map(|a| a.id)
+        .collect();
     let yesterday = state.clock.today() - chrono::Days::new(1);
-    let mut rows = snapshots::forward_fill_data(&mut *conn, HISTORY_START, Some(&ids))
+    let mut rows = snapshots::forward_fill_data(&mut *conn, HISTORY_START, Some(&copied_ids))
         .await?
         .into_iter()
         .filter(|r| r.date <= yesterday)

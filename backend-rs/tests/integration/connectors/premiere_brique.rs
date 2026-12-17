@@ -336,11 +336,16 @@ async fn past_curves(
     };
     let dashboard: Value = client.get("/api/dashboard").send().await.json();
     let ids = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-    let history: Value = client
-        .get(&format!("/api/history?accountIds={ids}&months=1"))
-        .send()
-        .await
-        .json();
+    // No account given: the dashboard's curve alone.
+    let history: Value = if ids.is_empty() {
+        json!([])
+    } else {
+        client
+            .get(&format!("/api/history?accountIds={ids}&months=1"))
+            .send()
+            .await
+            .json()
+    };
     (past(&dashboard["netWorthHistory"]), past(&history))
 }
 
@@ -503,6 +508,137 @@ async fn the_migration_keeps_the_past_curve_and_the_goals_and_leaves_nothing_to_
         past_curves(&client, &[loans, kept], "2026-12-16").await,
         before
     );
+    let again: i64 =
+        picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1")
+            .bind(loans)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(again, points);
+}
+
+/// An old account per loan, as #1107 wrote it, with one point a day given.
+async fn old_account(
+    app: &TestApp,
+    member_id: i64,
+    external_id: &str,
+    hidden: bool,
+    points: &[(&str, &str)],
+) -> i64 {
+    let now = app.state.clock.now();
+    let mut draft = NewAccount::new(member_id, "Ancien", AccountType::Crowdfunding);
+    draft.provider = Some("La Première Brique".to_owned());
+    draft.external_account_id = Some(external_id.to_owned());
+    draft.is_manual = false;
+    draft.current_balance = d(points.last().map_or("0", |p| p.1));
+    let id = accounts::insert(&app.state.db, &draft, now)
+        .await
+        .unwrap()
+        .id;
+    picsou::db::query("UPDATE account SET hidden = $2 WHERE id = $1")
+        .bind(id)
+        .bind(hidden)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    for (date, balance) in points {
+        picsou::db::query(
+            "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+             VALUES ($1, $2, $3, $3, $4, 'DERIVED')",
+        )
+        .bind(id)
+        .bind(date.parse::<chrono::NaiveDate>().unwrap())
+        .bind(d(balance))
+        .bind(now)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+    id
+}
+
+/// Two curves read the same way a chart reads them: on every date of either, the latest value on
+/// or before it. The migration writes a point a day where the old accounts had a few.
+fn assert_same_curve(left: &[(String, f64)], right: &[(String, f64)]) {
+    let at = |curve: &[(String, f64)], day: &str| {
+        curve
+            .iter()
+            .rfind(|(d, _)| d.as_str() <= day)
+            .map(|(_, v)| *v)
+    };
+    let mut days: Vec<&str> = left.iter().chain(right).map(|(d, _)| d.as_str()).collect();
+    days.sort_unstable();
+    days.dedup();
+    for day in days {
+        assert_eq!(
+            at(left, day),
+            at(right, day),
+            "on {day}: {left:?} vs {right:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_hidden_old_account_stays_out_of_the_curve_and_one_restored_later_is_only_removed() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-16T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L1",
+        false,
+        &[("2026-12-13", "1000")],
+    )
+    .await;
+    // Hidden: in no net worth the member saw, so in no past day of the loans account either.
+    old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L2",
+        true,
+        &[("2026-12-13", "4000")],
+    )
+    .await;
+    let before = past_curves(&client, &[], "2026-12-16").await.0;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![
+                loan("L1", "Projet Alpha", "1000", "1000"),
+                loan("L2", "Projet Beta", "4000", "4000"),
+            ],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_same_curve(&past_curves(&client, &[], "2026-12-16").await.0, &before);
+
+    // An old account that shows up after the migration (deleted before it, then restored): it was
+    // in no curve, and the loans account's days are written. It goes, the import does not fail.
+    let loans = account(&app, LOANS).await.unwrap().0;
+    old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L3",
+        false,
+        &[("2026-12-14", "700")],
+    )
+    .await;
+    let points: i64 =
+        picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1")
+            .bind(loans)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert!(account(&app, "premiere_brique_loan_L3").await.is_none());
+    assert_same_curve(&past_curves(&client, &[], "2026-12-16").await.0, &before);
     let again: i64 =
         picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1")
             .bind(loans)

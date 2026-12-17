@@ -71,7 +71,9 @@ per subscription (`premiere_brique_pending_<project key>`), found by external id
 provider label. One the member turned manual is theirs: it is neither migrated nor deleted. The next import migrates them into the loans account, in the same transaction as
 the rest of the import (`migrate_accounts_per_loan`):
 
-1. their history: one `DERIVED` point a day (`insert_if_absent`, a day already written is kept), from
+1. their history, by the import that creates the loans account only, and only that of the old
+   accounts hidden as the loans account is (a hidden one counts in no net worth; one restored
+   after the migration is only deleted): one `DERIVED` point a day (`insert_if_absent`, a day already written is kept), from
    their first point to yesterday, each the sum of every old account's latest value on or before
    that day (as `/history` carries values forward), the amount invested equal to the value. One
    point a day because `/history` reads an account only from its first point inside the window it
