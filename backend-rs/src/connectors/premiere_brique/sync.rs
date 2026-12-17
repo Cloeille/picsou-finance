@@ -609,11 +609,11 @@ async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<
         )
         .await?
         .into_iter()
-        // Only what #1107 wrote, as it wrote it: one the member retyped (a loan, a property)
-        // carries that type's own data, and is theirs like a manual one.
+        // Whatever its type: as for #1310's relabelled accounts, only turning it manual makes an
+        // account the member's; retyped but synced, it is still the connector's, and kept it
+        // would count its loan next to the loans account's line.
         .filter(|a| {
             !a.is_manual
-                && a.account_type == AccountType::Crowdfunding
                 && a.external_account_id
                     .as_deref()
                     .is_some_and(|id| RETIRED_PREFIXES.iter().any(|p| id.starts_with(p)))
@@ -720,18 +720,21 @@ async fn migrate_accounts_per_loan(
     // stays, and goes with the old account.
     let mut moved = 0;
     for account in retired {
-        // Each viewer's display preferences (dashboard pin, list position, collapsed) follow: a
-        // pinned old account leaves the loans account pinned; the first old account's row moves
-        // for a viewer who has none on the loans account yet.
-        crate::db::query(
-            "UPDATE account_display_pref SET dashboard_pinned = TRUE WHERE account_id = $1 \
-             AND member_id IN (SELECT member_id FROM account_display_pref \
-             WHERE account_id = $2 AND dashboard_pinned = TRUE)",
-        )
-        .bind(loans.id)
-        .bind(account.id)
-        .execute(&mut *conn)
-        .await?;
+        // Each viewer's display preferences (dashboard pin, list position, collapsed) follow: the
+        // first old account's row moves for a viewer who has none on the loans account yet, and,
+        // on the import that creates the loans account, a pinned old account leaves it pinned
+        // (later, the member's own pin or unpin on it stands).
+        if first {
+            crate::db::query(
+                "UPDATE account_display_pref SET dashboard_pinned = TRUE WHERE account_id = $1 \
+                 AND member_id IN (SELECT member_id FROM account_display_pref \
+                 WHERE account_id = $2 AND dashboard_pinned = TRUE)",
+            )
+            .bind(loans.id)
+            .bind(account.id)
+            .execute(&mut *conn)
+            .await?;
+        }
         crate::db::query(
             "UPDATE account_display_pref SET account_id = $1 WHERE account_id = $2 \
              AND member_id NOT IN (SELECT member_id FROM account_display_pref WHERE account_id = $1)",
@@ -787,7 +790,7 @@ async fn migrate_accounts_per_loan(
     }
     tracing::info!(
         "La Première Brique migrated {} accounts per loan into the loans account \
-         (member={member_id}; goals={}; transactions moved={moved})",
+         (member={member_id}; goal links moved={}; transactions moved={moved})",
         retired.len(),
         goals
     );

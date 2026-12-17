@@ -68,8 +68,8 @@ single spaces only (the wallet's labels carry emoji the loans' names do not).
 
 Imports before the single account wrote one account per loan (`premiere_brique_loan_<loanId>`) and
 per subscription (`premiere_brique_pending_<project key>`), found by external id whatever their
-provider label. One the member turned manual, or retyped (to a loan, a property), is theirs: it is neither
-migrated nor deleted. The next import migrates them into the loans account, in the same transaction as
+provider label. One the member turned manual is theirs: it is neither migrated nor deleted. Retyped but still
+synced, one is the connector's, as for #1310's relabelled accounts, and migrated. The next import migrates them into the loans account, in the same transaction as
 the rest of the import (`migrate_accounts_per_loan`):
 
 1. their history, by the import that creates the loans account only, and only that of the old
@@ -83,7 +83,8 @@ the rest of the import (`migrate_accounts_per_loan`):
 3. the goals that counted an old account count the loans account (`goal_account`, each link still
    present moved in one statement), a debt linked to an old account is linked to it
    (`debt.linked_account_id`), each viewer's display preferences follow (`account_display_pref`:
-   pinned if an old account was, the first old account's position and collapsing), and their
+   the first old account's position and collapsing, and, on the import that creates the loans
+   account, pinned if an old account was), and their
    transactions (typed or imported by the member: the connector writes none there) move to it,
    keeping their ids: a crowdfunding account's balance is its lines', so they stay recorded and
    move nothing, as before. Those from a hidden old account arrive budget-neutral: they counted in
