@@ -8,6 +8,7 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 
 use super::binance::Binance;
+use super::bitvavo::Bitvavo;
 use super::kraken::Kraken;
 use super::meria::Meria;
 use super::model::{ExchangeCredentials, ExchangePosition, ExchangeType};
@@ -120,6 +121,7 @@ pub trait ExchangePort: Send + Sync {
 pub fn adapter(state: &AppState, exchange: ExchangeType) -> Option<Box<dyn ExchangePort + '_>> {
     match exchange {
         ExchangeType::Binance => Some(Box::new(Binance::new(state))),
+        ExchangeType::Bitvavo => Some(Box::new(Bitvavo::new(state))),
         ExchangeType::Meria => Some(Box::new(Meria::new(state))),
         ExchangeType::Okx => Some(Box::new(Okx::new(state))),
         ExchangeType::Kraken => Some(Box::new(Kraken::new(state))),

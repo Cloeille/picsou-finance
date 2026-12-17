@@ -19,7 +19,7 @@ use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::decimal::{HALF_UP, set_scale};
-use crate::ledger::model::{Account, AccountType};
+use crate::ledger::model::{Account, AccountType, HoldingDraft};
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::sync_values::{java_is_blank, java_strip, java_trim};
 use crate::ledger::valuation::{self, SnapshotContext};
@@ -390,6 +390,7 @@ struct Valued<'a> {
     positions: &'a [ExchangePosition],
     quantities: BTreeMap<String, Decimal>,
     prices: HashMap<String, Decimal>,
+    provider_values: HashMap<String, Decimal>,
     total: Decimal,
 }
 
@@ -403,11 +404,16 @@ async fn value<'a>(
     // Crypto-only: an unmapped coin must never be valued as the equity under the same symbol.
     let tickers: BTreeSet<String> = quantities.keys().cloned().collect();
     let quotes = state.ledger.prices.quotes(&tickers, true, today).await;
-    let prices: HashMap<String, Decimal> = quotes
-        .into_iter()
-        .filter(|(ticker, _)| quantities.contains_key(ticker))
-        .map(|(ticker, quote)| (ticker, quote.price))
-        .collect();
+    // Keep Bitvavo quotes on this account. A stock can use the very same ticker.
+    let markets = if exchange == ExchangeType::Bitvavo
+        && tickers.iter().any(|ticker| !quotes.contains_key(ticker))
+    {
+        super::bitvavo::euro_prices(state).await.unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
+    let mut prices = HashMap::new();
+    let mut provider_values = HashMap::new();
     let mut total = Decimal::ZERO;
     let valuation_out_of_range = || {
         port::invalid_response(
@@ -416,17 +422,27 @@ async fn value<'a>(
         )
     };
     for (ticker, quantity) in &quantities {
-        match prices.get(ticker) {
-            Some(&price) => {
-                let line = quantity
-                    .checked_mul(price)
-                    .ok_or_else(valuation_out_of_range)?;
-                total = total
-                    .checked_add(set_scale(line, 2, HALF_UP))
-                    .ok_or_else(valuation_out_of_range)?;
+        let quote = quotes.get(ticker);
+        let Some(price) = quote
+            .map(|q| q.price)
+            .or_else(|| markets.get(ticker).copied())
+        else {
+            tracing::warn!("No EUR price for an exchange holding -- skipping in total");
+            continue;
+        };
+        let line = quantity
+            .checked_mul(price)
+            .ok_or_else(valuation_out_of_range)?;
+        if quote.is_none() {
+            if !port::fits_numeric_20_8(line) {
+                return Err(valuation_out_of_range());
             }
-            None => tracing::warn!("No EUR price for {ticker} -- skipping in total"),
+            provider_values.insert(ticker.clone(), set_scale(line, 8, HALF_UP));
         }
+        prices.insert(ticker.clone(), price);
+        total = total
+            .checked_add(set_scale(line, 2, HALF_UP))
+            .ok_or_else(valuation_out_of_range)?;
     }
     if !port::fits_numeric_20_8(total) {
         return Err(valuation_out_of_range());
@@ -435,6 +451,7 @@ async fn value<'a>(
         positions,
         quantities,
         prices,
+        provider_values,
         total,
     })
 }
@@ -454,6 +471,7 @@ async fn apply(
         positions,
         quantities,
         prices,
+        provider_values,
         total,
     } = valued;
     let total = *total;
@@ -513,18 +531,32 @@ async fn apply(
     account.current_balance = total;
 
     for (ticker, quantity) in quantities {
-        if let Some(price) = prices.get(ticker) {
-            holdings::upsert_holding(
+        let price = prices.get(ticker).copied();
+        if price.is_some() || exchange == ExchangeType::Bitvavo {
+            let holding = holdings::upsert_holding(
                 &mut *conn,
                 account.id,
                 member_id,
                 ticker,
                 Some(ticker),
                 *quantity,
-                Some(*price),
+                price,
                 now,
             )
             .await?;
+            let value = provider_values.get(ticker).copied();
+            if exchange == ExchangeType::Bitvavo
+                && (value.is_some()
+                    || holding.provider_price_date.is_some()
+                    || (holding.average_buy_in.is_none() && price.is_some()))
+            {
+                let mut draft = HoldingDraft::from(&holding);
+                // The first import may have had a quantity but no price to seed the cost.
+                draft.average_buy_in = draft.average_buy_in.or(price);
+                draft.provider_value_eur = value;
+                draft.provider_price_date = value.map(|_| today);
+                holdings::update(&mut *conn, holding.id, &draft, now).await?;
+            }
         }
     }
     // A coin sold or withdrawn is absent from the answer, and upsert never removes anything.
@@ -631,14 +663,13 @@ pub async fn get_positions(
     account_id: i64,
     member_id: i64,
 ) -> AppResult<Vec<ExchangePositionResponse>> {
-    accounts::get_or_throw(&state.db, account_id, member_id).await?;
+    let account = accounts::get_or_throw(&state.db, account_id, member_id).await?;
     // Cost is tracked per asset: each line reuses the asset's unit cost on its own quantity.
-    let mut unit_cost: HashMap<String, Decimal> = HashMap::new();
-    for holding in holdings::find_by_account(&state.db, account_id).await? {
-        if let Some(average) = holding.average_buy_in {
-            unit_cost.entry(holding.ticker).or_insert(average);
-        }
-    }
+    let by_ticker: HashMap<_, _> = holdings::find_by_account(&state.db, account_id)
+        .await?
+        .into_iter()
+        .map(|h| (h.ticker.clone(), h))
+        .collect();
     let rows = store::positions_of_account(&state.db, account_id).await?;
     let mut positions = Vec::with_capacity(rows.len());
     for row in rows {
@@ -663,9 +694,13 @@ pub async fn get_positions(
         .into_iter()
         .map(|(product, row)| {
             let key = row.ticker.to_uppercase();
-            let quote = quotes.get(&key);
+            let holding = by_ticker.get(&row.ticker);
+            let quote = quotes
+                .get(&key)
+                .copied()
+                .or_else(|| holding.and_then(|h| valuation::exchange_quote(&account, h)));
             let price = quote.map(|q| q.price);
-            let average_buy_in = unit_cost.get(&row.ticker).copied();
+            let average_buy_in = holding.and_then(|h| h.average_buy_in);
             let valued =
                 valuation::position_valuation(account_id, row.quantity, price, average_buy_in);
             ExchangePositionResponse {

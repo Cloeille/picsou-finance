@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router'
 import { MagnifyingGlass, X } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { EXCHANGE_KEYWORDS } from '@/features/sync/connector-catalog'
 import { useTablist } from '@/hooks/use-tablist'
 import { cn } from '@/lib/utils'
 import { IntegrationCard } from './components/IntegrationCard'
@@ -106,7 +107,7 @@ const CATALOG: CatalogEntry[] = [
     category: 'wealth',
     icon: BitcoinLogo,
     route: '/setup/integrations/crypto',
-    keywords: 'binance meria okx bitcoin ethereum exchange api',
+    keywords: `${EXCHANGE_KEYWORDS} bitcoin ethereum exchange api`,
   },
 ]
 

@@ -2,7 +2,7 @@ import { AxiosHeaders } from 'axios'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { FamilyDashboard } from '@/features/family/api'
 import type {
-  Account, AllocationResponse, BudgetSettings, DashboardData, GoalMonthEntry, GoalProgress, ScpiPositionRequest,
+  Account, AllocationResponse, BudgetSettings, DashboardData, ExchangeStatus, GoalMonthEntry, GoalProgress, ScpiPositionRequest,
   SpendingByCategoryResponse, Transaction, UncategorizedTransaction,
 } from '@/types/api'
 
@@ -31,6 +31,16 @@ const today = new Date().toLocaleDateString('sv-SE')
 const currentMonth = today.slice(0, 7)
 
 describe('demo fixtures', () => {
+  it('lists Bitvavo and handles sync and removal for every demo exchange', async () => {
+    const exchanges = await get<ExchangeStatus[]>('/crypto/exchange/status')
+    expect(exchanges.map((exchange) => exchange.exchangeType)).toContain('BITVAVO')
+    await Promise.all(exchanges.map(async ({ id }) => {
+      const url = `/crypto/exchange/${id}`
+      expect((await adapter({ method: 'POST', url: `${url}/sync`, headers: new AxiosHeaders() })).data).toEqual([])
+      expect((await adapter({ method: 'DELETE', url, headers: new AxiosHeaders() })).data).toBeNull()
+    }))
+  })
+
   it('opens the budget on the current month', async () => {
     const settings = await get<BudgetSettings>('/budget/settings')
     expect(settings.currentCycleStart).toBe(`${currentMonth}-01`)

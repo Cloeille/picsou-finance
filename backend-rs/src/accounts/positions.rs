@@ -83,15 +83,14 @@ pub async fn positions(
     auth: Auth,
     Path(id): Path<i64>,
 ) -> AppResult<axum::Json<Vec<ExchangePositionResponse>>> {
-    accounts::get_or_throw(&state.db, id, auth.member_id).await?;
+    let account = accounts::get_or_throw(&state.db, id, auth.member_id).await?;
     // Cost is tracked per asset on the holding, not per product: each line reuses the asset's
     // unit cost, so the lines still add up to the holding's cost and P&L.
-    let mut unit_cost: HashMap<String, Decimal> = HashMap::new();
-    for holding in holdings::find_by_account(&state.db, id).await? {
-        if let Some(average) = holding.average_buy_in {
-            unit_cost.entry(holding.ticker).or_insert(average);
-        }
-    }
+    let by_ticker: HashMap<_, _> = holdings::find_by_account(&state.db, id)
+        .await?
+        .into_iter()
+        .map(|h| (h.ticker.clone(), h))
+        .collect();
     let rows: Vec<PositionRow> = db::query_as(
         "SELECT product, ticker, quantity, principal, interest FROM crypto_exchange_position \
          WHERE account_id = $1 ORDER BY product, ticker",
@@ -115,9 +114,12 @@ pub async fn positions(
         .into_iter()
         .map(|position| {
             let key = position.ticker.to_uppercase();
-            let quote = quotes.get(&key);
+            let holding = by_ticker.get(&position.ticker);
+            let quote = quotes.get(&key).copied().or_else(|| {
+                holding.and_then(|h| crate::ledger::valuation::exchange_quote(&account, h))
+            });
             let price = quote.map(|q| q.price);
-            let average_buy_in = unit_cost.get(&position.ticker).copied();
+            let average_buy_in = holding.and_then(|h| h.average_buy_in);
             let valued = position_valuation(id, position.quantity, price, average_buy_in);
             ExchangePositionResponse {
                 logo_url: logos.get(&key).cloned(),

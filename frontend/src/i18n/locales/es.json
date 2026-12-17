@@ -1082,7 +1082,7 @@
     "trConnected": "¡Trade Republic conectado!",
     "desc": {
       "banks": "Conecta tus bancos vía OAuth",
-      "exchanges": "Binance, Kraken, Meria, OKX",
+      "exchanges": "Binance, Bitvavo, Kraken, Meria, OKX",
       "wallets": "Bitcoin, Ethereum, BNB, Solana...",
       "tr": "Trade Republic",
       "bourso": "Cuentas corrientes, ahorro, PEA y cuentas de valores en BoursoBank",
@@ -1365,6 +1365,7 @@
         "US": "Estados Unidos"
       },
       "apiKeyOnly": "Meria se conecta con una única clave API de solo lectura — no hace falta secreto.",
+      "bitvavoKeyHelp": "En Bitvavo, selecciona solo «View access» (solo lectura). Deja desactivados los permisos para operar y retirar fondos. Picsou sincroniza tus saldos al contado, incluidos los fondos reservados para órdenes abiertas, y tus saldos en staking fijo.",
       "okxRegionHelp": "Elige Global para okx.com, Espacio Económico Europeo para my.okx.com o Estados Unidos para app.okx.com.",
       "okxRegionMismatch": "Elige la región en la que creaste tu clave API de OKX.",
       "okxNegativeBalance": "Tu cuenta de OKX tiene un saldo negativo, por ejemplo, por un préstamo de margen. Picsou no puede registrar esa deuda. Págala en OKX y vuelve a intentarlo.",
@@ -3125,7 +3126,7 @@
         },
         "crypto": {
           "title": "Exchanges de cripto",
-          "description": "Sigue Binance, Kraken, Meria y OKX mediante claves API de solo lectura, cifradas en reposo."
+          "description": "Sigue Binance, Bitvavo, Kraken, Meria y OKX mediante claves API de solo lectura, cifradas en reposo."
         },
         "revolut": {
           "title": "Revolut",
@@ -3286,7 +3287,7 @@
     },
     "crypto": {
       "title": "Cifra tus claves API de exchange",
-      "body": "Tus claves API de exchange (Binance, Kraken, Meria, OKX) se cifran en reposo. Picsou puede generar la clave de cifrado por ti: se queda en tu disco y nunca se transmite.",
+      "body": "Tus claves API de exchange (Binance, Bitvavo, Kraken, Meria, OKX) se cifran en reposo. Picsou puede generar la clave de cifrado por ti: se queda en tu disco y nunca se transmite.",
       "generateCta": "Generar una clave por mí",
       "generating": "Generando...",
       "existed": "Tu clave de cifrado ya existe en el disco, nada que hacer.",

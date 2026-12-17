@@ -1,7 +1,6 @@
 //! OKX balance reads for trading, funding, Simple Earn, On-chain Earn and ETH/SOL staking.
 
 use std::collections::{BTreeMap, HashSet};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -22,7 +21,6 @@ use crate::config::Config;
 use crate::ledger::sync_values::{java_is_blank, java_strip};
 use crate::native_sidecars::common::{ReadBodyError, read_capped_bytes};
 
-const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const REGIONS: &[&str] = &["GLOBAL", "EEA", "US"];
 const TRADING: &str = "/api/v5/account/balance";
@@ -51,17 +49,6 @@ const RECEIPTS: [Receipt; 2] = [
 
 type Balances = BTreeMap<String, Decimal>;
 
-pub(super) fn http_client() -> reqwest::Client {
-    // Custom authentication headers must never be forwarded to a redirect target.
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .user_agent("Picsou")
-        .timeout(TIMEOUT)
-        .build()
-        .expect("the OKX HTTP client builds with the default TLS backend")
-}
-
 pub struct Okx<'a> {
     http: &'a reqwest::Client,
     config: &'a Config,
@@ -71,7 +58,7 @@ pub struct Okx<'a> {
 impl<'a> Okx<'a> {
     pub fn new(state: &'a AppState) -> Self {
         Self {
-            http: &state.sync.exchanges.okx_http,
+            http: &state.sync.exchanges.signed_http,
             config: &state.config,
             clock: &state.clock,
         }
@@ -645,7 +632,7 @@ mod tests {
         for region in [None, Some("UNKNOWN")] {
             assert!(host_for_region(&config, region).is_err());
         }
-        for (ordinal, name) in ["BINANCE", "KRAKEN", "MERIA", "OKX"]
+        for (ordinal, name) in ["BINANCE", "KRAKEN", "MERIA", "OKX", "BITVAVO"]
             .into_iter()
             .enumerate()
         {

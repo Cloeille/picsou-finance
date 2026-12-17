@@ -1407,7 +1407,7 @@
     "trConnected": "Trade Republic connecté !",
     "desc": {
       "banks": "Connectez vos banques européennes en toute sécurité via Open Banking.",
-      "exchanges": "Synchronisez vos plateformes d'échange crypto (Binance, Kraken, Meria et OKX).",
+      "exchanges": "Synchronisez vos plateformes d'échange crypto (Binance, Bitvavo, Kraken, Meria et OKX).",
       "wallets": "Suivez vos portefeuilles crypto sur Bitcoin, Ethereum, BNB et Solana.",
       "tr": "Synchronisez votre portefeuille et vos placements Trade Republic.",
       "revolut": "Synchronisez vos comptes Revolut par téléphone avec validation sur votre mobile.",
@@ -1733,6 +1733,7 @@
         "US": "États-Unis"
       },
       "apiKeyOnly": "Meria se connecte avec une seule clé API en lecture seule, sans secret supplémentaire.",
+      "bitvavoKeyHelp": "Sur Bitvavo, cochez uniquement « View access » (lecture seule). Laissez les ordres et les retraits désactivés. Picsou synchronise vos soldes au comptant, y compris les fonds réservés aux ordres ouverts, et vos actifs en staking fixe.",
       "okxRegionHelp": "Sélectionnez Monde pour okx.com, Espace économique européen pour my.okx.com ou États-Unis pour app.okx.com.",
       "okxRegionMismatch": "Choisissez la région dans laquelle vous avez créé votre clé API OKX.",
       "okxNegativeBalance": "Votre compte OKX présente un solde négatif, par exemple à cause d’un emprunt sur marge. Picsou ne peut pas suivre cette dette. Remboursez-la sur OKX, puis réessayez.",
@@ -3478,7 +3479,7 @@
         },
         "crypto": {
           "title": "Plateformes crypto",
-          "description": "Suivez vos actifs crypto sur Binance, Kraken, Meria et OKX avec des clés API en lecture seule, chiffrées au repos."
+          "description": "Suivez vos actifs crypto sur Binance, Bitvavo, Kraken, Meria et OKX avec des clés API en lecture seule, chiffrées au repos."
         },
         "fortuneo": {
           "title": "Fortuneo",

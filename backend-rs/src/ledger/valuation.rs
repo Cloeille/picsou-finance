@@ -732,16 +732,32 @@ pub fn price_key(account: &Account, holding: &AccountHolding) -> Option<String> 
     (!java_is_blank(&holding.ticker)).then(|| holding.ticker.to_uppercase())
 }
 
+/// A synced exchange price stays local to the holding. Never put it in the ticker-wide cache.
+pub(crate) fn exchange_quote(account: &Account, holding: &AccountHolding) -> Option<Quote> {
+    if !account.is_synced_bitvavo() {
+        return None;
+    }
+    Some(Quote {
+        price: holding.current_price?,
+        as_of: holding.provider_price_date?,
+        live: false,
+    })
+}
+
 /// Resolves a holding's quote from `quotes`, returning `(key_used, quote)`. A line with an ISIN
 /// on a non-crypto account is read under its ISIN only: its ticker is never a price source
 /// (#706), so a miss leaves it to the bank's value, else unpriced.
-fn quote_for<'a>(
+fn quote_for(
     account: &Account,
     holding: &AccountHolding,
-    quotes: &'a HashMap<String, Quote>,
-) -> (Option<String>, Option<&'a Quote>) {
+    quotes: &HashMap<String, Quote>,
+) -> (Option<String>, Option<Quote>) {
     let key = price_key(account, holding);
-    let quote = key.as_ref().and_then(|k| quotes.get(k));
+    let quote = key
+        .as_ref()
+        .and_then(|k| quotes.get(k))
+        .copied()
+        .or_else(|| exchange_quote(account, holding));
     (key, quote)
 }
 

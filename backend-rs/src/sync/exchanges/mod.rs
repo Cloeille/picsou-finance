@@ -1,7 +1,8 @@
 //! Crypto exchanges: CryptoExchangeController, CryptoExchangeSyncService and the exchange
-//! adapters (Binance, Kraken, Meria, OKX).
+//! adapters (Binance, Bitvavo, Kraken, Meria, OKX).
 
 mod binance;
+mod bitvavo;
 mod kraken;
 mod meria;
 pub mod model;
@@ -12,19 +13,22 @@ pub mod service;
 mod store;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
+use sha2::Sha256;
 
-pub use binance::sign as binance_signature;
 pub use kraken::sign as kraken_signature;
 pub use service::{
     SuppliedCredentials, add_exchange, get_positions, get_status, remove_exchange,
     resync_all_reporting, sync,
 };
+pub use sign_sha256_hex as binance_signature;
 
 use self::model::ExchangeType;
 use self::seams::{AccountResponder, CryptoLogos, LedgerAccountResponder, NoCryptoLogos};
@@ -42,11 +46,28 @@ pub fn register(routes: &mut Routes) {
         .delete("/api/crypto/exchange/{id}", remove);
 }
 
+/// HMAC-SHA256 of data under the secret, lower-case hex.
+pub fn sign_sha256_hex(secret: &str, data: &str) -> String {
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes any key length");
+    mac.update(data.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
+}
+
+fn signed_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .user_agent("Picsou")
+        .timeout(Duration::from_secs(10))
+        .build()
+        .expect("the exchange HTTP client builds with the default TLS backend")
+}
+
 /// The exchange sync's cross-track seams, held as state.sync.exchanges.
 pub struct Hooks {
-    /// OKX's own client: it refuses redirects, so the signed headers never leave the selected
-    /// regional host, and it never retries.
-    okx_http: reqwest::Client,
+    /// Bitvavo and OKX use signed headers. Never forward them on redirects or retry a signature.
+    signed_http: reqwest::Client,
     /// AccountService.toResponse (track T2).
     pub accounts: Arc<dyn AccountResponder>,
     /// CryptoLogoService.getLogoUrls (track T4).
@@ -56,7 +77,7 @@ pub struct Hooks {
 impl Hooks {
     pub fn new() -> Self {
         Self {
-            okx_http: okx::http_client(),
+            signed_http: signed_http_client(),
             accounts: Arc::new(LedgerAccountResponder),
             logos: Arc::new(NoCryptoLogos),
         }

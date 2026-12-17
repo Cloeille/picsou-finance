@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react'
+import { SUPPORTED_EXCHANGES } from '@/types/api'
 import { Buildings, Eye, HouseLine, PencilSimpleLine } from '@phosphor-icons/react'
 import {
   ActualBudgetLogo,
@@ -33,6 +34,8 @@ import {
 
 export type SyncCategory = 'all' | 'banks' | 'investing' | 'cryptoAndWealth' | 'imports'
 export type AddAccountCategory = 'all' | 'banks' | 'investing' | 'crypto' | 'manual'
+
+export const EXCHANGE_KEYWORDS = SUPPORTED_EXCHANGES.map(({ type }) => type).join(' ')
 
 export const SYNC_CATEGORIES: SyncCategory[] = ['all', 'banks', 'investing', 'cryptoAndWealth', 'imports']
 export const ADD_ACCOUNT_CATEGORIES: AddAccountCategory[] = ['all', 'banks', 'investing', 'crypto', 'manual']
@@ -112,7 +115,7 @@ export const CONNECTOR_CATALOG: SyncConnectorEntry[] = [
   { id: 'cmes', syncCategory: 'investing', labelKey: 'sync.cmes.title', icon: CmesLogo, keywords: 'cmes credit mutuel cic epargne salariale' },
   { id: 'natixis', syncCategory: 'investing', labelKey: 'sync.natixis.title', descKey: 'addAccount.desc.natixis', icon: NatixisLogo, keywords: 'natixis interepargne pee per', addAccount: { key: 'natixis', category: 'investing' } },
 
-  { id: 'exchanges', syncCategory: 'cryptoAndWealth', labelKey: 'sync.exchanges.title', descKey: 'addAccount.desc.exchanges', icon: BitcoinLogo, keywords: 'binance meria okx crypto exchange', addAccount: { key: 'exchanges', category: 'crypto' } },
+  { id: 'exchanges', syncCategory: 'cryptoAndWealth', labelKey: 'sync.exchanges.title', descKey: 'addAccount.desc.exchanges', icon: BitcoinLogo, keywords: `${EXCHANGE_KEYWORDS} crypto exchange`, addAccount: { key: 'exchanges', category: 'crypto' } },
   { id: 'wallets', syncCategory: 'cryptoAndWealth', labelKey: 'sync.wallets.title', descKey: 'addAccount.desc.wallets', icon: EthereumLogo, keywords: 'bitcoin ethereum solana evm wallet', addAccount: { key: 'wallets', category: 'crypto' } },
   { id: 'corum', syncCategory: 'cryptoAndWealth', labelKey: 'sync.corum.title', descKey: 'addAccount.desc.corum', icon: CorumLogo, keywords: 'corum scpi assurance vie', addAccount: { key: 'corum', category: 'investing' } },
   { id: 'sofidy', syncCategory: 'cryptoAndWealth', labelKey: 'sync.sofidy.title', descKey: 'addAccount.desc.sofidy', icon: SofidyLogo, keywords: 'sofidy scpi immobilier', addAccount: { key: 'sofidy', category: 'investing' } },

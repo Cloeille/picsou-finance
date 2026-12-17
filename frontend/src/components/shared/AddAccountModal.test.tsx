@@ -271,10 +271,13 @@ describe('AddAccountModal exchange wizard', () => {
     // The backend rejects a stray secret for a single-key exchange with a 400, so hiding the
     // field is what keeps that error unreachable.
     openExchangeWizard()
-
-    fireEvent.change(screen.getByLabelText('sync.exchanges.apiKey'), { target: { value: 'k' } })
+    fireEvent.click(screen.getByRole('button', { name: 'BITVAVO' }))
+    const key = screen.getByLabelText('sync.exchanges.apiKey')
+    fireEvent.change(key, { target: { value: 'bitvavo-key' } })
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiSecret'), { target: { value: 's' } })
     fireEvent.click(screen.getByRole('button', { name: 'MERIA' }))
+    expect(key).toHaveValue('')
+    fireEvent.change(key, { target: { value: 'k' } })
 
     expect(screen.queryByLabelText('sync.exchanges.apiSecret')).not.toBeInTheDocument()
 
@@ -286,15 +289,16 @@ describe('AddAccountModal exchange wizard', () => {
     )
   })
 
-  it('still sends both credentials for Binance', () => {
+  it.each(['BINANCE', 'BITVAVO', 'KRAKEN'])('sends both credentials for %s', (type) => {
     openExchangeWizard()
+    if (type !== 'BINANCE') fireEvent.click(screen.getByRole('button', { name: type }))
 
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiKey'), { target: { value: 'k' } })
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiSecret'), { target: { value: 's' } })
     fireEvent.click(screen.getByRole('button', { name: 'sync.exchanges.connect' }))
 
     expect(addCryptoExchange).toHaveBeenCalledWith(
-      { type: 'BINANCE', apiKey: 'k', apiSecret: 's' },
+      { type, apiKey: 'k', apiSecret: 's' },
       expect.any(Object),
     )
   })
