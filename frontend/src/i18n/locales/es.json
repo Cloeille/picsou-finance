@@ -731,7 +731,7 @@
         "misplaced": "El {{percent}} de lo que tienes invertido debe moverse para seguir tus objetivos.",
         "onTarget": "Tu patrimonio sigue tus objetivos."
       },
-      "score": "Nota: {{score}} sobre 100, donde 100 significa que tu colchón y tu reparto siguen exactamente tus objetivos.",
+      "score": "Nota: {{score}} sobre 100",
       "howTitle": "Cómo se calcula la nota",
       "howBody": "La nota mide la distancia entre tu patrimonio y los objetivos que has fijado: el colchón de seguridad cuenta un 40 %, el reparto de lo invertido un 60 %. Las criptomonedas fuera de las diez mayores restan hasta 10 puntos; un inmueble comprado a crédito suma hasta 5. La nota no dice si tus objetivos son buenos: los puntos de atención no dependen de ellos.",
       "safetyNetPart": "Colchón de seguridad",
@@ -1302,7 +1302,7 @@
     },
     "months": {
       "title": "Mes a mes",
-      "hint": "Elige un mes para corregir lo que apartaste o su objetivo.",
+      "hint": "Elige un mes para corregirlo.",
       "summary_one": "De los {{total}} meses transcurridos, {{count}} alcanzó su objetivo.",
       "summary_other": "De los {{total}} meses transcurridos, {{count}} alcanzaron su objetivo.",
       "summaryAll_one": "El mes transcurrido alcanzó su objetivo.",
@@ -2780,7 +2780,7 @@
     "sessionsRevokeAllOthers": "Cerrar sesión en otros dispositivos",
     "profile": {
       "title": "Tu situación",
-      "description": "Nada es obligatorio y todo se queda contigo. Tu edad alimenta las proyecciones y tus ingresos netos la tasa de ahorro de tus objetivos; el resto acompaña a tus datos exportados.",
+      "description": "Nada es obligatorio. Tu edad alimenta las proyecciones y tus ingresos netos la tasa de ahorro de tus objetivos.",
       "birthDate": "Fecha de nacimiento",
       "currentAge": "{{age}} años",
       "retirementAge": "Edad de jubilación objetivo",
@@ -2793,9 +2793,8 @@
       "taxHouseholdParts": "Partes fiscales",
       "dependents": "Personas a cargo",
       "annualGrossIncome": "Ingresos brutos anuales (€)",
-      "incomeHint": "El importe bruto de tu nómina. Contexto fiscal — la tasa de ahorro se calcula sobre el neto de abajo.",
       "netPay": "Lo que llega realmente a la cuenta",
-      "netPayHint": "Ambas cifras están en tu nómina. El bruto no basta: primero se descuentan las cotizaciones sociales, a un tipo que depende de tu situación.",
+      "netPayHint": "Ambas cifras están en tu nómina.",
       "monthlyNetBeforeTax": "Neto mensual antes de impuestos (€)",
       "withholdingTaxRate": "Tipo de retención (%)",
       "netIncomeDerived": "Neto mensual percibido:",
@@ -3099,7 +3098,6 @@
     "title": "Administración",
     "security": {
       "title": "Acceso al sitio",
-      "description": "Las direcciones desde las que se abre Picsou y la protección de la sesión.",
       "originsLabel": "Direcciones permitidas",
       "originsHint": "La dirección que escribes para abrir Picsou, como https://picsou.example.com. Una página de otra dirección no puede usar tu sesión.",
       "originLabel": "Dirección {{index}}",
@@ -3161,7 +3159,6 @@
     },
     "members": {
       "title": "Miembros",
-      "description": "Las personas del hogar, su acceso a Picsou y cómo inician sesión.",
       "add": "Añadir un miembro",
       "addDescription": "Cada miembro tiene sus propias cuentas y objetivos.",
       "displayName": "Nombre",
@@ -3203,7 +3200,7 @@
     },
     "ai": {
       "title": "Categorización automática",
-      "description": "Un servicio de inteligencia artificial ordena los movimientos que tus reglas dejan sin categoría. Es opcional.",
+      "description": "Un servicio de inteligencia artificial ordena los movimientos que tus reglas dejan sin categoría.",
       "empty": "Ningún servicio elegido: solo tus reglas ordenan los movimientos.",
       "addProvider": "Elegir un servicio",
       "configureProvider": "Elegir un servicio",
@@ -3284,13 +3281,13 @@
     },
     "syncSchedule": {
       "title": "Sincronización bancaria diaria",
-      "descriptionCity": "De una a cuatro horas de sincronización al día, según la hora de {{city}} ({{zone}}). Los cambios se aplican sin reiniciar.",
-      "descriptionZone": "De una a cuatro horas de sincronización al día, en hora {{zone}}. Los cambios se aplican sin reiniciar.",
+      "descriptionCity": "De una a cuatro horas de sincronización al día, según la hora de {{city}} ({{zone}}).",
+      "descriptionZone": "De una a cuatro horas de sincronización al día, en hora {{zone}}.",
       "timeLabel": "Hora {{index}}",
       "addTime": "Añadir una hora",
       "removeTime": "Quitar la hora {{index}}",
       "snapshotsNote": "Los saldos se siguen registrando una vez al día, justo después de la primera sincronización.",
-      "quotaNote": "Los bancos suelen permitir cuatro accesos automáticos al día por cuenta. Picsou realiza como máximo cuatro sincronizaciones automáticas al día, incluida la del arranque. Cada sincronización también reintenta las conexiones fallidas, lo que usa la misma cuota.",
+      "quotaNote": "Los bancos suelen permitir cuatro accesos automáticos al día por cuenta: Picsou realiza como máximo cuatro sincronizaciones automáticas al día, incluida la del arranque.",
       "invalid": "Rellena cada hora y usa cada una solo una vez.",
       "saved": "Horas de sincronización guardadas"
     },
@@ -4289,7 +4286,6 @@
     },
     "savings": {
       "title": "A dónde va tu ahorro",
-      "hint": "Lo que has ingresado en cada una de tus cuentas de ahorro e inversión.",
       "totalYtd": "{{amount}} ingresados desde principios de año en tus cuentas de ahorro e inversión.",
       "empty": "En este periodo no ha entrado nada en tus cuentas de ahorro o inversión.",
       "error": "No se ha podido cargar tu ahorro."
@@ -4305,7 +4301,6 @@
       "detect": "Buscar en los movimientos",
       "detectDone": "Búsqueda terminada",
       "toConfirm": "Por confirmar",
-      "toConfirmHint": "Picsou ha detectado estos pagos que se repiten en tus movimientos. Confirma los que quieras seguir.",
       "confirmed": "{{name}} añadido a tus pagos recurrentes",
       "ignoredSuggestion": "{{name}} ignorado. Lo encontrarás entre los pagos ignorados.",
       "ignored": "{{name}} ignorado",
@@ -4381,7 +4376,6 @@
     },
     "category": {
       "title": "Categorías",
-      "hint": "Cambia el nombre o el color de tus categorías, o archívalas.",
       "add": "Nueva categoría",
       "edit": "Editar categoría",
       "name": "Nombre",

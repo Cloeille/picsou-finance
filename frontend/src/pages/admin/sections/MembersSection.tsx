@@ -115,7 +115,6 @@ export function MembersSection() {
     <Card padding={5}>
       <CardHeader
         title={t('admin.members.title')}
-        hint={t('admin.members.description')}
         actions={
           <Button
             label={t('admin.members.add')}

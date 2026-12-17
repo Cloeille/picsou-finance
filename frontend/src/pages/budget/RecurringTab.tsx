@@ -82,7 +82,7 @@ export function RecurringTab() {
     <div className="flex flex-col gap-4">
       {ready && groups.toConfirm.length > 0 && (
         <Card padding={5}>
-          <CardHeader title={t('budget.recurring.toConfirm')} hint={t('budget.recurring.toConfirmHint')} />
+          <CardHeader title={t('budget.recurring.toConfirm')} />
           <List edge="outset" hasDividers>
             {groups.toConfirm.map((s) => <SuggestionRow key={s.id} series={s} today={today} />)}
           </List>

@@ -741,7 +741,7 @@
         "misplaced": "{{percent}} de ce que vous avez placé est à déplacer pour suivre vos cibles.",
         "onTarget": "Votre patrimoine suit vos cibles."
       },
-      "score": "Note : {{score}} sur 100, où 100 veut dire que votre matelas et votre répartition suivent exactement vos cibles.",
+      "score": "Note : {{score}} sur 100",
       "howTitle": "Comment la note est calculée",
       "howBody": "La note mesure l'écart entre votre patrimoine et les cibles que vous avez fixées : le matelas de sécurité compte pour 40 %, la répartition de ce qui est placé pour 60 %. Des cryptos hors des dix plus grandes retirent jusqu'à 10 points ; un bien immobilier acheté à crédit en ajoute jusqu'à 5. La note ne dit pas si vos cibles sont bonnes : les points d'attention, eux, n'en dépendent pas.",
       "safetyNetPart": "Matelas de sécurité",
@@ -1312,7 +1312,7 @@
     },
     "months": {
       "title": "Mois par mois",
-      "hint": "Choisissez un mois pour corriger ce que vous y avez mis ou son objectif.",
+      "hint": "Choisissez un mois pour le corriger.",
       "summary_one": "Sur les {{total}} mois écoulés, {{count}} a atteint son objectif.",
       "summary_other": "Sur les {{total}} mois écoulés, {{count}} ont atteint leur objectif.",
       "summaryAll_one": "Le mois écoulé a atteint son objectif.",
@@ -1497,7 +1497,6 @@
     },
     "savings": {
       "title": "Où va votre épargne",
-      "hint": "Ce que vous avez versé sur chacun de vos comptes d'épargne et de placement.",
       "totalYtd": "{{amount}} versés depuis le début de l'année sur vos comptes d'épargne et de placement.",
       "empty": "Rien n'a été versé sur vos comptes d'épargne ou de placement sur cette période.",
       "error": "Votre épargne n'a pas pu être chargée."
@@ -1513,7 +1512,6 @@
       "detect": "Chercher dans les opérations",
       "detectDone": "Recherche terminée",
       "toConfirm": "À confirmer",
-      "toConfirmHint": "Picsou a repéré ces paiements qui reviennent dans vos opérations. Confirmez ceux à suivre.",
       "confirmed": "{{name}} ajouté à vos récurrents",
       "ignoredSuggestion": "{{name}} ignoré. Vous le retrouverez parmi les paiements ignorés.",
       "ignored": "{{name}} ignoré",
@@ -1589,7 +1587,6 @@
     },
     "category": {
       "title": "Catégories",
-      "hint": "Renommez, recoloriez ou archivez vos catégories.",
       "add": "Nouvelle catégorie",
       "edit": "Modifier la catégorie",
       "name": "Nom",
@@ -3160,7 +3157,7 @@
     "sessionsRevokeAllOthers": "Déconnecter les autres appareils",
     "profile": {
       "title": "Votre situation",
-      "description": "Rien n'est obligatoire et tout reste chez vous. Votre âge sert aux projections, votre revenu net au taux d'épargne des objectifs ; le reste accompagne vos données exportées.",
+      "description": "Rien n'est obligatoire. Votre âge sert aux projections, votre revenu net au taux d'épargne des objectifs.",
       "birthDate": "Date de naissance",
       "currentAge": "{{age}} ans",
       "retirementAge": "Âge de retraite visé",
@@ -3173,9 +3170,8 @@
       "taxHouseholdParts": "Parts fiscales",
       "dependents": "Personnes à charge",
       "annualGrossIncome": "Revenu brut annuel (€)",
-      "incomeHint": "Le brut de votre fiche de paie. Sert de contexte fiscal ; le taux d'épargne, lui, se calcule sur le net ci-dessous.",
       "netPay": "Ce qui tombe réellement sur le compte",
-      "netPayHint": "Les deux chiffres figurent sur votre fiche de paie. Le brut ne suffit pas : les cotisations sociales s'en déduisent d'abord, à un taux qui dépend de votre statut.",
+      "netPayHint": "Les deux chiffres figurent sur votre fiche de paie.",
       "monthlyNetBeforeTax": "Net mensuel avant impôt (€)",
       "withholdingTaxRate": "Taux de prélèvement à la source (%)",
       "netIncomeDerived": "Net mensuel perçu :",
@@ -3513,7 +3509,7 @@
     "title": "Administration",
     "ai": {
       "title": "Catégorisation automatique",
-      "description": "Un service d'intelligence artificielle range les opérations que vos règles laissent sans catégorie. C'est facultatif.",
+      "description": "Un service d'intelligence artificielle range les opérations que vos règles laissent sans catégorie.",
       "empty": "Aucun service choisi : seules vos règles rangent les opérations.",
       "addProvider": "Choisir un service",
       "configureProvider": "Choisir un service",
@@ -3549,7 +3545,6 @@
     },
     "security": {
       "title": "Accès au site",
-      "description": "Les adresses par lesquelles on ouvre Picsou, et la protection de la session.",
       "originsLabel": "Adresses autorisées",
       "originsHint": "L'adresse que vous tapez pour ouvrir Picsou, comme https://picsou.example.com. Une page venue d'une autre adresse ne peut pas utiliser votre session.",
       "originLabel": "Adresse {{index}}",
@@ -3611,7 +3606,6 @@
     },
     "members": {
       "title": "Membres",
-      "description": "Les personnes du foyer, leur accès à Picsou et la façon dont elles se connectent.",
       "add": "Ajouter un membre",
       "addDescription": "Chaque membre a ses propres comptes et objectifs.",
       "displayName": "Nom",
@@ -3698,13 +3692,13 @@
     },
     "syncSchedule": {
       "title": "Synchronisation bancaire quotidienne",
-      "descriptionCity": "De un à quatre horaires par jour, à l'heure de {{city}} ({{zone}}). Les changements s'appliquent sans redémarrage.",
-      "descriptionZone": "De un à quatre horaires par jour, à l'heure {{zone}}. Les changements s'appliquent sans redémarrage.",
+      "descriptionCity": "De un à quatre horaires par jour, à l'heure de {{city}} ({{zone}}).",
+      "descriptionZone": "De un à quatre horaires par jour, à l'heure {{zone}}.",
       "timeLabel": "Horaire {{index}}",
       "addTime": "Ajouter un horaire",
       "removeTime": "Retirer l'horaire {{index}}",
       "snapshotsNote": "Les soldes restent relevés une fois par jour, juste après la première synchronisation.",
-      "quotaNote": "Les banques autorisent souvent quatre accès automatiques par jour et par compte. Picsou lance au plus quatre synchronisations automatiques par jour, celle du démarrage comprise. Chaque synchronisation relance aussi les connexions en échec, ce qui puise dans le même quota.",
+      "quotaNote": "Les banques autorisent souvent quatre accès automatiques par jour et par compte : Picsou lance au plus quatre synchronisations automatiques par jour, celle du démarrage comprise.",
       "invalid": "Renseignez chaque horaire, une seule fois chacun.",
       "saved": "Horaires enregistrés"
     },

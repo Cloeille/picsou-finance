@@ -159,7 +159,8 @@ The tab is named **Équilibre** (Balance), not Pyramid: the word describes what 
 the pyramid is how Picsou sorts the accounts. It opens on **one sentence**, the most pressing fact
 first: no score yet, then a cushion short of its target (« Votre matelas de sécurité couvre 50 % de
 sa cible »), then money to move once `misplacedPercent` reaches 5, else « Votre patrimoine suit vos
-cibles ». The score sits under it as « Note : 91 sur 100 » with what 100 means, and its parts
+cibles ». The score sits under it as « Note : 91 sur 100 », nothing more: what it weighs is in the
+fold. Its parts
 (cushion, allocation, the crypto penalty and the leverage bonus when they bite) fold under
 « Comment la note est calculée », which also says the score cannot judge the targets themselves.
 

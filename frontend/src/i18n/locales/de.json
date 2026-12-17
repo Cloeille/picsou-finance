@@ -731,7 +731,7 @@
         "misplaced": "{{percent}} deiner Anlagen müssten umgeschichtet werden, um deinen Zielen zu folgen.",
         "onTarget": "Dein Vermögen folgt deinen Zielen."
       },
-      "score": "Bewertung: {{score}} von 100; 100 bedeutet, dass Rücklage und Aufteilung genau deinen Zielen folgen.",
+      "score": "Bewertung: {{score}} von 100",
       "howTitle": "Wie die Bewertung berechnet wird",
       "howBody": "Die Bewertung misst den Abstand zwischen deinem Vermögen und den Zielen, die du gesetzt hast: Die Sicherheitsrücklage zählt zu 40 %, die Aufteilung der Anlagen zu 60 %. Kryptowährungen außerhalb der zehn größten ziehen bis zu 10 Punkte ab; eine auf Kredit gekaufte Immobilie bringt bis zu 5 hinzu. Ob deine Ziele gut sind, sagt die Bewertung nicht: Die Hinweise hängen nicht von ihnen ab.",
       "safetyNetPart": "Sicherheitsrücklage",
@@ -1302,7 +1302,7 @@
     },
     "months": {
       "title": "Monat für Monat",
-      "hint": "Wähle einen Monat, um den zurückgelegten Betrag oder sein Ziel zu korrigieren.",
+      "hint": "Wähle einen Monat, um ihn zu korrigieren.",
       "summary_one": "Von den {{total}} vergangenen Monaten hat {{count}} sein Ziel erreicht.",
       "summary_other": "Von den {{total}} vergangenen Monaten haben {{count}} ihr Ziel erreicht.",
       "summaryAll_one": "Der vergangene Monat hat sein Ziel erreicht.",
@@ -2780,7 +2780,7 @@
     "sessionsRevokeAllOthers": "Andere Geräte abmelden",
     "profile": {
       "title": "Deine Situation",
-      "description": "Nichts ist Pflicht, und alles bleibt bei dir. Dein Alter fließt in die Projektionen ein, dein Nettoeinkommen in die Sparquote deiner Ziele; der Rest begleitet deine exportierten Daten.",
+      "description": "Nichts ist Pflicht. Dein Alter fließt in die Projektionen ein, dein Nettoeinkommen in die Sparquote deiner Ziele.",
       "birthDate": "Geburtsdatum",
       "currentAge": "{{age}} Jahre",
       "retirementAge": "Angestrebtes Rentenalter",
@@ -2793,9 +2793,8 @@
       "taxHouseholdParts": "Steuerliche Anteile",
       "dependents": "Unterhaltsberechtigte",
       "annualGrossIncome": "Jährliches Bruttoeinkommen (€)",
-      "incomeHint": "Der Bruttobetrag deiner Gehaltsabrechnung. Steuerlicher Kontext — die Sparquote wird auf den Nettobetrag unten berechnet.",
       "netPay": "Was tatsächlich auf dem Konto ankommt",
-      "netPayHint": "Beide Angaben stehen auf deiner Gehaltsabrechnung. Brutto allein genügt nicht: zuerst gehen die Sozialabgaben ab, zu einem Satz, der von deinem Status abhängt.",
+      "netPayHint": "Beide Angaben stehen auf deiner Gehaltsabrechnung.",
       "monthlyNetBeforeTax": "Monatliches Netto vor Steuern (€)",
       "withholdingTaxRate": "Quellensteuersatz (%)",
       "netIncomeDerived": "Monatliches Netto:",
@@ -3099,7 +3098,6 @@
     "title": "Administration",
     "security": {
       "title": "Zugriff auf die Seite",
-      "description": "Die Adressen, über die Picsou geöffnet wird, und der Schutz der Sitzung.",
       "originsLabel": "Erlaubte Adressen",
       "originsHint": "Die Adresse, die du eingibst, um Picsou zu öffnen, etwa https://picsou.example.com. Eine Seite von einer anderen Adresse kann deine Sitzung nicht nutzen.",
       "originLabel": "Adresse {{index}}",
@@ -3161,7 +3159,6 @@
     },
     "members": {
       "title": "Mitglieder",
-      "description": "Die Personen im Haushalt, ihr Zugang zu Picsou und wie sie sich anmelden.",
       "add": "Mitglied hinzufügen",
       "addDescription": "Jedes Mitglied hat eigene Konten und Ziele.",
       "displayName": "Name",
@@ -3203,7 +3200,7 @@
     },
     "ai": {
       "title": "Automatische Kategorisierung",
-      "description": "Ein Dienst mit künstlicher Intelligenz ordnet die Buchungen ein, die deine Regeln ohne Kategorie lassen. Er ist freiwillig.",
+      "description": "Ein Dienst mit künstlicher Intelligenz ordnet die Buchungen ein, die deine Regeln ohne Kategorie lassen.",
       "empty": "Kein Dienst gewählt: Nur deine Regeln ordnen die Buchungen ein.",
       "addProvider": "Dienst wählen",
       "configureProvider": "Dienst wählen",
@@ -3284,13 +3281,13 @@
     },
     "syncSchedule": {
       "title": "Tägliche Banksynchronisation",
-      "descriptionCity": "Ein bis vier Synchronisationszeiten pro Tag, nach der Uhrzeit von {{city}} ({{zone}}). Änderungen gelten ohne Neustart.",
-      "descriptionZone": "Ein bis vier Synchronisationszeiten pro Tag, nach {{zone}}. Änderungen gelten ohne Neustart.",
+      "descriptionCity": "Ein bis vier Synchronisationszeiten pro Tag, nach der Uhrzeit von {{city}} ({{zone}}).",
+      "descriptionZone": "Ein bis vier Synchronisationszeiten pro Tag, nach {{zone}}.",
       "timeLabel": "Uhrzeit {{index}}",
       "addTime": "Uhrzeit hinzufügen",
       "removeTime": "Uhrzeit {{index}} entfernen",
       "snapshotsNote": "Kontostände werden weiterhin einmal täglich erfasst, direkt nach der ersten Synchronisation.",
-      "quotaNote": "Banken erlauben meist vier automatische Zugriffe pro Tag und Konto. Picsou führt höchstens vier automatische Synchronisationen pro Tag aus, die beim Start eingeschlossen. Jede Synchronisation wiederholt auch fehlgeschlagene Verbindungen, was dasselbe Kontingent nutzt.",
+      "quotaNote": "Banken erlauben meist vier automatische Zugriffe pro Tag und Konto: Picsou führt höchstens vier automatische Synchronisationen pro Tag aus, die beim Start eingeschlossen.",
       "invalid": "Fülle jede Uhrzeit aus und verwende jede nur einmal.",
       "saved": "Synchronisationszeiten gespeichert"
     },
@@ -4289,7 +4286,6 @@
     },
     "savings": {
       "title": "Wohin dein Erspartes geht",
-      "hint": "Was du auf jedes deiner Spar- und Anlagekonten eingezahlt hast.",
       "totalYtd": "{{amount}} seit Jahresbeginn auf deine Spar- und Anlagekonten eingezahlt.",
       "empty": "In diesem Zeitraum ging nichts auf deine Spar- oder Anlagekonten.",
       "error": "Dein Erspartes konnte nicht geladen werden."
@@ -4305,7 +4301,6 @@
       "detect": "In den Buchungen suchen",
       "detectDone": "Suche abgeschlossen",
       "toConfirm": "Zu bestätigen",
-      "toConfirmHint": "Picsou hat diese wiederkehrenden Zahlungen in deinen Buchungen gefunden. Bestätige die, die du verfolgen möchtest.",
       "confirmed": "{{name}} zu deinen wiederkehrenden Zahlungen hinzugefügt",
       "ignoredSuggestion": "{{name}} ignoriert. Zu finden unter den ignorierten Zahlungen.",
       "ignored": "{{name}} ignoriert",
@@ -4381,7 +4376,6 @@
     },
     "category": {
       "title": "Kategorien",
-      "hint": "Benenne deine Kategorien um, färbe sie neu oder archiviere sie.",
       "add": "Neue Kategorie",
       "edit": "Kategorie bearbeiten",
       "name": "Name",

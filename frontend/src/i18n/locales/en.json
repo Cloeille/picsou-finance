@@ -741,7 +741,7 @@
         "misplaced": "{{percent}} of what you have invested needs moving to follow your targets.",
         "onTarget": "Your wealth follows your targets."
       },
-      "score": "Score: {{score}} out of 100, where 100 means your safety net and your allocation follow your targets exactly.",
+      "score": "Score: {{score}} out of 100",
       "howTitle": "How the score is worked out",
       "howBody": "The score measures the gap between your wealth and the targets you set: the safety net counts for 40%, the allocation of what is invested for 60%. Crypto outside the ten largest takes off up to 10 points; property bought on credit adds up to 5. The score does not say whether your targets are good: the points to watch do not depend on them.",
       "safetyNetPart": "Safety net",
@@ -1312,7 +1312,7 @@
     },
     "months": {
       "title": "Month by month",
-      "hint": "Choose a month to correct what you put aside or its objective.",
+      "hint": "Choose a month to correct it.",
       "summary_one": "Of the {{total}} months gone by, {{count}} met its objective.",
       "summary_other": "Of the {{total}} months gone by, {{count}} met their objective.",
       "summaryAll_one": "The month gone by met its objective.",
@@ -1497,7 +1497,6 @@
     },
     "savings": {
       "title": "Where your savings go",
-      "hint": "What you paid into each of your savings and investment accounts.",
       "totalYtd": "{{amount}} paid into your savings and investment accounts since the start of the year.",
       "empty": "Nothing went into your savings or investment accounts in this period.",
       "error": "Your savings could not be loaded."
@@ -1513,7 +1512,6 @@
       "detect": "Search my transactions",
       "detectDone": "Search finished",
       "toConfirm": "To confirm",
-      "toConfirmHint": "Picsou spotted these payments coming back in your transactions. Confirm the ones to follow.",
       "confirmed": "{{name}} added to your recurring payments",
       "ignoredSuggestion": "{{name}} ignored. You’ll find it among the ignored payments.",
       "ignored": "{{name}} ignored",
@@ -1589,7 +1587,6 @@
     },
     "category": {
       "title": "Categories",
-      "hint": "Rename, recolor or archive your categories.",
       "add": "New category",
       "edit": "Edit category",
       "name": "Name",
@@ -3160,7 +3157,7 @@
     "sessionsRevokeAllOthers": "Sign out other devices",
     "profile": {
       "title": "Your situation",
-      "description": "Nothing is required and everything stays with you. Your age feeds the projections and your net income the savings rate of your goals; the rest goes along with your exported data.",
+      "description": "Nothing is required. Your age feeds the projections and your net income the savings rate of your goals.",
       "birthDate": "Date of birth",
       "currentAge": "{{age}} years old",
       "retirementAge": "Target retirement age",
@@ -3173,9 +3170,8 @@
       "taxHouseholdParts": "Tax household shares",
       "dependents": "Dependents",
       "annualGrossIncome": "Annual gross income (€)",
-      "incomeHint": "The gross figure from your payslip. Fiscal context — the savings rate is computed on the net below.",
       "netPay": "What actually reaches the account",
-      "netPayHint": "Both figures are on your payslip. Gross is not enough: social contributions come off first, at a rate that depends on your status.",
+      "netPayHint": "Both figures are on your payslip.",
       "monthlyNetBeforeTax": "Monthly net before tax (€)",
       "withholdingTaxRate": "Withholding tax rate (%)",
       "netIncomeDerived": "Monthly net received:",
@@ -3513,7 +3509,7 @@
     "title": "Administration",
     "ai": {
       "title": "Automatic categorisation",
-      "description": "An artificial intelligence service sorts the transactions your rules leave without a category. It is optional.",
+      "description": "An artificial intelligence service sorts the transactions your rules leave without a category.",
       "empty": "No service chosen: only your rules sort transactions.",
       "addProvider": "Choose a service",
       "configureProvider": "Choose a service",
@@ -3549,7 +3545,6 @@
     },
     "security": {
       "title": "Site access",
-      "description": "The addresses Picsou is opened from, and how the session is protected.",
       "originsLabel": "Allowed addresses",
       "originsHint": "The address you type to open Picsou, such as https://picsou.example.com. A page from another address cannot use your session.",
       "originLabel": "Address {{index}}",
@@ -3611,7 +3606,6 @@
     },
     "members": {
       "title": "Members",
-      "description": "The people in the household, their access to Picsou and how they sign in.",
       "add": "Add a member",
       "addDescription": "Each member has their own accounts and goals.",
       "displayName": "Name",
@@ -3698,13 +3692,13 @@
     },
     "syncSchedule": {
       "title": "Daily bank sync",
-      "descriptionCity": "One to four sync times a day, on {{city}} time ({{zone}}). Changes apply without a restart.",
-      "descriptionZone": "One to four sync times a day, on {{zone}} time. Changes apply without a restart.",
+      "descriptionCity": "One to four sync times a day, on {{city}} time ({{zone}}).",
+      "descriptionZone": "One to four sync times a day, on {{zone}} time.",
       "timeLabel": "Sync time {{index}}",
       "addTime": "Add a time",
       "removeTime": "Remove sync time {{index}}",
       "snapshotsNote": "Balance snapshots are still taken once a day, right after the first sync.",
-      "quotaNote": "Banks commonly allow four automatic accesses a day per account. Picsou runs at most four automatic syncs a day, the startup sync included. Each sync also retries failed connections, which uses the same quota.",
+      "quotaNote": "Banks commonly allow four automatic accesses a day per account: Picsou runs at most four automatic syncs a day, the startup sync included.",
       "invalid": "Fill in every time and use each one only once.",
       "saved": "Sync times saved"
     },

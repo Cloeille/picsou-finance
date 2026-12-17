@@ -87,7 +87,7 @@ export function SecuritySection({ settings }: { settings: AdminSecuritySettings 
 
   return (
     <Card padding={5}>
-      <CardHeader title={t('admin.security.title')} hint={t('admin.security.description')} />
+      <CardHeader title={t('admin.security.title')} />
       <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
         <div role="group" aria-labelledby={originsId} className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
