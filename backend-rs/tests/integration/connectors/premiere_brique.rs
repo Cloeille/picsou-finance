@@ -428,6 +428,17 @@ async fn the_migration_keeps_the_past_curve_and_the_goals_and_leaves_nothing_to_
         .await;
     assert_eq!(goal.status, 201, "{}", goal.text());
     let goal_id = goal.json()["id"].as_i64().unwrap();
+    // A goal that counted only the loan: it would count every loan once migrated, so it loses LPB.
+    let partial = client
+        .post("/api/goals")
+        .json(&json!({
+            "name": "Travaux", "type": "SAVINGS_TARGET", "targetAmount": 5000,
+            "deadline": "2027-01-31", "accountIds": [old[0]]
+        }))
+        .send()
+        .await;
+    assert_eq!(partial.status, 201, "{}", partial.text());
+    let partial_id = partial.json()["id"].as_i64().unwrap();
     // The loan's account has a place in the member's list; the subscription's is pinned to their
     // dashboard. The loans account takes the first one's row, and the pin.
     for (account, position, pinned) in [(old[0], 1, false), (old[1], 3, true)] {
@@ -513,6 +524,16 @@ async fn the_migration_keeps_the_past_curve_and_the_goals_and_leaves_nothing_to_
             .await
             .unwrap();
     assert_eq!(linked, vec![loans]);
+    let partial_links: i64 =
+        picsou::db::query_scalar("SELECT COUNT(*) FROM goal_account WHERE goal_id = $1")
+            .bind(partial_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        partial_links, 0,
+        "a goal that counted some old accounts loses LPB"
+    );
     let (position, pinned): (Option<i32>, bool) = picsou::db::query_as(
         "SELECT list_position, dashboard_pinned FROM account_display_pref \
          WHERE account_id = $1 AND member_id = $2",
@@ -678,7 +699,7 @@ async fn a_hidden_old_account_stays_out_of_the_curve_and_one_restored_later_is_o
     // An old account that shows up after the migration (deleted before it, then restored): it was
     // in no curve, and the loans account's days are written. It goes, the import does not fail.
     let loans = account(&app, LOANS).await.unwrap().0;
-    old_account(
+    let late = old_account(
         &app,
         member_id,
         "premiere_brique_loan_L3",
@@ -686,6 +707,15 @@ async fn a_hidden_old_account_stays_out_of_the_curve_and_one_restored_later_is_o
         &[("2026-12-14", "700")],
     )
     .await;
+    // It was pinned: a later import leaves the loans account's display to the member.
+    picsou::db::query(
+        "INSERT INTO account_display_pref (account_id, member_id, dashboard_pinned) VALUES ($1, $2, TRUE)",
+    )
+    .bind(late)
+    .bind(member_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
     let points: i64 =
         picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1")
             .bind(loans)
@@ -694,6 +724,14 @@ async fn a_hidden_old_account_stays_out_of_the_curve_and_one_restored_later_is_o
             .unwrap();
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
     assert!(account(&app, "premiere_brique_loan_L3").await.is_none());
+    let pinned: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM account_display_pref WHERE account_id = $1 AND dashboard_pinned = TRUE",
+    )
+    .bind(loans)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(pinned, 0);
     assert_same_curve(&past_curves(&client, &[], "2026-12-16").await.0, &before);
     let again: i64 =
         picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1")
@@ -774,6 +812,98 @@ async fn without_a_loans_account_an_old_account_is_kept_at_zero() {
         account(&app, "premiere_brique_loan_L1").await.unwrap().3,
         Decimal::ZERO
     );
+}
+
+#[tokio::test]
+async fn a_loans_account_the_member_made_manual_is_never_overwritten() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "1000")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    picsou::db::query(
+        "UPDATE account SET is_manual = TRUE, name = 'Mes prêts', current_balance = 5 \
+         WHERE external_account_id = $1",
+    )
+    .bind(LOANS)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    sidecar.reset().await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "900")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let mine = account(&app, LOANS).await.unwrap();
+    assert_eq!((mine.1.as_str(), mine.3), ("Mes prêts", d("5")));
+    // No second loans account either.
+    let count: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM account WHERE type = 'CROWDFUNDING' AND deleted_at IS NULL",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn a_restored_subscription_account_still_counts_when_the_read_cannot_tell() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "1000")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    // A subscription account comes back from the bin; the next read cannot be trusted with the
+    // subscriptions: its 300 € become the loans account's line instead of vanishing.
+    old_account(
+        &app,
+        member_id,
+        "premiere_brique_pending_projet-zeta",
+        false,
+        &[("2026-12-14", "300")],
+    )
+    .await;
+    sidecar.reset().await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(vec![loan("L1", "Projet Alpha", "1000", "1000")], "0", None),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert!(
+        account(&app, "premiere_brique_pending_projet-zeta")
+            .await
+            .is_none()
+    );
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("1300"));
 }
 
 #[tokio::test]
@@ -1838,7 +1968,7 @@ async fn a_relabelled_account_is_migrated_unless_the_member_made_it_manual() {
     for (id, name, kind, manual) in [
         ("premiere_brique_loan_gone", "Alpha", "CROWDFUNDING", false),
         ("premiere_brique_loan_kept", "Beta", "PEER_LOAN", true),
-        // Retyped but still synced: the connector's, like any other (#1310), so migrated.
+        // Retyped, even still synced: the member's, kept with what its type carries.
         ("premiere_brique_loan_retyped", "Gamma", "LOAN", false),
         (
             "premiere_brique_pending_le-sapin",
@@ -1858,6 +1988,7 @@ async fn a_relabelled_account_is_migrated_unless_the_member_made_it_manual() {
         balances(&app).await,
         vec![
             ("premiere_brique_loan_kept".into(), d("50")),
+            ("premiere_brique_loan_retyped".into(), d("50")),
             ("premiere_brique_loans".into(), d("250")),
             ("premiere_brique_wallet".into(), d("0")),
         ]

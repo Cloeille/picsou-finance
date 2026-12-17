@@ -68,8 +68,10 @@ single spaces only (the wallet's labels carry emoji the loans' names do not).
 
 Imports before the single account wrote one account per loan (`premiere_brique_loan_<loanId>`) and
 per subscription (`premiere_brique_pending_<project key>`), found by external id whatever their
-provider label. One the member turned manual is theirs: it is neither migrated nor deleted. Retyped but still
-synced, one is the connector's, as for #1310's relabelled accounts, and migrated. The next import migrates them into the loans account, in the same transaction as
+provider label. One the member turned manual, or retyped (no longer
+`CROWDFUNDING`), is theirs: it is neither migrated nor deleted, with what its type carries (loan
+terms, a loan to a relative's settlement account, a liability); its loan may then count next to the
+loans account's line, as the member made it. The next import migrates them into the loans account, in the same transaction as
 the rest of the import (`migrate_accounts_per_loan`):
 
 1. their history, by the import that creates the loans account only, and only that of the old
@@ -80,11 +82,13 @@ the rest of the import (`migrate_accounts_per_loan`):
    point a day because `/history` reads an account only from its first point inside the window it
    shows (#1300). The net-worth curve is the same on every past day, and no day counts LPB twice;
 2. all of it runs in the import's transaction: an error leaves the old accounts as they were;
-3. the goals that counted an old account count the loans account (`goal_account`, each link still
-   present moved in one statement), a debt linked to an old account is linked to it
-   (`debt.linked_account_id`), each viewer's display preferences follow (`account_display_pref`:
-   the first old account's position and collapsing, and, on the import that creates the loans
-   account, pinned if an old account was), and their
+3. on the import that creates the loans account, a goal that counted every old account counts the
+   loans account instead (one statement, so a goal the member took LPB out of meanwhile stays
+   without it); one that counted only some loses La Première Brique, logged as a warning, rather
+   than count all of it, possibly many times what it counted. Each viewer's display preferences
+   follow on that import (`account_display_pref`: the first old account's position and collapsing,
+   pinned if an old account was); a later import leaves the loans account's to the member. A debt
+   linked to an old account is linked to it (`debt.linked_account_id`), and their
    transactions (typed or imported by the member: the connector writes none there) move to it,
    keeping their ids: a crowdfunding account's balance is its lines', so they stay recorded and
    move nothing, as before. Those from a hidden old account arrive budget-neutral: they counted in
@@ -99,8 +103,11 @@ the rest of the import (`migrate_accounts_per_loan`):
 
 A loan whose account the member had deleted comes back as a line. On that first import, a
 subscription account is carried over as a line when the read cannot be trusted with the
-subscriptions. When the member deleted the loans account itself, the old accounts are kept,
-at 0, like accounts an import no longer lists: no stale value counts on. Loans are not imported as transactions.
+subscriptions. When the member deleted the loans account, or made it manual (it is then never
+overwritten), the old accounts are kept, at 0, like accounts an import no longer lists: no stale
+value counts on. When some old accounts were hidden and others not, the (visible) loans account
+holds the hidden loans' lines too, from the migration on: net worth rises that day by their value,
+since a line cannot be hidden on its own. Loans are not imported as transactions.
 
 Names are shown without LPB's emoji (`display_name`, public in the module for the next LPB
 changes): emoji, pictographs and what only shapes them (variation selectors, joiners, skin tones,

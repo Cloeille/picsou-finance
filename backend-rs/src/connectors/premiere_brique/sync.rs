@@ -519,34 +519,44 @@ async fn write_loans(
 ) -> JobResult<Option<Account>> {
     let existing =
         accounts::find_by_external_id_and_member(&mut *conn, PORTFOLIO_ID, member_id).await?;
-    // The subscriptions known before this read: the loans account's lines, or on the first
-    // import after the accounts per loan, their subscription accounts.
-    let stored: Vec<HoldingDraft> = match &existing {
+    if existing.as_ref().is_some_and(|a| a.is_manual) {
+        // The member took the loans account over: it is theirs, never overwritten.
+        tracing::warn!(
+            "La Première Brique left the loans account alone: the member made it manual \
+             (member={member_id})"
+        );
+        return Ok(None);
+    }
+    let retired = retired_accounts(conn, member_id).await?;
+    // The subscriptions known before this read: the loans account's lines, then the subscription
+    // accounts per loan still alive (the first import, or one restored since), unless the loans
+    // account already holds their line.
+    let mut stored: Vec<HoldingDraft> = match &existing {
         Some(account) => holdings::find_by_account(&mut *conn, account.id)
             .await?
             .iter()
             .filter(|h| portfolio::is_subscription(&h.ticker))
             .map(HoldingDraft::from)
             .collect(),
-        // Keyed by the external id, which a rename leaves alone: `le-sapin` is `le sapin`.
-        None => retired_accounts(conn, member_id)
-            .await?
-            .iter()
-            .filter(|a| a.current_balance > Decimal::ZERO)
-            .filter_map(|a| {
-                let key = a
-                    .external_account_id
-                    .as_deref()?
-                    .strip_prefix(RETIRED_PENDING_PREFIX)?
-                    .replace('-', " ");
-                // Not confirmed by this read: it keeps the time it was last seen.
-                let mut line =
-                    portfolio::subscription_line(&key, &a.name, a.current_balance, synced_at);
-                line.last_synced_at = a.last_synced_at;
-                Some(line)
-            })
-            .collect(),
+        None => Vec::new(),
     };
+    // Keyed by the external id, which a rename leaves alone: `le-sapin` is `le sapin`.
+    for a in retired.iter().filter(|a| a.current_balance > Decimal::ZERO) {
+        let Some(key) = a
+            .external_account_id
+            .as_deref()
+            .and_then(|id| id.strip_prefix(RETIRED_PENDING_PREFIX))
+            .map(|key| key.replace('-', " "))
+        else {
+            continue;
+        };
+        // Not confirmed by this read: it keeps the time it was last seen.
+        let mut line = portfolio::subscription_line(&key, &a.name, a.current_balance, synced_at);
+        line.last_synced_at = a.last_synced_at;
+        if !stored.iter().any(|h| h.ticker == line.ticker) {
+            stored.push(line);
+        }
+    }
     let drafts = portfolio::lines(
         &snapshot.loans,
         known_subscriptions(snapshot),
@@ -554,10 +564,7 @@ async fn write_loans(
         synced_at,
     );
     // The accounts per loan still to migrate need a loans account to take their history over.
-    if drafts.is_empty()
-        && existing.is_none()
-        && retired_accounts(conn, member_id).await?.is_empty()
-    {
+    if drafts.is_empty() && existing.is_none() && retired.is_empty() {
         // Nothing lent and nothing collecting: no account at 0 in the member's list.
         return Ok(None);
     }
@@ -596,8 +603,10 @@ async fn inherit_settings(
 }
 
 /// The member's live accounts per loan and per subscription, found by their external id: the
-/// provider label is the member's to edit. One the member turned manual is theirs now: it is
-/// neither migrated nor deleted, whatever it holds.
+/// provider label is the member's to edit. One the member turned manual, or retyped, is theirs:
+/// it is neither migrated nor deleted, with what its type carries (loan terms, a loan to a
+/// relative's settlement account, a liability). Its loan may then count next to the loans
+/// account's line: the member made it so.
 async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<Vec<Account>> {
     // Locked until the import ends: a member who turns one manual meanwhile waits for it, or the
     // import sees the change.
@@ -609,11 +618,9 @@ async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<
         )
         .await?
         .into_iter()
-        // Whatever its type: as for #1310's relabelled accounts, only turning it manual makes an
-        // account the member's; retyped but synced, it is still the connector's, and kept it
-        // would count its loan next to the loans account's line.
         .filter(|a| {
             !a.is_manual
+                && a.account_type == AccountType::Crowdfunding
                 && a.external_account_id
                     .as_deref()
                     .is_some_and(|id| RETIRED_PREFIXES.iter().any(|p| id.starts_with(p)))
@@ -642,11 +649,13 @@ async fn migrate_accounts_per_loan(
     if retired.is_empty() {
         return Ok(());
     }
-    let Some(loans) =
-        accounts::find_by_external_id_and_member(&mut *conn, PORTFOLIO_ID, member_id).await?
+    let Some(loans) = accounts::find_by_external_id_and_member(&mut *conn, PORTFOLIO_ID, member_id)
+        .await?
+        .filter(|a| !a.is_manual)
     else {
-        // The member deleted the loans account: nothing to migrate into. The old ones stay, at 0,
-        // as accounts an import no longer lists: no stale value counts on.
+        // The member deleted the loans account, or took it over (manual): nothing to migrate
+        // into. The old ones stay, at 0, as accounts an import no longer lists: no stale value
+        // counts on.
         let now = state.clock.now();
         for account in retired
             .iter()
@@ -699,20 +708,41 @@ async fn migrate_accounts_per_loan(
             day = day + chrono::Days::new(1);
         }
     }
-    // The goals that counted an old account count the loans account. Each link still present is
-    // moved in one statement, so a goal the member took LPB out of meanwhile stays without it; a
-    // goal already counting the loans account keeps its one link (the other goes with the account).
-    let mut goals = 0;
-    for account in retired {
-        goals += crate::db::query(
+    // A goal that counted every old account counts the loans account: the same money. One that
+    // counted only some of them loses La Première Brique rather than count all of it, which could
+    // be many times what it counted; the member adds the loans account back if they want it. Only
+    // on the import that creates the loans account: an old account restored later counted alone.
+    // One statement, so a goal the member took LPB out of meanwhile stays without it.
+    let ids: Vec<i64> = retired.iter().map(|a| a.id).collect();
+    let linked: i64 = crate::db::query_scalar(
+        "SELECT COUNT(DISTINCT goal_id) FROM goal_account WHERE account_id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_one(&mut *conn)
+    .await?;
+    let goals = if first {
+        crate::db::query(
             "UPDATE goal_account SET account_id = $1 WHERE account_id = $2 \
+             AND goal_id IN (SELECT goal_id FROM goal_account WHERE account_id = ANY($3) \
+             GROUP BY goal_id HAVING COUNT(*) = $4) \
              AND goal_id NOT IN (SELECT goal_id FROM goal_account WHERE account_id = $1)",
         )
         .bind(loans.id)
-        .bind(account.id)
+        .bind(ids[0])
+        .bind(&ids)
+        .bind(i64::try_from(ids.len()).unwrap_or(i64::MAX))
         .execute(&mut *conn)
         .await?
-        .rows_affected();
+        .rows_affected()
+    } else {
+        0
+    };
+    let dropped = u64::try_from(linked).unwrap_or(0).saturating_sub(goals);
+    if dropped > 0 {
+        tracing::warn!(
+            "La Première Brique took the loans out of {dropped} goals that counted only some \
+             accounts per loan (member={member_id})"
+        );
     }
     // What the member typed on an old account moves to the loans account: a crowdfunding account
     // like it, whose balance no transaction moves, so they stay recorded and change nothing, as
@@ -720,10 +750,10 @@ async fn migrate_accounts_per_loan(
     // stays, and goes with the old account.
     let mut moved = 0;
     for account in retired {
-        // Each viewer's display preferences (dashboard pin, list position, collapsed) follow: the
-        // first old account's row moves for a viewer who has none on the loans account yet, and,
-        // on the import that creates the loans account, a pinned old account leaves it pinned
-        // (later, the member's own pin or unpin on it stands).
+        // Each viewer's display preferences (dashboard pin, list position, collapsed) follow, on
+        // the import that creates the loans account only (later, the member's own settings on it
+        // stand): the first old account's row moves for a viewer who has none on it yet, and a
+        // pinned old account leaves it pinned.
         if first {
             crate::db::query(
                 "UPDATE account_display_pref SET dashboard_pinned = TRUE WHERE account_id = $1 \
@@ -734,15 +764,16 @@ async fn migrate_accounts_per_loan(
             .bind(account.id)
             .execute(&mut *conn)
             .await?;
+            crate::db::query(
+                "UPDATE account_display_pref SET account_id = $1 WHERE account_id = $2 \
+                 AND member_id NOT IN (SELECT member_id FROM account_display_pref \
+                 WHERE account_id = $1)",
+            )
+            .bind(loans.id)
+            .bind(account.id)
+            .execute(&mut *conn)
+            .await?;
         }
-        crate::db::query(
-            "UPDATE account_display_pref SET account_id = $1 WHERE account_id = $2 \
-             AND member_id NOT IN (SELECT member_id FROM account_display_pref WHERE account_id = $1)",
-        )
-        .bind(loans.id)
-        .bind(account.id)
-        .execute(&mut *conn)
-        .await?;
         // A debt the member linked to an old account (any owned account may be linked) is
         // linked to the loans account: the delete would otherwise clear the link silently.
         crate::db::query(
@@ -790,7 +821,7 @@ async fn migrate_accounts_per_loan(
     }
     tracing::info!(
         "La Première Brique migrated {} accounts per loan into the loans account \
-         (member={member_id}; goal links moved={}; transactions moved={moved})",
+         (member={member_id}; goals carried={}; transactions moved={moved})",
         retired.len(),
         goals
     );
