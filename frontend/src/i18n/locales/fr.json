@@ -3548,15 +3548,16 @@
     "noConnectionDesktop": "Picsou ne répond pas",
     "noConnectionDesc": "Vérifiez que le serveur est démarré et réessayez.",
     "noConnectionDescDesktop": "Le moteur local de Picsou ne répond pas encore. Réessayez dans un instant ou relancez l'application.",
-    "degradedMode": "Aucune connexion au serveur. Certaines fonctionnalités peuvent ne pas fonctionner.",
-    "degradedModeDesktop": "Connexion interrompue avec le moteur local Picsou. Certaines fonctionnalités peuvent être indisponibles.",
+    "degradedMode": "Le serveur ne répond pas",
+    "degradedModeDesktop": "Le moteur local de Picsou ne répond pas",
     "notFound": "La page que vous recherchez n'existe pas.",
     "backToDashboard": "Retour au tableau de bord",
     "forbidden": "Vous n'avez pas la permission d'accéder à cette page.",
     "serverError": "Une erreur inattendue s'est produite sur le serveur.",
     "crashTitle": "Une erreur est survenue",
     "crashDesc": "Une erreur inattendue s'est produite. Veuillez recharger la page.",
-    "reload": "Recharger la page"
+    "reload": "Recharger la page",
+    "degradedModeHint": "Les chiffres affichés peuvent dater, et certaines actions échoueront tant que la connexion n'est pas rétablie."
   },
   "family": {
     "dashboard": {

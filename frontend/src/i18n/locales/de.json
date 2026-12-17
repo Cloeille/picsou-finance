@@ -3153,15 +3153,16 @@
     "noConnectionDesktop": "Picsou antwortet nicht",
     "noConnectionDesc": "Stelle sicher, dass der Server läuft, und versuche es erneut.",
     "noConnectionDescDesktop": "Die lokale Picsou-Engine antwortet noch nicht. Versuche es gleich noch einmal oder starte die App neu.",
-    "degradedMode": "Keine Verbindung zum Server. Einige Funktionen sind eventuell nicht verfügbar.",
-    "degradedModeDesktop": "Verbindung zur lokalen Picsou-Engine unterbrochen. Einige Funktionen sind eventuell nicht verfügbar.",
+    "degradedMode": "Der Server antwortet nicht",
+    "degradedModeDesktop": "Die lokale Picsou-Engine antwortet nicht",
     "notFound": "Die gesuchte Seite existiert nicht.",
     "backToDashboard": "Zurück zum Dashboard",
     "forbidden": "Du hast keine Berechtigung, auf diese Seite zuzugreifen.",
     "serverError": "Auf dem Server ist ein unerwarteter Fehler aufgetreten.",
     "crashTitle": "Etwas ist schiefgelaufen",
     "crashDesc": "Ein unerwarteter Fehler ist aufgetreten. Bitte lade die Seite neu.",
-    "reload": "Seite neu laden"
+    "reload": "Seite neu laden",
+    "degradedModeHint": "Die angezeigten Zahlen sind womöglich nicht aktuell, und manche Aktionen schlagen fehl, bis die Verbindung wiederhergestellt ist."
   },
   "family": {
     "dashboard": {

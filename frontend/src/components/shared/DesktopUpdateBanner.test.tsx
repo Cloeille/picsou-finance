@@ -189,10 +189,12 @@ describe('DesktopUpdateBanner', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'desktop.update.install' }))
     await waitFor(() => expect(tauri.invoke).toHaveBeenCalledWith('install_desktop_update'))
-    expect(screen.getByRole('button', { name: 'desktop.update.installing' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'common.close' })).toBeDisabled()
+    // Astryx keeps a button that may not be pressed focusable and says so with aria-disabled.
+    expect(screen.getByRole('button', { name: 'desktop.update.installing' })).toHaveAttribute('aria-disabled', 'true')
+    // No Close while the installer runs: hiding the banner would hide the only sign of it.
+    expect(screen.queryByRole('button', { name: 'common.close' })).not.toBeInTheDocument()
 
-    // When an install fails, the shell emits installing: false so both Install and Close re-enable.
+    // When an install fails, the shell emits installing: false so Install and Close come back.
     act(() => {
       tauri.emit({
         enabled: true,
@@ -203,8 +205,8 @@ describe('DesktopUpdateBanner', () => {
         error: null,
       })
     })
-    expect(screen.getByRole('button', { name: 'desktop.update.install' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'common.close' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'desktop.update.install' })).not.toHaveAttribute('aria-disabled')
+    expect(screen.getByRole('button', { name: 'common.close' })).not.toHaveAttribute('aria-disabled')
 
     // Dismissing hides 1.4.0 persistently, but a later 1.5.0 reappears.
     fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
@@ -433,8 +435,8 @@ describe('DesktopUpdateBanner', () => {
     const installBtn = await screen.findByRole('button', { name: 'desktop.update.install' })
     fireEvent.click(installBtn)
     await waitFor(() => expect(tauri.invoke).toHaveBeenCalledWith('install_desktop_update'))
-    expect(screen.getByRole('button', { name: 'desktop.update.installing' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'common.close' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'desktop.update.installing' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByRole('button', { name: 'common.close' })).not.toBeInTheDocument()
 
     act(() => {
       tauri.emit({
@@ -448,8 +450,8 @@ describe('DesktopUpdateBanner', () => {
     })
 
     const retryBtn = screen.getByRole('button', { name: 'desktop.update.install' })
-    expect(retryBtn).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'common.close' })).toBeEnabled()
+    expect(retryBtn).not.toHaveAttribute('aria-disabled')
+    expect(screen.getByRole('button', { name: 'common.close' })).not.toHaveAttribute('aria-disabled')
 
     // Retrying invokes install_desktop_update a second time.
     fireEvent.click(retryBtn)
@@ -498,8 +500,9 @@ describe('DesktopUpdateBanner', () => {
     await waitFor(() => {
       const installButtons = screen.getAllByRole('button', { name: 'desktop.update.install' })
       expect(installButtons).toHaveLength(2)
+      // The banner's Astryx button says it with aria-disabled, the Settings one with disabled.
       for (const btn of installButtons) {
-        expect(btn).toBeDisabled()
+        expect(btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true').toBe(true)
       }
     })
 

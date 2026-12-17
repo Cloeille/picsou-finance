@@ -169,7 +169,10 @@ shadcn screen goes.
 - **Theme.** `src/astryx/theme.ts` extends the neutral theme: the emerald accent, Picsou Text,
   Libre Franklin, and Phosphor for every icon slot (`src/astryx/icons.ts`). The app loads the
   compiled `src/astryx/picsou.{js,css}`: after changing the source, run `bun run theme` and
-  commit the outputs; `make lint-frontend` fails while they are stale.
+  commit the outputs; `make lint-frontend` fails while they are stale. The theme also pins the
+  status colours DESIGN.md allows: `info` and `warning` take neutral greys (no blue, no amber),
+  `success` the emerald, `error` the red. A `warning` banner or badge is therefore grey with its
+  icon; a delay, an overrun or a failure that must read as red is an `error`.
 - **Cascade layers.** `index.css` names them first (`reset, theme, base, astryx-base,
   astryx-theme, components, utilities`) and `main.tsx` imports it first; `astryx-setup.test.ts`
   checks both. A stylesheet imported without a layer beats every layer: never add one.
