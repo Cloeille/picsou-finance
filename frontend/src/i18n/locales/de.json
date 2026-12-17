@@ -621,7 +621,6 @@
     "allocationCardTitle": "Aufteilung nach Anlageklasse",
     "simulation": {
       "title": "Szenario",
-      "presetsLabel": "Vordefinierte Szenarien",
       "presets": {
         "equity20": "Aktien fallen um 20 %",
         "equity35": "Aktien fallen um 35 %",
@@ -634,18 +633,12 @@
         "incomeLoss": "6 Monate ohne Einkommen",
         "custom": "Eigenes"
       },
-      "before": "Vermögen heute",
-      "after": "Nach dem Schock",
-      "recovery": "Zurück auf heutigem Stand",
-      "months_one": "{{count}} Monat",
-      "months_other": "{{count}} Monate",
-      "unreachable": "Nicht erreicht",
       "byClass": "Nach Anlageklasse",
       "byAccount": "Nach Konto",
-      "goals": "Auswirkung auf Ihre Ziele",
+      "goals": "Auswirkung auf deine Ziele",
       "noGoals": "Kein Sparziel zu verschieben.",
-      "slip_one": "+{{count}} Monat",
-      "slip_other": "+{{count}} Monate",
+      "slip_one": "{{count}} Monat Verzug",
+      "slip_other": "{{count}} Monate Verzug",
       "classes": {
         "EQUITY": "Aktien und ETFs",
         "REAL_ESTATE": "Immobilien (abzüglich Kredit)",
@@ -656,16 +649,83 @@
       "rows": {
         "cash": "Liquidität",
         "propertyDebt": "Immobilienkredit",
-        "incomeLoss": "Ausgaben ohne Einkommen"
+        "incomeLoss": "Ausgaben ohne Einkommen",
+        "rest": "Andere Kredite, Karten und private Darlehen"
       },
-      "expensesMissing": "Geben Sie Ihre monatlichen Grundausgaben an, um einen Einkommensverlust zu simulieren.",
+      "expensesMissing": "Gib deine monatlichen Grundausgaben an, um einen Einkommensverlust zu simulieren.",
       "configureExpenses": "Ausgaben angeben",
       "custom": {
         "shock": "{{label}} (%)",
         "incomeLossMonths": "Monate ohne Einkommen",
         "monthlySavings": "Monatliche Sparrate (€)",
         "monthlyExpenses": "Monatliche Ausgaben (€)",
-        "invalid": "Korrigieren Sie die markierten Felder, um das Ergebnis zu sehen: Ein Schock liegt zwischen −100 % und +200 %, die Monate ohne Einkommen sind eine ganze Zahl von 0 bis 120."
+        "invalid": "Korrigiere die markierten Felder, um das Ergebnis zu sehen.",
+        "shocksTitle": "Veränderung je Anlageklasse",
+        "shockInvalid": "Zwischen −100 und +200.",
+        "monthsInvalid": "Eine ganze Zahl von 0 bis 120.",
+        "amountInvalid": "Ein Betrag in Ziffern, zum Beispiel 1500.",
+        "keepHint": "Leer lassen, um {{amount}} zu behalten.",
+        "shocksHint": "Lass eine Klasse leer, wenn sie sich nicht bewegt.",
+        "monthsHint": "Deine Sparraten ruhen."
+      },
+      "presetGroups": {
+        "markets": "Märkte",
+        "pastCrises": "Frühere Krisen",
+        "economy": "Wirtschaft und Einkommen"
+      },
+      "customDescription": "Deine eigenen Schocks, Klasse für Klasse.",
+      "applied": "Angewandter Schock: {{shocks}}.",
+      "appliedNone": "Noch kein Schock: Gib unten eine Veränderung ein.",
+      "shockPart": {
+        "EQUITY": "Aktien und ETFs {{percent}}",
+        "REAL_ESTATE": "Immobilien {{percent}}",
+        "CRYPTO": "Krypto {{percent}}",
+        "ALTERNATIVE": "alternative Anlagen {{percent}}",
+        "CASH": "Liquidität {{percent}}",
+        "incomeLoss_one": "{{count}} Monat ohne Einkommen",
+        "incomeLoss_other": "{{count}} Monate ohne Einkommen"
+      },
+      "conclusion": "Dein Nettovermögen ginge von {{before}} auf {{after}}, also {{change}} ({{percent}}).",
+      "conclusionNoPercent": "Dein Nettovermögen ginge von {{before}} auf {{after}}, also {{change}}.",
+      "unchanged": "Dieses Szenario ändert dein Nettovermögen nicht, es bleibt bei {{amount}}.",
+      "recovery": {
+        "savings": "Mit {{monthly}} pro Monat bei {{rate}} pro Jahr wäre es in {{duration}} wieder auf dem heutigen Stand.",
+        "paused_one": "Mit wieder {{monthly}} pro Monat bei {{rate}} pro Jahr nach diesem Monat ohne Einkommen wäre es in {{duration}} wieder auf dem heutigen Stand.",
+        "paused_other": "Mit wieder {{monthly}} pro Monat bei {{rate}} pro Jahr nach diesen {{count}} Monaten ohne Einkommen wäre es in {{duration}} wieder auf dem heutigen Stand.",
+        "returnOnly": "Ohne monatliche Einzahlung, bei {{rate}} pro Jahr, wäre es in {{duration}} wieder auf dem heutigen Stand.",
+        "never": "Im heutigen Tempo wäre es innerhalb von {{years}} Jahren nicht wieder auf dem heutigen Stand."
+      },
+      "duration": {
+        "months_one": "{{count}} Monat",
+        "months_other": "{{count}} Monaten",
+        "years_one": "{{count}} Jahr",
+        "years_other": "{{count}} Jahren",
+        "both": "{{years}} und {{months}}"
+      },
+      "detailTitle": "Vor und nach dem Schock",
+      "detailView": "Ansicht",
+      "table": {
+        "class": "Anlageklasse",
+        "account": "Konto",
+        "today": "Heute",
+        "after": "Nach dem Schock",
+        "todayValue": "Heute: {{value}}"
+      },
+      "goalStatus": {
+        "same": "Weiterhin für {{month}} erwartet.",
+        "slipped": "Erwartet für {{before}}, nach dem Schock für {{after}}.",
+        "lost": "Erwartet für {{before}}, nach dem Schock nicht innerhalb von {{years}} Jahren erreicht.",
+        "noDate": "Kein Datum im heutigen Tempo.",
+        "reachedKept": "Bereits erreicht, auch nach dem Schock.",
+        "reachedAgain": "Bereits erreicht, nach dem Schock erneut für {{after}} erwartet.",
+        "reachedLost": "Bereits erreicht, nach dem Schock nicht innerhalb von {{years}} Jahren wieder erreicht."
+      },
+      "shortClasses": {
+        "EQUITY": "Aktien und ETFs",
+        "REAL_ESTATE": "Immobilien",
+        "CRYPTO": "Krypto",
+        "ALTERNATIVE": "Alternative Anlagen",
+        "CASH": "Liquidität"
       }
     },
     "balance": {

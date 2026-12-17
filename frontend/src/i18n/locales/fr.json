@@ -633,7 +633,6 @@
     "allocationCardTitle": "Répartition par classe d'actifs",
     "simulation": {
       "title": "Scénario",
-      "presetsLabel": "Scénarios prédéfinis",
       "presets": {
         "equity20": "Bourse en baisse de 20 %",
         "equity35": "Bourse en baisse de 35 %",
@@ -646,18 +645,12 @@
         "incomeLoss": "6 mois sans revenus",
         "custom": "Personnalisé"
       },
-      "before": "Patrimoine aujourd'hui",
-      "after": "Après le choc",
-      "recovery": "Retour au niveau actuel",
-      "months_one": "{{count}} mois",
-      "months_other": "{{count}} mois",
-      "unreachable": "Non atteint",
       "byClass": "Par classe d'actifs",
       "byAccount": "Par compte",
       "goals": "Effet sur vos objectifs",
       "noGoals": "Aucun objectif d'épargne à décaler.",
-      "slip_one": "+{{count}} mois",
-      "slip_other": "+{{count}} mois",
+      "slip_one": "{{count}} mois de retard",
+      "slip_other": "{{count}} mois de retard",
       "classes": {
         "EQUITY": "Actions et ETF",
         "REAL_ESTATE": "Immobilier (net du crédit)",
@@ -668,7 +661,8 @@
       "rows": {
         "cash": "Liquidités",
         "propertyDebt": "Crédit immobilier",
-        "incomeLoss": "Dépenses sans revenus"
+        "incomeLoss": "Dépenses sans revenus",
+        "rest": "Autres crédits, cartes et prêts entre proches"
       },
       "expensesMissing": "Indiquez vos dépenses mensuelles essentielles pour simuler une perte de revenus.",
       "configureExpenses": "Renseigner mes dépenses",
@@ -677,7 +671,73 @@
         "incomeLossMonths": "Mois sans revenus",
         "monthlySavings": "Épargne mensuelle (€)",
         "monthlyExpenses": "Dépenses mensuelles (€)",
-        "invalid": "Corrigez les champs signalés pour voir le résultat : un choc va de −100 % à +200 % et les mois sans revenus sont un nombre entier de 0 à 120."
+        "invalid": "Corrigez les champs signalés pour voir le résultat.",
+        "shocksTitle": "Variation de chaque classe d'actifs",
+        "shockInvalid": "Entre −100 et +200.",
+        "monthsInvalid": "Un nombre entier de 0 à 120.",
+        "amountInvalid": "Un montant en chiffres, par exemple 1500.",
+        "keepHint": "Laissez vide pour garder {{amount}}.",
+        "shocksHint": "Laissez vide une classe qui ne bouge pas.",
+        "monthsHint": "Vos versements s'arrêtent."
+      },
+      "presetGroups": {
+        "markets": "Marchés",
+        "pastCrises": "Crises passées",
+        "economy": "Économie et revenus"
+      },
+      "customDescription": "Vos propres chocs, classe par classe.",
+      "applied": "Choc appliqué : {{shocks}}.",
+      "appliedNone": "Aucun choc pour l'instant : indiquez une variation ci-dessous.",
+      "shockPart": {
+        "EQUITY": "actions et ETF {{percent}}",
+        "REAL_ESTATE": "immobilier {{percent}}",
+        "CRYPTO": "crypto {{percent}}",
+        "ALTERNATIVE": "actifs alternatifs {{percent}}",
+        "CASH": "liquidités {{percent}}",
+        "incomeLoss_one": "{{count}} mois sans revenus",
+        "incomeLoss_other": "{{count}} mois sans revenus"
+      },
+      "conclusion": "Votre patrimoine net passerait de {{before}} à {{after}}, soit {{change}} ({{percent}}).",
+      "conclusionNoPercent": "Votre patrimoine net passerait de {{before}} à {{after}}, soit {{change}}.",
+      "unchanged": "Ce scénario ne change pas votre patrimoine net, qui reste de {{amount}}.",
+      "recovery": {
+        "savings": "En plaçant {{monthly}} par mois à {{rate}} par an, il retrouverait son niveau d'aujourd'hui dans {{duration}}.",
+        "paused_one": "En plaçant de nouveau {{monthly}} par mois à {{rate}} par an après ce mois sans revenus, il retrouverait son niveau d'aujourd'hui dans {{duration}}.",
+        "paused_other": "En plaçant de nouveau {{monthly}} par mois à {{rate}} par an après ces {{count}} mois sans revenus, il retrouverait son niveau d'aujourd'hui dans {{duration}}.",
+        "returnOnly": "Sans versement chaque mois, à {{rate}} par an, il retrouverait son niveau d'aujourd'hui dans {{duration}}.",
+        "never": "Au rythme d'aujourd'hui, il ne retrouverait pas son niveau actuel dans les {{years}} ans."
+      },
+      "duration": {
+        "months_one": "{{count}} mois",
+        "months_other": "{{count}} mois",
+        "years_one": "{{count}} an",
+        "years_other": "{{count}} ans",
+        "both": "{{years}} et {{months}}"
+      },
+      "detailTitle": "Avant et après le choc",
+      "detailView": "Affichage",
+      "table": {
+        "class": "Classe d'actifs",
+        "account": "Compte",
+        "today": "Aujourd'hui",
+        "after": "Après le choc",
+        "todayValue": "Aujourd'hui : {{value}}"
+      },
+      "goalStatus": {
+        "same": "Toujours prévu en {{month}}.",
+        "slipped": "Prévu en {{before}}, puis en {{after}} après le choc.",
+        "lost": "Prévu en {{before}}, plus atteint dans les {{years}} ans après le choc.",
+        "noDate": "Pas de date au rythme d'aujourd'hui.",
+        "reachedKept": "Déjà atteint, et encore après le choc.",
+        "reachedAgain": "Déjà atteint, puis de nouveau atteint en {{after}} après le choc.",
+        "reachedLost": "Déjà atteint, puis plus atteint dans les {{years}} ans après le choc."
+      },
+      "shortClasses": {
+        "EQUITY": "Actions et ETF",
+        "REAL_ESTATE": "Immobilier",
+        "CRYPTO": "Crypto",
+        "ALTERNATIVE": "Actifs alternatifs",
+        "CASH": "Liquidités"
       }
     },
     "balance": {
