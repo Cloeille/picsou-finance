@@ -37,6 +37,7 @@ import { mockTransactions } from './data/transactions'
 import { mockExchangeStatuses, mockWalletStatuses, mockRequisitions } from './data/sync-status'
 import {
   categorizeDemoTransaction,
+  previewDemoRule,
   mockActivity,
   mockAllocation,
   mockBudgetSettings,
@@ -55,7 +56,7 @@ import {
   mockUncategorized,
 } from './data/budget'
 import { mockUpcomingDividends } from './data/dividends'
-import type { CashflowPeriod, CategorizeRequest, Transaction } from '@/types/api'
+import type { CashflowPeriod, CategorizeRequest, RulePreviewRequest, Transaction } from '@/types/api'
 import { demoLoanSchedule } from './data/loans'
 import { demoPeerLoans } from './data/peer-loans'
 
@@ -2282,13 +2283,21 @@ handlers.set(key('DELETE', '/categorization-rules/:id'), (_config, { id }) => {
   return {}
 })
 handlers.set(key('POST', '/categorization-rules/recategorize'), () => ({ categorized: 4 }))
+handlers.set(key('POST', '/categorization-rules/preview'), (config) => {
+  const { matchType, pattern } = JSON.parse(config.data || '{}') as RulePreviewRequest
+  return previewDemoRule(matchType, pattern ?? '')
+})
 
 // To-categorize inbox
 handlers.set(key('GET', '/transactions/uncategorized'), () => mockUncategorized())
 // Unknown transaction or category IDs leave the ledger unchanged. The adapter returns {}.
 handlers.set(key('PUT', '/transactions/:id/category'), (config, { id }) => {
-  const { categoryId } = JSON.parse(config.data || '{}') as CategorizeRequest
+  const { categoryId, createRule, applyToTransactionIds } = JSON.parse(config.data || '{}') as CategorizeRequest
   categorizeDemoTransaction(Number(id), categoryId)
+  // A rule learned from the row also files the others the member kept in its preview.
+  if (createRule && categoryId != null) {
+    for (const other of applyToTransactionIds ?? []) categorizeDemoTransaction(other, categoryId, false)
+  }
   return {}
 })
 

@@ -84,4 +84,27 @@ test.describe('Operations to classify', () => {
     await notice.getByRole('button', { name: 'Annuler' }).click()
     await expect(sncf).toHaveCount(1)
   })
+
+  test('learns a rule from the notice and files the other operations kept in its preview', async ({ page }) => {
+    await login(page)
+    await page.goto('/budget/transactions?show=toReview')
+    const main = page.getByRole('main')
+    const sncf = main.locator('li', { hasText: 'SNCF' })
+    await sncf.getByRole('button', { name: /Catégorie pour SNCF/ }).click()
+    await page.getByRole('option', { name: 'Transport', exact: true }).click()
+    await page.locator('[data-sonner-toast]').getByRole('button', { name: 'Créer une règle' }).click()
+
+    const dialog = page.getByRole('dialog', { name: 'Créer une règle' })
+    await expect(dialog.getByRole('button', { name: 'SNCF', pressed: true })).toBeVisible()
+    await expect(dialog.getByText(/autres opérations correspondent/)).toBeVisible()
+    const rows = dialog.getByRole('checkbox')
+    await expect(rows.first()).toBeChecked()
+    // The list scrolls inside the dialog: its actions stay in view whatever its length.
+    await expect(dialog.getByRole('button', { name: 'Créer la règle' })).toBeInViewport()
+
+    await rows.first().uncheck()
+    await dialog.getByRole('button', { name: 'Créer la règle' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Règle créée' })).toBeVisible()
+  })
 })
