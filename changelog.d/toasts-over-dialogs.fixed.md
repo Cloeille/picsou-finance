@@ -1,0 +1,1 @@
+- **A notice raised while a window is open shows above it.** An « Annuler » or a failed sync used to appear behind the window, out of reach, and a bank's keypad or a country list opened from a window drew behind it too. The close button of the remaining older windows is no longer called "Close" in English to screen readers.

@@ -29,7 +29,7 @@ vi.mock('@/lib/utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/utils')>()),
   // Whatever the test runner's locale, a share and a date read the same.
   formatPercent: (points: number) => `${Math.round(points)} %`,
-  formatTimeAgo: () => 'some days ago',
+  formatSince: () => 'some days ago',
   formatDate: (date: string) => `date(${date})`,
 }))
 

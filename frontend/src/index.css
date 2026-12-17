@@ -308,6 +308,21 @@
   }
 }
 
+/* The notices' own node (Toaster.tsx), a manual popover in the top layer: it draws no box and
+   catches no click, against the popover's default bordered panel in the middle of the screen.
+   Sonner places the notices itself, fixed to the viewport. */
+.picsou-toast-host {
+  position: fixed;
+  inset: auto;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
 /* Small Astryx controls keep their drawn size but take a 44 px hit area under a coarse pointer,
    the touch minimum: Astryx does it for its segmented controls and info tips, not for its small
    buttons. The element must be positioned (Astryx buttons are) with the room around it free. */

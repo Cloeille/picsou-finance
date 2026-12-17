@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { formatApiError } from '@/lib/errors'
-import { formatDate, formatTimeAgo } from '@/lib/utils'
+import { formatDate, formatSince } from '@/lib/utils'
 import { useConnectedApps, useRevokeConnectedApp } from '@/features/connectedApps/hooks'
 
 export function ConnectedAppsSection() {
@@ -46,7 +46,7 @@ export function ConnectedAppsSection() {
                   {t('connectedApps.issued', { value: formatDate(a.issuedAt) })}
                   <span className="mx-2">·</span>
                   {a.lastUsedAt
-                    ? t('connectedApps.lastUsed', { value: formatTimeAgo(a.lastUsedAt) })
+                    ? t('connectedApps.lastUsed', { value: formatSince(a.lastUsedAt, t) })
                     : t('connectedApps.lastUsedNever')}
                 </p>
               </div>

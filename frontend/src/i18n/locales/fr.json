@@ -40,7 +40,8 @@
       "MB": "{{value}} Mo",
       "GB": "{{value}} Go"
     },
-    "undo": "Annuler"
+    "undo": "Annuler",
+    "onDate": "le {{date}}"
   },
   "nav": {
     "dashboard": "Accueil",
@@ -310,7 +311,7 @@
     "quantityCoins": "Pièces",
     "assetNamePlaceholder": "Ex. : iShares Core MSCI World",
     "priceLive": "Prix en direct",
-    "priceStale": "Prix datant de {{time}}",
+    "priceStale": "Prix mis à jour {{time}}",
     "priceAsOf": "Cours du {{date}} (le fournisseur de prix n'a pas répondu)",
     "manual": "Manuel",
     "takeOverHint": "Cochez pour tenir ce compte à la main quand la banque ne le met plus à jour. Le dernier solde importé devient le point de départ, et les transactions saisies ensuite s'y ajoutent. La synchronisation ne touchera plus ce compte.",
@@ -2103,7 +2104,6 @@
     "all": {
       "title": "Synchroniser les comptes",
       "syncAll": "Tout synchroniser",
-      "syncing": "Synchronisation...",
       "noConnections": "Aucune connexion de synchronisation active",
       "lastSuccess": "Dernière synchronisation réussie",
       "lastSync": "Dernière synchronisation",
@@ -2113,8 +2113,16 @@
       "reconnect": "Se reconnecter depuis l'onglet du fournisseur",
       "trManualInfo": "Les sessions Trade Republic expirent au bout d'environ 24 heures. Pour vous reconnecter, ressaisissez votre PIN ou mot de passe ; le numéro est conservé.",
       "trSlowWarning": "La connexion peut prendre quelques instants, c'est normal.",
-      "revolutManualInfo": "Revolut nécessite une approbation sur votre téléphone. Cliquez sur l'icône pour saisir vos identifiants.",
-      "syncOne": "Synchroniser {{name}}"
+      "revolutManualInfo": "Revolut demande une approbation sur votre téléphone : « Se connecter » ouvre sa page pour saisir vos identifiants.",
+      "syncOne": "Synchroniser {{name}}",
+      "actions": {
+        "sync": "Synchroniser",
+        "reconnect": "Se reconnecter",
+        "open": "Ouvrir",
+        "connect": "Se connecter"
+      },
+      "connectOne": "Se connecter à {{name}}",
+      "whyManual": "Pourquoi cette connexion se fait à la main"
     },
     "bourso": {
       "title": "BoursoBank",

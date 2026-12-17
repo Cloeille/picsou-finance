@@ -40,7 +40,8 @@
       "MB": "{{value}} MB",
       "GB": "{{value}} GB"
     },
-    "undo": "Undo"
+    "undo": "Undo",
+    "onDate": "on {{date}}"
   },
   "nav": {
     "dashboard": "Home",
@@ -310,7 +311,7 @@
     "quantityCoins": "Coins",
     "assetNamePlaceholder": "Example: iShares Core MSCI World",
     "priceLive": "Live price",
-    "priceStale": "Price from {{time}}",
+    "priceStale": "Price updated {{time}}",
     "priceAsOf": "Price from {{date}} — the price provider did not respond",
     "manual": "Manual",
     "takeOverHint": "Tick to keep this account by hand when the bank no longer updates it. The last imported balance becomes the starting point, and the transactions entered afterwards add to it. Syncs will no longer touch this account.",
@@ -2103,7 +2104,6 @@
     "all": {
       "title": "Sync accounts",
       "syncAll": "Sync all",
-      "syncing": "Syncing...",
       "noConnections": "No active sync connections",
       "lastSuccess": "Last successful sync",
       "lastSync": "Last sync",
@@ -2113,8 +2113,16 @@
       "reconnect": "Reconnect on the provider's tab",
       "trManualInfo": "Trade Republic sessions end after about 24 hours. To reconnect, re-enter your PIN or password; the phone number is kept.",
       "trSlowWarning": "Connection may take a few moments, this is normal.",
-      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials.",
-      "syncOne": "Sync {{name}}"
+      "revolutManualInfo": "Revolut asks for approval on your phone: “Sign in” opens its page to enter your credentials.",
+      "syncOne": "Sync {{name}}",
+      "actions": {
+        "sync": "Sync",
+        "reconnect": "Reconnect",
+        "open": "Open",
+        "connect": "Sign in"
+      },
+      "connectOne": "Sign in to {{name}}",
+      "whyManual": "Why this connection is manual"
     },
     "bourso": {
       "title": "BoursoBank",

@@ -14,7 +14,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/lib/utils', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/utils')>(),
   formatDate: (value: string) => value,
-  formatTimeAgo: (value: string) => value,
+  formatSince: (value: string) => value,
 }))
 
 const { PriceFreshnessDot } = await import('./PriceFreshnessDot')

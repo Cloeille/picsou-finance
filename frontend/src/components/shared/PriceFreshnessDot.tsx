@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { formatDate, formatTimeAgo } from '@/lib/utils'
+import { formatDate, formatSince } from '@/lib/utils'
 
 interface PriceFreshnessDotProps {
   priceUpdatedAt: string | null
@@ -80,7 +80,7 @@ function LiveFreshnessDot({ priceUpdatedAt }: { priceUpdatedAt: string }) {
     return <Dot className="bg-emerald-500" label={t('accounts.priceLive')} />
   }
 
-  return <Dot className="bg-amber-500" label={t('accounts.priceStale', { time: formatTimeAgo(priceUpdatedAt) })} />
+  return <Dot className="bg-amber-500" label={t('accounts.priceStale', { time: formatSince(priceUpdatedAt, t) })} />
 }
 
 export function PriceFreshnessDot({ priceUpdatedAt, staleAsOf = null }: PriceFreshnessDotProps) {

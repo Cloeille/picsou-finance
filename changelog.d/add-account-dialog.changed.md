@@ -1,0 +1,1 @@
+- **The « Ajouter un compte » window uses the new design**, with the same title bar and close button as the other windows. Moving to a step puts you on its title, or in its search when it has one, and the country and region lists open inside the window.
