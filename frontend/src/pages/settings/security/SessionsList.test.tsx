@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { SessionItem } from '@/features/mfa/api'
 import { useAppStore } from '@/stores/app-store'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 const mocks = vi.hoisted(() => ({
   revokeMutate: vi.fn(),
@@ -79,7 +80,7 @@ describe('SessionsList', () => {
     const used = new Date(sessions[0].lastUsedAt)
     const two = (n: number) => String(n).padStart(2, '0')
     const expected = `${two(used.getDate())}-${two(used.getMonth() + 1)}-${used.getFullYear()} ${two(used.getHours())}:${two(used.getMinutes())}`
-    expect(screen.getAllByText(new RegExp(expected)).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(new RegExp(escapeRegExp(expected))).length).toBeGreaterThan(0)
   })
 
   it('requires confirmation before revoking all other sessions', async () => {

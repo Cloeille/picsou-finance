@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FamilyMemberItem } from '@/features/family/api'
 import en from '@/i18n/locales/en.json'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 // Real-English lookup: a wrong key path fails the assertion instead of echoing the key.
 vi.mock('react-i18next', () => ({
@@ -142,7 +143,7 @@ describe('MembersSection rows', () => {
     expect(await (await row('Dora')).findByText(signIn(PROVIDER))).toBeInTheDocument()
     expect((await row('Bob')).getByText(signIn(m.methodPassword))).toBeInTheDocument()
     expect((await row('Carol')).getByText(signIn(`${m.methodPassword}, ${PROVIDER}`))).toBeInTheDocument()
-    expect((await row('Eve')).queryByText(new RegExp(m.signInLabel))).not.toBeInTheDocument()
+    expect((await row('Eve')).queryByText(new RegExp(escapeRegExp(m.signInLabel)))).not.toBeInTheDocument()
     expect((await row('Eve')).getByText(m.managedHint)).toBeInTheDocument()
   })
 
@@ -187,7 +188,7 @@ describe('MembersSection access links', () => {
     fireEvent.click(await screen.findByRole('button', { name: m.add }))
     const form = await screen.findByRole('dialog', { name: m.add })
     fireEvent.change(within(form).getByRole('textbox', { name: m.displayName }), { target: { value: 'Frank' } })
-    fireEvent.click(within(form).getByRole('radio', { name: new RegExp(m.accessManaged) }))
+    fireEvent.click(within(form).getByRole('radio', { name: new RegExp(escapeRegExp(m.accessManaged)) }))
     fireEvent.click(within(form).getByRole('button', { name: en.common.add }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
