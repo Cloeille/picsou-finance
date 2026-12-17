@@ -1,6 +1,6 @@
 # Global Transaction View & Transaction Component
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Summary
 
@@ -113,12 +113,18 @@ except for Dates, the `PeriodNavigator`. Cycle and Year read the Budget's shared
 the browser by `cycleRange` (`period-navigator-helpers.ts`), on the same days as the server's
 `cycle_for`; until the member's start day has loaded the tab shows a skeleton and asks for nothing,
 and a settings read that fails falls back to the calendar month. Dates starts from the range on
-screen and shows two date fields; a bound moved past the other drags it along.
+screen and shows one Astryx `DateRangeInput` (a calendar for both bounds, a bottom sheet on a phone),
+which hands back a range in order and has nothing to clear, so the range is never half empty nor
+upside down.
 
 **Filters:** one line under it: the search (the displayed label, the bank wording and the merchant
 name), then an account `Selector` and a category `Selector` (with a search, in sections Spending,
-Income, Savings and transfers; a sub-category names its parent under it). Both open as a bottom
-sheet on a phone (`presentation="adaptive"`).
+Income, Savings and transfers; a sub-category names its parent under it). Below 36rem of tab width
+the search keeps its line beside a "Filters" button, which says how many filters are on
+("Filters (1)"), and the two selectors, labelled, wait in a sheet with "Show operations" and, when
+one is set, "Clear filters": side by side they left 167px each at 375px, where "Toutes les
+catégories" needs about 200, and on lines of their own they pushed the first operation below the
+fold. Both open as a bottom sheet on a phone (`presentation="adaptive"`).
 
 **Summary:** the card opens on the number of rows shown and what they add up to, money in and money
 out, one pair per currency (`currencyTotals`): an amount is in its row's `nativeCurrency`, and two
@@ -137,7 +143,7 @@ and amounts now line up with that text, on both sides.
 Date column on wide cards (the date joins the account under the name on medium ones), the operation
 (avatar, name as a button that opens `TransactionDetailSheet`, "Manual" badge, account), its
 category and its amount. Below 36rem the rows are a list of buttons: avatar, name, then category,
-date and account on one line that loses the account first, and the amount; a row opens the detail
+date and account, wrapping rather than cut, and the amount; a row opens the detail
 sheet, where the category changes. 200 rows are drawn at first, then "Show N more": the Table
 cannot window rows whose cells the caller renders, and the totals still cover every row.
 

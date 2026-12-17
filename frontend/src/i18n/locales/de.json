@@ -1,7 +1,7 @@
 {
   "common": {
     "actions": "Aktionen",
-    "loading": "Wird geladen...",
+    "loading": "Wird geladen…",
     "add": "Hinzufügen",
     "save": "Speichern",
     "cancel": "Abbrechen",
@@ -19,7 +19,6 @@
       "serverError": "Bei uns ist etwas schiefgelaufen. Bitte versuche es erneut.",
       "network": "Picsou ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut."
     },
-    "dateHint": "tt.mm.jjjj",
     "search": "Suchen",
     "noResults": "Keine Ergebnisse",
     "retry": "Erneut versuchen",
@@ -1349,7 +1348,7 @@
     "desc": {
       "banks": "Verbinde deine Banken per OAuth",
       "exchanges": "Binance, Kraken, Meria, OKX",
-      "wallets": "Bitcoin, Ethereum, BNB, Solana...",
+      "wallets": "Bitcoin, Ethereum, BNB, Solana…",
       "tr": "Trade Republic",
       "bourso": "Girokonten, Sparkonten, PEA und Wertpapierdepots bei BoursoBank",
       "bourseDirect": "PEA- und Wertpapierkonten synchronisieren",
@@ -2360,7 +2359,7 @@
       "passcode": "Passcode",
       "remember": "Remember my credentials (encrypted)",
       "sync": "Sync Revolut",
-      "syncing": "Syncing...",
+      "syncing": "Syncing…",
       "connected": "Connected",
       "forget": "Forget credentials",
       "lastSync": "Last sync",
@@ -2747,7 +2746,7 @@
     "mfaEnrollStep1Title": "Bestätige dein Passwort",
     "mfaEnrollStep1Desc": "Gib dein Passwort erneut ein, um die Zwei-Faktor-Authentifizierung zu aktivieren.",
     "mfaEnrollStep2Title": "Scanne den QR-Code",
-    "mfaEnrollStep2Desc": "Öffne deine Authenticator-App (Google Authenticator, Authy, 1Password...) und scanne diesen QR-Code.",
+    "mfaEnrollStep2Desc": "Öffne deine Authenticator-App (Google Authenticator, Authy, 1Password…) und scanne diesen QR-Code.",
     "mfaEnrollSecretManual": "Oder gib diesen Schlüssel manuell ein:",
     "mfaEnrollStep3Title": "Verifiziere den Code",
     "mfaEnrollStep3Desc": "Gib den 6-stelligen Code aus deiner Authenticator-App ein, um die Einrichtung zu bestätigen.",
@@ -3347,10 +3346,18 @@
       "title": "Familie",
       "sharedNetWorth": "Geteiltes Vermögen",
       "sharedAccounts": "Geteilte Konten",
-      "noSharedAccounts": "Noch keine geteilten Konten.",
+      "noSharedAccounts": "Jedes Mitglied wählt unter Freigaben verwalten, welche Konten es teilt.",
       "sharedGoals": "Geteilte Ziele",
-      "noSharedGoals": "Noch keine geteilten Ziele.",
-      "contributions": "Beiträge"
+      "noSharedGoals": "Jedes Mitglied wählt unter Freigaben verwalten, welche Ziele es teilt.",
+      "contributions": "Wer wie viel eingezahlt hat",
+      "manageSharing": "Freigaben verwalten",
+      "error": "Die Haushaltsansicht konnte nicht geladen werden.",
+      "netWorthHint_one": "Die Summe des Kontos, das die Mitglieder des Haushalts teilen.",
+      "netWorthHint_other": "Die Summe der {{count}} Konten, die die Mitglieder des Haushalts teilen.",
+      "netWorthEmpty": "Im Haushalt ist noch kein Konto freigegeben.",
+      "goalOwner": "Ziel von {{name}}",
+      "goalOf": "von {{target}}",
+      "goalProgress": "Fortschritt von {{name}}"
     },
     "settings": {
       "title": "Teilen mit dem Haushalt",
@@ -3798,10 +3805,10 @@
   },
   "realized": {
     "title": "Realisierte Gewinne",
-    "realizedGains": "Realisiert",
-    "proceeds": "Erlös",
-    "avgCost": "Ø-Kosten",
-    "qtySold": "Verk. Menge"
+    "realizedGains": "Gewinn",
+    "proceeds": "Verkaufserlös",
+    "avgCost": "Ø Kaufkurs",
+    "qtySold": "Verkaufte Anzahl"
   },
   "property": {
     "kind": {
@@ -4129,10 +4136,8 @@
   },
   "transactions": {
     "account": "Account",
-    "filterFrom": "From",
-    "filterTo": "To",
-    "allAccounts": "All accounts",
-    "allCategories": "All categories",
+    "allAccounts": "Alle Konten",
+    "allCategories": "Alle Kategorien",
     "empty": "No transactions for this period.",
     "error": "Could not load transactions.",
     "viewAll": "View all transactions",
@@ -4257,12 +4262,17 @@
       "hideDiagram": "Diagramm ausblenden"
     },
     "detail": {
-      "back": "Back to spending",
-      "total": "Period total",
-      "subcategories": "By sub-category",
-      "empty": "No transactions in this category for the period.",
-      "error": "Could not load category detail.",
-      "notFound": "Category not found."
+      "subcategories": "Nach Unterkategorie",
+      "spent_one": "Ausgegeben in {{count}} Buchung.",
+      "spent_other": "Ausgegeben in {{count}} Buchungen.",
+      "spentNet_one": "Ausgegeben in {{count}} Buchung, abzüglich Erstattungen.",
+      "spentNet_other": "Ausgegeben in {{count}} Buchungen, abzüglich Erstattungen.",
+      "received_one": "Eingegangen in {{count}} Buchung.",
+      "received_other": "Eingegangen in {{count}} Buchungen.",
+      "own": "Direkt in {{name}}",
+      "empty": "Keine Buchungen in dieser Kategorie im Zeitraum.",
+      "error": "Die Details der Kategorie konnten nicht geladen werden.",
+      "notFound": "Kategorie nicht gefunden."
     },
     "envelope": {
       "add": "Neuer Umschlag",
@@ -4500,7 +4510,12 @@
       "filedMany_one": "{{count}} Buchung in {{category}} eingeordnet",
       "filedMany_other": "{{count}} Buchungen in {{category}} eingeordnet",
       "undone": "Änderung rückgängig gemacht",
-      "showMore": "{{count}} weitere anzeigen"
+      "showMore": "{{count}} weitere anzeigen",
+      "dates": "Buchungszeitraum",
+      "filters": "Filter",
+      "filtersCount": "Filter ({{count}})",
+      "seeOperations": "Buchungen anzeigen",
+      "clearFilters": "Filter zurücksetzen"
     }
   },
   "oauthConsent": {
@@ -4542,9 +4557,9 @@
     "subAccountsCount_other": "{{count}} Unterkonten"
   },
   "savings": {
-    "configSection": "Sparkonto-Einstellungen",
+    "configSection": "Zinssatz des Sparkontos",
     "rateTab": "Zinssatz und Zinsen",
-    "product": "Product",
+    "product": "Produkt",
     "products": {
       "LIVRET_A": "Livret A",
       "LDDS": "LDDS",
@@ -4552,25 +4567,29 @@
       "COMMERCIAL": "Commercial savings account"
     },
     "annualRate": "Jahreszins (%)",
-    "rateBasis": "Rate basis",
-    "gross": "Gross",
-    "net": "Net",
+    "rateBasis": "Der Zinssatz ist",
+    "gross": "Brutto, vor Steuern",
+    "net": "Netto nach Steuern",
     "taxRate": "Quellensteuer (%)",
-    "taxRateHint": "PFU: 30% (flat tax)",
-    "ceiling": "Legal ceiling (€)",
-    "ceilingOptional": "Optional",
-    "saveConfig": "Save configuration",
-    "deleteConfig": "Remove configuration",
-    "deleteConfigConfirm": "Remove savings configuration?",
-    "regulatedNet": "Regulated product — interest is net of tax by law",
-    "projectionTitle": "Estimated interest {{year}}",
-    "projectionYtd": "YTD",
-    "projectionFullYear": "Full year estimate",
-    "projectionNextCapitalization": "Next capitalization",
-    "projectionDisclaimer": "This is an estimate. The bank's annual credit is authoritative.",
+    "taxRateHint": "Pauschalsteuer in Frankreich: 30 %.",
+    "ceiling": "Gesetzliche Obergrenze (€)",
+    "saveConfig": "Speichern",
+    "deleteConfig": "Zinssatz entfernen",
+    "regulatedNet": "Regulierte Sparform: Die Zinsen sind steuerfrei.",
+    "projectionTitle": "Geschätzte Zinsen {{year}}",
+    "projectionYtd": "Seit dem 1. Januar",
+    "projectionFullYear": "Im ganzen Jahr",
+    "projectionNextCapitalization": "Nächste Zinsgutschrift",
     "suggestionsBanner_one": "{{count}} Sparkonto einzurichten",
     "suggestionsBanner_other": "{{count}} Sparkonten einzurichten",
-    "configureSavings": "Einrichten"
+    "configureSavings": "Einrichten",
+    "saved": "Zinssatz gespeichert.",
+    "removed": "Zinssatz entfernt.",
+    "errors": {
+      "rate": "Gib einen Zinssatz über 0 und bis 20 % ein.",
+      "tax": "Gib einen Satz zwischen 0 und 100 % ein.",
+      "ceiling": "Gib einen Betrag über 0 ein oder lass das Feld leer."
+    }
   },
   "activation": {
     "title": "Aktiviere dein Konto",
@@ -4701,8 +4720,8 @@
     "update": {
       "bannerTitle": "Picsou {{version}} ist verfügbar",
       "install": "Installieren",
-      "installing": "Wird installiert...",
-      "checking": "Suche läuft...",
+      "installing": "Wird installiert…",
+      "checking": "Suche läuft…",
       "checkFailed": "Updates konnten nicht geprüft werden."
     }
   }

@@ -190,7 +190,10 @@ describe('AccountGroupList', () => {
     ])
     renderList([1, 2, 3].map((id) => entry(account(id, 'PEER_LOAN'))), { peerLoans })
 
-    expect(within(row('Account 1')).getByText('peerLoan.overview.status.behind(count=5)')).toBeInTheDocument()
+    // The delay leads the line under the name, as text that wraps: a badge cut it at 360px.
+    const late = within(row('Account 1')).getByText('peerLoan.overview.status.behind(count=5)')
+    expect(late).toHaveClass('text-destructive')
+    expect(late.closest('.astryx-badge')).toBeNull()
     expect(
       within(row('Account 1')).getByText(/^peerLoan\.row\.repaid\(pct=43\s?%\) · peerLoan\.row\.expectedBack\(date=/),
     ).toBeInTheDocument()

@@ -153,10 +153,11 @@ function MonthBars({
                   aria-current={isCurrent ? 'date' : undefined}
                   onFocus={() => setFocusIndex(index)}
                   onClick={() => onSelect(entry.yearMonth)}
-                  // 20 px a month at least, so a three-year goal scrolls rather than crushing its
-                  // bars; the months share the rest, and the bars stop at 28 px so a short goal
-                  // does not draw slabs.
-                  className="group relative flex min-w-5 flex-[1_0_1.25rem] cursor-pointer flex-col items-center rounded-md"
+                  // 24 px a month at least, the smallest target WCAG 2.5.8 allows between
+                  // touching neighbours, so a long goal scrolls rather than crushing its bars;
+                  // the months share the rest, and the bars stop at 28 px so a short goal does
+                  // not draw slabs.
+                  className="group relative flex min-w-6 flex-[1_0_1.5rem] cursor-pointer flex-col items-center rounded-md"
                 >
                   <span className="relative block w-full" style={{ height: PLOT_BOX }}>
                     <span aria-hidden className="absolute inset-0 rounded-md group-hover:bg-[var(--color-overlay-hover)]" />

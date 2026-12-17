@@ -1,7 +1,7 @@
 {
   "common": {
     "actions": "Actions",
-    "loading": "Loading...",
+    "loading": "Loading…",
     "add": "Add",
     "save": "Save",
     "cancel": "Cancel",
@@ -20,7 +20,6 @@
       "serverError": "Something went wrong on our side. Please try again.",
       "network": "Can't reach Picsou. Check your connection and try again."
     },
-    "dateHint": "dd/mm/yyyy",
     "search": "Search",
     "noResults": "No results",
     "retry": "Retry",
@@ -232,8 +231,6 @@
   },
   "transactions": {
     "account": "Account",
-    "filterFrom": "From",
-    "filterTo": "To",
     "allAccounts": "All accounts",
     "allCategories": "All categories",
     "empty": "No transactions for this period.",
@@ -1473,11 +1470,16 @@
       "hideDiagram": "Hide the diagram"
     },
     "detail": {
-      "back": "Back to spending",
-      "total": "Period total",
       "subcategories": "By sub-category",
+      "spent_one": "Spent across {{count}} transaction.",
+      "spent_other": "Spent across {{count}} transactions.",
+      "spentNet_one": "Spent across {{count}} transaction, net of refunds.",
+      "spentNet_other": "Spent across {{count}} transactions, net of refunds.",
+      "received_one": "Received across {{count}} transaction.",
+      "received_other": "Received across {{count}} transactions.",
+      "own": "Directly in {{name}}",
       "empty": "No transactions in this category for the period.",
-      "error": "Could not load category detail.",
+      "error": "Could not load the category's detail.",
       "notFound": "Category not found."
     },
     "envelope": {
@@ -1716,7 +1718,12 @@
       "filedMany_one": "{{count}} operation moved to {{category}}",
       "filedMany_other": "{{count}} operations moved to {{category}}",
       "undone": "Change undone",
-      "showMore": "Show {{count}} more"
+      "showMore": "Show {{count}} more",
+      "dates": "Transaction dates",
+      "filters": "Filters",
+      "filtersCount": "Filters ({{count}})",
+      "seeOperations": "Show operations",
+      "clearFilters": "Clear filters"
     }
   },
   "addAccount": {
@@ -1725,7 +1732,7 @@
     "desc": {
       "banks": "Connect your banks via OAuth",
       "exchanges": "Binance, Kraken, Meria, OKX",
-      "wallets": "Bitcoin, Ethereum, BNB, Solana...",
+      "wallets": "Bitcoin, Ethereum, BNB, Solana…",
       "tr": "Trade Republic",
       "revolut": "Phone + passcode, on-demand sync",
       "bourso": "Current accounts, savings, PEA and securities accounts held at BoursoBank",
@@ -1892,7 +1899,7 @@
       "passcode": "Passcode",
       "remember": "Remember my credentials (encrypted)",
       "sync": "Sync Revolut",
-      "syncing": "Syncing...",
+      "syncing": "Syncing…",
       "connected": "Connected",
       "forget": "Forget credentials",
       "lastSync": "Last sync",
@@ -3123,7 +3130,7 @@
     "mfaEnrollStep1Title": "Confirm your password",
     "mfaEnrollStep1Desc": "Enter your password again to turn on two-factor authentication.",
     "mfaEnrollStep2Title": "Scan the QR code",
-    "mfaEnrollStep2Desc": "Open your authenticator app (Google Authenticator, Authy, 1Password...) and scan this QR code.",
+    "mfaEnrollStep2Desc": "Open your authenticator app (Google Authenticator, Authy, 1Password…) and scan this QR code.",
     "mfaEnrollSecretManual": "Or enter this key manually:",
     "mfaEnrollStep3Title": "Verify the code",
     "mfaEnrollStep3Desc": "Enter the 6-digit code shown by your authenticator app to confirm setup.",
@@ -3757,10 +3764,18 @@
       "title": "Family",
       "sharedNetWorth": "Shared net worth",
       "sharedAccounts": "Shared accounts",
-      "noSharedAccounts": "No shared accounts yet.",
+      "noSharedAccounts": "Each member chooses the accounts they share, under Manage sharing.",
       "sharedGoals": "Shared goals",
-      "noSharedGoals": "No shared goals yet.",
-      "contributions": "Contributions"
+      "noSharedGoals": "Each member chooses the goals they share, under Manage sharing.",
+      "contributions": "Who put in how much",
+      "manageSharing": "Manage sharing",
+      "error": "The household view could not be loaded.",
+      "netWorthHint_one": "The sum of the account the household's members share.",
+      "netWorthHint_other": "The sum of the {{count}} accounts the household's members share.",
+      "netWorthEmpty": "No account is shared in the household yet.",
+      "goalOwner": "{{name}}'s goal",
+      "goalOf": "of {{target}}",
+      "goalProgress": "Progress of {{name}}"
     },
     "settings": {
       "title": "Sharing with the household",
@@ -4167,7 +4182,7 @@
     "subAccountsCount_other": "{{count}} pockets"
   },
   "savings": {
-    "configSection": "Savings configuration",
+    "configSection": "Savings rate",
     "rateTab": "Rate and interest",
     "product": "Product",
     "products": {
@@ -4178,24 +4193,28 @@
     },
     "annualRate": "Annual rate (%)",
     "rateBasis": "Rate basis",
-    "gross": "Gross",
-    "net": "Net",
+    "gross": "Gross, before tax",
+    "net": "Net of tax",
     "taxRate": "Withholding tax (%)",
-    "taxRateHint": "PFU: 30% (flat tax)",
+    "taxRateHint": "Flat tax in France: 30%.",
     "ceiling": "Legal ceiling (€)",
-    "ceilingOptional": "Optional",
-    "saveConfig": "Save configuration",
-    "deleteConfig": "Remove configuration",
-    "deleteConfigConfirm": "Remove savings configuration?",
-    "regulatedNet": "Regulated product — interest is net of tax by law",
+    "saveConfig": "Save",
+    "deleteConfig": "Remove the rate",
+    "regulatedNet": "Regulated account: the interest is tax-free.",
     "projectionTitle": "Estimated interest {{year}}",
-    "projectionYtd": "YTD",
-    "projectionFullYear": "Full year estimate",
-    "projectionNextCapitalization": "Next capitalization",
-    "projectionDisclaimer": "This is an estimate. The bank's annual credit is authoritative.",
+    "projectionYtd": "Since 1 January",
+    "projectionFullYear": "Over the year",
+    "projectionNextCapitalization": "Next interest payment",
     "suggestionsBanner_one": "{{count}} savings account to configure",
     "suggestionsBanner_other": "{{count}} savings accounts to configure",
-    "configureSavings": "Configure"
+    "configureSavings": "Configure",
+    "saved": "Rate saved.",
+    "removed": "Rate removed.",
+    "errors": {
+      "rate": "Enter a rate above 0 and up to 20%.",
+      "tax": "Enter a rate between 0 and 100%.",
+      "ceiling": "Enter an amount above 0, or leave the field empty."
+    }
   },
   "import": {
     "importCsv": "Import CSV",
@@ -4243,10 +4262,10 @@
   },
   "realized": {
     "title": "Realized gains",
-    "realizedGains": "Realized",
-    "proceeds": "Proceeds",
-    "avgCost": "Avg cost",
-    "qtySold": "Qty sold"
+    "realizedGains": "Gain",
+    "proceeds": "Sale amount",
+    "avgCost": "Avg buy-in",
+    "qtySold": "Quantity sold"
   },
   "property": {
     "kind": {
@@ -4701,8 +4720,8 @@
     "update": {
       "bannerTitle": "Picsou {{version}} is available",
       "install": "Install",
-      "installing": "Installing...",
-      "checking": "Checking...",
+      "installing": "Installing…",
+      "checking": "Checking…",
       "checkFailed": "Could not check for updates."
     }
   }

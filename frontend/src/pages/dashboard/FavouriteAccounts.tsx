@@ -7,7 +7,7 @@ import { usePnl } from '@/features/dashboard/hooks'
 import { orderAccountsForList } from '@/features/accounts/display'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ErrorState } from '@/components/shared/ErrorState'
-import { Skeleton } from '@/components/ui/skeleton'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatPercent } from '@/lib/utils'
 import type { Account } from '@/types/api'
@@ -92,7 +92,7 @@ function FavouriteAccountCard({
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm" data-testid={`favourite-performance-${account.id}`}>
             <span className="sr-only">{t('dashboard.portfolioPerformance')}</span>
             {isPnlLoading ? (
-              <Skeleton className="h-4 w-24" />
+              <Skeleton height={16} width={96} />
             ) : pnl != null ? (
               <>
                 {pnl >= 0

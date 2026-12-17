@@ -3,20 +3,19 @@ import { useTranslation } from 'react-i18next'
 import { PencilSimple, Warning } from '@phosphor-icons/react'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
+import { Dialog } from '@astryxdesign/core/Dialog'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
-import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout'
 import { List, ListItem } from '@astryxdesign/core/List'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
-import { Label } from '@/components/ui/label'
-import { NumericInput } from '@/components/shared/NumericInput'
+import { DialogForm } from '@/components/shared/DialogForm'
+import { NumericField } from '@/components/shared/NumericInput'
 import { useOwnership, useUpdateOwnership } from '@/features/accounts/hooks'
 import { useFamilyMembers } from '@/features/family/hooks'
 import { useAuthStore } from '@/stores/auth-store'
 import { formatApiError } from '@/lib/errors'
-import { cn, formatShare, parseAmount } from '@/lib/utils'
+import { cn, editableAmount, formatShare, localeFromLanguage, parseAmount } from '@/lib/utils'
 import type { Ownership } from '@/types/api'
 
 interface OwnershipEditorProps {
@@ -137,11 +136,13 @@ function OwnershipForm({ accountId, ownership, rows, onClose }: {
   rows: Row[]
   onClose: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const update = useUpdateOwnership()
 
+  // Shown as typed: "33,33" in French, not "33.33".
   const [shares, setShares] = useState<Record<number, string>>(() =>
-    Object.fromEntries(ownership.shares.map(s => [s.memberId, String(s.sharePercent)])))
+    Object.fromEntries(ownership.shares.map(s => [s.memberId, editableAmount(s.sharePercent, locale)])))
 
   const total = Object.values(shares)
     .map(v => (v === '' ? 0 : parseAmount(v) || 0))
@@ -150,6 +151,9 @@ function OwnershipForm({ accountId, ownership, rows, onClose }: {
   const overAllocated = total > 100
 
   const save = () => {
+    // The overrun is already said under the total, as it is typed: Save stays pressable and
+    // sends nothing until it is fixed.
+    if (overAllocated) return
     update.mutate(
       {
         id: accountId,
@@ -168,82 +172,53 @@ function OwnershipForm({ accountId, ownership, rows, onClose }: {
   }
 
   return (
-    <Layout
-      header={
-        <DialogHeader
-          title={t('property.ownership.edit')}
-          subtitle={t('property.ownership.hint')}
-          onOpenChange={(open) => { if (!open) onClose() }}
-        />
-      }
-      content={
-        <LayoutContent>
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-col gap-2">
-              {rows.map(member => (
-                <div key={member.id} className="flex items-center gap-3">
-                  <MemberDot color={member.avatarColor} />
-                  <Label htmlFor={`share-${member.id}`} className="min-w-0 flex-1">
-                    {member.displayName}
-                  </Label>
-                  <div className="flex w-28 items-center gap-1">
-                    <NumericInput
-                      id={`share-${member.id}`}
-                      value={shares[member.id] ?? ''}
-                      onChange={e => setShares(prev => ({ ...prev, [member.id]: e.target.value }))}
-                    />
-                    <span className="text-sm text-muted-foreground">%</span>
-                  </div>
-                </div>
-              ))}
-            </div>
+    <DialogForm
+      title={t('property.ownership.edit')}
+      subtitle={t('property.ownership.hint')}
+      onClose={onClose}
+      onSubmit={save}
+      submitLabel={t('common.save')}
+      submitting={update.isPending}
+      error={update.isError ? formatApiError(update.error, t, 'property.ownership.saveError') : null}
+    >
+      <div className="flex flex-col gap-4">
+        <ul className="flex flex-col gap-2">
+          {rows.map(member => (
+            <li key={member.id} className="flex items-center gap-3">
+              <MemberDot color={member.avatarColor} />
+              {/* The name is the field's label, drawn beside it as in the list on the page. */}
+              <Text className="min-w-0 flex-1" aria-hidden>{member.displayName}</Text>
+              <NumericField
+                label={member.displayName}
+                isLabelHidden
+                value={shares[member.id] ?? ''}
+                onChange={value => setShares(prev => ({ ...prev, [member.id]: value }))}
+                width="6rem"
+              />
+              <Text color="secondary" aria-hidden>%</Text>
+            </li>
+          ))}
+        </ul>
 
-            <div className="flex items-center justify-between border-t pt-3 text-sm">
-              <span className="text-muted-foreground">{t('property.ownership.total')}</span>
-              <span className={cn('font-medium tabular-nums', overAllocated && 'text-destructive')}>
-                {formatShare(total)}
-              </span>
-            </div>
+        <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+          <Text color="secondary">{t('property.ownership.total')}</Text>
+          {/* An overrun is the one red here: the split cannot be saved until it is fixed. */}
+          <Text weight="medium" hasTabularNumbers color={overAllocated ? 'inherit' : undefined} className={cn(overAllocated && 'text-destructive')}>
+            {formatShare(total)}
+          </Text>
+        </div>
 
-            {/* An overrun is the one red here: the split cannot be saved until it is fixed. */}
-            {overAllocated && (
-              <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
-                <Warning className="size-4 shrink-0" aria-hidden />
-                {t('property.ownership.overAllocated')}
-              </p>
-            )}
-
-            {!overAllocated && unassigned > 0.01 && (
-              <Text type="supporting" color="secondary">
-                {t('property.ownership.unassigned', { percent: formatShare(unassigned) })}
-              </Text>
-            )}
-
-            {update.isError && (
-              <p role="alert" className="text-sm text-destructive">
-                {formatApiError(update.error, t, 'property.ownership.saveError')}
-              </p>
-            )}
-          </div>
-        </LayoutContent>
-      }
-      footer={
-        <LayoutFooter>
-          {/* Side by side from 640 px; below, stacked at full width with Save on top, under the
-              thumb, as in the other dialogs. */}
-          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end [&>*]:w-full sm:[&>*]:w-auto">
-            <Button label={t('common.cancel')} variant="secondary" onClick={onClose} className="picsou-touch-hit" />
-            <Button
-              label={t('common.save')}
-              variant="primary"
-              isDisabled={overAllocated}
-              isLoading={update.isPending}
-              onClick={save}
-              className="picsou-touch-hit"
-            />
-          </div>
-        </LayoutFooter>
-      }
-    />
+        {overAllocated ? (
+          <Text role="alert" color="inherit" className="flex items-center gap-2 text-destructive">
+            <Icon icon={Warning} />
+            {t('property.ownership.overAllocated')}
+          </Text>
+        ) : unassigned > 0.01 ? (
+          <Text type="supporting" color="secondary">
+            {t('property.ownership.unassigned', { percent: formatShare(unassigned) })}
+          </Text>
+        ) : null}
+      </div>
+    </DialogForm>
   )
 }

@@ -174,8 +174,8 @@ export function BankPicker({ label, isOptional, value, placeholder, accountType,
         )}
       </div>
       {showCountryPicker && (
-        // An Astryx Selector, not BankCountrySelect: the form is an Astryx dialog, and a Radix
-        // select's list would open behind it, out of reach.
+        // Its own Selector rather than BankCountrySelect: it is shown only when there is more than
+        // one country, which this component already knows from the same options.
         <div className="min-w-0">
           <Selector
             label={t('sync.banks.country')}

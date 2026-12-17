@@ -30,7 +30,7 @@ describe('PriceFreshnessDot', () => {
     vi.restoreAllMocks()
   })
 
-  it('marks a recently synced bank fallback amber when its NAV date is old', () => {
+  it('marks a recently synced bank fallback as not live when its NAV date is old', () => {
     render(
       <PriceFreshnessDot
         priceUpdatedAt={new Date(NOW.getTime() - 60_000).toISOString()}
@@ -39,7 +39,7 @@ describe('PriceFreshnessDot', () => {
     )
 
     expect(screen.getByRole('img', { name: 'accounts.priceAsOf 2026-08-18' }))
-      .toHaveClass('bg-amber-500')
+      .toHaveClass('bg-[var(--color-icon-warning)]')
     expect(screen.queryByRole('img', { name: 'accounts.priceLive' })).not.toBeInTheDocument()
   })
 
@@ -51,7 +51,7 @@ describe('PriceFreshnessDot', () => {
       />,
     )
 
-    expect(screen.getByRole('img', { name: 'accounts.priceLive' })).toHaveClass('bg-emerald-500')
+    expect(screen.getByRole('img', { name: 'accounts.priceLive' })).toHaveClass('bg-[var(--color-icon-success)]')
   })
 
   it('shares a single 30s interval across multiple live dots and flips them stale together', () => {

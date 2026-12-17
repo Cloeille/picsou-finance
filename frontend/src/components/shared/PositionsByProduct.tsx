@@ -1,23 +1,19 @@
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Card } from '@astryxdesign/core/Card'
 import { Heading } from '@astryxdesign/core/Heading'
+import { Table, pixel, proportional, type TableColumn } from '@astryxdesign/core/Table'
+import { Text } from '@astryxdesign/core/Text'
 import { useMoney } from '@/hooks/use-money'
 import { useWidthTier } from '@/hooks/use-width-tier'
 import type { ExchangePositionResponse } from '@/types/api'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
 import { PriceFreshnessDot } from '@/components/shared/PriceFreshnessDot'
-import { SortableTableHead } from '@/components/shared/SortableTableHead'
-import { useTableSort, type SortColumns } from '@/hooks/use-table-sort'
+import { SortHeader } from '@/components/shared/SortHeader'
+import { useAriaSort, useTableSort, type SortColumns } from '@/hooks/use-table-sort'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatPercent, formatQuantity } from '@/lib/utils'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 
 interface PositionsByProductProps {
   positions: ExchangePositionResponse[]
@@ -42,6 +38,22 @@ const POSITION_COLUMNS: SortColumns<ExchangePositionResponse, PositionSortKey> =
   pnl: { kind: 'number', value: p => p.pnlEur },
   pnlPercent: { kind: 'number', value: p => p.pnlPercent },
 }
+
+/**
+ * Column floors, kept low on purpose: an Astryx Table's minimum width is the largest floor scaled
+ * up to the whole row of shares, so one generous floor (say 120px on a 1-share column) widens every
+ * column with it and the table scrolls sideways well above the width it was planned for. A figure
+ * column takes the 60px floor a column without a width has; the value on a phone, alone beside the
+ * ticker, takes a fixed 120px: a six-figure amount on one line, in the phone's larger type.
+ */
+const FIGURE_MIN = 60
+const TICKER_MIN = 72
+const PHONE_VALUE = pixel(120)
+
+const POSITION_SORT_KEYS = Object.keys(POSITION_COLUMNS) as PositionSortKey[]
+
+/** A table row: the Astryx Table wants a record and a key, one asset per product. */
+type Row = { key: string; p: ExchangePositionResponse }
 
 /**
  * A crypto exchange account's positions, grouped by product.
@@ -70,8 +82,124 @@ export function PositionsByProduct({ positions }: PositionsByProductProps) {
     key: 'value',
     direction: 'desc',
   })
+  const ariaSort = useAriaSort<Row, PositionSortKey>(sort, POSITION_SORT_KEYS)
+  const plugins = useMemo(() => ({ ariaSort }), [ariaSort])
 
   if (positions.length === 0) return null
+
+  const header = (key: PositionSortKey, label: string) => (
+    <SortHeader sortKey={key} sort={sort} onSort={toggle}>{label}</SortHeader>
+  )
+  const dash = '—'
+
+  /** The columns of one product's table: the yield pair only where a line earns one. */
+  const columnsFor = (showYield: boolean): TableColumn<Row>[] => [
+    {
+      key: 'ticker',
+      header: header('ticker', t('holdings.ticker')),
+      // A ticker is short: the figures beside it get the room.
+      width: proportional(1.2, { minWidth: TICKER_MIN }),
+      renderCell: ({ p }) => (
+        <div className="flex min-w-0 items-center gap-3">
+          <HoldingLogo logoUrl={p.logoUrl} ticker={p.ticker} />
+          <div className="min-w-0">
+            <Text weight="medium" className="block">{p.ticker}</Text>
+            {/* The quantity, and the interest within it, once their columns are gone. */}
+            {!wide && (
+              <Text type="supporting" color="secondary" hasTabularNumbers className="block">
+                {[
+                  quantity(p.quantity),
+                  p.interest != null ? `${t('positions.interest')} ${quantity(p.interest)}` : null,
+                ].filter(Boolean).join(' · ')}
+              </Text>
+            )}
+          </div>
+        </div>
+      ),
+    },
+    ...(showYield ? [{
+      key: 'principal',
+      header: header('principal', t('positions.principal')),
+      align: 'end' as const,
+      renderCell: ({ p }: Row) => <Text hasTabularNumbers>{p.principal != null ? quantity(p.principal) : dash}</Text>,
+    }, {
+      key: 'interest',
+      header: header('interest', t('positions.interest')),
+      align: 'end' as const,
+      renderCell: ({ p }: Row) => (
+        <span className={cn('tabular-nums', signedAmountClass(p.interest))}>
+          {p.interest != null ? quantity(p.interest) : dash}
+        </span>
+      ),
+    }] : []),
+    ...(wide ? [{
+      key: 'quantity',
+      header: header('quantity', showYield ? t('positions.total') : t('holdings.quantity')),
+      align: 'end' as const,
+      renderCell: ({ p }: Row) => <Text hasTabularNumbers>{quantity(p.quantity)}</Text>,
+    }, {
+      key: 'avgBuyIn',
+      header: header('avgBuyIn', t('holdings.avgBuyIn')),
+      width: proportional(1.1, { minWidth: FIGURE_MIN }),
+      align: 'end' as const,
+      renderCell: ({ p }: Row) => (
+        <span className="whitespace-nowrap">{p.averageBuyIn != null ? <CurrencyDisplay value={p.averageBuyIn} publicQuote /> : dash}</span>
+      ),
+    }] : []),
+    ...(!narrow ? [{
+      key: 'price',
+      header: header('price', t('holdings.assetPrice')),
+      // A little wider than its neighbours for the freshness dot before the price.
+      width: proportional(1.2, { minWidth: FIGURE_MIN }),
+      align: 'end' as const,
+      renderCell: ({ p }: Row) => (p.currentPriceEur != null
+        ? (
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <PriceFreshnessDot priceUpdatedAt={null} staleAsOf={p.priceStale ? p.priceAsOf : null} />
+            <CurrencyDisplay value={p.currentPriceEur} />
+          </span>
+        )
+        : dash),
+    }] : []),
+    {
+      key: 'value',
+      header: header('value', t('portfolio.value')),
+      width: narrow ? PHONE_VALUE : proportional(1, { minWidth: FIGURE_MIN }),
+      align: 'end',
+      renderCell: ({ p }) => (
+        <>
+          <span className="block whitespace-nowrap font-medium">
+            {p.currentValueEur != null ? <CurrencyDisplay value={p.currentValueEur} /> : dash}
+          </span>
+          {narrow && p.pnlPercent != null && (
+            <span className={cn('block text-xs tabular-nums', signedAmountClass(p.pnlPercent))}>
+              <span className="sr-only">{t('holdings.pnlPercent')} </span>
+              {formatPercent(p.pnlPercent, { signed: true })}
+            </span>
+          )}
+        </>
+      ),
+    },
+    ...(!narrow ? [{
+      key: 'pnl',
+      header: header('pnl', t('holdings.pnl')),
+      align: 'end' as const,
+      renderCell: ({ p }: Row) => (
+        <span className={cn('whitespace-nowrap', signedAmountClass(p.pnlEur))}>
+          {p.pnlEur != null ? <CurrencyDisplay value={p.pnlEur} showSign /> : dash}
+        </span>
+      ),
+    }, {
+      key: 'pnlPercent',
+      header: header('pnlPercent', t('holdings.pnlPercent')),
+      align: 'end' as const,
+      renderCell: ({ p }: Row) => (
+        <span className={cn('whitespace-nowrap tabular-nums', signedAmountClass(p.pnlPercent))}>
+          {p.pnlPercent != null ? formatPercent(p.pnlPercent, { signed: true }) : dash}
+        </span>
+      ),
+    }] : []),
+  ]
 
   const groups = PRODUCT_ORDER
     .map(product => ({ product, rows: sortedPositions.filter(p => p.product === product) }))
@@ -95,116 +223,23 @@ export function PositionsByProduct({ positions }: PositionsByProductProps) {
           return (
             <div key={product} className="space-y-2">
               <div className="flex items-baseline justify-between gap-4">
-                <h3 className="text-sm font-semibold text-foreground">{t(`positions.products.${product}`)}</h3>
-                {subtotal != null
-                  ? <CurrencyDisplay value={subtotal} className="text-sm font-medium" />
-                  : <span className="text-sm font-medium">—</span>}
+                <Heading level={3}>{t(`positions.products.${product}`)}</Heading>
+                <Text weight="medium" hasTabularNumbers>
+                  {subtotal != null ? <CurrencyDisplay value={subtotal} /> : dash}
+                </Text>
               </div>
 
-              <div>
-                <Table>
-                  <TableHeader>
-                    <TableRow className="hover:bg-transparent">
-                      <SortableTableHead sortKey="ticker" sort={sort} onSort={toggle}>{t('holdings.ticker')}</SortableTableHead>
-                      {showYield && <SortableTableHead sortKey="principal" sort={sort} onSort={toggle} align="right">{t('positions.principal')}</SortableTableHead>}
-                      {showYield && <SortableTableHead sortKey="interest" sort={sort} onSort={toggle} align="right">{t('positions.interest')}</SortableTableHead>}
-                      {wide && (
-                        <SortableTableHead sortKey="quantity" sort={sort} onSort={toggle} align="right">
-                          {showYield ? t('positions.total') : t('holdings.quantity')}
-                        </SortableTableHead>
-                      )}
-                      {wide && <SortableTableHead sortKey="avgBuyIn" sort={sort} onSort={toggle} align="right">{t('holdings.avgBuyIn')}</SortableTableHead>}
-                      {!narrow && <SortableTableHead sortKey="price" sort={sort} onSort={toggle} align="right">{t('holdings.assetPrice')}</SortableTableHead>}
-                      <SortableTableHead sortKey="value" sort={sort} onSort={toggle} align="right">{t('portfolio.value')}</SortableTableHead>
-                      {!narrow && <SortableTableHead sortKey="pnl" sort={sort} onSort={toggle} align="right">{t('holdings.pnl')}</SortableTableHead>}
-                      {!narrow && <SortableTableHead sortKey="pnlPercent" sort={sort} onSort={toggle} align="right">{t('holdings.pnlPercent')}</SortableTableHead>}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {rows.map(row => (
-                      <TableRow key={`${row.product}-${row.ticker}`}>
-                        <TableCell className="py-3">
-                          <div className="flex items-center gap-3">
-                            <HoldingLogo logoUrl={row.logoUrl} ticker={row.ticker} />
-                            <div className="min-w-0">
-                              <p className="font-mono font-medium">{row.ticker}</p>
-                              {/* The quantity, and the interest within it, once their columns are gone. */}
-                              {!wide && (
-                                <p className="whitespace-normal text-xs text-muted-foreground tabular-nums">
-                                  {[
-                                    quantity(row.quantity),
-                                    row.interest != null ? `${t('positions.interest')} ${quantity(row.interest)}` : null,
-                                  ].filter(Boolean).join(' · ')}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                        </TableCell>
-                        {showYield && (
-                          <TableCell className="text-right tabular-nums">
-                            {row.principal != null ? quantity(row.principal) : '—'}
-                          </TableCell>
-                        )}
-                        {showYield && (
-                          <TableCell className={cn('text-right tabular-nums', signedAmountClass(row.interest))}>
-                            {row.interest != null ? quantity(row.interest) : '—'}
-                          </TableCell>
-                        )}
-                        {wide && <TableCell className="text-right tabular-nums">{quantity(row.quantity)}</TableCell>}
-                        {wide && (
-                          <TableCell className="text-right">
-                            {row.averageBuyIn != null
-                              ? <CurrencyDisplay value={row.averageBuyIn} publicQuote className="text-sm" />
-                              : '—'}
-                          </TableCell>
-                        )}
-                        {!narrow && (
-                          <TableCell className="text-right">
-                            {row.currentPriceEur != null
-                              ? (
-                                <div className="inline-flex items-center gap-1.5">
-                                  <PriceFreshnessDot
-                                    priceUpdatedAt={null}
-                                    staleAsOf={row.priceStale ? row.priceAsOf : null}
-                                  />
-                                  <CurrencyDisplay value={row.currentPriceEur} className="text-sm" />
-                                </div>
-                              )
-                              : '—'}
-                          </TableCell>
-                        )}
-                        <TableCell className="text-right">
-                          <span className="block font-medium">
-                            {row.currentValueEur != null
-                              ? <CurrencyDisplay value={row.currentValueEur} className="text-sm" />
-                              : '—'}
-                          </span>
-                          {narrow && row.pnlPercent != null && (
-                            <span className={cn('block text-xs tabular-nums', signedAmountClass(row.pnlPercent))}>
-                              <span className="sr-only">{t('holdings.pnlPercent')} </span>
-                              {formatPercent(row.pnlPercent, { signed: true })}
-                            </span>
-                          )}
-                        </TableCell>
-                        {!narrow && (
-                          <TableCell className={cn('text-right', signedAmountClass(row.pnlEur))}>
-                            {row.pnlEur != null
-                              ? <CurrencyDisplay value={row.pnlEur} showSign className="text-sm" />
-                              : '—'}
-                          </TableCell>
-                        )}
-                        {!narrow && (
-                          <TableCell className={cn('text-right tabular-nums', signedAmountClass(row.pnlPercent))}>
-                            {row.pnlPercent != null
-                              ? formatPercent(row.pnlPercent, { signed: true })
-                              : '—'}
-                          </TableCell>
-                        )}
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+              {/* The Table reaches the card's edges by itself and pads its first and last cells
+                  by the card's padding, so the tickers line up with the product's name above. */}
+              <Table<Row>
+                data={rows.map((p) => ({ key: `${p.product}-${p.ticker}`, p }))}
+                columns={columnsFor(showYield)}
+                idKey="key"
+                dividers="rows"
+                verticalAlign="middle"
+                textOverflow="wrap"
+                plugins={plugins}
+              />
             </div>
           )
         })}

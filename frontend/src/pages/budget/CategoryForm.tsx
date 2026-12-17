@@ -80,9 +80,10 @@ function CategoryFields({ editing, onOpenChange }: { editing: Category | null; o
         status={nameError ? { type: 'error', message: nameError } : undefined}
       />
 
-      <div className="flex flex-col gap-2">
-        {/* Shown for sight; the control carries the same words as its name. */}
-        <Text weight="medium" aria-hidden>{t('budget.category.kind')}</Text>
+      <div className="flex flex-col gap-1">
+        {/* Shown for sight, as an Astryx field label is drawn and spaced; the control carries
+            the same words as its name. */}
+        <Text weight="medium" color="secondary" aria-hidden>{t('budget.category.kind')}</Text>
         <SegmentedControl
           label={t('budget.category.kind')}
           value={kind}

@@ -2,14 +2,15 @@ import { useCallback, useDeferredValue, useMemo, useState, type ReactNode } from
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
+import { Divider } from '@astryxdesign/core/Divider'
 import { Heading } from '@astryxdesign/core/Heading'
+import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { MagnifyingGlass, Receipt } from '@phosphor-icons/react'
 import type { Category, Transaction } from '@/types/api'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { TransactionRow } from '@/components/shared/TransactionRow'
 import { TransactionDetailSheet } from '@/components/shared/TransactionDetailSheet'
-import { Separator } from '@/components/ui/separator'
 import { capitalizeFirst, cn, getCachedDateTimeFormat, localeFromLanguage, toDate } from '@/lib/utils'
 import { transactionDescription } from '@/lib/transactions'
 
@@ -128,15 +129,15 @@ export function TransactionsList({
             className="-mx-1.5 px-1.5 pb-1.5 last:-mb-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_180px]"
           >
             {opensMonth ? (
-              <h3 className={`${dateIdx > 0 ? 'mt-5 ' : ''}mb-3 text-sm font-semibold text-foreground`}>
+              <Heading level={3} className={cn(dateIdx > 0 && 'mt-5', 'mb-3')}>
                 {formatMonth(month, locale)}
-              </h3>
+              </Heading>
             ) : (
-              dateIdx > 0 && <Separator className="mt-1.5 mb-3" />
+              dateIdx > 0 && <Divider className="mt-1.5 mb-3" />
             )}
-            <p className="mb-2 text-xs font-medium text-muted-foreground">
+            <Text type="supporting" color="secondary" weight="medium" display="block" className="mb-2">
               {formatTransactionDate(date, locale, showYear && !singleAccount)}
-            </p>
+            </Text>
             <div className="space-y-0.5">
               {grouped[date].map((tr, rowIdx) => (
                 <TransactionRow

@@ -9,8 +9,8 @@ const FALLBACK_COUNTRIES = [DEFAULT_BANK_COUNTRY]
 
 /**
  * The countries a bank search can cover, the default market first, with `value` kept among them:
- * a value the list no longer has moves to its first country. Shared by BankCountrySelect and by the
- * Astryx Selector of BankPicker, which lives in an Astryx dialog where a Radix select cannot open.
+ * a value the list no longer has moves to its first country. Shared by BankCountrySelect (the bank
+ * search) and by BankPicker's own Selector, shown only when there is more than one country.
  */
 export function useBankCountryOptions(value: string, onChange: (country: string) => void) {
   const { data: countries, isError, isSuccess } = useBankCountries()

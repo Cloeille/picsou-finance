@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -100,7 +100,7 @@ over an `<Outlet/>` of nested routes (`app/routes.tsx`, tabs in `pages/budget/bu
 | Tab | Route | Page | Content |
 |-----|-------|------|---------|
 | This month | `/budget` (index) | `BudgetOverviewPage` | Under the period navigator, the amount left (`OverviewTab`, see [This month](#this-month)), the link to the operations to classify, the four most used envelopes and the cycle's next dues; then where the money went (`SpendingSection`): the ranked category breakdown with its Cycle / Year choice, where the savings went (`SavingsCard`, its own Cycle / Year choice), then the flow diagram, folded until opened (Sankey in a card ≥ 640px, Flow Bars below) |
-| | `/budget/spending/:categoryId` | `CategoryDetailPage` | Per-category drill: transactions with `MerchantAvatar`; the This month tab stays current |
+| | `/budget/spending/:categoryId` | `CategoryDetailPage` | Per-category drill: the amount (a refund-netted total says so) with a Cycle/Year toggle, the sub-categories' shares, then the transactions with `MerchantAvatar`; the This month tab stays current |
 | Transactions | `/budget/transactions` | `BudgetTransactionsPage` | Every operation as a table (`OperationsTab`: cycle, year or dates, filters on one line, totals, the category changed in the row; see `transactions-global-view.md`), or with `?show=toReview` the ones still to categorize (`CategorizeTab`), chosen with a `SegmentedControl`; the tab carries their count |
 | Recurring | `/budget/subscriptions` | `SubscriptionsPage` | Suggestions to confirm (only when some wait), then the followed series in two groups, expenses and income, each headed by its monthly total, the ignored ones folded under them, and the dues of the next 30 days (`RecurringTab`, `RecurringRow`) |
 | Envelopes | `/budget/envelopes` | `EnvelopesPage` | The cycle under way, named by its month, then one row per envelope, the most used first (`EnvelopesTab`, see [Envelopes](#envelopes)); a parent envelope rolls up its whole subtree (M4) |
@@ -495,7 +495,11 @@ single rule is what keeps every total honest.
   the *one* spending path that sums a subtree: anchored on a single category, it queries
   `category_id IN (parent + children)` and returns a per-child rollup (`children: ChildSpend[]`) above
   the subtree-wide transaction list; each child row drills one level deeper. A leaf drill has no
-  children and falls back to the flat list.
+  children and falls back to the flat list. The page shows spending as a positive amount, as the
+  list it is reached from does; a category that took in more than it spent reads as received,
+  signed and green. Operations filed on the parent itself get a grey row of their own, without a
+  link, so the sub-category rows add up to the total. The query keeps the previous figures only
+  while the same category changes period, never from another category.
 - **Parent envelopes roll up** (`BudgetService.toResponse`, a line in `EnvelopesTab.tsx`). `rollup` is
   **computed on read** (`!children.isEmpty()`), so an envelope on a parent automatically scores its
   whole subtree the moment a child exists — no stored flag. To stop a child's spend being counted

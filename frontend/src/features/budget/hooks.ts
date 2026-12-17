@@ -315,7 +315,11 @@ export function useCategoryDetail(categoryId: number, period: CashflowPeriod, an
     queryKey: ['budget', 'spending', 'category', categoryId, period, anchor ?? 'now'],
     queryFn: () => budgetApi.getCategoryDetail(categoryId, period, anchor),
     staleTime: QUERY_STALE_TIMES.budget,
-    placeholderData: keepPreviousData,
+    // Another period of the same category stays on screen while the new one loads, so the period
+    // controls do not jump. Another category does not: a sub-category opened from its parent
+    // would show the parent's name and amount until it loaded.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[3] === categoryId ? previous : undefined,
     enabled: Number.isFinite(categoryId) && categoryId > 0,
   })
 }

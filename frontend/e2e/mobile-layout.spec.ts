@@ -84,6 +84,31 @@ test.describe('Phone layout (360px)', () => {
     })
   }
 
+  // A label ended with an ellipsis is as lost as one past the edge: a filter read « Tous les
+  // comp… », an operation's account « Compte Cou… ». The ellipsis on a control or a list row is
+  // the shape that took (text-overflow, not overflow), so this looks for it in main.
+  for (const [path, label] of [
+    ['/budget/transactions', 'Filtres'],
+    ['/budget/subscriptions', 'Récurrents'],
+    ['/budget/envelopes', 'Loisirs'],
+    ['/accounts', 'Comptes courants'],
+    ['/goals', 'Apport immobilier'],
+  ] as const) {
+    test(`no label ends in an ellipsis on ${path}`, async ({ page }) => {
+      await open(page, path)
+      await expect(page.getByRole('main').getByText(label).first()).toBeVisible()
+      const cut = await page.getByRole('main').evaluate((main) =>
+        [...main.querySelectorAll<HTMLElement>('*')]
+          .filter((el) => {
+            const box = el.getBoundingClientRect()
+            return box.width > 1 && getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1
+          })
+          .map((el) => el.innerText.trim().slice(0, 40)),
+      )
+      expect(cut).toEqual([])
+    })
+  }
+
   test('goal names are shown in full, not cut with an ellipsis', async ({ page }) => {
     const isCut = (el: HTMLElement) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1
     await open(page, '/goals')

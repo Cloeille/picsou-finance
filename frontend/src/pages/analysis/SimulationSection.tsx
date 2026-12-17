@@ -191,7 +191,8 @@ function GoalsCard({ goals }: { goals: GoalImpact[] }) {
             >
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <Text weight="medium" className="min-w-0">{goal.name}</Text>
-                {/* A goal pushed back is a delay to watch, not a failure: amber, never red. */}
+                {/* A goal pushed back is a delay to watch, not a failure: the warning badge, the theme's
+                    grey under the One Voice rule, never red. */}
                 {goal.slipMonths != null && goal.slipMonths > 0 && (
                   <Badge variant="warning" label={t('analysis.simulation.slip', { count: goal.slipMonths })} />
                 )}
