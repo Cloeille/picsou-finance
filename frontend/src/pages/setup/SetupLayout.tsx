@@ -1,6 +1,5 @@
 import { Outlet, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { useEffect } from 'react'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Step, Stepper } from '@astryxdesign/core/Stepper'
 import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
@@ -36,21 +35,6 @@ export function SetupLayout() {
   const { data: setupStatus } = useSetupStatus(!demoMode)
   const isDesktopMode = Boolean(setupStatus?.desktopMode)
   const activeStep = setupStepIndex(location.pathname)
-
-  useEffect(() => {
-    // Preload the handwritten face of the Hello greeting only on setup routes: the rest of the
-    // app never pays for it (DESIGN.md, the Two-Family Rule's one exception).
-    const id = 'picsou-setup-font-preload'
-    if (document.getElementById(id)) return
-    const link = document.createElement('link')
-    link.id = id
-    link.rel = 'preload'
-    link.as = 'font'
-    link.type = 'font/woff2'
-    link.crossOrigin = 'anonymous'
-    link.href = '/fonts/HomemadeApple-Regular.woff2'
-    document.head.appendChild(link)
-  }, [])
 
   const activeLanguage = resolveLocale(i18n.language).code
   const isTopAlignedStep = location.pathname.startsWith('/setup/integrations')
