@@ -66,6 +66,31 @@ describe('ConfirmDialog', () => {
     expect(onConfirm).toHaveBeenCalledOnce()
   })
 
+  it('leaves the phrase field for a tap on a touch screen, so the dialog is read first', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(pointer: coarse)', media: query,
+      addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {},
+    }))
+    try {
+      renderDialog({ confirmPhrase: 'Savings' })
+      const field = screen.getByRole('textbox', { name: 'common.confirmTypePrompt Savings' })
+      // Give a focus move the time to happen, then check it did not land on the field.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(field).not.toHaveFocus()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('draws the details after the phrase field, outside the description', () => {
+    renderDialog({ confirmPhrase: 'Savings', details: <p>Rows kept aside stay as they are.</p> })
+    const dialog = screen.getByRole('alertdialog')
+    const field = screen.getByRole('textbox', { name: 'common.confirmTypePrompt Savings' })
+    const details = within(dialog).getByText('Rows kept aside stay as they are.')
+    expect(field.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(dialog).toHaveAccessibleDescription('Its history goes for good.')
+  })
+
   it('starts the phrase over each time it opens', () => {
     const { rerender, onConfirm, onOpenChange } = renderDialog({ confirmPhrase: 'Savings' })
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Savings' } })

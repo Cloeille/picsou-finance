@@ -1,13 +1,10 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent } from '@/components/ui/card'
+import { Text } from '@astryxdesign/core/Text'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { ArrowsClockwise, SignOut, Warning, CircleNotch, EnvelopeSimple, LockSimple } from '@phosphor-icons/react'
+import { ConnectorField, ConnectorNote, ConnectorSessionActions, ConnectorStatus, ConnectorSubmit } from './ConnectorControls'
+import { ConnectorErrorCard } from './ConnectorDiagnostic'
 import {
   useYomoniStatus,
   useConnectYomoni,
@@ -57,148 +54,79 @@ export function YomoniPanel({ onConnected }: YomoniPanelProps = {}) {
   }
 
   if (statusLoading) {
-    return <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+    return <Text type="supporting" color="secondary">{t('common.loading')}</Text>
   }
   if (!status && statusError) {
     return (
-      <div role="alert" className="space-y-2">
-        <p>{formatYomoniError(statusError, t, 'sync.yomoni.errors.statusFailed')}</p>
-        <Button variant="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>
-      </div>
+      <ConnectorErrorCard
+        message={formatYomoniError(statusError, t, 'sync.yomoni.errors.statusFailed')}
+        onRetry={() => void refetch()}
+      />
     )
   }
 
   const loginForm = (
-    <form onSubmit={handleConnect} className="mx-auto max-w-lg space-y-4">
-      <p className="text-sm text-muted-foreground">
+    <form onSubmit={handleConnect} className="flex flex-col gap-4">
+      <Text type="supporting" color="secondary">
         {t(needsReauth ? 'sync.yomoni.reauthHint' : 'sync.yomoni.setupHint')}
-      </p>
-      <Card size="sm">
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="yomoni-email">
-              <EnvelopeSimple className="mr-1 inline-block size-4" />
-              {t('sync.yomoni.email')}
-            </Label>
-            <Input
-              id="yomoni-email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder={t('sync.yomoni.emailPlaceholder')}
-              autoComplete="username"
-              required
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="yomoni-password">
-              <LockSimple className="mr-1 inline-block size-4" />
-              {t('sync.yomoni.password')}
-            </Label>
-            <Input
-              id="yomoni-password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-            />
-          </div>
-          <Button
-            type="submit"
-            disabled={connectMutation.isPending || !email.trim() || !password}
-            className="w-full"
-          >
-            {connectMutation.isPending && <CircleNotch className="size-4 animate-spin" />}
-            {t(needsReauth ? 'sync.yomoni.reconnect' : 'sync.yomoni.connect')}
-          </Button>
-        </CardContent>
-      </Card>
+      </Text>
+      <ConnectorField
+        id="yomoni-email" kind="email" label={t('sync.yomoni.email')}
+        placeholder={t('sync.yomoni.emailPlaceholder')} value={email} onChange={setEmail}
+      />
+      <ConnectorField
+        id="yomoni-password" kind="password" label={t('sync.yomoni.password')}
+        value={password} onChange={setPassword}
+      />
+      <ConnectorSubmit
+        busy={connectMutation.isPending} disabled={!email.trim() || !password}
+        label={t(needsReauth ? 'sync.yomoni.reconnect' : 'sync.yomoni.connect')}
+      />
     </form>
   )
 
-  const disconnectButton = (
-    <Button
-      variant="destructive"
-      onClick={() => setShowDisconnectConfirm(true)}
-      disabled={disconnectMutation.isPending}
-    >
-      <SignOut className="size-4" />
-      {t('sync.yomoni.disconnect')}
-    </Button>
-  )
-
   return (
-    <div className="space-y-6">
-      <p className="mx-auto max-w-lg text-sm text-muted-foreground">{t('sync.yomoni.intro')}</p>
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus
+        connected={isConnected}
+        activeLabel={t('sync.yomoni.connected')}
+        attention={!isConnected ? undefined
+          : needsReauth ? { label: t('sync.yomoni.statusReauth'), severity: 'warning' }
+            : lastSyncFailed ? { label: t('sync.yomoni.statusError'), severity: 'error' } : undefined}
+        scope={t('sync.yomoni.intro')}
+      >
+        {isConnected && status && (
+          <ConnectorNote>
+            {status.lastSyncedAt
+              ? `${t('common.labelColon', { label: t('sync.yomoni.lastSync') })} ${formatDateTime(status.lastSyncedAt)}`
+              : t('sync.yomoni.neverSynced')}
+          </ConnectorNote>
+        )}
+      </ConnectorStatus>
 
-      {isConnected && status && (
-        <Card size="sm">
-          <CardContent className="flex items-center justify-between">
-            <div className="flex flex-wrap items-center gap-3">
-              {needsReauth ? (
-                <Badge className="bg-destructive/10 text-destructive">{t('sync.yomoni.statusReauth')}</Badge>
-              ) : lastSyncFailed ? (
-                <Badge className="bg-destructive/10 text-destructive">{t('sync.yomoni.statusError')}</Badge>
-              ) : (
-                <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                  {t('sync.yomoni.connected')}
-                </Badge>
-              )}
-              {status.lastSyncedAt ? (
-                <span className="text-xs text-muted-foreground">
-                  {t('common.labelColon', { label: t('sync.yomoni.lastSync') })} {formatDateTime(status.lastSyncedAt)}
-                </span>
-              ) : (
-                <span className="text-xs text-muted-foreground">{t('sync.yomoni.neverSynced')}</span>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {error && (
-        <Card size="sm" className="border-destructive/30">
-          <CardContent className="flex items-center gap-3">
-            <Warning className="size-5 shrink-0 text-destructive" />
-            <p className="flex-1 text-sm text-destructive">{error}</p>
-          </CardContent>
-        </Card>
-      )}
-
-      {isConnected && !needsReauth && (
-        <div className="flex flex-wrap gap-3">
-          <Button
-            onClick={() => syncMutation.mutate(undefined, {
-              onSuccess: (result) => {
-                setError(null)
-                toast.success(t('sync.yomoni.syncedToast', { count: result.contracts }))
-              },
-              onError: (err: unknown) => setError(formatYomoniError(err, t, 'sync.yomoni.errors.syncFailed')),
-            })}
-            disabled={syncMutation.isPending}
-          >
-            {syncMutation.isPending ? (
-              <>
-                <CircleNotch className="size-4 animate-spin" />
-                {t('sync.yomoni.syncing')}
-              </>
-            ) : (
-              <>
-                <ArrowsClockwise className="size-4" />
-                {t('sync.yomoni.sync')}
-              </>
-            )}
-          </Button>
-          {disconnectButton}
-        </div>
-      )}
+      {error && <ConnectorErrorCard message={error} />}
 
       {(!isConnected || needsReauth) && loginForm}
 
-      {isConnected && needsReauth && <div className="mx-auto flex max-w-lg">{disconnectButton}</div>}
+      {isConnected && (
+        // Signing in again is the form's job; removing the connection stays possible meanwhile.
+        <ConnectorSessionActions
+          translationPrefix="sync.yomoni"
+          syncing={syncMutation.isPending}
+          disconnecting={disconnectMutation.isPending}
+          disconnectLabel={t('sync.yomoni.disconnect')}
+          onSync={needsReauth ? undefined : () => syncMutation.mutate(undefined, {
+            onSuccess: (result) => {
+              setError(null)
+              toast.success(t('sync.yomoni.syncedToast', { count: result.contracts }))
+            },
+            onError: (err: unknown) => setError(formatYomoniError(err, t, 'sync.yomoni.errors.syncFailed')),
+          })}
+          onDisconnect={() => setShowDisconnectConfirm(true)}
+        />
+      )}
 
-      <p className="mx-auto max-w-lg text-sm text-muted-foreground">{t('sync.yomoni.scopeNote')}</p>
+      <Text type="supporting" color="secondary">{t('sync.yomoni.scopeNote')}</Text>
 
       <ConfirmDialog
         open={showDisconnectConfirm}

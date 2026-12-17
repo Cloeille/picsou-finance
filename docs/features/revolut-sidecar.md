@@ -232,9 +232,13 @@ and while polling for approval; shared app initialization does not replace it.
 - `RevolutSession.java`; `backend-rs/migrations/V48__revolut_session.sql`, `V49__…credentials.sql`,
   `V161__revolut_session_member_cascade.sql` (and SQLite `V8__revolut_session_member_cascade.sql`,
   cascading `revolut_session` deletion when its owning `family_member` is removed).
-- `frontend/src/pages/sync/RevolutTab.tsx` — auto-sync tab (live phase → auto-confirm all, no selection).
+- `frontend/src/pages/sync/RevolutTab.tsx` — auto-sync tab (live phase → auto-confirm all, no selection),
+  built from the shared connector parts: it names an open session only, and the last sync is a line under it.
 - `frontend/src/components/sync/RevolutSelectionCard.tsx` — Add-account selection (only not-imported;
-  child-check implies parent-check). `features/sync/revolut-phase.ts` — shared phase and error labels.
+  child-check implies parent-check, unticking a wallet unticks its pockets). *Select all* is partly
+  ticked while some accounts are, and Import stays off until one is. The add-account wizard waits
+  for the Revolut status before it draws a way in, so the phone form never flashes before the
+  remembered-session button. `features/sync/revolut-phase.ts` — shared phase and error labels.
 - `frontend/src/features/sync/{api.ts,hooks.ts}` (`useSyncProgress`/`useStartRevolutSync`/`useConfirmRevolutSync`),
   `types/api.ts`, `components/shared/AddAccountModal.tsx` (RevolutWizard), `components/sync/SyncAllModal.tsx`.
 - `SyncAllModal` syncs a remembered Revolut session in place (discover → auto-confirm all discovered
@@ -467,6 +471,8 @@ Unattended: `SchedulerService.dailyBankSync → resyncIfSessionActive` → synch
 - `RevolutAdapterTest` (`403`/`424` mapping), `RevolutSyncServiceTest` (code + friendly message on
   `discover`/`sync`), `SyncProgressServiceTest` (`errorCode`), and `features/sync/revolut-phase.test.ts`
   plus `SyncAllModal.test.tsx` (translated captcha message, no countdown).
+- `RevolutSelectionCard.test.tsx` (pocket implies wallet, partly ticked *Select all*, no import with
+  nothing ticked) and `RevolutWizard.test.tsx` (no form before the status is known).
 - `RevolutSyncServiceTest.java` — sync mapping (pockets/vaults), IBAN dedup vs
   Enable Banking, transaction dedup, remembered-vs-not credentials, always-upsert session marker row.
 - `SyncServiceCurrencyMatchTest` persists synthetic Enable Banking accounts with a shared IBAN,

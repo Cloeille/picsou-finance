@@ -101,9 +101,10 @@ function stepIndex(step: ModalStep, institution: PickedInstitution | null): numb
  * ways that are not a connection (a property, an account kept by hand, an import from another
  * app) open their own forms from the first.
  *
- * The shell stays a Radix dialog while the connector panels inside it open Radix selects,
- * tooltips and confirmations: Astryx's dialog is a modal `<dialog>`, which makes the page outside
- * it inert, and those layers render in the page.
+ * An Astryx dialog: a modal `<dialog>` that leaves the page around it inert. The connector panels
+ * inside it draw their steps in place (a bank's keypad included), and the Radix layers still left
+ * (a remote browser view, a shadcn list) open inside the dialog element through
+ * `PortalContainerContext`, not behind it.
  */
 export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: AddAccountModalProps) {
   const { t } = useTranslation()
@@ -119,7 +120,7 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
     [defaultType],
   )
 
-  // The caller opens the dialog through `open`, which Radix never reports back through
+  // The caller opens the dialog through `open`, which the dialog never reports back through
   // onOpenChange: every opening starts from the source list, whatever step the last one closed on.
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {

@@ -1,18 +1,22 @@
-import { useRef, useState } from 'react'
-import { NativeSelect } from '@/components/shared/NativeSelect'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CheckCircle, CircleNotch, UploadSimple, X } from '@phosphor-icons/react'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Field } from '@astryxdesign/core/Field'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Icon } from '@astryxdesign/core/Icon'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Selector } from '@astryxdesign/core/Selector'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { ArrowLeft, FileText } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
-import { ACCOUNT_COLORS, ACCOUNT_TYPES, NON_LEDGER_ACCOUNT_TYPES, SUPPORTED_CURRENCIES } from '@/lib/constants'
+import { ACCOUNT_COLORS, ACCOUNT_TYPES, NON_LEDGER_ACCOUNT_TYPES, SUPPORTED_CURRENCIES, accountTypeLabelKey } from '@/lib/constants'
 import { extractErrorMessage } from '@/lib/errors'
 import { formatDate } from '@/lib/utils'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { AlertBanner } from '@/components/shared/AlertBanner'
-import { Card, CardContent } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
+import { FileDropZone } from '@/components/shared/FileDropZone'
 import { useImportActualBudget, usePlanActualImport, usePreviewActualBudget } from '@/features/actual/hooks'
 import type {
   ActualAccountMapping,
@@ -33,7 +37,13 @@ import type { AccountType } from '@/types/api'
 const NON_LEDGER_TYPES: AccountType[] = [...NON_LEDGER_ACCOUNT_TYPES, 'LOAN']
 const LEDGER_ACCOUNT_TYPES = ACCOUNT_TYPES.filter(({ value }) => !NON_LEDGER_TYPES.includes(value))
 const RESULT_KEYS = ['accountsCreated', 'accountsMapped', 'accountsSkipped', 'categoriesCreated', 'transactionsImported', 'transactionsSkipped', 'transactionsDeleted', 'transactionsMoved'] as const
-const SELECT_CLASS = 'h-10 w-full rounded-md border border-input bg-background px-4 text-sm text-foreground [color-scheme:light] dark:[color-scheme:dark]'
+const ACCOUNT_ACTIONS: { value: ActualAccountMapping['action']; labelKey: string }[] = [
+  { value: 'SKIP', labelKey: 'sync.actual.skip' },
+  { value: 'MAP_EXISTING', labelKey: 'sync.actual.mapExisting' },
+  { value: 'CREATE_NEW', labelKey: 'sync.actual.createNew' },
+]
+/** Names the field's 100-character limit, which Astryx's TextInput takes through its rest props. */
+const NAME_LIMIT = { maxLength: 100 } as Record<string, unknown>
 
 function isPreview(data: unknown): data is ActualPreviewResponse {
   const value = data as Partial<ActualPreviewResponse> | null
@@ -98,9 +108,7 @@ export function ActualBudgetTab() {
   const previewMutation = usePreviewActualBudget()
   const planMutation = usePlanActualImport()
   const importMutation = useImportActualBudget()
-  const fileInputRef = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
-  const [dragOver, setDragOver] = useState(false)
   const [preview, setPreview] = useState<ActualPreviewResponse | null>(null)
   const [currency, setCurrency] = useState('EUR')
   const [accountMappings, setAccountMappings] = useState<ActualAccountMapping[]>([])
@@ -213,7 +221,6 @@ export function ActualBudgetTab() {
     setCategoryMappings([])
     setResult(null)
     setError(null)
-    if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
   const hasWork = accountMappings.some((mapping) => mapping.action !== 'SKIP')
@@ -223,285 +230,346 @@ export function ActualBudgetTab() {
     && categoryMappings.every((mapping) =>
       mapping.action === 'UNCATEGORIZED'
       || (mapping.action === 'MAP_EXISTING' ? mapping.targetCategoryId != null : !!mapping.name?.trim()))
+  const held = !hasWork || !mappingsValid
   const accountNames = new Map(preview?.accounts.map((account) => [account.sourceId, account.name]))
 
   return (
-    <div className="space-y-6">
-      {error && (
-        <AlertBanner variant="roomy" role="alert" icon={<X className="size-4 shrink-0" />}>{error}</AlertBanner>
-      )}
+    <div className="flex flex-col gap-5">
+      {error && <Banner status="error" role="alert" title={error} />}
 
       {!preview && !result && (
-        <div className="mx-auto max-w-xl space-y-4">
-          <div
-            className={`flex flex-col items-center justify-center gap-4 rounded-xl border-2 border-dashed p-10 text-center ${dragOver ? 'border-primary bg-primary/5' : 'border-muted-foreground/25'}`}
-            onDragOver={(event) => { event.preventDefault(); setDragOver(true) }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={(event) => { event.preventDefault(); setDragOver(false); selectFile(event.dataTransfer.files[0]) }}
-          >
-            <UploadSimple className="size-6 text-muted-foreground" />
-            <div>
-              <p className="font-medium">{t('sync.actual.upload')}</p>
-              <p className="mt-1 text-sm text-muted-foreground">{t('sync.actual.uploadHint')}</p>
-            </div>
-            <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={busy}>
-              <UploadSimple />
-              {t('sync.actual.chooseFile')}
-            </Button>
-            <input
-              ref={fileInputRef}
-              aria-label={t('sync.actual.file')}
-              type="file"
-              accept=".zip,.sqlite,application/zip"
-              className="hidden"
-              disabled={busy}
-              onChange={(event) => selectFile(event.target.files?.[0])}
-            />
-          </div>
-          {file && <p className="text-sm text-muted-foreground">{file.name}</p>}
-          <Button className="w-full" onClick={handlePreview} disabled={!file || busy}>
-            {previewMutation.isPending && <CircleNotch className="size-4 animate-spin" />}
-            {t('sync.actual.preview')}
-          </Button>
+        <div className="flex flex-col gap-4">
+          <FileDropZone
+            title={t('sync.actual.upload')}
+            hint={t('sync.actual.uploadHint')}
+            chooseLabel={t('sync.actual.chooseFile')}
+            accept=".zip,.sqlite,application/zip"
+            inputLabel={t('sync.actual.file')}
+            disabled={busy}
+            onFile={selectFile}
+          />
+          {file && (
+            <span className="flex min-w-0 items-center gap-2">
+              <span aria-hidden className="flex shrink-0 text-muted-foreground"><Icon icon={FileText} size="sm" /></span>
+              <Text maxLines={1}>{file.name}</Text>
+            </span>
+          )}
+          <Button
+            label={t('sync.actual.preview')}
+            variant="primary"
+            width="100%"
+            isLoading={previewMutation.isPending}
+            isDisabled={!file || busy}
+            onClick={() => void handlePreview()}
+          />
         </div>
       )}
 
       {preview && !result && (
-        <div className="space-y-5">
-          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-sm text-muted-foreground">
-              {t('sync.actual.previewSummary', {
-                accounts: preview.accounts.length,
-                categories: preview.categories.length,
-                transactions: preview.totalTransactions,
-              })}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" onClick={reset} disabled={busy}>{t('sync.actual.restart')}</Button>
-              <Button onClick={reviewImport} disabled={busy || !hasWork || !mappingsValid}>
-                {planMutation.isPending && <CircleNotch className="size-4 animate-spin" />}
-                {t('sync.actual.import')}
-              </Button>
-            </div>
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-1">
+            <Text>{t('sync.actual.summary', { count: preview.totalTransactions })}</Text>
+            {preview.transferTransactions > 0 && (
+              <p role="status">
+                <Text type="supporting" color="secondary">
+                  {t('sync.actual.transfersNeutral', { count: preview.transferTransactions })}
+                </Text>
+              </p>
+            )}
+            {preview.currency && (
+              <Text type="supporting" color="secondary">
+                {t('common.labelColon', { label: t('sync.actual.currency') })} {preview.currency}
+              </Text>
+            )}
           </div>
 
-          {preview.transferTransactions > 0 && (
-            <p role="status" className="rounded-lg bg-muted px-4 py-3 text-sm">
-              {t('sync.actual.transfersNeutral', { count: preview.transferTransactions })}
-            </p>
+          {/* A budget that records no currency is asked for one: it sets the new accounts' and
+              narrows the accounts offered for matching. */}
+          {!preview.currency && (
+            <Selector
+              id="actual-currency"
+              label={t('sync.actual.currency')}
+              description={t('sync.actual.currencyHint')}
+              options={SUPPORTED_CURRENCIES.map((code) => ({ value: code, label: code }))}
+              value={currency}
+              onChange={changeCurrency}
+              presentation="adaptive"
+              width="100%"
+            />
           )}
 
-          {preview.currency ? (
-            <p className="text-sm">
-              <span className="text-muted-foreground">{t('sync.actual.currency')} · </span>
-              <span className="font-medium">{preview.currency}</span>
-            </p>
-          ) : (
-            <div className="max-w-xs space-y-1">
-              <Label htmlFor="actual-currency">{t('sync.actual.currency')}</Label>
-              <NativeSelect id="actual-currency" className={SELECT_CLASS} value={currency} onChange={(event) => changeCurrency(event.target.value)}>
-                {SUPPORTED_CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
-              </NativeSelect>
-              <p className="text-sm text-muted-foreground">{t('sync.actual.currencyHint')}</p>
-            </div>
-          )}
-
-          <section className="space-y-3">
-            <h3 className="font-semibold">{t('sync.actual.accounts')}</h3>
-            {preview.accounts.map((account, index) => {
-              const mapping = accountMappings[index]
-              const compatible = compatibleAccounts(preview, account, currency)
-              return (
-                <Card key={account.sourceId} size="sm">
-                  <CardContent className="space-y-3 pt-0">
-                    <div className="flex items-center justify-between gap-3">
+          <section aria-labelledby="actual-accounts" className="flex flex-col gap-3">
+            <Heading level={2} id="actual-accounts">{t('sync.actual.accounts')}</Heading>
+            <Text color="secondary">{t('sync.actual.accountsIntro')}</Text>
+            <ul className="flex flex-col divide-y divide-border">
+              {preview.accounts.map((account, index) => {
+                const mapping = accountMappings[index]
+                const compatible = compatibleAccounts(preview, account, currency)
+                const actionId = `actual-action-${index}`
+                return (
+                  <li key={account.sourceId} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
+                    <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="truncate font-medium">{account.name}</p>
-                        <p className="text-sm text-muted-foreground">
-                          {account.transactionCount} {t('sync.actual.transactions')}
-                          {account.offBudget && ` · ${t('sync.actual.offBudget')}`}
-                          {account.closed && ` · ${t('sync.actual.closed')}`}
-                        </p>
+                        {/* Two lines before the cut: the name is what tells the rows apart. */}
+                        <Text weight="medium" display="block" maxLines={2}>{account.name}</Text>
+                        <Text type="supporting" color="secondary" display="block">
+                          {[
+                            t('sync.actual.operations', { count: account.transactionCount }),
+                            account.offBudget && t('sync.actual.offBudget'),
+                            account.closed && t('sync.actual.closed'),
+                          ].filter(Boolean).join(' · ')}
+                        </Text>
                       </div>
-                      <p className="shrink-0 text-sm font-medium text-foreground">{money.amount(account.balance, currency)}</p>
+                      <Text weight="semibold" hasTabularNumbers className="shrink-0">{money.amount(account.balance, currency)}</Text>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      {(['SKIP', 'MAP_EXISTING', 'CREATE_NEW'] as const).map((action) => (
-                        <Button
-                          key={action}
-                          size="sm"
-                          variant={mapping.action === action ? 'default' : 'outline'}
-                          onClick={() => updateAccount(index, { action })}
-                        >
-                          {t(`sync.actual.${action === 'SKIP' ? 'skip' : action === 'MAP_EXISTING' ? 'mapExisting' : 'createNew'}`)}
-                        </Button>
-                      ))}
-                    </div>
-                    {mapping.action === 'MAP_EXISTING' && (
-                      <NativeSelect
-                        aria-label={t('sync.actual.targetAccount', { name: account.name })}
-                        className={SELECT_CLASS}
-                        value={mapping.targetAccountId ?? ''}
-                        onChange={(event) => updateAccount(index, { targetAccountId: event.target.value ? Number(event.target.value) : undefined })}
+
+                    <Field
+                      label={t('sync.actual.accountAction', { name: account.name })}
+                      isLabelHidden
+                      inputID={actionId}
+                      labelID={`${actionId}-label`}
+                      isGroupLabel
+                    >
+                      <SegmentedControl
+                        id={actionId}
+                        label={t('sync.actual.accountAction', { name: account.name })}
+                        value={mapping.action}
+                        onChange={(value) => updateAccount(index, { action: value as ActualAccountMapping['action'] })}
+                        layout="fill"
                       >
-                        <option value="">{t('sync.actual.chooseAccount')}</option>
-                        {compatible.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.currency})</option>)}
-                      </NativeSelect>
+                        {ACCOUNT_ACTIONS.map(({ value, labelKey }) => (
+                          <SegmentedControlItem key={value} value={value} label={t(labelKey)} />
+                        ))}
+                      </SegmentedControl>
+                    </Field>
+
+                    {mapping.action === 'MAP_EXISTING' && (
+                      <Selector
+                        id={`actual-target-${index}`}
+                        label={t('sync.actual.targetAccount')}
+                        placeholder={t('sync.actual.chooseAccount')}
+                        options={compatible.map((item) => ({
+                          value: String(item.id),
+                          label: item.name,
+                          // On a line of its own: the kind and the balance tell apart two accounts
+                          // of the same name, and a phone would cut a long line.
+                          description: `${t(accountTypeLabelKey(item.type))} · ${money.amount(item.currentBalance, item.currency)}`,
+                        }))}
+                        value={mapping.targetAccountId != null ? String(mapping.targetAccountId) : undefined}
+                        onChange={(value) => updateAccount(index, { targetAccountId: value ? Number(value) : undefined })}
+                        description={account.importedAccountId != null && mapping.targetAccountId === account.importedAccountId
+                          ? t('sync.actual.previouslyImported')
+                          : undefined}
+                        presentation="adaptive"
+                        width="100%"
+                      />
                     )}
-                    {mapping.action === 'MAP_EXISTING' && account.importedAccountId != null
-                      && mapping.targetAccountId === account.importedAccountId && (
-                      <p className="text-sm text-muted-foreground">{t('sync.actual.previouslyImported')}</p>
-                    )}
+
                     {mapping.action === 'CREATE_NEW' && mapping.newAccount && (
                       <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="space-y-1">
-                          <Label htmlFor={`actual-account-name-${index}`}>{t('sync.actual.accountName')}</Label>
-                          <Input
-                            id={`actual-account-name-${index}`}
-                            maxLength={100}
-                            value={mapping.newAccount.name}
-                            onChange={(event) => updateAccount(index, { newAccount: { ...mapping.newAccount!, name: event.target.value } })}
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <Label htmlFor={`actual-account-type-${index}`}>{t('sync.actual.accountType')}</Label>
-                          <NativeSelect
-                            id={`actual-account-type-${index}`}
-                            className={SELECT_CLASS}
-                            value={mapping.newAccount.type}
-                            onChange={(event) => updateAccount(index, { newAccount: { ...mapping.newAccount!, type: event.target.value as AccountType } })}
-                          >
-                            {LEDGER_ACCOUNT_TYPES.map((type) => <option key={type.value} value={type.value}>{t(type.labelKey)}</option>)}
-                          </NativeSelect>
-                        </div>
+                        <TextInput
+                          {...NAME_LIMIT}
+                          id={`actual-account-name-${index}`}
+                          label={t('sync.actual.accountName')}
+                          value={mapping.newAccount.name}
+                          onChange={(value) => updateAccount(index, { newAccount: { ...mapping.newAccount!, name: value } })}
+                        />
+                        <Selector
+                          id={`actual-account-type-${index}`}
+                          label={t('sync.actual.accountType')}
+                          options={LEDGER_ACCOUNT_TYPES.map((type) => ({ value: type.value, label: t(type.labelKey) }))}
+                          value={mapping.newAccount.type}
+                          onChange={(value) => updateAccount(index, { newAccount: { ...mapping.newAccount!, type: value as AccountType } })}
+                          presentation="adaptive"
+                          width="100%"
+                        />
                       </div>
                     )}
-                  </CardContent>
-                </Card>
-              )
-            })}
+                  </li>
+                )
+              })}
+            </ul>
           </section>
 
-          <section className="space-y-3">
-            <h3 className="font-semibold">{t('sync.actual.categories')}</h3>
-            {preview.categories.map((category, index) => {
-              const mapping = categoryMappings[index]
-              const kind = category.income ? 'INCOME' : 'EXPENSE'
-              return (
-                <Card key={category.sourceId} size="sm">
-                  <CardContent className="space-y-3 pt-0">
-                    <div>
-                      <p className="font-medium">{category.name}</p>
-                      <p className="text-sm text-muted-foreground">
-                        {category.groupName && `${category.groupName} · `}
-                        {t(category.income ? 'sync.actual.income' : 'sync.actual.expense')} · {category.transactionCount} {t('sync.actual.transactions')}
-                      </p>
+          <section aria-labelledby="actual-categories" className="flex flex-col gap-3">
+            <Heading level={2} id="actual-categories">{t('sync.actual.categories')}</Heading>
+            <Text color="secondary">{t('sync.actual.categoriesIntro')}</Text>
+            <ul className="flex flex-col divide-y divide-border">
+              {preview.categories.map((category, index) => {
+                const mapping = categoryMappings[index]
+                const kind = category.income ? 'INCOME' : 'EXPENSE'
+                return (
+                  <li key={category.sourceId} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <Text weight="medium" display="block" maxLines={2}>{category.name}</Text>
+                      <Text type="supporting" color="secondary" display="block">
+                        {[
+                          category.groupName,
+                          t(category.income ? 'sync.actual.income' : 'sync.actual.expense'),
+                          t('sync.actual.operations', { count: category.transactionCount }),
+                        ].filter(Boolean).join(' · ')}
+                      </Text>
                     </div>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      <NativeSelect
-                        aria-label={t('sync.actual.categoryAction', { name: category.name })}
-                        className={SELECT_CLASS}
+                    {/* The row names the category: its fields need no visible label of their own. */}
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Selector
+                        id={`actual-category-action-${index}`}
+                        label={t('sync.actual.categoryAction', { name: category.name })}
+                        isLabelHidden
+                        options={[
+                          { value: 'CREATE_NEW', label: t('sync.actual.createCategory') },
+                          { value: 'MAP_EXISTING', label: t('sync.actual.mapExistingCategory') },
+                          { value: 'UNCATEGORIZED', label: t('sync.actual.uncategorized') },
+                        ]}
                         value={mapping.action}
-                        onChange={(event) => {
-                          const action = event.target.value as ActualCategoryMapping['action']
-                          updateCategory(index, { action, targetCategoryId: undefined, name: mapping.name ?? category.name.slice(0, 100) })
-                        }}
-                      >
-                        <option value="CREATE_NEW">{t('sync.actual.createCategory')}</option>
-                        <option value="MAP_EXISTING">{t('sync.actual.mapExistingCategory')}</option>
-                        <option value="UNCATEGORIZED">{t('sync.actual.uncategorized')}</option>
-                      </NativeSelect>
+                        onChange={(value) => updateCategory(index, {
+                          action: value as ActualCategoryMapping['action'],
+                          targetCategoryId: undefined,
+                          name: mapping.name ?? category.name.slice(0, 100),
+                        })}
+                        presentation="adaptive"
+                        width="100%"
+                      />
                       {mapping.action === 'CREATE_NEW' && (
-                        <Input
-                          aria-label={t('sync.actual.categoryName', { name: category.name })}
-                          maxLength={100}
+                        <TextInput
+                          {...NAME_LIMIT}
+                          id={`actual-category-name-${index}`}
+                          label={t('sync.actual.categoryName', { name: category.name })}
+                          isLabelHidden
                           value={mapping.name ?? ''}
-                          onChange={(event) => updateCategory(index, { name: event.target.value })}
+                          onChange={(value) => updateCategory(index, { name: value })}
                         />
                       )}
                       {mapping.action === 'MAP_EXISTING' && (
-                        <NativeSelect
-                          aria-label={t('sync.actual.targetCategory', { name: category.name })}
-                          className={SELECT_CLASS}
-                          value={mapping.targetCategoryId ?? ''}
-                          onChange={(event) => updateCategory(index, { targetCategoryId: event.target.value ? Number(event.target.value) : undefined })}
-                        >
-                          <option value="">{t('sync.actual.chooseCategory')}</option>
-                          {preview.existingCategories
+                        <Selector
+                          id={`actual-category-target-${index}`}
+                          label={t('sync.actual.targetCategory', { name: category.name })}
+                          isLabelHidden
+                          placeholder={t('sync.actual.chooseCategory')}
+                          options={preview.existingCategories
                             .filter((item) => item.kind === kind && !item.archived)
-                            .map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                        </NativeSelect>
+                            .map((item) => ({ value: String(item.id), label: item.name }))}
+                          value={mapping.targetCategoryId != null ? String(mapping.targetCategoryId) : undefined}
+                          onChange={(value) => updateCategory(index, { targetCategoryId: value ? Number(value) : undefined })}
+                          presentation="adaptive"
+                          width="100%"
+                        />
                       )}
                     </div>
-                  </CardContent>
-                </Card>
-              )
-            })}
+                  </li>
+                )
+              })}
+            </ul>
           </section>
 
-          <section className="space-y-3">
-            <h3 className="font-semibold">{t('sync.actual.sampleTransactions')}</h3>
-            {preview.sampleTransactions.map((transaction) => (
-              <Card key={transaction.sourceId} size="sm">
-                <CardContent className="grid gap-1 pt-0 sm:grid-cols-[minmax(0,1fr)_auto]">
-                  <div>
-                    <p className="font-medium">
-                      {transaction.payee || t('sync.actual.noPayee')}
-                      {transaction.kind === 'TRANSFER' && <Badge variant="secondary" className="ml-2">{t('sync.actual.transfer')}</Badge>}
-                      {transaction.kind === 'STARTING_BALANCE' && <Badge variant="secondary" className="ml-2">{t('sync.actual.startingBalance')}</Badge>}
-                    </p>
-                    {transaction.notes && <p className="text-sm text-muted-foreground">{transaction.notes}</p>}
-                    <p className="text-sm text-muted-foreground">
+          <section aria-labelledby="actual-samples" className="flex flex-col gap-3">
+            <Heading level={2} id="actual-samples">{t('sync.actual.sampleTransactions')}</Heading>
+            <ul className="flex flex-col divide-y divide-border">
+              {preview.sampleTransactions.map((transaction) => (
+                <li key={transaction.sourceId} className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                  <div className="flex min-w-0 flex-col items-start">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <Text weight="medium">{transaction.payee || t('sync.actual.noPayee')}</Text>
+                      {/* Said once, beside the payee: these rows never count as income or spending. */}
+                      {transaction.kind === 'TRANSFER' && <Badge label={t('sync.actual.transfer')} />}
+                      {transaction.kind === 'STARTING_BALANCE' && <Badge label={t('sync.actual.startingBalance')} />}
+                    </span>
+                    {transaction.notes && <Text type="supporting" color="secondary" display="block">{transaction.notes}</Text>}
+                    <Text type="supporting" color="secondary" display="block">
                       {formatDate(transaction.date)} · {accountNames.get(transaction.accountSourceId)}
-                    </p>
+                    </Text>
                   </div>
-                  <p className="text-sm font-medium text-foreground sm:text-right">{money.amount(transaction.amount, currency)}</p>
-                </CardContent>
-              </Card>
-            ))}
+                  <Text hasTabularNumbers className="shrink-0">{money.amount(transaction.amount, currency)}</Text>
+                </li>
+              ))}
+            </ul>
           </section>
+
+          {/* Why Import is off, said where the member looks for the button. */}
+          {held && (
+            <Text type="supporting" color="secondary">
+              {t(!hasWork ? 'sync.actual.nothingToImport' : 'sync.actual.incomplete')}
+            </Text>
+          )}
+
+          {/* After the review, where it ends, as the Finary and HomeBank imports. */}
+          <div className="flex justify-between gap-2">
+            <Button
+              label={t('sync.actual.restart')}
+              icon={<Icon icon={ArrowLeft} />}
+              variant="secondary"
+              isDisabled={busy}
+              onClick={reset}
+            />
+            <Button
+              label={t('sync.actual.import')}
+              variant="primary"
+              isLoading={planMutation.isPending}
+              isDisabled={busy || held}
+              onClick={() => void reviewImport()}
+            />
+          </div>
         </div>
       )}
 
       {result && (
-        <div className="mx-auto max-w-lg space-y-5">
-          <div className="grid grid-cols-2 gap-3">
+        <div className="flex flex-col gap-5">
+          {/* Counts, not money: one ink for all, the labels say which is which. Rows rather than
+              tiles, so a label that wraps on a phone never pushes its number out of line. */}
+          <dl className="flex flex-col divide-y divide-border">
             {RESULT_KEYS.map((key) => (
-              <div key={key} className="rounded-xl bg-muted/50 p-4 text-center">
-                <p className="text-2xl font-semibold">{result[key]}</p>
-                <p className="mt-1 text-sm text-muted-foreground">{t(`sync.actual.${key}`)}</p>
+              <div key={key} className="flex items-baseline justify-between gap-3 py-2 first:pt-0">
+                <dt><Text color="secondary">{t(`sync.actual.${key}`)}</Text></dt>
+                <dd><Text weight="semibold" hasTabularNumbers>{result[key]}</Text></dd>
               </div>
             ))}
-          </div>
+          </dl>
+          {/* Information, not an alarm: nothing was changed for these rows. */}
           {result.warnings.map((warning) => (
-            <p key={warning.reason} role="status" className="rounded-lg bg-muted px-4 py-3 text-sm">
-              {warningText(warning)}
+            <p key={warning.reason} role="status">
+              <Text type="supporting" color="secondary">{warningText(warning)}</Text>
             </p>
           ))}
-          <div className="flex justify-center">
-            <Button onClick={reset}>
-              <CheckCircle />
-              {t('sync.actual.done')}
-            </Button>
+          <div>
+            <Button label={t('sync.actual.done')} variant="primary" onClick={reset} />
           </div>
         </div>
       )}
 
+      {/* The button names what it does, as the one that opened the dialog. */}
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         title={t('sync.actual.confirmTitle')}
-        description={plan ? [
-          ...(plan.largeDeletion ? [t('sync.actual.largeDeletion', { count: plan.transactionsToDelete })] : []),
-          t('sync.actual.planSummary', {
-            added: plan.transactionsToAdd,
-            deleted: plan.transactionsToDelete,
-            moved: plan.transactionsToMove,
-          }),
-          ...plan.warnings.map(warningText),
-          t('sync.actual.confirmDescription'),
-        ].join(' ') : ''}
-        confirmLabel={t('common.confirm')}
+        // What the answer rests on: the warning when the import erases much of a ledger, then the
+        // dry run's figures. The rows kept aside and the rules behind it all follow the phrase field.
+        description={plan ? (
+          <>
+            {plan.largeDeletion && (
+              <Banner
+                status="warning"
+                title={t('sync.actual.largeDeletionTitle')}
+                description={t('sync.actual.largeDeletion', { count: plan.transactionsToDelete })}
+              />
+            )}
+            <Text display="block">
+              {t('sync.actual.planSummary', {
+                added: plan.transactionsToAdd,
+                deleted: plan.transactionsToDelete,
+                moved: plan.transactionsToMove,
+              })}
+            </Text>
+          </>
+        ) : ''}
+        details={plan && (
+          <>
+            {plan.warnings.map((warning) => (
+              <Text key={warning.reason} type="supporting" color="secondary" display="block">{warningText(warning)}</Text>
+            ))}
+            <Text type="supporting" color="secondary" display="block">{t('sync.actual.confirmDescription')}</Text>
+          </>
+        )}
+        confirmLabel={t('sync.actual.import')}
         onConfirm={executeImport}
         loading={importMutation.isPending}
         variant={plan?.largeDeletion ? 'destructive' : 'default'}

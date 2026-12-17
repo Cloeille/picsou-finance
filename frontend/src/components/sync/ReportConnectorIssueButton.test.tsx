@@ -239,7 +239,7 @@ describe('ReportConnectorIssueButton', () => {
 
     renderWithQuery(<BankSyncTab />)
     const bankLabel = await screen.findByText('Compte Courant Joint')
-    const row = bankLabel.closest('[data-slot="card"]') as HTMLElement
+    const row = bankLabel.closest('li') as HTMLElement
 
     fireEvent.click(within(row).getByRole('button', { name: 'sync.reportProblem.action' }))
     const href = screen.getByRole('link', { name: 'sync.reportProblem.openGithub' }).getAttribute('href') ?? ''

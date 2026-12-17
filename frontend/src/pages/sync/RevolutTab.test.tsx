@@ -185,7 +185,7 @@ describe('RevolutTab', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'sync.revolut.forget' }))
 
     await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/revolut/session'))
-    expect(await screen.findByText('sync.revolut.notConnected')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('sync.revolut.connected')).toBeNull())
     expect(screen.getByRole('button', { name: 'sync.revolut.webview.connect' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'sync.revolut.sync' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'sync.revolut.webview.reconnect' })).toBeNull()
@@ -228,7 +228,7 @@ describe('RevolutTab', () => {
       await screen.findByText('sync.revolut.errors.authAttemptExpired', {}, { timeout: 5000 }),
     ).toBeInTheDocument()
     expect(screen.queryByText('Revolut sign-in attempt expired')).toBeNull()
-    expect(await screen.findByText('sync.revolut.notConnected')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('sync.revolut.connected')).toBeNull())
     expect(screen.getByRole('button', { name: 'sync.revolut.webview.connect' })).toBeInTheDocument()
   })
 
@@ -274,7 +274,7 @@ describe('RevolutTab', () => {
 
     expect(await screen.findByText('sync.revolut.errors.authAttemptExpired')).toBeInTheDocument()
     expect(screen.queryByText('Revolut sign-in attempt expired')).toBeNull()
-    expect(await screen.findByText('sync.revolut.notConnected')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('sync.revolut.connected')).toBeNull())
 
     fireEvent.click(screen.getByRole('button', { name: 'sync.revolut.webview.connect' }))
     expect(await screen.findByText('WebView bridge unavailable')).toBeInTheDocument()
@@ -337,6 +337,6 @@ describe('RevolutTab', () => {
     expect(
       await screen.findByText('sync.revolut.errors.sessionExpired', {}, { timeout: 5000 }),
     ).toBeInTheDocument()
-    expect(await screen.findByText('sync.revolut.notConnected')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('sync.revolut.connected')).toBeNull())
   })
 })

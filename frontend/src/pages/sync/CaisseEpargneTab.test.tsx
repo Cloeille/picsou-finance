@@ -234,29 +234,29 @@ describe('CaisseEpargneTab', () => {
     it('Clear empties the entry', async () => {
       await openKeypad()
       pressKeys(1, 2, 3, 4, 5, 6)
-      expect(validateButton()).toBeEnabled()
+      expect(validateButton()).not.toHaveAttribute('aria-disabled', 'true')
 
       fireEvent.click(screen.getByText('sync.caisseEpargne.keypad.clear'))
 
       expect(dots().querySelectorAll('[data-dot]')).toHaveLength(0)
-      expect(validateButton()).toBeDisabled()
+      expect(validateButton()).toHaveAttribute('aria-disabled', 'true')
     })
 
     it('enables Validate only for 6 to 12 clicks', async () => {
       await openKeypad()
-      expect(validateButton()).toBeDisabled()
+      expect(validateButton()).toHaveAttribute('aria-disabled', 'true')
 
       pressKeys(0, 1, 2, 3, 4)
-      expect(validateButton()).toBeDisabled()
+      expect(validateButton()).toHaveAttribute('aria-disabled', 'true')
       pressKeys(5)
-      expect(validateButton()).toBeEnabled()
+      expect(validateButton()).not.toHaveAttribute('aria-disabled', 'true')
       pressKeys(6, 7, 8, 9, 0, 1)
       expect(dots().querySelectorAll('[data-dot]')).toHaveLength(12)
-      expect(validateButton()).toBeEnabled()
+      expect(validateButton()).not.toHaveAttribute('aria-disabled', 'true')
 
       pressKeys(2)
       expect(dots().querySelectorAll('[data-dot]')).toHaveLength(12)
-      expect(validateButton()).toBeEnabled()
+      expect(validateButton()).not.toHaveAttribute('aria-disabled', 'true')
     })
 
     it('counts down from expiresInSeconds', async () => {

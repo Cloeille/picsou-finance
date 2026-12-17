@@ -1,0 +1,1 @@
+- Adding Revolut with remembered credentials no longer shows the phone and passcode form for a moment before the sync button.

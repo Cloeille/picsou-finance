@@ -39,7 +39,8 @@ than stack two.
 - `frontend/src/components/sync/ChooseAccounts.tsx` — the last step's list of new accounts with their switches, shared with `BankSyncTab`'s return from the bank
 - `frontend/src/pages/accounts/AccountsPage.tsx` — wires `AddAccountModal` for create, keeps `AccountForm` for edit
 - `frontend/src/features/sync/hooks.ts` — all sync mutation hooks reused by the wizards (built on `useInvalidatingMutation`)
-- `frontend/src/components/ui/input-otp.tsx` — shadcn InputOTP component (installed for TR PIN and verification code)
+- `frontend/src/components/sync/ConnectorControls.tsx` — the panels' shared pieces: field, submit, session actions, status head, waiting step
+- `frontend/src/components/sync/ConnectorKeypad.tsx` — a bank's virtual keypad, drawn where the sign-in form was
 
 ### Components shared with the Sync page
 
@@ -49,15 +50,15 @@ The modal and the `/sync` tabs render the same components, so a fix lands on bot
 |---|---|---|
 | `features/sync/connector-catalog.ts` (`CONNECTOR_CATALOG`, `ADD_ACCOUNT_SOURCES`, `ADD_ACCOUNT_GROUPS`, `matchesConnectorSearch`) | grouped source list + search | grouped connector list + search |
 | `components/sync/ChooseAccounts.tsx` | the Accounts step | `BankSyncTab` after `/sync/callback` |
-| `components/sync/*Panel.tsx` (IBKR, SimpleFIN, Wise, Bourso, Caisse d'Epargne, Banque Populaire, Bourse Direct, DEGIRO, Amundi, Fortuneo, Amex, CORUM, Sofidy) | `PANEL_STEPS` | the matching `*Tab` |
+| `components/sync/*Panel.tsx` (IBKR, SimpleFIN, Wise, Yomoni, Louve, Bourso, BNP Paribas, La Banque Postale, Caisse d'Epargne, Banque Populaire, CIC, Natixis, Bourse Direct, DEGIRO, Amundi, Fortuneo, Amex, CORUM, Sofidy) | `PANEL_STEPS` | the matching `*Tab`, in a card |
 | `components/sync/InstitutionSearch.tsx` | `BankWizard` (`layout="modal"`) | `BankSyncTab` (`layout="page"`) |
-| `components/sync/CryptoExchangeForm.tsx` | `ExchangeWizard` | `CryptoExchangeTab` |
-| `components/sync/CryptoWalletForm.tsx` | `WalletWizard` | `CryptoWalletTab` |
-| `components/sync/TradeRepublicLogin.tsx` (+ `MaskedOTPSlot.tsx`) | `TradeRepublicWizard` | `TradeRepublicTab` |
+| `components/sync/CryptoExchangeForm.tsx` (Astryx: exchange list, region list, secret with an eye) | `ExchangeWizard` | `CryptoExchangeTab` |
+| `components/sync/CryptoWalletForm.tsx` (Astryx: network segments, address, optional label) | `WalletWizard` | `CryptoWalletTab` |
+| `components/sync/TradeRepublicLogin.tsx` | `TradeRepublicWizard` | `TradeRepublicTab` |
 | `features/sync/use-revolut-discovery.ts` + `components/sync/RevolutCredentialsForm.tsx` | `RevolutWizard` | `RevolutTab` |
 | `features/sync/use-finary-import.ts` + `components/sync/FinaryImportSteps.tsx` | `FinaryWizard` | `FinaryTab` |
 
-What stays per screen: the Accounts step after `onSuccess` (modal; Revolut keeps its own success screen, since it imports through `RevolutSelectionCard`), the Cancel button (tab), the error banner style, and the way a Finary session is opened and re-synced (the modal checks TOTP after login; the tab uses auto-sync and can delete the connection). Revolut also differs in what happens to a finished discovery: the tab persists everything found, the modal offers only accounts not yet imported through `RevolutSelectionCard`.
+What stays per screen: the Accounts step after `onSuccess` (modal; Revolut keeps its own success screen, since it imports through `RevolutSelectionCard`), the Cancel button (tab), and the way a Finary session is opened and re-synced (the modal checks TOTP after login; the tab uses auto-sync and can delete the connection). Revolut also differs in what happens to a finished discovery: the tab persists everything found, the modal offers only accounts not yet imported through `RevolutSelectionCard`.
 
 ### Flow
 
@@ -92,10 +93,19 @@ says none came. A switch moves at once and moves back, with a toast, if the save
   quarters of a short screen). The list, a form and the accounts step each scroll inside it, so the
   dialog does not jump between steps or while searching.
 - **An Astryx `Dialog`** (576 px, `purpose="form"`) around `DialogLayout` with `fill`, and no
-  footer: each step carries its own buttons. The connector panels still use Radix selects and
-  tooltips. Inside Astryx's modal `<dialog>`, which sits in the top layer and leaves the page
-  inert, a Radix portal into `<body>` would open behind it; `DialogLayout` hands its `<dialog>` to
-  them through `PortalContainerContext` (`lib/portal-container.ts`), so they open inside it.
+  footer: each step carries its own buttons. Inside Astryx's modal `<dialog>`, which sits in the
+  top layer and leaves the page inert, a Radix portal into `<body>` would open behind it;
+  `DialogLayout` hands its `<dialog>` to the Radix layers still left (a sidecar's remote browser
+  view, the shadcn lists) through `PortalContainerContext` (`lib/portal-container.ts`), so they
+  open inside it.
+- **The connector panels are flat Astryx forms**: no card of their own, since the dialog is
+  already one (the Sync page puts the same panel in a card). The head names an open session, or
+  a sign-in the bank wants renewed, with a dot and a word; there is no "no session" badge, the
+  form below already says it. Each form has one primary button.
+- **A bank's keypad replaces the sign-in form** instead of opening a second dialog over this one
+  (`ConnectorKeypad`: BNP Paribas, La Banque Postale, Caisse d'Epargne, Banque Populaire). It
+  takes the focus on its title; Escape cancels it without closing the dialog, and the focus goes
+  back to the form.
 - **No search focus on a phone.** With a coarse pointer the title takes the focus, as Astryx does
   by default, instead of the search field, so the on-screen keyboard does not cover the list on
   arrival.
@@ -106,7 +116,7 @@ says none came. A switch moves at once and moves back, with a toast, if the save
 
 ### Error handling
 
-Each shared form owns its error state as a local `useState<string | null>` (the wallet and exchange forms, the bank wizard, Revolut). On mutation failure, the backend `detail` field is extracted (falling back to `err.message`, then a translated i18n key). In the modal, errors are shown in a dismissible red banner and cleared on the next attempt. On the Sync page the exchange form shows a plain banner and the wallet form reads the mutation's own error.
+Each shared form owns its error state as a local `useState<string | null>` (the wallet and exchange forms, the bank wizard, Revolut). On mutation failure, the backend `detail` field is extracted (falling back to `err.message`, then a translated i18n key). Errors show in the connector error card (`ConnectorErrorCard`: the message, its code, a way to report it and Try again, which clears it), in the modal and on the Sync page alike, and are cleared on the next attempt. The wallet form reads the mutation's own error. Finary uses the same card.
 
 The Trade Republic wizard follows the same state rules as the dedicated Sync
 page: initiation errors keep the phone/PIN form visible and clear any stale
@@ -212,7 +222,7 @@ without one. The modal does not redirect there: all wizards are inline.
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
 | Flows live in `components/sync/` and are shared with the tabs | One copy to fix; `variant` props keep each screen's look | A modal-only copy of each flow (what this replaced) |
-| `InputOTP` for TR PIN and verification code | shadcn component, consistent UX for digit-only inputs | Regular password input |
+| One masked field for a PIN or passcode, one digit field for a code | The same Astryx field as every other connector; a passcode reads as a password | Six boxes per code (`InputOTP`, what this replaced) |
 | `AccountForm` reused for manual | Already existed, handles validation; one form for create and edit | Inline form in the modal |
 | Per-wizard error state (no global overlay) | Global `isPending` unmounts the wizard, losing error state (React no-op on unmounted setter) | Global `onPending` callback |
 | `mutation.isPending` on buttons for loading | Keeps the wizard mounted throughout; spinner is inline on the submit button | Parent-level overlay |
@@ -233,8 +243,7 @@ assurance-vie and carries an opening date.
 ## Gotchas / Pitfalls
 
 - **Never replace wizard content with a parent-level overlay during mutations.** When the wizard unmounts and remounts after an error, any `setError(...)` called on the old instance is silently ignored by React 18. Each wizard must stay mounted while its mutation is in flight.
-- **`input-otp` package must be in root `node_modules`** — Vite resolves from the project root. If installed only in `frontend/`, it fails at runtime with "error loading dynamically imported module".
-- **Trade Republic PIN and verification code are 4 digits** — `maxLength` on `InputOTP` controls this.
+- **Trade Republic verification code length comes from `auth/initiate`** — 4 digits by text, 6 from an authenticator app; the field's `maxLength` follows it, and Connect stays disabled until the code is complete.
 - **Trade Republic initiation errors stay on credentials** — never move the
   wizard to the verification-code step unless `/tr/auth/initiate` returned a
   process id. TAN completion errors are the only errors that keep the code step
@@ -251,6 +260,8 @@ assurance-vie and carries an opening date.
   and the raw code appears in the output (issue #9).
 - `frontend/src/features/sync/connector-catalog.test.ts` — locale parity for all catalog keys, search parity between SyncPage and AddAccountModal, case-insensitive `"ibkr"` and alias keyword matching, the dialog's groups and the order of "Other ways".
 - `frontend/src/components/shared/DialogForm.test.tsx` — a Radix list opened in an Astryx dialog is drawn inside the dialog element.
+- `frontend/src/components/sync/ConnectorKeypad.test.tsx` — the keypad takes the focus, names keys by rank, cancels on Escape without the key reaching the dialog, gives the focus back to the form, and offers Validate and Clear only when they can act.
+- `frontend/src/components/sync/AmexPanel.test.tsx` — a remote browser view opens inside the dialog the panel sits in.
 - `frontend/src/components/shared/AddAccountModal.test.tsx` — Trade Republic, exchange, bank and Finary wizard cases; every panel connector goes to the Accounts step with only its new account, and Done closes; the switch's immediate move and its revert on failure; the wait for accounts still importing; the grouped list, descriptions on "Other ways" only, the European bank search row, the authorize screen before any link request, the stepper's step, reopening at the list, focus on open with a mouse and on a phone, kept in the bank search and on the title of a step without a field, the desktop app's unavailable rows; the manual entry keeps what was typed and says a refused creation in the form, and closes on a loan whose terms failed to save, with the toast that says where to enter them.
 - `frontend/src/components/shared/AccountForm.test.tsx` — the bank picked or typed, the types grouped by asset group, a Gulf currency, a card's amount owed, the insurer list, the manual and take-over cases, a balance typed with a comma, a negative balance, a missing or too-long name and a rate above 100 % each said on their field, and the error the caller passes shown in the open form.
 - `frontend/src/pages/accounts/AccountDetailPage.test.tsx` (`edit form`) — a refused edit is given to the open form, and forgotten once it closes.

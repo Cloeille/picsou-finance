@@ -229,6 +229,12 @@
     outline-offset: 2px;
     box-shadow: 0 0 0 4px color-mix(in oklab, var(--ring) 20%, transparent);
   }
+  /* A heading with tabIndex -1 is where the focus lands when a step replaces what held it (a
+     bank's keypad in place of its form): a landing point for a screen reader, not a control, so
+     the browser's own ring stays off it, as Astryx keeps it off a dialog's title. */
+  :where(h1, h2, h3, h4, h5, h6)[tabindex="-1"]:focus {
+    outline: none;
+  }
   /* An Astryx text field shows its focus on the box around the input (an inset ring, or the search
      row of a Selector) and drops the outline above from its own layer; the halo would still draw a
      second, smaller box inside the field. */
