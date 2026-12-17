@@ -56,8 +56,12 @@ const contentScrollTop = (page: Page) =>
 
 const DESKTOP_PAGES = [
   // The cash-flow diagram's screen-reader table used to stretch the document by its full height.
-  // The diagram is on the month's page since the cash flow stopped being a tab of its own.
-  ['/budget', async (page: Page) => { await expect(page.getByRole('main').locator('figure table')).toBeAttached() }],
+  // The diagram is on the month's page since the cash flow stopped being a tab of its own, folded
+  // until asked for: open it, since its table is what this guards.
+  ['/budget', async (page: Page) => {
+    await page.getByRole('main').getByRole('button', { name: 'Afficher le diagramme' }).click()
+    await expect(page.getByRole('main').locator('figure table')).toBeAttached()
+  }],
   ['/budget/transactions', async (page: Page) => { await expect(page.getByRole('main').getByRole('combobox', { name: 'Compte' })).toBeVisible() }],
   ['/', mainText('Patrimoine net')],
   ['/accounts', mainText('Actions et fonds')],

@@ -20,8 +20,8 @@ import {
  *
  * Recharts owns the layout: it clones the `node`/`link` elements we pass, injecting the
  * computed geometry (`x/y/width/height`, bezier control points) while preserving the extra
- * props we set (`t`, `nodes`). We render fully custom shapes so node colours come from the
- * category palette / semantic sentinels and links are tinted by their non-hub endpoint.
+ * props we set (`t`, `nodes`). We render fully custom shapes so node colours follow the money's
+ * role (`flowNodeColor`) and links are tinted by their non-hub endpoint.
  *
  * Node magnitudes live on the links, never the nodes, so the diagram and `FlowBars` can
  * never disagree — they read the same `{nodes, links}` the backend guarantees balanced.

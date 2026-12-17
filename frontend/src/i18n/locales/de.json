@@ -3932,9 +3932,9 @@
       "dividendsHelp": "Geschätzte Dividenden und SCPI-Ausschüttungen, vor Steuern. Sie gehen oft auf ein Depot und zählen nicht zum frei verfügbaren Betrag. Die Einzelheiten stehen auf der Seite jedes Kontos."
     },
     "cashflow": {
-      "income": "Income",
-      "expense": "Expense",
-      "net": "Net"
+      "income": "Einnahmen",
+      "expense": "Ausgaben",
+      "net": "Saldo"
     },
     "flow": {
       "subtitle": "How your money moves.",
@@ -3948,9 +3948,9 @@
       "colDirection": "Direction",
       "colName": "Item",
       "colAmount": "Amount",
-      "transactionsCount_one": "{{count}} transaction",
-      "transactionsCount_other": "{{count}} transactions",
-      "includeTransfers": "Sparen und Überweisungen",
+      "transactionsCount_one": "{{count}} Buchung",
+      "transactionsCount_other": "{{count}} Buchungen",
+      "includeTransfers": "Sparen und Überweisungen einbeziehen",
       "node": {
         "hub": "Budget",
         "incomeOther": "Other income",
@@ -3967,7 +3967,9 @@
         "withdrawalAccount": "Entnahme · {{name}}"
       },
       "diagramYtd": "Fluss seit Jahresbeginn",
-      "breakdownEmpty": "Keine Ausgaben in diesem Zeitraum."
+      "breakdownEmpty": "Keine Ausgaben in diesem Zeitraum.",
+      "showDiagram": "Diagramm anzeigen",
+      "hideDiagram": "Diagramm ausblenden"
     },
     "detail": {
       "back": "Back to spending",

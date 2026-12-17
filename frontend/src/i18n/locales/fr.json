@@ -1244,9 +1244,9 @@
       "colDirection": "Sens",
       "colName": "Poste",
       "colAmount": "Montant",
-      "transactionsCount_one": "{{count}} transaction",
-      "transactionsCount_other": "{{count}} transactions",
-      "includeTransfers": "Épargne et virements",
+      "transactionsCount_one": "{{count}} opération",
+      "transactionsCount_other": "{{count}} opérations",
+      "includeTransfers": "Inclure l'épargne et les virements",
       "node": {
         "hub": "Budget",
         "incomeOther": "Autres revenus",
@@ -1263,7 +1263,9 @@
         "withdrawalAccount": "Retrait · {{name}}"
       },
       "diagramYtd": "Flux de l'année",
-      "breakdownEmpty": "Aucune dépense sur cette période."
+      "breakdownEmpty": "Aucune dépense sur cette période.",
+      "showDiagram": "Afficher le diagramme",
+      "hideDiagram": "Masquer le diagramme"
     },
     "detail": {
       "back": "Retour aux dépenses",
