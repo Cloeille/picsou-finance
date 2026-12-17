@@ -1,6 +1,6 @@
 # Feature: Dividend forecast
 
-> Last updated: 2026-11-05
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -142,9 +142,12 @@ notifier (iOS, 2.0) can use to tell "already sent" from "new".
 
 - **Budget overview**: "Revenus du capital à venir" card, total of the next 60 days for
   `countsInBudget` lines, next payments, and a muted line for the amount kept in envelopes.
-- **Account detail** (compte-titres, PEA): carousel of cards for the next 12 months, each with
-  ex-date and amount, payment date (or "unknown") and amount, amount per share, and an
-  "Annoncé" / "Estimé" badge.
+- **Account detail** (compte-titres, PEA): a short list of the next 12 months' payments, four
+  shown and the rest behind "Voir les N suivants". Each row names the payer, when it is paid
+  ("Versé le", "Versé vers le" when the forecast guessed the date, the ex-date and "date de
+  versement inconnue" when no payment date is known), the amount and "Annoncé" / "Estimé" under
+  it. The year's total heads the list; a PEA, whose payments all stay in the envelope, says so
+  there once instead of on each row.
 - **SCPI forms**: annual distribution per share and frequency. Omitting either field leaves
   the stored value alone, the same way an omitted fund code does. An explicit null clears it.
 

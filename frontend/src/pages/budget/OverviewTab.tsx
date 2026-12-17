@@ -115,10 +115,18 @@ function CapitalIncomeAhead() {
   )
 }
 
+/**
+ * Columns of the recap grid, read from the tab's width (its root is the container) rather than
+ * the screen's: the sidebar takes 300 px of the screen. A card needs about 170 px for a 2xl
+ * amount, so four columns wait for 48rem; at 1024 px the old `lg:grid-cols-4` cut
+ * "49 388,10 €" by 6 px.
+ */
+const RECAP_GRID = 'grid grid-cols-1 gap-4 @[24rem]:grid-cols-2 @[48rem]:grid-cols-4'
+
 /** First-load skeleton mirroring the 4-card recap grid so the layout doesn't jump. */
 function OverviewSkeleton() {
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className={RECAP_GRID}>
       {Array.from({ length: 4 }).map((_, i) => (
         <Skeleton key={i} className="h-28 w-full rounded-xl" />
       ))}
@@ -164,7 +172,7 @@ export function OverviewTab() {
   const topEnvelopes = [...(budgets ?? [])].sort((a, b) => b.percent - a.percent).slice(0, 4)
 
   return (
-    <div className="space-y-4">
+    <div className="@container space-y-4">
       <div className="flex justify-end">
         <PeriodNavigator
           period="CYCLE"
@@ -182,7 +190,7 @@ export function OverviewTab() {
         <OverviewSkeleton />
       ) : (
       <>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className={RECAP_GRID}>
         <RecapCard label={t('budget.overview.netThisCycle')} index={0}
           onClick={() => navigate('spending')}>
           <p className={cn('text-2xl font-bold', signedAmountClass(cashflow?.net ?? 0))}>
@@ -200,7 +208,8 @@ export function OverviewTab() {
         <RecapCard label={t('budget.overview.envelopes')} index={1}
           onClick={() => navigate('envelopes')}>
           <p className="text-2xl font-bold">
-            <CurrencyDisplay value={totalSpent} /> <span className="text-sm text-muted-foreground">/ <CurrencyDisplay value={totalLimit} className="text-foreground" /></span>
+            {/* The limit wraps as one piece: alone, the slash was left dangling at the line end. */}
+            <CurrencyDisplay value={totalSpent} /> <span className="whitespace-nowrap text-sm text-muted-foreground">/ <CurrencyDisplay value={totalLimit} className="text-foreground" /></span>
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
             {overCount > 0

@@ -25,42 +25,30 @@ export const PICSOU_UPDATE_COMMAND = 'docker compose pull && docker compose up -
  * in `whats-new-archive.ts` and replace `LATEST_WHATS_NEW` with the new release.
  */
 export const LATEST_WHATS_NEW: WhatsNewRelease = {
-  version: '1.3.12',
-  date: '2026-12-14',
+  version: '1.3.13',
+  date: '2026-12-15',
   summary: {
-    fr: 'La synchronisation conserve mieux les sessions bancaires. Vous pouvez aussi connecter La Première Brique et modifier vos paiements récurrents dans Budget.',
-    en: 'Picsou keeps more bank sessions available after failed imports. You can also connect La Première Brique and edit recurring payments in Budget.',
-    de: 'Picsou behält Banksitzungen nach fehlgeschlagenen Importen häufiger bei. Sie können La Première Brique verbinden und wiederkehrende Zahlungen im Budget bearbeiten.',
-    es: 'Picsou conserva más sesiones bancarias tras un fallo de importación. También puedes conectar La Première Brique y editar pagos recurrentes en Presupuesto.',
+    fr: 'Dans les paramètres de la version web, choisissez « Installer Picsou » pour ouvrir Picsou depuis votre écran d’accueil ou le menu Démarrer.',
+    en: 'Choose “Install Picsou” in the web app’s settings to launch Picsou from your home screen or Start menu.',
+    de: 'Wähle in den Einstellungen der Web-App „Picsou installieren“, um Picsou vom Home-Bildschirm oder über das Startmenü zu öffnen.',
+    es: 'Elige «Instalar Picsou» en los ajustes de la versión web para abrir Picsou desde la pantalla de inicio o el menú Inicio.',
   },
   highlights: {
     fr: [
-      'En cas d’échec, la page Synchronisation affiche le dernier import réussi, la cause et l’action à effectuer. Le code technique reste accessible.',
-      'Les imports programmés incluent Caisse d’Épargne, Banque Populaire, DEGIRO et Sofidy. Picsou réutilise la session tant que l’établissement l’accepte. Une nouvelle validation peut rester nécessaire.',
-      'La Première Brique importe les prêts en cours, les souscriptions et le portefeuille sur Docker et Kubernetes. Fortuneo retrouve les PEA accessibles depuis la page du portefeuille en temps réel.',
-      'Dans Budget, ouvrez le menu d’un paiement récurrent pour modifier son montant, sa fréquence ou sa prochaine échéance. Sur mobile, les champs de date et de catégorie restent côte à côte sans se chevaucher.',
-      'Le tableau de bord et Budget s’ouvrent plus vite. Les codes de récupération restent affichés jusqu’à ce que vous confirmiez leur sauvegarde.',
+      'Sur iPhone ou iPad, le guide vous montre comment ajouter Picsou à l’écran d’accueil depuis le menu Partager de Safari.',
+      'Sous Windows, confirmez l’installation dans Edge ou Chrome. Si le navigateur ne propose pas l’installation directement, Picsou vous indique où la trouver.',
     ],
     en: [
-      'If a sync fails, the Sync page shows the last successful import, the cause and what to do next. You can reveal the technical code for troubleshooting.',
-      'Scheduled imports now include Caisse d’Épargne, Banque Populaire, DEGIRO and Sofidy. Picsou reuses the saved session while the provider accepts it. The provider may still ask you to sign in again.',
-      'On Docker and Kubernetes, La Première Brique imports outstanding loans, subscriptions and the wallet. Fortuneo recognises PEA accounts linked from the real-time portfolio page.',
-      'Use a recurring payment’s menu in Budget to edit its amount, frequency or next due date. On phones, the date and category fields no longer overlap.',
-      'The dashboard and Budget open faster. Recovery codes stay visible until you confirm you saved them.',
+      'On iPhone or iPad, the guide shows you how to add Picsou to your home screen from Safari’s Share menu.',
+      'On Windows, confirm the installation in Edge or Chrome. If the browser doesn’t show a prompt, Picsou shows you where to find the install option.',
     ],
     de: [
-      'Bei einem Fehler zeigt die Synchronisierung den letzten erfolgreichen Import, die Ursache und den nächsten Schritt an. Den technischen Fehlercode können Sie einblenden.',
-      'Die geplanten Importe umfassen jetzt Caisse d’Épargne, Banque Populaire, DEGIRO und Sofidy. Picsou nutzt die gespeicherte Sitzung, solange der Anbieter sie akzeptiert. Eine erneute Anmeldung kann nötig sein.',
-      'Unter Docker und Kubernetes importiert La Première Brique laufende Kredite, Zeichnungen und das Guthaben. Fortuneo erkennt PEA-Konten über die Echtzeitansicht des Portfolios.',
-      'Im Menü einer wiederkehrenden Zahlung können Sie Betrag, Intervall oder nächste Fälligkeit ändern. Auf dem Smartphone überlappen sich die Felder für Datum und Kategorie nicht mehr.',
-      'Dashboard und Budget öffnen sich schneller. Wiederherstellungscodes bleiben sichtbar, bis Sie bestätigen, dass Sie sie gespeichert haben.',
+      'Auf dem iPhone oder iPad zeigt dir die Anleitung, wie du Picsou über das Teilen-Menü in Safari zum Home-Bildschirm hinzufügst.',
+      'Unter Windows bestätigst du die Installation in Edge oder Chrome. Falls der Browser keinen Dialog öffnet, zeigt dir Picsou, wo du die Installationsoption findest.',
     ],
     es: [
-      'Si la sincronización falla, verás la última importación correcta, el motivo del error y cómo resolverlo. Puedes consultar el código técnico cuando lo necesites.',
-      'Las importaciones programadas incluyen ahora Caisse d’Épargne, Banque Populaire, DEGIRO y Sofidy. Picsou reutiliza la sesión mientras la entidad la acepte. Es posible que debas volver a iniciar sesión.',
-      'En Docker y Kubernetes, La Première Brique importa los préstamos pendientes, las suscripciones y el saldo del monedero. Fortuneo reconoce las cuentas PEA desde la página de cartera en tiempo real.',
-      'En el menú de un pago recurrente puedes cambiar el importe, la frecuencia o el próximo vencimiento. En el móvil, los campos de fecha y categoría ya no se superponen.',
-      'El panel y Presupuesto se abren más rápido. Los códigos de recuperación siguen visibles hasta que confirmas que los has guardado.',
+      'En el iPhone o el iPad, la guía te explica cómo añadir Picsou a la pantalla de inicio desde el menú Compartir de Safari.',
+      'En Windows, confirma la instalación en Edge o Chrome. Si el navegador no muestra el aviso, Picsou te indica dónde encontrar la opción de instalación.',
     ],
   },
 }

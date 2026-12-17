@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { PortfolioLine } from '@/features/accounts/hooks'
 import type { HoldingResponse } from '@/types/api'
 import { POSITIVE_AMOUNT_CLASS } from '@/lib/money'
@@ -161,6 +161,38 @@ describe('HoldingDetailSheet', () => {
     renderSheet(makeLine())
     const mobileContent = await waitFor(() => document.querySelector('[data-slot="sheet-content"]') as HTMLElement)
     expect(mobileContent).toHaveAttribute('data-side', 'bottom')
+  })
+
+  it('gives the focus back to the row that opened it, as its callers mount it with no trigger', async () => {
+    function Harness() {
+      const [open, setOpen] = useState(false)
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            row
+          </button>
+          {open && <HoldingDetailSheet line={makeLine()} onClose={() => setOpen(false)} />}
+        </>
+      )
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <Harness />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const row = screen.getByRole('button', { name: 'row' })
+    row.focus()
+    fireEvent.click(row)
+    const sheet = await screen.findByRole('dialog')
+    await waitFor(() => expect(sheet).toContainElement(document.activeElement as HTMLElement))
+
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(row).toHaveFocus())
   })
 
   it('links to the holding account from outside that account and shows plain text on the account page itself', async () => {

@@ -129,7 +129,7 @@ function Counts({
         </>
       )}
       <span className={columns ? 'contents' : undefined}>
-        <span aria-hidden="true" className={columns ? 'contents' : 'inline-flex gap-2'}>
+        <span aria-hidden="true" className={columns ? 'contents' : 'inline-flex flex-wrap gap-x-2'}>
           {additions}
           {deletions}
         </span>
@@ -148,11 +148,15 @@ function Counts({
  * Each step of the podium is a little smaller than the one before: the column, the padding, the
  * avatar and the name shrink with the rank, and each card starts a little lower. The figures keep
  * one size on all three, so the narrowest card stays readable.
+ *
+ * The podium stands from 40rem of page width, read from the page itself (its root is the
+ * container): at 768 px the sidebar left the third column 116 px and cut the names and line
+ * counts. Below, the three cards are rows like the ranking.
  */
 const PODIUM_STEPS = [
-  { card: 'sm:p-6', avatar: 'sm:size-20', name: 'sm:text-lg', counts: 'text-sm', offset: '' },
-  { card: 'sm:p-5', avatar: 'sm:size-16', name: 'sm:text-base', counts: 'text-sm', offset: 'sm:mt-5' },
-  { card: 'sm:p-4', avatar: 'sm:size-14', name: 'sm:text-sm', counts: 'text-sm', offset: 'sm:mt-10' },
+  { card: '@[40rem]:p-6', avatar: '@[40rem]:size-20', name: '@[40rem]:text-lg', counts: 'text-sm', offset: '' },
+  { card: '@[40rem]:p-5', avatar: '@[40rem]:size-16', name: '@[40rem]:text-base', counts: 'text-sm', offset: '@[40rem]:mt-5' },
+  { card: '@[40rem]:p-4', avatar: '@[40rem]:size-14', name: '@[40rem]:text-sm', counts: 'text-sm', offset: '@[40rem]:mt-10' },
 ] as const
 
 export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapshot }) {
@@ -160,7 +164,7 @@ export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapsh
   const podium = data.contributors.slice(0, 3)
 
   return (
-    <div className="space-y-6">
+    <div className="@container space-y-6">
       <PageHeader
         back={{ to: '/settings?tab=system' }}
         surtitle={t('settings.contributors.updatedAt', { date: formatDate(data.generatedAt) })}
@@ -168,7 +172,7 @@ export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapsh
       />
 
       {podium.length > 0 && (
-        <ol aria-label={t('settings.contributors.podium')} className="grid gap-4 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1.05fr)_minmax(0,0.95fr)] sm:items-start">
+        <ol aria-label={t('settings.contributors.podium')} className="grid gap-4 @[40rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1.05fr)_minmax(0,0.95fr)] @[40rem]:items-start">
           {podium.map((contributor, index) => {
             const step = PODIUM_STEPS[index]
             return (
@@ -176,12 +180,12 @@ export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapsh
               <ProfileLink
                 contributor={contributor}
                 className={cn(
-                  'flex items-center gap-4 rounded-xl border border-border/60 bg-card p-4 transition-colors hover:bg-muted/35 sm:flex-col sm:gap-3 sm:text-center',
+                  'flex items-center gap-4 rounded-xl border border-border/60 bg-card p-4 transition-colors hover:bg-muted/35 @[40rem]:flex-col @[40rem]:gap-3 @[40rem]:text-center',
                   step.card,
                 )}
               >
                 <ContributorAvatar contributor={contributor} className={cn('size-14', step.avatar)} />
-                <div className="min-w-0 flex-1 space-y-2 sm:max-w-full sm:flex-none">
+                <div className="min-w-0 flex-1 space-y-2 @[40rem]:max-w-full @[40rem]:flex-none">
                   <Badge variant={index === 0 ? 'default' : 'secondary'} className="tabular-nums">
                     {t('settings.contributors.rank', { rank: index + 1 })}
                   </Badge>

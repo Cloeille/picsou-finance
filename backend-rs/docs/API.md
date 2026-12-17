@@ -494,7 +494,10 @@ a decade between the two, and the five-year tax clock runs from the former.
 #### `PUT /api/accounts/{id}`
 
 - **Auth:** Required
-- **Body:** same `AccountRequest` as POST
+- **Body:** same `AccountRequest` as POST. `provider` is ignored on an account synced from BNP Paribas,
+  Hello bank!, CIC or Crédit Mutuel, where it names the bank the sync reads, unless `type` becomes
+  `SCPI` or `PEER_LOAN`. A request that makes such an account manual still ignores it; the next one
+  does not
 
 **Response `200` — `AccountResponse`.**
 

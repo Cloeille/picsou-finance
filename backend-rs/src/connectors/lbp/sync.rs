@@ -946,8 +946,12 @@ async fn commit(state: &AppState, job: &SyncJob, prepared: &Prepared) -> JobResu
     }
     let synced_at = state.clock.now();
     // Read before the upserts: only what a previous sync imported can be closed.
-    let imported =
-        accounts::find_all_by_member_and_provider(&mut tx, job.member_id, PROVIDER).await?;
+    let imported = accounts::find_all_by_member_and_external_id_prefix(
+        &mut tx,
+        job.member_id,
+        EXTERNAL_ID_PREFIX,
+    )
+    .await?;
     let mut saved = Vec::new();
     for data in &prepared.accounts {
         if let Some(account) =
@@ -1074,7 +1078,7 @@ async fn close_unlisted_accounts(
             .external_account_id
             .as_deref()
             .is_some_and(|id| id.starts_with(EXTERNAL_ID_PREFIX) && !listed.contains(id));
-        if !in_scope || account.current_balance.is_zero() {
+        if !in_scope || account.is_manual || account.current_balance.is_zero() {
             continue;
         }
         tracing::info!(

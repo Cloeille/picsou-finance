@@ -1,6 +1,6 @@
 # Feature: Savings livrets (interest projection)
 
-> Last updated: 2026-06-28
+> Last updated: 2026-12-16
 > Status: **Implemented** (shipped 2026-06-28).
 
 ## Context
@@ -234,9 +234,11 @@ Rendered when `GET /api/savings/suggestions` returns at least one item. A neutra
 surface as `Card`, monochrome `PiggyBank` badge, outline button) displays a count and deep-links to
 the first suggested account with `?tab=config`.
 
-**Savings tabs** (`AccountDetailPage.tsx`): the Overview / Configuration tabs are controlled by
-the `tab` query parameter (`?tab=config` selects the configuration tab, anything else the
-overview); switching tabs rewrites it with `replace`, as on `/admin`, `/settings` and `/sync`.
+**Savings tabs** (`AccountDetailPage.tsx`): under the balance and its curve, two Astryx tabs,
+"Transactions" and "Rate and interest", are controlled by the `tab` query parameter
+(`?tab=config` selects the rate tab, anything else the transactions); switching tabs rewrites it
+with `replace`, as on `/admin` and `/settings`. The first tab's card leaves its own
+"Transactions" title to the tab.
 
 **Demo mode** (`frontend/src/demo/index.ts`):
 Handlers cover `GET /savings/suggestions`, `PUT /accounts/{id}/savings-config`,

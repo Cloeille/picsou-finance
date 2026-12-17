@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAppStore } from '@/stores/app-store'
 import type { BudgetSettings } from '@/types/api'
 
 vi.stubGlobal('localStorage', {
@@ -30,6 +31,7 @@ vi.mock('@/stores/auth-store', () => ({
 vi.mock('@/stores/app-store', () => {
   const state = {
     demoMode: false,
+    desktopMode: false,
     dateFormat: 'locale',
     setDateFormat: vi.fn(),
     hideAmounts: false,
@@ -106,6 +108,28 @@ describe('SettingsPage', () => {
   })
 
   afterEach(cleanup)
+
+  it('offers installation from the default web settings but not in the desktop app', () => {
+    const state = useAppStore.getState()
+    const client = new QueryClient()
+    const settings = () => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+    const { rerender } = render(settings())
+    const install = () => screen.queryByRole('button', { name: 'settings.install.action' })
+    expect(install()).toBeVisible()
+    try {
+      state.desktopMode = true
+      rerender(settings())
+      expect(install()).not.toBeInTheDocument()
+    } finally {
+      state.desktopMode = false
+    }
+  })
 
   it('links the About section to the canonical GitHub repository without a What\'s new button', () => {
     render(

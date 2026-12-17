@@ -1,6 +1,6 @@
 # Feature: Add Account Modal
 
-> Last updated: 2026-11-28
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -28,7 +28,7 @@ The modal and the `/sync` tabs render the same components, so a fix lands on bot
 
 | Shared piece | Used by the modal in | Used by the Sync page in |
 |---|---|---|
-| `features/sync/connector-catalog.ts` (`CONNECTOR_CATALOG`, `ADD_ACCOUNT_SOURCES`, `matchesConnectorSearch`) | selector grid + search | left/mobile connector list + search |
+| `features/sync/connector-catalog.ts` (`CONNECTOR_CATALOG`, `ADD_ACCOUNT_SOURCES`, `matchesConnectorSearch`) | selector grid + search | grouped connector list + search |
 | `components/sync/*Panel.tsx` (IBKR, SimpleFIN, Wise, Bourso, Caisse d'Epargne, Banque Populaire, Bourse Direct, DEGIRO, Amundi, Fortuneo, Amex, CORUM, Sofidy) | `PANEL_STEPS` | the matching `*Tab` |
 | `components/sync/InstitutionSearch.tsx` | `BankWizard` (`layout="modal"`) | `BankSyncTab` (`layout="page"`) |
 | `components/sync/CryptoExchangeForm.tsx` | `ExchangeWizard` | `CryptoExchangeTab` |
@@ -125,7 +125,7 @@ suggestions, and the typed or picked name is saved as before.
 `ACCOUNT_TYPES` and `accountTypeLabelKey()` (`frontend/src/lib/constants.ts`) are the only
 list of account types and the only way to get one's translation key. Five call sites used to
 carry their own copy — the two type dropdowns (this modal's manual form and its Finary mapping
-step), `AccountTypeBadge`, `HoldingsCard`, a since-removed `PortfolioView` and `HoldingDetailModal` — and three
+step), `AccountTypeBadge`, a since-removed `HoldingsCard` and `PortfolioView` and `HoldingDetailModal` — and three
 of them derived the key from the type name (`type.toLowerCase()`, with special cases bolted on
 for `COMPTE_TITRES` and `REAL_ESTATE`).
 
@@ -136,7 +136,8 @@ four locales, and the partial maps are gone.
 
 ### SyncPage integration
 
-`SyncPage` reads `?tab=` from the URL query params to set the initial tab. This was added for forward-compatibility; the modal does not redirect there — all wizards are inline.
+`SyncPage` opens the connector named by `?tab=` (`connectorPath`), and lists every connector
+without one. The modal does not redirect there: all wizards are inline.
 
 ## Technical choices
 

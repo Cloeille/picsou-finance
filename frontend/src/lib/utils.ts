@@ -287,6 +287,14 @@ export function formatPercent(
   }).format(points / 100))
 }
 
+/**
+ * An ownership share: "50 %", "33,3 %". Shares are mostly whole, and "100,0 %" read as a measured
+ * figure rather than as "all of it": the decimal is written only when there is one.
+ */
+export function formatShare(points: number, locale = getLocale()): string {
+  return formatPercent(points, { fractionDigits: Number.isInteger(points) ? 0 : 1 }, locale)
+}
+
 /** A plain decimal at a fixed precision, with the locale's separator. */
 export function formatDecimal(value: number, fractionDigits: number, locale = getLocale()): string {
   return withDrawableSpaces(getCachedNumberFormat(locale, `dec:${fractionDigits}`, {
@@ -308,12 +316,6 @@ export function formatQuantity(value: number, locale = getLocale()): string {
 export function capitalizeFirst(value: string, locale = getLocale()): string {
   const [first = '', ...rest] = Array.from(value)
   return first.toLocaleUpperCase(normalizeIntlLocale(locale)) + rest.join('')
-}
-
-export function todayLabel(locale = getLocale(), date = new Date()): string {
-  const safeLocale = normalizeIntlLocale(locale)
-  const label = new Intl.DateTimeFormat(safeLocale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(date)
-  return capitalizeFirst(label, safeLocale)
 }
 
 const graphemeSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null

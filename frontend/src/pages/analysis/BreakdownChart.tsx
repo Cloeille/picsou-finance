@@ -36,8 +36,10 @@ export function BreakdownDonut({
           nameKey="label"
           cx="50%"
           cy="50%"
-          innerRadius={56}
-          outerRadius={88}
+          // Former 56px and 88px as a share of the 105px circle that fits the 220px box, so
+          // a narrow container shrinks the ring instead of cutting it.
+          innerRadius="53%"
+          outerRadius="84%"
           paddingAngle={2}
           strokeWidth={0}
           isAnimationActive={false}

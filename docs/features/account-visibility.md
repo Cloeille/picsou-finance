@@ -1,6 +1,6 @@
 # Feature: Account Visibility (hidden accounts)
 
-> Last updated: 2026-11-27
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -71,12 +71,12 @@ filtering):
   saves, and returns the updated `AccountResponse`. Same small-dedicated-endpoint pattern as
   `/real-estate` and `/debt` on `AccountController`.
 
-### Frontend — `/sync` "All current accounts" tab
+### Frontend — the "Shown accounts" page (`/sync?tab=visibility`)
 
-`AccountsVisibilityTab.tsx`, wired into `SyncPage.tsx` as a new `TabsTrigger`/`TabsContent` pair
-(`value="visibility"`, label `sync.visibility.title`). It is the `pinned` entry of `CONNECTOR_CATALOG`:
-it leads the connector list under every category chip (search can still hide it) and a hairline
-spacer separates it from the connectors that add accounts. It:
+`AccountsVisibilityTab.tsx`, one of the connections page's connector pages (label
+`sync.visibility.title`). In `CONNECTOR_CATALOG` it is the only entry of the `yourAccounts`
+group, which closes the connections list: it manages accounts already there rather than adding
+any. It:
 
 1. Fetches every account via `useAllAccounts()` (`GET /accounts?includeHidden=true`).
 2. Groups them with `useAccountTree()` (`features/accounts/hooks.ts`) into wallet/pocket pairs
@@ -111,7 +111,7 @@ categorization queue leave hidden accounts out).
   `backend-rs/src/wealth/savings/mod.rs`,
   `FamilyViewService.java` — hidden-excluding call sites
 - `frontend/src/features/accounts/hooks.ts` — `useAccountTree`, `useAllAccounts`, `useToggleAccountVisibility`
-- `frontend/src/pages/sync/AccountsVisibilityTab.tsx` — the "All current accounts" tab UI
+- `frontend/src/pages/sync/AccountsVisibilityTab.tsx` — the "Shown accounts" page
 - `frontend/src/pages/sync/SyncPage.tsx` — tab wiring
 
 ## Technical choices

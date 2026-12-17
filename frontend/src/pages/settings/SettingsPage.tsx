@@ -6,6 +6,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore, type DateFormat } from '@/stores/app-store'
 import { useDesktopUpdateBridge, useDesktopUpdateStore } from '@/stores/desktop-update-store'
+import { useWebInstallStore } from '@/stores/web-install-store'
 import { useLogout } from '@/features/auth/hooks'
 import { AlertBanner } from '@/components/shared/AlertBanner'
 import { PageHeader } from '@/components/shared/PageHeader'
@@ -54,6 +55,7 @@ import { ProfileSection } from './sections/ProfileSection'
 import { SyncSettingsSection } from './sections/SyncSettingsSection'
 import { ConnectedAppsSection } from './sections/ConnectedAppsSection'
 import { DeletedAccountsSection } from './sections/DeletedAccountsSection'
+import { InstallPicsouButton } from './InstallPicsouButton'
 
 // ---------------------------------------------------------------------------
 // Toggle group button (theme / language)
@@ -137,7 +139,7 @@ function BrandLogosCard() {
   }
 
   return (
-    <Card className="rounded-xl bg-card sm:col-span-2">
+    <Card className="rounded-xl bg-card @[38rem]:col-span-2">
       <CardContent className="flex items-center justify-between gap-4">
         <div className="space-y-1">
           <Label
@@ -220,6 +222,7 @@ export function SettingsPage() {
   const isAdmin = user?.role === 'ADMIN'
   const showAdmin = isAdmin && isAdvancedMode
   const showLogout = !desktopMode || desktopLockEnabled
+  const installed = useWebInstallStore((s) => s.offer === 'installed')
   useDesktopUpdateBridge()
   const desktopUpdate = useDesktopUpdateStore()
   const showDesktopUpdates = desktopUpdate.enabled
@@ -363,8 +366,11 @@ export function SettingsPage() {
   const tablist = useTablist({ ids: tabs.map((tab) => tab.id), activeId: effectiveTab, onChange: setActiveTab })
 
   return (
-    <div className="space-y-6">
-      <PageHeader title={t('settings.title')} />
+    <div className="@container space-y-6">
+      <PageHeader
+        title={t('settings.title')}
+        actions={!desktopMode && !installed && <InstallPicsouButton />}
+      />
 
       <div
         role="tablist"
@@ -393,7 +399,11 @@ export function SettingsPage() {
       </div>
 
       {effectiveTab === 'appearance' && (
-        <div {...tablist.getPanelProps('appearance')} className="grid gap-4 sm:grid-cols-2">
+        // Two columns once each card can hold the three theme buttons, which never shrink
+        // (about 290 px): at 768 px the sidebar left the old `sm:` grid 200 px a card. The
+        // full-width cards span with the same query; a viewport `sm:col-span-2` would open an
+        // implicit second column in the one-column grid.
+        <div {...tablist.getPanelProps('appearance')} className="grid gap-4 @[38rem]:grid-cols-2">
           <Card className="rounded-xl bg-card">
             <CardHeader className="pb-3">
               <CardTitle className="text-base font-semibold">
@@ -463,7 +473,7 @@ export function SettingsPage() {
           <BrandLogosCard />
 
           {desktopMode && (
-            <Card className="rounded-xl bg-card sm:col-span-2">
+            <Card className="rounded-xl bg-card @[38rem]:col-span-2">
               <CardContent className="flex items-center justify-between gap-4">
                 <div className="space-y-1">
                   <Label
@@ -657,7 +667,9 @@ export function SettingsPage() {
 
       {effectiveTab === 'system' && (
         <div {...tablist.getPanelProps('system')} className="space-y-6">
-          <div className={cn('grid gap-4', showAdmin && 'sm:grid-cols-2')}>
+          {/* Side by side from 38rem of page, like the appearance cards: at 768px the viewport
+              `sm:` grid left each description 60px. */}
+          <div className={cn('grid gap-4', showAdmin && '@[38rem]:grid-cols-2')}>
             <button
               type="button"
               onClick={() => navigate('/settings/family')}

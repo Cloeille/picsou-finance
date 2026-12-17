@@ -752,16 +752,9 @@ describe('usePortfolio', () => {
         pnlEur: null,
         pnlPercent: null,
       }),
-      expect.objectContaining({
-        id: 'cash-aggregated',
-        accountId: null,
-        accountName: 'Checking',
-        accountIds: [6],
-        isCash: true,
-        valueEur: 1500,
-      }),
     ]))
-    expect(lines.reduce((sum, line) => sum + line.valueEur, 0)).toBe(2320)
+    // The PER's own total, and nothing from the current account beside it.
+    expect(lines.reduce((sum, line) => sum + line.valueEur, 0)).toBe(820)
     expect(prices).toHaveBeenCalledWith(['UC-1'])
   })
 
@@ -784,10 +777,10 @@ describe('usePortfolio', () => {
     expect(prices).not.toHaveBeenCalled()
   })
 
-  it('leaves loans and credit cards out of the Euros cash line', async () => {
+  it('adds no cash line: the accounts list already shows current and savings accounts', async () => {
     list.mockResolvedValue([
       { id: 2, name: 'Checking', type: 'CHECKING', color: '#000', currentBalanceEur: 1500 },
-      { id: 3, name: 'Mortgage', type: 'LOAN', color: '#000', currentBalanceEur: 90000 },
+      { id: 3, name: 'Livret A', type: 'SAVINGS', color: '#000', currentBalanceEur: 4000 },
       { id: 4, name: 'Card', type: 'CREDIT_CARD', color: '#000', currentBalanceEur: -800 },
     ])
 
@@ -795,35 +788,7 @@ describe('usePortfolio', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     expect(holdingsBatch).not.toHaveBeenCalled()
-    expect(result.current.data).toEqual([
-      expect.objectContaining({ id: 'cash-aggregated', accountName: 'Checking', valueEur: 1500 }),
-    ])
-  })
-
-  it('leaves property and SCPI out of the Euros cash line and counts a listed pocket once', async () => {
-    list.mockResolvedValue([
-      { id: 2, name: 'Checking', type: 'CHECKING', color: '#000', currentBalanceEur: 1500 },
-      { id: 3, name: 'Flat', type: 'REAL_ESTATE', color: '#000', currentBalanceEur: 300000 },
-      { id: 4, name: 'SCPI', type: 'SCPI', color: '#000', currentBalanceEur: 20000 },
-      // A Revolut wallet carries the sum of its pockets.
-      { id: 10, name: 'Revolut', type: 'CHECKING', color: '#000', currentBalanceEur: 1000 },
-      { id: 11, name: 'Holiday', type: 'SAVINGS', color: '#000', currentBalanceEur: 400, parentAccountId: 10 },
-      // A pocket whose wallet is not listed has nothing else carrying it.
-      { id: 12, name: 'Shared pocket', type: 'SAVINGS', color: '#000', currentBalanceEur: 200, parentAccountId: 99 },
-    ])
-
-    const { result } = renderHook(() => usePortfolio(), { wrapper: makeWrapper() })
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(result.current.data).toEqual([
-      expect.objectContaining({
-        id: 'cash-aggregated',
-        accountIds: [2, 10, 12],
-        accountName: 'Checking, Revolut, Shared pocket',
-        accountType: 'CHECKING',
-        valueEur: 2700,
-      }),
-    ])
+    expect(result.current.data).toEqual([])
   })
 
   it('refreshes mounted dashboard, history and PnL queries only when a polled value changes', async () => {

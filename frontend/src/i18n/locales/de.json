@@ -31,7 +31,6 @@
     "done": "Fertig",
     "labelColon": "{{label}}:",
     "errorTitle": "Error",
-    "skipToContent": "Skip to main content",
     "category": "Category",
     "notFound": "Eintrag nicht gefunden.",
     "actionsFor": "Aktionen für {{name}}",
@@ -43,28 +42,26 @@
     }
   },
   "nav": {
-    "dashboard": "Dashboard",
-    "dashboard.desc": "Überblick & Vermögen",
+    "dashboard": "Start",
     "accounts": "Konten",
-    "accounts.desc": "Salden & Transaktionen",
     "goals": "Ziele",
-    "goals.desc": "Verfolge deine Sparziele",
-    "sync": "Sync",
     "settings": "Einstellungen",
-    "settings.desc": "Präferenzen & Konto",
     "family": "Familie",
-    "family.desc": "Geteilte Ansicht",
     "account": "Mein Konto",
     "managedProfile": "Verwaltetes Profil",
     "switchProfile": "Profil wechseln",
     "unknownProfile": "Unbekanntes Profil",
     "admin": "Administration",
     "analysis": "Analyse",
-    "analysis.desc": "Aufteilung & Diversifikation",
     "hideAmounts": "Beträge ausblenden",
     "showAmounts": "Beträge einblenden",
     "budget": "Budget",
-    "budget.desc": "Spending & cashflow"
+    "main": "Navigation",
+    "household": "Haushalt",
+    "more": "Mehr",
+    "tabBar": "Hauptnavigation",
+    "privacyShortcut": "Alt+Umschalt+H",
+    "topBar": "Schnellzugriff"
   },
   "auth": {
     "login": "Anmelden",
@@ -113,19 +110,14 @@
     }
   },
   "dashboard": {
-    "title": "Dashboard",
-    "netWorth": "Gesamtvermögen",
+    "title": "Start",
+    "netWorth": "Nettovermögen",
     "grossWorth": "Bruttovermögen",
     "financialWorth": "Finanzvermögen",
     "syncAccounts": "Konten synchronisieren",
-    "bankSyncFailed_one": "{{institution}} konnte nicht synchronisiert werden.",
-    "bankSyncFailed_other": "{{count}} Bankverbindungen konnten nicht synchronisiert werden.",
-    "fixConnections": "Verbindungen reparieren",
     "invested": "Investiertes Kapital",
     "marketsClosed": "Die Märkte sind geschlossen — keine Intraday-Daten verfügbar",
     "noHistoryForRange": "Kein Verlauf für diesen Zeitraum",
-    "distribution": "Verteilung",
-    "accountsLabel": "Konten",
     "ranges": {
       "24H": "24H",
       "7D": "7T",
@@ -135,31 +127,24 @@
       "1Y": "1J",
       "ALL": "Alle"
     },
-    "allocation": "Allokation",
+    "allocation": {
+      "title": "Aufteilung",
+      "helpLabel": "Was die Aufteilung zählt",
+      "help": "Dein Vermögen nach Kontoart, wie unter Konten, ohne Schulden und ohne Geld, das du verliehen hast. Im Modus Finanziell zählt sie dieselben Konten wie die Zahl.",
+      "empty": "Kein Vermögen in dieser Ansicht."
+    },
     "goals": "Ziele",
     "goalsDescription": "Aktive Sparziele",
     "noGoals": "Keine Ziele definiert",
-    "newGoal": "Neues Ziel",
     "achieved": "erreicht",
     "otherGoals_one": "{{count}} weiteres Ziel",
     "otherGoals_other": "{{count}} weitere Ziele",
-    "holdings": "Bestände",
     "holdingsDescription": "Dein Portfolio auf einen Blick",
-    "searchHoldings": "Bestände oder Ticker suchen...",
-    "allHoldings": "Alle",
     "shares": "Anteile",
     "totalLiabilities": "Summe der Verbindlichkeiten",
-    "totalAssets": "Summe der Vermögenswerte",
-    "evolution": {
-      "net": "Entwicklung des Nettovermögens",
-      "gross": "Entwicklung des Bruttovermögens",
-      "financial": "Entwicklung des Finanzvermögens"
-    },
     "portfolioPerformance": "portfolio performance",
     "favouriteAccounts": "Favorisierte Konten",
     "liabilities": "Verbindlichkeiten",
-    "monthlyPayment": "Monatliche Rate",
-    "perMonthSuffix": "/Monat",
     "loanParamsUnconfigured": "Parameter nicht konfiguriert",
     "amountDue": "Fälliger Betrag",
     "dueOn": "Fällig am {{date}}",
@@ -175,7 +160,69 @@
       "1Y": "Letzte 12 Monate",
       "ALL": "Gesamter Verlauf"
     },
-    "distributionTitle": "Kontoverteilung"
+    "period": "Zeitraum",
+    "periods": {
+      "1M": "1M",
+      "3M": "3M",
+      "1Y": "1J",
+      "ALL": "Alles"
+    },
+    "periodChange": {
+      "1M": "in 1 Monat",
+      "3M": "in 3 Monaten",
+      "1Y": "in 12 Monaten",
+      "ALL": "seit Beginn"
+    },
+    "amountShown": "Angezeigter Betrag",
+    "modes": {
+      "net": "Netto",
+      "gross": "Brutto",
+      "financial": "Finanziell"
+    },
+    "modeHelpLabel": "Was umfasst dieser Betrag?",
+    "modeHelp": "Netto: alles, was du besitzt, abzüglich deiner Schulden. Brutto: ohne die Schulden abzuziehen. Finanziell: das angelegte Geld, SCPI inklusive, ohne Girokonten, Immobilien, Edelmetalle, verliehenes Geld und „Sonstiges“-Konten.",
+    "owned": "Du besitzt",
+    "owed": "Du schuldest",
+    "repayments": "Kreditraten",
+    "perMonth": "{{amount}} pro Monat",
+    "todo": {
+      "title": "Zu erledigen",
+      "empty": "Nichts offen. Alles ist aktuell.",
+      "bank_one": "{{institution}} neu verbinden",
+      "bank_other": "{{count}} Banken neu verbinden",
+      "bankHint": "Die letzte Synchronisierung ist fehlgeschlagen",
+      "review_one": "{{count}} Buchung zu kategorisieren",
+      "review_other": "{{count}} Buchungen zu kategorisieren",
+      "reviewHint": "Damit dein Budget stimmt",
+      "card": "{{amount}} werden am {{date}} abgebucht",
+      "goal": "{{name}} gerät in Verzug",
+      "goalHint": "{{amount}} pro Monat, um den Termin zu halten",
+      "goalHintNoAmount": "Der Termin ist gefährdet"
+    },
+    "month": {
+      "title": "Diesen Monat",
+      "helpLabel": "Über diesen Monat",
+      "help": "Einnahmen und Ausgaben deines laufenden Budgetzyklus. Überweisungen zwischen deinen Konten zählen nicht mit.",
+      "in": "Eingegangen",
+      "out": "Ausgegeben",
+      "spentShare": "Bereits ausgegebener Anteil der Einnahmen",
+      "left": "Dir bleiben {{amount}} in diesem Zyklus.",
+      "over": "Du hast in diesem Zyklus {{amount}} mehr ausgegeben als eingenommen.",
+      "empty": "In diesem Zyklus gibt es noch keine Buchungen.",
+      "error": "Das Budget dieses Monats konnte nicht geladen werden."
+    },
+    "goalsCard": {
+      "all": "Alle ansehen",
+      "onTrack": "Im Plan",
+      "late": "Im Rückstand",
+      "progressLabel": "Fortschritt von {{name}}",
+      "progress": "{{current}} von {{target}}"
+    },
+    "debts": {
+      "repaidLabel": "Tilgung von {{name}}",
+      "repaid": "{{share}} getilgt",
+      "repaidMonthly": "{{share}} getilgt · {{amount}} im Monat"
+    }
   },
   "accounts": {
     "corumLifeOperation": {
@@ -215,8 +262,18 @@
     "lastSync": "Letzte Synchronisierung",
     "lastValuation": "Letzte Bewertung",
     "viaProvider": "über {{provider}}",
+    "shareBadge": "Ihr Anteil: {{percent}}",
+    "borrowed": "Kreditsumme",
+    "stillOwed": "Restschuld",
+    "owedToYou": "Noch zu erhalten",
+    "moreActions": "Weitere Aktionen",
+    "unrealisedGain": "Nicht realisierter Gewinn",
+    "unrealisedLoss": "Nicht realisierter Verlust",
+    "unrealisedGainHelpLabel": "Was ist ein nicht realisierter Gewinn?",
+    "unrealisedGainHelp": "Um wie viel Ihre Anlagen mehr wert sind als das, was Sie seit Beginn eingezahlt haben. Er gehört Ihnen erst beim Verkauf.",
     "holdings": "Bestände",
     "transactions": "Transaktionen",
+    "showMonth": "{{month}} anzeigen",
     "noTransactions": "Keine Transaktionen auf diesem Konto.",
     "addTransaction": "Transaktion hinzufügen",
     "editTransaction": "Transaktion bearbeiten",
@@ -243,8 +300,6 @@
     "priceAsOf": "Kurs vom {{date}} — der Kursanbieter hat nicht geantwortet",
     "syncStale": "Synchronisiert {{time}}",
     "syncStaleTooltip": "Dieses Konto wurde seit längerer Zeit nicht synchronisiert. Starte eine Synchronisierung oder verbinde den Anbieter erneut.",
-    "history": "Verlauf",
-    "valueAndInvested": "Wert und investiertes Kapital",
     "manual": "Manuell",
     "takeOverHint": "Aktivieren, um dieses Konto von Hand zu führen, wenn die Bank es nicht mehr aktualisiert. Der zuletzt importierte Saldo wird zum Ausgangspunkt, danach erfasste Buchungen kommen hinzu. Die Synchronisierung ändert dieses Konto nicht mehr.",
     "takeOverUnsupported": "Nur über Enable Banking synchronisierte Geldkonten können auf manuelle Verwaltung umgestellt werden.",
@@ -265,7 +320,9 @@
     "logoBlockchain": "Blockchain-Wallet",
     "logoLedger": "Ledger",
     "total": "Gesamt",
-    "currentBalance": "Aktueller Saldo",
+    "monthIncoming": "Eingänge im {{month}}",
+    "monthOutgoing": "Ausgänge im {{month}}",
+    "inCurrency": "In {{currency}}",
     "currentDebt": "Kreditkartenschuld",
     "cardNature": {
       "label": "Kartentyp",
@@ -278,32 +335,23 @@
     "lifeEuroFundBalance": "Eurofonds (letzte Synchronisierung)",
     "dividends": {
       "title": "Bevorstehende Dividenden",
-      "carousel": "Karussell der bevorstehenden Dividenden",
-      "prev": "Vorherige Dividenden",
-      "next": "Nächste Dividenden",
-      "exDate": "Ex-Tag",
-      "paymentDate": "Zahlung",
-      "paymentUnknown": "Datum unbekannt",
-      "estimated": "geschätzt",
+      "paidOn": "Zahlung am {{date}}",
+      "paidAround": "Zahlung um den {{date}}",
+      "detachedOn": "Ex-Tag am {{date}}",
+      "paymentDateUnknown": "Zahltag unbekannt",
+      "keptInEnvelope": "sie bleiben im Mantel",
+      "showMore_one": "Die nächste anzeigen",
+      "showMore_other": "Die nächsten {{count}} anzeigen",
       "announced": "Angekündigt",
       "estimatedBasis": "Geschätzt",
-      "perShare": "pro Aktie",
       "empty": "Keine Dividende erwartet",
       "refreshWeekly": "Die Dividendenhistorien werden wöchentlich aktualisiert.",
       "error": "Bevorstehende Dividenden konnten nicht geladen werden.",
-      "yearTotal": "auf 12 Monate",
-      "cadence": {
-        "MONTHLY": "Monatlich",
-        "QUARTERLY": "Vierteljährlich",
-        "SEMI_ANNUAL": "Halbjährlich",
-        "ANNUAL": "Jährlich"
-      }
+      "yearTotal": "auf 12 Monate"
     },
     "snapshots": "Monatliche Stände",
     "addSnapshot": "Speichern",
     "monthlyHistory": "Saldo zum Monatsende",
-    "balanceHistory": "Saldoverlauf",
-    "pnl": "Gewinn",
     "filters": {
       "ALL": "Alle",
       "STOCKS": "Aktien & Fonds",
@@ -314,17 +362,19 @@
       "REAL_ESTATE": "Immobilien",
       "RECEIVABLES": "Forderungen",
       "DEBTS": "Schulden",
-      "OTHER": "Sonstiges",
-      "more": "Mehr"
+      "OTHER": "Sonstiges"
     },
     "showClosedLoans": "Geschlossene Darlehen anzeigen",
     "hideClosedLoans": "Geschlossene Darlehen ausblenden",
+    "allLoansClosed": "Alle Ihre Darlehen sind abgeschlossen",
     "reorder": "Neu anordnen",
     "doneReordering": "Fertig",
     "moveUp": "Nach oben",
     "moveDown": "Nach unten",
     "collapseAccount": "Konto einklappen",
-    "pinToDashboard": "An das Dashboard anheften",
+    "tabOverview": "Übersicht",
+    "pinToDashboard": "Auf der Startseite anheften",
+    "unpinFromDashboard": "Von der Startseite lösen",
     "expandAccount": "Konto ausklappen",
     "collapsedRecap_one": "{{count}} eingeklapptes Konto",
     "collapsedRecap_other": "{{count}} eingeklappte Konten",
@@ -343,7 +393,6 @@
       "success": "Export abgeschlossen: {{filename}}",
       "empty": "Keine Konten zum Exportieren"
     },
-    "tabOverview": "Overview",
     "changeCategory": "Change category",
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",
@@ -359,7 +408,13 @@
       "debitedOn": "Abgebucht am",
       "miles": "In diesem Zeitraum gesammelte Meilen"
     },
-    "colorSwatch": "Farbe {{index}}"
+    "colorSwatch": "Farbe {{index}}",
+    "positions": {
+      "title": "Positionen",
+      "columns": "Wert und nicht realisierter Gewinn",
+      "search": "Positionen durchsuchen",
+      "priceFrom": "Letzter bekannter Kurs: {{date}}"
+    }
   },
   "analysis": {
     "title": "Analyse",
@@ -669,23 +724,13 @@
       "WRITE_OFF": "Forderungsverzicht"
     },
     "summary": {
-      "open": "Offen",
       "closed": "Geschlossen",
       "lent": "Verliehen",
-      "remaining": "Restschuld",
-      "repaid": "Zurückgezahlt",
-      "interestCalculated": "Berechnete Zinsen",
-      "interestDue": "Fällige Zinsen",
       "principalRepaid": "Kapital zurückgezahlt",
-      "writtenOff": "Abgeschrieben",
-      "title": "Darlehensübersicht",
-      "period": "{{from}} bis {{to}}"
+      "writtenOff": "Abgeschrieben"
     },
     "forecast": {
-      "title": "Prognose",
       "planTitle": "Simulator",
-      "scheduled": "Geplant bis heute",
-      "actual": "Tatsächlich",
       "plannedInterest": "Geplante Zinsen",
       "behind_one": "{{count}} Rate im Rückstand",
       "behind_other": "{{count}} Raten im Rückstand",
@@ -698,27 +743,13 @@
       "remainingHint": "Restschuld (Höchstbetrag pro Rückzahlung):"
     },
     "overview": {
-      "title": "Privatdarlehen",
-      "subtitle": "Wer was schuldet und wie es mit den Rückzahlungen steht.",
-      "totalOutstanding": "Offener Gesamtbetrag",
-      "openLoans": "Laufende Darlehen",
       "interestAccrued": "Aufgelaufene Zinsen",
-      "curveTitle": "Offener Betrag über 12 Monate",
-      "columns": {
-        "borrower": "Kreditnehmer",
-        "remaining": "Offen",
-        "repaid": "Zurückgezahlt",
-        "status": "Status",
-        "lastPayment": "Letzte Zahlung",
-        "expectedBack": "Rückzahlung erwartet"
-      },
       "status": {
-        "closed": "Geschlossen",
         "behind_one": "{{count}} Rate im Rückstand",
-        "behind_other": "{{count}} Raten im Rückstand",
-        "onTime": "Aktuell",
-        "noPlan": "Kein Plan"
-      }
+        "behind_other": "{{count}} Raten im Rückstand"
+      },
+      "interestAccruedHelpLabel": "Was sind aufgelaufene Zinsen?",
+      "interestAccruedHelp": "Die Zinsen, die Ihre Darlehen erwirtschaftet haben und die Ihnen noch nicht gezahlt wurden."
     },
     "fromTransaction": {
       "action": "Privatdarlehen erstellen",
@@ -766,6 +797,23 @@
       "simulation": "Diese Prognose konnte nicht berechnet werden.",
       "amount": "Der Betrag muss größer als null sein.",
       "paidOn": "Das Datum ist erforderlich."
+    },
+    "row": {
+      "repaid": "{{pct}} zurückgezahlt",
+      "expectedBack": "Rückzahlung bis zum {{date}}"
+    },
+    "facts": {
+      "lentOn": "am {{date}}",
+      "ofLoan": "{{pct}} des Darlehens",
+      "interest": "Zinsen",
+      "interestToReceive": "davon {{amount}} noch offen",
+      "repaidInFull": "Dieses Darlehen ist vollständig zurückgezahlt."
+    },
+    "terms": "Konditionen",
+    "curve": {
+      "title": "Restkapital",
+      "planned": "Geplant",
+      "plannedDuration": "Geplante Laufzeit"
     }
   },
   "scpi": {
@@ -779,7 +827,6 @@
     "shareCount": "Anzahl der Anteile",
     "subscriptionPrice": "Ausgabepreis",
     "withdrawalPrice": "Rücknahmepreis",
-    "withdrawalValue": "Wert zum Rücknahmepreis",
     "subscriptionHint": "Neben dem Saldo angezeigt, nie als Saldo. Die Einstiegsgebühren stecken in diesem Preis.",
     "corumFundCode": "CORUM-Fondscode",
     "corumFundHint": "Optional. Die CORUM-Synchronisierung verknüpft ihre Fonds selbst; geben Sie einen Code nur ein, um eine Verknüpfung zu erzwingen.",
@@ -800,14 +847,8 @@
     "isin": "ISIN",
     "incomplete": "Rücknahmepreis fehlt: der bisherige Saldo bleibt.",
     "position": "Position",
-    "edit": "Bearbeiten",
     "save": "Speichern",
     "summary": {
-      "title": "Papierimmobilie",
-      "gross": "Wert zum Rücknahmepreis",
-      "debt": "Verknüpfter Kredit",
-      "net": "Netto",
-      "hint": "Nicht in der Quadratmeter-Schätzung. Der Ausgabepreis steht nicht in dieser Summe.",
       "incomplete": "Ein Anteil nutzt noch den letzten bekannten Saldo: der Rücknahmepreis fehlt."
     },
     "sync": {
@@ -838,7 +879,9 @@
     "seenFund": "Von einer Synchronisierung gefundener Fonds",
     "seenFundNone": "Keiner — manuelle Eingabe",
     "seenFundHint": "Füllt Name und Fondscode aus, damit die nächste Synchronisierung dieses Konto aktualisiert.",
-    "seenFundIgnored": "ignoriert — Auswahl synchronisiert ihn wieder"
+    "seenFundIgnored": "ignoriert — Auswahl synchronisiert ihn wieder",
+    "editPosition": "Position bearbeiten",
+    "annualDistributionPerShare": "Jährliche Ausschüttung je Anteil"
   },
   "debt": {
     "borrowedAmount": "Kreditsumme",
@@ -854,25 +897,37 @@
     "fileFees": "Bearbeitungsgebühren",
     "capital": "Tilgung",
     "interest": "Zinsen",
-    "interestAndInsurance": "Zinsen und Versicherung",
-    "paidInstallments": "Gezahlte Raten",
-    "remainingInstallments": "Verbleibende Raten",
-    "capitalRepaidPct": "Du hast {{pct}} der Kreditsumme getilgt",
-    "summary": "Zusammenfassung",
-    "totalCost": "Gesamtkosten des Kredits",
-    "totalRepaid": "Insgesamt zurückgezahlt",
     "remainingBalance": "Restschuld",
-    "remainingToRepay": "Noch zu tilgen",
-    "remainingToRepayPct": "Noch zu tilgen (%)",
-    "amortizationChart": "Tilgungsverlauf",
     "today": "Heute",
-    "loanProgress": "Kreditfortschritt",
-    "monthlyBreakdown": "Monatliche Aufschlüsselung",
     "noLinkedAsset": "Kein verknüpftes Objekt",
-    "linkedAssetHint": "Erst die Verknüpfung mit einem Objekt macht das Netto-Immobilienvermögen berechenbar."
+    "linkedAssetHint": "Erst die Verknüpfung mit einem Objekt macht das Netto-Immobilienvermögen berechenbar.",
+    "schedule": "Tilgungsplan",
+    "terms": "Der Kredit",
+    "duration": "Laufzeit",
+    "durationYears_one": "{{count}} Jahr",
+    "durationYears_other": "{{count}} Jahre",
+    "durationMonths_one": "{{count}} Monat",
+    "durationMonths_other": "{{count}} Monate",
+    "durationYearsAndMonths": "{{years}} und {{months}}",
+    "creditCost": "Kreditkosten",
+    "paidSoFar": "Bisher gezahlt",
+    "financedProperty": "Finanzierte Immobilie",
+    "facts": {
+      "withInterest": "davon {{interest}} Zinsen",
+      "withInterestAndInsurance": "davon {{interest}} Zinsen und {{insurance}} Versicherung",
+      "end": "Kreditende",
+      "paymentsLeft_one": "{{count}} Rate offen",
+      "paymentsLeft_other": "{{count}} Raten offen",
+      "remainingCost": "Restkosten",
+      "remainingCostHelpLabel": "Was die Restkosten umfassen",
+      "remainingCostHelp": "Die Zinsen und die Versicherung, die bis zum Kreditende noch zu zahlen sind, zusätzlich zur Restschuld.",
+      "capitalRepaid": "Getilgtes Kapital",
+      "ofBorrowed": "{{pct}} des Kredits",
+      "coOwnedNote": "Ihnen gehören {{percent}} dieses Kredits. Die Beträge zählen nur Ihren Anteil."
+    },
+    "paidFrom": "Abbuchungskonto"
   },
   "portfolio": {
-    "cash": "Cash",
     "value": "Wert"
   },
   "holdings": {
@@ -891,6 +946,7 @@
     "deleteConfirm": "„{{name}}“ aus diesem Konto löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
     "ticker": "Ticker",
     "name": "Name",
+    "position": "Position",
     "unitPrice": "Stückpreis",
     "pnl": "Gewinn",
     "pnlPercent": "Gewinn %",
@@ -1133,7 +1189,7 @@
       "internal": "Picsou konnte den Import nicht abschließen. Versuche es erneut und melde das Problem, falls es weiterhin auftritt.",
       "unknown": "Die Synchronisierung ist aus unbekanntem Grund fehlgeschlagen. Versuche es erneut und melde das Problem, falls es weiterhin auftritt."
     },
-    "title": "Synchronisierung",
+    "connections": "Verbindungen",
     "reportProblem": {
       "action": "Dieses Problem melden",
       "dialogTitle": "Defekten Bankkonnektor melden",
@@ -1155,7 +1211,7 @@
       "TOTP_REQUIRED": "2FA-Code erforderlich"
     },
     "banks": {
-      "title": "Banken",
+      "title": "Europäische Banken",
       "search": "Bank suchen",
       "country": "Land",
       "countriesLoadError": "Nicht alle Länder konnten geladen werden — nur Frankreich verfügbar.",
@@ -1398,7 +1454,7 @@
       "evmHint": "Eine Adresse, alle EVM-Chains — Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base und Avalanche."
     },
     "visibility": {
-      "title": "Alle aktuellen Konten",
+      "title": "Angezeigte Konten",
       "description": "Wähle, welche Konten in der App angezeigt werden. Ein ausgeblendetes Konto wird weiterhin normal synchronisiert — es wird nur aus der Anzeige entfernt.",
       "manualGroup": "Manuell"
     },
@@ -2322,18 +2378,49 @@
         "fetching": "Angemeldet — Konten werden abgerufen…"
       }
     },
-    "searchPlaceholder": "Bank, Broker oder Import suchen...",
+    "searchPlaceholder": "Bank, Broker oder Import suchen…",
     "categoriesLabel": "Synchronisierungskategorien",
     "categories": {
-      "all": "Alle",
       "banks": "Banken",
       "investing": "Broker & Sparen",
       "cryptoAndWealth": "Krypto & Vermögen",
-      "imports": "Importe & Sichtbarkeit"
+      "imports": "Aus einer anderen App importieren",
+      "yourAccounts": "Ihre Konten"
     },
     "disconnectSessionConfirm": "Diese Sitzung trennen? Bereits importierte Konten bleiben erhalten, werden aber nicht mehr automatisch aktualisiert."
   },
   "settings": {
+    "install": {
+      "action": "Picsou installieren",
+      "mobile": "Öffne Picsou direkt vom Home-Bildschirm.",
+      "desktop": "Öffne Picsou in einem eigenen Fenster.",
+      "https": "Öffne Picsou über eine HTTPS-Adresse mit einem Zertifikat, dem dieses Gerät vertraut. Versuche es dann erneut.",
+      "ios": [
+        "Tippe in Safari auf <strong>Teilen</strong>.",
+        "Wähle <strong>Zum Home-Bildschirm</strong>.",
+        "Aktiviere <strong>Als Web-App öffnen</strong>, falls verfügbar, und tippe auf <strong>Hinzufügen</strong>."
+      ],
+      "android": [
+        "Öffne in Chrome das Menü <strong>Mehr</strong>.",
+        "Tippe auf <strong>Installieren und Verknüpfung erstellen</strong> oder <strong>Zum Startbildschirm hinzufügen</strong>.",
+        "Wähle <strong>Installieren</strong> und bestätige."
+      ],
+      "edge": [
+        "Öffne diese Seite in <strong>Microsoft Edge</strong>.",
+        "Klicke in der Adressleiste auf das Installationssymbol. Alternativ wählst du im Edge-Menü <strong>Weitere Tools</strong> und dann <strong>Apps</strong>.",
+        "Wähle <strong>Installieren</strong> und bestätige."
+      ],
+      "chrome": [
+        "Öffne in Chrome das Menü <strong>Mehr</strong>.",
+        "Wähle <strong>Streamen, speichern und teilen</strong> und dann <strong>Seite als App installieren</strong>.",
+        "Bestätige mit <strong>Installieren</strong>."
+      ],
+      "mac": [
+        "Öffne diese Seite in <strong>Safari</strong>.",
+        "Wähle im Menü <strong>Ablage</strong> den Eintrag <strong>Zum Dock hinzufügen</strong>.",
+        "Klicke auf <strong>Hinzufügen</strong>."
+      ]
+    },
     "title": "Einstellungen",
     "appearance": "Darstellung",
     "language": "Sprache",
@@ -2509,7 +2596,6 @@
       "system": "Bereich & System"
     },
     "sync": {
-      "connections": "Bankverbindungen",
       "connectionsDescription": "Eine Bank, einen Broker oder einen Import hinzufügen und eine abgelaufene Verbindung erneuern.",
       "syncNow": "Jetzt synchronisieren",
       "syncNowDescription": "Alle Konten aktualisieren und sehen, welche eine erneute Anmeldung brauchen."
@@ -3489,9 +3575,12 @@
     "details": {
       "title": "Merkmale",
       "costBasis": "Gesamtkosten",
-      "currentValue": "Aktueller Wert",
-      "gain": "Wertzuwachs",
-      "coOwnedNote": "Sie halten {{percent}} dieses Objekts. Summen zählen nur Ihren Anteil."
+      "coOwnedNote": "Sie halten {{percent}} dieses Objekts. Summen zählen nur Ihren Anteil.",
+      "yourShare": "Ihr Anteil",
+      "gainHelp": "Um wie viel die Immobilie mehr wert ist als ihr Kaufpreis, Erwerbsnebenkosten eingeschlossen. Er gehört Ihnen erst beim Verkauf.",
+      "netHelp": "Was Ihnen gehört: der Wert der Immobilie abzüglich des noch zu tilgenden Kredits.",
+      "surfaceArea": "Wohnfläche",
+      "edit": "Merkmale bearbeiten"
     },
     "valuation": {
       "title": "Bewertung",
@@ -3526,35 +3615,30 @@
         "GEOCODING_FAILED": "Die Adresse konnte nicht lokalisiert werden. Bitte prüfen und erneut versuchen.",
         "NO_COMPARABLE_DATA": "Keine vergleichbaren Transaktionen in dieser Gemeinde.",
         "PROVIDER_UNAVAILABLE": "Der Datendienst ist vorübergehend nicht erreichbar. Der bisherige Wert bleibt erhalten."
-      }
+      },
+      "lastValued": "Zuletzt geschätzt am {{date}}",
+      "applied": "Der Wert der Immobilie wurde aktualisiert."
     },
     "financing": {
       "title": "Finanzierung",
-      "gross": "Bruttowert",
-      "debt": "Restschuld",
-      "net": "Nettowert",
-      "equityShare": "{{pct}} des Objekts gehören Ihnen tatsächlich"
+      "until": "bis {{date}}"
     },
     "summary": {
-      "title": "Immobilienvermögen",
-      "gross": "Brutto",
-      "debt": "Schulden",
-      "net": "Netto",
-      "gain": "Wertzuwachs",
-      "loanToValue": "Beleihungsquote: {{pct}} des Objektwerts",
-      "rentalIncome": "Monatliche Mieteinnahmen:"
+      "net": "Nettowert",
+      "debtShare": "{{pct}} des Werts",
+      "netHelpLabel": "Was ist der Nettowert?",
+      "netHelp": "Was Ihnen gehört: der Wert Ihrer Immobilien abzüglich des noch zu tilgenden Kredits.",
+      "gainHelp": "Um wie viel Ihre Immobilien mehr wert sind als ihr Kaufpreis, Erwerbsnebenkosten eingeschlossen. Er gehört Ihnen erst beim Verkauf.",
+      "monthlyRent": "Miete pro Monat"
     },
     "ownership": {
       "title": "Eigentumsanteile",
+      "edit": "Aufteilung bearbeiten",
       "hint": "Anteil je Mitglied festlegen. Jeder zählt nur seinen eigenen Anteil zum Vermögen.",
       "total": "Zugewiesen",
       "overAllocated": "Die Summe übersteigt 100 %.",
       "unassigned": "{{percent}} sind niemandem zugewiesen: Dieser Anteil liegt außerhalb von Picsou und zählt zu keinem Vermögen.",
       "saveError": "Aufteilung konnte nicht gespeichert werden"
-    },
-    "chart": {
-      "title": "Wertentwicklung der Schätzung",
-      "costBasis": "Gesamtkosten"
     },
     "adjustments": {
       "NO_ELEVATOR": "Hohe Etage ohne Aufzug",
@@ -3593,7 +3677,8 @@
       "feesHint": "Die Nebenkosten ergeben die Gesamtkosten: Der Wertzuwachs wird daran gemessen, nicht nur am Kaufpreis.",
       "notEstimable": "Für diese Objektart gibt es keinen verlässlichen Quadratmeterpreis; der Wert bleibt manuell.",
       "error": "Immobilie konnte nicht angelegt werden"
-    }
+    },
+    "estimatedValue": "Geschätzter Wert"
   },
   "export": {
     "sheet": {
@@ -4087,7 +4172,8 @@
     "subAccountsCount_other": "{{count}} Unterkonten"
   },
   "savings": {
-    "configSection": "Savings configuration",
+    "configSection": "Sparkonto-Einstellungen",
+    "rateTab": "Zinssatz und Zinsen",
     "product": "Product",
     "products": {
       "LIVRET_A": "Livret A",
@@ -4112,9 +4198,9 @@
     "projectionFullYear": "Full year estimate",
     "projectionNextCapitalization": "Next capitalization",
     "projectionDisclaimer": "This is an estimate. The bank's annual credit is authoritative.",
-    "suggestionsBanner_one": "{{count}} savings account to configure",
-    "suggestionsBanner_other": "{{count}} savings accounts to configure",
-    "configureSavings": "Configure"
+    "suggestionsBanner_one": "{{count}} Sparkonto einzurichten",
+    "suggestionsBanner_other": "{{count}} Sparkonten einzurichten",
+    "configureSavings": "Einrichten"
   },
   "activation": {
     "title": "Aktiviere dein Konto",
@@ -4177,16 +4263,16 @@
     "starGithub": "Star auf GitHub",
     "starShort": "Star auf GitHub",
     "viewReleaseNotes": "Versionshinweise ansehen",
-    "fullChangelog": "Alle Releases",
+    "fullChangelog": "Alle Versionen",
     "updateAvailable": "Update verfügbar: {{version}}",
     "upToDate": "Aktuell",
     "checkUpdates": "Nach Updates suchen",
     "howToUpdate": "Aktualisieren",
     "updateInstructions": "Um deine Docker-Instanz zu aktualisieren, führe aus:",
-    "copied": "Kopiert",
-    "copy": "Kopieren",
-    "cardTitle": "Entdecke Picsou {{version}}",
-    "seeMore": "Alles auf GitHub ansehen"
+    "seeMore": "Alles auf GitHub ansehen",
+    "cardLabel": "Neuigkeiten · {{version}}",
+    "readMore": "Weiterlesen",
+    "dismiss": "Bis zur nächsten Version ausblenden"
   },
   "desktop": {
     "unavailable": "Nicht in der Desktop-App",

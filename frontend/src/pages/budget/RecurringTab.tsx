@@ -56,14 +56,17 @@ export function RecurringTab() {
   )
 
   return (
-    <div className="space-y-4">
-      {/* Compact top-aligned KPI summary strip matching OverviewTab */}
+    <div className="@container space-y-4">
+      {/* Compact top-aligned KPI summary strip matching OverviewTab. The tab's root is the
+          container: at 768 px the sidebar left a three-column grid 131 px a card, which cut
+          "+3 200,00 €". It splits once each card gets about 180 px, and "par mois" wraps under
+          an amount that fills its line. */}
       {summary.hasSummary && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 @[36rem]:grid-cols-3">
           <Card className="py-3.5">
             <CardContent className="flex h-full flex-col justify-start gap-1.5">
               <span className="text-sm text-muted-foreground">{t('budget.recurring.kpi.expenses')}</span>
-              <div className="flex items-baseline gap-1.5 tabular-nums">
+              <div className="flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
                 <CurrencyDisplay value={-summary.monthlyExpenses} className="text-xl font-bold text-foreground" />
                 <span className="text-xs text-muted-foreground">{t('budget.recurring.kpi.perMonth')}</span>
               </div>
@@ -76,7 +79,7 @@ export function RecurringTab() {
           <Card className="py-3.5">
             <CardContent className="flex h-full flex-col justify-start gap-1.5">
               <span className="text-sm text-muted-foreground">{t('budget.recurring.kpi.income')}</span>
-              <div className="flex items-baseline gap-1.5 tabular-nums">
+              <div className="flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
                 <CurrencyDisplay
                   value={summary.monthlyIncome}
                   showSign
