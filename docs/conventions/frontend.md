@@ -157,6 +157,29 @@ Routes are declared in `frontend/src/app/routes.tsx`, lazy page components in `f
 - Theme tokens (light and dark) and the radius scale live in `frontend/src/index.css`.
 - Fonts: **Libre Franklin Variable** (`@fontsource-variable/libre-franklin`, `--font-heading`) for the logo and headings, and **Picsou Text** (`--font-sans` / `--font-mono`) for everything else (body text, tabular amounts, buttons, inputs, tables, charts): Hubot Sans Variable (`@fontsource-variable/hubot-sans`) letters with Libre Franklin figures, declared in `index.css`. Never add a third family or load remote CDN fonts.
 
+### Astryx
+
+The interface moves from shadcn/ui to [Astryx](https://astryx.atmeta.com/) (`@astryxdesign/core`)
+area by area ([ADR](../decisions/2026-12-16-astryx-redesign.md)); the two coexist until the last
+shadcn screen goes.
+
+- **Packages** at exact versions: `@astryxdesign/core` and `@astryxdesign/theme-neutral`, with
+  the `@astryxdesign/cli` for docs and the theme build (`bunx astryx docs <topic>` from
+  `frontend/`). An upgrade is a pull request of its own.
+- **Theme.** `src/astryx/theme.ts` extends the neutral theme: the emerald accent, Picsou Text,
+  Libre Franklin, and Phosphor for every icon slot (`src/astryx/icons.ts`). The app loads the
+  compiled `src/astryx/picsou.{js,css}`: after changing the source, run `bun run theme` and
+  commit the outputs; `make lint-frontend` fails while they are stale.
+- **Cascade layers.** `index.css` names them first (`reset, theme, base, astryx-base,
+  astryx-theme, components, utilities`) and `main.tsx` imports it first; `astryx-setup.test.ts`
+  checks both. A stylesheet imported without a layer beats every layer: never add one.
+- **Providers.** The root `Theme` and `InternationalizationProvider` (`app/providers.tsx`) follow
+  the app's state: the mode from the `.dark` class, the locale from i18next. Astryx's strings
+  for German and Spanish load with Picsou's bundle for that language (`i18n/astryx.ts`).
+- **Screens not migrated yet** keep their look: `index.css` makes bare `p`, `small`, `h1`-`h6`,
+  `code` and `pre` inherit instead of taking Astryx's prose type, and makes the root `Theme`
+  wrapper inherit the page's type. Migrated screens set text with Astryx's `Text` and `Heading`.
+
 ### shadcn/ui
 
 Components in `components/ui/` are **generated** — avoid one-off product styling inside them. App-wide primitive standards such as button or tab sizing may live there when the change deliberately applies across the whole application; document those standards in this file.

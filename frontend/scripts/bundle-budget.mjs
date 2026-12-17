@@ -1,0 +1,38 @@
+// Fails when the first load of the production build outgrows its budget. Run after `bun run build`
+// (CI's frontend lint job does). The first load is what index.html fetches before the app can
+// render: the entry script, the stylesheets and the modules it preloads, gzipped as served. The
+// budget leaves room for ordinary growth; raising it is a reviewed change of its own, with the
+// reason in the pull request (docs/decisions/2026-12-16-astryx-redesign.md, trade-offs).
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
+
+// Measured on the Astryx foundation (2026-12-16): 415 kB of JS, 82 kB of CSS. Astryx's prebuilt
+// stylesheet holds every component (+58 kB), and its root Theme ships the runtime theme compiler
+// even for a compiled theme (+63 kB of JS with the ICU parser and the French catalog).
+const BUDGET_KB = { js: 430, css: 90 }
+
+const dist = join(import.meta.dirname, '..', 'dist')
+const html = readFileSync(join(dist, 'index.html'), 'utf8')
+const assets = [
+  ...html.matchAll(/<script[^>]+type="module"[^>]+src="\/([^"]+)"/g),
+  ...html.matchAll(/<link[^>]+rel="(?:modulepreload|stylesheet)"[^>]+href="\/([^"]+)"/g),
+].map((m) => m[1])
+if (!assets.length) throw new Error('No entry asset in dist/index.html: build first.')
+
+const kb = { js: 0, css: 0 }
+for (const file of new Set(assets)) {
+  const kind = file.endsWith('.css') ? 'css' : 'js'
+  const size = gzipSync(readFileSync(join(dist, file)), { level: 9 }).length / 1024
+  kb[kind] += size
+  console.log(`${size.toFixed(1).padStart(7)} kB  ${file}`)
+}
+let over = false
+for (const kind of ['js', 'css']) {
+  const line = `${kind}: ${kb[kind].toFixed(1)} kB gzip of ${BUDGET_KB[kind]} kB`
+  if (kb[kind] > BUDGET_KB[kind]) {
+    over = true
+    console.error(`Over budget, ${line}`)
+  } else console.log(line)
+}
+process.exit(over ? 1 : 0)

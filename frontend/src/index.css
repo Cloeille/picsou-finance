@@ -1,6 +1,17 @@
+/* Cascade layers, named once and first: the page ranks a layer where it first sees its name, so
+   this line must come before Tailwind's import names theme, base, components and utilities.
+   Astryx's reset sits lowest, Tailwind's preflight and the app's base rules above it, Astryx's
+   components and theme above those, and Tailwind utilities last, so a class on a component still
+   wins. Never import a stylesheet unlayered above this: unlayered rules beat every layer. */
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
+
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+/* Picsou's Astryx theme, compiled from src/astryx/theme.ts (`bun run theme`). */
+@import "./astryx/picsou.css";
 @import "@fontsource-variable/hubot-sans";
 @import "@fontsource-variable/libre-franklin";
 
@@ -240,6 +251,35 @@
   h1, h2, h3 {
     font-family: var(--font-heading);
     letter-spacing: -0.015em;
+    color: inherit;
+  }
+  /* Astryx's theme gives bare p, small, h1-h6, code and pre its prose type (its reset layer).
+     Picsou's screens set their type with Tailwind classes and inherit the rest, so they keep
+     inheriting: zero specificity, so preflight's own rules (small at 80%, code at 1em) and the
+     heading rule above still apply. A screen moving to Astryx sets its type with Text and
+     Heading, which this does not touch; the rule goes when the last shadcn screen does.
+     The family is named rather than inherited, since the font guard admits only the two family
+     variables: no bare p, small or h4-h6 sits inside a heading-font container on any page
+     (checked on every route and tab), so the two read the same. */
+  :where(p, small, h1, h2, h3, h4, h5, h6, code, pre) {
+    font-family: var(--font-sans);
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+    color: inherit;
+  }
+}
+
+/* The root Theme's wrapper sets Astryx's body type (size, leading, ink) for everything below it,
+   where Picsou's screens inherit the page's. It inherits the page's instead until the app frame
+   moves to Astryx. Here, not in base: the wrapper's own rule sits in astryx-base, above base. */
+@layer components {
+  #root > div[data-astryx-theme] {
+    /* The body's own family: inheriting would read the same, but the font guard admits only
+       the two family variables. */
+    font-family: var(--font-sans);
+    font-size: inherit;
+    line-height: inherit;
     color: inherit;
   }
 }
