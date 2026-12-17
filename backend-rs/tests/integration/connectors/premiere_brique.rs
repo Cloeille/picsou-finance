@@ -418,6 +418,16 @@ async fn the_migration_keeps_the_past_curve_and_the_goals_and_leaves_nothing_to_
         }
         old.push(id);
     }
+    // A repaid loan's account, kept at 0: it holds no money, so a goal needs not count it.
+    let repaid = old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L0",
+        false,
+        &[("2026-12-12", "0")],
+    )
+    .await;
+    old.push(repaid);
     let goal = client
         .post("/api/goals")
         .json(&json!({
@@ -861,6 +871,27 @@ async fn a_loans_account_the_member_made_manual_is_never_overwritten() {
     .await
     .unwrap();
     assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn two_old_subscription_accounts_of_one_project_add_up() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // One external id under two provider labels: two accounts, one project.
+    let now = app.state.clock.now();
+    for (provider, balance) in [("La Première Brique", "100"), ("LPB", "50")] {
+        let mut draft = NewAccount::new(member_id, "Zeta", AccountType::Crowdfunding);
+        draft.provider = Some(provider.to_owned());
+        draft.external_account_id = Some("premiere_brique_pending_projet-zeta".to_owned());
+        draft.is_manual = false;
+        draft.current_balance = d(balance);
+        accounts::insert(&app.state.db, &draft, now).await.unwrap();
+    }
+    answer(&sidecar, "/portfolio", snapshot(vec![], "0", None)).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("150"));
 }
 
 #[tokio::test]

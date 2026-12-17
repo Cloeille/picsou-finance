@@ -82,8 +82,8 @@ the rest of the import (`migrate_accounts_per_loan`):
    point a day because `/history` reads an account only from its first point inside the window it
    shows (#1300). The net-worth curve is the same on every past day, and no day counts LPB twice;
 2. all of it runs in the import's transaction: an error leaves the old accounts as they were;
-3. on the import that creates the loans account, a goal that counted every old account counts the
-   loans account instead (one statement, so a goal the member took LPB out of meanwhile stays
+3. on the import that creates the loans account, a goal that counted every old account holding
+   money (one at 0, a repaid loan, adds nothing) counts the loans account instead (one statement, so a goal the member took LPB out of meanwhile stays
    without it); one that counted only some loses La Première Brique, logged as a warning, rather
    than count all of it, possibly many times what it counted. Each viewer's display preferences
    follow on that import (`account_display_pref`: the first old account's position and collapsing,
@@ -101,9 +101,9 @@ the rest of the import (`migrate_accounts_per_loan`):
    cascades or is set to null):
    none is left in the bin, so none can be restored to count next to the loans account.
 
-A loan whose account the member had deleted comes back as a line. On that first import, a
-subscription account is carried over as a line when the read cannot be trusted with the
-subscriptions. When the member deleted the loans account, or made it manual (it is then never
+A loan whose account the member had deleted comes back as a line. A subscription account still alive (on the first import, or restored since) is
+carried over as a line when the read cannot be trusted with the subscriptions, unless the loans
+account already holds its line; two of one project add up. When the member deleted the loans account, or made it manual (it is then never
 overwritten), the old accounts are kept, at 0, like accounts an import no longer lists: no stale
 value counts on. When some old accounts were hidden and others not, the (visible) loans account
 holds the hidden loans' lines too, from the migration on: net worth rises that day by their value,

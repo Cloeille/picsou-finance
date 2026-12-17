@@ -540,7 +540,10 @@ async fn write_loans(
             .collect(),
         None => Vec::new(),
     };
-    // Keyed by the external id, which a rename leaves alone: `le-sapin` is `le sapin`.
+    // Keyed by the external id, which a rename leaves alone: `le-sapin` is `le sapin`. Two old
+    // accounts of one key both go in (`lines` adds them up); one the loans account already holds
+    // a line for is left out.
+    let held: HashSet<String> = stored.iter().map(|h| h.ticker.clone()).collect();
     for a in retired.iter().filter(|a| a.current_balance > Decimal::ZERO) {
         let Some(key) = a
             .external_account_id
@@ -553,7 +556,7 @@ async fn write_loans(
         // Not confirmed by this read: it keeps the time it was last seen.
         let mut line = portfolio::subscription_line(&key, &a.name, a.current_balance, synced_at);
         line.last_synced_at = a.last_synced_at;
-        if !stored.iter().any(|h| h.ticker == line.ticker) {
+        if !held.contains(&line.ticker) {
             stored.push(line);
         }
     }
@@ -708,40 +711,52 @@ async fn migrate_accounts_per_loan(
             day = day + chrono::Days::new(1);
         }
     }
-    // A goal that counted every old account counts the loans account: the same money. One that
-    // counted only some of them loses La Première Brique rather than count all of it, which could
-    // be many times what it counted; the member adds the loans account back if they want it. Only
-    // on the import that creates the loans account: an old account restored later counted alone.
-    // One statement, so a goal the member took LPB out of meanwhile stays without it.
+    // A goal that counted every old account holding money counts the loans account: the same
+    // money (an old account at 0, a repaid loan, adds nothing either way). One that counted only
+    // some of them loses La Première Brique rather than count all of it, which could be many
+    // times what it counted; the member adds the loans account back if they want it. Only on the
+    // import that creates the loans account: an old account restored later counted alone. Each
+    // link is moved in one statement, so a goal the member took LPB out of meanwhile stays out.
     let ids: Vec<i64> = retired.iter().map(|a| a.id).collect();
+    let funded: Vec<i64> = retired
+        .iter()
+        .filter(|a| a.current_balance != Decimal::ZERO)
+        .map(|a| a.id)
+        .collect();
     let linked: i64 = crate::db::query_scalar(
         "SELECT COUNT(DISTINCT goal_id) FROM goal_account WHERE account_id = ANY($1)",
     )
     .bind(&ids)
     .fetch_one(&mut *conn)
     .await?;
-    let goals = if first {
-        crate::db::query(
-            "UPDATE goal_account SET account_id = $1 WHERE account_id = $2 \
-             AND goal_id IN (SELECT goal_id FROM goal_account WHERE account_id = ANY($3) \
-             GROUP BY goal_id HAVING COUNT(*) = $4) \
-             AND goal_id NOT IN (SELECT goal_id FROM goal_account WHERE account_id = $1)",
-        )
-        .bind(loans.id)
-        .bind(ids[0])
-        .bind(&ids)
-        .bind(i64::try_from(ids.len()).unwrap_or(i64::MAX))
-        .execute(&mut *conn)
-        .await?
-        .rows_affected()
-    } else {
-        0
-    };
+    let mut goals = 0;
+    if first {
+        for account in retired {
+            goals += crate::db::query(
+                "UPDATE goal_account SET account_id = $1 WHERE account_id = $2 \
+                 AND goal_id IN (SELECT goal_id FROM goal_account WHERE account_id = ANY($3) \
+                 GROUP BY goal_id HAVING COUNT(*) = $4) \
+                 AND goal_id NOT IN (SELECT goal_id FROM goal_account WHERE account_id = $1)",
+            )
+            .bind(loans.id)
+            .bind(account.id)
+            .bind(&funded)
+            .bind(i64::try_from(funded.len()).unwrap_or(i64::MAX))
+            .execute(&mut *conn)
+            .await?
+            .rows_affected();
+        }
+    }
     let dropped = u64::try_from(linked).unwrap_or(0).saturating_sub(goals);
-    if dropped > 0 {
+    if dropped > 0 && first {
         tracing::warn!(
             "La Première Brique took the loans out of {dropped} goals that counted only some \
              accounts per loan (member={member_id})"
+        );
+    } else if dropped > 0 {
+        tracing::warn!(
+            "La Première Brique took the loans out of {dropped} goals that counted an account per \
+             loan restored after the migration (member={member_id})"
         );
     }
     // What the member typed on an old account moves to the loans account: a crowdfunding account
