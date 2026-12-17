@@ -35,6 +35,14 @@ const { router } = await import('./routes')
 const { KeepHashRedirect } = await import('./KeepHashRedirect')
 const { useAuthStore } = await import('@/stores/auth-store')
 const { useAppStore } = await import('@/stores/app-store')
+// The error pages are lazy: the first case to reach one would also wait for its module to be
+// transformed and loaded, which on a slow host outlasts findBy's one second. Loading them here
+// leaves each case timing the render alone.
+await Promise.all([
+  import('@/pages/error/NotFoundPage'),
+  import('@/pages/error/ForbiddenPage'),
+  import('@/pages/error/ServerErrorPage'),
+])
 
 const USER = { username: 'alice', role: 'ADMIN' as const, memberId: 1, displayName: 'Alice' }
 
