@@ -2072,55 +2072,54 @@ handlers.set(key('POST', '/admin/settings/ai/models'), (config) => {
   }
 })
 
-// Admin AI call log
-handlers.set(key('GET', '/admin/ai-calls'), () => ({
-  items: [
-    {
-      id: 1,
-      createdAt: new Date(Date.now() - 60_000).toISOString(),
-      memberId: 1,
-      transactionId: 42,
-      merchantLabel: 'LIDL',
-      batchId: 'batch-001',
-      provider: 'anthropic',
-      model: 'claude-haiku-4-5',
-      prompt: 'Categorize the following transaction:\nMerchant: LIDL\nAmount: -45.20\nDate: 2026-06-26',
-      response: '{"slug":"groceries","confidence":0.97}',
-      promptTokens: 38,
-      completionTokens: 12,
-      totalTokens: 50,
-      latencyMs: 320,
-      status: 'OK',
-      error: null,
-      chosenSlug: 'groceries',
-      confidence: 0.97,
-      applied: true,
-    },
-    {
-      id: 2,
-      createdAt: new Date(Date.now() - 3_600_000).toISOString(),
-      memberId: 1,
-      transactionId: 37,
-      merchantLabel: 'UNKNOWN TRANSFER',
-      batchId: 'batch-001',
-      provider: 'anthropic',
-      model: 'claude-haiku-4-5',
-      prompt: 'Categorize the following transaction:\nMerchant: UNKNOWN TRANSFER\nAmount: -200.00\nDate: 2026-06-25',
-      response: null,
-      promptTokens: 42,
-      completionTokens: null,
-      totalTokens: null,
-      latencyMs: null,
-      status: 'ERROR',
-      error: 'Rate limit exceeded',
-      chosenSlug: null,
-      confidence: null,
-      applied: false,
-    },
-  ],
-  total: 2,
-  totalTokens: 50,
-}))
+// Admin AI call log: 64 synthetic requests, newest first, so the log shows every outcome and a
+// second page. Merchants are generic labels; the prompt follows the shape the server sends.
+const DEMO_AI_MERCHANTS: Array<[string, string | null, 'OK' | 'EMPTY' | 'ERROR', boolean]> = [
+  ['SUPERMARCHE DU CENTRE', 'groceries', 'OK', true],
+  ['BOULANGERIE DES HALLES', 'groceries', 'OK', true],
+  ['PHARMACIE DE LA GARE', 'health', 'OK', false],
+  ['VIR SEPA RECU', null, 'EMPTY', false],
+  ['STATION SERVICE A6', 'fuel', 'OK', true],
+  ['CINEMA LE PALACE', 'entertainment', 'OK', false],
+  ['PRLV SEPA ABONNEMENT', null, 'ERROR', false],
+  ['LIBRAIRIE DU PORT', 'shopping', 'OK', true],
+]
+const demoAiCalls = Array.from({ length: 64 }, (_, i) => {
+  const [merchant, slug, status, applied] = DEMO_AI_MERCHANTS[i % DEMO_AI_MERCHANTS.length]
+  const amount = (12.4 + ((i * 7.3) % 90)).toFixed(2)
+  const failed = status === 'ERROR'
+  const confidence = slug ? (applied ? 0.94 : 0.62) : null
+  return {
+    id: 64 - i,
+    createdAt: new Date(Date.now() - (i + 1) * 47 * 60_000).toISOString(),
+    memberId: 1,
+    transactionId: 400 - i,
+    merchantLabel: merchant,
+    batchId: `batch-${String(Math.floor(i / 16) + 1).padStart(3, '0')}`,
+    provider: 'anthropic',
+    model: 'claude-haiku-4-5',
+    prompt: `Categorize this bank transaction.\nMerchant: ${merchant}\nAmount: -${amount}\nCategories: groceries, health, fuel, entertainment, shopping, housing, transport`,
+    response: failed ? null : JSON.stringify({ slug: slug ?? 'unknown', confidence: confidence ?? 0.2 }),
+    promptTokens: 182 + (i % 5) * 3,
+    completionTokens: failed ? null : 14,
+    totalTokens: failed ? null : 196 + (i % 5) * 3,
+    latencyMs: failed ? null : 420 + (i % 7) * 35,
+    status,
+    error: failed ? 'Rate limit exceeded, retry later.' : null,
+    chosenSlug: slug,
+    confidence,
+    applied,
+  }
+})
+handlers.set(key('GET', '/admin/ai-calls'), (config) => {
+  const limit = Number(config.params?.limit) || 50
+  const offset = Number(config.params?.offset) || 0
+  return {
+    items: demoAiCalls.slice(offset, offset + limit),
+    total: demoAiCalls.length,
+    totalTokens: demoAiCalls.reduce((sum, c) => sum + (c.totalTokens ?? 0), 0),
+  }
+})
 
 handlers.set(key('GET', '/admin/instance-status'), () => ({
   currentVersion: 'demo', update: null, issues: [],

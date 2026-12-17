@@ -141,7 +141,9 @@ preselection, and the To categorize rows open on an empty category field.
 - `frontend/.../pages/admin/sections/AiCategorizationSection.tsx` — admin UI, Astryx: the summary
   card and the `ProviderForm` dialog (service `Selector`, model with `<datalist>` suggestions,
   API key, « Avancé » with the address and a `NumberInput` for parallel requests, the test)
-- `frontend/.../pages/admin/sections/AiActivitySection.tsx` — admin "AI activity" modal: paginated call log with expandable prompt/response + total token counts
+- `frontend/.../pages/admin/sections/AiActivitySection.tsx` — « Journal des demandes », advanced
+  mode: a side panel (a sheet on a phone) listing the calls fifty at a time, each with its outcome
+  in words and, opened, its model, category, tokens, time taken and exchanged texts
 
 ### Flow
 
@@ -180,9 +182,15 @@ Every AI call — whether it sets a category, stores a suggestion, or fails — 
 token counts, latency ms, status, provider + model name, the chosen category slug, and whether it
 was applied. The table is pruned to the **newest 2000 rows** after each write.
 
-Admins can inspect the log via **Admin → AI activity**: a modal lists calls paginated, with
-expandable prompt/response columns and total token usage aggregated across the page. The data is
-served by `GET /api/admin/ai-calls` (admin-only).
+Admins read the log in advanced mode, under Settings → Intelligence artificielle → « Journal des
+demandes »: « Ouvrir le journal » opens a side panel (a sheet on a phone) that sums up the calls
+and the tokens, then lists the calls fifty at a time, newest first. Each row names the operation,
+its time and tokens, and its outcome in words: « Rangée » (`OK`, applied), « Suggérée » (`OK`, kept
+as a suggestion), « Aucune catégorie » (`EMPTY`) or « Échec » (`ERROR`, the only one in red).
+Opening a row shows the model, the chosen category slug with its confidence, the tokens sent and
+received, the time taken, the error if any, and the request and answer texts; the details mount
+only while open. The data is served by `GET /api/admin/ai-calls` (admin-only), read only while the
+panel is open.
 
 ## Technical choices
 
@@ -262,6 +270,8 @@ served by `GET /api/admin/ai-calls` (admin-only).
   `OK` passes; thinking only (empty or summarized) fails.
 - `AiChatModelFactoryTest` — the Anthropic model pins `maxTokens=4096` for thinking + answer,
   preserves the model ID, and leaves temperature unset.
+- `AiActivitySection.test.tsx` — the log is read only once open, the summary, each outcome in
+  words, one request open at a time, a failure's error, the empty and error states, the pages.
 - `AiCategorizationSection.test.tsx` — provider order and defaults, the saved values restored,
   the summary (default address unsaid), the test outcome, model suggestions (on open, after the
   key, for Ollama, failure), the required fields, the kept key bound to its origin, parallel

@@ -1,6 +1,6 @@
 # Feature: Admin Page (instance settings)
 
-> Last updated: 2026-12-17 (automatic categorisation as a summary and a dialog)
+> Last updated: 2026-12-17 (automatic categorisation as a summary and a dialog, the request log in a side panel)
 
 ## Context
 
@@ -95,6 +95,9 @@ Frontend:
   automatique », Astryx: the saved service as a summary with its test, edit and removal, or a
   line and « Choisir un service »; the choice happens in a dialog whose address and parallel
   requests sit behind « Avancé ». See [ai-categorization.md](./ai-categorization.md).
+- `frontend/src/pages/admin/sections/AiActivitySection.tsx` — « Journal des demandes » (advanced
+  mode): the categorisation calls in a `DetailPanel` (`phoneHeight="tall"`, so its header and
+  pages stay pinned on a phone), fifty at a time with Astryx `Pagination`.
 - `frontend/src/pages/admin/sections/IntegrationsSection.tsx` — five hardcoded keys
   (`enablebanking, boursobank, traderepublic, finary, crypto`) toggled via
   `useToggleIntegration`.

@@ -1,249 +1,226 @@
-import { Fragment, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from '@/components/ui/sheet'
+import { ClockCounterClockwise } from '@phosphor-icons/react'
+import { Badge, type BadgeVariant } from '@astryxdesign/core/Badge'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { CodeBlock } from '@astryxdesign/core/CodeBlock'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
+import { Icon } from '@astryxdesign/core/Icon'
+import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
+import { Pagination } from '@astryxdesign/core/Pagination'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { CardHeader } from '@/components/shared/CardHeader'
+import { DetailPanel } from '@/components/shared/DetailPanel'
 import { useAiCalls } from '@/features/admin/hooks'
-import { localeFromLanguage } from '@/lib/utils'
+import { formatDateTime, formatDecimal, formatNumber, formatPercent, localeFromLanguage } from '@/lib/utils'
+import type { AiCallLog } from '@/types/api'
 
 const LIMIT = 50
 
-function StatusBadge({ status }: { status: string }) {
-  if (status === 'ERROR') {
-    return (
-      <span className="inline-flex items-center rounded-md bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
-        {status}
-      </span>
-    )
-  }
-  if (status === 'EMPTY') {
-    return (
-      <span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-        {status}
-      </span>
-    )
-  }
-  return (
-    <span className="inline-flex items-center rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
-      {status}
-    </span>
-  )
+/**
+ * What became of the operation, in words: the server records `OK` with whether the category was
+ * set or left as a suggestion, `EMPTY` when the model found none, and `ERROR`. Red is kept for the
+ * failure alone; the others stay in the app's one voice.
+ */
+function callOutcome(call: AiCallLog): { key: string; variant: BadgeVariant } {
+  if (call.status === 'ERROR') return { key: 'admin.aiActivity.statusFailed', variant: 'error' }
+  if (call.status === 'OK' && call.applied) return { key: 'admin.aiActivity.statusApplied', variant: 'success' }
+  if (call.status === 'OK') return { key: 'admin.aiActivity.statusSuggested', variant: 'neutral' }
+  return { key: 'admin.aiActivity.statusNone', variant: 'neutral' }
 }
 
-function TokenCell({ value }: { value?: number | null }) {
-  if (value == null) return <span className="text-muted-foreground">—</span>
-  return <>{value}</>
-}
-
-function AiCallsDialog() {
-  const { t, i18n } = useTranslation()
-  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
-  const [offset, setOffset] = useState(0)
-  const [expandedId, setExpandedId] = useState<number | null>(null)
-  const { data, isLoading, isError } = useAiCalls(LIMIT, offset)
-
-  const total = data?.total ?? 0
-  const from = total === 0 ? 0 : offset + 1
-  const to = Math.min(offset + LIMIT, total)
-
+function CallDetails({ call, locale }: { call: AiCallLog; locale: string }) {
+  const { t } = useTranslation()
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      {/* Summary */}
-      <p className="shrink-0 text-sm text-muted-foreground">
-        {t('admin.aiActivity.summary', {
-          calls: data?.total ?? 0,
-          tokens: data?.totalTokens ?? 0,
-        })}
-      </p>
-
-      {/* Loading */}
-      {isLoading && (
-        <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
-          <span className="animate-pulse">{t('admin.aiActivity.loading')}</span>
+    <div className="flex flex-col gap-4 pb-4">
+      {call.error && <Banner status="error" title={t('admin.aiActivity.statusFailed')} description={call.error} />}
+      <MetadataList columns={2}>
+        <MetadataListItem label={t('admin.aiActivity.model')}>{call.model || call.provider}</MetadataListItem>
+        {call.chosenSlug && (
+          <MetadataListItem label={t('admin.aiActivity.category')}>
+            {call.confidence != null
+              ? t('admin.aiActivity.categoryWithConfidence', {
+                  category: call.chosenSlug,
+                  confidence: formatPercent(call.confidence * 100, { fractionDigits: 0 }, locale),
+                })
+              : call.chosenSlug}
+          </MetadataListItem>
+        )}
+        {call.promptTokens != null && (
+          <MetadataListItem label={t('admin.aiActivity.tokensSent')}>{formatNumber(call.promptTokens, locale)}</MetadataListItem>
+        )}
+        {call.completionTokens != null && (
+          <MetadataListItem label={t('admin.aiActivity.tokensReceived')}>
+            {formatNumber(call.completionTokens, locale)}
+          </MetadataListItem>
+        )}
+        {call.latencyMs != null && (
+          <MetadataListItem label={t('admin.aiActivity.duration')}>
+            {t('admin.aiActivity.seconds', { value: formatDecimal(call.latencyMs / 1000, 1, locale) })}
+          </MetadataListItem>
+        )}
+      </MetadataList>
+      {call.prompt && (
+        <div className="flex flex-col gap-1.5">
+          <Text type="supporting" weight="medium">{t('admin.aiActivity.request')}</Text>
+          <CodeBlock code={call.prompt} hasLanguageLabel={false} isWrapped size="sm" width="100%" maxHeight={240} />
         </div>
       )}
-
-      {/* Error */}
-      {isError && (
-        <p role="alert" className="text-sm text-destructive">
-          {t('error.serverError')}
-        </p>
-      )}
-
-      {/* Empty */}
-      {!isLoading && !isError && data?.items.length === 0 && (
-        <p className="py-6 text-center text-sm text-muted-foreground">
-          {t('admin.aiActivity.empty')}
-        </p>
-      )}
-
-      {/* Table */}
-      {!isLoading && !isError && data && data.items.length > 0 && (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[600px] text-sm">
-            <thead className="sticky top-0 bg-popover">
-                <tr className="border-b text-left text-xs font-medium text-muted-foreground">
-                  <th className="pb-2 pr-3">{t('admin.aiActivity.colTime')}</th>
-                  <th className="pb-2 pr-3">{t('admin.aiActivity.colMerchant')}</th>
-                  <th className="pb-2 pr-3">{t('admin.aiActivity.colModel')}</th>
-                  <th className="pb-2 pr-3 text-right">{t('admin.aiActivity.colTokens')}</th>
-                  <th className="pb-2">{t('admin.aiActivity.colStatus')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((call) => (
-                  <Fragment key={call.id}>
-                    <tr
-                      className="cursor-pointer border-b last:border-0 hover:bg-muted/30"
-                      onClick={() =>
-                        setExpandedId((prev) => (prev === call.id ? null : call.id))
-                      }
-                    >
-                      <td className="py-2 pr-3 text-xs text-muted-foreground whitespace-nowrap">
-                        <button
-                          type="button"
-                          aria-expanded={expandedId === call.id}
-                          // The time alone repeats across rows: the merchant tells the calls apart.
-                          aria-label={[new Date(call.createdAt).toLocaleString(locale), call.merchantLabel].filter(Boolean).join(' · ')}
-                          className="text-left hover:text-foreground"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setExpandedId((prev) => (prev === call.id ? null : call.id))
-                          }}
-                        >
-                          {new Date(call.createdAt).toLocaleString(locale)}
-                        </button>
-                      </td>
-                      <td className="py-2 pr-3 max-w-[140px] truncate">
-                        {call.merchantLabel ?? <span className="text-muted-foreground">—</span>}
-                      </td>
-                      <td className="py-2 pr-3 text-xs text-muted-foreground whitespace-nowrap">
-                        {call.model ? `${call.provider} / ${call.model}` : call.provider}
-                      </td>
-                      <td className="py-2 pr-3 text-right text-xs tabular-nums">
-                        <TokenCell value={call.promptTokens} />
-                        {' / '}
-                        <TokenCell value={call.completionTokens} />
-                        {' / '}
-                        <TokenCell value={call.totalTokens} />
-                      </td>
-                      <td className="py-2">
-                        <StatusBadge status={call.status} />
-                      </td>
-                    </tr>
-                    {expandedId === call.id && (
-                      <tr key={`${call.id}-detail`} className="border-b last:border-0 bg-muted/10">
-                        <td colSpan={5} className="px-2 pb-3 pt-1">
-                          {call.error && (
-                            <p className="mb-2 text-sm text-destructive">
-                              <strong>Error:</strong> {call.error}
-                            </p>
-                          )}
-                          {call.prompt && (
-                            <div className="mb-2">
-                              <p className="mb-1 text-xs font-medium text-muted-foreground">
-                                {t('admin.aiActivity.prompt')}
-                              </p>
-                              <pre className="whitespace-pre-wrap break-all text-xs max-h-64 overflow-auto rounded bg-muted/40 p-2">
-                                {call.prompt}
-                              </pre>
-                            </div>
-                          )}
-                          {call.response && (
-                            <div>
-                              <p className="mb-1 text-xs font-medium text-muted-foreground">
-                                {t('admin.aiActivity.response')}
-                              </p>
-                              <pre className="whitespace-pre-wrap break-all text-xs max-h-64 overflow-auto rounded bg-muted/40 p-2">
-                                {call.response}
-                              </pre>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-        </div>
-      )}
-
-      {/* Pagination */}
-      {!isLoading && !isError && data && total > 0 && (
-        <div className="flex shrink-0 items-center justify-between gap-2 text-sm">
-          <span className="text-muted-foreground text-xs">
-            {from}–{to} / {total}
-          </span>
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={offset === 0}
-              onClick={() => {
-                setOffset((o) => Math.max(0, o - LIMIT))
-                setExpandedId(null)
-              }}
-            >
-              {t('admin.aiActivity.prev')}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={offset + LIMIT >= total}
-              onClick={() => {
-                setOffset((o) => o + LIMIT)
-                setExpandedId(null)
-              }}
-            >
-              {t('admin.aiActivity.next')}
-            </Button>
-          </div>
+      {call.response && (
+        <div className="flex flex-col gap-1.5">
+          <Text type="supporting" weight="medium">{t('admin.aiActivity.response')}</Text>
+          <CodeBlock code={call.response} hasLanguageLabel={false} isWrapped size="sm" width="100%" maxHeight={240} />
         </div>
       )}
     </div>
   )
 }
 
+/**
+ * One request: the operation, when it went and what it cost, its outcome; opening it shows the
+ * model, the category with its confidence, the time taken and the exchanged texts. The details
+ * mount only while open, since a request text can run long and a page holds fifty of them.
+ */
+function CallRow({
+  call,
+  isOpen,
+  onOpenChange,
+  locale,
+}: {
+  call: AiCallLog
+  isOpen: boolean
+  onOpenChange: (open: boolean) => void
+  locale: string
+}) {
+  const { t } = useTranslation()
+  const outcome = callOutcome(call)
+  const when = formatDateTime(call.createdAt, locale)
+  const meta =
+    call.totalTokens != null
+      ? `${when} · ${t('admin.aiActivity.tokens', { count: call.totalTokens, tokens: formatNumber(call.totalTokens, locale) })}`
+      : when
+  return (
+    <li className="border-b border-border last:border-b-0">
+      <Collapsible
+        isOpen={isOpen}
+        onOpenChange={onOpenChange}
+        trigger={
+          // The outcome shares the first line with the operation, so the date and the tokens keep a
+          // whole line on a phone. Long labels wrap rather than truncate: a truncated label would
+          // keep its full width inside Collapsible's trigger and push the chevron out of line.
+          // The right padding keeps the outcome off that chevron.
+          <span className="flex min-w-0 flex-col gap-0.5 py-1 pr-2">
+            <span className="flex items-start justify-between gap-3">
+              <Text weight="medium" className="min-w-0 [overflow-wrap:anywhere]">
+                {call.merchantLabel || t('admin.aiActivity.noLabel')}
+              </Text>
+              <Badge variant={outcome.variant} label={t(outcome.key)} className="mt-0.5 shrink-0" />
+            </span>
+            <Text type="supporting" color="secondary">{meta}</Text>
+          </span>
+        }
+      >
+        {isOpen ? <CallDetails call={call} locale={locale} /> : null}
+      </Collapsible>
+    </li>
+  )
+}
+
+function CallLogPanel({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+  const { t, i18n } = useTranslation()
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
+  const [offset, setOffset] = useState(0)
+  const [expandedId, setExpandedId] = useState<number | null>(null)
+  const { data, isLoading, isError } = useAiCalls(LIMIT, offset, isOpen)
+
+  const total = data?.total ?? 0
+  const summary =
+    total > 0
+      ? t('admin.aiActivity.summary', {
+          count: total,
+          calls: formatNumber(total, locale),
+          tokens: formatNumber(data?.totalTokens ?? 0, locale),
+        })
+      : undefined
+
+  return (
+    <DetailPanel
+      isOpen={isOpen}
+      onClose={onClose}
+      title={t('admin.aiActivity.title')}
+      subtitle={summary}
+      width={640}
+      phoneHeight="tall"
+      footer={
+        total > LIMIT ? (
+          <Pagination
+            variant="count"
+            size="sm"
+            page={Math.floor(offset / LIMIT) + 1}
+            pageSize={LIMIT}
+            totalItems={total}
+            onChange={(page) => {
+              setOffset((page - 1) * LIMIT)
+              setExpandedId(null)
+            }}
+          />
+        ) : undefined
+      }
+    >
+      {isLoading ? (
+        <div className="flex flex-col gap-3" aria-busy="true">
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} height={48} index={i} />)}
+        </div>
+      ) : isError ? (
+        <Banner status="error" title={t('admin.aiActivity.loadError')} role="alert" />
+      ) : !data || data.items.length === 0 ? (
+        <Text color="secondary">{t('admin.aiActivity.empty')}</Text>
+      ) : (
+        <ul className="flex flex-col">
+          {data.items.map((call) => (
+            <CallRow
+              key={call.id}
+              call={call}
+              locale={locale}
+              isOpen={expandedId === call.id}
+              onOpenChange={(open) => setExpandedId(open ? call.id : null)}
+            />
+          ))}
+        </ul>
+      )}
+    </DetailPanel>
+  )
+}
+
+/**
+ * Administration → AI, advanced mode: the log of what automatic categorisation asked the service,
+ * one request per operation, read in a side panel (a sheet on a phone) a page of fifty at a time.
+ */
 export function AiActivitySection() {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-
   return (
-    <Card className="rounded-xl bg-card">
-      <CardHeader>
-        <CardTitle className="text-base font-semibold">
-            {t('admin.aiActivity.title')}
-        </CardTitle>
-        <CardDescription>{t('admin.aiActivity.description')}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Sheet open={open} onOpenChange={setOpen}>
-          <SheetTrigger asChild>
-            <Button variant="outline">{t('admin.aiActivity.view')}</Button>
-          </SheetTrigger>
-          <SheetContent side="right" size="wide" aria-describedby={undefined} className="overflow-hidden p-0">
-            <div className="flex min-h-0 flex-1 flex-col gap-4 p-6">
-              <SheetHeader className="shrink-0 p-0 pr-8">
-                <SheetTitle>{t('admin.aiActivity.title')}</SheetTitle>
-              </SheetHeader>
-              {open && <AiCallsDialog />}
-            </div>
-          </SheetContent>
-        </Sheet>
-      </CardContent>
-    </Card>
+    <>
+      <Card padding={5}>
+        <CardHeader
+          title={t('admin.aiActivity.title')}
+          hint={t('admin.aiActivity.description')}
+          actions={
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Icon icon={ClockCounterClockwise} />}
+              className="picsou-touch-hit"
+              label={t('admin.aiActivity.view')}
+              onClick={() => setOpen(true)}
+            />
+          }
+        />
+      </Card>
+      <CallLogPanel isOpen={open} onClose={() => setOpen(false)} />
+    </>
   )
 }
