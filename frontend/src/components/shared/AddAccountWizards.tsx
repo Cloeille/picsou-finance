@@ -397,8 +397,10 @@ export function FinaryWizard({ onDone, onBack }: { onDone: () => void; onBack: (
             },
           })
         },
-        onError: () => {
+        onError: (err: unknown) => {
+          // Login signs in to Finary first: wrong credentials are refused here and nothing is stored.
           wizard.setLoading(false)
+          wizard.setError(getErrorDetail(err) || t('common.retry'))
         },
       },
     )

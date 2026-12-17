@@ -1,6 +1,6 @@
 # Feature: Finary Import
 
-> Last updated: 2026-11-24
+> Last updated: 2026-12-10
 
 ## Context
 
@@ -21,6 +21,8 @@ The user exports their Finary data as an xlsx file and uploads it via the API. T
 
 Authenticates directly with Finary via Clerk (their auth provider) and fetches accounts + transactions through the Finary API.
 
+- **Login checks the credentials**: `POST /api/finary/login` runs the Clerk sign-in (environment, client, sign_ins) before it stores anything. Credentials Clerk refuses answer 422 "Invalid Finary credentials…" and leave no session, so the login form stays on screen with the error. A sign-in that stops at `needs_second_factor` has accepted the password: the credentials are stored and the TOTP is asked at preview time. Clerk is unreachable → 502, nothing stored. Before 2026-12-10 login stored unchecked credentials and reported the session as connected, which hid the login form behind a session that could never sync.
+- **Refused credentials are forgotten**: a Clerk 401, or a 422 whose error code is `form_password_incorrect` or `form_identifier_not_found`, is `Failure::InvalidCredentials`. When a preview or an auto-sync meets it with stored credentials (password changed on Finary, or saved before login checked them), the session is deleted and the 422 is returned; the frontend re-reads `/api/finary/status` and shows the login form again. Any other failure keeps the session. Clerk's 422 codes are read from the error body, which never reaches the message (it can hold auth material).
 - **Authentication**: `FinaryApiClient.authenticate()` performs a 6-step Clerk OAuth flow: GET environment, GET client, POST sign_ins, (optionally POST TOTP), POST session touch, POST tokens. Returns a JWT for API calls.
 - **TOTP/2FA handling**: When Clerk returns `needs_second_factor`, the backend throws `TotpRequiredException` → HTTP 403. The frontend detects 403 on the preview mutation, shows a TOTP input field, then retries with `?totp={code}` as query parameter.
 - **Preview**: `preview(totp)` authenticates, fetches accounts from all 10 portfolio categories **plus the dedicated `/loans` endpoint** (loans are not exposed as a portfolio category), fetches transactions (paginated, 200 per page), caches everything with a `syncToken`, returns previews.

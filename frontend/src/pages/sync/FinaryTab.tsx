@@ -79,7 +79,11 @@ export function FinaryTab() {
           // Now trigger preview with stored credentials
           wizard.previewApiSync()
         },
-        onError: () => wizard.setLoading(false),
+        onError: (err: unknown) => {
+          // Login signs in to Finary first: wrong credentials are refused here and nothing is stored.
+          wizard.setLoading(false)
+          wizard.setError(getFinaryError(err))
+        },
       },
     )
   }
