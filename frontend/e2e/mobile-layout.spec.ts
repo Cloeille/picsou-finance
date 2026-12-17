@@ -56,7 +56,8 @@ const PAGES = [
   // The keys' revoke buttons under their text, and the assistant commands that scroll sideways
   // inside their block rather than widening the page.
   ['/settings?tab=api', 'Applications connectées'],
-  ['/settings/family', 'Sélectionner'],
+  // The sharing choices, three to a row, kept inside their card.
+  ['/settings/family', 'Choisir'],
   ['/analysis', 'Score de composition'],
   ['/accounts/2', 'Ajouter'],
   // A property's characteristics, two to a row, and its address on one of its own.

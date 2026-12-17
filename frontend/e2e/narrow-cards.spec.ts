@@ -190,7 +190,8 @@ test.describe('Two-column cards at 768px', () => {
   test('the instance settings fit their cards', async ({ page }) => {
     await open(page, '/settings')
     await page.getByRole('main').getByRole('link', { name: 'Espace et système', exact: true }).click()
-    await expectTextWhole(page, page.getByRole('main').getByText('Gérer les membres et les paramètres de partage', { exact: true }))
+    // The demo's deleted account: it shows once the page's data has arrived.
+    await expectTextWhole(page, page.getByRole('main').getByText('Épargne vacances', { exact: true }))
   })
 
   // Demo accounts, by id: a PEA and a current account, each with Edit and a menu beside its title.
