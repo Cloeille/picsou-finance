@@ -1247,32 +1247,26 @@
     "linkedAccounts": "Cuentas vinculadas",
     "atCurrentPace": "Al ritmo actual",
     "goalType": "Tipo de objetivo",
-    "namePlaceholder": "Entrada de la vivienda",
     "includedAccounts": "Cuentas incluidas",
     "monthlyAmount": "Importe mensual",
     "expectedReturn": "Rentabilidad esperada (%)",
     "startDate": "Inicio",
     "endDate": "Fin",
-    "until": "hasta el {{date}}",
     "endedOn": "Terminado el {{date}}",
     "startsOn": "Empieza el {{date}}",
     "endedHint": "Ya no cuenta en sus aportaciones mensuales.",
-    "schedule": "Mes {{current}} de {{total}}",
-    "perMonthSuffix": "/ mes",
     "endDatePast": "Esta fecha de fin ya ha pasado: el plan no contará en sus aportaciones mensuales ni en la proyección.",
     "planStatus": {
       "upcoming": "Próximo",
       "ended": "Terminado"
     },
-    "recurringHint": "Sin fecha de fin el plan es indefinido. La rentabilidad esperada, si se indica, es la que se aplica a este plan en la proyección; si no, se usa la del tipo de cuenta.",
     "types": {
       "SAVINGS_TARGET": "Objetivo de ahorro",
-      "RECURRING_INVESTMENT": "Inversión mensual"
+      "RECURRING_INVESTMENT": "Aportación programada"
     },
     "sections": {
       "savings": "Objetivos de ahorro",
-      "recurring": "Inversiones recurrentes",
-      "recurringHint": "Lo que inviertes cada mes — es lo que alimenta la proyección en Análisis."
+      "recurring": "Aportaciones programadas"
     },
     "allocation": {
       "title": "Desglose de posiciones",
@@ -1280,24 +1274,62 @@
       "pickAccountFirst": "Elige primero la cuenta que se alimenta.",
       "noHoldings": "Esta cuenta aún no tiene ninguna posición.",
       "amountFor": "Importe mensual en {{ticker}}",
-      "allocated": "Asignado",
-      "remaining": "resto",
-      "over": "exceso de",
       "unallocated": "Sin asignar",
-      "toggle": "Mostrar el desglose de posiciones",
-      "amountPlaceholder": "Importe (€)",
-      "missingAmount": "Indique un importe para cada posición seleccionada.",
-      "splitEqually": "Repartir a partes iguales"
+      "splitEqually": "Repartir a partes iguales",
+      "summaryLeft": "{{allocated}} repartidos, quedan {{left}}.",
+      "summaryOver": "{{allocated}} repartidos, {{over}} más que el importe mensual.",
+      "summaryExact": "Todo el importe mensual está repartido.",
+      "lineMissing": "Indica un importe."
     },
     "savingsRate": {
-      "title": "Tasa de ahorro",
-      "perMonth": "al mes",
       "benchmarkLabel": "Sobre la media francesa",
-      "benchmark": "La tasa de ahorro media de los hogares en Francia se sitúa en torno al {{rate}} de su renta bruta disponible",
+      "benchmark": "La tasa de ahorro media de los hogares en Francia se sitúa en torno al {{rate}} de su renta bruta disponible.",
       "needsIncome": "Indica tu neto mensual antes de impuestos y tu tipo de retención para ver tu tasa de ahorro.",
-      "setIncome": "Indicar mis ingresos"
+      "setIncome": "Indicar mis ingresos",
+      "sentence": "Aportas {{amount}} al mes, el {{rate}} de tus ingresos netos.",
+      "sentenceNoIncome": "Aportas {{amount}} al mes."
     },
-    "objectiveShort": "Objetivo"
+    "objectiveShort": "Objetivo",
+    "card": {
+      "of": "de {{target}}",
+      "progressLabel": "Progreso del objetivo {{name}}",
+      "state": {
+        "onTrack": "A tiempo",
+        "late": "Con retraso",
+        "reached": "Alcanzado"
+      },
+      "remaining": "Faltan {{amount}} hasta {{month}}, es decir {{monthly}} al mes.",
+      "remainingNoDeadline": "Faltan {{amount}} para alcanzar el objetivo.",
+      "overdue": "El plazo de {{month}} ha pasado: faltan {{amount}}.",
+      "reached": "Objetivo alcanzado.",
+      "reachedOver": "Objetivo superado en {{amount}}.",
+      "pace": "Aportas {{amount}} al mes de media.",
+      "paceNone": "No se ha añadido nada en los últimos tres meses.",
+      "perMonth": "al mes",
+      "onAccount": "En {{account}}, que vale {{amount}} hoy.",
+      "scheduleUntil": "Mes {{current}} de {{total}}, hasta {{month}}.",
+      "untilMonth": "Hasta {{month}}."
+    },
+    "form": {
+      "name": "Nombre del objetivo",
+      "nameHint": "Por ejemplo, Entrada de la vivienda.",
+      "typeHint": {
+        "SAVINGS_TARGET": "Un importe que reunir antes de una fecha, en una o varias cuentas.",
+        "RECURRING_INVESTMENT": "Un importe invertido cada mes en una cuenta; alimenta la proyección del Análisis."
+      },
+      "nameRequired": "Ponle un nombre al objetivo.",
+      "amountInvalid": "Un importe positivo en cifras, por ejemplo 1500.",
+      "deadlineRequired": "Elige una fecha límite.",
+      "returnHint": "Déjalo vacío para usar el del tipo de cuenta.",
+      "returnInvalid": "Un porcentaje en cifras, por ejemplo 5.",
+      "endHint": "Déjalo vacío para una aportación sin fin.",
+      "fundedAccount": "Cuenta que se alimenta",
+      "accountsHint": "Sus saldos se suman para seguir el objetivo.",
+      "fundedAccountHint": "La que recibe la aportación cada mes.",
+      "accountRequired": "Elige al menos una cuenta.",
+      "fundedAccountRequired": "Elige la cuenta que se alimenta.",
+      "startHint": "Déjalo vacío para una aportación ya en marcha."
+    }
   },
   "addAccount": {
     "title": "Añadir cuenta",

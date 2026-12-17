@@ -1247,32 +1247,26 @@
     "linkedAccounts": "Verknüpfte Konten",
     "atCurrentPace": "Beim aktuellen Tempo",
     "goalType": "Zielart",
-    "namePlaceholder": "Eigenkapital Immobilie",
     "includedAccounts": "Einbezogene Konten",
     "monthlyAmount": "Monatlicher Betrag",
     "expectedReturn": "Erwartete Rendite (%)",
     "startDate": "Beginn",
     "endDate": "Ende",
-    "until": "bis {{date}}",
     "endedOn": "Beendet am {{date}}",
     "startsOn": "Beginnt am {{date}}",
     "endedHint": "Zählt nicht mehr zu Ihren monatlichen Einzahlungen.",
-    "schedule": "Monat {{current}} von {{total}}",
-    "perMonthSuffix": "/ Monat",
     "endDatePast": "Dieses Enddatum liegt in der Vergangenheit: Der Plan zählt weder zu Ihren monatlichen Einzahlungen noch zur Projektion.",
     "planStatus": {
       "upcoming": "Geplant",
       "ended": "Beendet"
     },
-    "recurringHint": "Ohne Enddatum läuft der Plan unbefristet. Die erwartete Rendite ist, sofern angegeben, der Satz, mit dem dieser Plan in der Projektion verzinst wird; sonst gilt der Satz der Kontoart.",
     "types": {
       "SAVINGS_TARGET": "Sparziel",
-      "RECURRING_INVESTMENT": "Monatliche Anlage"
+      "RECURRING_INVESTMENT": "Sparplan"
     },
     "sections": {
       "savings": "Sparziele",
-      "recurring": "Wiederkehrende Anlagen",
-      "recurringHint": "Was du jeden Monat anlegst — das speist die Projektion in der Analyse."
+      "recurring": "Sparpläne"
     },
     "allocation": {
       "title": "Aufteilung der Positionen",
@@ -1280,24 +1274,62 @@
       "pickAccountFirst": "Wähle zuerst das Konto aus, das bespart wird.",
       "noHoldings": "Dieses Konto hält noch keine Positionen.",
       "amountFor": "Monatsbetrag für {{ticker}}",
-      "allocated": "Zugeteilt",
-      "remaining": "Rest",
-      "over": "überschritten um",
       "unallocated": "Nicht zugeteilt",
-      "toggle": "Aufteilung der Positionen anzeigen",
-      "amountPlaceholder": "Betrag (€)",
-      "missingAmount": "Geben Sie für jede ausgewählte Position einen Betrag ein.",
-      "splitEqually": "Gleichmäßig aufteilen"
+      "splitEqually": "Gleichmäßig aufteilen",
+      "summaryLeft": "{{allocated}} verteilt, {{left}} übrig.",
+      "summaryOver": "{{allocated}} verteilt, also {{over}} mehr als der Monatsbetrag.",
+      "summaryExact": "Der ganze Monatsbetrag ist verteilt.",
+      "lineMissing": "Gib einen Betrag ein."
     },
     "savingsRate": {
-      "title": "Sparquote",
-      "perMonth": "pro Monat",
       "benchmarkLabel": "Zum französischen Durchschnitt",
-      "benchmark": "Die durchschnittliche Sparquote der Haushalte in Frankreich liegt bei rund {{rate}} ihres verfügbaren Bruttoeinkommens",
+      "benchmark": "Die durchschnittliche Sparquote der Haushalte in Frankreich liegt bei rund {{rate}} ihres verfügbaren Bruttoeinkommens.",
       "needsIncome": "Trage dein monatliches Netto vor Steuern und deinen Quellensteuersatz ein, um deine Sparquote zu sehen.",
-      "setIncome": "Einkommen angeben"
+      "setIncome": "Einkommen angeben",
+      "sentence": "Du zahlst {{amount}} pro Monat ein, also {{rate}} deines Nettoeinkommens.",
+      "sentenceNoIncome": "Du zahlst {{amount}} pro Monat ein."
     },
-    "objectiveShort": "Ziel"
+    "objectiveShort": "Ziel",
+    "card": {
+      "of": "von {{target}}",
+      "progressLabel": "Fortschritt des Ziels {{name}}",
+      "state": {
+        "onTrack": "Im Plan",
+        "late": "Im Rückstand",
+        "reached": "Erreicht"
+      },
+      "remaining": "Noch {{amount}} bis {{month}}, also {{monthly}} pro Monat.",
+      "remainingNoDeadline": "Noch {{amount}} bis zum Ziel.",
+      "overdue": "Die Frist im {{month}} ist verstrichen: Es fehlen noch {{amount}}.",
+      "reached": "Ziel erreicht.",
+      "reachedOver": "Ziel um {{amount}} übertroffen.",
+      "pace": "Du legst im Schnitt {{amount}} pro Monat zurück.",
+      "paceNone": "In den letzten drei Monaten kam nichts hinzu.",
+      "perMonth": "pro Monat",
+      "onAccount": "Auf {{account}}, heute {{amount}} wert.",
+      "scheduleUntil": "Monat {{current}} von {{total}}, bis {{month}}.",
+      "untilMonth": "Bis {{month}}."
+    },
+    "form": {
+      "name": "Name des Ziels",
+      "nameHint": "Zum Beispiel: Eigenkapital für die Wohnung.",
+      "typeHint": {
+        "SAVINGS_TARGET": "Ein Betrag, den du bis zu einem Datum auf einem oder mehreren Konten ansparst.",
+        "RECURRING_INVESTMENT": "Ein Betrag, den du jeden Monat auf ein Konto anlegst; er fließt in die Projektion der Analyse ein."
+      },
+      "nameRequired": "Gib dem Ziel einen Namen.",
+      "amountInvalid": "Ein positiver Betrag in Ziffern, zum Beispiel 1500.",
+      "deadlineRequired": "Wähle eine Frist.",
+      "returnHint": "Leer lassen, um die Rendite des Kontotyps zu nutzen.",
+      "returnInvalid": "Ein Prozentsatz in Ziffern, zum Beispiel 5.",
+      "endHint": "Leer lassen für einen Sparplan ohne Ende.",
+      "fundedAccount": "Bespartes Konto",
+      "accountsHint": "Ihre Salden werden zusammengezählt, um das Ziel zu verfolgen.",
+      "fundedAccountHint": "Das Konto, auf das jeden Monat eingezahlt wird.",
+      "accountRequired": "Wähle mindestens ein Konto.",
+      "fundedAccountRequired": "Wähle das besparte Konto.",
+      "startHint": "Leer lassen für einen Sparplan, der schon läuft."
+    }
   },
   "addAccount": {
     "title": "Konto hinzufügen",

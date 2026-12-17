@@ -1259,32 +1259,26 @@
     "linkedAccounts": "Linked accounts",
     "atCurrentPace": "At current pace",
     "goalType": "Goal type",
-    "namePlaceholder": "House deposit",
     "includedAccounts": "Included accounts",
     "monthlyAmount": "Monthly amount",
     "expectedReturn": "Expected return (%)",
     "startDate": "Start",
     "endDate": "End",
-    "until": "until {{date}}",
     "endedOn": "Ended on {{date}}",
     "startsOn": "Starts on {{date}}",
     "endedHint": "No longer counts in your monthly contributions.",
-    "schedule": "Month {{current}} of {{total}}",
-    "perMonthSuffix": "/ month",
     "endDatePast": "This end date has passed: the plan will not count in your monthly contributions or in the projection.",
     "planStatus": {
       "upcoming": "Upcoming",
       "ended": "Ended"
     },
-    "recurringHint": "With no end date the plan runs indefinitely. The expected return, when given, is the rate this plan compounds at in the projection; otherwise the account type’s own rate applies.",
     "types": {
       "SAVINGS_TARGET": "Savings target",
-      "RECURRING_INVESTMENT": "Monthly investment"
+      "RECURRING_INVESTMENT": "Scheduled investment"
     },
     "sections": {
       "savings": "Savings goals",
-      "recurring": "Recurring investments",
-      "recurringHint": "What you invest every month — this is what feeds the projection in Analysis."
+      "recurring": "Scheduled investments"
     },
     "allocation": {
       "title": "Position breakdown",
@@ -1292,24 +1286,62 @@
       "pickAccountFirst": "Pick the funded account first.",
       "noHoldings": "This account holds no positions yet.",
       "amountFor": "Monthly amount on {{ticker}}",
-      "allocated": "Allocated",
-      "remaining": "remaining",
-      "over": "over by",
       "unallocated": "Unallocated",
-      "toggle": "Show the position breakdown",
-      "amountPlaceholder": "Amount (€)",
-      "missingAmount": "Enter an amount for each selected holding.",
-      "splitEqually": "Split equally"
+      "splitEqually": "Split equally",
+      "summaryLeft": "{{allocated}} split, {{left}} left.",
+      "summaryOver": "{{allocated}} split, {{over}} more than the monthly amount.",
+      "summaryExact": "The whole monthly amount is split.",
+      "lineMissing": "Enter an amount."
     },
     "savingsRate": {
-      "title": "Savings rate",
-      "perMonth": "per month",
       "benchmarkLabel": "About the French average",
-      "benchmark": "The average savings rate of French households sits at around {{rate}} of their gross disposable income",
+      "benchmark": "The average savings rate of French households sits at around {{rate}} of their gross disposable income.",
       "needsIncome": "Add your monthly net before tax and your withholding rate to see your savings rate.",
-      "setIncome": "Add my income"
+      "setIncome": "Add my income",
+      "sentence": "You pay in {{amount}} a month, {{rate}} of your net income.",
+      "sentenceNoIncome": "You pay in {{amount}} a month."
     },
-    "objectiveShort": "Target"
+    "objectiveShort": "Target",
+    "card": {
+      "of": "of {{target}}",
+      "progressLabel": "Progress of the goal {{name}}",
+      "state": {
+        "onTrack": "On track",
+        "late": "Behind",
+        "reached": "Reached"
+      },
+      "remaining": "{{amount}} to go by {{month}}, or {{monthly}} a month.",
+      "remainingNoDeadline": "{{amount}} to go to reach the target.",
+      "overdue": "The {{month}} deadline has passed: {{amount}} is still missing.",
+      "reached": "Target reached.",
+      "reachedOver": "Target exceeded by {{amount}}.",
+      "pace": "You put in {{amount}} a month on average.",
+      "paceNone": "Nothing was added in the last three months.",
+      "perMonth": "a month",
+      "onAccount": "Into {{account}}, worth {{amount}} today.",
+      "scheduleUntil": "Month {{current}} of {{total}}, until {{month}}.",
+      "untilMonth": "Until {{month}}."
+    },
+    "form": {
+      "name": "Goal name",
+      "nameHint": "For example, House deposit.",
+      "typeHint": {
+        "SAVINGS_TARGET": "An amount to gather by a date, across one or more accounts.",
+        "RECURRING_INVESTMENT": "An amount invested every month into one account; it feeds the projection in Analysis."
+      },
+      "nameRequired": "Give the goal a name.",
+      "amountInvalid": "A positive amount in figures, for example 1500.",
+      "deadlineRequired": "Choose a deadline.",
+      "returnHint": "Leave empty to use the account type's.",
+      "returnInvalid": "A percentage in figures, for example 5.",
+      "endHint": "Leave empty for an investment with no end.",
+      "fundedAccount": "Funded account",
+      "accountsHint": "Their balances add up to track the goal.",
+      "fundedAccountHint": "The one that receives the money every month.",
+      "accountRequired": "Choose at least one account.",
+      "fundedAccountRequired": "Choose the funded account.",
+      "startHint": "Leave empty for an investment already running."
+    }
   },
   "budget": {
     "surtitle": "FINANCES",

@@ -1,6 +1,6 @@
 # Feature: Goals
 
-> Last updated: 2026-12-16 (pace shown on the home page; goals gained a type on 2026-12-02, see goal-recurring-investment.md)
+> Last updated: 2026-12-17 (the goals list in Astryx: state and what is left on each card, a form that says what is missing under each field; goals gained a type on 2026-12-02, see goal-recurring-investment.md)
 
 > **Goals now have a type.** This note describes `SAVINGS_TARGET`, which is what every goal was
 > and still is by default. The second shape — a monthly investment with no target and no deadline
@@ -68,7 +68,10 @@ Users often start a goal in Picsou after they've already been saving for it. The
 - `backend-rs/src/wealth/goals/repo.rs` -- `findAllWithAccounts()` for eager fetching
 - `backend-rs/src/wealth/goals/repo.rs` -- Override lookup by goal + month
 - `backend-rs/src/wealth/goals/repo.rs` -- Contribution lookup by goal + month
-- `frontend/src/pages/goals/GoalsPage.tsx` -- Goal list with cards (`⋯` actions menu on both savings goals and recurring plans), CRUD dialog
+- `frontend/src/pages/goals/GoalsPage.tsx` -- The list: one section per goal type, each card's `MoreMenu` (named after its goal), the create/edit dialog and the delete confirmation
+- `frontend/src/pages/goals/GoalCards.tsx` -- `SavingsGoalCard` and `RecurringPlanCard`
+- `frontend/src/pages/goals/GoalForm.tsx` -- The create/edit form inside the dialog; `goal-form-state.ts` holds its state shape
+- `frontend/src/pages/goals/plan-math.ts` -- `savingsGoalState` (reached, on track, late), plan status and schedule
 - `frontend/src/pages/goals/GoalDetailPage.tsx` -- Dedicated `/goals/:id` detail page with Overview (`NetWorthChart`, pacing stats, linked account links) and Calendar tabs (`/goals/:id/calendar` opens directly on the Calendar tab)
 - `frontend/src/pages/goals/GoalCalendarPage.tsx` -- Monthly calendar view (`GoalCalendarSection`) with donut rings, overrides, manual contributions
 
@@ -119,7 +122,9 @@ GoalService.setMonthOverride(goalId, yearMonth, amount)
 | `null` for no history | Distinguishes "no data yet" from "zero contribution"; `isOnTrack` treats null as "benefit of the doubt" | Return zero (would mark new goals as "not on track") |
 | `liveBalanceEur()` for currentTotal | Holding accounts show real portfolio value with PnL, not stale sync-time balance | `AccountResponse.currentBalanceEur` (does not reflect live prices) |
 | `<Badge variant="secondary">` for account chips | Uses theme semantic tokens (luma preset); consistent with rest of the UI | Per-account pastel `<span>` with `style={{ background: a.color }}` |
-| No on-track / behind tag on goal cards or the goal detail (removed 2026-11-21) | The goal detail page already shows the required monthly pace next to the average contribution; the tag duplicated that comparison and read as alarming or reassuring on short histories | A coloured pill (`default` / `destructive` / `secondary`), which also put the primary accent on a static element |
+| The state in words on each savings card, beside a dot (2026-12-17) | The member opens the list to learn whether each goal is keeping up; the old card showed a bar and left them to work it out. The word comes from `savingsGoalState`, the home page's vocabulary, and the sentence under the bar gives the figures behind it: what is left, by which month, how much a month, and what actually went in | A coloured pill alone (removed 2026-11-21: it read as alarming or reassuring with no figure behind it); no state at all (the 2026-11-21 to 2026-12-17 cards) |
+| Save stays enabled; each missing field says so under itself on Save | A greyed-out button gave no reason. Only an over-allocated split greys it out, because the member is looking at the total that went past | Disabling Save until the form is complete |
+| A single choice for a plan's funded account (`Selector`), boxes to tick for a savings goal's accounts | A plan funds exactly one account; a list of checkboxes that behaved like radio buttons surprised | Checkboxes for both |
 
 ## Gotchas / Pitfalls
 
@@ -140,7 +145,9 @@ GoalService.setMonthOverride(goalId, yearMonth, amount)
 ## Frontend notes
 
 - **Account chips** use `<Badge variant="secondary">` — theme-aware, no per-account color. The `ACCOUNT_COLORS` palette is still used elsewhere (ColorPicker, AccountCard, FinaryTab) but not in goal cards.
-- **Pace on the home page only**: `isOnTrack` is computed and returned by the API and the MCP `GoalTools`. The home page's goals card shows it as "On track" or "Behind" for a target with a deadline, and its to-do card lists each target behind with the monthly amount that would catch up ([home-page.md](./home-page.md)). The goal detail page shows the pacing figures (months left, required monthly pace, average contribution) instead, while the cards on `GoalsPage` stay focused on current amount, progress bar, percentage reached, and target amount.
+- **Pace on the cards and the home page**: `isOnTrack` is computed and returned by the API and the MCP `GoalTools`. `savingsGoalState` turns it into one state per target: reached once the total meets the target, late once the deadline month has gone by without it, otherwise the API's verdict, and none without a deadline. The home page's goals card and each card on `GoalsPage` show that state as a word beside a dot, red only for late; the to-do card lists each target behind with the monthly amount that would catch up ([home-page.md](./home-page.md)).
+- **What a savings card says**: the current total in whole euros "out of" the target, the percentage, a bar, then one sentence: what is left by which month and how much that is a month (`monthlyNeeded`), or that the deadline has passed, or that the target is reached and by how much it was exceeded. A second line gives the average contribution (`avgMonthlyContribution`), or says nothing went in lately; it is left out once the target is reached and while there is no history.
+- **The form**: a savings goal's accounts are boxes to tick, filed by asset group as on the Accounts page; a plan's funded account is one choice in a `Selector`. Every field is checked on Save, not before, except the expected return, which is checked as typed. The goal type is a `RadioList` whose items say what each type is; an existing goal keeps its type, so editing does not offer it.
 - **Calendar badges**: "manu." uses `variant="secondary"`, "modif." uses `variant="outline"` — no raw Tailwind color overrides.
 - **Icons**: `TrendUp`/`TrendDown` come from `@phosphor-icons/react` in the goals pages.
 - **Goal detail chart**: `GoalDetailPage` reuses the shared `NetWorthChart` with the optional `target`, `projection`, and `todayMs` props. The chart draws:

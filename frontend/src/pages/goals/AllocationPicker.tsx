@@ -1,14 +1,14 @@
 import { useTranslation } from 'react-i18next'
+import { Button } from '@astryxdesign/core/Button'
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
 import { useHoldingsWithLivePrices } from '@/features/accounts/hooks'
-import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { NumericInput } from '@/components/shared/NumericInput'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { cn } from '@/lib/utils'
+import { NumericField } from '@/components/shared/NumericInput'
+import { useMoney } from '@/hooks/use-money'
 import {
   allocatedTotal,
   draftAmount,
-  hasIncompleteAllocations,
   splitEqually,
   type AllocationDraft,
 } from './plan-math'
@@ -19,6 +19,8 @@ interface AllocationPickerProps {
   monthlyAmount: number
   allocations: AllocationDraft[]
   onChange: (next: AllocationDraft[]) => void
+  /** Whether a ticked line still missing its amount says so: once Save has been pressed. */
+  showMissing: boolean
 }
 
 /**
@@ -29,111 +31,109 @@ interface AllocationPickerProps {
  * succeed. It also means the member never types a ticker, which is where the mistakes are.
  *
  * A partial split is legal — the remainder reads as unallocated — but an over-allocation is not,
- * and the line below turns red before the Save button refuses. The 422 behind it stays the
- * authority; this is just the earlier, kinder version of the same answer.
+ * and the line below says so in the destructive colour before the Save button refuses. The 422
+ * behind it stays the authority; this is just the earlier, kinder version of the same answer. A
+ * ticked line with no amount says so under its own field once Save is pressed: at the moment the
+ * box is ticked, its empty field is the next thing to fill, not a mistake.
  */
 export function AllocationPicker({
   accountId,
   monthlyAmount,
   allocations,
   onChange,
+  showMissing,
 }: AllocationPickerProps) {
   const { t } = useTranslation()
+  const money = useMoney()
+  // Whole euros stay whole: a split of 300 reads "150 €", while 100 / 3 keeps its cents.
+  const amount = (value: number) =>
+    money.amount(value, undefined, Number.isInteger(Math.round(value * 100) / 100) ? { maximumFractionDigits: 0 } : undefined)
   // `enabled: !!id` inside the hook covers the no-account-yet case; 0 is never a real id.
   const { data: holdings, isLoading } = useHoldingsWithLivePrices(accountId ?? 0)
 
   const allocated = allocatedTotal(allocations)
   const remainder = monthlyAmount - allocated
   const over = remainder < -0.005
-  const incomplete = hasIncompleteAllocations(allocations)
 
   const toggle = (ticker: string) => {
-    const existing = allocations.find(a => a.ticker === ticker)
+    const existing = allocations.find((a) => a.ticker === ticker)
     onChange(
       existing
-        ? allocations.filter(a => a.ticker !== ticker)
+        ? allocations.filter((a) => a.ticker !== ticker)
         : [...allocations, { ticker, amount: '' }],
     )
   }
 
-  const setAmount = (ticker: string, amount: string) =>
-    onChange(allocations.map(a => (a.ticker === ticker ? { ...a, amount } : a)))
+  const setAmount = (ticker: string, value: string) =>
+    onChange(allocations.map((a) => (a.ticker === ticker ? { ...a, amount: value } : a)))
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <Label>{t('goals.allocation.title')}</Label>
-          <p className="text-sm text-muted-foreground">{t('goals.allocation.hint')}</p>
+    <section className="flex flex-col gap-3" aria-labelledby="goal-allocation-title">
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <Text weight="medium" id="goal-allocation-title">{t('goals.allocation.title')}</Text>
+          <Text type="supporting" color="secondary">{t('goals.allocation.hint')}</Text>
         </div>
         {allocations.length > 0 && monthlyAmount > 0 && (
           <Button
-            type="button"
-            variant="outline"
+            label={t('goals.allocation.splitEqually')}
+            variant="secondary"
             size="sm"
             onClick={() => onChange(splitEqually(allocations, monthlyAmount))}
-          >
-            {t('goals.allocation.splitEqually')}
-          </Button>
+          />
         )}
       </div>
 
       {accountId == null ? (
-        <p className="text-sm text-muted-foreground">{t('goals.allocation.pickAccountFirst')}</p>
+        <Text color="secondary">{t('goals.allocation.pickAccountFirst')}</Text>
       ) : isLoading ? (
-        <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+        <Skeleton height={40} />
       ) : !holdings || holdings.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t('goals.allocation.noHoldings')}</p>
+        <Text color="secondary">{t('goals.allocation.noHoldings')}</Text>
       ) : (
         <>
-          <div className="flex max-h-48 flex-col gap-2 overflow-y-auto">
-            {holdings.map(h => {
-              const line = allocations.find(a => a.ticker === h.ticker)
-              const lineMissing = line != null && draftAmount(line.amount) <= 0
+          <ul className="flex flex-col divide-y divide-border">
+            {holdings.map((h) => {
+              const line = allocations.find((a) => a.ticker === h.ticker)
+              const lineMissing = showMissing && line != null && draftAmount(line.amount) <= 0
               return (
-                <div key={h.ticker} className="flex items-center gap-2.5">
-                  <label className="flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2.5">
-                    <input
-                      type="checkbox"
-                      checked={line != null}
-                      onChange={() => toggle(h.ticker)}
-                      className="rounded accent-primary"
-                    />
-                    <span className="font-mono text-sm">{h.ticker}</span>
-                    <span className="truncate text-sm text-muted-foreground">{h.name ?? h.ticker}</span>
-                  </label>
+                // The amount sits beside its position from 640 px, under it below.
+                <li key={h.ticker} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                  <CheckboxInput
+                    label={h.ticker}
+                    description={h.name && h.name !== h.ticker ? h.name : undefined}
+                    value={line != null}
+                    onChange={() => toggle(h.ticker)}
+                    className="min-w-0"
+                  />
                   {line && (
-                    <NumericInput
-                      aria-label={t('goals.allocation.amountFor', { ticker: h.ticker })}
-                      aria-invalid={lineMissing}
-                      className="w-32 shrink-0"
+                    <NumericField
+                      label={t('goals.allocation.amountFor', { ticker: h.ticker })}
+                      isLabelHidden
                       value={line.amount}
-                      onChange={e => setAmount(h.ticker, e.target.value)}
-                      placeholder={t('goals.allocation.amountPlaceholder')}
+                      onChange={(value) => setAmount(h.ticker, value)}
+                      status={lineMissing ? { type: 'error', message: t('goals.allocation.lineMissing') } : undefined}
+                      width="100%"
+                      containerClassName="sm:w-40 sm:shrink-0"
                     />
                   )}
-                </div>
+                </li>
               )
             })}
-          </div>
+          </ul>
 
-          {allocations.length > 0 && (
-            <div className="space-y-1">
-              <p className={cn('text-sm', over ? 'text-destructive' : 'text-muted-foreground')}>
-                {t('goals.allocation.allocated')} <CurrencyDisplay value={allocated} className={over ? undefined : 'text-foreground'} />
-                {', '}
-                {over ? t('goals.allocation.over') : t('goals.allocation.remaining')}{' '}
-                <CurrencyDisplay value={Math.abs(remainder)} className={over ? undefined : 'text-foreground'} />
-              </p>
-              {incomplete && (
-                <p role="alert" className="text-sm text-destructive">
-                  {t('goals.allocation.missingAmount')}
-                </p>
-              )}
-            </div>
+          {/* Nothing typed on either side yet: no total to report, and "all split" would be false. */}
+          {allocations.length > 0 && (monthlyAmount > 0 || allocated > 0) && (
+            <Text role="status" color={over ? 'inherit' : 'secondary'} className={over ? 'text-destructive' : undefined}>
+              {over
+                ? t('goals.allocation.summaryOver', { allocated: amount(allocated), over: amount(-remainder) })
+                : remainder > 0.005
+                  ? t('goals.allocation.summaryLeft', { allocated: amount(allocated), left: amount(remainder) })
+                  : t('goals.allocation.summaryExact')}
+            </Text>
           )}
         </>
       )}
-    </div>
+    </section>
   )
 }
