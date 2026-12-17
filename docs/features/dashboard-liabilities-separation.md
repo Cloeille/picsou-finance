@@ -1,6 +1,6 @@
 # Feature: Dashboard — Liabilities separated from portfolio performance
 
-> Last updated: 2026-11-26
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -39,14 +39,18 @@ data-model change — but the dashboard now separates four readings: **assets**,
 
 **UI:**
 
-- The dashboard chart card is titled by wealth mode
-  (`dashboard.evolution.net|gross|financial` — "Net worth evolution" etc.), not
-  "Gain / Loss": the curve plots wealth, not performance.
-- The chart tooltip's performance row reads the backend `pnl` field of each
-  `NetWorthPoint` instead of recomputing `total − invested` client-side, and
-  displays only the signed, color-coded amount without a visible "Gain / Loss"
-  label (keeping `dashboard.portfolioPerformance` as screen-reader-only text).
-  Intraday points carry no `pnl` → the row is omitted on the 24H range.
+- The home page's wealth card is titled by wealth mode ("Net worth", "Gross
+  wealth", "Financial wealth") and shows the change of that figure over the
+  period, not a portfolio performance: the curve plots wealth. When there is
+  debt, the card lists what the member owns, owes and repays each month
+  ([home-page.md](./home-page.md)).
+- `NetWorthChart` (account pages) titles its card by mode
+  (`dashboard.evolution.net|gross|financial`). Its tooltip's performance row
+  reads the backend `pnl` field of each `NetWorthPoint` instead of recomputing
+  `total − invested` client-side, and displays only the signed, color-coded
+  amount without a visible "Gain / Loss" label (keeping
+  `dashboard.portfolioPerformance` as screen-reader-only text). Intraday points
+  carry no `pnl` → the row is omitted on the 24H range.
 - `LiabilitiesCard` renders `data.liabilities` — each loan's name, outstanding
   amount in red, and its **repayment progress**: a `percentPaid` bar plus the
   monthly payment when the loan's `Debt` row supplies them, or an "unconfigured"
@@ -64,8 +68,8 @@ data-model change — but the dashboard now separates four readings: **assets**,
   `buildDistribution(accounts, divisor, …)` with per-side divisors; loan rows
   are then enriched into `LiabilityEntry(monthlyPayment, percentPaid)` via
   `DebtRepository` + `LoanAmortizationService`, and `totalMonthlyPayment` is summed
-- `frontend/src/pages/dashboard/DashboardPage.tsx` — mode-dependent chart
-  title, renders `LiabilitiesCard`
+- `frontend/src/pages/dashboard/WealthCard.tsx` — mode-dependent title, the
+  owned / owed / repaid row; `DashboardPage.tsx` renders `LiabilitiesCard`
 - `frontend/src/components/shared/NetWorthChart.tsx` — tooltip reads row `pnl`
 - `frontend/src/components/shared/LiabilitiesCard.tsx` — liabilities list
 - `frontend/src/demo/data/dashboard.ts` — demo mock ships one loan and the demo

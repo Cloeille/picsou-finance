@@ -112,13 +112,10 @@
   },
   "dashboard": {
     "title": "Accueil",
-    "netWorth": "Patrimoine total",
+    "netWorth": "Patrimoine net",
     "grossWorth": "Patrimoine brut",
     "financialWorth": "Patrimoine financier",
     "syncAccounts": "Synchroniser",
-    "bankSyncFailed_one": "{{institution}} n'a pas pu être synchronisée.",
-    "bankSyncFailed_other": "{{count}} connexions bancaires n'ont pas pu être synchronisées.",
-    "fixConnections": "Corriger les connexions",
     "invested": "Capital investi",
     "portfolioPerformance": "performance portefeuille",
     "favouriteAccounts": "Comptes favoris",
@@ -149,7 +146,6 @@
     "allHoldings": "Tout",
     "shares": "parts",
     "totalLiabilities": "Total des dettes",
-    "totalAssets": "Total des actifs",
     "liabilities": "Dettes",
     "monthlyPayment": "Mensualité totale",
     "perMonthSuffix": "/mois",
@@ -173,7 +169,58 @@
       "1Y": "12 derniers mois",
       "ALL": "Tout l'historique"
     },
-    "distributionTitle": "Répartition des comptes"
+    "distributionTitle": "Répartition des comptes",
+    "period": "Période",
+    "periods": {
+      "1M": "1 mois",
+      "3M": "3 mois",
+      "1Y": "1 an",
+      "ALL": "Tout"
+    },
+    "periodChange": {
+      "1M": "sur 1 mois",
+      "3M": "sur 3 mois",
+      "1Y": "sur 12 mois",
+      "ALL": "depuis le début"
+    },
+    "amountShown": "Montant affiché",
+    "modes": {
+      "net": "Net",
+      "gross": "Brut",
+      "financial": "Financier"
+    },
+    "modeHelpLabel": "Que comprend ce montant ?",
+    "modeHelp": "Net : tout ce que vous possédez moins ce que vous devez. Brut : sans retirer les dettes. Financier : l’argent placé, sans comptes courants ni immobilier.",
+    "owned": "Vous possédez",
+    "owed": "Vous devez",
+    "repayments": "Crédits à rembourser",
+    "perMonth": "{{amount}} par mois",
+    "todo": {
+      "title": "À traiter",
+      "empty": "Rien en attente. Tout est à jour.",
+      "bank_one": "Reconnecter {{institution}}",
+      "bank_other": "Reconnecter {{count}} banques",
+      "bankHint": "La dernière synchronisation a échoué",
+      "review_one": "{{count}} opération à classer",
+      "review_other": "{{count}} opérations à classer",
+      "reviewHint": "Pour que votre budget soit juste",
+      "card": "{{amount}} prélevés le {{date}}",
+      "goal": "{{name}} prend du retard",
+      "goalHint": "{{amount}} par mois pour tenir l’échéance",
+      "goalHintNoAmount": "L’échéance est menacée"
+    },
+    "month": {
+      "title": "Ce mois-ci",
+      "helpLabel": "À propos de ce mois-ci",
+      "help": "Revenus et dépenses de votre cycle budgétaire en cours. Les virements entre vos comptes n’y comptent pas.",
+      "in": "Rentré",
+      "out": "Dépensé",
+      "spentShare": "Part des revenus déjà dépensée",
+      "left": "Il vous reste {{amount}} sur ce cycle.",
+      "over": "Vous avez dépensé {{amount}} de plus que vos revenus sur ce cycle.",
+      "empty": "Aucune opération sur ce cycle pour l’instant.",
+      "error": "Le budget de ce mois n’a pas pu être chargé."
+    }
   },
   "transactions": {
     "detail": "Détail de la transaction",
