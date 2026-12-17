@@ -85,9 +85,9 @@ goalSummaries ─► GoalsCard          liabilities ─► LiabilitiesCard
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
 | One period for the page | The change, the curve and the pinned accounts' performance answer the same question | A period inside the chart card: the hero and the chart disagreed |
-| 1M, 3M, 1Y, All | On a household's wealth, mostly property and savings, 24 hours and 7 days show noise | Keep 24H/7D/YTD: they stay on an account's own chart |
+| 1M, 3M, 1Y, All | On a household's wealth, mostly property and savings, 24 hours and 7 days show noise | Keep 24H/7D/YTD: they stay on a holding's own chart |
 | Change of the figure, not portfolio PnL | The figure is what the member reads; its change is what they expect beside it | PnL under the net worth: read as a rise of everything |
-| Calendar ticks on a time scale | Labels on month starts or Mondays, thinned to the chart's own width, keeping the latest | Recharts' sample ticks: uneven, crowded on phones |
+| Calendar ticks on a time scale | Labels on whole hours (up to 2 days), midnights (up to 10), Mondays (up to 45), month or year starts, by the local clock, thinned to the chart's own width once it has measured itself, keeping the latest | Recharts' sample ticks: uneven, crowded on phones |
 | Ranked bars in one green for the allocation | Shares of a whole beside their amounts read at a glance; one hue keeps colour for status | The donut with one hue per account: twenty slices, a legend to decode |
 | Allocation by the Accounts page's groups | The member meets the same families on both pages | Account by account: the long tail drowns the picture |
 | Goal pace only with a deadline | Without a date, "on track" means nothing | A pace on every goal |
@@ -115,7 +115,8 @@ goalSummaries ─► GoalsCard          liabilities ─► LiabilitiesCard
 - `MonthCard.test.tsx`, `ValueChart.test.tsx`, `periods.test.ts`, `home-todo.test.ts`,
   `home-allocation.test.ts`, `LiabilitiesCard.test.tsx`, `FavouriteAccounts.test.tsx`
 - `AccountsPage.test.tsx` — the property summary under Real estate, the positions under All
-- `chart-axis.test.tsx` — calendar ticks and labels
+- `chart-axis.test.tsx` — calendar ticks and labels, day ticks on midnights and hour ticks on
+  whole hours; `ValueChart.test.tsx` adds the hour to the tooltip of a day's curve
 - e2e: `auth.spec.ts`, `app-shell-scroll.spec.ts` wait for "Patrimoine net"; `narrow-cards.spec.ts`
   checks the bottom cards whole at 768 px
 

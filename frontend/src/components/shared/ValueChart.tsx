@@ -48,13 +48,15 @@ type TooltipEntry = { dataKey?: unknown; value?: number | null; payload?: ValueP
 
 // Recharts clones the tooltip content with its own props, `label` (the hovered x) among them:
 // the series name takes another prop, or the hovered time stamp would replace it.
-export function ValueTooltip({ active, payload, seriesName, planName, locale }: {
+export function ValueTooltip({ active, payload, seriesName, planName, locale, withTime }: {
   active?: boolean
   payload?: TooltipEntry[]
   seriesName: string
   /** The dashed amount's name; its row shows only with it. */
   planName?: string
   locale: string
+  /** The hour too, for a curve over a day, where every point shares one date. */
+  withTime?: boolean
 }) {
   // Subscribes for itself, so a tooltip open when the privacy eye flips redraws masked.
   const money = useMoney()
@@ -66,6 +68,7 @@ export function ValueTooltip({ active, payload, seriesName, planName, locale }: 
   if (!active || !datum || (amount?.value == null && plan?.value == null)) return null
   // In the member's date format, as every other date of the app.
   const day = formatDate(toLocalIsoDate(new Date(datum.t)), locale)
+    + (withTime ? ` ${new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(datum.t)}` : '')
   const rows = [
     amount?.value != null ? { name: seriesName, value: amount.value } : null,
     plan?.value != null ? { name: planName!, value: plan.value } : null,
@@ -133,7 +136,10 @@ export function ValueChart({ points, label, marker, planLabel, stepped }: ValueC
     const plotWidth = width > 0 ? width - yWidth - 2 * SIDE_MARGIN : 0
     return {
       yWidth,
-      xTicks: calendarTicks(t0, t1, plotWidth, unit),
+      unit,
+      // None until the chart has measured itself: every boundary at once, a day's 24 hours
+      // among them, would overlap for the first frame.
+      xTicks: plotWidth > 0 ? calendarTicks(t0, t1, plotWidth, unit) : [],
       xFormat: (t: number) => calendarTickLabel(t, unit, locale),
       markerAnchor: marker ? markerAnchor(marker.t, t0, t1, plotWidth) : 'middle',
     }
@@ -176,7 +182,7 @@ export function ValueChart({ points, label, marker, planLabel, stepped }: ValueC
           />
           <Tooltip
             cursor={{ stroke: 'var(--border)' }}
-            content={<ValueTooltip seriesName={label} planName={planLabel} locale={locale} />}
+            content={<ValueTooltip seriesName={label} planName={planLabel} locale={locale} withTime={axis.unit === 'hour'} />}
           />
           {/* A new period draws its curve afresh: Recharts would otherwise morph the old points
               into the new ones by index, and two monthly points stretched over a year read as

@@ -5,12 +5,12 @@ import { InfoTip } from '@astryxdesign/core/InfoTip'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
-import { TrendDown, TrendUp } from '@phosphor-icons/react'
+import { PeriodChange } from '@/components/shared/PeriodChange'
 import { ValueChart } from '@/components/shared/ValueChart'
 import { useMoney } from '@/hooks/use-money'
 import { signedAmountClass } from '@/lib/money'
 import { PERIODS, pointsInRange, type Period } from '@/lib/periods'
-import { cn, formatPercent } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 
 /** One figure under the curve that the headline does not already give: a gain, what is still owed. */
 export interface SummaryFact {
@@ -101,8 +101,6 @@ export function AccountsSummaryCard({
   const first = points && points.length >= 2 ? points[0].total : null
   const delta = first != null ? value - first : null
   const deltaShare = first ? (value - first) / Math.abs(first) : null
-  const sign = delta != null && delta > 0 ? '+' : delta != null && delta < 0 ? '-' : ''
-  const deltaClass = neutralChange ? '' : signedAmountClass(delta)
 
   return (
     <Card padding={5}>
@@ -112,18 +110,13 @@ export function AccountsSummaryCard({
             <Text type="label" color="secondary">{label}</Text>
             <Text type="display-1" weight="semibold" hasTabularNumbers>{money.amount(value)}</Text>
             {delta != null && (
-              <div className="flex items-center gap-1.5">
-                {delta >= 0
-                  ? <TrendUp aria-hidden className={cn('size-4 shrink-0', deltaClass || 'text-muted-foreground')} />
-                  : <TrendDown aria-hidden className={cn('size-4 shrink-0', deltaClass || 'text-muted-foreground')} />}
-                <Text>
-                  <span className={cn('font-medium tabular-nums', deltaClass)}>
-                    {sign}{money.amount(Math.abs(delta), undefined, { maximumFractionDigits: 0 })}
-                    {deltaShare != null && ` (${formatPercent(deltaShare * 100, { signed: true })})`}
-                  </span>
-                  <Text color="secondary"> {t(`dashboard.periodChange.${period}`)}</Text>
-                </Text>
-              </div>
+              <PeriodChange
+                delta={delta}
+                share={deltaShare}
+                period={t(`dashboard.periodChange.${period}`)}
+                neutral={neutralChange}
+                wholeUnits
+              />
             )}
           </div>
           {/* Fills its own row once the card is too narrow to hold it beside the figure. */}

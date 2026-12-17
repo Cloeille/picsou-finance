@@ -5,13 +5,12 @@ import { InfoTip } from '@astryxdesign/core/InfoTip'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
-import { TrendDown, TrendUp } from '@phosphor-icons/react'
+import { PeriodChange } from '@/components/shared/PeriodChange'
 import { ValueChart } from '@/components/shared/ValueChart'
 import { useHistory } from '@/features/history/hooks'
 import { useMoney } from '@/hooks/use-money'
-import { signedAmountClass } from '@/lib/money'
 import { historyMonths, pointsInRange, type Period } from '@/lib/periods'
-import { cn, formatPercent } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import type { DashboardData } from '@/types/api'
 import { accountIdsForMode, MODE_LABEL_KEY, valueForMode, WEALTH_MODES, type WealthMode } from './wealth-mode'
 
@@ -63,7 +62,6 @@ export function WealthCard({ data, mode, onModeChange, range, now }: WealthCardP
   const deltaShare = first ? (value - first) / Math.abs(first) : null
   const label = t(MODE_LABEL_KEY[mode])
   const totalLiabilities = data.totalLiabilities ?? 0
-  const sign = delta != null && delta > 0 ? '+' : delta != null && delta < 0 ? '-' : ''
 
   return (
     // The padding of every home card: stacked on a phone, their contents line up.
@@ -77,18 +75,7 @@ export function WealthCard({ data, mode, onModeChange, range, now }: WealthCardP
             </div>
             <Text type="display-1" weight="semibold" hasTabularNumbers>{money.amount(value)}</Text>
             {delta != null && (
-              <div className="flex items-center gap-1.5">
-                {delta >= 0
-                  ? <TrendUp aria-hidden className={cn('size-4 shrink-0', signedAmountClass(delta) || 'text-muted-foreground')} />
-                  : <TrendDown aria-hidden className={cn('size-4 shrink-0', signedAmountClass(delta))} />}
-                <Text>
-                  <span className={cn('font-medium tabular-nums', signedAmountClass(delta))}>
-                    {sign}{money.amount(Math.abs(delta), undefined, { maximumFractionDigits: 0 })}
-                    {deltaShare != null && ` (${formatPercent(deltaShare * 100, { signed: true })})`}
-                  </span>
-                  <Text color="secondary"> {t(`dashboard.periodChange.${range}`)}</Text>
-                </Text>
-              </div>
+              <PeriodChange delta={delta} share={deltaShare} period={t(`dashboard.periodChange.${range}`)} wholeUnits />
             )}
           </div>
           <SegmentedControl
