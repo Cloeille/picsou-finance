@@ -3410,17 +3410,9 @@
     },
     "greetings": [
       "Hola",
-      "Hello",
       "Bonjour",
-      "こんにちは",
-      "Ciao",
-      "Olá",
-      "Hallo",
-      "你好",
-      "مرحبا",
-      "Привет",
-      "नमस्ते",
-      "안녕하세요"
+      "Hello",
+      "Hallo"
     ],
     "intro": {
       "title": "Te damos la bienvenida a Picsou",

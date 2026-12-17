@@ -3823,16 +3823,8 @@
     "greetings": [
       "Hello",
       "Bonjour",
-      "こんにちは",
-      "Hola",
-      "Ciao",
-      "Olá",
       "Hallo",
-      "你好",
-      "مرحبا",
-      "Привет",
-      "नमस्ते",
-      "안녕하세요"
+      "Hola"
     ],
     "intro": {
       "title": "Welcome to Picsou",

@@ -130,9 +130,10 @@ Backend:
 
 Frontend:
 - `frontend/src/pages/setup/SetupLayout.tsx` — the centered hero layout, top progress
-  bar, language switcher, step pill, font preload.
-- `frontend/src/pages/setup/HelloGreeting.tsx` — 12-greeting multilingual opener in
-  Homemade Apple font, `prefers-reduced-motion` aware.
+  bar, language switcher, step pill.
+- `frontend/src/pages/setup/HelloGreeting.tsx` — the opener: "Bonjour", "Hello", "Hallo" and
+  "Hola", one per language the app speaks, the reader's own first, in the heading face (Libre
+  Franklin, as the title after it); `prefers-reduced-motion` aware.
 - `frontend/src/pages/setup/SetupStep{Intro,Admin,Security,Integrations,Complete}.tsx`
   — the main-line steps; `SetupAdminSso.tsx` is the admin step's SSO mode.
 - `frontend/src/pages/setup/integrations/SetupStepEnableBanking.tsx` + 5 substep
@@ -235,7 +236,7 @@ Application ID and PEM form remains possible follow-up work.
 | Pure-CSS confetti | Zero new dep, gzip-free celebration, trivial `prefers-reduced-motion` guard. | `canvas-confetti` (~7kB, yet another supply-chain concern). |
 | Dedicated axios client for `/api/setup/*` | The main `api` instance has a 401 → refresh → `/login` interceptor that would bounce unauthenticated wizard calls. | Sharing the main client and special-casing 401 (fragile). |
 | Idempotent EB keypair | Re-generating the public PEM from an existing private key never invalidates what the user already uploaded to Enable Banking. | Overwriting on every call (silent data loss). |
-| Self-hosted Homemade Apple font | Picsou never phones home to fonts.googleapis.com. | Google Fonts CDN link (exfils user IP + user-agent on every fresh install). |
+| Greeting in the heading face, in the app's four languages | One type family everywhere (DESIGN.md's Two-Family Rule), no extra font to ship, and only languages the app can then be used in. | A handwritten face (Homemade Apple, never committed: browsers drew a system cursive instead) and twelve greetings, eight in languages Picsou does not offer. |
 | Spring-level CSP + security headers | Spring serves `index.html` too, so one header customizer covers the SPA, the API and the authorization server ([ADR](../decisions/2026-11-03-spring-serves-the-spa.md)). | nginx-level headers (a second copy to keep in sync, and missing on direct backend access). |
 
 ## Gotchas / Pitfalls
@@ -374,7 +375,7 @@ It stays `picsou`, which matches the PostgreSQL container in
 
 The wizard makes zero outbound requests on first load:
 
-- Homemade Apple is bundled under `frontend/public/fonts/` — no Google Fonts CDN hit.
+- Its only faces are the app's own bundled fonts — no Google Fonts CDN hit.
 - No analytics, no telemetry, no Sentry-style error reporter. Opt-in telemetry
   ([telemetry.md](./telemetry.md)) is never active before an admin consents, and the
   wizard runs before any admin exists.
