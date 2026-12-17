@@ -194,8 +194,9 @@ and while polling for approval; shared app initialization does not replace it.
 ### Key files
 
 - `services/revolut-auth/main.py` — sidecar: `/sync`, `/progress/{memberId}`, Camoufox launch, login
-  auto-fill, harvest + synthetic wallet-parent emission (`_with_wallet_parents`), per-member
-  serialization + stale profile-lock clearing.
+  auto-fill, per-member serialization + stale profile-lock clearing.
+- `services/revolut-auth/harvest.py` — the account harvest: in-page API calls, transaction paging,
+  synthetic wallet-parent emission (`_with_wallet_parents`), internal-transfer classification.
 - `services/revolut-auth/captcha.py` owns the shared challenge detector. It checks hCaptcha frame
   URLs and visible geometry throughout login, including nested frames.
 - `services/revolut-auth/{test_profile_lock.py,test_harvest_shape.py,test_sidecar_auth.py}` —
@@ -206,8 +207,8 @@ and while polling for approval; shared app initialization does not replace it.
 - `services/revolut-auth/Dockerfile` — thin non-root layer on the same `camoufox`
   base digest as AMEX. Common FastAPI/uvicorn pins come from `services/base/requirements.txt`;
   `picsou_sidecar` comes from the same base (no `SIDECAR_LIB` copy); the old
-  per-sidecar requirements and browser downloads are removed. The image copies both `main.py`
-  and `captcha.py`, and uses `/opt/sidecar-base/entrypoint.sh` with port 8002, display `:99`
+  per-sidecar requirements and browser downloads are removed. The image copies `main.py`,
+  `captcha.py` and `harvest.py`, and uses `/opt/sidecar-base/entrypoint.sh` with port 8002, display `:99`
   and a `1280x1024x24` Xvfb screen; no local entrypoint is needed.
 - `services/base/pin_camoufox.py` — installs Firefox 152.0.4-beta.30 for the target
   CPU (`lin.x86_64` or `lin.arm64`) and pinned addons once in the base (no
