@@ -4,10 +4,10 @@ import { Card } from '@astryxdesign/core/Card'
 import { Icon } from '@astryxdesign/core/Icon'
 import { List, ListItem } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
-import { CheckCircle, CreditCard, Tag, Target, WarningCircle } from '@phosphor-icons/react'
+import { CheckCircle, CreditCard, Repeat, Tag, Target, WarningCircle } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
 import { formatDate } from '@/lib/utils'
-import { TO_REVIEW_PATH } from '@/pages/budget/budget-nav'
+import { TO_REVIEW_PATH, budgetPath } from '@/pages/budget/budget-nav'
 import { CardTitleRow } from '@/components/shared/CardTitleRow'
 import type { TodoItem } from './home-todo'
 
@@ -70,6 +70,17 @@ export function TodoCard({ items, onFixBanks }: TodoCardProps) {
                     startContent={<TodoIcon><Tag /></TodoIcon>}
                     label={<Text weight="medium">{t('dashboard.todo.review', { count: item.count })}</Text>}
                     description={line(t('dashboard.todo.reviewHint'))}
+                    endContent={chevron}
+                  />
+                )
+              case 'recurring':
+                return (
+                  <ListItem
+                    key={item.key}
+                    href={budgetPath('subscriptions')}
+                    startContent={<TodoIcon><Repeat /></TodoIcon>}
+                    label={<Text weight="medium">{t('dashboard.todo.recurring', { count: item.count })}</Text>}
+                    description={line(t('dashboard.todo.recurringHint', { count: item.count }))}
                     endContent={chevron}
                   />
                 )

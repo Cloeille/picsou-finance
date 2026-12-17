@@ -24,7 +24,8 @@ queries): three columns from about 1040 px of content, two from about 670 px, on
   fewer than two readings, no change is claimed and no curve is drawn.
 - **To do** (`TodoCard`, built by `buildTodo` in `home-todo.ts`), in order of urgency: one line for
   every failed bank connection (opens the sync dialog), the transactions to categorize (links to
-  `/budget/transactions?show=toReview`), each credit card's coming debit (links to the account), each savings goal off
+  `/budget/transactions?show=toReview`), the recurring payments detection found and nobody has
+  confirmed or ignored yet, as one count (links to `/budget/subscriptions`), each credit card's coming debit (links to the account), each savings goal off
   track with the monthly amount that would catch up (links to the goal). A due date already past
   is the statement a deferred-debit card has debited: it is left out.
 - **This month** (`MonthCard`). Money in and money out over the current budget cycle, a bar of

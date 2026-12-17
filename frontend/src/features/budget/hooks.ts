@@ -70,9 +70,13 @@ export function useArchiveCategory() {
 }
 
 export function useUnarchiveCategory() {
+  const queryClient = useQueryClient()
+  // The mirror of archiving, which Undo runs right after it: every view archiving refreshed has
+  // to show the category again.
   return useInvalidatingMutation({
     mutationFn: (id: number) => budgetApi.unarchiveCategory(id),
-    invalidates: [['budget', 'categories']],
+    onSuccess: () => invalidateAccountTransactions(queryClient),
+    invalidates: [ROOT],
     awaitRefresh: true,
   })
 }
@@ -334,13 +338,11 @@ export function useRecurringCalendar(horizonDays = 60) {
   })
 }
 
-// The activity feed is computed from the current series (label, amount, status), so every
-// series mutation can change it: an edit renames or reprices an entry, a delete or ignore
-// removes one. Refresh it with the list and the calendar, as detect and undo already do.
+// Every series mutation can change both the list and the calendar projected from it.
 function useRecurringMutation<TArgs>(fn: (args: TArgs) => Promise<unknown>) {
   return useInvalidatingMutation({
     mutationFn: fn,
-    invalidates: [['budget', 'recurring'], ['budget', 'calendar'], ['budget', 'activity']],
+    invalidates: [['budget', 'recurring'], ['budget', 'calendar']],
   })
 }
 
@@ -369,24 +371,18 @@ export function useDetectRecurring() {
   return useInvalidatingMutation({
     // No variables: detection scans existing transactions and upserts SUGGESTED series.
     mutationFn: () => budgetApi.detectRecurring(),
-    invalidates: [['budget', 'recurring'], ['budget', 'calendar'], ['budget', 'activity']],
+    invalidates: [['budget', 'recurring'], ['budget', 'calendar']],
   })
 }
 
-/** The "what changed" activity feed (silent auto-confirms + price steps), newest first. */
-export function useRecurringActivity() {
-  return useQuery({
-    queryKey: ['budget', 'activity'],
-    queryFn: budgetApi.getRecurringActivity,
-    staleTime: QUERY_STALE_TIMES.budget,
-  })
-}
-
-/** Reverse a feed entry (acknowledge a price step or reject a silent auto-confirm). */
+/**
+ * Acknowledge a series' price step (the new amount stays), or reject a silent auto-confirm. The
+ * page uses the first; the backend picks by the series' state.
+ */
 export function useUndoRecurring() {
   return useInvalidatingMutation({
     mutationFn: (id: number) => budgetApi.undoRecurring(id),
-    invalidates: [['budget', 'recurring'], ['budget', 'calendar'], ['budget', 'activity']],
+    invalidates: [['budget', 'recurring'], ['budget', 'calendar']],
   })
 }
 

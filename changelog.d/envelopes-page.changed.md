@@ -1,0 +1,3 @@
+- Envelopes: the page names its month at the top, with the days left and what was spent of the caps. Each envelope's bar stays green while it holds and turns red once overspent, with a sentence that says what is left or by how much it is overspent.
+- Envelopes: deleting one happens at once, with Undo in the notice. The add dialog greys out, with the reason, a category whose parent or sub-category already has an envelope, and a cap of zero is refused.
+- Budget: what went into each savings account moved from the Envelopes tab to « Ce mois-ci », under « Où part votre argent », with its own cycle or year choice. The savings stock by asset class stays on the home page and in Analysis.

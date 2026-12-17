@@ -1928,7 +1928,6 @@ export type RecurringStatus = 'SUGGESTED' | 'CONFIRMED' | 'IGNORED'
 /** Computed (never stored) urgency of a series' next due date — drives the late / due-soon badges. */
 export type RecurringRuntimeStatus = 'STALE' | 'LATE' | 'DUE_SOON' | 'SCHEDULED'
 /** The kind of change surfaced in the recurring "what changed" activity feed. */
-export type RecurringActivityType = 'AUTO_CONFIRMED' | 'PRICE_CHANGE'
 export type AssetClass = 'CURRENT' | 'SAVINGS' | 'INVESTMENT' | 'OTHER'
 export type CashflowPeriod = 'CYCLE' | 'YTD'
 
@@ -2327,25 +2326,6 @@ export interface RecurringOccurrence {
   categoryIcon: string | null
   rewardPoints?: number
   creditCardPayment?: boolean
-}
-
-/**
- * One entry in the recurring "what changed" activity feed — derived from series state, not a stored
- * log. {@link RecurringActivityType#PRICE_CHANGE} carries the pre-change `previousAmount`; an
- * {@link RecurringActivityType#AUTO_CONFIRMED} entry leaves it null. Each entry is reversible.
- */
-export interface RecurringActivity {
-  seriesId: number
-  label: string
-  type: RecurringActivityType
-  occurredOn: string | null
-  expectedAmount: number
-  previousAmount: number | null
-  cadence: RecurringCadence
-  categoryId: number | null
-  categoryName: string | null
-  categoryColor: string | null
-  categoryIcon: string | null
 }
 
 export interface AiCallLog {

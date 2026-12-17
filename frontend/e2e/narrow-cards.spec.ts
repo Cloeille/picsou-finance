@@ -4,9 +4,8 @@ import { escapeRegExp, setupLocale } from './helpers'
 // Cards are narrowest in the two-column grids at 768px and 1024px, where the sidebar takes a
 // third of the screen, and on phones. The account pages are checked there too: their header
 // sets the title beside up to three buttons. Names there must be shown in full rather than cut with an
-// ellipsis, amounts must stay inside their card and off other text, and a donut must shrink to
-// its card rather than lose its sides. French labels are the longest the app ships, so the checks
-// run in French.
+// ellipsis, and amounts must stay inside their card and off other text. French labels are the
+// longest the app ships, so the checks run in French.
 
 async function open(page: Page, path: string) {
   await setupLocale(page)
@@ -144,60 +143,8 @@ async function expectTextWhole(page: Page, anchor: Locator) {
   await expect.poll(() => textProblems(page)).toEqual([])
 }
 
-/**
- * The state of each donut drawn in <main>: "drawing" while the entry animation has not reached
- * its last quarter, then "cut" when a slice reaches past the chart's edge, where the SVG clips
- * it, "crowded" when a line of the label in the hole comes within 6px of the ring, or "ok".
- * The geometry box of a path ignores that clipping. Slices appear only once the data has
- * arrived, so a page whose donut has not rendered yet returns no entry at all.
- */
-function ringStates(page: Page) {
-  // The main region by role: AppShell draws it as a `role="main"` element, not a <main> tag.
-  return page.getByRole('main').locator('svg.recharts-surface').evaluateAll((charts) =>
-    charts.flatMap((chart) => {
-      const slices = [...chart.querySelectorAll('.recharts-pie-sector path')]
-      if (slices.length === 0) return []
-      const frame = chart.getBoundingClientRect()
-      const boxes = slices.map((slice) => slice.getBoundingClientRect())
-      const left = Math.min(...boxes.map((b) => b.left))
-      const right = Math.max(...boxes.map((b) => b.right))
-      const top = Math.min(...boxes.map((b) => b.top))
-      const bottom = Math.max(...boxes.map((b) => b.bottom))
-      // Once the sweep passes three quarters, the ring touches all four sides of its box.
-      if (Math.abs(right - left - (bottom - top)) > 2) return ['drawing']
-      const fits = left >= frame.left - 1 && right <= frame.right + 1
-        && top >= frame.top - 1 && bottom <= frame.bottom + 1
-      if (!fits) return ['cut']
-      // Each line of the label in the hole: its corners and edge midpoints, pushed 6px further
-      // from the centre, must stay off the ring.
-      const cx = Number(slices[0].getAttribute('cx'))
-      const cy = Number(slices[0].getAttribute('cy'))
-      const lines = [...chart.querySelectorAll<SVGGraphicsElement>('.recharts-pie > text tspan')]
-      const inRing = (x: number, y: number) => {
-        const r = Math.hypot(x - cx, y - cy)
-        const k = r === 0 ? 1 : (r + 6) / r
-        const point = new DOMPoint(cx + (x - cx) * k, cy + (y - cy) * k)
-        return slices.some((slice) => (slice as SVGGeometryElement).isPointInFill(point))
-      }
-      for (const line of lines) {
-        const { x, y, width: w, height: h } = line.getBBox()
-        const xs = [x, x + w / 2, x + w]
-        const ys = [y, y + h / 2, y + h]
-        if (xs.some((px) => ys.some((py) => inRing(px, py)))) return ['crowded']
-      }
-      return ['ok']
-    }),
-  )
-}
-
 test.describe('Two-column cards at 768px', () => {
   test.use({ viewport: { width: 768, height: 1024 } })
-
-  test('the donut of the envelopes fits its card', async ({ page }) => {
-    await open(page, '/budget/envelopes')
-    // The page draws one donut; waiting for exactly one "ok" also fails when none renders.
-    await expect.poll(() => ringStates(page)).toEqual(['ok'])
-  })
 
   test('the home allocation, goals and debts fit their cards', async ({ page }) => {
     await open(page, '/')
@@ -215,16 +162,19 @@ test.describe('Two-column cards at 768px', () => {
     await expectTextWhole(page, name)
   })
 
-  test('asset classes in the budget allocation are shown in full', async ({ page }) => {
-    await open(page, '/budget/envelopes')
-    for (const name of ['Comptes courants', 'Épargne', 'Investissement']) {
-      await expectWhole(page.getByRole('main').getByText(name, { exact: true }))
+  test('the accounts savings went into are named in full, beside their amounts', async ({ page }) => {
+    await open(page, '/budget')
+    for (const name of ['Livret A', 'LEP', 'PEA']) {
+      const row = page.getByRole('main').getByRole('link', { name: new RegExp(`^${escapeRegExp(name)}\\b`) })
+      await row.scrollIntoViewIfNeeded()
+      await expectWhole(row.getByText(name, { exact: true }))
     }
   })
 
   test('recurring totals stay inside their cards', async ({ page }) => {
     await open(page, '/budget/subscriptions')
-    await expectTextWhole(page, page.getByRole('main').getByText('Revenus récurrents', { exact: true }))
+    // The income group's header carries its monthly total, the widest line beside a group's name.
+    await expectTextWhole(page, page.getByRole('main').getByText('Revenus', { exact: true }))
   })
 
   test('the appearance settings fit their cards', async ({ page }) => {
@@ -270,7 +220,10 @@ test.describe('Two-column cards at 1024px', () => {
   test('envelope names are shown in full', async ({ page }) => {
     await open(page, '/budget/envelopes')
     for (const name of ['Courses', 'Logement', 'Transport', 'Loisirs', 'Abonnements', 'Restaurants']) {
-      await expectWhole(page.getByRole('main').getByRole('link', { name, exact: true }))
+      // A row's link is named by its words: the category, then what is left of it. The name is the
+      // row's first text; its bar repeats it, hidden, as its label.
+      const row = page.getByRole('main').getByRole('link', { name: new RegExp(`^${escapeRegExp(name)}\\b`) })
+      await expectWhole(row.getByText(name, { exact: true }).first())
     }
   })
 
@@ -346,7 +299,8 @@ test.describe('Phones at 360px', () => {
   for (const period of ['Cycle', 'Année']) {
     test(`category names are shown in full (${period})`, async ({ page }) => {
       await open(page, '/budget')
-      await page.getByRole('main').getByRole('radio', { name: period, exact: true }).click()
+      // The breakdown's own period choice, the first: the savings card under it has another.
+      await page.getByRole('main').getByRole('radio', { name: period, exact: true }).first().click()
       for (const name of ['Logement', 'Courses', 'Restaurants', 'Abonnements']) {
         const row = page.getByRole('main').getByRole('link', { name: new RegExp(`^${escapeRegExp(name)}\\b`) })
         await expectWhole(row.getByText(name, { exact: true }))

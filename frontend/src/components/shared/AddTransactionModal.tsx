@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
-import { DateInput } from '@astryxdesign/core/DateInput'
+import { DateField } from '@/components/shared/DateField'
 import { Dialog } from '@astryxdesign/core/Dialog'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector'
@@ -253,7 +253,7 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
         </SegmentedControl>
       )}
 
-      <DateInput
+      <DateField
         label={t('accounts.transactionDate')}
         // The state holds the local calendar day, already in the YYYY-MM-DD shape Astryx reads.
         value={(date || undefined) as ISODateString | undefined}

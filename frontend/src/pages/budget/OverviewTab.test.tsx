@@ -223,8 +223,8 @@ describe('OverviewTab envelopes', () => {
     expect(text.indexOf('Logement')).toBeLessThan(text.indexOf('Courses'))
     // Past the limit, the bar is full rather than drawn beyond its track.
     expect(screen.getByRole('progressbar', { name: 'Loisirs' })).toHaveAttribute('aria-valuenow', '100')
-    expect(screen.getByText(/^budget\.overview\.envelopeOver 25/)).toBeInTheDocument()
-    expect(screen.getByText(/^budget\.overview\.envelopeLeft 50/)).toBeInTheDocument()
+    expect(screen.getByText(/^budget\.envelope\.over 25/)).toBeInTheDocument()
+    expect(screen.getByText(/^budget\.envelope\.left 50/)).toBeInTheDocument()
   })
 
   it('says when there is no envelope yet', () => {

@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
-import { DateInput } from '@astryxdesign/core/DateInput'
+import { DateField } from '@/components/shared/DateField'
 import { Field } from '@astryxdesign/core/Field'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Selector } from '@astryxdesign/core/Selector'
@@ -119,7 +119,7 @@ export function ScpiPositionFields({ draft, onChange, errors, advancedOpen, onAd
             <SegmentedControlItem value="REINVEST" label={t('scpi.reinvest')} />
           </SegmentedControl>
         </Field>
-        <DateInput
+        <DateField
           label={t('scpi.jouissanceDate')}
           value={(draft.jouissanceDate || undefined) as ISODateString | undefined}
           onChange={(value) => onChange({ jouissanceDate: value ?? '' })}

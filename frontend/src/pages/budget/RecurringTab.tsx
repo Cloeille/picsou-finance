@@ -1,239 +1,283 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CalendarCheck, Plus, ArrowsClockwise, Repeat } from '@phosphor-icons/react'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
+import { toast } from 'sonner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
+import { Icon } from '@astryxdesign/core/Icon'
+import { List, ListItem } from '@astryxdesign/core/List'
+import { MoreMenu } from '@astryxdesign/core/MoreMenu'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { CalendarCheck, MagnifyingGlass, Plus, Repeat } from '@phosphor-icons/react'
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
-import { Skeleton } from '@/components/ui/skeleton'
-import {
-  useDetectRecurring,
-  useRecurring,
-  useRecurringCalendar,
-} from '@/features/budget/hooks'
-import { signedAmountClass } from '@/lib/money'
+import { useDeleteRecurring, useDetectRecurring, useRecurring, useRecurringCalendar } from '@/features/budget/hooks'
 import { useMoney } from '@/hooks/use-money'
-import { cn, formatNumber, getLocale, capitalizeFirst } from '@/lib/utils'
 import { formatBankLabel } from '@/lib/bank-label'
-import { SubscriptionCard } from './SubscriptionCard'
+import { extractErrorMessage, formatApiError } from '@/lib/errors'
+import { formatLocalDate, formatNumber, getLocale, toLocalIsoDate } from '@/lib/utils'
+import type { RecurringOccurrence, RecurringSeries } from '@/types/api'
+import { CardHeader } from './CardHeader'
 import { RecurringForm } from './RecurringForm'
-import { ActivityFeed } from './ActivityFeed'
+import { RecurringRow, SuggestionRow } from './RecurringRow'
 import { recurringSummary } from './recurring-summary'
+import { groupSeries } from './recurring-view'
 
-/** Group upcoming occurrences by `yyyy-MM` for a compact agenda. */
-function useGroupedCalendar(horizonDays: number) {
-  const { data, isLoading, isError, refetch } = useRecurringCalendar(horizonDays)
-  const groups = new Map<string, typeof data>()
-  for (const occ of data ?? []) {
-    const ym = occ.dueDate.slice(0, 7)
-    const arr = groups.get(ym) ?? []
-    arr.push(occ)
-    groups.set(ym, arr)
-  }
-  return { data: data ?? [], groups, isLoading, isError, refetch, total: data?.length ?? 0 }
+/** The upcoming list looks a month ahead: further out, it repeated every series three times. */
+const UPCOMING_DAYS = 30
+
+/** A group's name, and what its followed series add up to over an average month. */
+function GroupHeader({ label, monthly }: { label: string; monthly: number }) {
+  const { t } = useTranslation()
+  return (
+    <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+      <Text type="label" color="secondary">{label}</Text>
+      <span className="flex items-baseline gap-1 whitespace-nowrap">
+        <Text weight="semibold" hasTabularNumbers>
+          <CurrencyDisplay value={monthly} showSign colorBySign="inflow" />
+        </Text>
+        <Text type="supporting" color="secondary">{t('budget.recurring.perMonth')}</Text>
+      </span>
+    </span>
+  )
 }
 
+/**
+ * `/budget/subscriptions`: what comes back every week, month or year. Suggestions wait at the top
+ * for a yes or a no; the followed series come next, expenses then income, each group headed by its
+ * monthly total; the ignored ones fold away under them; the coming month's dues close the page.
+ */
 export function RecurringTab() {
-  const { t, i18n } = useTranslation()
-  const money = useMoney()
-  const locale = i18n?.resolvedLanguage ?? i18n?.language ?? getLocale()
-  const { data: series, isLoading, isError: seriesError, refetch: refetchSeries } = useRecurring()
+  const { t } = useTranslation()
+  const { data: series, isLoading, isError, refetch } = useRecurring()
   const detect = useDetectRecurring()
-  const {
-    data: calendarItems,
-    groups,
-    isLoading: calLoading,
-    isError: calError,
-    refetch: refetchCal,
-    total,
-  } = useGroupedCalendar(90)
-  const [formOpen, setFormOpen] = useState(false)
+  const calendar = useRecurringCalendar(UPCOMING_DAYS)
+  const [adding, setAdding] = useState(false)
+  const [editing, setEditing] = useState<RecurringSeries | null>(null)
+  const [deleting, setDeleting] = useState<RecurringSeries | null>(null)
+  const today = toLocalIsoDate()
 
+  const groups = useMemo(() => groupSeries(series ?? []), [series])
   const summary = useMemo(
-    () => recurringSummary(series ?? [], calendarItems, new Date()),
-    [series, calendarItems],
+    () => recurringSummary(series ?? [], calendar.data ?? [], new Date()),
+    [series, calendar.data],
   )
+  const followed = groups.expenses.length + groups.income.length
+  const ready = !isLoading && !isError
+
+  // Detection also runs after every sync; by hand, it is worth a word when it ends, since what it
+  // finds may change nothing on screen.
+  const runDetect = () =>
+    detect.mutateAsync().then(
+      () => toast.success(t('budget.recurring.detectDone')),
+      (err: unknown) => toast.error(extractErrorMessage(err, t('common.error'))),
+    )
+
+  const rowProps = { today, onEdit: setEditing, onDelete: setDeleting }
 
   return (
-    <div className="@container space-y-4">
-      {/* Compact top-aligned KPI summary strip matching OverviewTab. The tab's root is the
-          container: at 768 px the sidebar left a three-column grid 131 px a card, which cut
-          "+3 200,00 €". It splits once each card gets about 180 px, and "par mois" wraps under
-          an amount that fills its line. */}
-      {summary.hasSummary && (
-        <div className="grid grid-cols-1 gap-3 @[36rem]:grid-cols-3">
-          <Card className="py-3.5">
-            <CardContent className="flex h-full flex-col justify-start gap-1.5">
-              <span className="text-sm text-muted-foreground">{t('budget.recurring.kpi.expenses')}</span>
-              <div className="flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
-                <CurrencyDisplay value={-summary.monthlyExpenses} className="text-xl font-bold text-foreground" />
-                <span className="text-xs text-muted-foreground">{t('budget.recurring.kpi.perMonth')}</span>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                {t('budget.recurring.kpi.activeCount', { count: summary.expenseCount })}
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card className="py-3.5">
-            <CardContent className="flex h-full flex-col justify-start gap-1.5">
-              <span className="text-sm text-muted-foreground">{t('budget.recurring.kpi.income')}</span>
-              <div className="flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
-                <CurrencyDisplay
-                  value={summary.monthlyIncome}
-                  showSign
-                  colorBySign="inflow"
-                  className="text-xl font-bold"
-                />
-                <span className="text-xs text-muted-foreground">{t('budget.recurring.kpi.perMonth')}</span>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                {t('budget.recurring.kpi.activeCount', { count: summary.incomeCount })}
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card className="py-3.5">
-            <CardContent className="flex h-full flex-col justify-start gap-1.5">
-              <span className="text-sm text-muted-foreground">{t('budget.recurring.kpi.upcoming30d')}</span>
-              <CurrencyDisplay
-                value={summary.next30Net}
-                showSign
-                colorBySign
-                className="text-xl font-bold tabular-nums"
-              />
-              <p className="text-sm text-muted-foreground">
-                {t('budget.recurring.kpi.dueCount', { count: summary.next30Count })}
-              </p>
-            </CardContent>
-          </Card>
-        </div>
+    <div className="flex flex-col gap-4">
+      {ready && groups.toConfirm.length > 0 && (
+        <Card padding={5}>
+          <CardHeader title={t('budget.recurring.toConfirm')} hint={t('budget.recurring.toConfirmHint')} />
+          <List edge="outset" hasDividers>
+            {groups.toConfirm.map((s) => <SuggestionRow key={s.id} series={s} today={today} />)}
+          </List>
+        </Card>
       )}
 
-      {/* Primary card: active & suggested recurring series, with integrated actions */}
-      <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-          <CardTitle className="text-base">{t('budget.recurring.series')}</CardTitle>
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => detect.mutate()}
-              disabled={detect.isPending}
-            >
-              <ArrowsClockwise className={`size-4 ${detect.isPending ? 'animate-spin' : ''}`} />
-              {t('budget.recurring.detect')}
-            </Button>
-            <Button size="sm" onClick={() => setFormOpen(true)}>
-              <Plus className="size-4" />
-              {t('budget.recurring.add')}
-            </Button>
+      <Card padding={5}>
+        <CardHeader
+          title={t('budget.recurring.series')}
+          actions={
+            <>
+              <MoreMenu
+                label={t('common.moreActions')}
+                items={[{
+                  label: t('budget.recurring.detect'),
+                  icon: <Icon icon={MagnifyingGlass} />,
+                  isDisabled: detect.isPending,
+                  onClick: () => void runDetect(),
+                }]}
+                alignment="end"
+                presentation="adaptive"
+              />
+              <Button label={t('budget.recurring.add')} icon={<Icon icon={Plus} />} variant="primary" onClick={() => setAdding(true)} />
+            </>
+          }
+        />
+        {isLoading && <Skeleton height={160} />}
+        {!isLoading && isError && <ErrorState message={t('budget.recurring.error')} onRetry={() => void refetch()} />}
+        {ready && followed === 0 && (
+          <EmptyState
+            className="py-8"
+            icon={<Repeat className="size-8" />}
+            title={t('budget.recurring.noSeries')}
+            description={t('budget.recurring.noSeriesHint')}
+          />
+        )}
+        {ready && followed > 0 && (
+          <div className="flex flex-col gap-5">
+            {groups.expenses.length > 0 && (
+              <List
+                edge="outset"
+                hasDividers
+                header={<GroupHeader label={t('budget.recurring.expenses')} monthly={-summary.monthlyExpenses} />}
+              >
+                {groups.expenses.map((s) => <RecurringRow key={s.id} series={s} {...rowProps} />)}
+              </List>
+            )}
+            {groups.income.length > 0 && (
+              <List
+                edge="outset"
+                hasDividers
+                header={<GroupHeader label={t('budget.recurring.income')} monthly={summary.monthlyIncome} />}
+              >
+                {groups.income.map((s) => <RecurringRow key={s.id} series={s} {...rowProps} />)}
+              </List>
+            )}
           </div>
-        </CardHeader>
-        <CardContent>
-          {isLoading && <Skeleton className="h-24 w-full rounded-xl" />}
-          {!isLoading && seriesError && (
-            <ErrorState message={t('budget.recurring.error')} onRetry={() => void refetchSeries()} />
-          )}
-          {!isLoading && !seriesError && (series?.length ?? 0) === 0 && (
-            <EmptyState
-              className="py-8"
-              icon={<Repeat className="size-8" />}
-              title={t('budget.recurring.noSeries')}
-              description={t('budget.recurring.noUpcomingHint')}
-            />
-          )}
-          {!isLoading && !seriesError && (series?.length ?? 0) > 0 && (
-            <div className="divide-y divide-border/60">
-              {series!.map((s) => <SubscriptionCard key={s.id} series={s} />)}
-            </div>
-          )}
-        </CardContent>
+        )}
+        {ready && groups.ignored.length > 0 && (
+          <div className="mt-4 border-t border-border pt-3">
+            <Collapsible
+              defaultIsOpen={false}
+              trigger={<Text color="secondary">{t('budget.recurring.ignoredCount', { count: groups.ignored.length })}</Text>}
+            >
+              <div className="flex flex-col gap-2 pt-1">
+                <Text type="supporting" color="secondary">{t('budget.recurring.ignoredHint')}</Text>
+                <List edge="outset" hasDividers>
+                  {groups.ignored.map((s) => <RecurringRow key={s.id} series={s} {...rowProps} />)}
+                </List>
+              </div>
+            </Collapsible>
+          </div>
+        )}
       </Card>
 
-      {/* Upcoming schedule */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{t('budget.recurring.upcoming')}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {calLoading && <Skeleton className="h-24 w-full rounded-xl" />}
-          {!calLoading && calError && (
-            <ErrorState message={t('budget.recurring.error')} onRetry={() => void refetchCal()} />
-          )}
-          {!calLoading && !calError && total === 0 && (
-            <EmptyState
-              className="py-8"
-              icon={<CalendarCheck className="size-8" />}
-              title={t('budget.recurring.noUpcoming')}
-              description={t('budget.recurring.noUpcomingHint')}
-            />
-          )}
-          {!calLoading && !calError && total > 0 && (
-            <div className="space-y-5">
-              {[...groups.entries()].map(([ym, occs]) => (
-                <div key={ym}>
-                  <p className="mb-2.5 text-sm font-semibold text-foreground">
-                    {capitalizeFirst(
-                      new Intl.DateTimeFormat(getLocale(), { month: 'long', year: 'numeric' }).format(
-                        new Date(`${ym}-01T00:00:00`),
-                      ),
-                      getLocale(),
-                    )}
-                  </p>
-                  <div className="divide-y divide-border/60">
-                    {(occs ?? []).map((occ) => {
-                      const { title, detail } = formatBankLabel(occ.label, locale, (key, opts) => t(key, opts))
-                      const rewardSuffix =
-                        occ.creditCardPayment && occ.rewardPoints != null
-                          ? ` · ${money.quantity(formatNumber(occ.rewardPoints))} ${t('accounts.amex.miles')}`
-                          : ''
-                      const fullLabel = `${occ.label}${rewardSuffix}`
-                      const visibleTitle = `${title}${rewardSuffix}`
-                      return (
-                        <div
-                          key={`${occ.seriesId}-${occ.dueDate}`}
-                          className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0 text-sm"
-                        >
-                          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-xs font-semibold text-foreground tabular-nums">
-                            {new Date(`${occ.dueDate}T00:00:00`).getDate()}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p
-                              className="truncate font-medium text-foreground"
-                              title={fullLabel}
-                              aria-label={fullLabel}
-                            >
-                              {visibleTitle}
-                            </p>
-                            {detail && (
-                              <p className="truncate text-xs text-muted-foreground">{detail}</p>
-                            )}
-                          </div>
-                          <span
-                            className={cn(
-                              'shrink-0 font-semibold tabular-nums text-foreground',
-                              signedAmountClass(occ.expectedAmount, { negative: 'neutral' }),
-                            )}
-                          >
-                            <CurrencyDisplay value={occ.expectedAmount} showSign />
-                          </span>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <UpcomingCard
+        occurrences={calendar.data ?? []}
+        isLoading={calendar.isLoading}
+        isError={calendar.isError}
+        onRetry={() => void calendar.refetch()}
+        net={summary.next30Net}
+      />
 
-      {/* Recent automatic detections & price changes (placed unobtrusively below main content) */}
-      <ActivityFeed />
-
-      <RecurringForm key={formOpen ? 'open' : 'closed'} open={formOpen} onOpenChange={setFormOpen} />
+      <RecurringForm open={adding} onOpenChange={setAdding} />
+      <RecurringForm open={editing != null} editing={editing} onOpenChange={(open) => { if (!open) setEditing(null) }} />
+      <DeleteSeriesDialog series={deleting} onClose={() => setDeleting(null)} />
     </div>
+  )
+}
+
+/** The payments and income due in the coming month, by date. */
+function UpcomingCard({ occurrences, isLoading, isError, onRetry, net }: {
+  occurrences: readonly RecurringOccurrence[]
+  isLoading: boolean
+  isError: boolean
+  onRetry: () => void
+  net: number
+}) {
+  const { t, i18n } = useTranslation()
+  const money = useMoney()
+  const language = i18n?.resolvedLanguage ?? i18n?.language ?? getLocale()
+  const end = new Date()
+  end.setDate(end.getDate() + UPCOMING_DAYS)
+  const until = formatLocalDate(toLocalIsoDate(end))
+  // Money in leads with "+", as on the rows; hidden amounts keep their sign hidden too.
+  const total = money.hidden || net <= 0 ? money.amount(net) : `+${money.amount(net)}`
+
+  return (
+    <Card padding={5}>
+      <CardHeader
+        title={t('budget.recurring.upcoming')}
+        hint={occurrences.length > 0
+          ? t('budget.recurring.upcomingHint', { count: occurrences.length, date: until, amount: total })
+          : undefined}
+      />
+      {isLoading && <Skeleton height={120} />}
+      {!isLoading && isError && <ErrorState message={t('budget.recurring.error')} onRetry={onRetry} />}
+      {!isLoading && !isError && occurrences.length === 0 && (
+        <EmptyState
+          className="py-8"
+          icon={<CalendarCheck className="size-8" />}
+          title={t('budget.recurring.noUpcoming', { date: until })}
+        />
+      )}
+      {!isLoading && !isError && occurrences.length > 0 && (
+        <List density="compact" edge="outset" hasDividers>
+          {occurrences.map((occ) => {
+            const { title, detail } = formatBankLabel(occ.label, language, (key, opts) => t(key, opts))
+            // A card statement carries the points it earned, masked with the amounts in privacy mode.
+            const reward = occ.creditCardPayment && occ.rewardPoints != null
+              ? ` · ${money.quantity(formatNumber(occ.rewardPoints))} ${t('accounts.amex.miles')}`
+              : ''
+            const full = `${occ.label}${reward}`
+            return (
+              <ListItem
+                key={`${occ.seriesId}-${occ.dueDate}`}
+                label={
+                  <Text weight="medium" maxLines={1}>
+                    <span title={full} aria-label={full}>{`${title}${reward}`}</span>
+                  </Text>
+                }
+                description={detail ? `${formatLocalDate(occ.dueDate)} · ${detail}` : formatLocalDate(occ.dueDate)}
+                endContent={
+                  <Text weight="medium" hasTabularNumbers>
+                    <CurrencyDisplay value={occ.expectedAmount} showSign colorBySign="inflow" className="whitespace-nowrap" />
+                  </Text>
+                }
+              />
+            )
+          })}
+        </List>
+      )}
+    </Card>
+  )
+}
+
+/** Deleting cannot be taken back, so it asks first; the dialog stays open on a failure. */
+function DeleteSeriesDialog({ series, onClose }: { series: RecurringSeries | null; onClose: () => void }) {
+  const { t, i18n } = useTranslation()
+  const remove = useDeleteRecurring()
+  const [error, setError] = useState<string | null>(null)
+  const language = i18n?.resolvedLanguage ?? i18n?.language ?? getLocale()
+  const name = series ? formatBankLabel(series.label, language, (key, opts) => t(key, opts)).title : ''
+
+  async function handleConfirm() {
+    if (!series) return
+    setError(null)
+    try {
+      await remove.mutateAsync(series.id)
+      onClose()
+    } catch (err) {
+      setError(formatApiError(err, t))
+    }
+  }
+
+  return (
+    <ConfirmDialog
+      open={series != null}
+      onOpenChange={(open) => {
+        if (open || remove.isPending) return
+        setError(null)
+        onClose()
+      }}
+      title={t('budget.recurring.deleteTitle')}
+      description={t('budget.recurring.deleteDescription', { name })}
+      // A detected series comes back as a suggestion at the next sync while its payments go on;
+      // ignoring it is what keeps it away.
+      details={series?.confidence != null
+        ? <Text type="supporting" color="secondary">{t('budget.recurring.deleteDetectedHint')}</Text>
+        : undefined}
+      confirmLabel={t('common.delete')}
+      variant="destructive"
+      loading={remove.isPending}
+      error={error ?? undefined}
+      onConfirm={() => void handleConfirm()}
+    />
   )
 }

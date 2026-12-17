@@ -7,6 +7,7 @@ import type { DashboardLiability, GoalProgress } from '@/types/api'
 export type TodoItem =
   | { kind: 'bank'; key: string; connectionCount: number; institution: string }
   | { kind: 'review'; key: string; count: number }
+  | { kind: 'recurring'; key: string; count: number }
   | { kind: 'card'; key: string; accountId: number; name: string; amount: number; dueDate: string }
   | { kind: 'goal'; key: string; goalId: number; name: string; monthlyNeeded: number | null }
 
@@ -15,6 +16,8 @@ interface TodoSources {
   banks?: readonly { id: number; institutionName: string; status: string }[]
   /** Transactions waiting for a category, as the Budget's "to review" badge counts them. */
   uncategorizedCount?: number
+  /** Recurring series the detector found and the member has not answered yet. */
+  recurringToConfirm?: number
   liabilities: readonly DashboardLiability[]
   goals: readonly GoalProgress[]
   /** Today as a local `yyyy-MM-dd`, compared with the cards' due dates. */
@@ -23,10 +26,10 @@ interface TodoSources {
 
 /**
  * Gathers what needs a decision, in order of urgency: a bank to reconnect (nothing else is
- * current until it is), transactions to categorise, card statements still to come, goals falling
- * behind.
+ * current until it is), transactions to categorise, recurring payments to confirm, card
+ * statements still to come, goals falling behind.
  */
-export function buildTodo({ banks, uncategorizedCount = 0, liabilities, goals, today }: TodoSources): TodoItem[] {
+export function buildTodo({ banks, uncategorizedCount = 0, recurringToConfirm = 0, liabilities, goals, today }: TodoSources): TodoItem[] {
   const items: TodoItem[] = []
 
   // Every failed connection is fixed in the same sync dialog, so they make one line: the dialog
@@ -37,6 +40,9 @@ export function buildTodo({ banks, uncategorizedCount = 0, liabilities, goals, t
   }
 
   if (uncategorizedCount > 0) items.push({ kind: 'review', key: 'review', count: uncategorizedCount })
+
+  // Like the operations, the suggestions make one line: the Recurring page lists them.
+  if (recurringToConfirm > 0) items.push({ kind: 'recurring', key: 'recurring', count: recurringToConfirm })
 
   for (const l of liabilities) {
     // A due date already past is the statement a deferred-debit card has debited: nothing to do.
