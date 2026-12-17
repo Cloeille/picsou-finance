@@ -39,6 +39,10 @@ export function parseAmount(value: string | null | undefined): number {
   return parseFloat(normalizeDecimal(value))
 }
 
+/** An optional numeric form field: empty → undefined, anything else through {@link parseAmount}. */
+export const toOptionalNumber = (v: unknown): number | undefined =>
+  v === '' || v == null ? undefined : parseAmount(String(v))
+
 export function getLocale(): string {
   try {
     // <html lang> is kept in sync with the active i18next language (see i18n/index.ts).

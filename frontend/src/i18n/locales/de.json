@@ -35,6 +35,8 @@
     "category": "Category",
     "notFound": "Eintrag nicht gefunden.",
     "actionsFor": "Aktionen für {{name}}",
+    "showAmount": "Betrag einblenden",
+    "hideAmount": "Betrag ausblenden",
     "fileSize": {
       "B": "{{value}} B",
       "KB": "{{value}} KB",
@@ -3920,8 +3922,6 @@
       "detect": "Detect",
       "add": "Add",
       "edit": "Wiederkehrende Zahlung bearbeiten",
-      "showAmount": "Betrag anzeigen",
-      "hideAmount": "Betrag ausblenden",
       "subtitle": "Subscriptions and recurring payments.",
       "series": "Abos und wiederkehrende Zahlungen",
       "upcoming": "Upcoming payments",

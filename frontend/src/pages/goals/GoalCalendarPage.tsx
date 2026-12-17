@@ -3,7 +3,7 @@ import { useParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useGoal, useGoalMonths, useSetMonthOverride, useDeleteMonthOverride, useSetManualContribution, useDeleteManualContribution, useExtendGoalHistory, useExtendGoalHistoryByMonth } from '@/features/goals/hooks'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { Button } from '@/components/ui/button'
@@ -503,22 +503,19 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
             <p className="text-sm text-muted-foreground">
               {t('common.labelColon', { label: t('goals.calculatedObjective') })} <CurrencyDisplay value={entry.objective} className="text-foreground" />
             </p>
-            <div className="relative">
-              <NumericInput
-                value={overrideValue}
-                onChange={e => {
-                  setOverrideValue(e.target.value)
-                  setOverrideValidationError(null)
-                  if (!busy) {
-                    setOverride.reset?.()
-                    deleteOverride.reset?.()
-                  }
-                }}
-                placeholder={money.quantity(entry.objective)}
-                className="pr-8"
-              />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">€</span>
-            </div>
+            <PrivateAmountInput
+              value={overrideValue}
+              onChange={e => {
+                setOverrideValue(e.target.value)
+                setOverrideValidationError(null)
+                if (!busy) {
+                  setOverride.reset?.()
+                  deleteOverride.reset?.()
+                }
+              }}
+              placeholder={money.quantity(entry.objective)}
+              unit="€"
+            />
             {overrideError && (
               <p role="alert" className="text-sm text-destructive">{overrideError}</p>
             )}
@@ -579,22 +576,19 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
             <p className="text-sm text-muted-foreground">
               {t('common.labelColon', { label: t('goals.fromAccounts') })} {entry.actual != null ? <CurrencyDisplay value={entry.actual} className="text-foreground" /> : t('goals.noData')}
             </p>
-            <div className="relative">
-              <NumericInput
-                value={manualValue}
-                onChange={e => {
-                  setManualValue(e.target.value)
-                  setManualValidationError(null)
-                  if (!busy) {
-                    setManual.reset?.()
-                    deleteManual.reset?.()
-                  }
-                }}
-                placeholder={entry.actual != null ? money.quantity(entry.actual) : ''}
-                className="pr-8"
-              />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">€</span>
-            </div>
+            <PrivateAmountInput
+              value={manualValue}
+              onChange={e => {
+                setManualValue(e.target.value)
+                setManualValidationError(null)
+                if (!busy) {
+                  setManual.reset?.()
+                  deleteManual.reset?.()
+                }
+              }}
+              placeholder={entry.actual != null ? money.quantity(entry.actual) : ''}
+              unit="€"
+            />
             {manualError && (
               <p role="alert" className="text-sm text-destructive">{manualError}</p>
             )}

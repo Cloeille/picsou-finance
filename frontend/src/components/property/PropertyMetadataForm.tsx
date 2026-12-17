@@ -8,16 +8,14 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountInput'
 import { DateInput } from '@/components/shared/DateInput'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { AddressAutocomplete } from './AddressAutocomplete'
-import { parseAmount } from '@/lib/utils'
+import { toOptionalNumber } from '@/lib/utils'
 import { formatApiError } from '@/lib/errors'
 import { useUpdateRealEstateMetadata } from '@/features/accounts/hooks'
 import type { RealEstateMetadata, RealEstateMetadataRequest } from '@/types/api'
-
-const toOptionalNumber = (v: unknown): number | undefined =>
-  v === '' || v == null ? undefined : parseAmount(String(v))
 
 const propertySchema = z.object({
   // Acquisition
@@ -274,7 +272,7 @@ export function PropertyMetadataForm({ accountId, metadata, onSaved, onCancel }:
 
       <Section title={t('property.form.acquisition')}>
         <Field label={t('property.form.purchasePrice')} htmlFor="purchasePrice">
-          <NumericInput id="purchasePrice" {...register('purchasePrice', { setValueAs: toOptionalNumber })} />
+          <PrivateAmountField control={control} name="purchasePrice" id="purchasePrice" />
         </Field>
         <Field label={t('property.form.purchaseDate')} htmlFor="purchaseDate">
           <Controller
@@ -286,16 +284,16 @@ export function PropertyMetadataForm({ accountId, metadata, onSaved, onCancel }:
           />
         </Field>
         <Field label={t('property.form.agencyFees')} htmlFor="agencyFees">
-          <NumericInput id="agencyFees" {...register('agencyFees', { setValueAs: toOptionalNumber })} />
+          <PrivateAmountField control={control} name="agencyFees" id="agencyFees" />
         </Field>
         <Field label={t('property.form.notaryFees')} htmlFor="notaryFees">
-          <NumericInput id="notaryFees" {...register('notaryFees', { setValueAs: toOptionalNumber })} />
+          <PrivateAmountField control={control} name="notaryFees" id="notaryFees" />
         </Field>
         <Field label={t('property.form.worksCost')} htmlFor="worksCost">
-          <NumericInput id="worksCost" {...register('worksCost', { setValueAs: toOptionalNumber })} />
+          <PrivateAmountField control={control} name="worksCost" id="worksCost" />
         </Field>
         <Field label={t('property.form.rentalIncome')} htmlFor="rentalIncome">
-          <NumericInput id="rentalIncome" {...register('rentalIncome', { setValueAs: toOptionalNumber })} />
+          <PrivateAmountField control={control} name="rentalIncome" id="rentalIncome" />
         </Field>
       </Section>
 

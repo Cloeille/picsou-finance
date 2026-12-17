@@ -35,6 +35,8 @@
     "labelColon": "{{label}}:",
     "notFound": "Item not found.",
     "actionsFor": "Actions for {{name}}",
+    "showAmount": "Show amount",
+    "hideAmount": "Hide amount",
     "fileSize": {
       "B": "{{value}} B",
       "KB": "{{value}} KB",
@@ -1230,8 +1232,6 @@
       "detect": "Detect",
       "add": "Add",
       "edit": "Edit recurring payment",
-      "showAmount": "Show amount",
-      "hideAmount": "Hide amount",
       "subtitle": "Subscriptions and recurring payments.",
       "series": "Subscriptions and recurring",
       "upcoming": "Upcoming payments",

@@ -53,9 +53,9 @@ const hasCompactNotation = (source: string) => /(?:\bnotation|(['"])notation\1)\
 
 describe('nothing bypasses the masked formatter', () => {
   it('keeps the raw formatter to its audited callers', () => {
-    // The live total in the transaction form is the one place a member is typing the number
-    // themselves, so masking the product of two visible operands would protect nothing.
-    const allowed = ['src/lib/money.ts', 'src/lib/money.test.ts', 'src/components/shared/AddTransactionModal.tsx']
+    // The transaction form's live total, its last caller, now follows privacy mode, and the export
+    // went with it. The rule stays so that bringing an unmasked formatter back changes this test.
+    const allowed = ['src/lib/money.ts', 'src/lib/money.test.ts']
     const offenders = files((s) => s.includes('formatCurrencyUnmasked')).filter((f) => !allowed.includes(f))
 
     expect(offenders, 'use useMoney() instead of the raw formatter').toEqual([])

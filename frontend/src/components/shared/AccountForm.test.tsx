@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { chooseSelectOption, getSelectOptions, getSelectOptionValues } from '@/test/radix-select'
 import { StubImage } from '@/test/stubImage'
 import type { Account } from '@/types/api'
+import { AMOUNT_MASK } from '@/lib/money'
+import { useAppStore } from '@/stores/app-store'
 
 const { institutionSearch } = vi.hoisted(() => ({
   institutionSearch: { current: { data: undefined as unknown } },
@@ -51,6 +53,7 @@ const { AccountCard } = await import('./AccountCard')
 
 afterEach(() => {
   vi.restoreAllMocks()
+  useAppStore.setState({ hideAmounts: false })
 })
 
 const CREDIT_AGRICOLE = {
@@ -432,5 +435,28 @@ describe('AccountForm bank field', () => {
     // Switching back to CHECKING keeps the unchecked manual toggle intact.
     chooseSelectOption(screen.getByLabelText('accounts.accountType'), 'CHECKING')
     expect(screen.getByLabelText('accounts.manual')).not.toBeChecked()
+  })
+  it('masks the stored figures of a loan in privacy mode and submits them unchanged when left untouched', async () => {
+    institutionSearch.current = { data: undefined }
+    useAppStore.setState({ hideAmounts: true })
+    const onSubmit = vi.fn()
+    render(
+      <AccountForm
+        open
+        onOpenChange={vi.fn()}
+        onSubmit={onSubmit}
+        defaultValues={{
+          name: 'Prêt immo', type: 'LOAN', isManual: true,
+          currentBalance: 120000, borrowedAmount: 200000, monthlyPayment: 950,
+        }}
+      />,
+    )
+
+    expect(screen.getAllByDisplayValue(AMOUNT_MASK)).toHaveLength(3)
+    expect(screen.queryByDisplayValue(/120000|200000|950/)).not.toBeInTheDocument()
+    fireEvent.submit(screen.getByLabelText('accounts.accountName').closest('form')!)
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ currentBalance: 120000, borrowedAmount: 200000, monthlyPayment: 950 })
   })
 })

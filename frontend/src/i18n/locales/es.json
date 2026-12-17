@@ -35,6 +35,8 @@
     "category": "Category",
     "notFound": "Elemento no encontrado.",
     "actionsFor": "Acciones para {{name}}",
+    "showAmount": "Mostrar importe",
+    "hideAmount": "Ocultar importe",
     "fileSize": {
       "B": "{{value}} B",
       "KB": "{{value}} KB",
@@ -3920,8 +3922,6 @@
       "detect": "Detect",
       "add": "Add",
       "edit": "Editar pago recurrente",
-      "showAmount": "Mostrar importe",
-      "hideAmount": "Ocultar importe",
       "subtitle": "Subscriptions and recurring payments.",
       "series": "Suscripciones y recurrentes",
       "upcoming": "Upcoming payments",

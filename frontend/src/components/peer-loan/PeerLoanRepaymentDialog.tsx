@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
-import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
 import { DateInput } from '@/components/shared/DateInput'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { parseAmount, toLocalIsoDate } from '@/lib/utils'
@@ -105,7 +105,7 @@ export function PeerLoanRepaymentDialog({
             </div>
             <div className="space-y-2">
               <Label htmlFor="peer-amount">{t('peerLoan.fields.amount')}</Label>
-              <NumericInput id="peer-amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <PrivateAmountInput id="peer-amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
             </div>
           </div>
 

@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { useHoldingsWithLivePrices } from '@/features/accounts/hooks'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
@@ -103,7 +103,7 @@ export function AllocationPicker({
                     <span className="truncate text-sm text-muted-foreground">{h.name ?? h.ticker}</span>
                   </label>
                   {line && (
-                    <NumericInput
+                    <PrivateAmountInput
                       aria-label={t('goals.allocation.amountFor', { ticker: h.ticker })}
                       aria-invalid={lineMissing}
                       className="w-32 shrink-0"

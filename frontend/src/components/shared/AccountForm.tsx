@@ -7,6 +7,7 @@ import type { Account, AccountType } from '@/types/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountInput'
 import { DateInput } from '@/components/shared/DateInput'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { Label } from '@/components/ui/label'
@@ -14,12 +15,8 @@ import { ColorPicker } from '@/components/shared/ColorPicker'
 import { LogoPicker } from '@/components/shared/LogoPicker'
 import { BankPicker } from '@/components/shared/BankPicker'
 import { INSURER_ACCOUNT_TYPES } from '@/lib/provider-logos'
-import { parseAmount, getLocale } from '@/lib/utils'
+import { getLocale, toOptionalNumber } from '@/lib/utils'
 import { ACCOUNT_TYPES, NON_LEDGER_ACCOUNT_TYPES, SUPPORTED_CURRENCIES } from '@/lib/constants'
-
-/** RHF setValueAs: empty → undefined (optional), else comma-tolerant number. */
-const toOptionalNumber = (v: unknown): number | undefined =>
-  v === '' || v == null ? undefined : parseAmount(String(v))
 import {
   Dialog,
   DialogContent,
@@ -307,10 +304,11 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
                       ? t('debt.remaining')
                       : selectedType === 'CREDIT_CARD' ? t('accounts.currentDebt') : t('accounts.balance')}
                   </Label>
-                  <NumericInput
+                  <PrivateAmountField
+                    control={control}
+                    name="currentBalance"
                     id="balance"
                     aria-invalid={Boolean(errors.currentBalance)}
-                    {...register('currentBalance', { setValueAs: toOptionalNumber })}
                   />
                   {errors.currentBalance && (
                     <p role="alert" className="text-sm text-destructive">{t('common.error')}</p>
@@ -396,9 +394,10 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
               <div className="grid items-end grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="borrowedAmount">{t('debt.borrowedAmount')}</Label>
-                  <NumericInput
+                  <PrivateAmountField
+                    control={control}
+                    name="borrowedAmount"
                     id="borrowedAmount"
-                    {...register('borrowedAmount', { setValueAs: toOptionalNumber })}
                   />
                 </div>
                 <div className="space-y-2">
@@ -412,16 +411,18 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
               <div className="grid items-end grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="monthlyPayment">{t('debt.monthlyPayment')}</Label>
-                  <NumericInput
+                  <PrivateAmountField
+                    control={control}
+                    name="monthlyPayment"
                     id="monthlyPayment"
-                    {...register('monthlyPayment', { setValueAs: toOptionalNumber })}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="insuranceMonthly">{t('debt.insuranceMonthly')}</Label>
-                  <NumericInput
+                  <PrivateAmountField
+                    control={control}
+                    name="insuranceMonthly"
                     id="insuranceMonthly"
-                    {...register('insuranceMonthly', { setValueAs: toOptionalNumber })}
                     placeholder="0"
                   />
                 </div>
@@ -429,9 +430,10 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
               <div className="grid items-end grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="fileFees">{t('debt.fileFees')}</Label>
-                  <NumericInput
+                  <PrivateAmountField
+                    control={control}
+                    name="fileFees"
                     id="fileFees"
-                    {...register('fileFees', { setValueAs: toOptionalNumber })}
                     placeholder="0"
                   />
                 </div>
