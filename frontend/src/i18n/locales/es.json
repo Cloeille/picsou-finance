@@ -1132,10 +1132,8 @@
   },
   "addAccount": {
     "title": "Añadir cuenta",
+    "searchPlaceholder": "Buscar una entidad",
     "manual": "Manual",
-    "exchangeConnected": "¡Exchange conectado!",
-    "walletConnected": "¡Wallet en seguimiento!",
-    "trConnected": "¡Trade Republic conectado!",
     "desc": {
       "banks": "Conecta tus bancos vía OAuth",
       "exchanges": "Binance, Kraken, Meria, OKX",
@@ -1165,12 +1163,28 @@
       "lbp": "Cuenta corriente, Livret A y LEP en La Banque Postale",
       "bnp": "Cuentas corrientes, ahorro, valores y seguro de vida en BNP Paribas o Hello bank!"
     },
-    "categories": {
-      "all": "Todo",
-      "banks": "Bancos",
-      "investing": "Bolsa y Ahorro",
-      "crypto": "Cripto",
-      "manual": "Patrimonio y Manual"
+    "manualSource": "Entrada manual",
+    "otherWays": "Otras formas de añadir",
+    "searchEuropeanBanks": "Buscar «{{query}}» entre los bancos europeos",
+    "stepsLabel": "Pasos para añadir una cuenta",
+    "steps": {
+      "source": "Entidad",
+      "connect": "Conexión",
+      "accounts": "Cuentas"
+    },
+    "authorize": {
+      "title": "Autorizar el acceso a {{bank}}",
+      "redirect": "Picsou te lleva al sitio de {{bank}} para autorizar la lectura de tus cuentas. Inicias sesión allí: Picsou nunca ve tus credenciales.",
+      "scope": "Picsou lee tus cuentas corrientes, y tus cuentas de ahorro cuando el banco las comparte. Añade un PEA o un seguro de vida con su propia conexión o a mano.",
+      "continue": "Continuar a {{bank}}"
+    },
+    "chooseAccounts": {
+      "title": "Tus cuentas",
+      "intro": "Elige las cuentas que se muestran. Una cuenta oculta sigue sincronizándose sin aparecer en pantalla.",
+      "looking": "Buscando las cuentas nuevas…",
+      "none": "Ninguna cuenta nueva por ahora. Las que aún se estén importando aparecerán en Cuentas una vez sincronizadas.",
+      "show": "Mostrar {{name}}",
+      "done": "Terminar"
     }
   },
   "sync": {
@@ -1218,17 +1232,17 @@
       "notConfigured": "Enable Banking aún no está configurado. Configúrelo en Administración (Bancos e integraciones) para buscar y conectar sus bancos.",
       "notConfiguredMember": "Enable Banking aún no está configurado. Pida al administrador de Picsou que lo configure para buscar y conectar sus bancos.",
       "configureEnableBanking": "Configurar",
-      "searchPlaceholder": "p. ej. BNP Paribas...",
+      "searchPlaceholder": "p. ej. BNP Paribas",
       "searchError": "No se pueden buscar bancos en este momento.",
       "connected": "Conexiones activas",
       "noConnections": "Sin conexiones bancarias",
+      "noResults": "Ningún banco con ese nombre en este país.",
       "connect": "Conectar",
       "retry": "Reintentar",
       "reconnect": "Volver a conectar el banco",
       "delete": "Eliminar",
       "deleteConfirm": "¿Eliminar esta conexión bancaria?",
       "callbackCompleting": "Recuperando cuentas...",
-      "callbackDone": "¡Cuentas sincronizadas!",
       "callbackError": "Error de sincronización",
       "noAccountsError": "Enable Banking autorizó la conexión pero no compartió ninguna cuenta. En modo restringido, Enable Banking solo devuelve las cuentas vinculadas en el Control Panel de Enable Banking a la aplicación configurada para esta instancia de Picsou (una cuenta de Enable Banking aparte no funcionará, y sincronizar las cuentas personales de otros miembros requiere levantar la restricción con Enable Banking). Vincula allí las cuentas elegibles y vuelve a conectar. También puede ocurrir si no se seleccionó ninguna cuenta en la pantalla de consentimiento del banco.",
       "restrictedModeNote": "En modo restringido, aquí solo son accesibles las cuentas vinculadas en el Control Panel de Enable Banking a la aplicación configurada por el administrador de Picsou.",
@@ -1240,7 +1254,8 @@
       "wiseJarsFailed": "Falló la última sincronización de tus Jars de Wise.",
       "wiseJarsOpen": "Abrir Wise Jars",
       "proBadge": "Pro",
-      "proBadgeTitle": "Cuenta de empresa — este banco solo atiende a clientes profesionales"
+      "proBadgeTitle": "Cuenta de empresa — este banco solo atiende a clientes profesionales",
+      "proDescription": "Cuentas de empresa"
     },
     "tr": {
       "title": "Trade Republic",
@@ -3663,7 +3678,7 @@
       "EXTRA_BATHROOMS": "Más de un baño"
     },
     "add": {
-      "source": "Inmobiliario",
+      "source": "Inmueble",
       "title": "Añadir un inmueble",
       "action": "Añadir un inmueble",
       "submit": "Crear el inmueble",

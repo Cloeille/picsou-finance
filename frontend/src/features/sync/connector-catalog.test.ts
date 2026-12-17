@@ -4,6 +4,7 @@ import en from '@/i18n/locales/en.json'
 import es from '@/i18n/locales/es.json'
 import fr from '@/i18n/locales/fr.json'
 import {
+  ADD_ACCOUNT_GROUPS,
   ADD_ACCOUNT_SOURCES,
   CONNECTOR_CATALOG,
   SYNC_CATEGORIES,
@@ -104,6 +105,16 @@ describe('connector-catalog', () => {
 
   it('files Finary with the imports from another app, not with the live connectors', () => {
     expect(CONNECTOR_CATALOG.filter((c) => c.syncCategory === 'imports').map((c) => c.id)).toEqual(['finary', 'actual', 'homebank'])
+  })
+
+  it('groups the dialog sources as the Connections page does, and the ways that are not a connection apart', () => {
+    expect(ADD_ACCOUNT_GROUPS).toEqual(['banks', 'investing', 'cryptoAndWealth', 'other'])
+    for (const connector of CONNECTOR_CATALOG) {
+      if (!connector.addAccount || connector.syncCategory === 'imports') continue
+      const source = ADD_ACCOUNT_SOURCES.find((s) => s.key === connector.addAccount!.key)
+      expect(source?.group, connector.id).toBe(connector.syncCategory)
+    }
+    expect(ADD_ACCOUNT_SOURCES.filter((s) => s.group === 'other').map((s) => s.key)).toEqual(['property', 'manual', 'finary'])
   })
 
   it('lists every group once, imports and the shown accounts last', () => {

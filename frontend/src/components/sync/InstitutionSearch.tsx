@@ -7,7 +7,10 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar'
 import { BankCountrySelect, DEFAULT_BANK_COUNTRY } from '@/components/shared/BankCountrySelect'
-import { Bank, CircleNotch, MagnifyingGlass } from '@phosphor-icons/react'
+import { List, ListItem } from '@astryxdesign/core/List'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { Bank, CaretRight, CircleNotch, MagnifyingGlass } from '@phosphor-icons/react'
+import { SourceDisc } from '@/components/shared/AddAccountSourceList'
 import { extractErrorMessage, formatApiError, getErrorCode, getErrorDetail } from '@/lib/errors'
 import { useBankCountries, useSearchInstitutions } from '@/features/sync/hooks'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
@@ -25,28 +28,30 @@ function isEnableBankingNotConfigured(err: unknown): boolean {
 interface InstitutionSearchProps {
   onConnect: (institutionId: string, institutionName: string) => void
   connecting: boolean
-  /** `page` is the Sync tab (labelled, card rows); `modal` is the compact, scrollable add-account list. */
+  /** `page` is the Sync tab (labelled, card rows); `modal` is the add-account dialog's list, as its source list. */
   layout: 'page' | 'modal'
+  /** The search to start from: what the member already typed in the add-account source list. */
+  initialQuery?: string
 }
 
 function InstitutionLogo({ logoUrl }: { logoUrl?: string | null }) {
   return (
-    <Avatar className="size-4 shrink-0 rounded-sm after:rounded-sm">
+    <Avatar className="size-5 shrink-0 rounded-sm after:rounded-sm">
       {logoUrl && <AvatarImage src={logoUrl} alt="" className="rounded-sm object-contain" />}
       <AvatarFallback className="rounded-sm bg-transparent">
-        <Bank className="size-4 text-muted-foreground" />
+        <Bank className="size-5" />
       </AvatarFallback>
     </Avatar>
   )
 }
 
-export function InstitutionSearch({ onConnect, connecting, layout }: InstitutionSearchProps) {
+export function InstitutionSearch({ onConnect, connecting, layout, initialQuery = '' }: InstitutionSearchProps) {
   const { t } = useTranslation()
   const modal = layout === 'modal'
   const isAdmin = useAuthStore((s) => s.user?.role) === 'ADMIN'
   const isAdvancedMode = useAppStore(selectIsAdvancedMode)
   const showAdminConfig = isAdmin && isAdvancedMode
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useState(initialQuery)
   const [country, setCountry] = useState(DEFAULT_BANK_COUNTRY)
 
   const {
@@ -61,7 +66,10 @@ export function InstitutionSearch({ onConnect, connecting, layout }: Institution
     !hasCountries && countriesFailed && isEnableBankingNotConfigured(countriesError)
   const showCountriesLoadError =
     !hasCountries && !enableBankingNotConfigured && (countriesFailed || countriesLoaded)
-  const showRestrictedModeNote = countriesLoaded && hasCountries && !enableBankingNotConfigured
+  // Restricted mode is the admin's setup at Enable Banking, in its own vocabulary ("Control
+  // Panel"): it helps the person who configured it, and reads as noise to a member adding a bank,
+  // who learns what it means from the error a restricted connection returns.
+  const showRestrictedModeNote = showAdminConfig && countriesLoaded && hasCountries && !enableBankingNotConfigured
 
   const {
     data: institutions,
@@ -90,22 +98,6 @@ export function InstitutionSearch({ onConnect, connecting, layout }: Institution
     )
     const country = <span className="justify-self-center text-xs text-muted-foreground">{inst.country}</span>
 
-    if (modal) {
-      return (
-        <div
-          key={inst.id}
-          className="grid grid-cols-[minmax(0,1fr)_2.5rem_auto] items-center gap-4 rounded-lg border px-3 py-2"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <InstitutionLogo logoUrl={inst.logoUrl} />
-            <span className="min-w-0 text-sm font-medium leading-5">{inst.name}</span>
-            {proBadge}
-          </div>
-          {country}
-          {connect}
-        </div>
-      )
-    }
     return (
       <Card key={inst.id} size="sm">
         <CardContent className="grid grid-cols-[minmax(0,1fr)_2.5rem_auto] items-center gap-4">
@@ -124,19 +116,39 @@ export function InstitutionSearch({ onConnect, connecting, layout }: Institution
   return (
     <div className={modal ? 'space-y-4' : 'space-y-3'}>
       {!modal && <label className="text-sm font-medium">{t('sync.banks.search')}</label>}
-      <div className="flex items-start gap-2">
-        <div className="relative flex-1">
-          <MagnifyingGlass className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-          <Input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={t('sync.banks.searchPlaceholder')}
-            className="pl-10"
-            autoFocus={modal}
-          />
+      {modal ? (
+        // Stacked on a phone, where the country beside the search would leave it a third of the
+        // width; the search keeps the focus the member typed into on the previous screen.
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+          <div className="min-w-0 flex-1">
+            <TextInput
+              type="search"
+              label={t('sync.banks.search')}
+              isLabelHidden
+              placeholder={t('sync.banks.searchPlaceholder')}
+              startIcon={MagnifyingGlass}
+              value={searchQuery}
+              onChange={setSearchQuery}
+              hasClear
+              hasAutoFocus={initialQuery === ''}
+            />
+          </div>
+          <BankCountrySelect value={country} onChange={setCountry} silentFallback compact className="w-full sm:w-40" />
         </div>
-        <BankCountrySelect value={country} onChange={setCountry} silentFallback />
-      </div>
+      ) : (
+        <div className="flex items-start gap-2">
+          <div className="relative flex-1">
+            <MagnifyingGlass className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t('sync.banks.searchPlaceholder')}
+              className="pl-10"
+            />
+          </div>
+          <BankCountrySelect value={country} onChange={setCountry} silentFallback />
+        </div>
+      )}
 
       {enableBankingNotConfigured && (
         <AlertBanner
@@ -192,13 +204,31 @@ export function InstitutionSearch({ onConnect, connecting, layout }: Institution
       )}
 
       {searchEnabled && !searchFailed && institutions && institutions.length > 0 && (
-        <div className={modal ? 'space-y-2 max-h-64 overflow-y-auto' : 'space-y-2'}>
-          {institutions.map(renderRow)}
-        </div>
+        modal ? (
+          <List density="compact" edge="outset" hasDividers>
+            {institutions.map((inst) => (
+              <ListItem
+                key={inst.id}
+                // Picking a bank asks for nothing yet: the next screen says where it leads.
+                onClick={() => onConnect(inst.id, inst.name)}
+                isDisabled={connecting}
+                // Nodes, not strings: Astryx cuts a string label or description on one line.
+                label={<span>{inst.name}</span>}
+                // Said in words rather than as a "Pro" badge whose meaning sat in a hover title,
+                // which a touch screen never shows: the same bank often comes twice, once a side.
+                description={inst.psuType === 'business' ? <span>{t('sync.banks.proDescription')}</span> : undefined}
+                startContent={<SourceDisc><InstitutionLogo logoUrl={inst.logoUrl} /></SourceDisc>}
+                endContent={<CaretRight data-slot="source-arrow" className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+              />
+            ))}
+          </List>
+        ) : (
+          <div className="space-y-2">{institutions.map(renderRow)}</div>
+        )
       )}
 
       {searchEnabled && !searchFailed && institutions && institutions.length === 0 && !searchLoading && (
-        <p className="text-sm text-muted-foreground">{t('sync.banks.noConnections')}</p>
+        <p className="text-sm text-muted-foreground">{t('sync.banks.noResults')}</p>
       )}
     </div>
   )
