@@ -35,8 +35,11 @@ import {
 import type { Account, AccountType, PeerLoanOverviewEntry } from '@/types/api'
 import { listedAmount } from './account-list'
 
-/** The mark of an account with no logo: what kind of money it holds, never a colour of its own. */
-const GROUP_ICON: Record<AssetGroup, PhosphorIcon> = {
+/**
+ * The mark of an account with no logo: what kind of money it holds, never a colour of its own.
+ * The positions card draws a holding without a mark the same way.
+ */
+export const GROUP_ICON: Record<AssetGroup, PhosphorIcon> = {
   CHECKING: Bank,
   SAVINGS: PiggyBank,
   STOCKS: ChartLineUp,

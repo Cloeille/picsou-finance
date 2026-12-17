@@ -14,7 +14,6 @@ import type { NetWorthPoint } from '@/features/history/api'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
 import { usePeerLoansOverview } from '@/features/peer-loans/hooks'
 import { AddPropertyModal } from '@/components/property/AddPropertyModal'
-import { HoldingsCard } from '@/components/shared/HoldingsCard'
 import { lazyWithRetry } from '@/lib/chunk-reload'
 import { ExportAccountsModal } from '@/components/shared/ExportAccountsModal'
 import { AddScpiModal } from '@/components/scpi/AddScpiModal'
@@ -38,6 +37,7 @@ import { useAppStore } from '@/stores/app-store'
 import type { AccountType } from '@/types/api'
 import { groupAccountEntries, moveInGroup, netWorthContribution, type AccountEntry } from './account-list'
 import { AccountGroupList } from './AccountGroupList'
+import { PositionsCard } from './PositionsCard'
 import { AccountsSummaryCard } from './AccountsSummaryCard'
 import { gainFact, realEstateFacts, receivableFacts } from './summary-facts'
 
@@ -174,6 +174,12 @@ export function AccountsPage() {
   const listGroups = useMemo(
     () => groupAccountEntries(reorderActive ? orderedEntries : shownEntries),
     [reorderActive, orderedEntries, shownEntries],
+  )
+  // The positions of the tab's accounts and of their pockets, collapsed ones included: like every
+  // total and chart, the card counts what the list folds away.
+  const positionAccountIds = useMemo(
+    () => new Set(filteredNonPockets.flatMap((a) => [a.id, ...(pocketsOf.get(a.id) ?? []).map((p) => p.id)])),
+    [filteredNonPockets, pocketsOf],
   )
   const collapsedCount = collapsedEntries.length
   const collapsedTotal = collapsedEntries.reduce((sum, { account }) => sum + netWorthContribution(account), 0)
@@ -448,10 +454,9 @@ export function AccountsPage() {
           </div>
         )}
 
-        {/* Every position across the member's accounts, moved here from the home page. Under "All"
-            only: the card has its own account-type filters, which would contradict a category tab.
-            It renders nothing while no account holds a position. */}
-        {filter === 'ALL' && !isAccountsError && !isLoading && <HoldingsCard />}
+        {/* What the tab's accounts hold, line by line. It renders nothing on a tab whose accounts
+            hold no position (current accounts, property). */}
+        {!isAccountsError && !isLoading && <PositionsCard accountIds={positionAccountIds} />}
       </div>
 
       {showPropertyModal && (

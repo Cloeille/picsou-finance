@@ -140,10 +140,7 @@
     "achieved": "erreicht",
     "otherGoals_one": "{{count}} weiteres Ziel",
     "otherGoals_other": "{{count}} weitere Ziele",
-    "holdings": "Bestände",
     "holdingsDescription": "Dein Portfolio auf einen Blick",
-    "searchHoldings": "Bestände oder Ticker suchen...",
-    "allHoldings": "Alle",
     "shares": "Anteile",
     "totalLiabilities": "Summe der Verbindlichkeiten",
     "portfolioPerformance": "portfolio performance",
@@ -417,7 +414,13 @@
       "debitedOn": "Abgebucht am",
       "miles": "In diesem Zeitraum gesammelte Meilen"
     },
-    "colorSwatch": "Farbe {{index}}"
+    "colorSwatch": "Farbe {{index}}",
+    "positions": {
+      "title": "Positionen",
+      "columns": "Wert und nicht realisierter Gewinn",
+      "search": "Positionen durchsuchen",
+      "priceFrom": "Letzter bekannter Kurs: {{date}}"
+    }
   },
   "analysis": {
     "title": "Analyse",
@@ -915,7 +918,6 @@
     "linkedAssetHint": "Erst die Verknüpfung mit einem Objekt macht das Netto-Immobilienvermögen berechenbar."
   },
   "portfolio": {
-    "cash": "Cash",
     "value": "Wert"
   },
   "holdings": {

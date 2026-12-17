@@ -318,6 +318,17 @@ test.describe('Phones at 360px', () => {
     await expectTextWhole(page, realEstateGain(page))
   })
 
+  test('position names wrap instead of being cut, under the names of their figures', async ({ page }) => {
+    await open(page, '/accounts')
+    const main = page.getByRole('main')
+    // A plain-string label is cut on one line by the list ("iShares Core MSCI…").
+    const name = main.getByRole('listitem').getByText('iShares Core MSCI World', { exact: true })
+    await name.scrollIntoViewIfNeeded()
+    await expectWhole(name)
+    await expectTextWhole(page, name)
+    await expectTextWhole(page, main.getByText('Valeur et plus-value latente', { exact: true }))
+  })
+
   for (const period of ['Cycle', 'Année']) {
     test(`category names are shown in full (${period})`, async ({ page }) => {
       await open(page, '/budget/spending')

@@ -142,10 +142,7 @@
     "achieved": "achieved",
     "otherGoals_one": "{{count}} other goal",
     "otherGoals_other": "{{count}} other goals",
-    "holdings": "Holdings",
     "holdingsDescription": "Your portfolio at a glance",
-    "searchHoldings": "Search holdings or tickers...",
-    "allHoldings": "All",
     "shares": "shares",
     "totalLiabilities": "Total liabilities",
     "liabilities": "Liabilities",
@@ -430,7 +427,13 @@
       "debitedOn": "Debited on",
       "miles": "Miles earned this cycle"
     },
-    "colorSwatch": "Colour {{index}}"
+    "colorSwatch": "Colour {{index}}",
+    "positions": {
+      "title": "Holdings",
+      "columns": "Value and unrealised gain",
+      "search": "Search holdings",
+      "priceFrom": "Last known price: {{date}}"
+    }
   },
   "analysis": {
     "title": "Analysis",
@@ -928,7 +931,6 @@
     "linkedAssetHint": "Linking this loan to a property is what makes net property wealth computable."
   },
   "portfolio": {
-    "cash": "Cash",
     "value": "Value"
   },
   "holdings": {

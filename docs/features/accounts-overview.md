@@ -96,6 +96,32 @@ the full order is saved through `PUT /accounts/display-order`. Collapsed account
 under "All" for a recap card with their count and total, whose "Manage" button opens the same
 mode; while arranging they stay listed, faded, so they can be expanded again.
 
+### Positions
+
+Under the list, `PositionsCard` lists what the open tab's accounts hold, one Astryx `ListItem` per
+line from `usePortfolio`, largest first: every position under All, the funds and shares under
+Stocks, the coins under Crypto, nothing (no card) under a tab whose accounts hold no position. A
+wallet's pockets go with it, and a collapsed account's positions stay listed, as every total counts
+them. It replaces a "Patrimoine" card shown under All only, which had its own type pills over the
+page's tabs, "Value" written on every row, a coloured dot and a type badge per line, and a "Euros"
+line adding up the current and savings accounts the list above already shows.
+
+| Part | A holding | A euro fund (PER, synced assurance vie) |
+|---|---|---|
+| Mark | the issuer's or the coin's logo; else the account family's glyph on a neutral disc, as an account's, never two initials ("AI" was Amazon and Apple) | a piggy bank: no issuer, no logo looked up |
+| Name | wrapping, never cut | its translated label |
+| Line under | `NVDA · 10 shares · PEA BoursoBank`; a coin in its own unit, `0.032 BTC · Wallet` | the account |
+| Figures | the value, then the unrealised gain coloured by sign | the value |
+| Warning | "Last known price: 12/12/2026" when the price is not today's (`priceStale`) | none |
+
+The header names the two figures once ("Value and unrealised gain") and wraps under the title as a
+whole where it does not fit beside it (German on a phone); each gain also carries a visually hidden
+label, since a screen reader reaches a row without its header. A live price says nothing: the green
+"live" dot only told that all was well. A search appears from nine lines, by name, translated label,
+ticker or account; a tab too short for it ignores a query typed on a longer one. A holding opens
+`HoldingDetailSheet`, which gives the focus back to its row on closing. Rows off screen skip layout
+(`content-visibility: auto`): an exchange can list a hundred coins.
+
 ### Sorting the position tables
 
 Every column of the three tables on the account detail page — `HoldingsTable`,
@@ -311,6 +337,8 @@ weighting and EUR conversion, and appends a live point.
 - `frontend/src/lib/periods.ts` — the periods and their first day, shared with the home page
 - `frontend/src/pages/accounts/AccountGroupList.tsx` — one card per asset group, the arrange controls
 - `frontend/src/pages/accounts/AccountRow.tsx` — one account row, its mark, subtitle and staleness warning, a loan's progress and late badge; `PocketRow`
+- `frontend/src/pages/accounts/PositionsCard.tsx` — the open tab's positions, their marks, search and detail sheet
+- `frontend/src/features/accounts/hooks.ts` — `usePortfolio`, every account's holdings and euro funds as lines
 - `frontend/src/pages/accounts/account-list.ts` — grouping, group totals, the member's share, moves within a group
 - `frontend/src/features/accounts/asset-groups.ts` — `ASSET_GROUP_ORDER`, the order the groups are listed in
 - `frontend/src/components/shared/AccountCard.tsx` — the older card, still used by the home page's favourites and the savings-rate summary
@@ -335,7 +363,8 @@ AccountsPage
   │
   ├─ <TabList> (when more than one tab)
   ├─ <AccountsSummaryCard facts>
-  └─ <AccountGroupList peerLoans> (groupAccountEntries → one card per asset group)
+  ├─ <AccountGroupList peerLoans> (groupAccountEntries → one card per asset group)
+  └─ <PositionsCard accountIds>             → usePortfolio, the tab's accounts and their pockets
 ```
 
 ## Technical choices
@@ -410,6 +439,14 @@ AccountsPage
   reading and its name, a debt's change left uncoloured, no change and no curve with one reading,
   and the facts: labelled, a loss in its colour on the amount and its share, a debt uncoloured,
   the help button, the note, none when the selection has no figure of its own.
+- `frontend/src/pages/accounts/PositionsCard.test.tsx` — only the given accounts' lines, largest
+  first, no card without one; the figures named once in the header and per row for a screen
+  reader; the search from nine lines, dropped on a shorter tab; a holding opening its sheet and a
+  euro fund not; an old price flagged with its date and a live one silent; quantities in the
+  interface language and a coin in its unit; the gain's colour by sign; the mark, the dark mark,
+  the kind glyph in place of initials; the error state with retry. `AccountsPage.test.tsx` checks
+  which accounts each tab hands it. `HoldingDetailSheet.test.tsx` checks the focus going back to
+  the row that opened the sheet.
 - `frontend/src/pages/accounts/summary-facts.test.ts` — what is owed and its share of buildings and
   shares together, the net value, both left out without a loan, a property without a purchase
   price left out of the gain, the rent and the note; the gain signed once; the interest owed.
@@ -418,7 +455,7 @@ AccountsPage
 
 ## Links
 
-- i18n keys: `accounts.lifeContract.*`, `accounts.total`, `accounts.stillOwed`, `accounts.owedToYou`, `accounts.allLoansClosed`, `property.summary.*`, `peerLoan.row.*`, `accounts.unrealisedGain`, `accounts.unrealisedLoss`, `accounts.unrealisedGainHelp*`, `accounts.moreActions`, `accounts.filters.*`, `accounts.lastSync`,
+- i18n keys: `accounts.lifeContract.*`, `accounts.total`, `accounts.stillOwed`, `accounts.owedToYou`, `accounts.allLoansClosed`, `property.summary.*`, `peerLoan.row.*`, `accounts.unrealisedGain`, `accounts.unrealisedLoss`, `accounts.unrealisedGainHelp*`, `accounts.positions.*`, `accounts.moreActions`, `accounts.filters.*`, `accounts.lastSync`,
   `accounts.lastValuation`, `property.kind.*`
 - Related: [home-page.md](./home-page.md) — the same figure, period control and curve for net worth
 - Related: [live-prices-holdings.md](./live-prices-holdings.md) — per-holding PnL calculation

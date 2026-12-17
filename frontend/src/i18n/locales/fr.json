@@ -142,10 +142,7 @@
     "achieved": "atteint",
     "otherGoals_one": "{{count}} autre objectif",
     "otherGoals_other": "{{count}} autres objectifs",
-    "holdings": "Patrimoine",
     "holdingsDescription": "Votre portefeuille en un coup d'oeil",
-    "searchHoldings": "Rechercher des titres ou tickers...",
-    "allHoldings": "Tout",
     "shares": "parts",
     "totalLiabilities": "Total des dettes",
     "liabilities": "Dettes",
@@ -430,7 +427,13 @@
       "debitedOn": "Prélevé le",
       "miles": "Miles gagnés ce cycle"
     },
-    "colorSwatch": "Couleur {{index}}"
+    "colorSwatch": "Couleur {{index}}",
+    "positions": {
+      "title": "Positions",
+      "columns": "Valeur et plus-value latente",
+      "search": "Rechercher une position",
+      "priceFrom": "Dernier cours connu : {{date}}"
+    }
   },
   "analysis": {
     "title": "Analyse",
@@ -928,7 +931,6 @@
     "linkedAssetHint": "Lier ce prêt à un bien permet de calculer votre patrimoine immobilier net."
   },
   "portfolio": {
-    "cash": "Euros",
     "value": "Valeur"
   },
   "holdings": {
