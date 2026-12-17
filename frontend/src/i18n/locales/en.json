@@ -485,10 +485,8 @@
     },
     "targets": {
       "title": "My allocation targets",
-      "description": "The emergency fund is an amount; the rest is a share of whatever exceeds it.",
       "expenses": "Compulsory monthly expenses",
-      "expensesPlaceholder": "1,850",
-      "expensesHint": "Rent, loans, utilities, food — what goes out every month no matter what.",
+      "expensesHint": "Rent, loans, energy and food: what you pay every month whatever happens.",
       "estimatePrefillHint_one": "Prefilled from your spending over the last month. Adjust it: only essential expenses count.",
       "estimatePrefillHint_other": "Prefilled from your spending over the last {{count}} months. Adjust it: only essential expenses count.",
       "recurringPrefillHint": "Prefilled from your recurring expenses. Adjust it: only essential expenses count.",
@@ -499,8 +497,17 @@
       "useSuggestion": "Use",
       "months": "Months of expenses to cover",
       "allocation": "Target split of the rest",
-      "sum": "Total {{value}} / {{max}}",
-      "allocationHint": "The four percentages must add up to 100%."
+      "allocationHint": "Once the safety net is set aside, as a percentage of the rest.",
+      "expensesInvalid": "A positive amount in figures, for example 1850.",
+      "monthsHint": "From 1 to 24 months.",
+      "monthsInvalid": "A whole number of months, from 1 to 24.",
+      "safetyNetTarget": "Your safety net target: {{amount}}.",
+      "safetyNetNoTarget": "Without these expenses, the safety net has no target and gets no rating.",
+      "tierField": "{{label}} (%)",
+      "tierInvalid": "Between 0 and 100.",
+      "sumOk": "The four shares add up to {{total}}.",
+      "sumMissing": "{{value}} left to allocate to reach {{total}}.",
+      "sumOver": "{{value}} too many: the four shares must add up to {{total}}."
     },
     "diversification": {
       "title": "Diversification",

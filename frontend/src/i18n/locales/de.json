@@ -473,10 +473,8 @@
     },
     "targets": {
       "title": "Meine Zielaufteilung",
-      "description": "Der Notgroschen ist ein Betrag, der Rest ein Anteil dessen, was darüber hinausgeht.",
       "expenses": "Monatliche Fixkosten",
-      "expensesPlaceholder": "1.850",
-      "expensesHint": "Miete, Kredite, Energie, Lebensmittel — was jeden Monat anfällt.",
+      "expensesHint": "Miete, Kredite, Energie und Lebensmittel: was du jeden Monat zahlst, egal was passiert.",
       "estimatePrefillHint_one": "Vorausgefüllt aus deinen Ausgaben des letzten Monats. Passe den Wert an: nur Fixkosten zählen.",
       "estimatePrefillHint_other": "Vorausgefüllt aus deinen Ausgaben der letzten {{count}} Monate. Passe den Wert an: nur Fixkosten zählen.",
       "recurringPrefillHint": "Vorausgefüllt aus deinen wiederkehrenden Ausgaben. Passe den Wert an: nur Fixkosten zählen.",
@@ -487,8 +485,17 @@
       "useSuggestion": "Übernehmen",
       "months": "Zu deckende Monate",
       "allocation": "Zielaufteilung des Rests",
-      "sum": "Summe {{value}} / {{max}}",
-      "allocationHint": "Die vier Prozentsätze müssen zusammen 100% ergeben."
+      "allocationHint": "Nach Abzug des Notgroschens, in Prozent des Rests.",
+      "expensesInvalid": "Ein positiver Betrag in Ziffern, zum Beispiel 1850.",
+      "monthsHint": "1 bis 24 Monate.",
+      "monthsInvalid": "Eine ganze Zahl von Monaten, von 1 bis 24.",
+      "safetyNetTarget": "Dein Ziel für den Notgroschen: {{amount}}.",
+      "safetyNetNoTarget": "Ohne diese Ausgaben hat der Notgroschen kein Ziel und keine Bewertung.",
+      "tierField": "{{label}} (%)",
+      "tierInvalid": "Zwischen 0 und 100.",
+      "sumOk": "Die vier Anteile ergeben {{total}}.",
+      "sumMissing": "Noch {{value}} zu verteilen, um {{total}} zu erreichen.",
+      "sumOver": "{{value}} zu viel: Die vier Anteile müssen {{total}} ergeben."
     },
     "diversification": {
       "title": "Diversifikation",

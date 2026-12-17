@@ -485,10 +485,8 @@
     },
     "targets": {
       "title": "Mes cibles d'allocation",
-      "description": "Définissez le montant de votre matelas de sécurité, puis la répartition du reste de votre patrimoine.",
       "expenses": "Dépenses mensuelles obligatoires",
-      "expensesPlaceholder": "1 850",
-      "expensesHint": "Indiquez vos dépenses fixes mensuelles (loyer, crédits, énergie et alimentation).",
+      "expensesHint": "Loyer, crédits, énergie et alimentation : ce que vous payez chaque mois quoi qu'il arrive.",
       "estimatePrefillHint_one": "Prérempli d'après vos dépenses du dernier mois. Ajustez-le : seules les dépenses obligatoires comptent.",
       "estimatePrefillHint_other": "Prérempli d'après vos dépenses des {{count}} derniers mois. Ajustez-le : seules les dépenses obligatoires comptent.",
       "recurringPrefillHint": "Prérempli d'après vos dépenses récurrentes. Ajustez-le : seules les dépenses obligatoires comptent.",
@@ -499,8 +497,17 @@
       "useSuggestion": "Utiliser",
       "months": "Mois de dépenses à couvrir",
       "allocation": "Répartition du reste du patrimoine",
-      "sum": "Total {{value}} / {{max}}",
-      "allocationHint": "Les quatre pourcentages doivent totaliser 100%."
+      "allocationHint": "Une fois le matelas mis de côté, en pourcentage du reste.",
+      "expensesInvalid": "Un montant positif en chiffres, par exemple 1850.",
+      "monthsHint": "De 1 à 24 mois.",
+      "monthsInvalid": "Un nombre entier de mois, de 1 à 24.",
+      "safetyNetTarget": "Votre matelas visé : {{amount}}.",
+      "safetyNetNoTarget": "Sans ces dépenses, le matelas n'a pas de cible et ne reçoit pas de note.",
+      "tierField": "{{label}} (%)",
+      "tierInvalid": "Entre 0 et 100.",
+      "sumOk": "Les quatre parts font bien {{total}}.",
+      "sumMissing": "Il reste {{value}} à répartir pour arriver à {{total}}.",
+      "sumOver": "{{value}} de trop : les quatre parts doivent faire {{total}}."
     },
     "diversification": {
       "title": "Diversification",

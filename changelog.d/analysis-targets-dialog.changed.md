@@ -1,0 +1,1 @@
+- **Your allocation targets say what is wrong under each field.** The safety net now reads in euros as you type, the shares say how much is left to allocate or how much is over 100 %, and the months to cover take whole numbers only, instead of failing on save with a decimal.

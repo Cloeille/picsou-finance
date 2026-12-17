@@ -473,10 +473,8 @@
     },
     "targets": {
       "title": "Mis objetivos de reparto",
-      "description": "El colchón se define en importe; el resto, en porcentaje de lo que lo supera.",
       "expenses": "Gastos mensuales obligatorios",
-      "expensesPlaceholder": "1.850",
-      "expensesHint": "Alquiler, préstamos, energía, alimentación — lo que sale cada mes pase lo que pase.",
+      "expensesHint": "Alquiler, créditos, energía y alimentación: lo que pagas cada mes pase lo que pase.",
       "estimatePrefillHint_one": "Rellenado a partir de tus gastos del último mes. Ajústalo: solo cuentan los gastos obligatorios.",
       "estimatePrefillHint_other": "Rellenado a partir de tus gastos de los últimos {{count}} meses. Ajústalo: solo cuentan los gastos obligatorios.",
       "recurringPrefillHint": "Rellenado a partir de tus gastos recurrentes. Ajústalo: solo cuentan los gastos obligatorios.",
@@ -487,8 +485,17 @@
       "useSuggestion": "Usar",
       "months": "Meses de gastos a cubrir",
       "allocation": "Reparto objetivo del resto",
-      "sum": "Total {{value}} / {{max}}",
-      "allocationHint": "Los cuatro porcentajes deben sumar 100%."
+      "allocationHint": "Una vez apartado el colchón, en porcentaje del resto.",
+      "expensesInvalid": "Un importe positivo en cifras, por ejemplo 1850.",
+      "monthsHint": "De 1 a 24 meses.",
+      "monthsInvalid": "Un número entero de meses, de 1 a 24.",
+      "safetyNetTarget": "Tu colchón objetivo: {{amount}}.",
+      "safetyNetNoTarget": "Sin estos gastos, el colchón no tiene objetivo ni recibe nota.",
+      "tierField": "{{label}} (%)",
+      "tierInvalid": "Entre 0 y 100.",
+      "sumOk": "Las cuatro partes suman {{total}}.",
+      "sumMissing": "Quedan {{value}} por repartir para llegar a {{total}}.",
+      "sumOver": "{{value}} de más: las cuatro partes deben sumar {{total}}."
     },
     "diversification": {
       "title": "Diversificación",

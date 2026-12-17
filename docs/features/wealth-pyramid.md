@@ -212,8 +212,28 @@ Inside `AllocationTargetsModal`, the monthly essential expenses field uses a sin
 2. **Budget recurring series as fallback** (`useRecurring` + `recurringSummary().monthlyExpenses`), used only once the estimate query has settled with no figure.
 
 - **No saved value (`monthlyEssentialExpenses == null`)**: the field prefills with that single rounded figure as soon as its query resolves (unless the user has already typed in the field), with a provenance note stating whether it comes from the observed months or from recurring expenses and reminding the member to adjust it. Nothing is persisted until the dialog is saved.
-- **Saved value present (or user-edited value)**: the saved or typed figure is never overwritten; a single inline row displays the suggestion on the left and a right-aligned minimalist `Use` link on the right, applying the value without saving. It stays hidden whenever the current field value already matches to the nearest euro.
+- **Saved value present (or user-edited value)**: the saved or typed figure is never overwritten; a single row under the field displays the suggestion with a small secondary `Use` button, applying the value without saving. It stays hidden whenever the current field value already matches to the nearest euro.
 - **Neither source available**: the field remains empty with no suggestion.
+
+### The targets dialog
+
+`AllocationTargetsModal` is an Astryx dialog (`DialogForm`) in two sections, the safety net and
+the split of the rest, with no subtitle: the section titles say what it sets, and without one it
+fits a laptop screen with no scrolling.
+
+- **Each field says what is wrong under itself.** Negative expenses, months that are not a whole
+  number from 1 to 24, a share outside 0 to 100. Months are whole because the API stores them as a
+  small integer and refused "6,5" only after the save. An empty share counts as 0.
+- **The safety net in euros.** Under the months, "Your safety net target: 11 100 €", the product
+  of the two fields, or, with the expenses left empty, that the safety net then has no target and
+  no rating.
+- **The total in words.** Under the shares, a polite live region says they add up to 100 %, how
+  much is left to allocate, or how much is over. Only the overrun takes the destructive colour;
+  a total under 100 is not an error, only unfinished. Within a hundredth of 100 counts as 100, so
+  three thirds typed to the hundredth save.
+- **Save stays greyed out** (`aria-disabled`) until every field is valid and the total is 100.
+- **Opened from a scenario that needs the expenses**, the expenses field takes the focus
+  (`hasAutoFocus`, which Astryx gives priority over the title).
 
 ### Key files
 
