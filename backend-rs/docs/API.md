@@ -2562,6 +2562,76 @@ same import with the stored session.
 
 ---
 
+### 16f. Bricks.co — `/api/bricks`
+
+One session per member, kept by the `bricks-auth` sidecar (Camoufox) as the browser's cookies,
+encrypted. Bricks e-mails a code at every sign-in, so no password is stored and nothing signs in
+again on its own. An import writes one `CROWDFUNDING` account per contract and the wallet as a
+`CHECKING` account. See [`docs/features/bricks.md`](../../docs/features/bricks.md).
+
+#### `POST /api/bricks/auth/initiate`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — 5 / 15 min
+
+**Request body:**
+```json
+{ "email": "Bricks e-mail (required, 3 to 254 characters)", "password": "Bricks password (required, at most 200 characters)" }
+```
+
+**Response `200` — `AuthInitResponse`:** `processId`, `mfaRequired` and `mfaType: "OTP"` once
+Bricks has e-mailed the code. An account without a second factor answers `mfaRequired: false` and
+its first import is queued.
+
+**Errors:** 422 (blank or oversized field; also `INVALID_CREDENTIALS`, `CAPTCHA_BLOCKED`, and
+`MFA_TYPE_UNSUPPORTED` for an authenticator-app account), 429
+
+---
+
+#### `POST /api/bricks/auth/complete`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — 10 / 15 min, apart from the sign-ins
+
+**Request body:**
+```json
+{ "processId": "from initiate (required, at most 100 characters)", "code": "the e-mailed code (required, 4 to 10 digits)" }
+```
+
+**Response `200` — `SessionStatusResponse`:** the new session, its first import queued.
+
+**Errors:** 422 (blank or malformed field; also `INVALID_OTP`, where the code can be typed again,
+and `AUTH_ATTEMPT_EXPIRED`, where the sign-in starts over), 429
+
+---
+
+#### `POST /api/bricks/sync`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — the shared sync budget
+
+**Response `202` — `SessionStatusResponse`:** the import queued. The scheduled sync queues the
+same import with the stored session.
+
+---
+
+#### `GET /api/bricks/status`
+
+- **Auth:** Required
+
+**Response `200` — `SessionStatusResponse`:** `SESSION_EXPIRED` and `INVALID_SESSION_STATE` in
+`lastSyncError` end the session: sign in again.
+
+---
+
+#### `DELETE /api/bricks/session`
+
+- **Auth:** Required
+
+**Response `204`:** the session is forgotten in Picsou; Bricks' own session is not signed out.
+
+---
+
 ### 17. Member profile — `/api/me/profile`
 
 The authenticated member's personal and fiscal context: age, marginal tax rate, household,
