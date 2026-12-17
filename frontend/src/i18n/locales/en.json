@@ -119,7 +119,7 @@
     "invested": "Capital invested",
     "portfolioPerformance": "portfolio performance",
     "favouriteAccounts": "Favourite accounts",
-    "marketsClosed": "Markets are closed — no intraday data available",
+    "marketsClosed": "Markets are closed: no price over the last 24 hours",
     "noHistoryForRange": "No history for this period",
     "ranges": {
       "24H": "24H",
@@ -945,7 +945,7 @@
   "holdings": {
     "priceAlias": {
       "label": "Follows the price of",
-      "placeholder": "ISIN or ticker, e.g. FR0000120073",
+      "placeholder": "ISIN or ticker",
       "help": "For a line without a price of its own (loyalty-bonus shares, an unquoted fund class) on a synced PEA or securities account: it takes this instrument's price, one to one, and the account's history is rebuilt.",
       "save": "Save",
       "loadError": "Could not load the price this line follows.",
@@ -979,7 +979,7 @@
     "editTitle": "Edit {{ticker}}",
     "perShare": "/ share",
     "insight": {
-      "title": "Insight",
+      "title": "Composition",
       "companies": "Companies",
       "countries": "Countries",
       "sectors": "Sectors",
@@ -1038,7 +1038,36 @@
         "SG": "Singapore",
         "XU": "Unlisted",
         "other": "Others"
-      }
+      },
+      "view": "View"
+    },
+    "chartShows": "What the curve shows",
+    "ranges": {
+      "24H": "24 h",
+      "7D": "7 d",
+      "1M": "1 mo",
+      "3M": "3 mo",
+      "1Y": "1 yr",
+      "ALL": "All"
+    },
+    "periodChange": {
+      "24H": "over 24 hours",
+      "7D": "over 7 days",
+      "1M": "over 1 month",
+      "3M": "over 3 months",
+      "YTD": "since 1 January",
+      "1Y": "over 12 months",
+      "ALL": "since the start"
+    },
+    "advanced": "Advanced",
+    "kind": "Kind",
+    "rangesShort": {
+      "24H": "24H",
+      "7D": "7D",
+      "1M": "1M",
+      "3M": "3M",
+      "1Y": "1Y",
+      "ALL": "All"
     }
   },
   "positions": {

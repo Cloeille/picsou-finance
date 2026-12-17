@@ -117,7 +117,7 @@
     "financialWorth": "Activos financieros",
     "syncAccounts": "Sincronizar cuentas",
     "invested": "Capital invertido",
-    "marketsClosed": "Mercados cerrados — sin datos intradía disponibles",
+    "marketsClosed": "Mercados cerrados: ninguna cotización en las últimas 24 horas",
     "noHistoryForRange": "Sin historial para este periodo",
     "ranges": {
       "24H": "24H",
@@ -933,7 +933,7 @@
   "holdings": {
     "priceAlias": {
       "label": "Sigue la cotización de",
-      "placeholder": "ISIN o ticker, por ejemplo FR0000120073",
+      "placeholder": "ISIN o ticker",
       "help": "Para una línea sin cotización propia (acciones con prima de fidelidad, clase de fondo no cotizada) de un PEA o cuenta de valores sincronizada: toma la cotización de este título, uno a uno, y se recalcula el histórico de la cuenta.",
       "save": "Guardar",
       "loadError": "No se pudo cargar la cotización que sigue esta línea.",
@@ -967,7 +967,7 @@
     "editTitle": "Editar {{ticker}}",
     "perShare": "/ participación",
     "insight": {
-      "title": "Insight",
+      "title": "Composición",
       "companies": "Empresas",
       "countries": "Países",
       "sectors": "Sectores",
@@ -1026,7 +1026,36 @@
         "SG": "Singapur",
         "XU": "No cotizado",
         "other": "Otros"
-      }
+      },
+      "view": "Vista"
+    },
+    "chartShows": "Qué muestra la curva",
+    "ranges": {
+      "24H": "24 h",
+      "7D": "7 d",
+      "1M": "1 mes",
+      "3M": "3 meses",
+      "1Y": "1 año",
+      "ALL": "Todo"
+    },
+    "periodChange": {
+      "24H": "en 24 horas",
+      "7D": "en 7 días",
+      "1M": "en 1 mes",
+      "3M": "en 3 meses",
+      "YTD": "desde el 1 de enero",
+      "1Y": "en 12 meses",
+      "ALL": "desde el inicio"
+    },
+    "advanced": "Avanzado",
+    "kind": "Tipo",
+    "rangesShort": {
+      "24H": "24H",
+      "7D": "7D",
+      "1M": "1M",
+      "3M": "3M",
+      "1Y": "1A",
+      "ALL": "Todo"
     }
   },
   "positions": {

@@ -1,12 +1,13 @@
 # Feature: Security Insight (asset type + ETF composition)
 
-> Last updated: 2026-12-05
+> Last updated: 2026-12-16
 
 ## Context
 
-The holding detail drawer (`HoldingDetailSheet`) shows an **Insight** section: the asset type of a security
-(ETF / stock / crypto) and, for ETFs, its composition by companies, countries, and
-sectors. It answers "what am I actually holding?" without leaving the dashboard or account page.
+The holding detail panel (`HoldingDetailSheet`) names a security's kind among the position's
+facts ("Kind": ETF, share, crypto) and, for a fund, shows a **Composition** section: its companies,
+countries and sectors. It answers "what am I actually holding?" without leaving the dashboard or
+account page.
 
 ## How it works
 
@@ -97,12 +98,12 @@ Backend:
 
 Frontend:
 - `frontend/src/components/ui/partition-bar.tsx` — partition-bar primitive (proportional flex segments).
-- `frontend/src/components/shared/HoldingInsightSection.tsx` — type badge + three breakdowns (Companies / Countries / Sectors), with a **view toggle** (segmented control, default **line**) switching all three between two renderings sharing the same `SLICE_PALETTE` / `OTHERS_SLICE_COLOR` CSS color tokens (`style.backgroundColor`):
+- `frontend/src/components/shared/HoldingInsightSection.tsx` — the **Composition** section of a fund: three breakdowns (Companies / Countries / Sectors), with a **view toggle** (Astryx `SegmentedControl` named "View", default **line**) switching all three between two renderings sharing the same `SLICE_PALETTE` / `OTHERS_SLICE_COLOR` CSS color tokens (`style.backgroundColor`):
   - **block** — a responsive wrapping grid of proportional-fill cards (`minmax(8.5rem, 1fr)`), one per slice, showing the full label, tabular Ledger Ink percentage, and an `h-2` pill progress bar so 10+ countries/sectors stay legible inside the side drawer and on mobile.
   - **line** — a slim `PartitionBar` above a **wrapping legend** (swatch + label + %) for a compact overview.
 
-  Both share the `Others` remainder; both translate country/sector keys (`labelNs`) and render company names verbatim. A `source · asOf` footnote sits below. View state is component-local (resets when the drawer closes).
-- `frontend/src/components/shared/HoldingDetailSheet.tsx` — renders `<HoldingInsightSection>` after the stats grid; gated on the drawer being open.
+  Both share the `Others` remainder; both translate country/sector keys (`labelNs`) and render company names verbatim. A `source · asOf` footnote sits below. View state is component-local (resets when the panel closes). A share, an unknown ticker and a fund still loading render nothing: most lines are shares, and a placeholder would only make the panel jump when it went away.
+- `frontend/src/components/shared/HoldingDetailSheet.tsx` — reads the same query for the "Kind" fact, then renders `<HoldingInsightSection>` after the facts; gated on the panel being open.
 - `frontend/src/features/accounts/api.ts` (`securityInsight`) and `frontend/src/features/accounts/hooks.ts` (`useSecurityInsight`).
 - `frontend/src/i18n/locales/{en,fr}.json` — `holdings.insight.sectorNames` + `holdings.insight.countryNames` key maps.
 - `frontend/src/demo/index.ts` — mock handlers for the demo holdings (stocks, crypto, and two ETFs whose countries/sectors use the same keys, `source: 'Boursorama'`).
@@ -120,7 +121,8 @@ HoldingDetailSheet (open)
           │           └─ Boursorama: /recherche → 302 /cours/{SYMBOL}/ → composition page → parse
           └─ still UNKNOWN and an ISIN is known: Yahoo search quoteType of that ISIN's listing
        → cache + return SecurityInsightResponse
-  → HoldingInsightSection: type badge (+ 3 breakdowns for ETF, line or block view, Others remainder, source/asOf)
+  → HoldingDetailSheet: the "Kind" fact (unless UNKNOWN)
+  → HoldingInsightSection: for a fund, 3 breakdowns (line or block view, Others remainder, source/asOf)
 ```
 
 ## Technical choices
@@ -186,7 +188,8 @@ HoldingDetailSheet (open)
   remainder, country/sector key translation (with verbatim fallback), the **block/line view
   toggle** (three `PartitionBar`s in line view vs three card grids in block view, CSS palette
   colors applied via `style.backgroundColor`, clamping/zero-slice/tiny-remainder edge cases),
-  stock fallback (badge only), unavailable ETF note, empty-response no-render, loading spinner.
+  nothing for a share, unavailable ETF note, empty-response no-render, nothing while loading.
+  `HoldingDetailSheet.test.tsx` checks the "Kind" fact.
 
 ## What builds on this
 

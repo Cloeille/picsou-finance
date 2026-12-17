@@ -117,7 +117,7 @@
     "financialWorth": "Finanzvermögen",
     "syncAccounts": "Konten synchronisieren",
     "invested": "Investiertes Kapital",
-    "marketsClosed": "Die Märkte sind geschlossen — keine Intraday-Daten verfügbar",
+    "marketsClosed": "Die Märkte sind geschlossen: kein Kurs in den letzten 24 Stunden",
     "noHistoryForRange": "Kein Verlauf für diesen Zeitraum",
     "ranges": {
       "24H": "24H",
@@ -933,7 +933,7 @@
   "holdings": {
     "priceAlias": {
       "label": "Folgt dem Kurs von",
-      "placeholder": "ISIN oder Ticker, z. B. FR0000120073",
+      "placeholder": "ISIN oder Ticker",
       "help": "Für eine Position ohne eigenen Kurs (Treueprämien-Aktien, nicht notierte Fondsklasse) in einem synchronisierten PEA oder Wertpapierdepot: Sie übernimmt den Kurs dieses Wertpapiers im Verhältnis 1:1, und der Verlauf des Kontos wird neu berechnet.",
       "save": "Speichern",
       "loadError": "Der verfolgte Kurs konnte nicht geladen werden.",
@@ -967,7 +967,7 @@
     "editTitle": "{{ticker}} bearbeiten",
     "perShare": "/ Anteil",
     "insight": {
-      "title": "Insight",
+      "title": "Zusammensetzung",
       "companies": "Unternehmen",
       "countries": "Länder",
       "sectors": "Sektoren",
@@ -1026,7 +1026,36 @@
         "SG": "Singapur",
         "XU": "Nicht börsennotiert",
         "other": "Sonstige"
-      }
+      },
+      "view": "Ansicht"
+    },
+    "chartShows": "Was die Kurve zeigt",
+    "ranges": {
+      "24H": "24 Std.",
+      "7D": "7 T.",
+      "1M": "1 Mon.",
+      "3M": "3 Mon.",
+      "1Y": "1 J.",
+      "ALL": "Alles"
+    },
+    "periodChange": {
+      "24H": "in 24 Stunden",
+      "7D": "in 7 Tagen",
+      "1M": "in 1 Monat",
+      "3M": "in 3 Monaten",
+      "YTD": "seit dem 1. Januar",
+      "1Y": "in 12 Monaten",
+      "ALL": "seit Beginn"
+    },
+    "advanced": "Erweitert",
+    "kind": "Art",
+    "rangesShort": {
+      "24H": "24h",
+      "7D": "7T",
+      "1M": "1M",
+      "3M": "3M",
+      "1Y": "1J",
+      "ALL": "Alle"
     }
   },
   "positions": {
