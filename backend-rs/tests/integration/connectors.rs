@@ -16,6 +16,7 @@ mod cmes;
 mod corum;
 mod degiro;
 mod fortuneo;
+mod groupama_es;
 mod lbp;
 mod natixis;
 mod premiere_brique;

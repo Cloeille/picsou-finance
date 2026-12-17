@@ -372,6 +372,10 @@ sidecars:
     enabled: true
     urlEnv: AMUNDI_AUTH_URL
     port: 8001
+  groupama-es-auth:
+    enabled: false
+    urlEnv: GROUPAMA_ES_AUTH_URL
+    port: 8001
   fortuneo-auth:
     enabled: true
     urlEnv: FORTUNEO_AUTH_URL

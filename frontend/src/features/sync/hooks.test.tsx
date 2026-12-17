@@ -16,9 +16,10 @@ const cryptoExchangeApi = vi.hoisted(() => ({
   add: vi.fn(),
 }))
 
-const { trApi, amundiApi, corumApi, sofidyApi, boursoApi, caisseEpargneApi, banquePopulaireApi, fortuneoApi } = vi.hoisted(() => ({
+const { trApi, amundiApi, groupamaEsApi, corumApi, sofidyApi, boursoApi, caisseEpargneApi, banquePopulaireApi, fortuneoApi } = vi.hoisted(() => ({
   trApi: { getSessionStatus: vi.fn() },
   amundiApi: { getStatus: vi.fn() },
+  groupamaEsApi: { getStatus: vi.fn() },
   corumApi: { getStatus: vi.fn() },
   sofidyApi: { getStatus: vi.fn() },
   boursoApi: { getStatus: vi.fn() },
@@ -38,6 +39,7 @@ vi.mock("./api", () => ({
   banquePopulaireApi,
   bourseDirectApi,
   amundiApi,
+  groupamaEsApi,
   cmesApi: {},
   natixisApi: {},
   cicApi: {},
@@ -194,6 +196,7 @@ describe("completed sidecar syncs", () => {
   it.each([
     { name: "Bourse Direct", api: bourseDirectApi, id: "bourseDirect" as const },
     { name: "Amundi", api: amundiApi, id: "amundi" as const },
+    { name: "Groupama ES", api: groupamaEsApi, id: "groupamaEs" as const },
     { name: "CORUM", api: corumApi, id: "corum" as const },
     { name: "Sofidy", api: sofidyApi, id: "sofidy" as const },
   ])("refreshes all balance-derived views when $name finishes", async ({ api, id }) => {

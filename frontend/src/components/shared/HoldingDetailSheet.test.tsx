@@ -140,6 +140,15 @@ describe('HoldingDetailSheet', () => {
     priceIntraday.mockResolvedValue([])
   })
 
+  it('shows only the fund total when Groupama does not provide units or a share price', async () => {
+    renderSheet(makeLine({ ticker: 'GES-FIXTURE', isin: null, accountType: 'EMPLOYEE_SAVINGS', quantity: 0, averageBuyIn: null }))
+    expect(await screen.findByText('holdings.totalValue')).toBeInTheDocument()
+    expect(screen.queryByText('holdings.unitPrice')).not.toBeInTheDocument()
+    expect(screen.queryByText('GES-FIXTURE')).not.toBeInTheDocument()
+    expect(screen.getByText('holdings.quantity').nextElementSibling).toHaveTextContent('\u2014')
+    expect(priceHistory).not.toHaveBeenCalled()
+  })
+
   it('offers the price alias only on PEA and securities lines, whose history follows it', async () => {
     const pea = renderSheet(makeLine())
     expect(await screen.findByTestId('price-alias-field')).toBeInTheDocument()

@@ -18,6 +18,7 @@ describe('scheduled session guidance', () => {
       locale.sync.caisseEpargne,
       locale.sync.banquePopulaire,
       locale.sync.degiro,
+      locale.sync.groupamaEs,
     ]) {
       expect(scope).toMatch(schedule)
       expect(scope).toMatch(reconnect)

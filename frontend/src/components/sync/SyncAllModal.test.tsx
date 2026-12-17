@@ -89,6 +89,8 @@ function mockStatusEndpoints(exchanges: unknown[] = [], sidecars?: Map<string, u
         return Promise.resolve({ data: corumStatus })
       case '/cmes/status':
         return Promise.resolve({ data: cmesStatus })
+      case '/groupama-es/status':
+        return Promise.resolve({ data: AMUNDI_INACTIVE })
       case '/natixis/status':
         return Promise.resolve({ data: natixisStatus })
       case '/cic/status':
@@ -994,6 +996,17 @@ describe('SyncAllModal session providers', () => {
     fireEvent.click(within(row).getByRole('button'))
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=cmes'))
     expect(apiPost).not.toHaveBeenCalledWith('/cmes/sync')
+  })
+
+  it('reopens the Groupama tab when a saved PEE session expires', async () => {
+    mockStatusEndpoints([], new Map([['/groupama-es/status', {
+      ...AMUNDI_INACTIVE, syncStatus: 'FAILED', lastSyncError: 'SESSION_EXPIRED',
+    }]]))
+    renderModal()
+    const row = (await screen.findByText('Groupama Épargne Salariale')).closest('[data-slot="card"]') as HTMLElement
+    fireEvent.click(within(row).getByRole('button', { name: 'sync.all.reconnect' }))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=groupama-es'))
+    expect(apiPost).not.toHaveBeenCalled()
   })
 
   it('lists and syncs a live Natixis Interépargne session', async () => {

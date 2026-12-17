@@ -80,9 +80,10 @@ async fn scpi_links(db: impl DbExec<'_>, member_id: i64) -> sqlx::Result<ScpiLin
 }
 
 /// The external-id prefixes of the syncs that own one connection per member.
-const SINGLETON_PREFIXES: [(&str, ConnectionKind); 15] = [
+const SINGLETON_PREFIXES: [(&str, ConnectionKind); 16] = [
     ("amundi_", ConnectionKind::Amundi),
     ("cmes_", ConnectionKind::Cmes),
+    (providers::GROUPAMA_ES_ID_PREFIX, ConnectionKind::GroupamaEs),
     ("cic_", ConnectionKind::Cic),
     ("natixis_", ConnectionKind::Natixis),
     ("tr_", ConnectionKind::TradeRepublic),
@@ -193,6 +194,7 @@ async fn label(
         K::Exchange => connection.discriminator.clone(),
         K::Amundi => "Amundi".to_owned(),
         K::Cmes => "Crédit Mutuel / CIC Épargne Salariale".to_owned(),
+        K::GroupamaEs => providers::GROUPAMA_ES.to_owned(),
         // One connector for two banks: the connection is named after the one it logged in to.
         K::Cic if account.provider.as_deref() == Some(providers::CREDIT_MUTUEL) => {
             providers::CREDIT_MUTUEL.to_owned()

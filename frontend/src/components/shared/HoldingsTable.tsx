@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { isGroupamaFund } from '@/features/accounts/employee-savings'
 import { useMoney } from '@/hooks/use-money'
 import type { HoldingResponse } from '@/types/api'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
@@ -35,10 +36,10 @@ type HoldingSortKey =
  * literal rebuilt each render would invalidate the memo on every keystroke elsewhere on the page.
  */
 const HOLDING_COLUMNS: SortColumns<HoldingResponse, HoldingSortKey> = {
-  ticker: { kind: 'text', value: h => h.ticker },
+  ticker: { kind: 'text', value: h => isGroupamaFund(h.ticker) ? null : h.ticker },
   // Falls back to the ticker exactly as the cell does, so the column sorts on what is on screen.
   name: { kind: 'text', value: h => h.name ?? h.ticker },
-  quantity: { kind: 'number', value: h => h.quantity },
+  quantity: { kind: 'number', value: h => isGroupamaFund(h.ticker) ? null : h.quantity },
   avgBuyIn: { kind: 'number', value: h => h.averageBuyIn },
   price: { kind: 'number', value: h => h.currentPrice },
   value: { kind: 'number', value: h => h.currentValueEur },
@@ -106,11 +107,11 @@ export function HoldingsTable({ holdings, onSelect, onEdit, onClassify, onDelete
                 <TableCell>
                   <div className="flex items-center gap-2">
                     <HoldingLogo logoUrl={h.logoUrl} logoUrlDark={h.logoUrlDark} ticker={h.ticker} name={h.name} />
-                    <span className="font-mono font-medium">{h.ticker}</span>
+                    <span className="font-mono font-medium">{isGroupamaFund(h.ticker) ? '\u2014' : h.ticker}</span>
                   </div>
                 </TableCell>
                 <TableCell>{h.name ?? h.ticker}</TableCell>
-                <TableCell className="text-right">{money.quantity(h.quantity)}</TableCell>
+                <TableCell className="text-right">{isGroupamaFund(h.ticker) ? '\u2014' : money.quantity(h.quantity)}</TableCell>
                 <TableCell className="text-right">
                   {h.averageBuyIn != null ? <CurrencyDisplay value={h.averageBuyIn} publicQuote className="text-sm" /> : '\u2014'}
                 </TableCell>
@@ -147,7 +148,7 @@ export function HoldingsTable({ holdings, onSelect, onEdit, onClassify, onDelete
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        {onEdit && (
+                        {onEdit && !isGroupamaFund(h.ticker) && (
                           <DropdownMenuItem onSelect={() => onEdit(h)}>
                             <PencilSimple className="size-4" aria-hidden="true" />
                             {t('common.edit')}

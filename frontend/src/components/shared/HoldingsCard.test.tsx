@@ -126,6 +126,13 @@ afterEach(() => {
 })
 
 describe('HoldingsCard', () => {
+  it('keeps a Groupama fund visible without its technical ticker or an invented unit count', () => {
+    setPortfolioData([{ ...normalLine, name: 'Fonds A', ticker: 'GES-FIXTURE', accountType: 'EMPLOYEE_SAVINGS', quantity: 0 }])
+    render(<HoldingsCard />)
+    expect(screen.getByText('Fonds A')).toBeInTheDocument()
+    expect(screen.queryByText(/GES-|dashboard.shares/)).not.toBeInTheDocument()
+  })
+
   it('renders and searches a PER fund by its translated label', () => {
     setPortfolioData([perEuroLine, normalLine])
 

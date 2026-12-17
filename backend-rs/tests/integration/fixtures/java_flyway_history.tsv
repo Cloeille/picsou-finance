@@ -165,3 +165,4 @@
 165	169	ibkr cash history	SQL	V169__ibkr_cash_history.sql	775244890	t
 166	170	premiere brique sidecar session	SQL	V170__premiere_brique_sidecar_session.sql	1709428253	t
 167	171	last successful sidecar sync	SQL	V171__last_successful_sidecar_sync.sql	-1118444734	t
+168	172	groupama es sidecar session	SQL	V172__groupama_es_sidecar_session.sql	-2097296489	t

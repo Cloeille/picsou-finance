@@ -541,6 +541,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
         matches!(
             kind,
             ConnectionKind::Cmes
+                | ConnectionKind::GroupamaEs
                 | ConnectionKind::Cic
                 | ConnectionKind::Natixis
                 | ConnectionKind::TradeRepublic
@@ -557,6 +558,10 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 RemovalLock::new(kind, state.connectors.cmes_logins.write_lock_owned().await)
             }
             K::Cic => RemovalLock::new(kind, state.connectors.cic_logins.write_lock_owned().await),
+            K::GroupamaEs => RemovalLock::new(
+                kind,
+                state.connectors.groupama_es_logins.write_lock_owned().await,
+            ),
             K::Natixis => RemovalLock::new(
                 kind,
                 state.connectors.natixis_logins.write_lock_owned().await,
@@ -631,6 +636,11 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 debug_assert!(lock.covers(K::Cic));
                 state.connectors.cic_logins.forget_member(member_id);
                 delete_sidecar(&mut *conn, SidecarBank::Cic, member_id).await?
+            }
+            K::GroupamaEs => {
+                debug_assert!(lock.covers(K::GroupamaEs));
+                state.connectors.groupama_es_logins.forget_member(member_id);
+                delete_sidecar(&mut *conn, SidecarBank::GroupamaEs, member_id).await?
             }
             K::Natixis => {
                 debug_assert!(lock.covers(K::Natixis));
@@ -1416,6 +1426,11 @@ impl SidecarSources for ConnectorSidecars {
             Some(Bank::Cmes) => connectors::cmes::resync_reporting(state, member_id).await,
             Some(Bank::Corum) => connectors::corum::resync_reporting(state, member_id).await,
             Some(Bank::Fortuneo) => connectors::fortuneo::resync_reporting(state, member_id).await,
+            Some(Bank::GroupamaEs) => {
+                connectors::groupama_es::template()
+                    .resync_reporting(state, member_id)
+                    .await
+            }
             Some(Bank::Natixis) => connectors::natixis::resync_reporting(state, member_id).await,
             Some(Bank::PremiereBrique) => {
                 connectors::premiere_brique::resync_reporting(state, member_id).await

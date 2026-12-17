@@ -14,6 +14,7 @@ pub mod cmes;
 pub mod corum;
 pub mod degiro;
 pub mod fortuneo;
+pub mod groupama_es;
 pub mod lbp;
 pub mod natixis;
 pub mod premiere_brique;
@@ -49,6 +50,7 @@ pub fn register(routes: &mut Routes) {
     corum::register(routes);
     degiro::register(routes);
     fortuneo::register(routes);
+    groupama_es::register(routes);
     lbp::register(routes);
     natixis::register(routes);
     premiere_brique::register(routes);
@@ -66,7 +68,8 @@ pub struct Connectors {
     /// CMES and CIC logins waiting for their second factor.
     pub cmes_logins: PendingLogins,
     pub cic_logins: PendingLogins,
-    /// Natixis logins waiting for their code (no credentials are kept).
+    /// Groupama and Natixis logins waiting for their code (no credentials are kept).
+    pub groupama_es_logins: PendingLogins,
     pub natixis_logins: PendingLogins,
     /// Trade Republic's WebSocket endpoint and the login generations a disconnect bumps.
     pub trade_republic: trade_republic::Runtime,
@@ -94,6 +97,7 @@ impl Connectors {
             seams: Seams::new(db),
             cmes_logins: PendingLogins::default(),
             cic_logins: PendingLogins::default(),
+            groupama_es_logins: PendingLogins::default(),
             natixis_logins: PendingLogins::default(),
             trade_republic: trade_republic::Runtime::default(),
             native: NativeSidecars::from_config(config),
@@ -156,6 +160,10 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     fortuneo::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("fortuneo", e))?;
+    groupama_es::template()
+        .recover_interrupted(state)
+        .await
+        .map_err(|e| recovery_failed("groupama-es", e))?;
     trade_republic::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("trade_republic", e))?;

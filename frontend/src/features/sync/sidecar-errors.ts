@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios'
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { extractTypedErrorCode, sanitizeConnectorErrorCode } from '@/lib/connector-report'
@@ -97,7 +98,12 @@ function hasRetryDelay(prefix: string) {
 }
 
 export function formatSidecarError(t: Translate, prefix: string, error: unknown, operation: Operation = 'request') {
-  const code = getErrorStatus(error) === 429 ? 'RATE_LIMITED' : extractTypedErrorCode(error)
+  if (isAxiosError(error) && !error.response &&
+      (error.code === 'ERR_NETWORK' || error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT')) {
+    return t('common.errors.network')
+  }
+  const status = getErrorStatus(error)
+  const code = status === 429 ? 'RATE_LIMITED' : extractTypedErrorCode(error)
   if (code === 'RATE_LIMITED' && hasRetryDelay(prefix)) {
     // BNP and LBP throttle imports separately. Asking the member to sign in again won't help.
     const action = operation === 'sync' && (prefix === 'sync.bnp' || prefix === 'sync.lbp') ? 'tooManySyncs' : 'rateLimited'
@@ -106,7 +112,12 @@ export function formatSidecarError(t: Translate, prefix: string, error: unknown,
       ? t(`${prefix}.errors.${action}RetryAfter`, { minutes: Math.ceil(seconds / 60) })
       : t(`${prefix}.errors.${action}`)
   }
-  return sidecarErrorMessage(t, prefix, operation, code) ?? t(`${prefix}.errors.serverError`)
+  // Groupama's provider message explicitly says its portal was unreachable.
+  // Reserve it for a typed upstream failure on 5xx responses.
+  const fallback = prefix === 'sync.groupamaEs' && status != null && status >= 500 && status < 600
+    ? 'common.errors.serverError'
+    : `${prefix}.errors.serverError`
+  return sidecarErrorMessage(t, prefix, operation, code) ?? t(fallback)
 }
 
 // A sync failure alone does not mean the session needs replacing.

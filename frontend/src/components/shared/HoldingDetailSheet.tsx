@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react'
 import { Link, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { isGroupamaFund } from '@/features/accounts/employee-savings'
 import { useMoney } from '@/hooks/use-money'
 import { usePriceHistory, type PortfolioLine } from '@/features/accounts/hooks'
 import { NetWorthChart } from '@/components/shared/NetWorthChart'
@@ -41,7 +42,9 @@ export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
   const money = useMoney()
   const { t } = useTranslation()
   const [range, setRange] = useState<TimeRange>('1Y')
-  const [mode, setMode] = useState<ChartMode>('price')
+  const [selectedMode, setMode] = useState<ChartMode>('price')
+  const valuationOnly = isGroupamaFund(line?.ticker)
+  const mode = valuationOnly ? 'holding' : selectedMode
   const [classifying, setClassifying] = useState(false)
   const lineId = line?.id ?? null
   const [prevLineId, setPrevLineId] = useState(lineId)
@@ -143,7 +146,7 @@ export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
                     <HoldingLogo logoUrl={line.logoUrl} logoUrlDark={line.logoUrlDark} ticker={line.ticker} className="size-8" />
                   )}
                   <SheetTitle className="text-lg">{line.name}</SheetTitle>
-                  {line.ticker && line.accountId !== null && (
+                  {line.ticker && !valuationOnly && line.accountId !== null && (
                     <Badge variant="outline" className="font-mono text-xs">
                       {line.ticker}
                     </Badge>
@@ -198,7 +201,7 @@ export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
               </div>
 
               {/* Chart with mode toggle */}
-              <div className="space-y-3">
+              {!valuationOnly && <div className="space-y-3">
                 <div
                   role="group"
                   aria-label={t('holdings.assetPrice')}
@@ -239,13 +242,13 @@ export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
                     totalLabel={mode === 'holding' ? t('holdings.totalValue') : t('holdings.unitPrice')}
                   />
                 ) : null}
-              </div>
+              </div>}
 
               {/* Stats grid — 2 cols mobile, 3 cols desktop so the 672px drawer never crushes columns */}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 pt-4 border-t">
                 <div>
                   <p className="text-xs text-muted-foreground mb-0.5">{t('holdings.quantity')}</p>
-                  <p className="text-sm font-semibold tabular-nums">{money.quantity(formatQuantity(line.quantity))}</p>
+                  <p className="text-sm font-semibold tabular-nums">{valuationOnly ? '\u2014' : money.quantity(formatQuantity(line.quantity))}</p>
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground mb-0.5">{t('holdings.capitalInvested')}</p>

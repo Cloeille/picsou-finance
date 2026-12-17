@@ -7,11 +7,14 @@ import { QUERY_STALE_TIMES } from '@/lib/constants'
 import type { DashboardData } from '@/types/api'
 
 const {
-  holdings, holdingsBatch, prices, list, updateScpiPosition, updateOwnership, get, accountHistory,
+  priceHistory, priceIntraday, securityInsight, holdings, holdingsBatch, prices, list, updateScpiPosition, updateOwnership, get, accountHistory,
   importExecute, setVisibility, positions, addTransaction, deleteTransaction, updateTransaction,
   addSnapshot, updateHolding, deleteHolding, createAccount, updateAccount, deleteAccount,
   restore, importTRTransactions, updateDebtMetadata, updateRealEstateMetadata, refreshValuation,
 } = vi.hoisted(() => ({
+  priceHistory: vi.fn(),
+  priceIntraday: vi.fn(),
+  securityInsight: vi.fn(),
   holdings: vi.fn(),
   holdingsBatch: vi.fn(),
   prices: vi.fn(),
@@ -51,7 +54,7 @@ const { dashboardGet, dashboardGetPnl, dashboardGetIntraday } = vi.hoisted(() =>
 
 vi.mock('./api', () => ({
   accountsApi: {
-    holdings, holdingsBatch, prices, list, updateScpiPosition, updateOwnership, get, history: accountHistory,
+    priceHistory, priceIntraday, securityInsight, holdings, holdingsBatch, prices, list, updateScpiPosition, updateOwnership, get, history: accountHistory,
     importExecute, setVisibility, positions, addTransaction, deleteTransaction, updateTransaction,
     addSnapshot, updateHolding, deleteHolding, create: createAccount, update: updateAccount,
     delete: deleteAccount, restore, importTRTransactions, updateDebtMetadata,
@@ -67,7 +70,7 @@ vi.mock('@/features/dashboard/api', () => ({
 const {
   useAccount, useAccountHistory, useAccountPositions, useAccounts, useAddSnapshot, useAddTransaction,
   useCreateAccount, useDeleteAccount, useDeleteHolding, useDeleteTransaction, useExecuteImport,
-  useHoldingsWithLivePrices, useImportTRTransactions, usePortfolio, useRefreshValuation,
+  useHoldingsWithLivePrices, useImportTRTransactions, usePortfolio, useRefreshValuation, usePriceHistory, useSecurityInsight,
   useRestoreAccount, useToggleAccountVisibility, useUpdateAccount, useUpdateDebtMetadata,
   useUpdateHolding, useUpdateOwnership, useUpdateRealEstateMetadata, useUpdateScpiPosition,
   useUpdateTransaction,
@@ -434,6 +437,28 @@ describe('usePortfolio', () => {
     color: '#000',
     currentBalanceEur: 1000,
   }
+
+  it('keeps the Groupama fund value in both views without sending its private code to market endpoints', async () => {
+    const ticker = 'GES-FIXTURE'
+    const account = { ...brokerage, type: 'EMPLOYEE_SAVINGS' }
+    const fund = { ticker, quantity: 0, currentPrice: null, currentValueEur: 30 }
+    get.mockResolvedValue(account)
+    list.mockResolvedValue([account])
+    holdings.mockResolvedValue([fund])
+    holdingsBatch.mockResolvedValue({ [account.id]: [fund] })
+    const { result } = renderHook(() => ({
+      portfolio: usePortfolio(),
+      holdings: useHoldingsWithLivePrices(account.id),
+      monthly: usePriceHistory(ticker, 1, '1M'),
+      intraday: usePriceHistory(ticker, 1, '24H'),
+      insight: useSecurityInsight(ticker, 'Fund'),
+    }), { wrapper: makeWrapper() })
+    await waitFor(() => {
+      expect(result.current.portfolio.data?.[0]).toMatchObject({ ticker, valueEur: 30 })
+      expect(result.current.holdings.data).toEqual([fund])
+    })
+    for (const lookup of [prices, priceHistory, priceIntraday, securityInsight]) expect(lookup).not.toHaveBeenCalled()
+  })
 
   it('quotes a stock live but keeps the crypto-only value of a token with the same symbol', async () => {
     const wallet = { id: 2, name: 'Finary wallet', type: 'CRYPTO', color: '#000', currentBalanceEur: 10 }

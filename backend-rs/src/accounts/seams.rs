@@ -144,6 +144,7 @@ pub enum ConnectionKind {
     Exchange,
     Amundi,
     Cmes,
+    GroupamaEs,
     Cic,
     TradeRepublic,
     BourseDirect,

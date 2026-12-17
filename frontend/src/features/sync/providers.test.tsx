@@ -21,6 +21,7 @@ vi.mock("./api", () => ({
   boursoApi: {},
   bourseDirectApi: {},
   cmesApi: {},
+  groupamaEsApi: {},
   natixisApi: {},
   fortuneoApi: {},
   sofidyApi: {},

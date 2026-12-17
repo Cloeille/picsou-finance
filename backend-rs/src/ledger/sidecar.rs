@@ -213,6 +213,7 @@ pub enum SidecarBank {
     Cmes,
     Corum,
     Fortuneo,
+    GroupamaEs,
     /// Natixis always asks for a second factor (SMS, voice call or e-mail code), so no stored
     /// password can log in again unattended: an expired session waits for the saver to reconnect.
     Natixis,
@@ -243,6 +244,7 @@ impl SidecarBank {
         SidecarBank::Cmes,
         SidecarBank::Corum,
         SidecarBank::Fortuneo,
+        SidecarBank::GroupamaEs,
         SidecarBank::Natixis,
         SidecarBank::PremiereBrique,
         SidecarBank::Sofidy,
@@ -264,6 +266,7 @@ impl SidecarBank {
             Self::Cmes => "cmes",
             Self::Corum => "corum",
             Self::Fortuneo => "fortuneo",
+            Self::GroupamaEs => "groupama-es",
             Self::Natixis => "natixis",
             Self::PremiereBrique => "premiere-brique",
             Self::Sofidy => "sofidy",
@@ -287,6 +290,7 @@ impl SidecarBank {
             | SidecarBank::Bnp
             | SidecarBank::Lbp
             | SidecarBank::PremiereBrique
+            | SidecarBank::GroupamaEs
             | SidecarBank::TradeRepublic => matches!(error, SessionExpired | InvalidSessionState),
             SidecarBank::Natixis | SidecarBank::Cic | SidecarBank::Cmes | SidecarBank::Corum => {
                 matches!(error, SessionExpired | InvalidCredentials)
@@ -322,6 +326,7 @@ impl SidecarBank {
             SidecarBank::Cmes => "CMES",
             SidecarBank::Corum => "CORUM",
             SidecarBank::Fortuneo => "FORTUNEO",
+            SidecarBank::GroupamaEs => "GROUPAMA_ES",
             SidecarBank::Natixis => "NATIXIS",
             SidecarBank::PremiereBrique => "PREMIERE_BRIQUE",
             SidecarBank::Sofidy => "SOFIDY",
@@ -344,6 +349,7 @@ impl SidecarBank {
             SidecarBank::Cmes => "Crédit Mutuel Épargne Salariale",
             SidecarBank::Corum => "CORUM",
             SidecarBank::Fortuneo => "Fortuneo",
+            SidecarBank::GroupamaEs => super::providers::GROUPAMA_ES,
             SidecarBank::Natixis => "Natixis Interépargne",
             SidecarBank::PremiereBrique => "La Première Brique",
             SidecarBank::Sofidy => "Sofidy",
@@ -366,6 +372,7 @@ impl SidecarBank {
             SidecarBank::Cmes => "cmes-auth",
             SidecarBank::Corum => "corum-auth",
             SidecarBank::Fortuneo => "fortuneo-auth",
+            SidecarBank::GroupamaEs => "groupama-es-auth",
             SidecarBank::Natixis => "natixis-auth",
             SidecarBank::PremiereBrique => "premiere-brique-auth",
             SidecarBank::Sofidy => "sofidy-auth",
@@ -827,6 +834,42 @@ impl SidecarBank {
                 (InvalidData, "Fortuneo returned invalid portfolio data"),
                 (UpstreamUnavailable, "Fortuneo is temporarily unavailable"),
                 (InternalError, "Fortuneo is temporarily unavailable"),
+            ],
+            SidecarBank::GroupamaEs => &[
+                (
+                    InvalidCredentials,
+                    "Groupama rejected the customer number or password",
+                ),
+                (InvalidOtp, "Groupama rejected the verification code"),
+                (CaptchaBlocked, "Groupama requires a CAPTCHA on its website"),
+                (
+                    ActionRequired,
+                    "An action is required on the Groupama website",
+                ),
+                (
+                    MfaTypeUnsupported,
+                    "Groupama requested an unsupported second factor",
+                ),
+                (
+                    AuthAttemptExpired,
+                    "The Groupama authentication attempt expired",
+                ),
+                (SessionExpired, "The Groupama session expired"),
+                (
+                    InvalidSessionState,
+                    "The stored Groupama session is unusable",
+                ),
+                (
+                    PortfolioIncomplete,
+                    "Groupama returned an incomplete savings plan",
+                ),
+                (UpstreamFormatChanged, "The Groupama website format changed"),
+                (InvalidData, "Groupama returned invalid savings plan data"),
+                (UpstreamUnavailable, "Groupama is temporarily unavailable"),
+                (
+                    InternalError,
+                    "The Groupama connector is temporarily unavailable",
+                ),
             ],
             SidecarBank::Natixis => &[
                 (

@@ -49,6 +49,9 @@ const V17_PREMIERE_BRIQUE_SIDECAR_SESSION: &str =
 const V18_LAST_SUCCESSFUL_SIDECAR_SYNC: &str =
     include_str!("migrations/V18__last_successful_sidecar_sync.sql");
 
+const V19_GROUPAMA_ES_SIDECAR_SESSION: &str =
+    include_str!("migrations/V19__groupama_es_sidecar_session.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -239,6 +242,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V18_LAST_SUCCESSFUL_SIDECAR_SYNC,
             checksum: sha256_checksum(V18_LAST_SUCCESSFUL_SIDECAR_SYNC),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "19",
+            description: "groupama es sidecar session",
+            sql: V19_GROUPAMA_ES_SIDECAR_SESSION,
+            checksum: sha256_checksum(V19_GROUPAMA_ES_SIDECAR_SESSION),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }
