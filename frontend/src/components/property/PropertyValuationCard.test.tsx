@@ -74,8 +74,9 @@ describe('PropertyValuationCard', () => {
     render(<PropertyValuationCard accountId={8} metadata={metadata({ lastValuedAt: '2026-12-01' })} confidence="MEDIUM" />)
 
     // The value is the page's figure, above this card: here only how it was obtained.
-    expect(screen.getByText(/^property\.valuation\.lastValued \S+ · property\.valuation\.confidence\.MEDIUM$/))
-      .toBeInTheDocument()
+    // Two facts, one a line.
+    expect(screen.getByText(/^property\.valuation\.lastValued \S+$/)).toBeInTheDocument()
+    expect(screen.getByText('property.valuation.confidence.MEDIUM')).toBeInTheDocument()
     expect(screen.queryByText(/412/)).not.toBeInTheDocument()
   })
 
@@ -89,7 +90,8 @@ describe('PropertyValuationCard', () => {
       expect(screen.getByText('property.valuation.applied')).toBeInTheDocument()
     })
     expect(screen.queryByText('property.valuation.estimate')).not.toBeInTheDocument()
-    expect(screen.getByText(/^property\.valuation\.confidence\.HIGH · property\.valuation\.range /)).toBeInTheDocument()
+    expect(screen.getByText(/^property\.valuation\.range /)).toBeInTheDocument()
+    expect(screen.getByText('property.valuation.confidence.HIGH')).toBeInTheDocument()
   })
 
   it('shows an estimate it did not apply, to compare with the value', async () => {

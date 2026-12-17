@@ -349,6 +349,20 @@
   }
 }
 
+/* An Astryx "outset" list reaches into its card's padding on the sides, up to the row's own inset
+   from the card's edge, but its first and last rows keep the whole padding above and below them:
+   hovered, a row at the card's top or bottom left more room there than beside it. A list that
+   starts or ends its card says so with these classes, and that row keeps the same margin on every
+   side. A list followed by anything else in its card must not take the end class. */
+@layer components {
+  .picsou-list-starts-card > li:first-child {
+    margin-block-start: calc(var(--_item-inset-inline, 0.5rem) * -1);
+  }
+  .picsou-list-ends-card > li:last-child {
+    margin-block-end: calc(var(--_item-inset-inline, 0.5rem) * -1);
+  }
+}
+
 /* A control that appears on hover (the release card's close button) also appears while focus is
    inside its `group`, so a keyboard user sees what they reach, and always on touch screens,
    which have no hover. Written here, not as focus-* utilities: index.css owns focus styling. */

@@ -147,10 +147,6 @@
     "totalLiabilities": "Total des dettes",
     "liabilities": "Dettes",
     "loanParamsUnconfigured": "Paramètres non renseignés",
-    "amountDue": "Montant à régler",
-    "dueOn": "Prélevé le {{date}}",
-    "lastStatement": "Dernier relevé",
-    "debitedOn": "Prélevé le {{date}}",
     "viewAllHistory": "Voir tout l'historique",
     "rangeTitles": {
       "24H": "Dernières 24 heures",
@@ -226,7 +222,7 @@
     "debts": {
       "repaidLabel": "Remboursement : {{name}}",
       "repaid": "{{share}} remboursé",
-      "repaidMonthly": "{{share}} remboursé · {{amount}} par mois"
+      "monthly": "{{amount}} par mois"
     }
   },
   "transactions": {
@@ -352,8 +348,8 @@
       "paidOn": "Versé le {{date}}",
       "paidAround": "Versé vers le {{date}}",
       "detachedOn": "Détaché le {{date}}",
-      "paymentDateUnknown": "date de versement inconnue",
-      "keptInEnvelope": "ils restent dans l'enveloppe",
+      "paymentDateUnknown": "Date de versement inconnue",
+      "keptInEnvelope": "Ils restent dans l'enveloppe",
       "showMore_one": "Voir le suivant",
       "showMore_other": "Voir les {{count}} suivants",
       "announced": "Annoncé",
@@ -582,9 +578,7 @@
         "range": "Selon les marchés",
         "custom": "Votre rendement"
       },
-      "referenceLegend": "Référence, {{rate}} par an",
       "rangeLegend": "Selon les marchés, de {{low}} à {{high}} par an",
-      "customLegend": "Votre rendement, {{rate}} par an",
       "rangeValue": "{{low}} à {{high}}",
       "allocationHint": "Ce que vos investissements mensuels font de votre répartition au rendement de référence, face à vos cibles.",
       "targetInEuros": "En euros",
@@ -931,8 +925,7 @@
       "noteTooLong": "{{max}} caractères au plus."
     },
     "row": {
-      "repaid": "{{pct}} remboursé",
-      "expectedBack": "retour prévu le {{date}}"
+      "repaid": "{{pct}} remboursé"
     },
     "facts": {
       "lentOn": "le {{date}}",
@@ -1404,10 +1397,7 @@
       "withdrawn": "Repris sur l'épargne",
       "sentOut": "Envoyé vers d'autres comptes",
       "receivedIn": "Reçu d'autres comptes",
-      "upcoming": "Échéances à venir",
-      "upcomingCount_zero": "Aucune d'ici le {{date}}",
-      "upcomingCount_one": "{{count}} d'ici le {{date}}",
-      "upcomingCount_other": "{{count}} d'ici le {{date}}"
+      "upcoming": "Échéances à venir"
     },
     "overview": {
       "envelopes": "Enveloppes",
@@ -1555,10 +1545,8 @@
       "noCategory": "Sans catégorie",
       "variable": "Montant variable",
       "amountRange": "Entre {{min}} et {{max}}",
-      "autoAdded": "Ajouté automatiquement",
       "expectedOn": "Attendu le {{date}}",
       "lastSeenOn": "Dernier passage le {{date}}",
-      "nextOn": "Prochain le {{date}}",
       "priceStep": "Passé de {{from}} à {{to}} le {{date}}",
       "runtime": {
         "stale": "Inactif",
@@ -1723,7 +1711,8 @@
       "filters": "Filtres",
       "filtersCount": "Filtres ({{count}})",
       "seeOperations": "Voir les opérations",
-      "clearFilters": "Effacer les filtres"
+      "clearFilters": "Effacer les filtres",
+      "totals": "Totaux"
     }
   },
   "addAccount": {
@@ -3300,7 +3289,8 @@
     "sessionsRevokeDevice": "Déconnecter {{device}}",
     "dataExport": {
       "title": "Exporter les données"
-    }
+    },
+    "memberGroup": "Vos réglages"
   },
   "accessKeys": {
     "sectionTitle": "Clés d'accès",
@@ -3313,7 +3303,6 @@
     "lastUsed": "Dernière utilisation {{value}}",
     "lastUsedNever": "Jamais utilisée",
     "expires": "Expire le {{value}}",
-    "expiresNever": "N'expire jamais",
     "revoke": "Révoquer",
     "createTitle": "Créer une clé d'accès",
     "createDescription": "Choisissez un nom et les permissions que cette clé peut utiliser. Vous pouvez la révoquer à tout moment.",
@@ -4381,7 +4370,7 @@
     },
     "financing": {
       "title": "Financement",
-      "until": "jusqu'en {{date}}"
+      "until": "Jusqu'en {{date}}"
     },
     "summary": {
       "net": "Valeur nette",

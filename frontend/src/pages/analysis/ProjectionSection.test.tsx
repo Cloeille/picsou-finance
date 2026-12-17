@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { ProjectionSection } from './ProjectionSection'
 import type { Projection, ProjectionScenario } from '@/types/api'
@@ -17,7 +17,7 @@ const useProjection = vi.fn()
 vi.mock('@/features/analysis/hooks', () => ({
   useProjection: (years: number) => useProjection(years),
   // Stubbed identity: the chart is mocked out below, so only the hook's presence matters here.
-  useProjectionDateLabel: () => (date: string) => date,
+  useProjectionDateLabel: () => (date: string) => ({ date, age: null }),
 }))
 
 const goalsData = vi.fn<() => unknown[]>(() => [])
@@ -120,7 +120,10 @@ describe('ProjectionSection', () => {
   it('names one reference curve and one range, not four lines to tell apart', () => {
     renderProjection()
 
-    expect(screen.getByText('analysis.projection.referenceLegend:6.4%')).toBeInTheDocument()
+    // The reference's rate is in the sentence above; the legend names the curve alone, so the
+    // rate is not read twice over the chart. The range's rates are said only here.
+    const legend = screen.getByText('analysis.projection.series.reference').closest('ul')!
+    expect(within(legend).queryByText(/6\.4%/)).not.toBeInTheDocument()
     expect(screen.getByText('analysis.projection.rangeLegend:4.4%,8.2%')).toBeInTheDocument()
     expect(screen.getByText('analysis.projection.contributed')).toBeInTheDocument()
     // No per-scenario switches any more: the range replaced the need to hide three curves to
@@ -250,18 +253,18 @@ describe('ProjectionSection', () => {
     expect(screen.getByText('analysis.projection.customRateHint')).toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: '12,5' } })
-    expect(screen.getByText('analysis.projection.customLegend:12.5%')).toBeInTheDocument()
+    expect(screen.getByText('analysis.projection.series.custom')).toBeInTheDocument()
     expect(screen.getByText(/^analysis\.projection\.customRateResult:20,/)).toBeInTheDocument()
     expect(screen.queryByText('analysis.projection.customRateHint')).not.toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: '150' } })
     expect(screen.getByText('analysis.projection.customRateInvalid')).toBeInTheDocument()
-    expect(screen.queryByText(/analysis\.projection\.customLegend/)).not.toBeInTheDocument()
+    expect(screen.queryByText('analysis.projection.series.custom')).not.toBeInTheDocument()
     // The field's own message says what is wrong; the hint beside it would say something else.
     expect(screen.queryByText('analysis.projection.customRateHint')).not.toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: '' } })
-    expect(screen.queryByText(/analysis\.projection\.customLegend/)).not.toBeInTheDocument()
+    expect(screen.queryByText('analysis.projection.series.custom')).not.toBeInTheDocument()
     expect(screen.getByText('analysis.projection.customRateHint')).toBeInTheDocument()
   })
 

@@ -147,10 +147,6 @@
     "favouriteAccounts": "Favorisierte Konten",
     "liabilities": "Verbindlichkeiten",
     "loanParamsUnconfigured": "Parameter nicht konfiguriert",
-    "amountDue": "Fälliger Betrag",
-    "dueOn": "Fällig am {{date}}",
-    "lastStatement": "Letzte Abrechnung",
-    "debitedOn": "Abgebucht am {{date}}",
     "viewAllHistory": "Gesamten Zeitraum anzeigen",
     "rangeTitles": {
       "24H": "Letzte 24 Stunden",
@@ -226,7 +222,7 @@
     "debts": {
       "repaidLabel": "Tilgung von {{name}}",
       "repaid": "{{share}} getilgt",
-      "repaidMonthly": "{{share}} getilgt · {{amount}} im Monat"
+      "monthly": "{{amount}} pro Monat"
     }
   },
   "accounts": {
@@ -343,7 +339,7 @@
       "paidAround": "Zahlung um den {{date}}",
       "detachedOn": "Ex-Tag am {{date}}",
       "paymentDateUnknown": "Zahltag unbekannt",
-      "keptInEnvelope": "sie bleiben im Mantel",
+      "keptInEnvelope": "Sie bleiben im Mantel",
       "showMore_one": "Die nächste anzeigen",
       "showMore_other": "Die nächsten {{count}} anzeigen",
       "announced": "Angekündigt",
@@ -572,9 +568,7 @@
         "range": "Je nach Marktlage",
         "custom": "Deine Rendite"
       },
-      "referenceLegend": "Referenz, {{rate}} pro Jahr",
       "rangeLegend": "Je nach Marktlage, {{low}} bis {{high}} pro Jahr",
-      "customLegend": "Deine Rendite, {{rate}} pro Jahr",
       "rangeValue": "{{low}} bis {{high}}",
       "allocationHint": "Was deine monatlichen Anlagen bei der Referenzrendite aus deiner Aufteilung machen, gemessen an deinen Zielen.",
       "targetInEuros": "In Euro",
@@ -921,8 +915,7 @@
       "noteTooLong": "Höchstens {{max}} Zeichen."
     },
     "row": {
-      "repaid": "{{pct}} zurückgezahlt",
-      "expectedBack": "Rückzahlung bis zum {{date}}"
+      "repaid": "{{pct}} zurückgezahlt"
     },
     "facts": {
       "lentOn": "am {{date}}",
@@ -2916,7 +2909,8 @@
     "sessionsRevokeDevice": "{{device}} abmelden",
     "dataExport": {
       "title": "Daten exportieren"
-    }
+    },
+    "memberGroup": "Ihre Einstellungen"
   },
   "accessKeys": {
     "sectionTitle": "Zugriffsschlüssel",
@@ -2929,7 +2923,6 @@
     "lastUsed": "Zuletzt verwendet {{value}}",
     "lastUsedNever": "Nie verwendet",
     "expires": "Läuft ab am {{value}}",
-    "expiresNever": "Läuft nie ab",
     "revoke": "Widerrufen",
     "createTitle": "Zugriffsschlüssel erstellen",
     "createDescription": "Wähle einen Namen und die Berechtigungen für diesen Schlüssel. Du kannst ihn jederzeit widerrufen.",
@@ -3924,7 +3917,7 @@
     },
     "financing": {
       "title": "Finanzierung",
-      "until": "bis {{date}}"
+      "until": "Bis {{date}}"
     },
     "summary": {
       "net": "Nettowert",
@@ -4196,10 +4189,7 @@
       "withdrawn": "Aus Ersparnissen entnommen",
       "sentOut": "An andere Konten gesendet",
       "receivedIn": "Von anderen Konten erhalten",
-      "upcoming": "Anstehende Zahlungen",
-      "upcomingCount_zero": "Keine bis {{date}}",
-      "upcomingCount_one": "{{count}} bis {{date}}",
-      "upcomingCount_other": "{{count}} bis {{date}}"
+      "upcoming": "Anstehende Zahlungen"
     },
     "overview": {
       "envelopes": "Envelopes",
@@ -4347,10 +4337,8 @@
       "noCategory": "Keine Kategorie",
       "variable": "Variabler Betrag",
       "amountRange": "Zwischen {{min}} und {{max}}",
-      "autoAdded": "Automatisch hinzugefügt",
       "expectedOn": "Erwartet am {{date}}",
       "lastSeenOn": "Zuletzt am {{date}}",
-      "nextOn": "Nächste am {{date}}",
       "priceStep": "Von {{from}} auf {{to}} am {{date}}",
       "runtime": {
         "stale": "Inaktiv",
@@ -4515,7 +4503,8 @@
       "filters": "Filter",
       "filtersCount": "Filter ({{count}})",
       "seeOperations": "Buchungen anzeigen",
-      "clearFilters": "Filter zurücksetzen"
+      "clearFilters": "Filter zurücksetzen",
+      "totals": "Summen"
     }
   },
   "oauthConsent": {

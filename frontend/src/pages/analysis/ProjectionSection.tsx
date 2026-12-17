@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Area, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from 'recharts'
 import { Banner } from '@astryxdesign/core/Banner'
@@ -12,12 +12,14 @@ import { TextInput } from '@astryxdesign/core/TextInput'
 import { CardHeader } from '@/components/shared/CardHeader'
 import { ChartContainer, ChartTooltip, type ChartConfig } from '@/components/ui/chart'
 import { AllocationTrajectory } from './AllocationTrajectory'
+import { projectionMoneyAxis, projectionYearTicks } from './projection-axis'
+import { ProjectionTooltipFrame, ProjectionTooltipLine } from './ProjectionTooltipFrame'
 import { useProjection, useProjectionDateLabel } from '@/features/analysis/hooks'
 import { useGoals } from '@/features/goals/hooks'
 import { planStatus } from '@/pages/goals/plan-math'
 import { useMoney } from '@/hooks/use-money'
-import { cn, formatDate, formatPercent, toLocalIsoDate } from '@/lib/utils'
-import { AXIS_PROPS, AXIS_PROPS_FLUSH, ticksWidth } from '@/lib/chart-axis'
+import { formatDate, formatPercent, toLocalIsoDate } from '@/lib/utils'
+import { AXIS_PROPS, ticksWidth } from '@/lib/chart-axis'
 import type { Projection, ProjectionScenario } from '@/types/api'
 import { parseCustomRate, projectCustomRate } from './custom-projection'
 import { roundProjected } from './projection-rounding'
@@ -33,14 +35,21 @@ const WHOLE = { maximumFractionDigits: 0 }
 /**
  * One curve and one range rather than four lines: four greens a few points apart read as one
  * thick stroke, and the question a member brings ("how much, roughly?") has one answer and a
- * spread around it. The reference takes the chart's deepest green, the spread a wash of the same
- * family; contributions and the member's own rate are drawn in ink, so neither reads as a
- * scenario.
+ * spread around it. The curve takes the ramp's deepest green; its range a lighter step of the same
+ * ramp, as a wash with a fine edge on each side (the deepest green washed out read as grey, as the
+ * payments do); the payments are a grey area under them, so the gap between the grey and the curve
+ * reads as the gain. The member's own rate is drawn in ink, so it never reads as a scenario.
  */
-const REFERENCE_COLOR = 'var(--chart-1)'
-const RANGE_COLOR = 'var(--chart-3)'
+const GREEN = 'var(--chart-1)'
+const RANGE_GREEN = 'var(--chart-3)'
 const CONTRIBUTED_COLOR = 'var(--muted-foreground)'
 const CUSTOM_COLOR = 'var(--foreground)'
+/** Room for the first year's label, centred on the plot's left edge. */
+const LEFT_MARGIN = 16
+/** The payments' grey wash: enough to read as ground under the curve, not as a second series. */
+const CONTRIBUTED_WASH = 0.1
+/** The fine line along each edge of an area, so its outline holds where the wash is faint. */
+const EDGE_OPACITY = 0.5
 
 interface Row {
   date: string
@@ -73,29 +82,6 @@ function rowsOf(projection: Projection, customRate: number | null): Row[] {
   })
 }
 
-/**
- * Ticks on a round step (1, 2, 2.5 or 5 times a power of ten) that fits the top in at most four
- * intervals, with 5 % of headroom so the highest curve never touches the frame. The old ceiling
- * jumped from 640 k to 1 M and left a third of the chart empty; Recharts' adaptive ticks read
- * 350 k, 700 k, 1,05 M.
- *
- * Anchored at zero, unlike the value charts that fit `fittedYTicks`: the height between the
- * contributions line and the curve is the gain, and a cut axis would inflate it.
- */
-function moneyTicks(top: number): number[] {
-  if (top <= 0) return [0, 1]
-  const magnitude = 10 ** Math.floor(Math.log10(top / 4))
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * magnitude).find((candidate) => candidate * 4 >= top) ?? 10 * magnitude
-  const count = Math.ceil((top * 1.05) / step)
-  return Array.from({ length: count + 1 }, (_, i) => i * step)
-}
-
-/** Every few years, so the axis reads 2026, 2031, 2036 rather than twenty crowded labels. */
-function yearTicks(rows: Row[], years: number): string[] {
-  const step = years <= 10 ? 2 : 5
-  return rows.filter((_, i) => i % step === 0).map((row) => row.date)
-}
-
 interface TooltipProps {
   active?: boolean
   payload?: Array<{ payload: Row }>
@@ -114,65 +100,51 @@ function ProjectionTooltip({ active, payload, label }: TooltipProps) {
   if (!active || !row) return null
   const whole = (value: number) => money.amount(value, undefined, WHOLE)
   const approx = (value: number) => whole(roundProjected(value))
-  const lines: Array<{ key: string; name: string; value: string; swatch: React.ReactNode }> = [
-    {
-      key: 'reference',
-      name: t('analysis.projection.series.reference'),
-      value: approx(row.reference),
-      swatch: <LineSwatch color={REFERENCE_COLOR} />,
-    },
-    {
-      key: 'range',
-      name: t('analysis.projection.series.range'),
-      value: t('analysis.projection.rangeValue', { low: approx(row.range[0]), high: approx(row.range[1]) }),
-      swatch: <RangeSwatch />,
-    },
-    ...(row.custom != null
-      ? [{
-          key: 'custom',
-          name: t('analysis.projection.series.custom'),
-          value: approx(row.custom),
-          swatch: <LineSwatch color={CUSTOM_COLOR} isDashed />,
-        }]
-      : []),
-    {
-      key: 'contributed',
-      name: t('analysis.projection.contributed'),
-      value: whole(row.contributed),
-      swatch: <LineSwatch color={CONTRIBUTED_COLOR} isDashed />,
-    },
-  ]
   return (
-    <div className="grid min-w-56 gap-1.5 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 text-xs/relaxed shadow-xl">
-      <span className="font-medium text-foreground">{dateLabel(String(label))}</span>
-      {lines.map((line) => (
-        <div key={line.key} className="flex items-center gap-2">
-          {line.swatch}
-          <span className="flex-1 text-muted-foreground">{line.name}</span>
-          <span className="font-medium text-foreground tabular-nums">{line.value}</span>
-        </div>
-      ))}
-    </div>
+    <ProjectionTooltipFrame label={dateLabel(String(label))}>
+      <ProjectionTooltipLine swatch={<LineSwatch color={GREEN} />} name={t('analysis.projection.series.reference')} value={approx(row.reference)} />
+      <ProjectionTooltipLine
+        swatch={<AreaSwatch color={RANGE_GREEN} />}
+        name={t('analysis.projection.series.range')}
+        value={t('analysis.projection.rangeValue', { low: approx(row.range[0]), high: approx(row.range[1]) })}
+      />
+      {row.custom != null && (
+        <ProjectionTooltipLine swatch={<LineSwatch color={CUSTOM_COLOR} isDashed />} name={t('analysis.projection.series.custom')} value={approx(row.custom)} />
+      )}
+      <ProjectionTooltipLine swatch={<AreaSwatch color={CONTRIBUTED_COLOR} wash={CONTRIBUTED_WASH} />} name={t('analysis.projection.contributed')} value={whole(row.contributed)} />
+    </ProjectionTooltipFrame>
   )
 }
 
 function LineSwatch({ color, isDashed = false }: { color: string; isDashed?: boolean }) {
   return (
-    <span
-      aria-hidden="true"
-      className={cn('inline-block w-4 shrink-0 border-t-2', isDashed && 'border-dashed')}
-      style={{ borderTopColor: color }}
-    />
+    <svg width="16" height="8" aria-hidden="true" className="shrink-0">
+      <line x1="0" y1="4" x2="16" y2="4" stroke={color} strokeWidth="2" strokeDasharray={isDashed ? '4 3' : undefined} />
+    </svg>
   )
 }
 
-function RangeSwatch() {
+/**
+ * An area's mark: its wash with the edge it is drawn with, as on the chart. The range's wash is
+ * the theme's area opacity, as the value charts' (lighter on the dark card, where a light green
+ * at the same opacity glares).
+ */
+function AreaSwatch({ color, wash }: { color: string; wash?: number }) {
   return (
-    <span
-      aria-hidden="true"
-      className="inline-block size-3 shrink-0 rounded-[3px] opacity-35"
-      style={{ backgroundColor: RANGE_COLOR }}
-    />
+    <svg width="12" height="12" aria-hidden="true" className="shrink-0">
+      <rect
+        x="0.5"
+        y="0.5"
+        width="11"
+        height="11"
+        rx="2.5"
+        fill={color}
+        fillOpacity={wash}
+        className={wash == null ? '[fill-opacity:var(--chart-area-opacity)]' : undefined}
+        stroke={color}
+        strokeOpacity={EDGE_OPACITY}
+      />
+    </svg>
   )
 }
 
@@ -200,10 +172,13 @@ export function ProjectionSection() {
   const reference = data ? referenceOf(data.scenarios) : undefined
   const rates = (data?.scenarios ?? []).map((s) => s.annualPercent)
 
-  const yTicks = useMemo(
-    () => moneyTicks(Math.max(0, ...rows.flatMap((row) => [row.range[1], row.custom ?? 0]))),
+  const yAxis = useMemo(
+    () => projectionMoneyAxis(Math.max(0, ...rows.flatMap((row) => [row.range[1], row.custom ?? 0]))),
     [rows],
   )
+  // Its own gradient id: the range's wash takes the theme's opacity through a stop, which an
+  // area's fill-opacity attribute cannot read from CSS.
+  const washId = `projection-wash-${useId().replace(/:/g, '')}`
 
   // A plan that exists but pays nothing this month: name it, and point at it instead of
   // inviting a second plan for the same money. Only when no plan is running: beside a running
@@ -293,14 +268,14 @@ export function ProjectionSection() {
   )
 
   const config = {
-    reference: { label: t('analysis.projection.series.reference'), color: REFERENCE_COLOR },
-    range: { label: t('analysis.projection.series.range'), color: RANGE_COLOR },
+    reference: { label: t('analysis.projection.series.reference'), color: GREEN },
+    range: { label: t('analysis.projection.series.range'), color: RANGE_GREEN },
     contributed: { label: t('analysis.projection.contributed'), color: CONTRIBUTED_COLOR },
     custom: { label: t('analysis.projection.series.custom'), color: CUSTOM_COLOR },
   } satisfies ChartConfig
 
   const customFinal = last?.custom
-  const yWidth = ticksWidth(yTicks, money.tick)
+  const yWidth = ticksWidth(yAxis.ticks, money.tick)
 
   return (
     <div className="flex flex-col gap-4">
@@ -384,73 +359,95 @@ export function ProjectionSection() {
           <AllocationTrajectory allocation={data.allocation} />
         ) : (
           <div className="flex flex-col gap-4">
-            <ChartContainer config={config} className="aspect-auto h-[260px] w-full sm:h-[320px]">
-              {/* 20 px on the right: the last year's label is centred on the chart's edge. */}
-              <ComposedChart data={rows} margin={{ left: 0, right: 20, top: 8, bottom: 0 }}>
-                <CartesianGrid vertical={false} strokeDasharray="3 3" />
-                <XAxis
-                  dataKey="date"
-                  {...AXIS_PROPS}
-                  ticks={yearTicks(rows, years)}
-                  interval={0}
-                  tickFormatter={(value: string) => value.slice(0, 4)}
-                />
-                <YAxis
-                  {...AXIS_PROPS_FLUSH}
-                  width={yWidth}
-                  domain={[0, yTicks[yTicks.length - 1]]}
-                  ticks={yTicks}
-                  tickFormatter={money.tick}
-                />
-                <ChartTooltip content={<ProjectionTooltip />} />
-                <Area dataKey="range" stroke="none" fill={RANGE_COLOR} fillOpacity={0.35} dot={false} />
-                <Line
-                  dataKey="contributed"
-                  stroke={CONTRIBUTED_COLOR}
-                  strokeWidth={1.5}
-                  strokeDasharray="4 4"
-                  dot={false}
-                />
-                {customRate != null && (
-                  <Line dataKey="custom" stroke={CUSTOM_COLOR} strokeWidth={2} strokeDasharray="6 3" dot={false} />
-                )}
-                <Line dataKey="reference" stroke={REFERENCE_COLOR} strokeWidth={2} dot={false} />
-              </ComposedChart>
-            </ChartContainer>
-
-            {/* Named in words beside each mark: the curve, the spread and the floor are three
-                different kinds of line, and colour alone would not tell them apart. */}
-            <ul className="flex flex-wrap gap-x-5 gap-y-1.5">
-              {reference && (
-                <li className="flex items-center gap-2">
-                  <LineSwatch color={REFERENCE_COLOR} />
-                  <Text type="supporting">
-                    {t('analysis.projection.referenceLegend', { rate: rate(reference.annualPercent) })}
-                  </Text>
-                </li>
-              )}
+            {/* Named over the plot, as on the value charts: the curve, the range and the payments
+                are three kinds of mark, and colour alone would not tell them apart. The rates are
+                said once, in the sentence above, but for the range's, which only this names. */}
+            <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <li className="inline-flex items-center gap-1.5">
+                <LineSwatch color={GREEN} />
+                {t('analysis.projection.series.reference')}
+              </li>
               {rates.length > 1 && (
-                <li className="flex items-center gap-2">
-                  <RangeSwatch />
-                  <Text type="supporting">
-                    {t('analysis.projection.rangeLegend', {
-                      low: rate(Math.min(...rates)),
-                      high: rate(Math.max(...rates)),
-                    })}
-                  </Text>
+                <li className="inline-flex items-center gap-1.5">
+                  <AreaSwatch color={RANGE_GREEN} />
+                  {t('analysis.projection.rangeLegend', {
+                    low: rate(Math.min(...rates)),
+                    high: rate(Math.max(...rates)),
+                  })}
                 </li>
               )}
               {customRate != null && (
-                <li className="flex items-center gap-2">
+                <li className="inline-flex items-center gap-1.5">
                   <LineSwatch color={CUSTOM_COLOR} isDashed />
-                  <Text type="supporting">{t('analysis.projection.customLegend', { rate: rate(customRate) })}</Text>
+                  {t('analysis.projection.series.custom')}
                 </li>
               )}
-              <li className="flex items-center gap-2">
-                <LineSwatch color={CONTRIBUTED_COLOR} isDashed />
-                <Text type="supporting">{t('analysis.projection.contributed')}</Text>
+              <li className="inline-flex items-center gap-1.5">
+                <AreaSwatch color={CONTRIBUTED_COLOR} wash={CONTRIBUTED_WASH} />
+                {t('analysis.projection.contributed')}
               </li>
             </ul>
+
+            <ChartContainer config={config} className="aspect-auto h-[260px] w-full sm:h-[320px]">
+              <ComposedChart data={rows} margin={{ left: LEFT_MARGIN, right: 0, top: 8, bottom: 0 }}>
+                <defs>
+                  <linearGradient id={washId} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stopColor={RANGE_GREEN} className="[stop-opacity:var(--chart-area-opacity)]" />
+                    <stop offset="1" stopColor={RANGE_GREEN} className="[stop-opacity:var(--chart-area-opacity)]" />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid vertical={false} stroke="var(--border)" />
+                <XAxis
+                  dataKey="date"
+                  {...AXIS_PROPS}
+                  ticks={projectionYearTicks(rows.map((row) => row.date))}
+                  interval={0}
+                  tickFormatter={(value: string) => value.slice(0, 4)}
+                />
+                {/* On the right, where the eye ends a line, as on every value chart. */}
+                <YAxis
+                  orientation="right"
+                  {...AXIS_PROPS}
+                  width={yWidth}
+                  domain={[0, yAxis.max]}
+                  ticks={yAxis.ticks}
+                  tickFormatter={money.tick}
+                />
+                <ChartTooltip cursor={{ stroke: 'var(--border)' }} content={<ProjectionTooltip />} />
+                <Area
+                  type="monotone"
+                  dataKey="contributed"
+                  stroke={CONTRIBUTED_COLOR}
+                  strokeOpacity={EDGE_OPACITY}
+                  strokeWidth={1}
+                  fill={CONTRIBUTED_COLOR}
+                  fillOpacity={CONTRIBUTED_WASH}
+                  dot={false}
+                  activeDot={false}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="range"
+                  stroke={RANGE_GREEN}
+                  strokeOpacity={EDGE_OPACITY}
+                  strokeWidth={1}
+                  fill={`url(#${washId})`}
+                  dot={false}
+                  activeDot={false}
+                />
+                {customRate != null && (
+                  <Line type="monotone" dataKey="custom" stroke={CUSTOM_COLOR} strokeWidth={2} strokeDasharray="6 4" dot={false} activeDot={{ r: 4 }} />
+                )}
+                <Line
+                  type="monotone"
+                  dataKey="reference"
+                  stroke={GREEN}
+                  strokeWidth={2}
+                  dot={false}
+                  activeDot={{ r: 4 }}
+                />
+              </ComposedChart>
+            </ChartContainer>
 
             <div className="flex flex-col gap-3 border-t border-border pt-4 sm:flex-row sm:items-end sm:gap-4">
               {/* The whole width on a phone, where an 11rem field would fold its own label. */}

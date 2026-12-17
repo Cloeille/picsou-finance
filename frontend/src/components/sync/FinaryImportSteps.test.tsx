@@ -132,7 +132,9 @@ describe('FinaryMappingStep account line', () => {
         variant="modal"
       />,
     )
-    expect(screen.getByText(`Bank · ${accountTypeLabelKey('CHECKING')} · sync.finary.operations`)).toBeInTheDocument()
+    // What and where in two words; the count on a line of its own.
+    expect(screen.getByText(`Bank · ${accountTypeLabelKey('CHECKING')}`)).toBeInTheDocument()
+    expect(screen.getByText('sync.finary.operations')).toBeInTheDocument()
   })
 
   it('offers the three choices as one control named after the account', () => {

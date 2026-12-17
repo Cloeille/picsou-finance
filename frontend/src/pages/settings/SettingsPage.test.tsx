@@ -31,7 +31,8 @@ vi.stubGlobal('matchMedia', () => ({
 const auth = vi.hoisted(() => ({
   user: null as null | { username: string; role: 'ADMIN' | 'MEMBER'; memberId?: number },
 }))
-// jsdom has no layout: the tier is set by each test, the wide one by default.
+// jsdom has no layout: the tier is set by each test, the wide one by default. Only the list of
+// sections reads it, to set its two groups side by side.
 const layout = vi.hoisted(() => ({ tier: 'wide' as WidthTier }))
 
 vi.mock('react-i18next', () => ({
@@ -94,11 +95,25 @@ describe('SettingsPage', () => {
   })
   afterEach(cleanup)
 
-  it('lists the sections beside the one shown, Appearance when the address names none', () => {
+  it('is the list of sections when the address names none, each leading to its own page', () => {
     renderSettings()
 
+    expect(screen.getByRole('heading', { level: 1, name: 'settings.title' })).toBeInTheDocument()
     expect(sectionLink('settings.tabs.budget')).toHaveAttribute('href', '/settings?tab=budget')
-    expect(sectionLink('settings.tabs.appearance')).toHaveAttribute('aria-current', 'page')
+    expect(sectionLink('settings.tabs.appearance')).toHaveAttribute('href', '/settings?tab=appearance')
+    // No section shows beside the list: it is the whole page.
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
+    // A member's own list alone needs no heading of its own.
+    expect(within(nav()).queryByText('settings.memberGroup')).not.toBeInTheDocument()
+  })
+
+  // The list beside the section repeated the app's own sidebar: two columns of links side by side.
+  it('opens a section on its own page, with the way back to the list and no list beside it', () => {
+    renderSettings({ pathname: '/settings', search: '?tab=appearance', state: { from: '/settings' } })
+
+    expect(screen.queryByRole('navigation', { name: 'settings.title' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'settings.tabs.appearance' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'settings.title' })).toHaveAttribute('href', '/settings')
     expect(screen.getByRole('region', { name: 'settings.tabs.appearance' })).toBeInTheDocument()
     expect(screen.getByRole('radiogroup', { name: 'settings.theme' })).toBeInTheDocument()
     // Hiding the amounts lives in the frame's eye button; the logos are a budget preference.
@@ -106,38 +121,50 @@ describe('SettingsPage', () => {
     expect(screen.queryByRole('switch', { name: 'budget.settings.logoTitle' })).not.toBeInTheDocument()
   })
 
+  it('returns to the page that sent the member to a section', () => {
+    renderSettings({ pathname: '/settings', search: '?tab=budget', state: { from: '/budget/categorize' } })
+
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/budget/categorize')
+  })
+
   it('keeps Administration for administrators, under its own heading', async () => {
+    // A member asking for an administration section gets the list, without it.
     renderSettings('/settings?tab=members')
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
     expect(within(nav()).queryByText('admin.title')).not.toBeInTheDocument()
-    // A member asking for an administration section gets Appearance instead.
-    expect(sectionLink('settings.tabs.appearance')).toHaveAttribute('aria-current', 'page')
+    expect(within(nav()).queryByRole('link', { name: 'admin.tabs.members' })).not.toBeInTheDocument()
     cleanup()
 
     auth.user = { username: 'admin', role: 'ADMIN', memberId: 1 }
-    renderSettings('/settings?tab=ai')
+    renderSettings()
+    // Two groups, each named.
+    expect(within(nav()).getByText('settings.memberGroup')).toBeInTheDocument()
     expect(within(nav()).getByText('admin.title')).toBeInTheDocument()
-    expect(sectionLink('admin.tabs.ai')).toHaveAttribute('aria-current', 'page')
+    expect(sectionLink('admin.tabs.ai')).toHaveAttribute('href', '/settings?tab=ai')
+    cleanup()
+
+    renderSettings('/settings?tab=ai')
+    expect(screen.getByRole('heading', { level: 1, name: 'admin.tabs.ai' })).toBeInTheDocument()
     expect(await screen.findByText('admin section ai')).toBeInTheDocument()
   })
 
   it('opens the budget settings from ?tab=budget, where the former Budget tab points', () => {
     renderSettings('/settings?tab=budget#rules')
 
-    expect(sectionLink('settings.tabs.budget')).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('region', { name: 'settings.tabs.budget' })).toHaveTextContent('budget settings')
   })
 
   it('opens Security on a return from re-authentication, which it reads', () => {
     renderSettings('/settings?resume=set-password')
 
-    expect(sectionLink('settings.tabs.security')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('heading', { level: 1, name: 'settings.tabs.security' })).toBeInTheDocument()
     expect(screen.getByText('security settings')).toBeInTheDocument()
   })
 
   it('opens Space and system on a return from the re-authentication of an export, where it resumes', () => {
     renderSettings('/settings?resume=export')
 
-    expect(sectionLink('settings.tabs.system')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('heading', { level: 1, name: 'settings.tabs.system' })).toBeInTheDocument()
     expect(screen.getByText('data export')).toBeInTheDocument()
   })
 
@@ -184,42 +211,19 @@ describe('SettingsPage', () => {
     expect(within(dialog).getByRole('button', { name: 'common.cancel' })).toBeInTheDocument()
   })
 
-  describe('on a phone or a tablet', () => {
-    beforeEach(() => {
-      layout.tier = 'narrow'
-    })
-
-    it('shows the list of sections alone, each leading to its own page', () => {
-      renderSettings()
-
-      expect(sectionLink('settings.tabs.appearance')).not.toHaveAttribute('aria-current')
-      expect(screen.queryByRole('region')).not.toBeInTheDocument()
-      expect(screen.getByRole('heading', { level: 1, name: 'settings.title' })).toBeInTheDocument()
-    })
-
-    it('opens a section on its own page, with the way back to the list', () => {
-      renderSettings({ pathname: '/settings', search: '?tab=appearance', state: { from: '/settings' } })
-
-      expect(screen.queryByRole('navigation', { name: 'settings.title' })).not.toBeInTheDocument()
-      expect(screen.getByRole('heading', { level: 1, name: 'settings.tabs.appearance' })).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: 'settings.title' })).toHaveAttribute('href', '/settings')
-    })
-
-    it('returns to the page that sent the member to a section', () => {
-      renderSettings({ pathname: '/settings', search: '?tab=budget', state: { from: '/budget/categorize' } })
-
-      expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/budget/categorize')
-    })
-  })
-
   it('shows Applications once advanced mode is on in the desktop app', () => {
     useAppStore.setState({ desktopMode: true, advancedMode: false })
     renderSettings()
     expect(within(nav()).queryByRole('link', { name: 'settings.tabs.api' })).not.toBeInTheDocument()
+    cleanup()
 
+    // The switch is in Appearance; the list shows the section on the way back.
+    renderSettings('/settings?tab=appearance')
     fireEvent.click(screen.getByRole('switch', { name: 'desktop.advancedMode.title' }))
-
     expect(useAppStore.getState().advancedMode).toBe(true)
+    cleanup()
+
+    renderSettings()
     expect(sectionLink('settings.tabs.api')).toHaveAttribute('href', '/settings?tab=api')
   })
 })

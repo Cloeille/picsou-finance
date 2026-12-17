@@ -71,4 +71,9 @@ describe('RevolutSelectionCard', () => {
     renderCard()
     expect(box('Main')).toHaveAccessibleDescription('sync.revolut.selection.transactions')
   })
+
+  it('says an account is already imported rather than its count, never both joined', () => {
+    renderCard(vi.fn(), [{ ...account('w9', 'Imported'), alreadyImported: true }])
+    expect(box('Imported')).toHaveAccessibleDescription('sync.revolut.selection.alreadyImported')
+  })
 })

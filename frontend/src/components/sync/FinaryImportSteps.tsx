@@ -233,9 +233,13 @@ export function FinaryMappingStep({
                   {/* Two lines before the cut: the name is what tells the rows apart. */}
                   <Text weight="medium" display="block" maxLines={2}>{account.finaryName}</Text>
                   {/* Picsou's name for the kind of account, not Finary's internal category. */}
+                  {/* What and where in two words, then the count on a line of its own: three parts
+                      joined by « · » read as one run. */}
                   <Text type="supporting" color="secondary" display="block">
-                    {[account.finaryInstitution, t(accountTypeLabelKey(account.suggestedType)),
-                      t('sync.finary.operations', { count: account.transactionCount })].filter(Boolean).join(' · ')}
+                    {[account.finaryInstitution, t(accountTypeLabelKey(account.suggestedType))].filter(Boolean).join(' · ')}
+                  </Text>
+                  <Text type="supporting" color="secondary" display="block">
+                    {t('sync.finary.operations', { count: account.transactionCount })}
                   </Text>
                 </div>
                 <Text weight="semibold" hasTabularNumbers className="shrink-0">

@@ -97,11 +97,11 @@ describe('translations', () => {
   })
 
   it.each([
-    ['de', 'Automatisch hinzugefügt', 'KI: Lebensmittel · 80 %', 'Jahreszins (%)', 'Quellensteuer (%)'],
-    ['es', 'Añadido automáticamente', 'IA: Lebensmittel · 80 %', 'Tipo anual (%)', 'Retención fiscal (%)'],
-  ] as const)('%s no longer shows the English subscription, AI and savings labels', async (lng, auto, ai, rate, tax) => {
+    ['de', 'Variabler Betrag', 'KI: Lebensmittel · 80 %', 'Jahreszins (%)', 'Quellensteuer (%)'],
+    ['es', 'Importe variable', 'IA: Lebensmittel · 80 %', 'Tipo anual (%)', 'Retención fiscal (%)'],
+  ] as const)('%s no longer shows the English subscription, AI and savings labels', async (lng, variable, ai, rate, tax) => {
     const t = await translatorFor(lng)
-    expect(t('budget.recurring.autoAdded')).toBe(auto)
+    expect(t('budget.recurring.variable')).toBe(variable)
     expect(t('budget.categorize.aiSuggested', { name: 'Lebensmittel', confidence: '80 %' })).toBe(ai)
     expect(t('savings.annualRate')).toBe(rate)
     expect(t('savings.taxRate')).toBe(tax)

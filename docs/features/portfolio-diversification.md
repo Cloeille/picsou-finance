@@ -209,9 +209,12 @@ largest. Its steps jump between the fourth and the fifth so a label drawn on a t
 4.5:1, white on the deep greens and Forest on the pale ones (`sliceInk()`). The holding panel's
 composition uses the same ramp.
 
-The treemap layout is `frontend/src/lib/treemap.ts`, shared with the account distribution chart
-rather than reimplemented. Recharts' own `Treemap` is unused: it cannot express the hover
-behaviour that chart had already worked out.
+The treemap layout is `frontend/src/lib/treemap.ts`, a squarified layout (Bruls, Huizing and van
+Wijk) laid out for the box's measured shape, 220 px tall and as wide as the card. The layout it
+replaced split a square in alternate directions whatever the box, and a card 2.5 times wider than
+tall ended in 4 px slivers along its edges; tiles now stay within 4:1. A tile prints its name only
+whole, on two lines at most, and its share under it when there is room; the legend under the tiles
+names every one. Recharts' own `Treemap` is unused: it cannot express the shared selection.
 
 ### The scores
 
@@ -280,7 +283,7 @@ and "deliberately unclassified" cannot diverge.
 - `SecurityIdentityService.java` — ticker → ISIN, recorded at sync
 - `backend-rs/src/market/justetf.rs` — fees, policy, fallback breakdown
 - `ClassificationKeys.java` — the unlisted sector and region
-- `frontend/src/lib/treemap.ts` — the layout, shared with the account distribution chart
+- `frontend/src/lib/treemap.ts` — the squarified layout, for a box of any shape
 - `frontend/src/pages/analysis/BreakdownChart.tsx`, `SliceContributors.tsx`
 - `frontend/src/pages/analysis/DiversificationSection.tsx`, `UnclassifiedBreakdownDialog.tsx`, `unclassified.ts`, `frontend/src/lib/chart-palette.ts`
 - `frontend/src/pages/analysis/HoldingClassificationModal.tsx` — the editor, shared by the

@@ -172,7 +172,8 @@ function KeyRow({ accessKey, onRevoke }: { accessKey: AccessKey; onRevoke: () =>
   const use = accessKey.lastUsedAt
     ? t('accessKeys.lastUsed', { value: formatSince(accessKey.lastUsedAt, t) })
     : t('accessKeys.lastUsedNever')
-  // The date that matters for the key's state: when it stopped working, or when it will.
+  // The date that matters for the key's state: when it stopped working, or when it will. A key
+  // without an end says nothing: no date already says it never expires.
   const expiry =
     status === 'revoked' && accessKey.revokedAt
       ? t('accessKeys.revokedOn', { value: formatDate(accessKey.revokedAt) })
@@ -180,7 +181,7 @@ function KeyRow({ accessKey, onRevoke }: { accessKey: AccessKey; onRevoke: () =>
         ? t('accessKeys.expiredOn', { value: formatDate(accessKey.expiresAt) })
         : accessKey.expiresAt
           ? t('accessKeys.expires', { value: formatDate(accessKey.expiresAt) })
-          : t('accessKeys.expiresNever')
+          : null
 
   return (
     <ActionRow
@@ -196,10 +197,11 @@ function KeyRow({ accessKey, onRevoke }: { accessKey: AccessKey; onRevoke: () =>
           {scopeSummary(accessKey.scopes, t).map((line) => (
             <span key={line} className="block">{line}</span>
           ))}
-          {/* The prefix tells two keys of the same name apart, as the client's settings show it. */}
-          <span className="block">
-            <span className="font-mono">{accessKey.keyPrefix}…</span> · {use} · {expiry}
-          </span>
+          {/* One fact a line: joined by « · », the prefix, the last use and the date read as one
+              run. The prefix tells two keys of the same name apart, as the client's settings show it. */}
+          <span className="block">{use}</span>
+          {expiry && <span className="block">{expiry}</span>}
+          <span className="block font-mono">{accessKey.keyPrefix}…</span>
         </>
       }
     >

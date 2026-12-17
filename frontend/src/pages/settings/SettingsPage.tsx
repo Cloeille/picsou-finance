@@ -5,7 +5,6 @@ import { Card } from '@astryxdesign/core/Card'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { CardHeader } from '@/components/shared/CardHeader'
 import { PageHeader } from '@/components/shared/PageHeader'
-import { useWidthTier } from '@/hooks/use-width-tier'
 import { resolveBackTarget } from '@/lib/back-navigation'
 import { lazyWithRetry } from '@/lib/chunk-reload'
 import { ManageTab } from '@/pages/budget/ManageTab'
@@ -43,9 +42,10 @@ function SettingsCard({ title, hint, children }: { title: string; hint?: string;
 }
 
 /**
- * Settings: a list of sections. Wide, the list stands beside the section shown, Appearance first.
- * Narrower, the list is the page and each section opens on its own, with the way back to the list.
- * A section is `?tab=<id>`, the addresses the former tabs had.
+ * Settings: the list of sections is the page, and each section opens on a page of its own with the
+ * way back to the list, at every width. A list standing beside the section repeated the app's own
+ * sidebar: two columns of links side by side. A section is `?tab=<id>`, the addresses the former
+ * tabs had.
  */
 export function SettingsPage() {
   const { t } = useTranslation()
@@ -55,46 +55,33 @@ export function SettingsPage() {
   const isAdvancedMode = useAppStore(selectIsAdvancedMode)
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
   const installed = useWebInstallStore((s) => s.offer === 'installed')
-  // Two columns from 52rem of page: below, the section would be left the width of a phone.
-  const [pageRef, tier] = useWidthTier<HTMLDivElement>()
-  const wide = tier === 'wide'
 
   const desktopLockEnabled = useAppStore((s) => s.desktopLockEnabled)
   const access = { isAdvancedMode, isAdmin, desktopUnlocked: desktopMode && !desktopLockEnabled }
   const sections = visibleSections(access)
   const requested = requestedSection(searchParams, access)
-  const shown: SettingsSectionId | null = requested ?? (wide ? 'appearance' : null)
-  const shownSection = sections.find((section) => section.id === shown)
+  const shownSection = sections.find((section) => section.id === requested)
 
   const install = !desktopMode && !installed ? <InstallPicsouButton /> : undefined
-  // A section on its own page returns where the member came from: the Budget for the AI it linked
-  // to, the list of sections otherwise. Every app link carries its origin, the sidebar's included,
-  // so the wide layout, which has its list in view, shows no way back at all.
+  // A section returns where the member came from: the Budget for the AI it linked to, the list of
+  // sections otherwise.
   const backTo = resolveBackTarget('/settings', location.state, `${location.pathname}${location.search}`)
 
   return (
-    <div ref={pageRef}>
-      {wide || !shownSection ? (
-        <PageHeader title={t('settings.title')} actions={install} />
+    <div>
+      {shownSection ? (
+        <>
+          <PageHeader
+            title={t(shownSection.labelKey)}
+            back={{ to: backTo, label: backTo === '/settings' ? t('settings.title') : undefined, ignoreState: true }}
+          />
+          <SectionContent section={shownSection.id} label={t(shownSection.labelKey)} />
+        </>
       ) : (
-        <PageHeader
-          title={t(shownSection.labelKey)}
-          back={{ to: backTo, label: backTo === '/settings' ? t('settings.title') : undefined, ignoreState: true }}
-        />
-      )}
-
-      {wide ? (
-        <div className="grid grid-cols-[13rem_minmax(0,1fr)] items-start gap-8">
-          {/* Stays in view beside a long section. */}
-          <div className="sticky top-4">
-            <SettingsNav sections={sections} current={shown} variant="side" />
-          </div>
-          {shown && <SectionContent section={shown} label={shownSection ? t(shownSection.labelKey) : ''} />}
-        </div>
-      ) : shown && shownSection ? (
-        <SectionContent section={shown} label={t(shownSection.labelKey)} />
-      ) : (
-        <SettingsNav sections={sections} current={null} variant="menu" />
+        <>
+          <PageHeader title={t('settings.title')} actions={install} />
+          <SettingsNav sections={sections} />
+        </>
       )}
     </div>
   )
@@ -108,7 +95,7 @@ function SectionContent({ section, label }: { section: SettingsSectionId; label:
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
 
   return (
-    // Named by its section, which the list beside it or the title above it shows.
+    // Named by its section, which the title above it shows.
     <section aria-label={label} className="flex min-w-0 flex-col gap-6">
       {section === 'appearance' && <AppearanceSection />}
 

@@ -28,7 +28,7 @@ export function SyncSettingsSection({ isAdmin }: { isAdmin: boolean }) {
   return (
     <div className="flex flex-col gap-6">
       <Card padding={5}>
-        <List edge="outset" hasDividers>
+        <List edge="outset" hasDividers className="picsou-list-starts-card picsou-list-ends-card">
           {/* An app link carries where it was followed from, so the connections page returns here. */}
           <ListItem
             startContent={<Icon icon={PlugsConnected} />}

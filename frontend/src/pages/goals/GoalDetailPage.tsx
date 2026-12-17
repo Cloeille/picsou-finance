@@ -73,7 +73,9 @@ function IncludedAccounts({ goal }: { goal: GoalProgress }) {
   return (
     <div className="mt-5 border-t border-[var(--color-border)] pt-4">
       <Text weight="medium">{t('goals.includedAccounts')}</Text>
-      <ul className="-mx-3 mt-1 flex flex-col">
+      {/* Beside the chart, the list may close the card: a hovered last row then keeps the same
+          room below it as beside it. Above the chart, on a narrow card, the chart follows it. */}
+      <ul className="-mx-3 mt-1 flex flex-col @3xl:-mb-3">
         {goal.accounts.map((account) => (
           <li key={account.id}>
             <Link

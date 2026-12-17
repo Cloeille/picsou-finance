@@ -27,8 +27,10 @@ export function SystemSection() {
 
   return (
     <div className="flex flex-col gap-6">
-      <Card padding={5}>
-        <List edge="outset">
+      {/* The card is the link: its one row fills it, corners included, as the list of sections
+          does. Inside the card's padding, its hover band left more room above than beside it. */}
+      <Card padding={0}>
+        <List edge="bleed" density="spacious">
           <ListItem
             startContent={<Icon icon={UsersThree} />}
             label={<span>{t('settings.family')}</span>}
@@ -73,7 +75,12 @@ function AboutCard() {
   return (
     <Card padding={5}>
       <CardHeader title={t('settings.about')} />
-      <List edge="outset" hasDividers>
+      {/* The card's last row unless an update check failed, whose message then closes it. */}
+      <List
+        edge="outset"
+        hasDividers
+        className={desktop.enabled && desktop.error ? undefined : 'picsou-list-ends-card'}
+      >
         <ListItem
           label={<span>{t('settings.version')}</span>}
           description={

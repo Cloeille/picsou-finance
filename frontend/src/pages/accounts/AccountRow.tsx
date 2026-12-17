@@ -27,7 +27,6 @@ import {
   cn,
   FRESHNESS_TEXT_CLASS,
   formatDate,
-  formatLocalDate,
   formatPercent,
   formatSince,
   freshnessLevel,
@@ -136,7 +135,8 @@ function StaleFigure({ account }: { account: Account }) {
 /**
  * What the account is and who holds it: its type, then its bank, or a property's kind and city.
  * The type is left out where the group heading already says it ("Current accounts" over a
- * line reading "Current account · BNP Paribas").
+ * line reading "Current account · BNP Paribas"). Two words at most: the bridge that delivered a
+ * bank's data made a third, and a run of three read as a chain; the account's page names it.
  */
 function useAccountSubtitle(account: Account, showType: boolean): string {
   const { t } = useTranslation()
@@ -149,38 +149,28 @@ function useAccountSubtitle(account: Account, showType: boolean): string {
   // The bank too is left out when the name already says it: "Revolut" over "Revolut".
   const named = (bank: string | null | undefined) =>
     bank != null && account.name.toLocaleLowerCase().includes(bank.toLocaleLowerCase())
+  // A bridge is not a bank: the bank it reaches is the one named.
   const bank = account.institution?.name ?? account.provider
-  return [
-    showType && t(accountTypeLabelKey(account.type)),
-    !named(bank) && bank,
-    // A bridge is not a bank: say which bank this is, and that the bridge delivered it.
-    account.institution && t('accounts.viaProvider', { provider: account.provider }),
-  ]
+  return [showType && t(accountTypeLabelKey(account.type)), !named(bank) && bank]
     .filter(Boolean)
     .join(' · ')
 }
 
 /**
- * How far a loan to a relative is repaid and when it is due back. The overview table that said so
- * beside each loan repeated its amount, already on this row: the row now carries the rest.
+ * How far a loan to a relative is repaid, and whether it is late. The date it is due back is on
+ * the loan's page: joined to the share by « · », the two read as one run.
  */
 function PeerLoanProgress({ loan }: { loan: PeerLoanOverviewEntry }) {
   const { t } = useTranslation()
   const behind = !loan.closedAt && loan.installmentsBehind != null ? loan.installmentsBehind : 0
-  const parts = [
-    t('peerLoan.row.repaid', { pct: formatPercent(loan.repaidPct, { fractionDigits: 0 }) }),
-    !loan.closedAt && loan.expectedBack && t('peerLoan.row.expectedBack', { date: formatLocalDate(loan.expectedBack) }),
-  ]
-  // Plain text flow: on a phone the date part alone is wider than the column, so keeping each
-  // part whole would only add a third line. A delay comes first, in red on a line of its own,
-  // the one state worth a colour (a loan on time says nothing): as a badge it was cut to
-  // « 5 échéances de ret… » at 360px, and joined to the line by « · » the dot could open the next.
+  // A delay comes first, in red on a line of its own, the one state worth a colour (a loan on
+  // time says nothing): as a badge it was cut to « 5 échéances de ret… » at 360px.
   return (
     <span className="flex flex-col">
       {behind > 0 && (
         <span className="font-medium text-destructive">{t('peerLoan.overview.status.behind', { count: behind })}</span>
       )}
-      <span>{parts.filter(Boolean).join(' · ')}</span>
+      <span>{t('peerLoan.row.repaid', { pct: formatPercent(loan.repaidPct, { fractionDigits: 0 }) })}</span>
     </span>
   )
 }

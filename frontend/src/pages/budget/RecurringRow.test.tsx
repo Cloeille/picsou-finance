@@ -127,12 +127,11 @@ describe('RecurringRow', () => {
     expect(await menuLabels()).not.toContain('budget.recurring.dismissPriceStep')
   })
 
-  it('tells a series the detector added apart from one the member confirmed', () => {
-    const { unmount } = render(<RecurringRow series={series({ autoConfirmed: true })} today={TODAY} onEdit={vi.fn()} onDelete={vi.fn()} />)
-    expect(screen.getByText(/budget\.recurring\.autoAdded/)).toBeInTheDocument()
-    unmount()
-    renderRow(series())
-    expect(screen.queryByText(/autoAdded/)).not.toBeInTheDocument()
+  it('says what a series is in two words, its cadence and category, and nothing joined to them', () => {
+    renderRow(series({ autoConfirmed: true, categoryName: 'Subscriptions', runtimeStatus: 'LATE', nextDueDate: '2026-12-10' }))
+    // Who added it is not repeated on every row, and the expected date takes a line of its own.
+    expect(screen.getByText('budget.cadence.monthly · Subscriptions')).toBeInTheDocument()
+    expect(screen.getByText(/^budget\.recurring\.expectedOn:Dec 10$/)).toBeInTheDocument()
   })
 
   it('says a late payment in words, with the date it was expected', () => {
@@ -186,7 +185,8 @@ describe('SuggestionRow', () => {
     render(<SuggestionRow series={series({ status: 'SUGGESTED' })} today={TODAY} />)
     // Nothing else to do with a suggestion: no menu to dig into.
     expect(screen.queryByRole('button', { name: 'common.actionsFor:Netflix' })).not.toBeInTheDocument()
-    expect(screen.getByText(/budget\.recurring\.nextOn:Dec 22/)).toBeInTheDocument()
+    // When it comes next, under the amount as on a followed row.
+    expect(screen.getByText('Dec 22')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'budget.a11y.confirm:Netflix' }))
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith('budget.recurring.confirmed:Netflix'))

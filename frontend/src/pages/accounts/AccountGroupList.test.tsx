@@ -127,6 +127,15 @@ describe('AccountGroupList', () => {
     expect(within(row('Account 3')).getByText('accountTypes.lep · Example Bank')).toBeInTheDocument()
   })
 
+  it('names the bank a bridge reaches, never the bridge as a third word', () => {
+    renderList([
+      entry(account(1, 'LEP', { provider: 'Bridge', institution: { name: 'Example Bank' } as Account['institution'] })),
+      entry(account(2, 'LIVRET_A')),
+    ])
+    expect(within(row('Account 1')).getByText('accountTypes.lep · Example Bank')).toBeInTheDocument()
+    expect(within(row('Account 1')).queryByText(/viaProvider/)).not.toBeInTheDocument()
+  })
+
   it('shows the member\'s part of a co-owned account, and says it is a part', () => {
     renderList([entry(account(1, 'REAL_ESTATE', { currentBalanceEur: 400000, sharePercent: 50 }))])
 
@@ -194,9 +203,9 @@ describe('AccountGroupList', () => {
     const late = within(row('Account 1')).getByText('peerLoan.overview.status.behind(count=5)')
     expect(late).toHaveClass('text-destructive')
     expect(late.closest('.astryx-badge')).toBeNull()
-    expect(
-      within(row('Account 1')).getByText(/^peerLoan\.row\.repaid\(pct=43\s?%\) · peerLoan\.row\.expectedBack\(date=/),
-    ).toBeInTheDocument()
+    // The share alone: the date it is due back is on the loan's page.
+    expect(within(row('Account 1')).getByText(/^peerLoan\.row\.repaid\(pct=43\s?%\)$/)).toBeInTheDocument()
+    expect(within(row('Account 1')).queryByText(/expectedBack/)).not.toBeInTheDocument()
     // On time: no state to report, and no date it was never given.
     expect(within(row('Account 2')).queryByText(/status\.behind/)).not.toBeInTheDocument()
     expect(within(row('Account 2')).getByText(/^peerLoan\.row\.repaid\(pct=43\s?%\)$/)).toBeInTheDocument()

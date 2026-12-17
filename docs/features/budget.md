@@ -162,7 +162,7 @@ navigator.
 - Each envelope is one row (`EnvelopeRow`, an Astryx `ListItem` that opens the category's spending):
   the category and what is left, or by how much it is overspent in red; a bar, green while the
   envelope holds and red once overspent, with no grey step before; then what was spent of the cap,
-  and "Sub-categories included" for a parent. The bar is hidden from screen readers: the row's
+  and "Sub-categories included" for a parent at the other end of that line. The bar is hidden from screen readers: the row's
   words already say it. The most used come first (`sortEnvelopes`), as on This month.
 - **Adding and editing** (`EnvelopeForm`): a category and a cap; editing changes the cap only, the
   category being named in the title. The categories offered (`envelopeCategoryOptions`) are the
@@ -358,10 +358,14 @@ left untouched.
   392px) gets `FlowBars` (envelope-style progress bars) instead; with less room than the label
   columns Recharts would lay the columns out right to left. Pure mapping logic lives in
   `components/shared/flow-utils.ts` (unit-tested), keeping the component files Fast-Refresh-clean.
-  Every Sankey node except the hub carries its name and amount. Recharts sizes nodes by
-  `(height − (n−1)·nodePadding) / total`, so the padding stays fixed at one label line (18px) and the
-  diagram grows 30px per node in its busiest column past a 360px minimum: a long sink list can't
-  squeeze the nodes, and the labels, to nothing. The `FlowBars` sink list is titled "Income allocation"
+  Every Sankey node except the hub carries its name and amount, in 12 px like the charts' axes.
+  A single income feeds each outflow itself (`sankeyGraph`): run into the hub, it drew a flat
+  ribbon as tall as itself across half the diagram, a block that said nothing its own node did not.
+  The hub is drawn only where two incomes or more meet. A ribbon takes the colour of where its money
+  goes. Recharts sizes nodes by `(height − (n−1)·nodePadding) / total`, so the padding stays fixed
+  at one label line (20px) and the diagram grows 36px per node in its busiest column past a 360px
+  minimum: a long sink list can't squeeze the nodes, and the labels, to nothing; at 30px a row the
+  50 € outflows were 2px slivers. The `FlowBars` sink list is titled "Income allocation"
   ("Répartition du revenu"), not "Out": it also holds savings, transfers and money left unspent, so it
   must not share a label with the expense KPI. When `hasTransferMovements(flow)` is true,
   `SpendingSection` shows a "Savings and transfers" switch in the diagram card header (default on);
@@ -374,10 +378,12 @@ left untouched.
   transaction count drop under the name, and a card's title row puts its link or period choice
   under the title when both do not fit (`CardTitleRow`), rather than break the title. Grids take their columns from the tab's width, not
   the screen's, since the sidebar takes 300px of it: the parts of the amount left are a receipt (one
-  line each, amount at the end) below a 40rem card, three columns from there (two for four parts)
-  and one row from 56rem, on a subgrid so the amounts stay level when a label wraps; the envelopes
-  and dues cards sit side by side from 48rem; a recurring row narrower than 28rem puts its date
-  before its details instead of under its amount, and a to-categorize row puts its controls beside
+  line each between dividers, amount at the end) below a 40rem card; from there each is a block of
+  its own on a muted ground, all of one height, in rows that fill the card (five parts: three then
+  two; four: two by two) and in one row from 56rem. A part is a label and an amount, nothing more:
+  the count of dues under "Upcoming" broke the blocks' symmetry, and the dues card beside lists
+  them. The envelopes and dues cards sit side by side from 48rem; a recurring row narrower than
+  28rem puts its date on a line of its own under its details instead of under its amount, and a to-categorize row puts its controls beside
   the title only from a 54rem list.
   `e2e/narrow-cards.spec.ts` checks these at 360, 768 and 1024px, with a check that no text in the
   page is cut by its card or drawn over other text.
@@ -551,8 +557,11 @@ silently**, with a safety net so silent ≠ unexplained.
   `GET /api/recurring/activity`, `POST /api/recurring/{id}/undo`, plus the existing
   detect/confirm/ignore/CRUD.
 - **Frontend**: the web page no longer shows the activity feed; what it said is on the rows
-  themselves (`RecurringRow`). A series the detector confirmed says "Added automatically" in its
-  details, and a price step reads "Went from 10.99 € to 13.49 € on 13 Dec." under them until the
+  themselves (`RecurringRow`). Its details are two words, the cadence and the category, with the
+  next date beside them under the amount (on a line of its own in a narrow row); a range, the date
+  a late one was expected or a stale one last seen, and the bank's leftover wording each take a
+  line of their own. Since the 2026-12 redesign a series the detector confirmed no longer says
+  "Added automatically" on every row. A price step reads "Went from 10.99 € to 13.49 € on 13 Dec." under them until the
   member picks "Stop showing this price change" (`useUndoRecurring`, which acknowledges the step).
   Ignoring a followed series happens at once, with Undo in the notice for 10 seconds; an ignored
   one can be followed again from its menu. The MCP tools still read `GET /api/recurring/activity`.
@@ -576,9 +585,9 @@ silently**, with a safety net so silent ≠ unexplained.
   `CONFIRMED` series that are not `STALE` (the same set the upcoming calendar projects). Under
   them, the ignored series fold behind their count. A row gives its amount, then the next date
   (`dueState`): "Late" with a red dot, "Inactive" for a stale series, which is greyed and left out
-  of the totals, a count of days within the week, else the date. The details name the cadence,
-  the category, the range of a variable amount, and the date a late payment was expected or a
-  stale one last seen. The last card lists the dues of the next 30 days with their total, and
+  of the totals, a count of days within the week, else the date. The details name the cadence and
+  the category; the range of a variable amount, and the date a late payment was expected or a
+  stale one last seen, each take a line of their own. The last card lists the dues of the next 30 days with their total, and
   the home page's "To do" card counts the suggestions with a link here. Labels go through `lib/bank-label.ts` (`formatBankLabel`), which hides SEPA
   creditor / mandate / reference noise and rewords French transfer labels for display only; the raw
   label stays in the `title` attribute, and any synthesized wording comes from
@@ -702,7 +711,7 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 | Configurable `cycleStartDay` (1–28) | Budgets track the pay cycle, not the calendar month | Fixed calendar month |
 | `CategoryKind` pivot (INCOME/EXPENSE/TRANSFER) | Transfers between own accounts must not count as spend/income | Single flat list |
 | **Silent auto-confirm** of high-confidence recurring series | Zero-config "grandmother" UX — nothing to triage in the ideal case | Always leave detections as `SUGGESTED` for manual review |
-| Safety net: each silent action said on its row ("Added automatically", the price step), reversible from the row and from the notice | Silent ≠ unexplained; every silent action is reversible and surfaced where the series is | Trust the math with no recourse; a separate feed under the page, which repeated the rows (the MCP tools keep it) |
+| Safety net: a silent price step said on its row, every silent action reversible from the row and from the notice | Silent ≠ unexplained; every silent action is reversible where the series is. "Added automatically" on every row was dropped in the 2026-12 redesign: it repeated itself down the list | Trust the math with no recourse; a separate feed under the page, which repeated the rows (the MCP tools keep it) |
 | Recurring identity = `merchant_label` → `counterparty` → `merchants::normalize(description)` | Stable grouping for enriched rows, while unenriched imports/manual rows with only a `description` still detect and merge cleanly without grouping opaque dated rows | Group only on `merchant_label`/`counterparty` (drops unenriched rows) or on raw bank strings (drifts on dates/references) |
 | Runtime status (`LATE`/`DUE_SOON`/`STALE`) computed in the DTO | `recurring_status` is an append-only PG enum; transient states aren't persisted; `STALE` auto-reactivates without a DB write | Store every transient state as an enum value |
 | Opt-in logos via a **server-side proxy** (off by default) | Enabling logos never leaks the member's IP or the list of brands they spend at to a third party on every render; lets us cache, gate, and rate-limit centrally | Browser `<img>` straight to a logo CDN |

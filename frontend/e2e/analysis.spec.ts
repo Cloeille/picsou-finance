@@ -41,7 +41,7 @@ test.describe('Analysis', () => {
     await page.getByRole('button', { name: 'Mes cibles' }).click()
     // In the dialog: the allocation chart behind it names its slices too.
     const dialog = page.getByRole('dialog')
-    await dialog.getByLabel('Crypto').fill('40')
+    await dialog.getByLabel('Crypto (%)').fill('40')
     await expect(dialog.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
   })
 

@@ -203,3 +203,27 @@ export function flowWithoutTransfers(flow: CashflowFlowResponse): CashflowFlowRe
 
   return { ...base, nodes, links }
 }
+
+/**
+ * The diagram's nodes and links, without the hub when a single source feeds it: one income
+ * running into the hub drew a flat ribbon as tall as that income across half the diagram, a block
+ * that said nothing the income's own node did not. The source then feeds each outflow itself and
+ * the ribbons take the whole width. With two sources or more the hub stays: it is where they meet.
+ *
+ * Fresh copies either way: Recharts lays its data out in place.
+ */
+export function sankeyGraph(flow: Pick<CashflowFlowResponse, 'nodes' | 'links'>): { nodes: FlowNode[]; links: FlowLink[] } {
+  const hub = flow.nodes.findIndex((n) => n.type === 'HUB')
+  const into = flow.links.filter((l) => l.target === hub)
+  if (hub < 0 || into.length !== 1) {
+    return { nodes: flow.nodes.map((n) => ({ ...n })), links: flow.links.map((l) => ({ ...l })) }
+  }
+  const source = into[0].source
+  const reindex = (i: number) => (i > hub ? i - 1 : i)
+  return {
+    nodes: flow.nodes.filter((_, i) => i !== hub).map((n) => ({ ...n })),
+    links: flow.links
+      .filter((l) => l.target !== hub)
+      .map((l) => ({ ...l, source: reindex(l.source === hub ? source : l.source), target: reindex(l.target) })),
+  }
+}

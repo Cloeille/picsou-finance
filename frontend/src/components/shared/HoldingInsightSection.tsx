@@ -61,12 +61,17 @@ export function HoldingInsightSection({ ticker, name, open }: HoldingInsightSect
           <CompositionBar view={view} title={t('holdings.insight.companies')} slices={composition.companies} t={t} language={language} />
           <CompositionBar view={view} title={t('holdings.insight.countries')} slices={composition.countries} t={t} labelNs="holdings.insight.countryNames" language={language} />
           <CompositionBar view={view} title={t('holdings.insight.sectors')} slices={composition.sectors} t={t} labelNs="holdings.insight.sectorNames" language={language} />
+          {/* Where the breakdown comes from and how old it is, one a line: joined by « · », the
+              two read as one run. */}
           {(composition.source || composition.asOf) && (
-            <Text type="supporting" color="secondary">
-              {composition.source && t('holdings.insight.source', { source: composition.source })}
-              {composition.source && composition.asOf && ' · '}
-              {composition.asOf && t('holdings.insight.asOf', { date: formatDate(composition.asOf) })}
-            </Text>
+            <div className="flex flex-col">
+              {composition.source && (
+                <Text type="supporting" color="secondary">{t('holdings.insight.source', { source: composition.source })}</Text>
+              )}
+              {composition.asOf && (
+                <Text type="supporting" color="secondary">{t('holdings.insight.asOf', { date: formatDate(composition.asOf) })}</Text>
+              )}
+            </div>
           )}
         </div>
       ) : (

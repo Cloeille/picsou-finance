@@ -12,6 +12,7 @@ import {
   flowNodeLabel,
   flowSides,
   isUnspentFromTransfers,
+  sankeyGraph,
 } from './flow-utils'
 
 /**
@@ -21,7 +22,8 @@ import {
  * Recharts owns the layout: it clones the `node`/`link` elements we pass, injecting the
  * computed geometry (`x/y/width/height`, bezier control points) while preserving the extra
  * props we set (`t`, `nodes`). We render fully custom shapes so node colours follow the money's
- * role (`flowNodeColor`) and links are tinted by their non-hub endpoint.
+ * role (`flowNodeColor`) and links are tinted by where the money goes. A single income feeds the
+ * outflows itself (`sankeyGraph`); the hub is drawn only where two incomes or more meet.
  *
  * Node magnitudes live on the links, never the nodes, so the diagram and `FlowBars` can
  * never disagree — they read the same `{nodes, links}` the backend guarantees balanced.
@@ -39,11 +41,17 @@ const MARGIN_Y = 16
 const MIN_HEIGHT = 360
 /**
  * Recharts guarantees this gap between nodes of a column, so it is what keeps two labels from
- * overlapping however small their nodes get: one 11px line plus air.
+ * overlapping however small their nodes get: one 12px line plus air.
  */
-const NODE_PADDING = 18
-/** Vertical room per node in the busiest column; past the minimum height the diagram grows. */
-const ROW_HEIGHT = 30
+const NODE_PADDING = 20
+/**
+ * Vertical room per node in the busiest column; past the minimum height the diagram grows. The
+ * part left after the gaps is what the amounts share: at 30 px a row, thirteen outflows left the
+ * 50 € ones a 2 px sliver.
+ */
+const ROW_HEIGHT = 36
+/** The labels' size: the 11 px they had read as footnotes beside the charts' 12 px axes. */
+const LABEL_SIZE = 12
 
 function truncate(label: string): string {
   return label.length > MAX_LABEL ? `${label.slice(0, MAX_LABEL - 1)}…` : label
@@ -89,7 +97,7 @@ function FlowSankeyNode(props: {
           y={y + height / 2}
           textAnchor={isRight ? 'start' : 'end'}
           dominantBaseline="middle"
-          fontSize={11}
+          fontSize={LABEL_SIZE}
         >
           <tspan className="fill-muted-foreground">{truncate(label)}</tspan>
           <tspan dx={6} className="fill-foreground font-medium tabular-nums">
@@ -109,7 +117,7 @@ function resolveEndpoint(
   return typeof ref === 'number' ? nodes[ref] : ref
 }
 
-/** A translucent ribbon tinted by whichever endpoint isn't the hub. */
+/** A translucent ribbon tinted by where the money goes, or by where it comes from into the hub. */
 function FlowSankeyLink(props: {
   sourceX?: number
   sourceY?: number
@@ -135,7 +143,7 @@ function FlowSankeyLink(props: {
 
   const source = resolveEndpoint(payload?.source, nodes)
   const target = resolveEndpoint(payload?.target, nodes)
-  const tinted = source && source.type !== 'HUB' ? source : target
+  const tinted = target && target.type !== 'HUB' ? target : source
   const color = tinted ? flowNodeColor(tinted) : FLOW_FALLBACK_COLOR
 
   return (
@@ -148,6 +156,10 @@ function FlowSankeyLink(props: {
     />
   )
 }
+
+/** Framed as every chart's tooltip (`ValueChart`). */
+const TOOLTIP_FRAME =
+  'max-w-64 rounded-xl bg-popover px-3 py-2.5 text-xs text-popover-foreground shadow-lg ring-1 ring-foreground/5 dark:ring-foreground/10'
 
 function FlowTooltip(props: {
   active?: boolean
@@ -176,11 +188,12 @@ function FlowTooltip(props: {
       labelContext?.unspentFromTransfers &&
       (source.type === 'UNSPENT' || target.type === 'UNSPENT')
     return (
-      <div className="rounded-lg border bg-background px-3 py-2 text-xs shadow-md">
-        <p className="font-medium">
-          {flowNodeLabel(source, t, labelContext)} → {flowNodeLabel(target, t, labelContext)}
+      <div className={TOOLTIP_FRAME}>
+        <p className="text-muted-foreground">{flowNodeLabel(source, t, labelContext)}</p>
+        <p className="flex items-baseline justify-between gap-3">
+          <span className="font-medium">{flowNodeLabel(target, t, labelContext)}</span>
+          <span className="font-medium tabular-nums">{money.amount(value)}</span>
         </p>
-        <p className="text-foreground tabular-nums">{money.amount(value)}</p>
         {showBalanceHint && (
           <p className="mt-1 text-muted-foreground">{t('budget.flow.node.addedToBalanceHint')}</p>
         )}
@@ -190,9 +203,11 @@ function FlowTooltip(props: {
 
   const node = datum as unknown as FlowNode
   return (
-    <div className="rounded-lg border bg-background px-3 py-2 text-xs shadow-md">
-      <p className="font-medium">{flowNodeLabel(node, t, labelContext)}</p>
-      <p className="text-foreground tabular-nums">{money.amount(value)}</p>
+    <div className={TOOLTIP_FRAME}>
+      <p className="flex items-baseline justify-between gap-3">
+        <span className="font-medium">{flowNodeLabel(node, t, labelContext)}</span>
+        <span className="font-medium tabular-nums">{money.amount(value)}</span>
+      </p>
       {node.type === 'UNSPENT' && labelContext?.unspentFromTransfers && (
         <p className="mt-1 text-muted-foreground">{t('budget.flow.node.addedToBalanceHint')}</p>
       )}
@@ -260,11 +275,8 @@ function SankeyFigure({ flow, width }: { flow: CashflowFlowResponse; width: numb
   const { t } = useTranslation()
   const labelContext: FlowLabelContext = { unspentFromTransfers: isUnspentFromTransfers(flow) }
 
-  // Recharts mutates its data in place during layout — hand it fresh copies each render.
-  const data = {
-    nodes: flow.nodes.map((n) => ({ ...n })),
-    links: flow.links.map((l) => ({ ...l })),
-  }
+  // Fresh copies each render: Recharts mutates its data in place during layout.
+  const data = sankeyGraph(flow)
   const { sources, sinks } = flowSides(flow)
   const height = Math.max(MIN_HEIGHT, Math.max(sources.length, sinks.length) * ROW_HEIGHT + 2 * MARGIN_Y)
   const sankeyKey = flow.nodes.map((n) => n.key).join('|')

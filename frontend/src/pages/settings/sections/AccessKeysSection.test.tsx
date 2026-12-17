@@ -143,6 +143,10 @@ describe('AccessKeysSection', () => {
     expect(screen.getByText(/Revoked on 02-03-2026/)).toBeInTheDocument()
     // An expired key's date is in the past tense.
     expect(screen.getByText(/Expired on 01-02-2026/)).toBeInTheDocument()
+    // One fact a line, and a key without an end says nothing of one.
+    expect(screen.getByText('Expired on 01-02-2026')).toBeInTheDocument()
+    expect(screen.getAllByText('psk_synt…')).toHaveLength(3)
+    expect(screen.queryByText(/never expires/i)).not.toBeInTheDocument()
   })
 
   it('wires the client tabs to their panel and switches between commands and Claude Desktop JSON', () => {

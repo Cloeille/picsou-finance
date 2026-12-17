@@ -147,10 +147,6 @@
     "totalLiabilities": "Total liabilities",
     "liabilities": "Liabilities",
     "loanParamsUnconfigured": "Parameters not configured",
-    "amountDue": "Amount due",
-    "dueOn": "Due {{date}}",
-    "lastStatement": "Last statement",
-    "debitedOn": "Debited {{date}}",
     "viewAllHistory": "View all-time",
     "rangeTitles": {
       "24H": "Last 24 hours",
@@ -226,7 +222,7 @@
     "debts": {
       "repaidLabel": "Repayment of {{name}}",
       "repaid": "{{share}} repaid",
-      "repaidMonthly": "{{share}} repaid · {{amount}} a month"
+      "monthly": "{{amount}} a month"
     }
   },
   "transactions": {
@@ -352,8 +348,8 @@
       "paidOn": "Paid on {{date}}",
       "paidAround": "Paid around {{date}}",
       "detachedOn": "Ex-dividend on {{date}}",
-      "paymentDateUnknown": "payment date unknown",
-      "keptInEnvelope": "they stay in the envelope",
+      "paymentDateUnknown": "Payment date unknown",
+      "keptInEnvelope": "They stay in the envelope",
       "showMore_one": "Show the next one",
       "showMore_other": "Show the next {{count}}",
       "announced": "Announced",
@@ -559,7 +555,7 @@
       "tier": "Tier",
       "today": "Today",
       "atHorizon": "In {{count}} years",
-      "atAge": "age {{age}}",
+      "atAge": "Age {{age}}",
       "customRateLabel": "Try another return",
       "customRateHint": "Enter a return to compare it with the reference.",
       "customRateResult": "In {{years}} years: {{amount}}, of which {{gains}} in gains.",
@@ -582,9 +578,7 @@
         "range": "Depending on the markets",
         "custom": "Your return"
       },
-      "referenceLegend": "Reference, {{rate}} a year",
       "rangeLegend": "Depending on the markets, {{low}} to {{high}} a year",
-      "customLegend": "Your return, {{rate}} a year",
       "rangeValue": "{{low}} to {{high}}",
       "allocationHint": "What your monthly investments do to your mix at the reference return, against your targets.",
       "targetInEuros": "In euros",
@@ -931,8 +925,7 @@
       "noteTooLong": "{{max}} characters at most."
     },
     "row": {
-      "repaid": "{{pct}} repaid",
-      "expectedBack": "due back {{date}}"
+      "repaid": "{{pct}} repaid"
     },
     "facts": {
       "lentOn": "on {{date}}",
@@ -1404,10 +1397,7 @@
       "withdrawn": "Taken from savings",
       "sentOut": "Sent to other accounts",
       "receivedIn": "Received from other accounts",
-      "upcoming": "Dues ahead",
-      "upcomingCount_zero": "None by {{date}}",
-      "upcomingCount_one": "{{count}} by {{date}}",
-      "upcomingCount_other": "{{count}} by {{date}}"
+      "upcoming": "Dues ahead"
     },
     "overview": {
       "envelopes": "Envelopes",
@@ -1555,10 +1545,8 @@
       "noCategory": "No category",
       "variable": "Variable amount",
       "amountRange": "Between {{min}} and {{max}}",
-      "autoAdded": "Added automatically",
       "expectedOn": "Expected on {{date}}",
       "lastSeenOn": "Last seen on {{date}}",
-      "nextOn": "Next on {{date}}",
       "priceStep": "Went from {{from}} to {{to}} on {{date}}",
       "runtime": {
         "stale": "Inactive",
@@ -1723,7 +1711,8 @@
       "filters": "Filters",
       "filtersCount": "Filters ({{count}})",
       "seeOperations": "Show operations",
-      "clearFilters": "Clear filters"
+      "clearFilters": "Clear filters",
+      "totals": "Totals"
     }
   },
   "addAccount": {
@@ -3300,7 +3289,8 @@
     "sessionsRevokeDevice": "Sign out {{device}}",
     "dataExport": {
       "title": "Export data"
-    }
+    },
+    "memberGroup": "Your settings"
   },
   "accessKeys": {
     "sectionTitle": "Access keys",
@@ -3313,7 +3303,6 @@
     "lastUsed": "Last used {{value}}",
     "lastUsedNever": "Never used",
     "expires": "Expires {{value}}",
-    "expiresNever": "Never expires",
     "revoke": "Revoke",
     "createTitle": "Create access key",
     "createDescription": "Choose a name and the permissions this key may use. You can revoke it at any time.",
@@ -4381,7 +4370,7 @@
     },
     "financing": {
       "title": "Financing",
-      "until": "until {{date}}"
+      "until": "Until {{date}}"
     },
     "summary": {
       "net": "Net value",

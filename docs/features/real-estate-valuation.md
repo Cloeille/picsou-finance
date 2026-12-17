@@ -87,11 +87,12 @@ Daily snapshot job (unchanged) picks up the new balance -> gain curve for free
   base, proxied through the backend; picking a suggestion fills the street alone, the postcode
   and the town (`streetOf` strips them from the BAN label, which carries all three)
 - `components/property/PropertyValuationCard.tsx` — how the value is obtained (manual, "not
-  estimated yet" with an "Estimate" button, or the last estimate's date and confidence),
+  estimated yet" with an "Estimate" button, or the last estimate's date and confidence, one a
+  line),
   "Re-estimate", then the new estimate's band, details and method; an estimate the server
   applied is announced, not shown again under the page's figure
-- `components/property/PropertyFinancingCard.tsx` — the linked loans, each a link; a balance
-  only when there are several
+- `components/property/PropertyFinancingCard.tsx` — the linked loans, each a link, its lender and
+  end month one a line; a balance only when there are several
 - `pages/accounts/account-facts.ts` (`propertyFacts`) — the property page's figures under its
   estimated value, from its summary line: the gain, still owed, net value, rent, a co-owned share.
   The page draws one curve, the account's balance history; the chart of monthly valuations

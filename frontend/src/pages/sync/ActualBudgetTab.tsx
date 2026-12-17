@@ -312,13 +312,14 @@ export function ActualBudgetTab() {
                       <div className="min-w-0">
                         {/* Two lines before the cut: the name is what tells the rows apart. */}
                         <Text weight="medium" display="block" maxLines={2}>{account.name}</Text>
-                        <Text type="supporting" color="secondary" display="block">
-                          {[
-                            t('sync.actual.operations', { count: account.transactionCount }),
-                            account.offBudget && t('sync.actual.offBudget'),
-                            account.closed && t('sync.actual.closed'),
-                          ].filter(Boolean).join(' · ')}
-                        </Text>
+                        {/* One fact a line: joined by « · », they read as one run. */}
+                        {[
+                          t('sync.actual.operations', { count: account.transactionCount }),
+                          account.offBudget && t('sync.actual.offBudget'),
+                          account.closed && t('sync.actual.closed'),
+                        ].filter((line): line is string => Boolean(line)).map((line) => (
+                          <Text key={line} type="supporting" color="secondary" display="block">{line}</Text>
+                        ))}
                       </div>
                       <Text weight="semibold" hasTabularNumbers className="shrink-0">{money.amount(account.balance, currency)}</Text>
                     </div>
@@ -402,12 +403,12 @@ export function ActualBudgetTab() {
                   <li key={category.sourceId} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
                     <div className="min-w-0">
                       <Text weight="medium" display="block" maxLines={2}>{category.name}</Text>
+                      {/* Its group and kind in two words, then the count on a line of its own. */}
                       <Text type="supporting" color="secondary" display="block">
-                        {[
-                          category.groupName,
-                          t(category.income ? 'sync.actual.income' : 'sync.actual.expense'),
-                          t('sync.actual.operations', { count: category.transactionCount }),
-                        ].filter(Boolean).join(' · ')}
+                        {[category.groupName, t(category.income ? 'sync.actual.income' : 'sync.actual.expense')].filter(Boolean).join(' · ')}
+                      </Text>
+                      <Text type="supporting" color="secondary" display="block">
+                        {t('sync.actual.operations', { count: category.transactionCount })}
                       </Text>
                     </div>
                     {/* The row names the category: its fields need no visible label of their own. */}

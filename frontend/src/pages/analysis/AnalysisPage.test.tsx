@@ -13,7 +13,7 @@ vi.mock('@/features/analysis/hooks', () => ({
   useDiversification: () => ({ data: undefined }),
   useProjection: () => ({ data: undefined }),
   // Stubbed identity: the chart is mocked out below, so only the hook's presence matters here.
-  useProjectionDateLabel: () => (date: string) => date,
+  useProjectionDateLabel: () => (date: string) => ({ date, age: null }),
   useEssentialExpenseEstimate: () => ({ data: undefined }),
   useSaveAllocationTargets: () => ({ mutate: vi.fn(), isPending: false }),
 }))

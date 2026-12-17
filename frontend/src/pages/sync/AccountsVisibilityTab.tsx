@@ -101,6 +101,7 @@ export function AccountsVisibilityTab() {
       {providers.map((provider) => (
         <Card key={provider} padding={5}>
           <List
+            className="picsou-list-ends-card"
             density="compact"
             edge="outset"
             hasDividers

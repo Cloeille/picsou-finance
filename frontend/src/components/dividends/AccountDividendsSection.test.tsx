@@ -77,7 +77,7 @@ describe('AccountDividendsSection', () => {
     expect(fr.accounts.dividends.paidOn).toBe('Versé le {{date}}')
     expect(fr.accounts.dividends.paidAround).toBe('Versé vers le {{date}}')
     expect(fr.accounts.dividends.detachedOn).toBe('Détaché le {{date}}')
-    expect(fr.accounts.dividends.paymentDateUnknown).toBe('date de versement inconnue')
+    expect(fr.accounts.dividends.paymentDateUnknown).toBe('Date de versement inconnue')
     expect(fr.accounts.dividends.announced).toBe('Annoncé')
     expect(fr.accounts.dividends.estimatedBasis).toBe('Estimé')
     expect(fr.accounts.dividends.empty).toBe('Aucun dividende prévu')
@@ -116,14 +116,18 @@ describe('AccountDividendsSection', () => {
     expect(screen.queryByText('0.85')).not.toBeInTheDocument()
   })
 
-  it('falls back to the ex-date when no payment date is known', () => {
-    loaded([row({ name: 'Sanofi', ticker: 'SAN.PA', exDate: '2026-12-01', paymentDate: null, paymentDateEstimated: false })])
+  it('falls back to the ex-date when no payment date is known, and says so with no date at all', () => {
+    loaded([
+      row({ name: 'Sanofi', ticker: 'SAN.PA', exDate: '2026-12-01', paymentDate: null, paymentDateEstimated: false }),
+      row({ id: 'b', name: 'LVMH', ticker: 'MC.PA', exDate: null, paymentDate: null, paymentDateEstimated: false }),
+    ])
 
     render(<AccountDividendsSection accountId={3} />)
 
-    expect(within(rows()[0]).getByText(
-      'accounts.dividends.detachedOn 2026-12-01 · accounts.dividends.paymentDateUnknown',
-    )).toBeInTheDocument()
+    // "Detached on" is not a payment date by its own words: nothing joined to it.
+    expect(within(rows()[0]).getByText('accounts.dividends.detachedOn 2026-12-01')).toBeInTheDocument()
+    expect(within(rows()[0]).queryByText(/paymentDateUnknown/)).not.toBeInTheDocument()
+    expect(within(rows()[1]).getByText('accounts.dividends.paymentDateUnknown')).toBeInTheDocument()
   })
 
   it('says once that a PEA keeps its dividends, not on every row', () => {
@@ -134,7 +138,8 @@ describe('AccountDividendsSection', () => {
 
     render(<AccountDividendsSection accountId={2} />)
 
-    expect(screen.getByText(/accounts\.dividends\.keptInEnvelope/)).toBeInTheDocument()
+    // On a line of its own under the total, not joined to it.
+    expect(screen.getByText('accounts.dividends.keptInEnvelope')).toBeInTheDocument()
     expect(screen.queryByText(/budget\.overview\.staysInEnvelope/)).not.toBeInTheDocument()
   })
 
@@ -147,7 +152,7 @@ describe('AccountDividendsSection', () => {
     render(<AccountDividendsSection accountId={3} />)
 
     expect(within(rows()[0]).queryByText(/staysInEnvelope/)).not.toBeInTheDocument()
-    expect(within(rows()[1]).getByText(/budget\.overview\.staysInEnvelope$/)).toBeInTheDocument()
+    expect(within(rows()[1]).getByText('budget.overview.staysInEnvelope')).toBeInTheDocument()
     expect(screen.queryByText(/keptInEnvelope/)).not.toBeInTheDocument()
   })
 

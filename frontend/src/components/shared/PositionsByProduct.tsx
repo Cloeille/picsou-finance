@@ -104,14 +104,17 @@ export function PositionsByProduct({ positions }: PositionsByProductProps) {
           <HoldingLogo logoUrl={p.logoUrl} ticker={p.ticker} />
           <div className="min-w-0">
             <Text weight="medium" className="block">{p.ticker}</Text>
-            {/* The quantity, and the interest within it, once their columns are gone. */}
+            {/* The quantity, and the interest within it on a line of its own, once their columns
+                are gone. */}
             {!wide && (
-              <Text type="supporting" color="secondary" hasTabularNumbers className="block">
-                {[
-                  quantity(p.quantity),
-                  p.interest != null ? `${t('positions.interest')} ${quantity(p.interest)}` : null,
-                ].filter(Boolean).join(' · ')}
-              </Text>
+              <>
+                <Text type="supporting" color="secondary" hasTabularNumbers className="block">{quantity(p.quantity)}</Text>
+                {p.interest != null && (
+                  <Text type="supporting" color="secondary" hasTabularNumbers className="block">
+                    {`${t('positions.interest')} ${quantity(p.interest)}`}
+                  </Text>
+                )}
+              </>
             )}
           </div>
         </div>

@@ -142,10 +142,11 @@ function AccountRow({
   onCheckedChange: (value: boolean) => void
 }) {
   const { t } = useTranslation()
-  const details = [
-    t('sync.revolut.selection.transactions', { count: account.transactionCount }),
-    account.alreadyImported ? t('sync.revolut.selection.alreadyImported') : null,
-  ].filter(Boolean).join(' · ')
+  // One fact under the name, the box's description being a single line: an account already
+  // imported says so, which matters more than its count; joined by « · », the two read as a run.
+  const details = account.alreadyImported
+    ? t('sync.revolut.selection.alreadyImported')
+    : t('sync.revolut.selection.transactions', { count: account.transactionCount })
   return (
     <div className="flex items-start justify-between gap-3">
       {/* The whole label ticks the box: the name and what it holds are one target. */}
