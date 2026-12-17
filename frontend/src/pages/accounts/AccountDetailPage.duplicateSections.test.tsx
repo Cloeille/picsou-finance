@@ -39,7 +39,7 @@ vi.mock('@/components/accounts/usePinToDashboardItem', () => ({
 }))
 vi.mock('@/features/budget/hooks', () => ({
   useCategories: () => ({ data: [] }),
-  useCategorize: () => idle,
+  useCategorizeMany: () => idle,
   useMerchantLogoUrl: () => () => null,
 }))
 vi.mock('@/features/history/hooks', () => ({ useHistory: () => ({ data: undefined }) }))

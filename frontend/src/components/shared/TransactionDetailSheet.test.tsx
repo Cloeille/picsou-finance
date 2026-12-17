@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Transaction } from '@/types/api'
 
@@ -12,7 +12,8 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
-vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }))
+let phone = false
+vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => phone }))
 vi.mock('react-router', () => ({
   useNavigate: () => navigate,
   useLocation: () => ({ pathname: '/budget/transactions', search: '' }),
@@ -157,13 +158,47 @@ describe('TransactionDetailSheet peer-loan link', () => {
   })
 })
 
-describe('TransactionDetailSheet drawer and delete confirmation', () => {
-  it('renders a right side sheet on desktop instead of a centered dialog', () => {
+describe('TransactionDetailSheet surface, category and delete confirmation', () => {
+  afterEach(() => { phone = false })
+
+  it('opens as a drawer at the side, and as a sheet from the bottom on a phone', () => {
+    const view = render(detail('2026-02-01'))
+    expect(screen.getByRole('dialog', { name: 'Synthetic transaction' })).toHaveClass('astryx-drawer')
+    view.unmount()
+
+    phone = true
     render(detail('2026-02-01'))
-    const dialog = screen.getByRole('dialog')
-    expect(dialog).toHaveAttribute('data-slot', 'sheet-content')
-    expect(dialog).toHaveAttribute('data-side', 'right')
-    expect(dialog).toHaveAttribute('data-size', 'sm')
+    expect(document.querySelector('.astryx-bottom-sheet')).toBeInTheDocument()
+    expect(document.querySelector('.astryx-drawer')).not.toBeInTheDocument()
+  })
+
+  it('files the operation as soon as a category is chosen, with nothing to confirm', async () => {
+    const onClose = vi.fn()
+    const onCategorize = vi.fn()
+    const tx = { ...transaction('2026-02-01'), category: 'Courses', categoryId: 3 }
+    render(
+      <TransactionDetailSheet
+        transaction={tx}
+        open
+        onClose={onClose}
+        onCategorize={onCategorize}
+        categories={[
+          { id: 3, name: 'Courses', kind: 'EXPENSE', color: null, icon: null, isDefault: true, archived: false, sortOrder: 1, parentId: null },
+          { id: 4, name: 'Transport', kind: 'EXPENSE', color: null, icon: null, isDefault: true, archived: false, sortOrder: 2, parentId: null },
+        ]}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'common.confirm' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /budget\.operations\.categoryOf/ }))
+    const trigger = screen.getByRole('button', { name: /budget\.operations\.categoryOf/ })
+    const listbox = document.getElementById(trigger.getAttribute('aria-controls') ?? '') as HTMLElement
+    await act(async () => {
+      fireEvent.click(within(listbox).getByRole('option', { name: 'Transport' }))
+    })
+
+    expect(onCategorize).toHaveBeenCalledWith(tx, 4)
+    expect(onClose).toHaveBeenCalledOnce()
   })
 
   it('requires confirmation before deleting a manual transaction and surfaces errors', async () => {
@@ -184,7 +219,7 @@ describe('TransactionDetailSheet drawer and delete confirmation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
     expect(onDelete).not.toHaveBeenCalled()
 
-    const confirmDialog = await screen.findByRole('dialog')
+    const confirmDialog = await screen.findByRole('alertdialog')
     expect(within(confirmDialog).getByText('transactions.deleteTitle')).toBeInTheDocument()
 
     // First attempt fails -> keeps ConfirmDialog open with error alert
@@ -192,16 +227,14 @@ describe('TransactionDetailSheet drawer and delete confirmation', () => {
     await waitFor(() => expect(within(confirmDialog).getByRole('alert')).toBeInTheDocument())
     expect(onClose).not.toHaveBeenCalled()
 
-    // Cancelling after an error reopens the Sheet without closing it and clears the error on retry
+    // Cancelling after an error leaves the details open beneath and clears the error on retry
     fireEvent.click(within(confirmDialog).getByRole('button', { name: 'common.cancel' }))
-    await waitFor(() => {
-      const sheet = screen.getByRole('dialog')
-      expect(sheet).toHaveAttribute('data-slot', 'sheet-content')
-    })
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('dialog', { name: 'Synthetic transaction' })).toBeInTheDocument()
     expect(onClose).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
-    const retryDialog = await screen.findByRole('dialog')
+    const retryDialog = await screen.findByRole('alertdialog')
     expect(within(retryDialog).queryByRole('alert')).not.toBeInTheDocument()
 
     // Second attempt succeeds -> calls onClose

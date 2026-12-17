@@ -19,7 +19,7 @@ test('connects then disconnects from the SimpleFIN connection page', async ({ pa
   await expect(page.locator('#simplefin-token')).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Déconnecter', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Supprimer' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Supprimer' }).click()
 
   await expect(page.locator('#simplefin-token')).toBeVisible()
   await expect(page.getByText('••••demo')).toHaveCount(0)

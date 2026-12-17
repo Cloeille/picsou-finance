@@ -135,7 +135,7 @@ async function openDeleteDialog(repayment: PeerLoanRepayment) {
   renderSection()
   openRowMenu()
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
-  return screen.getByRole('dialog')
+  return screen.getByRole('alertdialog')
 }
 
 describe('PeerLoanDetailSection delete confirmation', () => {

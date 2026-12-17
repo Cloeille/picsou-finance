@@ -191,7 +191,7 @@ describe('SofidyTab', () => {
 
     fireEvent.click(await screen.findByText('sync.sofidy.clearSession'))
     expect(apiDelete).not.toHaveBeenCalled()
-    const dialog = screen.getByRole('dialog')
+    const dialog = screen.getByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'sync.sofidy.clearSession' }))
 
     await vi.waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/sofidy/session'))

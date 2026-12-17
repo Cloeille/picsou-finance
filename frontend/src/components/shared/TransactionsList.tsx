@@ -19,7 +19,7 @@ interface TransactionsListProps {
   onEdit?: (tx: Transaction) => void
   logoUrlFor?: (brandId: number | null | undefined) => string | null
   categories?: Category[]
-  onCategorize?: (txId: number, categoryId: number) => void
+  onCategorize?: (tx: Transaction, categoryId: number) => void
   /** Turns an outgoing transaction into a peer loan. Absent where the action has no route. */
   onCreatePeerLoan?: (tx: Transaction) => void
   /** Whether this row can start a loan; defaults to "any outgoing movement". */

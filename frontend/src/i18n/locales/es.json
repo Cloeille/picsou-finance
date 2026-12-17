@@ -255,8 +255,7 @@
     "title": "Cuentas",
     "addAccount": "Añadir cuenta",
     "editAccount": "Editar cuenta",
-    "deleteAccount": "Eliminar cuenta",
-    "deleteConfirm": "¿Eliminar esta cuenta y todos sus datos?",
+    "deleteConfirm": "Sus operaciones y su historial se borrarán de Picsou para siempre. En su banco no cambia nada.",
     "deleteRemovesConnection": "La conexión {{connection}} se eliminará también y dejará de sincronizarse.",
     "noAccounts": "Sin cuentas",
     "balance": "Saldo",
@@ -394,7 +393,6 @@
       "success": "Exportación completada: {{filename}}",
       "empty": "Ninguna cuenta para exportar"
     },
-    "changeCategory": "Change category",
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",
     "importSuccess_other": "{{count}} transactions imported",
@@ -415,7 +413,8 @@
       "columns": "Valor y plusvalía latente",
       "search": "Buscar posiciones",
       "priceFrom": "Último precio conocido: {{date}}"
-    }
+    },
+    "deleteTitle": "¿Eliminar {{name}}?"
   },
   "analysis": {
     "title": "Análisis",
@@ -3836,7 +3835,6 @@
     }
   },
   "transactions": {
-    "detail": "Transaction detail",
     "account": "Account",
     "filterFrom": "From",
     "filterTo": "To",

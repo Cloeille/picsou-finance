@@ -20,7 +20,7 @@ vi.mock('@/features/budget/hooks', () => ({
   useBudgetSettings: () => ({ data: { cycleStartDay: 1 } }),
   useCategoryDetail: hooks.useCategoryDetail,
   useCategories: () => ({ data: [] }),
-  useCategorize: () => ({ mutate: vi.fn(), isPending: false }),
+  useCategorizeMany: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useMerchantLogoUrl: () => () => null,
 }))
 

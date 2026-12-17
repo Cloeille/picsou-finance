@@ -1,16 +1,12 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { AlertBanner } from '@/components/shared/AlertBanner'
-import { Input } from '@/components/ui/input'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
 
 interface ConfirmDialogProps {
   open: boolean
@@ -35,6 +31,12 @@ interface ConfirmDialogProps {
   error?: string
 }
 
+/**
+ * Asks before an action, as Astryx's AlertDialog does (400 px, an `alertdialog`, Cancel focused
+ * first since it is the harmless choice), with two things AlertDialog has no room for: a phrase to
+ * retype before an irreversible action, and the error of a failed attempt, shown in place so the
+ * member can retry.
+ */
 export function ConfirmDialog({
   open,
   onOpenChange,
@@ -49,6 +51,8 @@ export function ConfirmDialog({
   error,
 }: ConfirmDialogProps) {
   const { t } = useTranslation()
+  const titleId = useId()
+  const descriptionId = useId()
   const [typed, setTyped] = useState('')
   const [wasOpen, setWasOpen] = useState(open)
 
@@ -60,40 +64,77 @@ export function ConfirmDialog({
   }
 
   const phraseRequired = !!confirmPhrase
-  const confirmDisabled = loading || (phraseRequired && typed !== confirmPhrase)
+  const phraseMissing = phraseRequired && typed !== confirmPhrase
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        {phraseRequired && (
-          <div className="space-y-2">
-            <p className="text-sm">
-              {t('common.confirmTypePrompt', { phrase: confirmPhrase })}
-            </p>
-            <Input
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              placeholder={confirmPhrase}
-              autoFocus
-            />
-          </div>
-        )}
-        {error && (
-          <AlertBanner variant="bordered" role="alert">{error}</AlertBanner>
-        )}
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
-            {cancelLabel ?? t('common.cancel')}
-          </Button>
-          <Button variant={variant} onClick={onConfirm} disabled={confirmDisabled}>
-            {confirmLabel ?? t('common.delete')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
+    <Dialog
+      isOpen={open}
+      // A click beside it must not count as an answer (purpose "form"); Escape and Cancel close
+      // it. Whether it may close while the action runs is the caller's call: some let it go and
+      // report the outcome in a notice.
+      onOpenChange={onOpenChange}
+      width={400}
+      padding={6}
+      purpose="form"
+      role="alertdialog"
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+    >
+      {/* Drawn only while open: Astryx keeps a closed dialog's children in the page, and a screen
+          holds many of these, whose titles and buttons would then sit hidden beside the page's
+          own. A closed dialog hides at once, so nothing is seen leaving. */}
+      {open && (
+        <Layout
+          content={
+            <LayoutContent>
+              <div className="flex min-w-0 flex-col gap-4">
+                <div className="flex flex-col gap-2">
+                  <Heading level={2} id={titleId}>{title}</Heading>
+                  <Text color="secondary" id={descriptionId}>{description}</Text>
+                </div>
+                {phraseRequired && (
+                  <TextInput
+                    label={t('common.confirmTypePrompt', { phrase: confirmPhrase })}
+                    value={typed}
+                    onChange={setTyped}
+                    placeholder={confirmPhrase}
+                    autoComplete="off"
+                    // On the input itself: a data-autofocus passed through lands on the field's frame.
+                    hasAutoFocus
+                  />
+                )}
+                {/* Announced at once: the member pressed the action and waits for its outcome. */}
+                {error && <Banner status="error" title={error} role="alert" />}
+              </div>
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter>
+              {/* Side by side from 640 px; below, stacked at full width with the action on top, as
+                  in the app's other dialogs. */}
+              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end [&>*]:w-full sm:[&>*]:w-auto">
+                <Button
+                  label={cancelLabel ?? t('common.cancel')}
+                  variant="secondary"
+                  onClick={() => onOpenChange(false)}
+                  isDisabled={loading}
+                  className="picsou-touch-hit"
+                  // The harmless choice takes the focus first, unless a phrase is to be typed.
+                  {...(phraseRequired ? {} : { 'data-autofocus': true })}
+                />
+                <Button
+                  label={confirmLabel ?? t('common.delete')}
+                  variant={variant === 'destructive' ? 'destructive' : 'primary'}
+                  onClick={onConfirm}
+                  isLoading={loading}
+                  isDisabled={phraseMissing}
+                  className="picsou-touch-hit"
+                />
+              </div>
+            </LayoutFooter>
+          }
+        />
+      )}
     </Dialog>
   )
 }

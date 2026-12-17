@@ -226,7 +226,6 @@
     }
   },
   "transactions": {
-    "detail": "Détail de la transaction",
     "account": "Compte",
     "filterFrom": "Du",
     "filterTo": "Au",
@@ -268,8 +267,7 @@
     "title": "Comptes",
     "addAccount": "Ajouter un compte",
     "editAccount": "Modifier le compte",
-    "deleteAccount": "Supprimer le compte",
-    "deleteConfirm": "Supprimer ce compte et toutes ses données ?",
+    "deleteConfirm": "Ses opérations et son historique seront effacés de Picsou, sans retour possible. Rien ne change à votre banque.",
     "deleteRemovesConnection": "La connexion {{connection}} sera également supprimée et cessera de se synchroniser.",
     "noAccounts": "Aucun compte",
     "balance": "Solde",
@@ -364,7 +362,6 @@
       "yearTotal": "sur 12 mois"
     },
     "snapshots": "Relevés mensuels",
-    "changeCategory": "Changer la catégorie",
     "importCsvTR": "+ Ajouter CSV (TR)",
     "importSuccess_one": "{{count}} transaction importée",
     "importSuccess_other": "{{count}} transactions importées",
@@ -428,7 +425,8 @@
       "columns": "Valeur et plus-value latente",
       "search": "Rechercher une position",
       "priceFrom": "Dernier cours connu : {{date}}"
-    }
+    },
+    "deleteTitle": "Supprimer {{name}} ?"
   },
   "analysis": {
     "title": "Analyse",

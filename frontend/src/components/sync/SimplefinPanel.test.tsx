@@ -219,7 +219,7 @@ describe('SimplefinPanel', () => {
   describe('disconnect', () => {
     async function openDisconnectDialog() {
       fireEvent.click(await screen.findByRole('button', { name: 'sync.simplefin.disconnect' }))
-      const dialog = await screen.findByRole('dialog')
+      const dialog = await screen.findByRole('alertdialog')
       expect(within(dialog).getByText('sync.simplefin.disconnectConfirm')).toBeInTheDocument()
       return dialog
     }
@@ -231,7 +231,7 @@ describe('SimplefinPanel', () => {
       const dialog = await openDisconnectDialog()
       fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }))
 
-      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
       expect(apiDelete).not.toHaveBeenCalled()
       expect(screen.getByText('••••1234')).toBeInTheDocument()
     })
@@ -263,7 +263,7 @@ describe('SimplefinPanel', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'common.delete' }))
 
       expect(await screen.findByText('Could not delete the stored connection.')).toBeInTheDocument()
-      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
       expect(screen.getByRole('button', { name: 'sync.simplefin.disconnect' })).toBeEnabled()
     })
   })
