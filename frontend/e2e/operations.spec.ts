@@ -48,17 +48,22 @@ test.describe('Operations', () => {
 test.describe('Operations on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-  test('lists the rows, opens a filter as a sheet and a row as its details', async ({ page }) => {
+  test('lists the rows, opens the filters and a choice as sheets, and a row as its details', async ({ page }) => {
     await openOperations(page)
     const main = page.getByRole('main')
 
-    await main.getByRole('button', { name: /Toutes les catégories/ }).click()
+    // On a phone the account and category filters wait behind one button, in a sheet of their own.
+    await main.getByRole('button', { name: 'Filtres', exact: true }).click()
+    const filters = page.getByRole('dialog', { name: 'Filtres' })
+    await filters.getByRole('button', { name: /Toutes les catégories/ }).click()
     const option = page.getByRole('option', { name: 'Courses', exact: true })
     await expect(option).toBeVisible()
     // A sheet rises from the bottom of the screen rather than hanging under the field.
     const box = await option.boundingBox()
     expect(box!.y).toBeGreaterThan(844 / 2)
     await page.keyboard.press('Escape')
+    await filters.getByRole('button', { name: 'Voir les opérations' }).click()
+    await expect(filters).toBeHidden()
 
     await main.getByRole('button', { name: /Amazon/ }).first().click()
     await expect(page.getByRole('dialog')).toContainText('Amazon')

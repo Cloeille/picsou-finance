@@ -244,7 +244,10 @@ describe("TransactionsList on one account's page", () => {
   it('leaves its title to the tab that already names it, keeping its actions', () => {
     render(<TransactionsList transactions={ledger} singleAccount hidesTitle actions={<button>Add</button>} />)
 
-    expect(screen.queryByRole('heading', { level: 2 })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'accounts.transactions' })).not.toBeInTheDocument()
+    // The months step up a level in its place: the page's title, then the month, nothing skipped.
+    expect(screen.getAllByRole('heading', { level: 2 }).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add' })).toBeInTheDocument()
   })
 })

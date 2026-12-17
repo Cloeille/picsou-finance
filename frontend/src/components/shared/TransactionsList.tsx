@@ -129,7 +129,9 @@ export function TransactionsList({
             className="-mx-1.5 px-1.5 pb-1.5 last:-mb-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_180px]"
           >
             {opensMonth ? (
-              <Heading level={3} className={cn(dateIdx > 0 && 'mt-5', 'mb-3')}>
+              // Under the card's own title a month is a level 3; with that title left to the tab,
+              // a level 2, so a screen reader's outline never jumps from the page's 1 to a 3.
+              <Heading level={hidesTitle ? 2 : 3} className={cn(dateIdx > 0 && 'mt-5', 'mb-3')}>
                 {formatMonth(month, locale)}
               </Heading>
             ) : (
@@ -154,7 +156,7 @@ export function TransactionsList({
           </div>
         )
       })
-  }, [visibleMonths, sortedDates, grouped, locale, showYear, logoUrlFor, accountProvider, singleAccount])
+  }, [visibleMonths, sortedDates, grouped, locale, showYear, logoUrlFor, accountProvider, singleAccount, hidesTitle])
 
   if (transactions.length === 0 && !actions) return null
 
