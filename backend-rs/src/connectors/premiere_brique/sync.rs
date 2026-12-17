@@ -740,19 +740,24 @@ async fn migrate_accounts_per_loan(
     let mut goals = 0;
     if first {
         for account in retired {
-            goals += crate::db::query(
-                "UPDATE goal_account SET account_id = $1 WHERE account_id = $2 \
-                 AND goal_id IN (SELECT goal_id FROM goal_account WHERE account_id = ANY($3) \
-                 GROUP BY goal_id HAVING COUNT(*) = $4) \
-                 AND goal_id NOT IN (SELECT goal_id FROM goal_account WHERE account_id = $1)",
-            )
-            .bind(loans.id)
-            .bind(account.id)
-            .bind(&funded)
-            .bind(i64::try_from(funded.len()).unwrap_or(i64::MAX))
-            .execute(&mut *conn)
-            .await?
-            .rows_affected();
+            // With no old account holding money, every goal counted the same 0: all carry over.
+            let all = if funded.is_empty() {
+                ""
+            } else {
+                "AND goal_id IN (SELECT goal_id FROM goal_account WHERE account_id = ANY($3) \
+                 GROUP BY goal_id HAVING COUNT(*) = $4)"
+            };
+            let sql = format!(
+                "UPDATE goal_account SET account_id = $1 WHERE account_id = $2 {all} \
+                 AND goal_id NOT IN (SELECT goal_id FROM goal_account WHERE account_id = $1)"
+            );
+            let mut query = crate::db::query(&sql).bind(loans.id).bind(account.id);
+            if !funded.is_empty() {
+                query = query
+                    .bind(&funded)
+                    .bind(i64::try_from(funded.len()).unwrap_or(i64::MAX));
+            }
+            goals += query.execute(&mut *conn).await?.rows_affected();
         }
     }
     let dropped = u64::try_from(linked).unwrap_or(0).saturating_sub(goals);

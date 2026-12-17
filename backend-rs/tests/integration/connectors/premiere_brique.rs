@@ -874,6 +874,52 @@ async fn a_loans_account_the_member_made_manual_is_never_overwritten() {
 }
 
 #[tokio::test]
+async fn a_goal_on_repaid_loans_only_keeps_its_link() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // Every old account is at 0: the goal counted 0 € of La Première Brique, and still links it.
+    let repaid = old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L1",
+        false,
+        &[("2026-01-10", "0")],
+    )
+    .await;
+    let goal = client
+        .post("/api/goals")
+        .json(&json!({
+            "name": "Apport", "type": "SAVINGS_TARGET", "targetAmount": 1000,
+            "deadline": "2027-01-31", "accountIds": [repaid]
+        }))
+        .send()
+        .await;
+    assert_eq!(goal.status, 201, "{}", goal.text());
+    let goal_id = goal.json()["id"].as_i64().unwrap();
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "0")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let loans = account(&app, LOANS).await.unwrap().0;
+    let linked: Vec<i64> =
+        picsou::db::query_scalar("SELECT account_id FROM goal_account WHERE goal_id = $1")
+            .bind(goal_id)
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(linked, vec![loans]);
+}
+
+#[tokio::test]
 async fn two_old_subscription_accounts_of_one_project_add_up() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
