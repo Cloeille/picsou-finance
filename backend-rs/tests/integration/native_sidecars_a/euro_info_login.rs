@@ -310,6 +310,36 @@ async fn the_epargne_salariale_login_shown_again_is_a_refusal_not_a_format_chang
 }
 
 #[tokio::test]
+async fn a_typed_value_split_by_markup_withholds_the_message() {
+    let (logs, _capture) = capture_logs();
+
+    // The login echoed across two segments of the bare form.
+    cic_login_as(
+        "jeandupont",
+        "",
+        page(login_page("<p>Identifiant jean<b>dupont</b> inconnu.</p>")),
+    )
+    .await;
+    // The password echoed across inline tags inside the error banner.
+    cic_login_with(
+        "12345678",
+        "Secret-Pass",
+        "",
+        page(login_page(&banner(
+            "alerte",
+            "Mot de passe sec<b>ret-Pa</b>ss suspendu.",
+        ))),
+    )
+    .await;
+
+    let text = logs.text().to_lowercase();
+    assert_eq!(text.matches("[withheld]").count(), 2, "{text}");
+    for fragment in ["dupont", "ret-pa", "sec ret"] {
+        assert!(!text.contains(fragment), "{text}");
+    }
+}
+
+#[tokio::test]
 async fn the_bank_message_reaches_the_log_with_its_personal_details_masked() {
     let (logs, _capture) = capture_logs();
 

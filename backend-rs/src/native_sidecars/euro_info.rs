@@ -1358,10 +1358,26 @@ fn mask_personal(text: &str, [login, password]: [&str; 2]) -> String {
         }
         masked = re.replace_all(&masked, regex::NoExpand(label)).into_owned();
     }
+    // Markup can split an echoed value (`sec<b>ret</b>` reads `sec ret`), which the search above
+    // misses: with spaces and segment separators removed, any rest of a typed value withholds all.
+    let rest = compact(&masked);
+    if [login, password].iter().any(|value| {
+        let value = compact(value);
+        !value.is_empty() && rest.contains(&value)
+    }) {
+        return "[withheld]".to_owned();
+    }
     EMAIL_RE
         .replace_all(&masked, "[e-mail]")
         .chars()
         .map(|c| if c.is_ascii_digit() { '#' } else { c })
+        .collect()
+}
+
+fn compact(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && *c != '|')
+        .flat_map(char::to_lowercase)
         .collect()
 }
 

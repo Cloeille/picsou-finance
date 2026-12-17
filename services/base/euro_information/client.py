@@ -463,7 +463,16 @@ def _mask_personal(text: str, typed: tuple[str, str]) -> str:
         if len(value) < _SHORTEST_MASKABLE and pattern.search(text):
             return "[withheld]"
         text = pattern.sub(lambda _: label, text)
+    # Markup can split an echoed value ("sec<b>ret</b>" reads "sec ret"), which the search above
+    # misses: with spaces and segment separators removed, any rest of a typed value withholds all.
+    compact = _compact(text)
+    if any(value and _compact(value) and _compact(value) in compact for value in (login, password)):
+        return "[withheld]"
     return re.sub(r"[0-9]", "#", _EMAIL_RE.sub("[e-mail]", text))
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[\s|]+", "", text).lower()
 
 
 async def _login(site: Site, client: httpx.AsyncClient, login: str, password: str) -> httpx.Response:

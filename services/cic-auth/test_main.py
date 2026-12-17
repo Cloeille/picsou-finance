@@ -781,6 +781,23 @@ class FlowTest(unittest.TestCase):
         for personal in ("87654321", "12345678", "dupont", "secret-pass", "hidden-value", "hidden-script", "ntactez"):
             self.assertNotIn(personal, text.lower())
 
+    def test_a_typed_value_split_by_markup_withholds_the_message(self):
+        refusals = [
+            # The login echoed across two segments of the bare form.
+            ("jeandupont", "Secret-Pass", '<p>Identifiant jean<b>dupont</b> inconnu.</p>'),
+            # The password echoed across inline tags inside the error banner.
+            ("12345678", "Secret-Pass", banner("alerte", "Mot de passe sec<b>ret-Pa</b>ss suspendu.")),
+        ]
+        with self.assertLogs(euro_client.log, level="WARNING") as logs:
+            for login, password, content in refusals:
+                self.bank.refused_login = httpx.Response(200, text=login_page_with(content))
+                self.initiate(password=password, login=login)
+
+        text = "\n".join(logs.output).lower()
+        self.assertEqual(text.count("[withheld]"), 2, text)
+        for fragment in ("dupont", "ret-pa", "sec ret"):
+            self.assertNotIn(fragment, text)
+
     def test_an_unknown_confirmation_state_is_named_in_the_log(self):
         self.bank.states = ["REFUSED"]
         started = self.initiate()
