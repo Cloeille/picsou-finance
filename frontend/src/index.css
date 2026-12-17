@@ -1,15 +1,51 @@
+/* Cascade layers, named once and first: the page ranks a layer where it first sees its name, so
+   this line must come before Tailwind's import names theme, base, components and utilities.
+   Astryx's reset sits lowest, Tailwind's preflight and the app's base rules above it, Astryx's
+   components and theme above those, and Tailwind utilities last, so a class on a component still
+   wins. Never import a stylesheet unlayered above this: unlayered rules beat every layer. */
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
+
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/dm-sans";
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+/* Picsou's Astryx theme, compiled from src/astryx/theme.ts (`bun run theme`). */
+@import "./astryx/picsou.css";
+@import "@fontsource-variable/hubot-sans";
 @import "@fontsource-variable/libre-franklin";
+
+/* "Picsou Text", the text face: Hubot Sans for letters, Libre Franklin for figures. Hubot Sans
+   slashes every zero, in all its features and stylistic sets, so "3 200 €" would read with
+   struck zeros; the figures, %, +, − and € come from the heading face instead, which keeps the
+   two-family rule and has tabular figures. A browser matches same-family rules from the last
+   declared, so the figure rule must stay below the letter rule. Both reuse the files the
+   @fontsource imports above already bundle, so nothing is downloaded twice. Outside these
+   ranges (Latin Extended, Vietnamese), --font-sans falls back to the full Hubot Sans. The two
+   rules share one weight range, or a weight only one of them covers would drop the other. */
+@font-face {
+  font-family: 'Picsou Text';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  src: url('../node_modules/@fontsource-variable/hubot-sans/files/hubot-sans-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Picsou Text';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  src: url('../node_modules/@fontsource-variable/libre-franklin/files/libre-franklin-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0030-0039, U+0025, U+002B, U+2212, U+20AC;
+}
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
     --font-heading: 'Libre Franklin Variable', sans-serif;
     --font-mono: var(--font-sans);
-    --font-sans: 'DM Sans Variable', sans-serif;
+    --font-sans: 'Picsou Text', 'Hubot Sans Variable', sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -97,10 +133,9 @@
     --slice-9: var(--color-lime-500);
     --slice-10: var(--color-orange-500);
     --radius: 0.625rem;
-    /* Shared desktop header geometry: keeps the first sidebar tab aligned with the first
-       card below PageHeader without JS or per-page offsets. */
-    --main-content-pad-y: 0.5rem;
-    --page-header-height: 4rem;
+    /* Shared page header geometry: every header reserves the same height, one line of title or
+       of buttons beside it, so the first card starts at the same place on every page. */
+    --page-header-height: 2.5rem;
     --page-header-gap: 1.5rem;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
@@ -194,6 +229,12 @@
     outline-offset: 2px;
     box-shadow: 0 0 0 4px color-mix(in oklab, var(--ring) 20%, transparent);
   }
+  /* An Astryx text field shows its focus on the box around the input (an inset ring, or the search
+     row of a Selector) and drops the outline above from its own layer; the halo would still draw a
+     second, smaller box inside the field. */
+  :where([class*="astryx-"]) :where(input:not([type="checkbox"], [type="radio"]), textarea):focus-visible {
+    box-shadow: none;
+  }
   body {
     @apply bg-background text-foreground font-sans;
   }
@@ -216,6 +257,89 @@
     font-family: var(--font-heading);
     letter-spacing: -0.015em;
     color: inherit;
+  }
+  /* Astryx's theme gives bare p, small, h1-h6, code and pre its prose type (its reset layer).
+     Picsou's screens set their type with Tailwind classes and inherit the rest, so they keep
+     inheriting: zero specificity, so preflight's own rules (small at 80%, code at 1em) and the
+     heading rule above still apply. A screen moving to Astryx sets its type with Text and
+     Heading, which this does not touch; the rule goes when the last shadcn screen does.
+     The family is named rather than inherited, since the font guard admits only the two family
+     variables: no bare p, small or h4-h6 sits inside a heading-font container on any page
+     (checked on every route and tab), so the two read the same. */
+  :where(p, small, h1, h2, h3, h4, h5, h6, code, pre) {
+    font-family: var(--font-sans);
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+    color: inherit;
+  }
+}
+
+/* The root Theme's wrapper sets Astryx's body type (size, leading, ink) for everything below it,
+   where Picsou's screens inherit the page's. It inherits the page's instead until the app frame
+   moves to Astryx. Here, not in base: the wrapper's own rule sits in astryx-base, above base. */
+@layer components {
+  #root > div[data-astryx-theme] {
+    /* The body's own family: inheriting would read the same, but the font guard admits only
+       the two family variables. */
+    font-family: var(--font-sans);
+    font-size: inherit;
+    line-height: inherit;
+    color: inherit;
+  }
+}
+
+/* Below 1024 px the tab bar holds the bottom of the screen (3.5rem of tabs, its 1px top border and
+   the home indicator's inset): notices stand 1rem above it instead of over its labels. Toaster
+   reads these for Sonner's desktop and phone offsets, which Sonner splits at 600 px, not here. */
+:root {
+  --picsou-toast-bottom: 24px;
+  --picsou-toast-bottom-phone: 16px;
+}
+@media (width < 64rem) {
+  :root {
+    --picsou-toast-bottom: calc(3.5rem + 1px + 1rem + env(safe-area-inset-bottom));
+    --picsou-toast-bottom-phone: var(--picsou-toast-bottom);
+  }
+}
+
+/* Small Astryx controls keep their drawn size but take a 44 px hit area under a coarse pointer,
+   the touch minimum: Astryx does it for its segmented controls and info tips, not for its small
+   buttons. The element must be positioned (Astryx buttons are) with the room around it free. */
+@layer components {
+  @media (pointer: coarse) {
+    .picsou-touch-hit::after {
+      content: '';
+      position: absolute;
+      inset: min(0px, calc((100% - 44px) / 2));
+    }
+  }
+}
+
+/* A control that appears on hover (the release card's close button) also appears while focus is
+   inside its `group`, so a keyboard user sees what they reach, and always on touch screens,
+   which have no hover. Written here, not as focus-* utilities: index.css owns focus styling. */
+@layer components {
+  .picsou-hover-reveal {
+    opacity: 0;
+    transition: opacity 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .group:hover .picsou-hover-reveal,
+  .group:focus-within .picsou-hover-reveal {
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    .picsou-hover-reveal {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .picsou-hover-reveal {
+      transition: none;
+    }
   }
 }
 
@@ -284,18 +408,29 @@
   z-index: 60 !important;
 }
 
-/* Scrollbar styling */
+/* No scrollbar is drawn anywhere, and none reserves room, so a page that scrolls lays out at the
+   same width as one that does not. Every area still scrolls with the wheel, the trackpad, the
+   keyboard and touch: `overflow` is untouched. `scrollbar-width` is the standard property
+   (Firefox, Chromium 121+, Safari 18.2+) and is not inherited, hence `*`, which also reaches the
+   root whose bar is the window's. Older WebKit and WebView2 builds only know the pseudo-element.
+   Unlayered on purpose, so no utility class can bring a bar back (layout-guardrails.test.ts). */
+* {
+  scrollbar-width: none;
+}
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  display: none;
+  width: 0;
+  height: 0;
 }
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: color-mix(in oklab, var(--foreground) 15%, transparent);
-  border-radius: 3px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in oklab, var(--foreground) 25%, transparent);
+
+/* A modal Astryx layer (dialog, drawer, bottom sheet) is a <dialog> drawn in the top layer,
+   outside its parent's flow, yet it stays that parent's child in the DOM. A `space-y-*`,
+   `space-x-*` or `divide-*` parent then hands it the margin or border meant for its siblings,
+   and utilities outrank Astryx's own rules: a dialog lost its vertical centring and sat at the
+   top of the screen. Here those two properties fall back to Astryx's values. */
+@layer utilities {
+  :where([class*="space-y-"], [class*="space-x-"], [class*="divide-"]) > dialog[class*="astryx-"] {
+    margin: revert-layer;
+    border: revert-layer;
+  }
 }

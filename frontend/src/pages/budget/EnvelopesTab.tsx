@@ -153,56 +153,46 @@ function EnvelopeRow({
 
   return (
     <Card className="relative py-3.5 transition-colors hover:border-foreground/20 hover:bg-muted/20">
-      <CardContent className="space-y-2.5">
+      <CardContent className="@container space-y-2.5">
+        {/* The header holds only the name and the menu. The remaining amount used to sit here too
+            and, being the wider of the two, squeezed the name down to its first letter on a
+            two-column grid at 1024px ("L" for Loisirs); it now ends the amounts row below. */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
             <ColorDot color={budget.categoryColor} className="size-2.5 shrink-0 rounded-full" />
             <Link
               to={`/budget/spending/${budget.categoryId}`}
               state={buildBackState(location)}
-              className="truncate text-sm font-medium text-foreground after:absolute after:inset-0 after:rounded-xl"
+              className="line-clamp-2 min-w-0 break-words text-sm font-medium text-foreground after:absolute after:inset-0 after:rounded-xl"
             >
               {budget.categoryName}
             </Link>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span
-              className={cn(
-                'text-sm tabular-nums',
-                budget.overBudget ? 'font-medium text-destructive' : 'text-muted-foreground',
-              )}
-            >
-              {t(budget.overBudget ? 'budget.envelope.overspent' : 'budget.envelope.remaining', {
-                amount: money.amount(Math.abs(budget.remaining)),
-                percent,
-              })}
-            </span>
-            <div className="relative z-10 -mr-1.5 shrink-0">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="text-muted-foreground hover:text-foreground"
-                    aria-label={t('common.actionsFor', { name: budget.categoryName })}
-                  >
-                    <DotsThree className="size-4" aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={onEdit}>
-                    <PencilSimple className="size-4" aria-hidden="true" />
-                    {t('common.edit')}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="destructive" onSelect={onDelete}>
-                    <Trash className="size-4" aria-hidden="true" />
-                    {t('common.delete')}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+          <div className="relative z-10 -mr-1.5 shrink-0">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground hover:text-foreground"
+                  aria-label={t('common.actionsFor', { name: budget.categoryName })}
+                >
+                  <DotsThree className="size-4" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={onEdit}>
+                  <PencilSimple className="size-4" aria-hidden="true" />
+                  {t('common.edit')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+                  <Trash className="size-4" aria-hidden="true" />
+                  {t('common.delete')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
 
@@ -221,16 +211,30 @@ function EnvelopeRow({
           />
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-sm">
+        {/* Side by side only when the card is wide enough for the longest pair ("1 100,00 € /
+            1 100,00 €" and an overspend line, about 23rem). Below that every card stacks the two
+            lines, so cards in one grid row share the same layout instead of wrapping one by one. */}
+        <div className="flex flex-col items-start gap-1 text-sm @[23rem]:flex-row @[23rem]:items-center @[23rem]:justify-between @[23rem]:gap-3">
           <span className="text-muted-foreground tabular-nums">
             <CurrencyDisplay value={budget.spent} className="text-foreground" /> / <CurrencyDisplay value={budget.monthlyLimit} className="text-foreground" />
           </span>
-          {budget.rollup && (
-            <Badge variant="secondary" className="shrink-0 text-xs font-normal">
-              {t('budget.envelope.includesSubcategories')}
-            </Badge>
-          )}
+          <span
+            className={cn(
+              'tabular-nums',
+              budget.overBudget ? 'font-medium text-destructive' : 'text-muted-foreground',
+            )}
+          >
+            {t(budget.overBudget ? 'budget.envelope.overspent' : 'budget.envelope.remaining', {
+              amount: money.amount(Math.abs(budget.remaining)),
+              percent,
+            })}
+          </span>
         </div>
+        {budget.rollup && (
+          <Badge variant="secondary" className="text-xs font-normal">
+            {t('budget.envelope.includesSubcategories')}
+          </Badge>
+        )}
       </CardContent>
     </Card>
   )

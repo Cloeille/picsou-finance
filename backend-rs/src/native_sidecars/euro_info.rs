@@ -401,9 +401,9 @@ impl EuroInfoClient {
         client: &reqwest::Client,
         url: Url,
     ) -> Result<HttpPage, NativeSidecarError> {
-        let resp = client.get(url.clone()).send().await.map_err(|_| {
+        let resp = client.get(url.clone()).send().await.map_err(|err| {
             tracing::warn!("{} HTTP GET failed", self.site.name);
-            NativeSidecarError::new(StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE")
+            NativeSidecarError::request_failed(&err)
         })?;
         read_page(resp, self.site.name).await
     }
@@ -512,17 +512,14 @@ impl EuroInfoClient {
             );
         }
         if page.status != StatusCode::OK {
-            // A timeout (408) is the site being unavailable, like 429 and 5xx.
-            let code = if page.status == StatusCode::TOO_MANY_REQUESTS
+            if page.status == StatusCode::TOO_MANY_REQUESTS
                 || page.status == StatusCode::REQUEST_TIMEOUT
                 || page.status.is_server_error()
             {
-                "UPSTREAM_UNAVAILABLE"
-            } else {
-                "UPSTREAM_FORMAT_CHANGED"
-            };
+                return Err(NativeSidecarError::unavailable(page.status, &page.headers));
+            }
             return Err(UpstreamError::new(
-                code,
+                "UPSTREAM_FORMAT_CHANGED",
                 format!("{label} page answered HTTP {}", page.status.as_u16()),
             )
             .into_sidecar_error());

@@ -126,7 +126,7 @@ describe('GoalDetailPage', () => {
     fireEvent.click(actionsBtn)
     fireEvent.click(await screen.findByRole('menuitem', { name: 'common.delete' }))
 
-    const dialog = screen.getByRole('dialog')
+    const dialog = screen.getByRole('alertdialog')
     expect(within(dialog).getByText('goals.deleteGoalConfirm:Apport immobilier')).toBeInTheDocument()
 
     // First click rejects -> stays open and displays error
@@ -197,7 +197,7 @@ describe('GoalDetailPage', () => {
     const deleteItem = await screen.findByRole('menuitem', { name: 'common.delete' })
     fireEvent.click(deleteItem)
 
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'common.delete' }))
     expect(mutateAsync).toHaveBeenCalledWith(2)
 

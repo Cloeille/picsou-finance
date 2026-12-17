@@ -1,17 +1,20 @@
 //! SharedSidecarTransactionImportService: the EUR ledger import of the bank sidecars (Bnp,
-//! BoursoBank, Revolut). Keys are "prefix:sourceId" (or a synthetic content key); a legacy
-//! row of the same content is kept as it is, its category included, instead of a new row.
+//! BoursoBank, Revolut, La Première Brique's wallet). Keys are "prefix:sourceId" (or a synthetic
+//! content key); a legacy row of the same content is kept as it is, its category included,
+//! instead of a new row.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
 use super::bank_import::{collapse_whitespace, sha256_hex};
-use super::categorize::{self, CategorizationContext, TRANSFER_SLUG};
+use super::categorize::{
+    self, CAPITAL_INCOME_SLUG, CategorizationContext, TAX_SLUG, TRANSFER_SLUG,
+};
 use super::decimal::{HALF_UP, set_scale};
-use super::model::{Account, CategoryKind, NewTransaction, Transaction};
+use super::model::{Account, CategoryKind, NewTransaction, TransactionType};
 use super::sidecar::SidecarTransaction;
 use super::sync_values::{java_is_blank, java_trim};
 use super::transactions;
@@ -32,22 +35,25 @@ pub enum SidecarProvider {
     Bnp,
     Bourso,
     Revolut,
+    PremiereBrique,
 }
 
 impl SidecarProvider {
-    pub const ALL: &'static [Self] = &[Self::Bnp, Self::Bourso, Self::Revolut];
+    pub const ALL: &'static [Self] =
+        &[Self::Bnp, Self::Bourso, Self::Revolut, Self::PremiereBrique];
 
     pub const fn key_prefix(self) -> &'static str {
         match self {
             Self::Bnp => "bnp",
             Self::Bourso => "bourso",
             Self::Revolut => "revolut",
+            Self::PremiereBrique => "premiere-brique",
         }
     }
 }
 
-/// Whether `key` carries a sidecar provider prefix (`"bnp:"`, `"bourso:"`, `"revolut:"`),
-/// derived from [`SidecarProvider::ALL`].
+/// Whether `key` carries a sidecar provider prefix (`"bnp:"`, `"bourso:"`, `"revolut:"`,
+/// `"premiere-brique:"`), derived from [`SidecarProvider::ALL`].
 pub fn is_sidecar_key(key: &str) -> bool {
     SidecarProvider::ALL.iter().any(|provider| {
         key.strip_prefix(provider.key_prefix())
@@ -75,41 +81,50 @@ pub async fn import(
             snapshot_ids.insert(bounded_external_id(id));
         }
     }
-    let existing = transactions::find_synced_by_account(&mut *conn, account.id, None).await?;
+    let existing = transactions::synced_for_import(&mut *conn, account.id, None).await?;
     let mut known_keys: HashSet<String> = HashSet::new();
-    let mut legacy_rows: Vec<&Transaction> = Vec::new();
-    for row in &existing {
+    let mut legacy: HashMap<_, usize> = HashMap::new();
+    for row in existing {
         add_if_present(&mut known_keys, row.external_id.as_deref());
         add_if_present(&mut known_keys, row.external_transaction_id.as_deref());
-        if !row
+        // Reserve exact matches before consuming any content matches, even if the exact
+        // match appears later in the incoming batch.
+        if row
             .external_transaction_id
             .as_deref()
             .is_some_and(is_sidecar_key)
-        {
-            legacy_rows.push(row);
-        }
-    }
-    let mut consumed_legacy: HashSet<usize> = legacy_rows
-        .iter()
-        .enumerate()
-        .filter(|(_, legacy)| {
-            legacy
+            || row
                 .external_id
                 .as_ref()
                 .is_some_and(|id| snapshot_ids.contains(id))
-                || legacy
-                    .external_transaction_id
-                    .as_ref()
-                    .is_some_and(|id| snapshot_ids.contains(id))
-        })
-        .map(|(i, _)| i)
-        .collect();
+            || row
+                .external_transaction_id
+                .as_ref()
+                .is_some_and(|id| snapshot_ids.contains(id))
+        {
+            continue;
+        }
+        let key = (
+            row.date,
+            normalize_amount(row.amount),
+            normalize_description(Some(&row.description)),
+        );
+        *legacy.entry(key).or_default() += 1;
+    }
 
+    let mut occurrences = HashMap::new();
     let mut batch_keys = HashSet::new();
+    let mut pending = Vec::new();
     let mut inserted = 0;
-    for (index, data) in rows.iter().enumerate() {
+    for data in rows {
         let (Some(date), Some(amount)) = (data.date, data.amount) else {
             continue;
+        };
+        // Number every complete id-less row *before* filtering currencies. A skipped row
+        // still occupied a slot in the persisted synthetic keys of earlier versions.
+        let source_key = match clean_id(data.external_id.as_deref()) {
+            Some(id) => id.to_owned(),
+            None => synthetic_key(date, amount, data.description.as_deref(), &mut occurrences),
         };
         // The budget ledger is EUR-only: a foreign exchange leg listed on an EUR pocket would
         // inflate every flow view (#251).
@@ -117,12 +132,7 @@ pub async fn import(
         if currency != EUR {
             continue;
         }
-        let source_id = clean_id(data.external_id.as_deref());
-        let source_key = match source_id {
-            Some(id) => id.to_owned(),
-            None => synthetic_key(data, rows, index),
-        };
-        let external_id = bounded_external_id(source_id.unwrap_or(&source_key));
+        let external_id = bounded_external_id(&source_key);
         let mut stored_key = format!("{provider_key_prefix}:{source_key}");
         if stored_key.encode_utf16().count() > KEY_LIMIT {
             stored_key = format!("{provider_key_prefix}:{}", sha256_hex(&source_key));
@@ -133,11 +143,18 @@ pub async fn import(
         {
             continue;
         }
-        if let Some(overlap) =
-            find_legacy_overlap(&legacy_rows, &consumed_legacy, date, amount, data)
-        {
-            consumed_legacy.insert(overlap);
-            continue;
+        if !legacy.is_empty() {
+            let key = (
+                date,
+                normalize_amount(amount),
+                normalize_description(data.description.as_deref()),
+            );
+            if let Some(count) = legacy.get_mut(&key)
+                && *count > 0
+            {
+                *count -= 1;
+                continue;
+            }
         }
         let mut row = NewTransaction::new(
             account.id,
@@ -150,41 +167,74 @@ pub async fn import(
         row.external_transaction_id = Some(stored_key.clone());
         row.native_currency = currency;
         categorize::auto_categorize(&mut row, ctx);
-        if provider == SidecarProvider::Revolut
+        if let Some(hinted) = hinted_category(provider, data.kind.as_deref(), ctx) {
+            row.category_id = Some(hinted);
+        }
+        // A tax LPB withholds is a fee, not a cash leg: transfer pairing, which only retypes
+        // deposits and withdrawals, never turns it into a transfer (its category stays). The
+        // expense views still count it.
+        if provider == SidecarProvider::PremiereBrique
             && data
                 .kind
                 .as_deref()
-                .is_some_and(|k| k.eq_ignore_ascii_case("TRANSFER"))
-            && let Some(transfer) = ctx
-                .categories_by_slug
-                .get(TRANSFER_SLUG)
-                .filter(|c| c.kind == CategoryKind::Transfer)
+                .is_some_and(|k| k.eq_ignore_ascii_case("TAX"))
         {
-            row.category_id = Some(transfer.id);
+            row.tx_type = Some(TransactionType::Fee);
         }
-        transactions::insert(&mut *conn, &row, now).await?;
+        // A move to or from an LPB loan has no other side to pair with (the loan's account holds
+        // no transactions): kept out of transfer pairing, which skips budget-neutral rows.
+        if provider == SidecarProvider::PremiereBrique
+            && data
+                .kind
+                .as_deref()
+                .is_some_and(|k| k.eq_ignore_ascii_case("LOAN"))
+        {
+            row.budget_neutral = true;
+        }
+        pending.push(row);
+        inserted += 1;
+        if pending.len() == transactions::INSERT_BATCH_SIZE {
+            transactions::insert_batch(conn, &pending, now).await?;
+            pending.clear();
+        }
         known_keys.insert(external_id);
         known_keys.insert(stored_key);
-        inserted += 1;
     }
+    transactions::insert_batch(conn, &pending, now).await?;
     Ok(inserted)
 }
 
-fn find_legacy_overlap(
-    legacy_rows: &[&Transaction],
-    consumed: &HashSet<usize>,
-    date: NaiveDate,
-    amount: Decimal,
-    incoming: &SidecarTransaction,
-) -> Option<usize> {
-    let description = normalize_description(incoming.description.as_deref());
-    let amount = normalize_amount(amount);
-    legacy_rows.iter().enumerate().position(|(i, old)| {
-        !consumed.contains(&i)
-            && old.date == date
-            && normalize_amount(old.amount) == amount
-            && normalize_description(Some(&old.description)) == description
-    })
+/// The category a sidecar's own row kind settles, over the member's rules, as for Revolut: a move
+/// between the member's own accounts (a Revolut transfer; an LPB top-up, subscription or capital
+/// coming back) is not spending; a tax LPB withholds on a repayment is a tax; LPB interest is
+/// capital income. None when the member has no such category, or for any other kind.
+fn hinted_category(
+    provider: SidecarProvider,
+    kind: Option<&str>,
+    ctx: &CategorizationContext,
+) -> Option<i64> {
+    let kind = kind?;
+    let (slug, category_kind) = match provider {
+        SidecarProvider::Revolut | SidecarProvider::PremiereBrique
+            if kind.eq_ignore_ascii_case("TRANSFER") =>
+        {
+            (TRANSFER_SLUG, CategoryKind::Transfer)
+        }
+        SidecarProvider::PremiereBrique if kind.eq_ignore_ascii_case("LOAN") => {
+            (TRANSFER_SLUG, CategoryKind::Transfer)
+        }
+        SidecarProvider::PremiereBrique if kind.eq_ignore_ascii_case("TAX") => {
+            (TAX_SLUG, CategoryKind::Expense)
+        }
+        SidecarProvider::PremiereBrique if kind.eq_ignore_ascii_case("INCOME") => {
+            (CAPITAL_INCOME_SLUG, CategoryKind::Income)
+        }
+        _ => return None,
+    };
+    ctx.categories_by_slug
+        .get(slug)
+        .filter(|c| c.kind == category_kind)
+        .map(|c| c.id)
 }
 
 fn currency_of(data: Option<&SidecarTransaction>, account: &Account) -> String {
@@ -232,23 +282,19 @@ fn add_if_present(target: &mut HashSet<String>, key: Option<&str>) {
 
 /// A content key for a row without an id, numbered by how many identical id-less rows precede
 /// it in the batch, so two real identical payments stay two rows.
-fn synthetic_key(row: &SidecarTransaction, batch: &[SidecarTransaction], index: usize) -> String {
-    let (Some(date), Some(amount)) = (row.date, row.amount) else {
-        return String::new();
-    };
+fn synthetic_key(
+    date: NaiveDate,
+    amount: Decimal,
+    description: Option<&str>,
+    occurrences: &mut HashMap<(NaiveDate, Decimal, String), usize>,
+) -> String {
     let amount = normalize_amount(amount);
-    let description = normalize_description(row.description.as_deref());
+    let description = normalize_description(description);
     let fingerprint = sha256_hex(&format!("{date}|{}|{description}", amount.normalize()));
-    let occurrence = batch[..index]
-        .iter()
-        .filter(|other| {
-            clean_id(other.external_id.as_deref()).is_none()
-                && other.date == Some(date)
-                && other.amount.is_some_and(|a| normalize_amount(a) == amount)
-                && normalize_description(other.description.as_deref()) == description
-        })
-        .count();
-    format!("missing:{fingerprint}:{occurrence}")
+    let occurrence = occurrences.entry((date, amount, description)).or_default();
+    let key = format!("missing:{fingerprint}:{occurrence}");
+    *occurrence += 1;
+    key
 }
 
 #[cfg(test)]
@@ -263,6 +309,7 @@ mod tests {
                 SidecarProvider::Bnp => 0,
                 SidecarProvider::Bourso => 1,
                 SidecarProvider::Revolut => 2,
+                SidecarProvider::PremiereBrique => 3,
             };
             assert!(seen.insert(variant_id), "duplicate entry for {provider:?}");
             let prefix = provider.key_prefix();
@@ -277,7 +324,7 @@ mod tests {
                 "expected synthetic key for {prefix} to be recognised"
             );
         }
-        assert_eq!(seen.len(), 3);
+        assert_eq!(seen.len(), 4);
     }
 
     #[test]

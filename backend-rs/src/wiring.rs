@@ -60,7 +60,7 @@ use crate::sync::louve::scpi::{
     DistributionFrequency as LouveDistFreq, Outcome as LouveScpiOutcome, ScpiFunds as LouveScpi,
     SyncedFund as LouveSyncedFund, UnsupportedFund as LouveUnsupportedFund,
 };
-use crate::sync::member_sync::{NoSidecarSessions, SidecarSources};
+use crate::sync::member_sync::SidecarSources;
 use crate::sync::simplefin::AccountResponses as SimplefinAccountResponses;
 use crate::sync::wallets::WalletPrices;
 use crate::sync::wise::AccountView as WiseAccountView;
@@ -649,6 +649,14 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             K::Fortuneo => delete_sidecar(&mut *conn, SidecarBank::Fortuneo, member_id).await?,
             K::Corum => delete_sidecar(&mut *conn, SidecarBank::Corum, member_id).await?,
             K::Bnp => delete_sidecar(&mut *conn, SidecarBank::Bnp, member_id).await?,
+            K::Bricks => delete_sidecar(&mut *conn, SidecarBank::Bricks, member_id).await?,
+            K::PremiereBrique => {
+                // A sign-in still waiting on the sidecar must not bring the connection back: the
+                // member lock orders this removal with the sign-in's own check and insert.
+                crate::ledger::members::lock_or_throw(&mut *conn, member_id).await?;
+                crate::connectors::premiere_brique::forget_member(&state, member_id);
+                delete_sidecar(&mut *conn, SidecarBank::PremiereBrique, member_id).await?
+            }
             K::Degiro => {
                 let rows = crate::db::query("DELETE FROM degiro_session WHERE member_id = $1")
                     .bind(member_id)
@@ -1395,28 +1403,51 @@ impl SidecarSources for ConnectorSidecars {
         member_id: i64,
     ) -> SourceSyncResult {
         use crate::connectors;
-        match source {
-            "revolut" => connectors::revolut::resync_reporting(state, member_id).await,
-            "trade-republic" => {
+        use SidecarBank as Bank;
+        match Bank::from_source(source) {
+            Some(Bank::Amex) => connectors::amex::resync_reporting(state, member_id).await,
+            Some(Bank::Amundi) => connectors::amundi::resync_reporting(state, member_id).await,
+            Some(Bank::Bnp) => connectors::bnp::resync_reporting(state, member_id).await,
+            Some(Bank::BourseDirect) => {
+                connectors::bourse_direct::resync_reporting(state, member_id).await
+            }
+            Some(Bank::Bourso) => connectors::bourso::resync_reporting(state, member_id).await,
+            Some(Bank::Bricks) => connectors::bricks::resync_reporting(state, member_id).await,
+            Some(Bank::Lbp) => connectors::lbp::resync_reporting(state, member_id).await,
+            Some(Bank::Cic) => connectors::cic::resync_reporting(state, member_id).await,
+            Some(Bank::Cmes) => connectors::cmes::resync_reporting(state, member_id).await,
+            Some(Bank::Corum) => connectors::corum::resync_reporting(state, member_id).await,
+            Some(Bank::Fortuneo) => connectors::fortuneo::resync_reporting(state, member_id).await,
+            Some(Bank::Natixis) => connectors::natixis::resync_reporting(state, member_id).await,
+            Some(Bank::PremiereBrique) => {
+                connectors::premiere_brique::resync_reporting(state, member_id).await
+            }
+            Some(Bank::Sofidy) => connectors::sofidy::resync_reporting(state, member_id).await,
+            Some(Bank::TradeRepublic) => {
                 connectors::trade_republic::resync_reporting(state, member_id).await
             }
-            "bourso" => connectors::bourso::resync_reporting(state, member_id).await,
-            "bourse-direct" => connectors::bourse_direct::resync_reporting(state, member_id).await,
-            "amundi" => connectors::amundi::resync_reporting(state, member_id).await,
-            "fortuneo" => connectors::fortuneo::resync_reporting(state, member_id).await,
-            "amex" => connectors::amex::resync_reporting(state, member_id).await,
-            "degiro" => connectors::degiro::user_sync_reporting(state, member_id).await,
-            "cmes" => connectors::cmes::resync_reporting(state, member_id).await,
-            "cic" => connectors::cic::resync_reporting(state, member_id).await,
-            "corum" => connectors::corum::resync_reporting(state, member_id).await,
-            "natixis" => connectors::natixis::resync_reporting(state, member_id).await,
-            "lbp" => connectors::lbp::resync_reporting(state, member_id).await,
-            "bnp" => connectors::bnp::resync_reporting(state, member_id).await,
-            _ => {
-                NoSidecarSessions
-                    .resync_reporting(state, source, member_id)
+            Some(Bank::BanquePopulaire) => {
+                connectors::banque_populaire::BANK
+                    .resync_reporting(state, member_id)
                     .await
             }
+            Some(Bank::CaisseEpargne) => {
+                connectors::caisse_epargne::BANK
+                    .resync_reporting(state, member_id)
+                    .await
+            }
+            None if source == "revolut" => {
+                connectors::revolut::resync_reporting(state, member_id).await
+            }
+            None if source == "degiro" => {
+                connectors::degiro::resync_reporting(state, member_id).await
+            }
+            // A missing dispatch must never look like a member who has no account.
+            None => SourceSyncResult {
+                source: source.to_owned(),
+                status: crate::ledger::sidecar::SyncStatus::Failed,
+                message: "Unknown sync source".to_owned(),
+            },
         }
     }
 }

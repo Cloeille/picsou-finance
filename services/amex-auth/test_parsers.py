@@ -6,6 +6,7 @@ import unittest
 from decimal import Decimal
 
 import httpx
+from fastapi import HTTPException
 
 from main import (
     BALANCES_PATH,
@@ -14,6 +15,7 @@ from main import (
     _account_token_from_member_payload,
     _collect_accounts,
     _entry_diagnostic_summary,
+    _get_json,
     _mask_digits,
     _masked_error_diagnostics,
     _merge_transactions,
@@ -28,6 +30,18 @@ from main import (
     _serialize_cookies,
     _shape_summary,
 )
+
+
+class AmexFailureTest(unittest.IsolatedAsyncioTestCase):
+    async def test_rate_limit_and_gateway_failure_share_a_code_but_only_one_is_transient(self):
+        for status in (429, 503):
+            with self.subTest(status=status):
+                transport = httpx.MockTransport(lambda _: httpx.Response(status))
+                async with httpx.AsyncClient(base_url="https://amex.test", transport=transport) as client:
+                    with self.assertRaises(HTTPException) as raised:
+                        await _get_json(client, BALANCES_PATH)
+                self.assertEqual(raised.exception.status_code, 503)
+                self.assertEqual(bool(raised.exception.headers), status == 503)
 
 
 class AmexParsersTest(unittest.TestCase):
@@ -442,6 +456,40 @@ class AmexParsersTest(unittest.TestCase):
         assert _masked_error_diagnostics(httpx.Response(500, text="<html>")) == "body=<non-json>"
         assert _masked_error_diagnostics(httpx.Response(500, json=[1])) == "body_type=list"
         assert _masked_error_diagnostics(httpx.Response(500, json={"x": 1})) == "keys=['x']"
+
+
+class AmexRenewalTest(unittest.IsolatedAsyncioTestCase):
+    async def test_only_a_verified_balance_can_supply_a_renewal(self):
+        from unittest.mock import patch
+        import main
+
+        stored = _serialize_cookies([{"name": "S", "value": "original", "path": "/",
+                                      "domain": "global.americanexpress.com"}], "tok")
+        for status in (503, 401, 200):
+            def respond(request):
+                if request.url.path == BALANCES_PATH.split("?")[0]:
+                    return httpx.Response(200, json=[{"account_token": "tok", "statement_balance_amount": 10}],
+                                          headers={"set-cookie": "S=confirmed; Path=/"})
+                if request.url.path == TRANSACTIONS_PATH:
+                    return httpx.Response(status, json={"transactions": []},
+                                          headers={"set-cookie": "S=untrusted; Path=/"} if status != 200 else {})
+                return httpx.Response(404)
+
+            fake = main._new_client(json.loads(stored)["cookies"], "tok", httpx.MockTransport(respond))
+            with patch.object(main, "_new_client", return_value=fake):
+                request = main.AccountsRequest(sessionState=stored)
+                if status == 401:
+                    with self.assertRaises(HTTPException) as raised:
+                        await main.accounts(request)
+                    self.assertEqual(raised.exception.detail, "SESSION_EXPIRED")
+                    continue
+                result = (await main.accounts(request)).model_dump()
+            self.assertEqual(json.loads(result["sessionState"])["cookies"][0]["value"], "confirmed")
+            if status == 503:
+                self.assertEqual(result["collectionError"], "UPSTREAM_UNAVAILABLE")
+                self.assertNotIn("accounts", result)
+            else:
+                self.assertEqual(len(result["accounts"]), 1)
 
 
 if __name__ == "__main__":

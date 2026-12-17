@@ -1,11 +1,22 @@
 /// <reference types="node" />
 import { describe, it, expect } from 'vitest'
+import indexCss from './index.css?raw'
 
 // Layout and form rules that CONTRIBUTING.md and docs/conventions/frontend.md used to state in prose only.
 const raw = import.meta.glob<string>('./**/*.tsx', { query: '?raw', import: 'default', eager: true })
 const sources = Object.entries(raw)
   .filter(([file]) => !file.includes('.test.') && !file.startsWith('./components/ui/'))
   .map(([file, content]) => [file.replace(/^\.\//, ''), content] as const)
+
+// Scrollbars are hidden once, in index.css; any other file that styles one, reserves room for one
+// (scrollbar-gutter) or mounts the shadcn ScrollArea (which draws its own) brings a bar back.
+const styleSources = Object.entries({
+  ...import.meta.glob<string>('./**/*.ts', { query: '?raw', import: 'default', eager: true }),
+  ...import.meta.glob<string>('./**/*.css', { query: '?raw', import: 'default', eager: true }),
+})
+  .filter(([file]) => !file.includes('.test.') && file !== './index.css')
+  .map(([file, content]) => [file.replace(/^\.\//, ''), content] as const)
+const SCROLLBAR_STYLING = /scrollbar-?(?:[Gg]utter|[Ww]idth|[Cc]olor)|::-webkit-scrollbar|\[scrollbar|\bscrollbar-(?:thin|thumb|track|hide|none|default)\b|components\/ui\/scroll-area/
 
 interface Hit {
   content: string
@@ -64,6 +75,23 @@ describe('layout and form guardrails', () => {
       'index.css draws the keyboard focus ring; one-off focus classes drift from it.',
     ).toEqual([])
   })
+
+  it('hides every scrollbar in index.css, for the standard property and for older WebKit', () => {
+    // `*` reaches every element, the root included (its bar is the window's): scrollbar-width is not inherited.
+    expect(indexCss).toMatch(/(?:^|\n)\*\s*\{[^}]*scrollbar-width:\s*none/)
+    expect(indexCss).toMatch(/(?:^|\n)::-webkit-scrollbar\s*\{[^}]*display:\s*none/)
+    expect(
+      scan([['index.css', indexCss]], /scrollbar-(?:gutter|color)|scrollbar-width:(?!\s*none\b)|::-webkit-scrollbar-/),
+      'A styled or reserved scrollbar is drawn again, or shifts the layout between pages that scroll and pages that do not.',
+    ).toEqual([])
+  })
+
+  it('never brings a scrollbar back outside index.css', () => {
+    expect(
+      scan([...sources, ...styleSources], SCROLLBAR_STYLING),
+      'Scrollbars stay hidden everywhere: scroll with overflow-*-auto and no scrollbar styling, gutter or ScrollArea.',
+    ).toEqual([])
+  })
 })
 
 describe('guardrail detectors', () => {
@@ -100,6 +128,14 @@ describe('guardrail detectors', () => {
       expect(flagged(`<button className="${cls}" />`, ONE_OFF_FOCUS_CLASS), cls).toBe(1)
     }
     expect(flagged('<label className="has-focus-visible:outline-2" />', ONE_OFF_FOCUS_CLASS)).toBe(0)
+  })
+
+  it('flags scrollbar styling in classes, styles and imports, but not overflow scrolling', () => {
+    for (const code of ['<div className="[scrollbar-width:thin]" />', '<div className="scrollbar-thin" />', '.x::-webkit-scrollbar { width: 6px }',
+      'html { scrollbar-gutter: stable }', 'el.style.scrollbarColor = x', "import { ScrollArea } from '@/components/ui/scroll-area'"]) {
+      expect(flagged(code, SCROLLBAR_STYLING), code).toBe(1)
+    }
+    expect(flagged('<div className="overflow-x-auto overscroll-contain" />', SCROLLBAR_STYLING)).toBe(0)
   })
 
   it('exempts a skip link as a whole element, even with its classes split over lines', () => {

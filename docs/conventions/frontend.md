@@ -107,12 +107,21 @@ copying hooks. For a standard provider:
    argument: copy it only for a provider with the same API.
 4. Add the slug to `BANK_CONNECTOR_IDS` and a key to `SIDECAR_PROVIDER_TO_CONNECTOR_ID` in
    `frontend/src/lib/connector-report.ts`. Type-checking fails until both exist.
-5. Mount `SidecarSessionPanel` (`frontend/src/components/sync/SidecarSessionPanel.tsx`) with a
-   `translationPrefix` of `sync.<id>`. Add the `sync.<id>.*` keys to every file in `frontend/src/i18n/locales/`.
-6. Add the provider to Sync all by hand in `frontend/src/components/sync/SyncAllModal.tsx`: a
-   `useProviderStatus('<id>')`, a row in the provider list, a `useProviderSync('<id>')` and its case in
-   the sync dispatch (copy every `amundi` entry of that file; `cic` also reads `canReconnect`, which a
-   standard status does not have). Without it the provider never appears in Sync all.
+5. Mount `SidecarSessionPanel` with `translationPrefix="sync.<id>"`. Set the
+   `panelFields` entry in `providers.ts` from the backend validators. For example,
+   Fortuneo uses `otp: [6, 6]` and Natixis uses `otp: [4, 12]`. Provide the translations
+   in all four locales. For a custom challenge, reuse `ConnectorField`, `ConnectorSubmit`
+   and `ConnectorSessionActions` from `components/sync/ConnectorControls.tsx` around it.
+   Keep the bank's keypad positions and pending challenge in the component.
+6. In `components/sync/SyncAllModal.tsx`, add the icon and one unconditional
+   `useSidecarRow('<id>', 'Display name')` call. Supply a third argument if the
+   account provider differs from the display name. The connector slug is the tab id.
+   The hook handles status, polling, retries and batch dispatch.
+7. For a new error, check the code allowlist in `lib/connector-report.ts` and the
+   message and recovery action in `features/sync/sidecar-errors.ts`. Use
+   `useSidecarErrors` and `ConnectorErrorCard` for custom sidecar panels. Test a
+   queued import that later fails, recovery and an unexpected response on synthetic data.
+   The Sync all batch test checks that each registered provider gets exactly one request.
 
 `SidecarProviderId` is derived from the `sidecarProviders` keys: do not declare a separate ID type.
 
@@ -146,7 +155,35 @@ Routes are declared in `frontend/src/app/routes.tsx`, lazy page components in `f
 ### Tailwind CSS v4
 
 - Theme tokens (light and dark) and the radius scale live in `frontend/src/index.css`.
-- Fonts: **Libre Franklin Variable** (`@fontsource-variable/libre-franklin`, `--font-heading`) for the logo and headings, and **DM Sans Variable** (`@fontsource-variable/dm-sans`, `--font-sans` / `--font-mono`) for everything else (body text, tabular amounts, buttons, inputs, tables, charts). Never add a third family or load remote CDN fonts.
+- Fonts: **Libre Franklin Variable** (`@fontsource-variable/libre-franklin`, `--font-heading`) for the logo and headings, and **Picsou Text** (`--font-sans` / `--font-mono`) for everything else (body text, tabular amounts, buttons, inputs, tables, charts): Hubot Sans Variable (`@fontsource-variable/hubot-sans`) letters with Libre Franklin figures, declared in `index.css`. Never add a third family or load remote CDN fonts.
+
+### Astryx
+
+The interface moves from shadcn/ui to [Astryx](https://astryx.atmeta.com/) (`@astryxdesign/core`)
+area by area ([ADR](../decisions/2026-12-16-astryx-redesign.md)); the two coexist until the last
+shadcn screen goes.
+
+- **Packages** at exact versions: `@astryxdesign/core` and `@astryxdesign/theme-neutral`, with
+  the `@astryxdesign/cli` for docs and the theme build (`bunx astryx docs <topic>` from
+  `frontend/`). An upgrade is a pull request of its own.
+- **Theme.** `src/astryx/theme.ts` extends the neutral theme: the emerald accent, Picsou Text,
+  Libre Franklin, and Phosphor for every icon slot (`src/astryx/icons.ts`). The app loads the
+  compiled `src/astryx/picsou.{js,css}`: after changing the source, run `bun run theme` and
+  commit the outputs; `make lint-frontend` fails while they are stale.
+- **Cascade layers.** `index.css` names them first (`reset, theme, base, astryx-base,
+  astryx-theme, components, utilities`) and `main.tsx` imports it first; `astryx-setup.test.ts`
+  checks both. A stylesheet imported without a layer beats every layer: never add one.
+- **Providers.** The root `Theme` and `InternationalizationProvider` (`app/providers.tsx`) follow
+  the app's state: the mode from the `.dark` class, the locale from i18next. Astryx's strings
+  for German and Spanish load with Picsou's bundle for that language (`i18n/astryx.ts`).
+- **Icons in Astryx slots** (`icon`, `startContent`, `endContent`) go through Astryx's `Icon`
+  (`<Icon icon="close" />`), which takes the control's icon size and maps the name to the
+  Phosphor glyph in `src/astryx/icons.ts`. A bare Phosphor component there keeps its own size.
+- **Touch targets.** A small Astryx button takes `picsou-touch-hit` (`index.css`): its drawn size
+  stays, and a coarse pointer gets a 44 px hit area. Leave room around it for that area.
+- **Screens not migrated yet** keep their look: `index.css` makes bare `p`, `small`, `h1`-`h6`,
+  `code` and `pre` inherit instead of taking Astryx's prose type, and makes the root `Theme`
+  wrapper inherit the page's type. Migrated screens set text with Astryx's `Text` and `Heading`.
 
 ### shadcn/ui
 
@@ -163,7 +200,7 @@ Text inputs, text buttons, tabs, dropdown menus, segmented controls, and pill fi
 
 Avoid local `h-6`, `h-7`, `h-8`, `h-9`, `text-xs`, or narrow `px-2` overrides for text controls, and never re-pill a control with a `rounded-full` className that overrides the shadcn `Button`/`Tabs` primitive. OTP slots should follow the same readable `h-10` control rhythm unless a dense, space-constrained surface has a documented reason to shrink them. Reserve smaller sizing for pure icon buttons, badges, dense table data, chart labels, and non-interactive metadata.
 
-On phones (below `sm`), nothing may be wider than the card that holds it; `e2e/mobile-layout.spec.ts` checks the main pages at 360px. A segmented control stretches to the full width with equal items (`flex-1 basis-0 px-4`), with its label above it, until its card is wide enough for the desktop row. Key that switch to the card's width with a container query (`@container` + `@xl:flex-none @xl:px-8`, as on the Settings page), not to the viewport: from 768px the sidebar takes a third of the screen. A card header with toggles or buttons uses `flex-wrap` so they drop under the title. A tab or filter strip that does not fit stays on one row inside `ScrollStrip` (`components/shared/ScrollStrip.tsx`), which fades the edge that hides more items and scrolls the active one (`aria-selected`, `aria-current` or `aria-pressed`) into view. Pass it the live selection as `activeKey` (control the `Tabs` value; a `defaultValue` never changes), and do not strip its built-in `-m-1 p-1`: that is the room the 4px focus ring needs inside the overflow. The strip re-reveals the active item when it changes width, but not after a swipe when only its content grows. Titles wrap (`line-clamp-2`) rather than `truncate` when the name is what the user came to read.
+On phones (below `sm`), nothing may be wider than the card that holds it; `e2e/mobile-layout.spec.ts` checks the main pages at 360px. A segmented control stretches to the full width with equal items (`flex-1 basis-0 px-4`), with its label above it, until its card is wide enough for the desktop row. Key that switch to the card's width with a container query (`@container` + `@xl:flex-none @xl:px-8`, as on the Settings page), not to the viewport: from 1024px the side menu takes 260px of the screen. The same goes for a grid of cards or figures in the content column: put `@container` on the page, tab or list root and set the columns with `@[36rem]:grid-cols-3`, not `sm:grid-cols-3`. A cell that spans the row takes the same query, because a viewport `sm:col-span-2` in a one-column grid opens an implicit second column. Viewport breakpoints stay right for dialogs and sheets, which take the screen's width. A card header with toggles or buttons uses `flex-wrap` so they drop under the title. A tab or filter strip that does not fit stays on one row inside `ScrollStrip` (`components/shared/ScrollStrip.tsx`), which fades the edge that hides more items and scrolls the active one (`aria-selected`, `aria-current` or `aria-pressed`) into view. Pass it the live selection as `activeKey` (control the `Tabs` value; a `defaultValue` never changes), and do not strip its built-in `-m-1 p-1`: that is the room the 4px focus ring needs inside the overflow. The strip re-reveals the active item when it changes width, but not after a swipe when only its content grows. Titles wrap (`line-clamp-2`) rather than `truncate` when the name is what the user came to read.
 
 `Label` and `CardDescription` are app-wide readable primitives (`text-sm`). Do not shrink form labels or section descriptions locally unless the element is truly dense metadata rather than an input label.
 
@@ -186,7 +223,9 @@ refuses one-off focus classes outside skip links.
 
 #### Page layout
 
-Top-level app pages should start flush with the main content column, not centered inside `mx-auto` wrappers. Use `PageHeader` so every page title carries the same date surtitle and action alignment as the dashboard. Sub-pages pass `back={{ to: '<logical-parent>' }}` to `PageHeader` (or render `<BackLink to="..." />` directly when mounted inside a parent section layout or standalone auth card) in every state (loading, error, not found) so the Back link stays top-left above the title and separate from right-hand actions. Cross-section callers can pass `{ state: buildBackState(location) }` from `@/lib/back-navigation`; `BackLink` validates `location.state.from` as an internal relative path before overriding the logical parent. An empty primary page state wraps its `EmptyState` in a `Card` (`design-guardrails.test.ts` refuses viewport-tall floating empty states).
+Top-level app pages should start flush with the main content column, not centered inside `mx-auto` wrappers. Use `PageHeader` so every page title has the same place, size and action alignment as the dashboard; it prints no date, and a `surtitle` only when the page passes one. Sub-pages pass `back={{ to: '<logical-parent>' }}` to `PageHeader` (or render `<BackLink to="..." />` directly when mounted inside a parent section layout or standalone auth card) in every state (loading, error, not found) so the Back link stays top-left above the title and separate from right-hand actions. Cross-section callers can pass `{ state: buildBackState(location) }` from `@/lib/back-navigation`; `BackLink` validates `location.state.from` as an internal relative path before overriding the logical parent. An empty primary page state wraps its `EmptyState` in a `Card` (`design-guardrails.test.ts` refuses viewport-tall floating empty states).
+
+No scrollbar is ever drawn: `index.css` hides them all, and `layout-guardrails.test.ts` refuses scrollbar styling, `scrollbar-gutter` and the shadcn `ScrollArea` elsewhere. Scroll with `overflow-*-auto` only. The page scrolls in AppShell's main region (`AppLayout`), never the document: content that must sit outside the flow (`absolute`, `sr-only`) stays inside the page column, and a hidden `<table>` goes in a `div.sr-only` wrapper because a table ignores the 1px size ([sidebar-navigation.md](../features/sidebar-navigation.md#scrolling)).
 
 #### Color tokens — always semantic, never raw palette
 
@@ -218,9 +257,9 @@ Use icons from `@phosphor-icons/react` as direct JSX components (e.g., `<PencilS
 
 Recharts v3 for all data visualizations. Chart color tokens (`--chart-1` through `--chart-5`) are defined in the Tailwind theme.
 
-Size a new or touched money Y axis with `yAxisWidth(values, money.tick)` (`lib/chart-axis.ts`), passing the same `money.tick` formatter the axis uses, rather than a fixed `width`. A fixed width clips the longer labels, such as "-250.000 €" (German). `AccountsStackedChart` uses it.
+Size a new or touched money Y axis with `yAxisWidth(values, money.tick)` (`lib/chart-axis.ts`), passing the same `money.tick` formatter the axis uses, rather than a fixed `width`. A fixed width clips the longer labels, such as "-250.000 €" (German). An axis fitted with `fittedYTicks` measures those ticks with `ticksWidth` instead, as `ValueChart` does.
 
-A value-over-time chart fits its Y axis to the range on screen (#1165): `fittedYTicks(values)` pads the span by 10% on each side, rounds to nice ticks, and never lets the padding cross zero: a positive series keeps a zero floor once it comes close to it, a negative one a zero ceiling. The axis goes below zero only when a value does. Pass the ticks as `ticks`, their ends as `domain`, and size the axis with `ticksWidth(ticks, format)`, where `format = fittedTickFormatter(ticks, money)` is also the `tickFormatter` (`money-guard.test.ts` accepts it only when bound to `fittedTickFormatter(ticks, money)` in the same file): it is `money.tick` unless adjacent ticks would read the same, then full amounts. `NetWorthChart` and `BalanceHistoryChart` use it. A stacked chart keeps Recharts' zero baseline: its layers are heights, and a cut axis misreports them. `LoanAmortizationChart`, `PropertyValuationChart` and `ProjectionSection` use the fixed `MONEY_AXIS_WIDTH`; `AllocationTrajectory` is a percent axis.
+A value-over-time chart fits its Y axis to the range on screen (#1165): `fittedYTicks(values)` pads the span by 10% on each side, rounds to nice ticks, and never lets the padding cross zero: a positive series keeps a zero floor once it comes close to it, a negative one a zero ceiling. The axis goes below zero only when a value does. Pass the ticks as `ticks`, their ends as `domain`, and size the axis with `ticksWidth(ticks, format)`, where `format = fittedTickFormatter(ticks, money)` is also the `tickFormatter` (`money-guard.test.ts` accepts it only when bound to `fittedTickFormatter(ticks, money)` in the same file): it is `money.tick` unless adjacent ticks would read the same, then full amounts. `NetWorthChart`, `BalanceHistoryChart` and `ValueChart` (the home and accounts curves, a loan's schedule, a loan to a relative's capital, its plan included in the ticks) use it. A stacked chart keeps Recharts' zero baseline: its layers are heights, and a cut axis misreports them. `ProjectionSection` uses the fixed `MONEY_AXIS_WIDTH`; `AllocationTrajectory` is a percent axis.
 
 ## Form controls
 

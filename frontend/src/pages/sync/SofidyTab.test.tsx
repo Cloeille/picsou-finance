@@ -86,6 +86,24 @@ describe('SofidyTab', () => {
     expect(screen.queryByText('sync.sofidy.appValidationPrompt')).not.toBeInTheDocument()
   })
 
+  it('keeps leading zeroes and requires six digits for both the associate and email codes', async () => {
+    apiPost.mockResolvedValueOnce({ data: PENDING })
+    renderTab()
+    const login = await screen.findByLabelText('sync.sofidy.login')
+    expect(login).toHaveAttribute('inputmode', 'numeric')
+    fireEvent.change(login, { target: { value: '00x12' } })
+    expect(login).toHaveValue('0012')
+    expect(login).toBeInvalid()
+    await signIn()
+    const otp = await screen.findByLabelText('sync.sofidy.otpCode')
+    expect(otp).toHaveAttribute('autocomplete', 'one-time-code')
+    fireEvent.change(otp, { target: { value: '00123' } })
+    expect(screen.getByText('sync.sofidy.validate')).toBeDisabled()
+    fireEvent.change(otp, { target: { value: '001234' } })
+    expect(screen.getByText('sync.sofidy.validate')).toBeEnabled()
+    expect(apiPost).toHaveBeenCalledTimes(1)
+  })
+
   it('opens the session once the code is validated', async () => {
     apiPost.mockResolvedValueOnce({ data: PENDING })
     apiPost.mockResolvedValueOnce({
@@ -173,7 +191,7 @@ describe('SofidyTab', () => {
 
     fireEvent.click(await screen.findByText('sync.sofidy.clearSession'))
     expect(apiDelete).not.toHaveBeenCalled()
-    const dialog = screen.getByRole('dialog')
+    const dialog = screen.getByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'sync.sofidy.clearSession' }))
 
     await vi.waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/sofidy/session'))

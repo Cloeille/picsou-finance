@@ -1,6 +1,6 @@
 # Feature: Live Prices in Holdings
 
-> Last updated: 2026-10-31
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -38,7 +38,7 @@ even when Yahoo cannot resolve the native quote.
 
 The two failure modes are deliberately not symmetric. `usePortfolio` fetches
 holdings per account in a `Promise.all`, and a rejected holdings call fails the
-whole query: `HoldingsCard` renders `ErrorState` with
+whole query: the Accounts page's `PositionsCard` renders `ErrorState` with
 `formatApiError` and a retry. Swallowing it per account (the previous
 `catch { return [] }`) silently dropped that account from the portfolio total,
 allocation and P&L, with a "no holdings" empty state as the only hint.
@@ -128,7 +128,7 @@ For each past date, both `total` and `invested` are read from `balance_snapshot`
 ## Gotchas / Pitfalls
 
 - **A CRYPTO account never takes a `/api/prices` quote**: `GET /api/prices` is keyed by bare ticker and sends a symbol CoinGecko does not map to Yahoo Finance, so a Finary wallet's 10 REG (RealToken, 10 EUR) came back at Regency Centers' share price and showed as 600 EUR. The holdings endpoint already prices a CRYPTO account crypto-only (`AccountService.quotesFor`), so both `useHoldingsWithLivePrices` and `usePortfolio` keep that value. A stock with the same ticker in another account still takes the live quote.
-- **The "Euros" line in `usePortfolio` adds up bank and savings accounts only** (`CASH_ACCOUNT_TYPES`, the same set as the holdings card's Cash tab). Debts, property and SCPI are not cash, and a Revolut pocket whose wallet is in the same cash list is left out because the wallet's balance already carries it. Summing every account that is neither holdings nor debt put a flat's value and each pocket a second time into that line.
+- **`usePortfolio` has no cash line**: it lists holdings and euro funds only. Its "Euros" line added up the current and savings accounts the Accounts page lists right above the positions, so the same money appeared twice on one screen; it also had no single account, so a sync of any of them had to be traced back through a list of ids to refresh the history. The euro fund of a PER or a synced assurance vie stays a line of its own: it is part of an investment account's value, not a bank balance.
 - **Prices are not persisted**: Live prices are only used for display. The DB `current_price` in `account_holding` is not updated — that still happens during sync.
 - **`useAccountHoldings` still exists**: The old hook is kept for the `usePortfolio` hook which fetches holdings for all accounts (portfolio view). Switching it to live prices would trigger many price API calls at once.
 - **No polling**: Prices refresh only on navigation (TanStack Query stale time of 2 min). There is no auto-refresh or polling interval.
@@ -144,7 +144,7 @@ For each past date, both `total` and `invested` are read from `balance_snapshot`
 
 - `AccountServiceTest.liveBalanceEur_usesBrokerPositionValue_whenLivePriceIsUnavailable`
 - `hooks.test.tsx` covers a crypto token and a stock sharing the `REG` symbol, in both `useHoldingsWithLivePrices` and `usePortfolio`
-- `hooks.test.tsx` keeps debts, property and SCPI out of the `usePortfolio` Euros line and counts a listed pocket once
+- `hooks.test.tsx` checks that `usePortfolio` adds no line for current or savings accounts, and that a PER's lines add up to its own total
 - Manual: navigate to a PEA/CT account, verify `/api/prices` call in network tab and live prices in table
 - Manual: navigate to a Crypto account, verify no `/api/prices` call
 - Manual: navigate to a checking/savings account, verify no `/api/prices` call

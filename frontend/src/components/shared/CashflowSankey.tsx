@@ -20,8 +20,8 @@ import {
  *
  * Recharts owns the layout: it clones the `node`/`link` elements we pass, injecting the
  * computed geometry (`x/y/width/height`, bezier control points) while preserving the extra
- * props we set (`t`, `nodes`). We render fully custom shapes so node colours come from the
- * category palette / semantic sentinels and links are tinted by their non-hub endpoint.
+ * props we set (`t`, `nodes`). We render fully custom shapes so node colours follow the money's
+ * role (`flowNodeColor`) and links are tinted by their non-hub endpoint.
  *
  * Node magnitudes live on the links, never the nodes, so the diagram and `FlowBars` can
  * never disagree — they read the same `{nodes, links}` the backend guarantees balanced.
@@ -222,33 +222,37 @@ function FlowDataTable({
     net: money.amount(flow.net),
   })
 
+  // The wrapper does the hiding: a table ignores sr-only's 1px width and height and keeps the size
+  // of its rows (364px tall in demo data), which stretched whatever scrolled around it.
   return (
-    <table className="sr-only">
-      <caption>{caption}</caption>
-      <thead>
-        <tr>
-          <th scope="col">{t('budget.flow.colDirection')}</th>
-          <th scope="col">{t('budget.flow.colName')}</th>
-          <th scope="col">{t('budget.flow.colAmount')}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {sources.map((bar, i) => (
-          <tr key={`in-${bar.node.key}-${i}`}>
-            <td>{t('budget.flow.inflows')}</td>
-            <td>{flowNodeLabel(bar.node, t, labelContext)}</td>
-            <td>{money.amount(bar.value)}</td>
+    <div className="sr-only">
+      <table>
+        <caption>{caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{t('budget.flow.colDirection')}</th>
+            <th scope="col">{t('budget.flow.colName')}</th>
+            <th scope="col">{t('budget.flow.colAmount')}</th>
           </tr>
-        ))}
-        {sinks.map((bar, i) => (
-          <tr key={`out-${bar.node.key}-${i}`}>
-            <td>{t('budget.flow.outflows')}</td>
-            <td>{flowNodeLabel(bar.node, t, labelContext)}</td>
-            <td>{money.amount(bar.value)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {sources.map((bar, i) => (
+            <tr key={`in-${bar.node.key}-${i}`}>
+              <td>{t('budget.flow.inflows')}</td>
+              <td>{flowNodeLabel(bar.node, t, labelContext)}</td>
+              <td>{money.amount(bar.value)}</td>
+            </tr>
+          ))}
+          {sinks.map((bar, i) => (
+            <tr key={`out-${bar.node.key}-${i}`}>
+              <td>{t('budget.flow.outflows')}</td>
+              <td>{flowNodeLabel(bar.node, t, labelContext)}</td>
+              <td>{money.amount(bar.value)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 

@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-12
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -93,25 +93,59 @@ Known gaps:
 
 ### Information architecture (`/budget/*`)
 
-A single `BudgetLayout` (segmented sub-nav on desktop, bottom bar on mobile — same pattern as
-`/setup`) owns an `<Outlet/>` over nested routes (`app/routes.tsx`, nav in
-`pages/budget/budget-nav.ts`):
+`BudgetLayout` puts an Astryx `TabList` of four link tabs under the page title (a `<nav>`, each tab
+a link to its own address; on a phone the strip scrolls sideways and keeps the current tab whole)
+over an `<Outlet/>` of nested routes (`app/routes.tsx`, tabs in `pages/budget/budget-nav.ts`):
 
-| Route | Page | Content |
-|-------|------|---------|
-| `/budget` (index) | `BudgetOverviewPage` | Hero "left to spend", mini-flow, Review banner (only if items), upcoming subscriptions, top categories |
-| `/budget/spending` | `SpendingPage` | Cashflow **flow diagram**: Sankey in a card ≥ 640px, Flow Bars below |
-| `/budget/spending/:categoryId` | `CategoryDetailPage` | Per-category drill: transactions with `MerchantAvatar` |
-| `/budget/subscriptions` | `SubscriptionsPage` | KPI strip (monthly recurring expenses / income, net of the next 30 days), recurring series **v2** with Detect / Add in the list header: auto-confirm note + runtime/price badges (`SubscriptionCard`), upcoming agenda, then the "recent changes" feed + undo (`ActivityFeed`) |
-| `/budget/envelopes` | `EnvelopesPage` | Envelopes + allocation; a parent envelope rolls up its whole subtree (M4) |
-| `/budget/review` | `ReviewPage` | Uncategorized inbox — **contextual, not a permanent destination** |
-| `/budget/settings` | `BudgetSettingsPage` | Category management, pay cycle, logo opt-in |
+| Tab | Route | Page | Content |
+|-----|-------|------|---------|
+| This month | `/budget` (index) | `BudgetOverviewPage` | Under the period navigator, the amount left (`OverviewTab`, see [This month](#this-month)), the link to the operations to classify, the four most used envelopes and the cycle's next dues; then where the money went (`SpendingSection`): the ranked category breakdown with its Cycle / Year choice, then the flow diagram, folded until opened (Sankey in a card ≥ 640px, Flow Bars below) |
+| | `/budget/spending/:categoryId` | `CategoryDetailPage` | Per-category drill: transactions with `MerchantAvatar`; the This month tab stays current |
+| Transactions | `/budget/transactions` | `BudgetTransactionsPage` | Every operation as a table (`OperationsTab`: cycle, year or dates, filters on one line, totals, the category changed in the row; see `transactions-global-view.md`), or with `?show=toReview` the ones still to categorize (`CategorizeTab`), chosen with a `SegmentedControl`; the tab carries their count |
+| Recurring | `/budget/subscriptions` | `SubscriptionsPage` | KPI strip (monthly recurring expenses / income, net of the next 30 days), recurring series **v2** with Detect / Add in the list header: auto-confirm note + runtime/price badges (`SubscriptionCard`), upcoming agenda, then the "recent changes" feed + undo (`ActivityFeed`) |
+| Envelopes | `/budget/envelopes` | `EnvelopesPage` | Envelopes + allocation; a parent envelope rolls up its whole subtree (M4) |
+
+The budget's own settings (pay cycle, logos, AI categorization, rules, categories: `ManageTab`) are
+the **Budget** section of Settings, `/settings?tab=budget`.
+
+The seven tabs of 1.1.0 became these four in the 2026-12 redesign. Their old addresses redirect,
+keeping any `#anchor` (`app/KeepHashRedirect.tsx`), so bookmarks and the links in older release notes
+still land: `/budget/spending` → `/budget`, `/budget/review` → `/budget/transactions?show=toReview`,
+`/budget/settings#rules` → `/settings?tab=budget#rules`.
 
 > The drill route is keyed by **`categoryId`, not slug**: user-created categories have no slug
 > (only seeded defaults do), so the id is the only reliable identifier.
 
-Apple principle: **Review is a nudge, not a tab**. It surfaces as a banner on the Overview only
-when there are items to correct; in the ideal "grandmother" case there is nothing to review.
+Apple principle: **Review is a nudge, not a tab**. The count rides on the Transactions tab, the home
+page's to-do list and the This month link to the filter, and in the ideal "grandmother" case
+there is nothing to review.
+
+### This month
+
+The tab opens on one figure, the **amount left** (« Reste à vivre »): what the member will still have
+on the cycle's last day once the dues they know of are paid. `monthOutlook` in
+`pages/budget/month-outlook.ts` adds it up from the cycle's flow (`/cashflow/flow`) and the recurring
+calendar (`/recurring/calendar`):
+
+```
+left so far = income − expenses − (saved − withdrawn) − (sent to other accounts − received from them)
+left at end = left so far + Σ signed recurring dues from today to the cycle's last day
+```
+
+`left so far` is the flow diagram's unspent (or shortfall) node, so the figure and the diagram below
+it never disagree. The parts are listed under the figure, each with its sign; a part that is zero
+(nothing saved, nothing sent out) is left out. A past cycle has no dues ahead: it shows what was left
+on its last day, and the envelopes and dues cards make way for a note. The home page's This month
+card reads the same `useMonthOutlook`, so both pages give one amount.
+
+- **Envelopes**: the four with the highest share spent, green while they hold, red once overspent,
+  each saying what is left or by how much it is overspent; the link opens the Envelopes tab.
+- **Dues**: the recurring payments and income still due this cycle, by date, six at most. The
+  dividends expected by the cycle's end that count in the budget (`countsInBudget`) get one line
+  under them, with a help note: they are gross estimates, often paid into a brokerage account, so
+  they stay out of the amount left.
+- The savings stock and the 60-day capital income card of 1.3 are gone from this tab: the stock is a
+  balance, not money of the month, and lives on Accounts; dividends have their line under the dues.
 
 ### Zero-config categorization
 
@@ -194,6 +228,12 @@ left untouched.
 
 ### Cashflow flow diagram (Sankey)
 
+- Cashflow, the diagram, spending totals and allocation read only the account, date, amount,
+  currency, category and external ID of each movement. The external ID links mirrored trade
+  legs. Convert and round each foreign amount before summing to preserve the cents. Detail
+  views and recurring detection still read complete transactions.
+- Allocation loads positions together for the eligible accounts. It prices each account at
+  most once, when the pocket rules need its value.
 - **`CashflowFlowService`** (`backend-rs/src/budget/flow.rs`) — aggregates income sources
   → a central **hub** → sinks into a node/link graph, excluding `TRANSFER` from income/expense
   exactly as `CashflowService` does (so `income`/`expense`/`net` still equal the cashflow totals).
@@ -211,13 +251,15 @@ left untouched.
       **`TRANSFER_OUT`** sink (`__transfer_out__`, "Transferred out"); `ext < 0` → **`TRANSFER_IN`**
       source (`__transfer_in__`, "Transferred in"). This covers a transfer to/from an account Picsou
       does not see (e.g. an external Livret). It is deliberately *not* called savings — we can't know.
-    - **Trade Republic trades** have a non-transfer cash leg (`<externalId>_cash`) already
-      counted as spending for a buy or income for a sale, and a mirrored investment transfer
-      leg (`<externalId>_inv`). When both matching legs are present in the period, the investment
-      leg is excluded from both the per-account and external transfer sums, so the trade is
-      counted once and does not invent an external transfer. Matching requires Trade Republic
-      accounts, the same external-id stem and date, and exactly opposite amounts. An unmatched
-      investment leg keeps the normal transfer treatment; no counterparty is inferred.
+    - **Trade Republic trades** book both the cash leg (`<externalId>_cash`) and the mirrored
+      investment leg (`<externalId>_inv`) under `investissement` (`TRANSFER`), so buys and sales
+      stay out of spending/income, cancel out in external transfers, and appear as `SAVINGS` or
+      `WITHDRAWAL` on the target investment account. As a safety net, if a member manually
+      reclassifies a `_cash` leg out of `TRANSFER`, `trade_republic_cash_legs` /
+      `consume_mirrored_leg` excludes its matching `_inv` transfer leg (same Trade Republic
+      provider, external-id stem, date, and opposite amount) from both per-account and external
+      transfer sums so the trade is counted once and never invents an external transfer. An
+      unmatched investment leg keeps the normal transfer treatment; no counterparty is inferred.
   - **Sources**: income categories, `WITHDRAWAL` nodes (largest first), `TRANSFER_IN`, then a
     **`SHORTFALL`** source (`__shortfall__`, "taken from balance") when `out > in`.
   - **Sinks**: expense categories (top 8 + rollup), `SAVINGS` nodes (largest first), `TRANSFER_OUT`,
@@ -245,8 +287,18 @@ left untouched.
   - `GET /api/cashflow/flow?period=` → `CashflowFlowResponse` (nodes + links) — `CashflowController`.
   - `GET /api/spending/by-category?period=` → ranked expense list — `SpendingController`.
   - `GET /api/spending/category/{categoryId}?period=` → per-category drill — `SpendingController`.
-- **Frontend**: `CashflowSankey` measures its card with a `ResizeObserver` and draws the Recharts
-  `Sankey` (OKLCH `--chart-*` tokens) only when it is at least 640px wide: two 200px label columns
+- **Frontend**: the diagram's card is folded until the member opens it (« Afficher le diagramme »),
+  and stays open on that device afterwards (`picsou.budget.flowOpen` in `localStorage`): the
+  breakdown above answers where the money went. The year's money in, money out and net show above
+  the diagram on Year only; on Cycle the amount left at the top of the tab already breaks them
+  down. The « Inclure l'épargne et les virements » switch appears when the period has any.
+  Nodes take the money's role, not their category's colour (`flowNodeColor`): green for income,
+  savings and money left, a lighter green for money taken back from savings or received from other
+  accounts, mid grey for spending and money sent elsewhere, red only for a shortfall. Every node is
+  named beside it, so category hues would add colour without meaning. The breakdown's bars are one
+  green too, the uncategorized remainder grey.
+  `CashflowSankey` measures its card with a `ResizeObserver` and draws the Recharts
+  `Sankey` only when it is at least 640px wide: two 200px label columns
   plus a 240px diagram. A narrower card (phones, or a 768px window with the sidebar open, about
   392px) gets `FlowBars` (envelope-style progress bars) instead; with less room than the label
   columns Recharts would lay the columns out right to left. Pure mapping logic lives in
@@ -257,14 +309,30 @@ left untouched.
   squeeze the nodes, and the labels, to nothing. The `FlowBars` sink list is titled "Income allocation"
   ("Répartition du revenu"), not "Out": it also holds savings, transfers and money left unspent, so it
   must not share a label with the expense KPI. When `hasTransferMovements(flow)` is true,
-  `SpendingPage` shows a "Savings and transfers" switch in the diagram card header (default on);
+  `SpendingSection` shows a "Savings and transfers" switch in the diagram card header (default on);
   turning it off projects the graph client-side onto income and expenses only (`flowWithoutTransfers`,
   re-balanced with the backend's exact `net` via `SHORTFALL` or `UNSPENT` while preserving
   `__expense_more__` order) without refetching, and keeps the switch visible on transfers-only periods
   so the user can turn it back on.
-- **`MerchantAvatar`** (`components/shared/MerchantAvatar.tsx`) — initial-monogram with a
-  **deterministic colour derived from the name**, fully offline; switches to a proxied `<img>` only
-  when `logo_fetch_enabled` (M5). Used across every transaction list.
+- **Narrow cards never cut a name or an amount.** An envelope card keeps the category name alone in
+  its header (up to two lines) and puts the remaining amount after the spent / limit pair under the
+  bar: side by side from a 23rem card, stacked below that, so every card of a grid row has the same
+  layout. A spending-breakdown row lets its transaction count drop under the name, and the allocation
+  legend puts share and amount under the asset class on a card narrower than 20rem. The allocation
+  donut, like the dashboard's, sets its radii as a share of the chart box, so a two-column card at
+  768px shrinks the ring instead of clipping it. Grids take their columns from the tab's width, not
+  the screen's, since the sidebar takes 300px of it: the parts of the amount left are a receipt (one
+  line each, amount at the end) below a 40rem card, three columns from there (two for four parts)
+  and one row from 56rem, on a subgrid so the amounts stay level when a label wraps; the envelopes
+  and dues cards sit side by side from 48rem; the recurring KPI strip three from 36rem (with "per month" wrapping under a
+  long amount), and a to-categorize row puts its controls beside the title only from a 54rem list.
+  `e2e/narrow-cards.spec.ts` checks these at 360, 768 and 1024px, with a check that no text in the
+  page is cut by its card or drawn over other text.
+- **`MerchantAvatar`** (`components/shared/MerchantAvatar.tsx`) — initial monogram on a **neutral
+  grey tile** (`--color-background-gray`, visible on a card in both themes), fully offline; switches
+  to a proxied `<img>` only when `logo_fetch_enabled` (M5). Used across every transaction list. A
+  hue hashed from the name used to tint each tile: a list of operations showed a dozen unrelated
+  colours that read as categories.
 
 ### Internal transfer pairing
 
@@ -345,6 +413,9 @@ unmount). Since M6 the anchor is **shared and persisted**:
 - The anchor is backed by `sessionStorage` (key `picsou_budget_anchor`), so it survives tab
   switches within the same browser session and is restored on reload.
 - URL `?anchor=` query-param sync is a future enhancement (out of scope).
+- On the This month tab one navigator, above the recap, moves the anchor for the whole page. The
+  spending section's Cycle / Year choice reads the same anchor (Year means the year to date up to
+  that cycle) and never resets it; a category page, which has its own navigator, still does.
 
 ### Sub-categories (the category tree)
 
@@ -363,7 +434,7 @@ single rule is what keeps every total honest.
   `ON DELETE SET NULL`, so deleting a parent re-roots its children rather than cascade-deleting them.
 - **The spending breakdown stays leaf-based** (`CashflowFlowService.spendingByCategory`). The server
   aggregates **strictly per leaf** and annotates each row with `parentId/parentName/parentColor`; the
-  **client** (`SpendingPage.buildDisplay`) groups leaves under their parent and ranks each group at
+  **client** (`SpendingSection.buildDisplay`) groups leaves under their parent and ranks each group at
   its rolled-up total. There is exactly one row per leaf, so no euro is ever counted under both a
   parent and a child — this is the double-counting firewall.
 - **Parent drill** (`CashflowFlowService.categoryDetail`, `pages/budget/CategoryDetailPage.tsx`) is
@@ -427,6 +498,14 @@ silently**, with a safety net so silent ≠ unexplained.
   (Apple principle — no permanent review chore). Both are mobile-responsive via `flex-wrap`. New
   TanStack hooks `useRecurringActivity` / `useUndoRecurring` invalidate `['budget','activity']`
   (also swept by `useDetectRecurring`).
+- **Editing a series**: the card's overflow menu has **Edit**, which opens `RecurringForm` (the same
+  dialog as Add) filled with the series. Saving sends `PUT /api/recurring/{id}` with every editable
+  field: the backend replaces label, counterparty, amount, cadence, next due date and category, so
+  an emptied field is sent absent and cleared. The status is left as it was. The form is mounted
+  only while open, so it always starts from the series as listed, and it keeps an archived
+  category listed when the series still points at one. With hidden amounts, the edit dialog
+  keeps the saved amount out of the input until you reveal it. You can edit other fields
+  without revealing the amount. Closing the form resets the reveal for the next edit.
 - **Recurring page layout (1.2.2 redesign)**: a three-card KPI strip on top, computed client-side
   by `pages/budget/recurring-summary.ts` — monthly totals normalise each cadence to a month and
   count only `CONFIRMED` series that are not `STALE` (the same set the upcoming calendar projects);
@@ -441,9 +520,10 @@ silently**, with a safety net so silent ≠ unexplained.
 
 Logos are a purely cosmetic, **off-by-default** layer over the offline `MerchantAvatar` monogram and
 bank institution icons — they **never feed categorization** (ADR
-[2026-06-09](../decisions/2026-06-09-merchant-kb-and-budget-ia.md)). The switch is surfaced in both
-**Settings → Appearance** and **Budget → Manage** because the same `budget_settings.logo_fetch_enabled`
-flag governs both merchant logos and bank/institution logos. When a member flips
+[2026-06-09](../decisions/2026-06-09-merchant-kb-and-budget-ia.md)). The switch lives in the
+budget preferences, in the **Budget** section of Settings, and the one
+`budget_settings.logo_fetch_enabled` flag governs both merchant logos and bank/institution logos. It
+was also in Appearance until the 2026-12 redesign; one place is enough for one flag. When a member flips
 `budget_settings.logo_fetch_enabled`, `MerchantAvatar` points its `<img>` at the
 proxy and still falls back to the monogram on any load error, so a disabled or broken proxy is
 visually indistinguishable from "this brand has no logo".
@@ -500,7 +580,7 @@ overlap guard added in M4): `Budget.java` + `BudgetService` + `BudgetController`
 
 **Sub-categories** (M4): `backend-rs/src/ledger/model.rs` (`parentId` self-FK), `CategoryService.java`
 (tree invariants, archive cascade), `CashflowFlowService` (leaf-based annotation + parent drill),
-`BudgetService` (rollup); frontend `pages/budget/{ManageTab,SpendingPage,CategoryDetailPage,EnvelopesTab}.tsx`.
+`BudgetService` (rollup); frontend `pages/budget/{ManageTab,SpendingSection,CategoryDetailPage,EnvelopesTab}.tsx`.
 
 **Opt-in logos** (M5): `MerchantLogoPort.java`, `DuckDuckGoLogoProvider.java`,
 `backend-rs/src/budget/logos.rs` (TTL cache), `backend-rs/src/budget/logos.rs`
@@ -514,7 +594,8 @@ overlap guard added in M4): `Budget.java` + `BudgetService` + `BudgetController`
 `budget-meta.ts` (runtime/activity lookups); `lib/bank-label.ts` (display-only label cleanup);
 `features/budget/{api,hooks}.ts` (TanStack Query, cascade invalidations rooted at `['budget']`);
 `components/shared/{MerchantAvatar,CashflowSankey,FlowBars,flow-utils}.ts(x)`;
-`pages/settings/SettingsPage.tsx` (Appearance brand & bank logos switch);
+`pages/settings/SettingsPage.tsx` (the Budget section, hosting `ManageTab`);
+`app/KeepHashRedirect.tsx` (the former tab addresses);
 `types/api.ts`; demo mocks in `demo/data/budget.ts` + `demo/index.ts`.
 
 ### Flow
@@ -649,7 +730,16 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 - `MerchantLogoServiceTest` — per-brand TTL cache, hits/misses cached separately, opt-in gate lives
   in the controller (not the service), graceful empty on a failing provider
 - Frontend: `flow-utils.test.ts`, `MerchantAvatar.test.tsx`, `features/budget` hooks via
-  `make test-frontend`
+  `make test-frontend`; the tabs in `budget-nav.test.ts` and `BudgetLayout.test.tsx` (links, current
+  tab on a category, the count and what a screen reader hears), the former addresses in
+  `KeepHashRedirect.test.tsx` and `app/routes.test.tsx`, the to-classify filter in
+  `BudgetTransactionsPage.test.tsx`, the month page in `BudgetOverviewPage.test.tsx`,
+  `OverviewTab.test.tsx` (the amount left and its parts, past cycles, dues, dividends line,
+  envelopes), `month-outlook.test.ts` (the sum, the dues window, rounding) and
+  `SpendingSection.test.tsx` (breakdown first, one green for every category, Year without moving
+  the anchor, the diagram folded then remembered open, the year's totals on Year only), the role
+  colours in `flow-utils.test.ts`; in the browser,
+  `e2e/mobile-layout.spec.ts` keeps the current tab whole at 375px after the count arrives
 - **`BudgetSeedWriteOnReadPostgresTest`** — the one Testcontainers integration test (real Postgres
   16, self-skips without Docker): seeding/recategorizing from a read-only caller must escape via
   `REQUIRES_NEW`, a write-on-read trap H2 masks but Postgres rejects with SQLSTATE `25006`. See

@@ -19,10 +19,10 @@ pub struct Keys {
 pub fn keys() -> &'static Keys {
     static KEYS: OnceLock<Keys> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let key = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).expect("rsa key");
+        let key = rsa::PrivateKey::new(&mut rand::rngs::SysRng, 2048).expect("rsa key");
         Keys {
             private_pem: key.to_pkcs8_pem(LineEnding::LF).expect("pem").to_string(),
-            public_pem: rsa::RsaPublicKey::from(&key)
+            public_pem: rsa::PublicKey::from(&key)
                 .to_public_key_pem(LineEnding::LF)
                 .expect("public pem"),
         }

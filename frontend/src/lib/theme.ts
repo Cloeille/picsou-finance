@@ -6,13 +6,13 @@ export function getStoredTheme(): Theme {
 
 export function applyTheme(theme: Theme) {
   const root = document.documentElement
-  if (theme === 'dark') {
-    root.classList.add('dark')
-  } else if (theme === 'light') {
-    root.classList.remove('dark')
-  } else {
-    root.classList.toggle('dark', window.matchMedia('(prefers-color-scheme: dark)').matches)
-  }
+  const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  root.classList.toggle('dark', dark)
+  // Astryx reads the mode from `data-theme` on <html>: its reset gives a root without one
+  // `color-scheme: light dark`, which draws native controls dark on a light page under a dark
+  // OS. The root Theme (app/providers.tsx) writes it too once React renders; public/theme-init.js
+  // writes it before the first paint.
+  root.dataset.theme = dark ? 'dark' : 'light'
   localStorage.setItem('theme', theme)
 }
 

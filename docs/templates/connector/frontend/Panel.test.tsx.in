@@ -1,0 +1,26 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+
+const post = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/api-client', () => ({
+  api: { get: async () => ({ data: { isActive: false, syncStatus: 'IDLE' } }), post },
+}))
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+
+const { @type@Panel } = await import('./Panel')
+
+it('keeps leading zeroes and sends only the pending process and code on confirmation', async () => {
+  post.mockResolvedValueOnce({ data: { processId: 'example', mfaRequired: true, mfaType: 'SMS' } })
+    .mockResolvedValueOnce({ data: { isActive: true, syncStatus: 'QUEUED' } })
+  render(<QueryClientProvider client={new QueryClient()}><@type@Panel /></QueryClientProvider>)
+  fireEvent.change(await screen.findByLabelText('sync.@id@.login'), { target: { value: 'fixture' } })
+  fireEvent.change(screen.getByLabelText('sync.@id@.password'), { target: { value: 'example' } })
+  fireEvent.click(screen.getByText('sync.@id@.connect'))
+  fireEvent.change(await screen.findByLabelText('sync.@id@.otpCode'), { target: { value: '001234' } })
+  fireEvent.click(screen.getByText('sync.@id@.validate'))
+  await waitFor(() => expect(post).toHaveBeenLastCalledWith('/@slug@/auth/complete', {
+    processId: 'example', code: '001234',
+  }))
+  expect(post).toHaveBeenCalledTimes(2)
+})

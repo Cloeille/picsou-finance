@@ -243,6 +243,52 @@ describe('ArchiveExportCard', () => {
     expect(within(opened).getByText(en.settings.archive.title)).toBeInTheDocument()
   })
 
+  it('starts with empty credentials even when reopened immediately', async () => {
+    mount(<ArchiveExportCard />)
+    const open = screen.getByRole('button', { name: en.settings.archive.button })
+    fireEvent.click(open)
+    await fillPassphrases()
+    fireEvent.change(screen.getByLabelText(en.settings.currentPassword), { target: { value: 'sample' } })
+    fireEvent.click(within(dialog()).getByRole('button', { name: en.settings.mfaCancel }))
+    fireEvent.click(open)
+
+    expect(screen.getByLabelText(en.settings.archive.passphraseLabel)).toHaveValue('')
+    expect(screen.getByLabelText(en.settings.archive.confirmationLabel)).toHaveValue('')
+    expect(screen.getByLabelText(en.settings.currentPassword)).toHaveValue('')
+    expect(downloadButton()).toBeDisabled()
+  })
+
+  it('uses the IdP confirmation for the returning dialog only', async () => {
+    api.getSignInMethods.mockResolvedValue(PASSWORDLESS)
+    mount(<ArchiveExportCard />, '/settings?resume=archive')
+    await fillPassphrases()
+    fireEvent.click(within(dialog()).getByRole('button', { name: en.settings.mfaCancel }))
+    fireEvent.click(screen.getByRole('button', { name: en.settings.archive.button }))
+
+    expect(screen.queryByLabelText(en.settings.archive.passphraseLabel)).not.toBeInTheDocument()
+    expect(within(dialog()).getByRole('button', { name: /Zitadel/ })).toBeInTheDocument()
+  })
+
+  it('does not close a new form when the previous download finishes', async () => {
+    let finish!: () => void
+    api.downloadArchive.mockReturnValueOnce(new Promise(resolve => {
+      finish = () => resolve({ blob: new Blob(['x']), filename: 'test.picsou-archive' })
+    }))
+    mount(<ArchiveExportCard />)
+    const open = screen.getByRole('button', { name: en.settings.archive.button })
+    fireEvent.click(open)
+    await fillPassphrases()
+    fireEvent.change(screen.getByLabelText(en.settings.currentPassword), { target: { value: 'sample' } })
+    fireEvent.click(downloadButton())
+    await waitFor(() => expect(api.downloadArchive).toHaveBeenCalledOnce())
+    fireEvent.click(within(dialog()).getByRole('button', { name: en.settings.mfaCancel }))
+    fireEvent.click(open)
+    await fillPassphrases('a different passphrase')
+    finish()
+    await waitFor(() => expect(api.triggerBlobDownload).toHaveBeenCalledOnce())
+    expect(screen.getByLabelText(en.settings.archive.passphraseLabel)).toHaveValue('a different passphrase')
+  })
+
   it('reopens on the form after the IdP round trip (resume=archive)', async () => {
     api.getSignInMethods.mockResolvedValue(PASSWORDLESS)
     mount(<ArchiveExportCard />, '/settings?resume=archive')

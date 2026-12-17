@@ -1,6 +1,6 @@
 # Feature: Desktop app
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-14
 
 ## Opening the unsigned desktop app (macOS Gatekeeper & Windows SmartScreen)
 
@@ -32,6 +32,11 @@ Picsou is a free, open-source, self-hosted project and does not yet pay for an A
 
 - **AppImage**: make the file executable (`chmod +x Picsou*.AppImage`) and run it.
 - **Debian / Ubuntu (`.deb`)**: install with `sudo apt install ./Picsou_*.deb`.
+
+The Linux shell uses GTK 3 and WebKitGTK 4.1. Tauri 2.13 updates their Rust bindings so
+the window and tray use a version of the `glib` crate that fixes
+[RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html).
+The desktop release tests check every copy in `desktop/src-tauri/Cargo.lock`.
 
 ## Context
 
@@ -167,6 +172,15 @@ no external database process, and no bundled PostgreSQL server.
   bridge), including when the disconnect lands while the window is still opening; a status poll
   that arrives after the disconnect answers `AUTH_ATTEMPT_EXPIRED` and starts no sync. A WebView
   `processId` is refused by `POST /api/bnp/auth/complete` and stays usable by its own window.
+- On a later read, BNP Paribas and Hello bank! can return a cookie renewal after
+  the session check, and Amex after the balance is parsed. The bridge keeps
+  the original cookie scope. A subsequent collection failure can return
+  `sessionState` and `collectionError` without any accounts. The backend
+  encrypts the renewal independently from the failed import.
+  Revolut keeps its cookies in memory. A successful refresh updates the
+  current session before harvesting accounts. A failed refresh stops the
+  read. A temporary outage leaves the session available for another sync.
+  Disconnecting or signing in again supersedes an in-flight response.
 - **Remaining Chromium sidecars** (amundi, banque-populaire, bourse-direct, caisse-epargne, corum,
   fortuneo, lbp, tr): `fetch_runtime.py` bundles `runtime/python/` (python-build-standalone,
   SHA-256 checked, Tk/IDLE/pip/headers trimmed, `bin/python3` flattened) and `runtime/sidecars/`
@@ -296,6 +310,8 @@ every 6 h, and offers "Install Picsou x.y.z" in the tray **and** inside the main
   purpose. CI (`test_desktop_release.py`) and `make release` (`desktop_release.py check-versions`)
   keep `frontend/package.json` and both Rust crates aligned on `main`, so local `make desktop`
   builds do not fall behind installed releases and trigger the downgrade guard.
+- CI transfers the compressed installers and updater archives between jobs without a
+  second compression pass. The release build profile and signing process stay the same.
 - Before uploading, the `publish` job copies each installer to a version-less name
   (`Picsou-macOS-arm64.dmg`, `Picsou-Windows-x64.exe`, `Picsou-Linux-x64.AppImage`, with no `.sig`
   file) while leaving the versioned files and `latest.json` untouched. The direct download links in

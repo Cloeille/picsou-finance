@@ -103,7 +103,7 @@ Don't:
   patterns. The helper uses `indexOf('{') + slice + JSON.parse` for that reason.
 
 Status-to-message mapping (as in `formatTrAuthError` in `lib/errors.ts` and
-`formatError` in `BoursoPanel.tsx`) must happen **before** the helper — only the unmapped tail
+`formatSidecarError` in `features/sync/sidecar-errors.ts`) must happen **before** the helper — only the unmapped tail
 should fall through. Those formatters read the status/detail through the typed
 `unknown`-safe accessors `getErrorStatus(err): number | undefined` and
 `getErrorDetail(err): string | undefined` (same file) — never an inline

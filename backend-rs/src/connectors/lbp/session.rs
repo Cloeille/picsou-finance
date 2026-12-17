@@ -22,6 +22,7 @@ struct Row {
     sync_status: String,
     last_sync_started_at: Option<DateTime<Utc>>,
     last_sync_completed_at: Option<DateTime<Utc>>,
+    last_successful_sync_at: Option<DateTime<Utc>>,
     last_sync_error: Option<String>,
     unsupported_products: Option<String>,
 }
@@ -40,6 +41,7 @@ pub struct LbpSession {
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     /// JSON array of {externalId, familyCode}.
     pub unsupported_products: Option<String>,
@@ -72,6 +74,7 @@ impl TryFrom<Row> for LbpSession {
             sync_status: row.sync_status.parse().map_err(decode)?,
             last_sync_started_at: row.last_sync_started_at,
             last_sync_completed_at: row.last_sync_completed_at,
+            last_successful_sync_at: row.last_successful_sync_at,
             last_sync_error: row
                 .last_sync_error
                 .map(|code| {
@@ -136,6 +139,9 @@ impl LbpSession {
         }
         self.sync_status = SidecarSyncStatus::Success;
         self.last_validated_at = Some(completed_at);
+        // This timestamp advances only with the account commit. A later
+        // failure or a session renewal only describes that later attempt.
+        self.last_successful_sync_at = Some(completed_at);
         self.last_sync_completed_at = Some(completed_at);
         self.last_sync_error = None;
         Ok(())
@@ -159,10 +165,7 @@ impl LbpSession {
         self.last_sync_error = Some(code);
         // No password is kept, so a session the bank rejected or Picsou cannot read is dead; a
         // transient failure leaves it usable.
-        if matches!(
-            code,
-            SidecarErrorCode::SessionExpired | SidecarErrorCode::InvalidSessionState
-        ) {
+        if SidecarBank::Lbp.ends_session(code) {
             self.active = false;
         }
         Ok(())
@@ -170,7 +173,7 @@ impl LbpSession {
 }
 
 const COLUMNS: &str = "id, member_id, session_state, encrypted_identifier, last_validated_at, is_active, \
-    sync_status, last_sync_started_at, last_sync_completed_at, last_sync_error, unsupported_products";
+    sync_status, last_sync_started_at, last_sync_completed_at, last_successful_sync_at, last_sync_error, unsupported_products";
 
 fn decode(row: Option<Row>) -> sqlx::Result<Option<LbpSession>> {
     row.map(LbpSession::try_from).transpose()
@@ -250,7 +253,7 @@ pub async fn save<'e>(
     db::query(
         "UPDATE lbp_session SET session_state = $2, encrypted_identifier = $3, last_validated_at = $4, \
          is_active = $5, sync_status = $6, last_sync_started_at = $7, last_sync_completed_at = $8, \
-         last_sync_error = $9, unsupported_products = $10, updated_at = $11 WHERE id = $1",
+         last_sync_error = $9, unsupported_products = $10, updated_at = $11, last_successful_sync_at = $12 WHERE id = $1",
     )
     .bind(session.id)
     .bind(&session.session_state)
@@ -263,6 +266,7 @@ pub async fn save<'e>(
     .bind(session.last_sync_error.map(SidecarErrorCode::as_str))
     .bind(&session.unsupported_products)
     .bind(now)
+    .bind(session.last_successful_sync_at)
     .execute(db)
     .await?;
     Ok(())
@@ -311,6 +315,7 @@ mod tests {
             sync_status: SidecarSyncStatus::Idle,
             last_sync_started_at: None,
             last_sync_completed_at: None,
+            last_successful_sync_at: None,
             last_sync_error: None,
             unsupported_products: None,
         }

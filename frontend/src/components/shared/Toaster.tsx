@@ -34,6 +34,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--border-radius": "var(--radius)",
         } as React.CSSProperties
       }
+      // Above the tab bar of phones and tablets: see --picsou-toast-bottom in index.css.
+      offset={{ bottom: 'var(--picsou-toast-bottom)' }}
+      mobileOffset={{ bottom: 'var(--picsou-toast-bottom-phone)' }}
       toastOptions={{
         classNames: {
           toast: "cn-toast",

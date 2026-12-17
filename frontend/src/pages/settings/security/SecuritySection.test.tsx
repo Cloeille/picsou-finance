@@ -48,6 +48,9 @@ const api = vi.hoisted(() => ({
   submitSsoStart: vi.fn(),
   download: vi.fn(),
   getMfaStatus: vi.fn(),
+  enrollInit: vi.fn(),
+  enrollVerify: vi.fn(),
+  regenerateRecoveryCodes: vi.fn(),
 }))
 vi.mock('@/features/sso/api', () => ({ ssoApi: api }))
 vi.mock('@/features/auth/api', () => ({ authApi: { refresh: api.refresh } }))
@@ -57,6 +60,9 @@ vi.mock('@/lib/download', () => ({ triggerBlobDownload: vi.fn() }))
 vi.mock('@/features/mfa/api', () => ({
   mfaApi: {
     getStatus: api.getMfaStatus,
+    enrollInit: api.enrollInit,
+    enrollVerify: api.enrollVerify,
+    regenerateRecoveryCodes: api.regenerateRecoveryCodes,
     listSessions: () => Promise.resolve([]),
   },
 }))
@@ -229,6 +235,76 @@ describe('SecuritySection', () => {
       reAuth: { password: 's3cret' },
       includeBalanceSnapshots: false,
     })
+  })
+
+  it.each([
+    [en.settings.exportButton, false],
+    [en.settings.mfaEnable, false],
+    [en.settings.mfaDisable, true],
+    [en.settings.mfaRegenerate, true],
+  ] as const)('clears the password when reopening %s immediately', async (name, enabled) => {
+    api.getMfaStatus.mockResolvedValue({ enabled, remainingRecoveryCodes: 0 })
+    renderSection('/settings', WITH_PASSWORD)
+    const open = await screen.findByRole('button', { name })
+    fireEvent.click(open)
+    const password = await screen.findByLabelText(en.settings.currentPassword)
+    fireEvent.change(password, { target: { value: 'sample' } })
+    expect(password).toHaveValue('sample')
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    fireEvent.click(open)
+    expect(screen.getByLabelText(en.settings.currentPassword)).toHaveValue('')
+  })
+
+  it.each(['enroll', 'regenerate'])('keeps one-time codes visible until acknowledged (%s)', async flow => {
+    const enroll = flow === 'enroll'
+    const pending = deferred()
+    const issue = enroll ? api.enrollVerify : api.regenerateRecoveryCodes
+    issue.mockReturnValue(pending.promise)
+    api.getMfaStatus.mockResolvedValue({ enabled: !enroll, remainingRecoveryCodes: 0 })
+    api.enrollInit.mockResolvedValue({ qrCodeDataUri: 'data:,test', secret: 'example' })
+    renderSection('/settings', WITH_PASSWORD)
+    const open = await screen.findByRole('button', { name: enroll ? en.settings.mfaEnable : en.settings.mfaRegenerate })
+    fireEvent.click(open)
+    const dialog = screen.getByRole('dialog')
+    const button = (name: string) => within(dialog).getByRole('button', { name })
+    fireEvent.change(within(dialog).getByLabelText(en.settings.currentPassword), { target: { value: 'sample' } })
+    if (enroll) {
+      fireEvent.click(button(en.settings.mfaContinue))
+      fireEvent.click(await within(dialog).findByRole('button', { name: en.settings.mfaNext }))
+    }
+    fireEvent.change(within(dialog).getByLabelText(en.auth.mfaCodeLabel), { target: { value: '123456' } })
+    fireEvent.click(button(enroll ? en.settings.mfaConfirm : en.settings.mfaRegenerate))
+    await waitFor(() => expect(issue).toHaveBeenCalledOnce())
+
+    expect(button(enroll ? en.settings.mfaPrevious : en.settings.mfaCancel)).toBeDisabled()
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    fireEvent.pointerDown(document.body, { button: 0 })
+    expect(dialog).toBeInTheDocument()
+    pending.resolve({ recoveryCodes: ['example-code'] })
+    expect(await within(dialog).findByText('example-code')).toBeInTheDocument()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(button(en.settings.mfaDone)).toBeDisabled()
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    fireEvent.click(button(en.settings.mfaDone))
+    expect(dialog).not.toBeInTheDocument()
+    fireEvent.click(open)
+    expect(screen.queryByText('example-code')).not.toBeInTheDocument()
+    expect(screen.getByLabelText(en.settings.currentPassword)).toHaveValue('')
+  })
+
+  it('lets the user cancel again if recovery code generation fails', async () => {
+    api.getMfaStatus.mockResolvedValue({ enabled: true, remainingRecoveryCodes: 0 })
+    api.regenerateRecoveryCodes.mockRejectedValue(apiError(400))
+    renderSection('/settings', WITH_PASSWORD)
+    fireEvent.click(await screen.findByRole('button', { name: en.settings.mfaRegenerate }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText(en.settings.currentPassword), { target: { value: 'sample' } })
+    fireEvent.change(within(dialog).getByLabelText(en.auth.mfaCodeLabel), { target: { value: '123456' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: en.settings.mfaRegenerate }))
+    expect(await within(dialog).findByText(en.auth.mfaInvalidCode)).toBeInTheDocument()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(dialog).not.toBeInTheDocument()
   })
 
   it('shows why the export cannot be confirmed instead of asking for a password', async () => {

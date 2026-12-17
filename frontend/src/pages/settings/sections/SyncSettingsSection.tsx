@@ -53,7 +53,7 @@ export function SyncSettingsSection({ isAdmin }: { isAdmin: boolean }) {
         <Link to="/sync" state={buildBackState(location)} className={CARD_CLASS}>
           <CardBody
             icon={<PlugsConnected className="size-5" aria-hidden="true" />}
-            title={t('settings.sync.connections')}
+            title={t('sync.connections')}
             description={t('settings.sync.connectionsDescription')}
           />
         </Link>

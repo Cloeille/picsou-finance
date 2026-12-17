@@ -20,7 +20,7 @@ vi.mock('@/features/budget/hooks', () => ({
   useBudgetSettings: () => ({ data: { cycleStartDay: 1 } }),
   useCategoryDetail: hooks.useCategoryDetail,
   useCategories: () => ({ data: [] }),
-  useCategorize: () => ({ mutate: vi.fn(), isPending: false }),
+  useCategorizeMany: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useMerchantLogoUrl: () => () => null,
 }))
 
@@ -65,12 +65,12 @@ describe('CategoryDetailPage back control', () => {
     })
   })
 
-  it('links back to /budget/spending with common.back in the loaded state', () => {
+  it('links back to the month tab (/budget) with common.back in the loaded state', () => {
     renderPage()
 
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute(
       'href',
-      '/budget/spending',
+      '/budget',
     )
   })
 
@@ -86,7 +86,7 @@ describe('CategoryDetailPage back control', () => {
 
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute(
       'href',
-      '/budget/spending',
+      '/budget',
     )
   })
 
@@ -102,7 +102,7 @@ describe('CategoryDetailPage back control', () => {
 
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute(
       'href',
-      '/budget/spending',
+      '/budget',
     )
     expect(screen.getByText('budget.detail.error')).toBeInTheDocument()
   })
@@ -112,7 +112,7 @@ describe('CategoryDetailPage back control', () => {
 
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute(
       'href',
-      '/budget/spending',
+      '/budget',
     )
     expect(screen.getByText('budget.detail.notFound')).toBeInTheDocument()
   })

@@ -27,7 +27,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException
-from picsou_sidecar import PendingStore, safe
+from picsou_sidecar import PendingStore, safe, upstream_unavailable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .forms import Form, field_names, find_form, html_text, parse_forms
@@ -342,9 +342,9 @@ async def fetch_page(site: Site, client: httpx.AsyncClient, path: str, label: st
     if response.status_code in (401, 403) or site.login_path in path_of(response.url):
         raise UpstreamError("SESSION_EXPIRED", "Session expired")
     if response.status_code != 200:
-        # A timeout (408) is the site being unavailable, like 429 and 5xx.
-        code = "UPSTREAM_UNAVAILABLE" if response.status_code in (408, 429) or response.status_code >= 500 else "UPSTREAM_FORMAT_CHANGED"
-        raise UpstreamError(code, f"{label} page answered HTTP {response.status_code}")
+        if response.status_code in (408, 429) or response.status_code >= 500:
+            raise upstream_unavailable(response.status_code, has_retry_after="retry-after" in response.headers)
+        raise UpstreamError("UPSTREAM_FORMAT_CHANGED", f"{label} page answered HTTP {response.status_code}")
     if not is_logged_in(site, response):
         # Parked on the strong-authentication page: the session needs a new
         # second factor, which only the customer can give.
@@ -885,7 +885,7 @@ def http_errors(site: Site, stage: str, *bank_errors: type[Exception], validated
         raise
     except httpx.HTTPError as exc:
         log.warning("%s %s failed", site.name, stage, exc_info=True)
-        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
+        raise upstream_unavailable(exc) from exc
     except Exception as exc:
         log.exception("Unexpected %s %s failure", site.name, stage)
         raise HTTPException(status_code=500, detail="INTERNAL_ERROR") from exc

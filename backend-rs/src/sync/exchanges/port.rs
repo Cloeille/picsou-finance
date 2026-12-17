@@ -104,6 +104,12 @@ pub trait ExchangePort: Send + Sync {
         &[]
     }
 
+    /// Tickers the adapter reported under another name before, as (old, new): the sync moves a
+    /// holding stored under the old one to the new one rather than prune it with its cost basis.
+    fn renamed_tickers(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
     /// Every non-zero position, one per (product, asset). Fails rather than return a partial
     /// list: the caller writes the sum into a daily snapshot.
     async fn fetch_positions(
