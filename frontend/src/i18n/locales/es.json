@@ -34,12 +34,6 @@
     "category": "Category",
     "notFound": "Elemento no encontrado.",
     "actionsFor": "Acciones para {{name}}",
-    "fileSize": {
-      "B": "{{value}} B",
-      "KB": "{{value}} KB",
-      "MB": "{{value}} MB",
-      "GB": "{{value}} GB"
-    },
     "undo": "Deshacer",
     "onDate": "el {{date}}",
     "moreActions": "Más acciones",
@@ -71,40 +65,36 @@
   },
   "auth": {
     "login": "Iniciar sesión",
-    "loginTagline": "Picsou",
+    "loginTagline": "Accede a tu espacio Picsou.",
     "username": "Nombre de usuario",
     "password": "Contraseña",
     "loginButton": "Iniciar sesión",
-    "loggingIn": "Iniciando sesión...",
-    "error": "Credenciales incorrectas",
+    "error": "Nombre de usuario o contraseña incorrectos.",
     "networkError": "No se puede conectar con el servidor. Comprueba la conexión e inténtalo de nuevo.",
     "networkErrorDesktop": "No se puede conectar localmente con Picsou. Inténtalo de nuevo en un momento o reinicia la aplicación.",
     "loginGenericError": "No se pudo iniciar sesión. Inténtalo de nuevo.",
     "showPassword": "Mostrar contraseña",
     "hidePassword": "Ocultar contraseña",
-    "demoMode": "Modo demo",
-    "demoModeDesc": "Datos de ejemplo para demostración",
     "rememberMe": "Recuérdame",
-    "rememberMeDesc": "Mantén la sesión iniciada 90 días en este dispositivo",
+    "rememberMeDesc": "Mantienes la sesión iniciada 90 días en este dispositivo.",
     "mfaTitle": "Verificación en dos pasos",
-    "mfaDesc": "Introduce el código de 6 dígitos que muestra tu app de autenticación",
+    "mfaDesc": "Introduce el código de 6 dígitos que muestra tu app de autenticación.",
     "mfaCodeLabel": "Código de 6 dígitos",
     "mfaUseRecovery": "Usar un código de recuperación",
     "mfaUseTotp": "Usar el código de la app",
     "mfaRecoveryLabel": "Código de recuperación",
     "mfaTrustDevice": "Confiar en este dispositivo durante 90 días",
-    "mfaTrustDeviceDesc": "Omite la 2FA en este navegador en futuros inicios de sesión",
+    "mfaTrustDeviceDesc": "No necesitarás un código en tus próximos inicios de sesión en este navegador.",
     "mfaVerifyButton": "Verificar",
-    "mfaVerifying": "Verificando...",
-    "mfaInvalidCode": "Código incorrecto",
-    "mfaTooManyAttempts": "Demasiados intentos, inténtalo de nuevo en unos minutos",
-    "mfaSessionExpired": "La sesión de verificación ha caducado, inicia sesión de nuevo",
+    "mfaInvalidCode": "Este código es incorrecto.",
+    "mfaTooManyAttempts": "Demasiados intentos. Inténtalo de nuevo en unos minutos.",
+    "mfaSessionExpired": "La verificación ha caducado. Inicia sesión de nuevo.",
     "mfaGenericError": "No se pudo verificar el código. Inténtalo de nuevo.",
     "sso": {
       "button": "Iniciar sesión con {{provider}}",
       "or": "o",
-      "redirecting": "Redirigiendo a tu proveedor de inicio de sesión...",
-      "completing": "Completando el inicio de sesión...",
+      "redirecting": "Redirigiendo a tu proveedor de inicio de sesión…",
+      "completing": "Completando el inicio de sesión…",
       "infoError": "No se pudieron cargar las opciones de inicio de sesión."
     },
     "validation": {
@@ -113,7 +103,13 @@
       "usernameFormat": "Usa solo letras, números, puntos, guiones bajos o guiones.",
       "passwordTooShort": "La contraseña debe tener al menos 8 caracteres.",
       "passwordTooLong": "La contraseña debe tener 128 caracteres como máximo."
-    }
+    },
+    "usernameMissing": "Introduce tu nombre de usuario.",
+    "passwordMissing": "Introduce tu contraseña.",
+    "mfaCodeMissing": "Introduce los 6 dígitos del código.",
+    "mfaRecoveryMissing": "Introduce uno de tus códigos de recuperación.",
+    "mfaRecoveryDesc": "Introduce uno de los códigos de recuperación que guardaste al activar la verificación en dos pasos.",
+    "mfaBackToLogin": "Volver al inicio de sesión"
   },
   "dashboard": {
     "title": "Inicio",
@@ -3325,22 +3321,26 @@
     }
   },
   "error": {
-    "connecting": "Conectando con el servidor...",
-    "connectingDesktop": "Iniciando Picsou...",
+    "connecting": "Conectando con el servidor…",
+    "connectingDesktop": "Iniciando Picsou…",
     "noConnection": "No se puede conectar con el servidor",
     "noConnectionDesktop": "Picsou no responde",
     "noConnectionDesc": "Asegúrate de que el servidor está en marcha e inténtalo de nuevo.",
     "noConnectionDescDesktop": "El motor local de Picsou aún no responde. Inténtalo de nuevo en un momento o reinicia la aplicación.",
     "degradedMode": "El servidor no responde",
     "degradedModeDesktop": "El motor local de Picsou no responde",
-    "notFound": "La página que buscas no existe.",
-    "backToDashboard": "Volver al panel",
-    "forbidden": "No tienes permiso para acceder a esta página.",
-    "serverError": "Se ha producido un error inesperado en el servidor.",
+    "notFound": "Esta dirección no lleva a ninguna página de Picsou. Puede que el enlace sea antiguo o esté mal copiado.",
+    "backToDashboard": "Ir al inicio",
+    "forbidden": "Tu cuenta no tiene acceso a esta página. Pide acceso a un administrador de Picsou si la necesitas.",
+    "serverError": "Se ha producido un error en el servidor. Inténtalo de nuevo en un momento.",
     "crashTitle": "Algo ha salido mal",
-    "crashDesc": "Se ha producido un error inesperado. Recarga la página.",
+    "crashDesc": "Picsou ha encontrado un error inesperado. Recarga la página para continuar.",
     "reload": "Recargar página",
-    "degradedModeHint": "Las cifras mostradas pueden no estar al día y algunas acciones fallarán hasta que se restablezca la conexión."
+    "degradedModeHint": "Las cifras mostradas pueden no estar al día y algunas acciones fallarán hasta que se restablezca la conexión.",
+    "notFoundTitle": "Página no encontrada",
+    "forbiddenTitle": "Acceso restringido",
+    "serverErrorTitle": "Picsou no ha podido responder",
+    "serverErrorCode": "Código del error: {{code}}."
   },
   "family": {
     "dashboard": {
@@ -3382,7 +3382,6 @@
       "skipToContent": "Saltar al contenido principal"
     },
     "progress": {
-      "label": "Paso {{current}} de {{total}}",
       "bar": "Progreso de la configuración: paso {{current}} de {{total}}"
     },
     "steps": {
@@ -3407,26 +3406,24 @@
       "안녕하세요"
     ],
     "intro": {
-      "title": "Bienvenido a Picsou.",
-      "subtitle": "Tu panel personal para seguir tus cuentas bancarias, inversiones, cripto y patrimonio, alojado en tu equipo con total privacidad.",
+      "title": "Te damos la bienvenida a Picsou",
+      "subtitle": "Tus cuentas, tus inversiones y tu patrimonio en un solo panel, alojado en tu propio equipo.",
       "cta": "Empezar",
       "language": "Idioma",
-      "skip": "Saltar la animación",
-      "skipAria": "Saltar la animación de bienvenida"
+      "skip": "Saltar la animación"
     },
     "admin": {
       "title": "Crea tu cuenta de administrador",
       "subtitle": "Es la primera y única cuenta obligatoria en Picsou. Podrás invitar a más personas desde Ajustes más adelante.",
       "username": "Nombre de usuario",
-      "usernameHint": "Letras, números, punto, guion bajo, guion.",
+      "usernameHint": "Al menos 3 caracteres: letras, cifras, puntos, guiones.",
       "password": "Contraseña",
       "passwordHint": "Al menos 8 caracteres.",
       "displayName": "Nombre visible",
-      "displayNameHint": "Cómo aparecerá tu nombre en la aplicación.",
+      "displayNameHint": "El nombre que Picsou muestra para ti. Sin él, tu nombre de usuario.",
       "avatarColor": "Color del avatar",
       "avatarColorInvalid": "Elige uno de los colores propuestos.",
       "cta": "Crear cuenta",
-      "creating": "Creando...",
       "submitError": "No se pudo crear la cuenta. Inténtalo de nuevo.",
       "showPassword": "Mostrar contraseña",
       "hidePassword": "Ocultar contraseña",
@@ -3434,32 +3431,40 @@
       "ssoContinue": "Continuar con {{provider}}",
       "ssoMisconfigured": "Para crear el administrador se requiere el inicio de sesión único, pero su configuración no es válida. Revisa los registros del servidor.",
       "strength": {
-        "weak": "Débil",
-        "fair": "Aceptable",
-        "good": "Buena",
-        "strong": "Fuerte"
+        "weak": "Contraseña débil: hazla más larga o mezcla mayúsculas, cifras y símbolos.",
+        "fair": "Contraseña aceptable. Más larga, sería más segura.",
+        "good": "Buena contraseña.",
+        "strong": "Contraseña sólida."
+      },
+      "colors": {
+        "indigo": "Índigo",
+        "pink": "Rosa",
+        "emerald": "Esmeralda",
+        "amber": "Ámbar",
+        "red": "Rojo",
+        "blue": "Azul"
       }
     },
     "security": {
-      "title": "Ajustes de seguridad",
-      "subtitle": "Lo hemos rellenado todo según cómo te estás conectando ahora mismo. Podrás ajustarlo más tarde desde Ajustes.",
-      "originsLabel": "Orígenes permitidos",
-      "originsHint": "URLs autorizadas a comunicarse con la API de Picsou.",
-      "originAdd": "Añadir origen",
-      "originRemove": "Quitar",
-      "originRequired": "Se necesita al menos un origen.",
-      "originFormat": "Debe tener la forma http(s)://host[:puerto]",
-      "secureCookiesLabel": "Cookies seguras",
-      "secureCookiesHint": "Déjalo activado si Picsou se sirve por HTTPS.",
+      "title": "Seguridad",
+      "subtitle": "Picsou ha rellenado estos ajustes a partir de la dirección de esta página. Puedes cambiarlos cuando quieras en Administración.",
+      "originsLabel": "Direcciones permitidas",
+      "originsHint": "La dirección que escribes para abrir Picsou, como https://picsou.example.com. Una página de otra dirección no puede usar tu sesión.",
+      "originAdd": "Añadir una dirección",
+      "originRemove": "Quitar la dirección {{index}}",
+      "originRequired": "Hace falta al menos una dirección.",
+      "originFormat": "Una dirección empieza por https:// o http://, sin «*».",
+      "secureCookiesLabel": "Sesión solo por HTTPS",
+      "secureCookiesHint": "Actívalo cuando Picsou se sirva por HTTPS: el navegador ya no enviará la sesión por una conexión sin cifrar.",
       "cta": "Continuar",
-      "saving": "Guardando...",
-      "submitError": "No se pudieron guardar los ajustes de seguridad. Inténtalo de nuevo."
+      "submitError": "No se pudieron guardar los ajustes de seguridad. Inténtalo de nuevo.",
+      "originLabel": "Dirección {{index}}"
     },
     "integrations": {
-      "title": "Elige tus integraciones",
-      "subtitle": "Activa lo que quieras ahora. Siempre podrás cambiarlo más adelante en la sección Integraciones de Ajustes.",
+      "title": "Conecta tus cuentas",
+      "subtitle": "Marca los servicios de los que Picsou debe leer tus cuentas. Podrás añadir o quitar alguno más tarde.",
       "continue": "Continuar",
-      "skipAll": "Omitir todo y configurar más tarde",
+      "skipAll": "Omitir este paso",
       "cards": {
         "enablebanking": {
           "title": "Enable Banking",
@@ -3503,82 +3508,64 @@
         }
       },
       "hint": {
-        "none": "¿Nada que activar ahora? No pasa nada, puedes omitirlo y configurarlo todo más tarde.",
-        "some_one": "{{count}} integración seleccionada. Te guiaremos en cada una.",
-        "some_other": "{{count}} integraciones seleccionadas. Te guiaremos en cada una."
+        "none": "¿Nada que conectar por ahora? Podrás hacerlo más tarde desde Ajustes.",
+        "some_one": "{{count}} servicio marcado. Picsou te guía después para conectarlo.",
+        "some_other": "{{count}} servicios marcados. Picsou te guía después para conectarlos uno a uno."
       },
-      "searchPlaceholder": "Buscar un banco, bróker o plataforma...",
-      "clearSearch": "Borrar búsqueda",
-      "categoriesLabel": "Categorías de integraciones",
-      "empty": "Ninguna integración coincide con tu búsqueda.",
-      "resetFilter": "Mostrar todas las integraciones",
+      "searchPlaceholder": "Banco, bróker, plataforma…",
+      "categoriesLabel": "Tipos de servicio",
+      "empty": "Ningún servicio coincide con esta búsqueda.",
+      "resetFilter": "Mostrar todos los servicios",
       "categories": {
         "all": "Todo",
         "banks": "Bancos",
         "brokerage": "Bolsa",
         "wealth": "Patrimonio y Cripto"
-      }
+      },
+      "searchLabel": "Buscar un servicio"
     },
     "enablebanking": {
-      "substep": "Paso {{current}} de {{total}} · Enable Banking",
-      "skip": "Omitir esta integración",
+      "substep": "Enable Banking, paso {{current}} de {{total}}",
+      "substepShort": "Paso {{current}} de {{total}}",
+      "skip": "Omitir Enable Banking",
       "back": "Atrás",
       "continue": "Continuar",
-      "appIdFormat": "El Application ID no parece correcto: debería ser un UUID de 32 a 36 caracteres.",
-      "redirectFormat": "Debe tener la forma http(s)://host[:puerto]/ruta",
+      "appIdFormat": "Este identificador no tiene la forma correcta. Cópialo tal cual del Control Panel: 32 caracteres, con o sin guiones.",
+      "redirectFormat": "Picsou no puede formar la dirección de retorno a partir de la dirección de esta página. Abre Picsou desde una dirección http:// o https://.",
       "explain": {
-        "title": "¿Qué es Enable Banking?",
-        "body": "Enable Banking es un agregador gratuito y regulado por la PSD2 que permite a Picsou comunicarse con los bancos europeos en tu nombre. Está auditado y es gratuito para uso personal.",
-        "haveAccount": "Ya tengo una cuenta",
-        "needAccount": "Necesito crear una",
-        "signupOpened": "¿Ya has creado tu cuenta?",
-        "continueAfterSignup": "Sí, continuar",
+        "title": "Enable Banking",
+        "haveAccount": "Ya tengo una cuenta de Enable Banking",
+        "needAccount": "Crear una cuenta",
+        "signupOpened": "Enable Banking se ha abierto en una pestaña nueva",
+        "continueAfterSignup": "Mi cuenta está creada, continuar",
         "psd2Popover": "¿Qué es la PSD2?",
-        "psd2Body": "La PSD2 es la normativa europea que permite a los agregadores autorizados leer tu cuenta bancaria con tu consentimiento. Tus credenciales nunca salen de tu banco.",
-        "prodWarningTitle": "Crea una aplicación en modo PRODUCTION",
-        "prodWarningBody": "En tu panel de Enable Banking, asegúrate de elegir \"Production\" al crear la aplicación: SANDBOX solo da acceso a bancos de prueba ficticios, no a los tuyos reales.",
-        "psd2ScopeNote": "Enable Banking sincroniza cuentas corrientes y, si el banco las comparte, cuentas de ahorro (alcance PSD2). Para PEA, seguros de vida, etc.: usa las integraciones dedicadas (Trade Republic, Boursobank, Finary) o añádelos manualmente.",
+        "psd2Body": "La PSD2 es la directiva europea que permite a un servicio autorizado leer tus cuentas con tu consentimiento. Tus credenciales bancarias se quedan en tu banco.",
+        "prodWarningTitle": "Crea la aplicación en modo Production",
+        "prodWarningBody": "Al crear la aplicación en el Control Panel de Enable Banking, elige \"Production\". \"Sandbox\" solo ofrece bancos de prueba ficticios.",
+        "psd2ScopeNote": "Enable Banking lee tus cuentas corrientes y, si el banco las comparte, tus cuentas de ahorro. Para PEA y seguros de vida, usa los servicios dedicados (Trade Republic, BoursoBank, Finary) o añádelos a mano.",
         "magicLinkHint": "Introduce tu correo en la página de inicio de sesión. Enable Banking crea tu cuenta al iniciar sesión por primera vez y te envía un enlace de acceso de un solo uso."
       },
       "creds": {
-        "title": "Pega tu Application ID",
-        "body": "Copia el Application ID de la aplicación que acabas de registrar en el Control Panel de Enable Banking.",
-        "applicationId": "Application ID",
-        "applicationIdHint": "El Application ID también es el nombre del archivo .pem descargado sin la extensión .pem. También se usa como Key ID.",
-        "prodAcknowledge": "Confirmo que mi aplicación de Enable Banking está en modo PRODUCTION (no SANDBOX)."
+        "title": "Pega el identificador de la aplicación",
+        "body": "Enable Banking lo muestra en el Control Panel junto a la aplicación que acabas de registrar.",
+        "prodAcknowledge": "Mi aplicación está en modo Production, no Sandbox.",
+        "prodAcknowledgeRequired": "Marca esta casilla cuando la aplicación esté en Production: Sandbox no llega a ningún banco real.",
+        "saveFailed": "El identificador no se ha guardado"
       },
       "keypair": {
-        "modeGenerate": "Avanzado: usar un par de claves del servidor",
-        "modeImport": "Importar el .pem de Enable Banking (recomendado)",
-        "title": "Usar un par de claves del servidor Picsou",
-        "body": "Usa esta opción solo si gestionas tú la clave registrada para tu aplicación. Si Enable Banking descargó un archivo .pem, importa ese archivo.",
-        "generating": "Generando tu par de claves...",
-        "copy": "Copiar clave pública",
-        "copied": "¡Copiado!",
-        "download": "Descargar public.pem",
-        "uploadInstruction": "Tu aplicación Enable Banking debe estar registrada con esta clave pública exacta. Es una clave pública, no un certificado. Si el formulario pide un certificado, mantén la generación en el navegador e importa el .pem descargado.",
-        "uploadedCta": "Esta clave está registrada, continuar",
-        "error": "No pudimos generar el par de claves. Inténtalo de nuevo.",
-        "importTitle": "Importa tu clave privada de Enable Banking",
-        "importBody": "Elige el archivo <application-id>.pem que Enable Banking descargó al registrar esta aplicación, o pega su contenido. Picsou guarda la clave privada en tu servidor.",
-        "chooseFile": "Elegir archivo .pem",
-        "orPaste": "o pega el contenido directamente",
-        "importCta": "Importar clave",
-        "importing": "Importando...",
-        "importSuccess": "Clave importada. No hace falta subir una clave pública. Clave pública derivada:",
-        "importError": "No se pudo leer la clave. Asegúrate de que es un archivo .pem PKCS#8 de Enable Banking.",
-        "generateCta": "Obtener la clave pública del servidor",
-        "privateKeyLabel": "Clave privada (PEM)"
+        "uploadedCta": "Parte pública registrada",
+        "error": "Picsou no ha podido crear la clave",
+        "importedDetail": "No hace falta enviar nada más a Enable Banking.",
+        "required": "Elige el archivo de clave descargado al crear la aplicación, o abre \"Avanzado\"."
       },
       "redirect": {
-        "title": "Registra tu aplicación Enable Banking",
-        "body": "Abre \"Add a new application\" en el Control Panel de Enable Banking. Añade esta URL exacta a las URL de redirección y rellena los campos siguientes.",
-        "copy": "Copiar URL",
-        "copied": "¡Copiado!",
-        "addedCta": "Aplicación registrada y activada, continuar",
-        "uriLabel": "URL de redirección",
-        "desktopNote": "Esta URL HTTPS fija no necesita existir ni ser accesible: Picsou Desktop intercepta la redirección del banco directamente en su ventana de inicio de sesión.",
-        "checklistTitle": "Lista de campos de la aplicación",
+        "title": "Registra la aplicación",
+        "body": "En el Control Panel de Enable Banking, abre \"Add a new application\". Añade esta dirección tal cual en \"Redirect URLs\" y rellena los campos siguientes.",
+        "copy": "Copiar la dirección",
+        "addedCta": "La aplicación está registrada y activa",
+        "uriLabel": "Dirección de retorno",
+        "desktopNote": "Esta dirección HTTPS fija no necesita existir ni ser accesible: Picsou Desktop intercepta el regreso del banco directamente en su ventana de inicio de sesión.",
+        "checklistTitle": "Los campos del formulario",
         "environment": "Entorno: Production. Sandbox solo ofrece bancos de prueba ficticios.",
         "name": "Nombre: Picsou o un nombre que reconozcas.",
         "description": "Descripción, por ejemplo: \"Uso personal, agregación de mis propias cuentas en una instancia de Picsou autoalojada\".",
@@ -3590,14 +3577,12 @@
         "restrictedMode": "En modo restringido, solo se puede acceder a las cuentas vinculadas a esta aplicación en el Control Panel de Enable Banking. Antes de añadir otro banco en Picsou más adelante, vincula primero sus cuentas allí."
       },
       "test": {
-        "title": "Prueba tu conexión",
-        "body": "Haremos una llamada rápida autenticada a Enable Banking para comprobar que todo encaja.",
+        "title": "Prueba la conexión",
+        "body": "Picsou envía a Enable Banking una solicitud con la aplicación y la clave guardadas para comprobar que todo funciona.",
         "run": "Ejecutar prueba",
-        "running": "Probando...",
-        "success": "Enable Banking está configurado",
-        "retry": "Repetir prueba",
-        "backToPrevious": "Volver al paso anterior",
-        "activationNotice": "Antes de la prueba, usa \"Activate by linking accounts\" en el Control Panel de Enable Banking y autoriza tus propias cuentas. El modo restringido solo permite esas cuentas vinculadas. \"Request activation\" es la vía comercial.",
+        "success": "Enable Banking responde",
+        "retry": "Repetir la prueba",
+        "activationNotice": "Antes de la prueba, activa la aplicación con \"Activate by linking accounts\" en el Control Panel y autoriza tus propias cuentas.",
         "hints": {
           "invalid_application_id": "El Application ID no coincide con el que tiene registrado Enable Banking. Revísalo en el paso de credenciales.",
           "invalid_key_id": "Enable Banking ha rechazado la firma. Comprueba que el Application ID y el .pem importado pertenecen a la misma aplicación y que la has activado con \"Activate by linking accounts\".",
@@ -3606,88 +3591,91 @@
           "network": "No pudimos contactar con Enable Banking. Comprueba tu red e inténtalo de nuevo.",
           "unknown": "Algo ha salido mal. Consulta los logs del servidor si necesitas más detalles."
         },
-        "successBody": "Esta prueba comprueba la configuración de la aplicación. Conecta tus cuentas bancarias en Picsou después de la configuración inicial. Continúa con la siguiente integración."
-      }
+        "successBody": "Vincularás tus cuentas bancarias desde Picsou cuando termine la instalación.",
+        "failed": "La prueba no ha funcionado"
+      },
+      "redirectInvalid": "La dirección de retorno no es válida"
     },
     "bourso": {
-      "title": "Comprobación del sidecar",
-      "body": "Picsou incluye un contenedor bourso-auth que sincroniza tus cuentas de BoursoBank. Vamos a hacerle ping para comprobar que responde.",
-      "pinging": "Comprobando el sidecar...",
-      "ok": "El sidecar está en marcha y listo.",
-      "downTitle": "No pudimos contactar con el sidecar.",
-      "downHint": "Asegúrate de que el contenedor bourso-auth está en ejecución. Docker Compose lo arranca por defecto.",
+      "title": "BoursoBank",
+      "body": "Picsou lee tus cuentas de BoursoBank a través de un conector aparte. Primero comprueba que responde.",
+      "pinging": "Comprobando el conector…",
+      "ok": "El conector de BoursoBank responde.",
+      "downTitle": "El conector de BoursoBank no responde",
+      "downHint": "Comprueba que el servicio bourso-auth está en marcha en tu configuración de Docker y vuelve a intentarlo.",
       "downHintDesktop": "BoursoBank funciona de forma nativa en Picsou Desktop. Comprueba tu conexión a Internet e inténtalo de nuevo.",
       "retry": "Reintentar",
       "continue": "Continuar",
       "skip": "Omitir por ahora"
     },
     "bourseDirect": {
-      "title": "Bourse Direct está listo.",
+      "title": "Bourse Direct",
       "body": "Tras la configuración, inicia sesión con tus credenciales de Bourse Direct y el código de seguridad de 6 dígitos.",
       "tip": "Picsou solo guarda una sesión cifrada. La contraseña y el código 2FA nunca se almacenan. Las cuentas importadas permanecen vinculadas a su PEA o cuenta de valores.",
       "cta": "Activar Bourse Direct",
       "skip": "No activar Bourse Direct"
     },
     "tr": {
-      "title": "Trade Republic está listo.",
+      "title": "Trade Republic",
       "body": "Aquí no hay nada que configurar: iniciarás sesión con tus credenciales de Trade Republic cuando añadas la cuenta desde Picsou.",
       "tip": "Cuando termines la configuración, ve a Cuentas, haz clic en Añadir cuenta y elige Trade Republic.",
       "cta": "Entendido",
       "skip": "No activar Trade Republic"
     },
     "finary": {
-      "title": "Finary está listo.",
+      "title": "Finary",
       "body": "Nada que configurar ahora: iniciarás sesión con tu cuenta de Finary cuando la añadas desde Picsou. Los códigos TOTP se gestionan al añadirla si tu cuenta los requiere.",
       "tip": "Cuando termines la configuración, ve a Cuentas, haz clic en Añadir cuenta y elige Finary.",
       "cta": "Entendido",
       "skip": "No activar Finary"
     },
     "crypto": {
-      "title": "Cifra tus claves API de exchange",
-      "body": "Tus claves API de exchange (Binance, Kraken, Meria, OKX) se cifran en reposo. Picsou puede generar la clave de cifrado por ti: se queda en tu disco y nunca se transmite.",
-      "generateCta": "Generar una clave por mí",
-      "generating": "Generando...",
-      "existed": "Tu clave de cifrado ya existe en el disco, nada que hacer.",
-      "created": "Clave de cifrado generada.",
+      "title": "Plataformas de criptomonedas",
+      "body": "Picsou lee tus plataformas de criptomonedas con las claves de acceso que le das y las cifra con una clave guardada en tu servidor.",
+      "generateCta": "Reintentar",
+      "generating": "Preparando la clave…",
+      "existed": "La clave de cifrado está lista.",
+      "created": "Picsou ha creado la clave de cifrado.",
       "pathLabel": "Guardada en",
       "continue": "Continuar",
-      "skip": "Omitir por ahora",
-      "error": "No pudimos escribir la clave de cifrado. Revisa los logs del contenedor."
+      "skip": "Omitir este paso",
+      "error": "Los registros del servidor indican el motivo. Vuelve a intentarlo cuando el problema esté resuelto.",
+      "errorTitle": "La clave de cifrado no está lista"
     },
     "complete": {
-      "title": "Picsou está listo.",
-      "subtitle": "Bienvenido, {{name}}.",
-      "summaryTitle": "Qué está activado",
-      "noIntegrations": "Aún no has activado ninguna integración. No pasa nada, podrás añadirlas cuando quieras desde la sección Integraciones de Ajustes.",
-      "completing": "Terminando...",
+      "title": "Picsou está listo",
+      "subtitle": "Hola, {{name}}.",
+      "summaryTitle": "Servicios conectados",
+      "noIntegrations": "Todavía no hay ningún servicio conectado. Podrás añadirlos desde Ajustes.",
+      "completing": "Terminando…",
       "cta": "Abrir mi panel",
       "loginFallback": "Ir al inicio de sesión",
-      "loggingIn": "Iniciando tu sesión..."
+      "loggingIn": "Iniciando tu sesión…",
+      "failed": "No se ha podido terminar la configuración"
     },
     "revolut": {
-      "surtitle": "REVOLUT",
-      "title": "Revolut is ready to go.",
+      "title": "Revolut",
       "body": "Aquí no hay nada que configurar: conectarás Revolut con tu número, tu código de acceso y la aprobación en tu app móvil al añadir la cuenta.",
       "tip": "Cuando termines la configuración, ve a Cuentas, haz clic en Añadir cuenta y elige Revolut.",
       "cta": "Got it",
       "skip": "Don't enable Revolut"
     },
     "fortuneo": {
-      "title": "Fortuneo está listo.",
+      "title": "Fortuneo",
       "body": "Tras la configuración, inicia sesión con tus credenciales de Fortuneo y el código de seguridad de 6 dígitos.",
       "tip": "Picsou solo guarda una sesión cifrada. La contraseña y el código 2FA nunca se almacenan. Las cuentas importadas permanecen vinculadas a su PEA, cuenta de valores o cuenta corriente.",
       "cta": "Activar Fortuneo",
       "skip": "No activar Fortuneo"
     },
     "lbp": {
-      "title": "La Banque Postale está lista.",
+      "title": "La Banque Postale",
       "body": "Conecta tu cuenta después de la configuración entrando en Cuentas y haciendo clic en Añadir una cuenta. Introducirás tu identificador y luego tus seis dígitos en el teclado del banco.",
       "tip": "Picsou solo guarda una sesión cifrada y, si lo pides, tu identificador. La contraseña y las posiciones del teclado nunca se almacenan.",
       "cta": "Activar La Banque Postale",
       "skip": "No activar La Banque Postale"
     },
     "bnp": {
-      "title": "BNP Paribas y Hello bank! están listos.",
+      "title": "BNP Paribas y Hello bank!",
       "body": "Conecta tu cuenta después de la configuración entrando en Cuentas y haciendo clic en Añadir una cuenta. Iniciarás sesión directamente en tu banco.",
       "tip": "Picsou solo guarda una sesión cifrada. Tu contraseña nunca se almacena.",
       "cta": "Activar BNP Paribas",
@@ -3702,9 +3690,7 @@
       "willRestart": "El servidor se reinicia para aplicar el archivo, lo que tarda unos instantes.",
       "willRestartDesktop": "La aplicación se reinicia para aplicar el archivo: la ventana se cierra y se vuelve a abrir sola.",
       "fileLabel": "Archivo",
-      "noFile": "Ningún archivo elegido",
       "chooseFile": "Elegir un archivo",
-      "changeFile": "Cambiar",
       "passphraseLabel": "Frase de contraseña",
       "passphraseHint": "La que escribiste al exportar, de al menos 12 caracteres.",
       "passphraseTooShort": "La frase de contraseña tiene al menos 12 caracteres.",
@@ -3712,14 +3698,14 @@
       "uploading": {
         "title": "Enviando el archivo",
         "progress": "{{percent}} % enviado. No cierres esta ventana.",
-        "verifying": "Archivo enviado. Comprobándolo..."
+        "verifying": "Archivo enviado. Comprobándolo…"
       },
       "restarting": {
         "title": "Importación en curso",
         "body": "Picsou se reinicia para aplicar el archivo. Esta página se actualiza sola, no la cierres.",
         "bodyDesktop": "Picsou se reinicia para aplicar el archivo. La ventana puede cerrarse y volver a abrirse sola.",
-        "applying": "Aplicando el archivo...",
-        "waiting": "El servidor se está reiniciando, esperando su respuesta..."
+        "applying": "Aplicando el archivo…",
+        "waiting": "El servidor se está reiniciando, esperando su respuesta…"
       },
       "done": {
         "title": "Tus datos han vuelto",
@@ -3762,7 +3748,8 @@
         "setupComplete": "Esta instalación ya está configurada: aquí ya no se puede importar un archivo.",
         "forbidden": "Esta ventana no puede importar un archivo. Reinicia la aplicación.",
         "interrupted": "Se interrumpió la conexión durante el envío. Revisa tu red y vuelve a intentarlo."
-      }
+      },
+      "fileRequired": "Elige el archivo .picsou-archive exportado desde la otra instalación."
     }
   },
   "import": {
@@ -4517,16 +4504,26 @@
     }
   },
   "oauthConsent": {
-    "title": "Allow {{app}} to access your Picsou data?",
-    "titleGeneric": "Connect an app",
-    "description": "Review the permissions below before allowing this app to connect. You can revoke access at any time from Settings.",
-    "loading": "Loading request…",
-    "scopesIntro": "This app is requesting the following permissions:",
-    "noScopes": "This app is not requesting any permissions.",
-    "missingParams": "This link is missing required information. Please restart the connection from the app.",
-    "error": "Could not load this connection request. It may have expired — please restart it from the app.",
-    "approve": "Approve",
-    "deny": "Deny"
+    "title": "¿Permitir que {{app}} acceda a tus datos de Picsou?",
+    "titleGeneric": "Conectar una aplicación",
+    "description": "Desmarca lo que no quieras compartir. Puedes retirar este acceso cuando quieras en Ajustes.",
+    "loading": "Cargando la solicitud…",
+    "noScopes": "Esta aplicación no pide ningún permiso.",
+    "missingParams": "A este enlace le falta la información necesaria. Vuelve a iniciar la conexión desde la aplicación.",
+    "error": "No se ha podido cargar esta solicitud de conexión. Puede que haya caducado: vuelve a iniciarla desde la aplicación.",
+    "approve": "Permitir",
+    "deny": "Rechazar",
+    "groupOther": "Identidad",
+    "standardScopes": {
+      "openid": {
+        "label": "Saber quién eres",
+        "desc": "Reconocer la cuenta de Picsou con la que inicias sesión."
+      },
+      "profile": {
+        "label": "Leer tu perfil",
+        "desc": "Tu nombre de usuario y tu nombre visible."
+      }
+    }
   },
   "connectedApps": {
     "sectionTitle": "Aplicaciones conectadas",
@@ -4584,20 +4581,21 @@
     "acknowledge": "Entiendo y acepto que el administrador tiene acceso a todos los datos de esta instancia.",
     "ssoButton": "Activar con {{provider}}",
     "password": "Contraseña",
-    "passwordPlaceholder": "Mínimo 8 caracteres",
-    "confirmPassword": "Confirmar contraseña",
-    "confirmPlaceholder": "Repite tu contraseña",
+    "confirmPassword": "Confirma la contraseña",
     "submit": "Activar cuenta",
-    "submitting": "Activando...",
-    "successTitle": "¡Cuenta activada!",
-    "successRedirect": "Redirigiendo al inicio de sesión...",
+    "successTitle": "Tu cuenta está activada",
+    "successRedirect": "Picsou te lleva a la página de inicio de sesión.",
     "errors": {
-      "acknowledgeRequired": "Debes aceptar el aviso sobre el acceso a los datos.",
-      "passwordTooShort": "La contraseña debe tener al menos 8 caracteres.",
-      "passwordMismatch": "Las contraseñas no coinciden.",
-      "invalidLink": "Enlace de activación no válido.",
-      "failed": "No se pudo activar la cuenta. Es posible que el enlace haya caducado."
-    }
+      "acknowledgeRequired": "Marca esta casilla para activar tu cuenta.",
+      "passwordTooShort": "La contraseña necesita al menos 8 caracteres.",
+      "passwordMismatch": "Las dos contraseñas no coinciden.",
+      "invalidLink": "Este enlace de activación no es válido.",
+      "failed": "La activación ha fallado. Puede que el enlace haya caducado: pide uno nuevo al administrador."
+    },
+    "passwordHint": "Al menos 8 caracteres.",
+    "showPasswords": "Mostrar las contraseñas",
+    "hidePasswords": "Ocultar las contraseñas",
+    "successLink": "Iniciar sesión ahora"
   },
   "reauth": {
     "confirm": "Confirmar",
@@ -4655,7 +4653,6 @@
       "nameLabel": "Nombre del espacio",
       "namePlaceholder": "Mi espacio",
       "cta": "Empezar",
-      "starting": "Preparando...",
       "error": "No se pudo iniciar Picsou. Inténtalo de nuevo.",
       "legacyPostgresTitle": "Datos locales anteriores conservados",
       "legacyPostgresBody": "Picsou Desktop utiliza ahora una base de datos SQLite integrada. Empezar aquí crea una nueva base de datos local, y tu carpeta de datos anterior (postgres/) se ha conservado intacta en el directorio de datos de la aplicación."

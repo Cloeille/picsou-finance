@@ -15,7 +15,7 @@ import { formatApiError, getErrorStatus } from '@/lib/errors'
 import { useAppStore } from '@/stores/app-store'
 import { ReauthPanel } from './ReauthPanel'
 import { SecurityDialog } from './SecurityDialog'
-import { CodeField, PasswordField } from './SecurityFields'
+import { CodeField, PasswordField } from '@/components/shared/AuthFields'
 
 /**
  * GDPR self-service data export. Asks the user for re-auth (TOTP if 2FA is

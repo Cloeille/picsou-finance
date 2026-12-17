@@ -6,7 +6,7 @@ import { useRegenerateRecoveryCodes } from '@/features/mfa/hooks'
 import { formatApiError, getErrorStatus, safeBackendMessage } from '@/lib/errors'
 import { RecoveryCodesView } from './RecoveryCodesView'
 import { SecurityDialog, type RecoveryCodeControls } from './SecurityDialog'
-import { CodeField, PasswordField } from './SecurityFields'
+import { CodeField, PasswordField } from '@/components/shared/AuthFields'
 
 /** Replaces the recovery codes: the password and a code of the app, then the new codes, once. */
 export function RecoveryCodesDialog({

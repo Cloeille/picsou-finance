@@ -68,6 +68,7 @@ Linking (Settings -> Sign-in methods)
 
 Activation (invitation link /activate/{token}, never-activated accounts only)
  acknowledgement ticked -> POST ... intent=activate, token=..., ack=1
+ (pressed without it, the page says so under the box and posts nothing)
  -> account activated without a password, identity bound, local TOTP removed
  -> /login/sso-complete
 

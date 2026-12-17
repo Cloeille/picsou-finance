@@ -13,7 +13,7 @@ import { formatApiError, getErrorCode, getErrorStatus } from '@/lib/errors'
 import { useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { ActionRow } from './ActionRow'
-import { FieldToggle, PasswordField } from './SecurityFields'
+import { FieldToggle, PasswordField } from '@/components/shared/AuthFields'
 
 type LockDialog = 'closed' | 'enable' | 'disable'
 

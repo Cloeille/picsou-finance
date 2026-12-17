@@ -70,7 +70,9 @@ Properties B (no `?memberId=` override) and C (scope-only authorities, never `RO
   `SpaPaths.isBackend` keeps for the backend). The page reads the requested scopes via `GET /api/oauth2/consent-info` and
   submits a native form POST to `/oauth2/authorize` with one `scope` field per approved scope (deny =
   submit with none → `access_denied`). Only the logged-in user (password + TOTP) can approve, and
-  the consent narrows scopes — it can never widen past `Scopes.ALL`.
+  the consent narrows scopes — it can never widen past `Scopes.ALL`. Every scope starts ticked;
+  Picsou's own scopes are grouped as reading or writing, and a standard one such as `openid`
+  under « Identité » (« Savoir qui vous êtes »), never among the writes.
 - **No `scope` on the authorize request** (claude.ai sends none, #980): a client that requires
   consent is offered its registered scopes (RFC 6749 §3.3 default), and the member narrows them on
   the consent page. Before, the page had nothing to approve and the client got `access_denied`.

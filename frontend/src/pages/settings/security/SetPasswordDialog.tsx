@@ -8,7 +8,7 @@ import { useSetPassword } from '@/features/sso/hooks'
 import { getErrorCode } from '@/lib/errors'
 import { ReauthPanel } from './ReauthPanel'
 import { SecurityDialog } from './SecurityDialog'
-import { PasswordField } from './SecurityFields'
+import { PasswordField } from '@/components/shared/AuthFields'
 
 const MIN_PASSWORD_LENGTH = 8
 const MAX_PASSWORD_LENGTH = 128

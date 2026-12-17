@@ -16,7 +16,7 @@ import { formatApiError, getErrorCode, getErrorStatus } from '@/lib/errors'
 import { useAppStore } from '@/stores/app-store'
 import { ReauthPanel } from './ReauthPanel'
 import { SecurityDialog } from './SecurityDialog'
-import { CodeField, FieldToggle, PasswordField } from './SecurityFields'
+import { CodeField, FieldToggle, PasswordField } from '@/components/shared/AuthFields'
 
 /**
  * Downloads the encrypted archive of the whole instance (`.picsou-archive`), to move it to

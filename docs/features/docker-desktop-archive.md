@@ -1,6 +1,6 @@
 # Feature: Encrypted archive to move between Docker and desktop
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17 (import dialog in Astryx)
 
 ## Context
 
@@ -257,10 +257,13 @@ des données Picsou" / "I already use Picsou", under the primary action of the d
 `GET /api/setup/status` says `state: PENDING_ADMIN` and `needsSetup`, and never in demo mode.
 `ImportArchiveDialog` (`pages/setup/components/`) is the single dialog behind it:
 
-1. **Form.** File picker (`accept=".picsou-archive"`, name and size shown), passphrase field with
-   the show toggle (`SecretInput`), at least 12 characters (counted like the server, in characters),
-   and a short note: data, settings and bank connections are restored, you sign in again with your
-   previous account, and the server (Docker) or the whole app window (desktop) restarts.
+1. **Form.** An Astryx `FileInput` (`accept=".picsou-archive"`, the chosen name shown), the
+   passphrase in the shared `PasswordField` with its show toggle, at least 12 characters (counted
+   like the server, in characters), and a short list: data, settings and bank connections are
+   restored, you sign in again with your previous account, and the server (Docker) or the whole
+   app window (desktop) restarts. The import button is never disabled: a first press with a field
+   missing says under that field what is missing, puts the focus on it and sends nothing. While
+   the import runs the dialog is `purpose="required"`, so Escape and the backdrop cannot close it.
 2. **Upload.** `POST /api/setup/import-archive` as multipart with `onUploadProgress`; the dialog
    cannot be closed meanwhile. A refusal keeps the form open with the file and an error mapped from
    its `code` (`setup.archive.errors.<CODE>`, one message per code of the table above, plus

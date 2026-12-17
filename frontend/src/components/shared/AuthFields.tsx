@@ -6,12 +6,17 @@ interface PasswordFieldProps {
   label: string
   value: string
   onChange: (value: string) => void
-  autoComplete?: 'current-password' | 'new-password'
+  /** `off` for a secret that is not an account password, such as an archive passphrase. */
+  autoComplete?: 'current-password' | 'new-password' | 'off'
   autoFocus?: boolean
   maxLength?: number
+  /** A line under the label, such as the length a new password needs. */
+  description?: string
   error?: string
   /** Shown in clear, by a switch the caller draws for its fields together. */
   revealed?: boolean
+  /** For a caller that moves the cursor here once the field above is filled for the member. */
+  ref?: React.Ref<HTMLInputElement>
 }
 
 /** A password the member types to prove who they are, or a new one. */
@@ -22,15 +27,19 @@ export function PasswordField({
   autoComplete = 'current-password',
   autoFocus,
   maxLength,
+  description,
   error,
   revealed = false,
+  ref,
 }: PasswordFieldProps) {
   return (
     <TextInput
+      ref={ref}
       // Astryx's field names no `maxLength` but hands its other props to the <input>.
       {...(maxLength ? ({ maxLength } as Record<string, unknown>) : {})}
       type={revealed ? 'text' : 'password'}
       label={label}
+      description={description}
       value={value}
       onChange={onChange}
       autoComplete={autoComplete}
@@ -48,6 +57,7 @@ interface CodeFieldProps {
   /** A recovery code rather than the six digits of the authenticator app. */
   recovery?: boolean
   autoFocus?: boolean
+  error?: string
 }
 
 /**
@@ -55,7 +65,7 @@ interface CodeFieldProps {
  * so a code copied with a space still fits. A recovery code is taken as typed. No placeholder:
  * a sample code in the field reads as one already typed.
  */
-export function CodeField({ value, onChange, recovery = false, autoFocus }: CodeFieldProps) {
+export function CodeField({ value, onChange, recovery = false, autoFocus, error }: CodeFieldProps) {
   const { t } = useTranslation()
   return (
     <TextInput
@@ -67,6 +77,7 @@ export function CodeField({ value, onChange, recovery = false, autoFocus }: Code
       autoCapitalize="none"
       hasSpellCheck={false}
       hasAutoFocus={autoFocus}
+      status={error ? { type: 'error', message: error } : undefined}
     />
   )
 }

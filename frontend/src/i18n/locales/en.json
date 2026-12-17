@@ -34,12 +34,6 @@
     "labelColon": "{{label}}:",
     "notFound": "Item not found.",
     "actionsFor": "Actions for {{name}}",
-    "fileSize": {
-      "B": "{{value}} B",
-      "KB": "{{value}} KB",
-      "MB": "{{value}} MB",
-      "GB": "{{value}} GB"
-    },
     "undo": "Undo",
     "onDate": "on {{date}}",
     "moreActions": "More actions",
@@ -71,40 +65,36 @@
   },
   "auth": {
     "login": "Sign in",
-    "loginTagline": "Picsou",
+    "loginTagline": "Sign in to your Picsou space.",
     "username": "Username",
     "password": "Password",
     "loginButton": "Sign in",
-    "loggingIn": "Signing in...",
-    "error": "Invalid credentials",
+    "error": "Wrong username or password.",
     "networkError": "Unable to reach the server. Check the connection, then try again.",
     "networkErrorDesktop": "Unable to reach Picsou locally. Try again in a moment or restart the app.",
     "loginGenericError": "We couldn't sign you in. Please try again.",
     "showPassword": "Show password",
     "hidePassword": "Hide password",
-    "demoMode": "Demo mode",
-    "demoModeDesc": "Sample data for demonstration",
     "rememberMe": "Remember me",
-    "rememberMeDesc": "Stay signed in for 90 days on this device",
+    "rememberMeDesc": "You stay signed in for 90 days on this device.",
     "mfaTitle": "Two-step verification",
-    "mfaDesc": "Enter the 6-digit code shown in your authenticator app",
+    "mfaDesc": "Enter the 6-digit code shown in your authenticator app.",
     "mfaCodeLabel": "6-digit code",
     "mfaUseRecovery": "Use a recovery code",
     "mfaUseTotp": "Use authenticator code",
     "mfaRecoveryLabel": "Recovery code",
     "mfaTrustDevice": "Trust this device for 90 days",
-    "mfaTrustDeviceDesc": "Skip 2FA on this browser for future logins",
+    "mfaTrustDeviceDesc": "You won't need a code for your next sign-ins on this browser.",
     "mfaVerifyButton": "Verify",
-    "mfaVerifying": "Verifying...",
-    "mfaInvalidCode": "Invalid code",
-    "mfaTooManyAttempts": "Too many attempts, try again in a few minutes",
-    "mfaSessionExpired": "Verification session expired, sign in again",
+    "mfaInvalidCode": "That code is incorrect.",
+    "mfaTooManyAttempts": "Too many attempts. Try again in a few minutes.",
+    "mfaSessionExpired": "The verification expired. Sign in again.",
     "mfaGenericError": "We couldn't verify the code. Please try again.",
     "sso": {
       "button": "Sign in with {{provider}}",
       "or": "or",
-      "redirecting": "Redirecting to your sign-in provider...",
-      "completing": "Completing sign-in...",
+      "redirecting": "Redirecting to your sign-in provider…",
+      "completing": "Completing sign-in…",
       "infoError": "Couldn't load the sign-in options."
     },
     "validation": {
@@ -113,7 +103,13 @@
       "usernameFormat": "Use only letters, numbers, dots, underscores, or hyphens.",
       "passwordTooShort": "The password must contain at least 8 characters.",
       "passwordTooLong": "The password must contain 128 characters or fewer."
-    }
+    },
+    "usernameMissing": "Enter your username.",
+    "passwordMissing": "Enter your password.",
+    "mfaCodeMissing": "Enter the code's 6 digits.",
+    "mfaRecoveryMissing": "Enter one of your recovery codes.",
+    "mfaRecoveryDesc": "Enter one of the recovery codes you saved when you turned on two-step verification.",
+    "mfaBackToLogin": "Back to sign-in"
   },
   "dashboard": {
     "title": "Home",
@@ -3458,14 +3454,24 @@
   "oauthConsent": {
     "title": "Allow {{app}} to access your Picsou data?",
     "titleGeneric": "Connect an app",
-    "description": "Review the permissions below before allowing this app to connect. You can revoke access at any time from Settings.",
-    "loading": "Loading request…",
-    "scopesIntro": "This app is requesting the following permissions:",
-    "noScopes": "This app is not requesting any permissions.",
-    "missingParams": "This link is missing required information. Please restart the connection from the app.",
-    "error": "Could not load this connection request. It may have expired — please restart it from the app.",
-    "approve": "Approve",
-    "deny": "Deny"
+    "description": "Untick what you don't want to share. You can remove this access at any time in Settings.",
+    "loading": "Loading the request…",
+    "noScopes": "This app isn't asking for any permission.",
+    "missingParams": "This link is missing the information it needs. Start the connection again from the app.",
+    "error": "This connection request could not be loaded. It may have expired: start it again from the app.",
+    "approve": "Allow",
+    "deny": "Refuse",
+    "groupOther": "Identity",
+    "standardScopes": {
+      "openid": {
+        "label": "Know who you are",
+        "desc": "Recognise the Picsou account you sign in with."
+      },
+      "profile": {
+        "label": "Read your profile",
+        "desc": "Your username and display name."
+      }
+    }
   },
   "connectedApps": {
     "sectionTitle": "Connected apps",
@@ -3725,22 +3731,26 @@
     }
   },
   "error": {
-    "connecting": "Connecting to server...",
-    "connectingDesktop": "Starting Picsou...",
+    "connecting": "Connecting to server…",
+    "connectingDesktop": "Starting Picsou…",
     "noConnection": "Cannot connect to server",
     "noConnectionDesktop": "Picsou is not responding",
     "noConnectionDesc": "Make sure the server is running and try again.",
     "noConnectionDescDesktop": "Picsou's local engine is not responding yet. Try again in a moment or restart the app.",
     "degradedMode": "The server is not responding",
     "degradedModeDesktop": "Picsou's local engine is not responding",
-    "notFound": "The page you are looking for does not exist.",
-    "backToDashboard": "Back to dashboard",
-    "forbidden": "You do not have permission to access this page.",
-    "serverError": "An unexpected error occurred on the server.",
+    "notFound": "This address doesn't lead to any Picsou page. The link may be old or mistyped.",
+    "backToDashboard": "Go to the home page",
+    "forbidden": "Your account can't open this page. Ask a Picsou administrator if you need it.",
+    "serverError": "Something went wrong on the server. Try again in a moment.",
     "crashTitle": "Something went wrong",
-    "crashDesc": "An unexpected error occurred. Please reload the page.",
+    "crashDesc": "Picsou ran into an unexpected error. Reload the page to carry on.",
     "reload": "Reload page",
-    "degradedModeHint": "The figures shown may be out of date, and some actions will fail until the connection is back."
+    "degradedModeHint": "The figures shown may be out of date, and some actions will fail until the connection is back.",
+    "notFoundTitle": "Page not found",
+    "forbiddenTitle": "Restricted access",
+    "serverErrorTitle": "Picsou couldn't answer",
+    "serverErrorCode": "Error code: {{code}}."
   },
   "family": {
     "dashboard": {
@@ -3782,7 +3792,6 @@
       "skipToContent": "Skip to main content"
     },
     "progress": {
-      "label": "Step {{current}} of {{total}}",
       "bar": "Setup progress: step {{current}} of {{total}}"
     },
     "steps": {
@@ -3807,26 +3816,24 @@
       "안녕하세요"
     ],
     "intro": {
-      "title": "Welcome to Picsou.",
-      "subtitle": "Your personal dashboard to track bank accounts, investments, crypto, and net worth, self-hosted privately on your own machine.",
+      "title": "Welcome to Picsou",
+      "subtitle": "Your accounts, investments and net worth on one dashboard, hosted on your own machine.",
       "cta": "Get started",
       "language": "Language",
-      "skip": "Skip the animation",
-      "skipAria": "Skip the welcome animation"
+      "skip": "Skip the animation"
     },
     "admin": {
       "title": "Create your admin account",
       "subtitle": "This is the first and only required account on Picsou. You can invite others from Settings later.",
       "username": "Username",
-      "usernameHint": "Choose a username with at least 3 characters.",
+      "usernameHint": "At least 3 characters: letters, digits, dots, dashes.",
       "password": "Password",
-      "passwordHint": "Choose a password with at least 8 characters.",
+      "passwordHint": "At least 8 characters.",
       "displayName": "Display name",
-      "displayNameHint": "This name will be shown in the app.",
+      "displayNameHint": "The name Picsou shows for you. Without it, your username.",
       "avatarColor": "Avatar color",
       "avatarColorInvalid": "Pick one of the offered colors.",
       "cta": "Create account",
-      "creating": "Creating...",
       "submitError": "We couldn't create the account. Please try again.",
       "showPassword": "Show password",
       "hidePassword": "Hide password",
@@ -3834,32 +3841,40 @@
       "ssoContinue": "Continue with {{provider}}",
       "ssoMisconfigured": "Creating the administrator requires single sign-on, but its settings are invalid. Check the server logs.",
       "strength": {
-        "weak": "Password security is weak.",
-        "fair": "Password security is fair.",
-        "good": "Password security is good.",
-        "strong": "Password security is strong."
+        "weak": "Weak password: make it longer or mix capitals, digits and symbols.",
+        "fair": "Fair password. Longer, it would be safer.",
+        "good": "Good password.",
+        "strong": "Strong password."
+      },
+      "colors": {
+        "indigo": "Indigo",
+        "pink": "Pink",
+        "emerald": "Emerald",
+        "amber": "Amber",
+        "red": "Red",
+        "blue": "Blue"
       }
     },
     "security": {
-      "title": "Security settings",
-      "subtitle": "We've pre-filled everything based on how you're connecting right now. You can adjust later from Settings.",
-      "originsLabel": "Allowed origins",
-      "originsHint": "URLs that are allowed to talk to Picsou's API.",
-      "originAdd": "Add origin",
-      "originRemove": "Remove",
-      "originRequired": "At least one origin is required.",
-      "originFormat": "Must look like http(s)://host[:port]",
-      "secureCookiesLabel": "Secure cookies",
-      "secureCookiesHint": "Keep this on when Picsou is served over HTTPS.",
+      "title": "Security",
+      "subtitle": "Picsou filled these settings from the address of this page. You can change them at any time in Administration.",
+      "originsLabel": "Allowed addresses",
+      "originsHint": "The address you type to open Picsou, such as https://picsou.example.com. A page from another address cannot use your session.",
+      "originAdd": "Add an address",
+      "originRemove": "Remove address {{index}}",
+      "originRequired": "At least one address is needed.",
+      "originFormat": "An address starts with https:// or http://, with no “*”.",
+      "secureCookiesLabel": "HTTPS-only session",
+      "secureCookiesHint": "Turn this on when Picsou is served over HTTPS: the browser will no longer send the session over an unencrypted connection.",
       "cta": "Continue",
-      "saving": "Saving...",
-      "submitError": "We couldn't save security settings. Please try again."
+      "submitError": "We couldn't save security settings. Please try again.",
+      "originLabel": "Address {{index}}"
     },
     "integrations": {
-      "title": "Pick your integrations",
-      "subtitle": "Choose what to enable now. You can always change this later in the Integrations section of Settings.",
+      "title": "Connect your accounts",
+      "subtitle": "Tick the services Picsou should read your accounts from. You can add or remove some later.",
       "continue": "Continue",
-      "skipAll": "Skip all and configure later",
+      "skipAll": "Skip this step",
       "cards": {
         "enablebanking": {
           "title": "Enable Banking",
@@ -3903,82 +3918,64 @@
         }
       },
       "hint": {
-        "none": "Nothing to enable now? That's fine, you can skip and configure everything later.",
-        "some_one": "{{count}} integration selected. We'll walk you through each one.",
-        "some_other": "{{count}} integrations selected. We'll walk you through each one."
+        "none": "Nothing to connect yet? You can do it later from Settings.",
+        "some_one": "{{count}} service ticked. Picsou then walks you through connecting it.",
+        "some_other": "{{count}} services ticked. Picsou then walks you through connecting them one by one."
       },
-      "searchPlaceholder": "Search a bank, broker, or platform...",
-      "clearSearch": "Clear search",
-      "categoriesLabel": "Integration categories",
-      "empty": "No integration matches your search.",
-      "resetFilter": "Show all integrations",
+      "searchPlaceholder": "Bank, broker, platform…",
+      "categoriesLabel": "Kinds of service",
+      "empty": "No service matches this search.",
+      "resetFilter": "Show all services",
       "categories": {
         "all": "All",
         "banks": "Banks",
         "brokerage": "Brokerage",
         "wealth": "Wealth & Crypto"
-      }
+      },
+      "searchLabel": "Search for a service"
     },
     "enablebanking": {
-      "substep": "Step {{current}} of {{total}} · Enable Banking",
-      "skip": "Skip this integration",
+      "substep": "Enable Banking, step {{current}} of {{total}}",
+      "substepShort": "Step {{current}} of {{total}}",
+      "skip": "Skip Enable Banking",
       "back": "Back",
       "continue": "Continue",
-      "appIdFormat": "The Application ID doesn't look right: it should be a 32 to 36 character UUID.",
-      "redirectFormat": "Must look like http(s)://host[:port]/path",
+      "appIdFormat": "This ID does not have the right shape. Copy it as is from the Control Panel: 32 characters, with or without dashes.",
+      "redirectFormat": "Picsou cannot build the return address from this page's address. Open Picsou from an http:// or https:// address.",
       "explain": {
-        "title": "What is Enable Banking?",
-        "body": "Enable Banking is a free, PSD2-regulated aggregator that lets Picsou talk to European banks on your behalf. It's audited and free for personal use.",
-        "haveAccount": "I already have an account",
-        "needAccount": "I need to create one",
-        "signupOpened": "Done creating your account?",
-        "continueAfterSignup": "Yes, continue",
+        "title": "Enable Banking",
+        "haveAccount": "I already have an Enable Banking account",
+        "needAccount": "Create an account",
+        "signupOpened": "Enable Banking opened in a new tab",
+        "continueAfterSignup": "My account is ready, continue",
         "psd2Popover": "What is PSD2?",
-        "psd2Body": "PSD2 is the EU regulation that lets licensed aggregators read your bank account with your consent. Your credentials never leave your bank.",
-        "prodWarningTitle": "Create a PRODUCTION application",
-        "prodWarningBody": "In your Enable Banking dashboard, make sure to choose \"Production\" when creating the application: SANDBOX only gives you access to fake test banks, not your real ones.",
-        "psd2ScopeNote": "Enable Banking syncs current accounts, and savings accounts when the bank shares them (PSD2 scope). For PEA, life insurance, etc.: use the dedicated integrations (Trade Republic, Boursobank, Finary) or add them manually.",
+        "psd2Body": "PSD2 is the EU directive that lets a licensed service read your accounts with your consent. Your bank credentials stay with your bank.",
+        "prodWarningTitle": "Create the application in Production mode",
+        "prodWarningBody": "When you create the application in the Enable Banking Control Panel, choose \"Production\". \"Sandbox\" only offers fictitious test banks.",
+        "psd2ScopeNote": "Enable Banking reads your current accounts, and your savings accounts when the bank shares them. For PEA and life insurance, use the dedicated services (Trade Republic, BoursoBank, Finary) or add them by hand.",
         "magicLinkHint": "Enter your email on the sign-in page. Enable Banking creates your account on first sign-in and sends you a one-time sign-in link."
       },
       "creds": {
-        "title": "Paste your Application ID",
-        "body": "Copy the Application ID of the application you just registered in the Enable Banking Control Panel.",
-        "applicationId": "Application ID",
-        "applicationIdHint": "The Application ID is also the downloaded .pem filename without the .pem extension. It is used as the Key ID too.",
-        "prodAcknowledge": "I confirm my Enable Banking application is in PRODUCTION mode (not SANDBOX)."
+        "title": "Paste the application's ID",
+        "body": "Enable Banking shows it in the Control Panel with the application you just registered.",
+        "prodAcknowledge": "My application is in Production mode, not Sandbox.",
+        "prodAcknowledgeRequired": "Tick this once the application is in Production: Sandbox reaches no real bank.",
+        "saveFailed": "The ID was not saved"
       },
       "keypair": {
-        "modeGenerate": "Advanced: use a server key pair",
-        "modeImport": "Import the Enable Banking .pem (recommended)",
-        "title": "Use a Picsou server key pair",
-        "body": "Use this option only if you manage the key registered with your application yourself. If Enable Banking downloaded a .pem file, import that file instead.",
-        "generating": "Generating your key pair...",
-        "copy": "Copy public key",
-        "copied": "Copied!",
-        "download": "Download public.pem",
-        "uploadInstruction": "Your Enable Banking application must be registered with this exact public key. This is a public key, not a certificate. If the form asks for a certificate, keep its default browser key generation and import the downloaded .pem instead.",
-        "uploadedCta": "This key is registered, continue",
-        "error": "We couldn't generate a key pair. Please retry.",
-        "importTitle": "Import your Enable Banking private key",
-        "importBody": "Choose the <application-id>.pem file downloaded by Enable Banking when you registered this application, or paste its contents. Picsou stores the private key on your server.",
-        "chooseFile": "Choose .pem file",
-        "orPaste": "or paste the contents directly",
-        "importCta": "Import key",
-        "importing": "Importing...",
-        "importSuccess": "Key imported. No public-key upload is needed. Derived public key:",
-        "importError": "Could not read the key. Make sure it's a PKCS#8 .pem file from Enable Banking.",
-        "generateCta": "Get the server public key",
-        "privateKeyLabel": "Private key (PEM)"
+        "uploadedCta": "Public part registered",
+        "error": "Picsou could not make the key",
+        "importedDetail": "Nothing else needs to go to Enable Banking.",
+        "required": "Choose the key file downloaded when the application was made, or open \"Advanced\"."
       },
       "redirect": {
-        "title": "Register your Enable Banking application",
-        "body": "In the Enable Banking Control Panel, open \"Add a new application\". Add this exact URL to the redirect URLs and fill in the checklist below.",
-        "copy": "Copy URL",
-        "copied": "Copied!",
-        "addedCta": "Application registered and activated, continue",
-        "uriLabel": "Redirect URL",
-        "desktopNote": "This fixed HTTPS URL does not need to exist or be reachable: Picsou Desktop intercepts the bank redirect directly inside its sign-in window.",
-        "checklistTitle": "Application checklist",
+        "title": "Register the application",
+        "body": "In the Enable Banking Control Panel, open \"Add a new application\". Add this address as is under \"Redirect URLs\", then fill in the fields below.",
+        "copy": "Copy the address",
+        "addedCta": "The application is registered and active",
+        "uriLabel": "Return address",
+        "desktopNote": "This fixed HTTPS address does not need to exist or be reachable: Picsou Desktop catches the bank's return directly in its sign-in window.",
+        "checklistTitle": "The form's fields",
         "environment": "Environment: Production. Sandbox only provides fictitious test banks.",
         "name": "Name: Picsou, or a name you recognise.",
         "description": "Description, for example: \"Personal use, aggregating my own accounts in a self-hosted Picsou instance\".",
@@ -3990,14 +3987,12 @@
         "restrictedMode": "In restricted mode, only accounts linked to this application in the Enable Banking Control Panel are accessible. Before adding another bank in Picsou later, link its accounts there first."
       },
       "test": {
-        "title": "Test your connection",
-        "body": "We'll make a quick authenticated call to Enable Banking to make sure everything lines up.",
+        "title": "Test the connection",
+        "body": "Picsou sends Enable Banking one request with the stored application and key, to check that everything works.",
         "run": "Run test",
-        "running": "Testing...",
-        "success": "Enable Banking is configured",
-        "retry": "Retry test",
-        "backToPrevious": "Back to previous step",
-        "activationNotice": "Before testing, use \"Activate by linking accounts\" in the Enable Banking Control Panel and authorise your own accounts. Restricted mode only allows those linked accounts. \"Request activation\" is the commercial path.",
+        "success": "Enable Banking answers",
+        "retry": "Run the test again",
+        "activationNotice": "Before the test, activate the application with \"Activate by linking accounts\" in the Control Panel and authorise your own accounts.",
         "hints": {
           "invalid_application_id": "The Application ID doesn't match what Enable Banking has on file. Double-check it on the credentials step.",
           "invalid_key_id": "Enable Banking rejected the request signature. Check that the Application ID and imported .pem belong to the same application, then check that you activated it with \"Activate by linking accounts\".",
@@ -4006,88 +4001,91 @@
           "network": "We couldn't reach Enable Banking. Check your network and try again.",
           "unknown": "Something went wrong. Open the server logs if you need more detail."
         },
-        "successBody": "This test checks the application configuration. Connect your bank accounts in Picsou after setup. Continue to the next integration."
-      }
+        "successBody": "You will link your bank accounts from Picsou once setup is finished.",
+        "failed": "The test did not go through"
+      },
+      "redirectInvalid": "The return address is not valid"
     },
     "bourso": {
-      "title": "Check the sidecar",
-      "body": "Picsou ships with a bourso-auth container that syncs your BoursoBank accounts. We'll ping it to make sure it's reachable.",
-      "pinging": "Checking the sidecar...",
-      "ok": "Sidecar is up and ready.",
-      "downTitle": "We couldn't reach the sidecar.",
-      "downHint": "Make sure the bourso-auth container is running. Docker Compose starts it by default.",
+      "title": "BoursoBank",
+      "body": "Picsou reads your BoursoBank accounts through a separate connector. It first checks that the connector answers.",
+      "pinging": "Checking the connector…",
+      "ok": "The BoursoBank connector answers.",
+      "downTitle": "The BoursoBank connector does not answer",
+      "downHint": "Check that the bourso-auth service is running in your Docker setup, then try again.",
       "downHintDesktop": "BoursoBank runs natively inside Picsou Desktop. Check your internet connection and try again.",
       "retry": "Retry",
       "continue": "Continue",
       "skip": "Skip for now"
     },
     "bourseDirect": {
-      "title": "Bourse Direct is ready.",
+      "title": "Bourse Direct",
       "body": "After setup, sign in with your Bourse Direct credentials and the 6-digit security code.",
       "tip": "Picsou only stores an encrypted session. Your password and 2FA code are never stored. Imported accounts remain attached to their PEA or securities account.",
       "cta": "Enable Bourse Direct",
       "skip": "Don't enable Bourse Direct"
     },
     "tr": {
-      "title": "Trade Republic is ready to go.",
+      "title": "Trade Republic",
       "body": "There's nothing to configure here: you'll sign in with your Trade Republic credentials when you add the account from Picsou.",
       "tip": "Once setup is done, open Accounts, click Add account, and choose Trade Republic.",
       "cta": "Got it",
       "skip": "Don't enable Trade Republic"
     },
     "revolut": {
-      "surtitle": "REVOLUT",
-      "title": "Revolut is ready to go.",
+      "title": "Revolut",
       "body": "Nothing to configure here: you'll connect Revolut with your phone number, passcode, and mobile app approval when you add the account.",
       "tip": "Once setup is done, open Accounts, click Add account, and choose Revolut.",
       "cta": "Got it",
       "skip": "Don't enable Revolut"
     },
     "finary": {
-      "title": "Finary is ready to go.",
+      "title": "Finary",
       "body": "Nothing to configure now: you'll sign in with your Finary account when you add it from Picsou. TOTP codes are handled at add-time if your account requires them.",
       "tip": "Once setup is done, open Accounts, click Add account, and choose Finary.",
       "cta": "Got it",
       "skip": "Don't enable Finary"
     },
     "crypto": {
-      "title": "Encrypt your exchange API keys",
-      "body": "Your exchange API keys (Binance, Kraken, Meria, OKX) are encrypted at rest. Picsou can generate the encryption key for you: it stays on your disk and is never transmitted.",
-      "generateCta": "Generate a key for me",
-      "generating": "Generating...",
-      "existed": "Your encryption key is already configured, nothing to do.",
-      "created": "Encryption key generated.",
+      "title": "Crypto exchanges",
+      "body": "Picsou reads your crypto exchanges with the access keys you give it, and encrypts them with a key kept on your server.",
+      "generateCta": "Try again",
+      "generating": "Preparing the key…",
+      "existed": "The encryption key is ready.",
+      "created": "Picsou made the encryption key.",
       "pathLabel": "Source",
       "continue": "Continue",
-      "skip": "Don't enable exchange keys",
-      "error": "We couldn't prepare the encryption key. Check the server logs."
+      "skip": "Skip this step",
+      "error": "The server logs say why. Try again once the problem is fixed.",
+      "errorTitle": "The encryption key is not ready"
     },
     "complete": {
-      "title": "Picsou is ready.",
+      "title": "Picsou is ready",
       "subtitle": "Welcome, {{name}}.",
-      "summaryTitle": "What's enabled",
-      "noIntegrations": "You didn't enable any integrations yet. That's fine, you can add them anytime from the Integrations section of Settings.",
-      "completing": "Wrapping up...",
+      "summaryTitle": "Connected services",
+      "noIntegrations": "No service is connected yet. You can add some from Settings.",
+      "completing": "Wrapping up…",
       "cta": "Open my dashboard",
       "loginFallback": "Go to login",
-      "loggingIn": "Logging you in..."
+      "loggingIn": "Logging you in…",
+      "failed": "Setup could not be finished"
     },
     "fortuneo": {
-      "title": "Fortuneo is ready.",
+      "title": "Fortuneo",
       "body": "After setup, sign in with your Fortuneo credentials and the 6-digit security code.",
       "tip": "Picsou only stores an encrypted session. Your password and 2FA code are never stored. Imported accounts remain attached to their PEA, securities, or current account.",
       "cta": "Enable Fortuneo",
       "skip": "Don't enable Fortuneo"
     },
     "lbp": {
-      "title": "La Banque Postale is ready.",
+      "title": "La Banque Postale",
       "body": "Connect your account after setup by opening Accounts and clicking Add an account. You will enter your identifier, then your six digits on the bank's keypad.",
       "tip": "Picsou only stores an encrypted session and, if you ask, your identifier. The password and keypad positions are never stored.",
       "cta": "Enable La Banque Postale",
       "skip": "Don't enable La Banque Postale"
     },
     "bnp": {
-      "title": "BNP Paribas & Hello bank! are ready.",
+      "title": "BNP Paribas and Hello bank!",
       "body": "Connect your account after setup by opening Accounts and clicking Add an account. You will sign in directly on your bank's portal.",
       "tip": "Picsou only stores an encrypted session. Your password is never saved.",
       "cta": "Enable BNP Paribas",
@@ -4102,9 +4100,7 @@
       "willRestart": "The server restarts to apply the archive, which takes a few moments.",
       "willRestartDesktop": "The app restarts to apply the archive: the window closes, then reopens on its own.",
       "fileLabel": "Archive",
-      "noFile": "No file chosen",
       "chooseFile": "Choose a file",
-      "changeFile": "Change",
       "passphraseLabel": "Passphrase",
       "passphraseHint": "The one entered when exporting, at least 12 characters.",
       "passphraseTooShort": "The passphrase has at least 12 characters.",
@@ -4112,14 +4108,14 @@
       "uploading": {
         "title": "Uploading the archive",
         "progress": "{{percent}}% uploaded. Keep this window open.",
-        "verifying": "Archive uploaded. Checking it..."
+        "verifying": "Archive uploaded. Checking it…"
       },
       "restarting": {
         "title": "Import in progress",
         "body": "Picsou is restarting to apply the archive. This page updates by itself, keep it open.",
         "bodyDesktop": "Picsou is restarting to apply the archive. The window may close, then reopen on its own.",
-        "applying": "Applying the archive...",
-        "waiting": "The server is restarting, waiting for it to answer..."
+        "applying": "Applying the archive…",
+        "waiting": "The server is restarting, waiting for it to answer…"
       },
       "done": {
         "title": "Your data is back",
@@ -4162,7 +4158,8 @@
         "setupComplete": "This installation is already set up: an archive can no longer be imported here.",
         "forbidden": "This window is not allowed to import an archive. Restart the app.",
         "interrupted": "The connection was interrupted during the upload. Check your network and try again."
-      }
+      },
+      "fileRequired": "Choose the .picsou-archive file exported from the other install."
     }
   },
   "pockets": {
@@ -4584,20 +4581,21 @@
     "acknowledge": "I understand and acknowledge that the admin has access to all data on this instance.",
     "ssoButton": "Activate with {{provider}}",
     "password": "Password",
-    "passwordPlaceholder": "Min. 8 characters",
-    "confirmPassword": "Confirm password",
-    "confirmPlaceholder": "Repeat your password",
+    "confirmPassword": "Confirm the password",
     "submit": "Activate account",
-    "submitting": "Activating...",
-    "successTitle": "Account activated!",
-    "successRedirect": "Redirecting to login...",
+    "successTitle": "Your account is active",
+    "successRedirect": "Picsou is taking you to the sign-in page.",
     "errors": {
-      "acknowledgeRequired": "You must acknowledge the data access warning.",
-      "passwordTooShort": "Password must be at least 8 characters.",
-      "passwordMismatch": "Passwords do not match.",
-      "invalidLink": "Invalid activation link.",
-      "failed": "Activation failed. The link may have expired."
-    }
+      "acknowledgeRequired": "Tick this box to activate your account.",
+      "passwordTooShort": "The password needs at least 8 characters.",
+      "passwordMismatch": "The two passwords don't match.",
+      "invalidLink": "This activation link isn't valid.",
+      "failed": "Activation failed. The link may have expired: ask the administrator for a new one."
+    },
+    "passwordHint": "At least 8 characters.",
+    "showPasswords": "Show the passwords",
+    "hidePasswords": "Hide the passwords",
+    "successLink": "Sign in now"
   },
   "reauth": {
     "confirm": "Confirm",
@@ -4655,7 +4653,6 @@
       "nameLabel": "Space name",
       "namePlaceholder": "My Space",
       "cta": "Get started",
-      "starting": "Setting up...",
       "error": "Could not start Picsou. Please try again.",
       "legacyPostgresTitle": "Previous local data preserved",
       "legacyPostgresBody": "Picsou Desktop now uses an embedded SQLite database. Starting fresh creates a new local database, and your previous data folder (postgres/) has been preserved untouched in the application data directory."

@@ -13,7 +13,7 @@ import { submitSsoStart } from '@/features/sso/start'
 import { useMounted } from '@/hooks/use-mounted'
 import { getErrorCode } from '@/lib/errors'
 import { restartSsoRevalidation } from '@/lib/sso-revalidate'
-import { CodeField, PasswordField } from './SecurityFields'
+import { CodeField, PasswordField } from '@/components/shared/AuthFields'
 
 /** The action a confirmation unlocks. It is also the `resume` value an IdP round trip returns with. */
 export type ReauthAction = 'export' | 'archive' | 'remove-password' | 'set-password' | 'link' | `unlink-${number}`

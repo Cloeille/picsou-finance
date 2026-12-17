@@ -1,12 +1,11 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { CircleNotch } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { AlertBanner } from '@/components/shared/AlertBanner'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { TextInput } from '@astryxdesign/core/TextInput'
 import { ImportArchiveEntry } from './components/ImportArchiveEntry'
+import { SetupHeader } from './components/SetupHeader'
 import { useDesktopQuickStart } from '@/features/setup/hooks'
 import { formatApiError } from '@/lib/errors'
 import { useAppStore } from '@/stores/app-store'
@@ -16,8 +15,9 @@ interface DesktopWelcomeStepProps {
 }
 
 /**
- * 1-step local onboarding for Desktop Mode: frameless layout matching
- * SetupStepIntro and SetupStepAdmin directly on the clean canvas.
+ * The whole setup of the desktop app, in one screen: the app signs its single member in by
+ * itself, so there is no account, security or integration step. An optional name, then the
+ * dashboard; restoring an archive from another install stays one click away below.
  */
 export function DesktopWelcomeStep({ legacyPostgresDetected }: DesktopWelcomeStepProps = {}) {
   const { t } = useTranslation()
@@ -31,11 +31,10 @@ export function DesktopWelcomeStep({ legacyPostgresDetected }: DesktopWelcomeSte
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (quickStart.isPending) return
     setError(null)
     try {
-      await quickStart.mutateAsync({
-        displayName: displayName.trim() || undefined,
-      })
+      await quickStart.mutateAsync({ displayName: displayName.trim() || undefined })
       navigate('/', { replace: true })
     } catch (err: unknown) {
       setError(formatApiError(err, t, 'desktop.onboarding.error'))
@@ -43,66 +42,40 @@ export function DesktopWelcomeStep({ legacyPostgresDetected }: DesktopWelcomeSte
   }
 
   return (
-    <div className="space-y-8 animate-hello-in">
-      <div className="space-y-2 text-center">
-        <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-          {t('desktop.onboarding.title')}
-        </h1>
-        <p className="mx-auto max-w-md text-sm leading-relaxed text-muted-foreground">
-          {t('desktop.onboarding.subtitle')}
-        </p>
-      </div>
+    <div className="mx-auto flex w-full max-w-md animate-hello-in flex-col gap-8">
+      <SetupHeader title={t('desktop.onboarding.title')}>{t('desktop.onboarding.subtitle')}</SetupHeader>
 
       {showLegacyPostgresNotice && (
-        <div
+        <Banner
+          status="info"
           role="status"
-          className="mx-auto w-full max-w-md space-y-1.5 rounded-xl bg-muted/50 p-4 text-left ring-1 ring-foreground/10"
-        >
-          <p className="text-sm font-semibold text-foreground">
-            {t('desktop.onboarding.legacyPostgresTitle')}
-          </p>
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            {t('desktop.onboarding.legacyPostgresBody')}
-          </p>
-        </div>
+          title={t('desktop.onboarding.legacyPostgresTitle')}
+          description={t('desktop.onboarding.legacyPostgresBody')}
+        />
       )}
 
-      <form onSubmit={handleSubmit} className="mx-auto w-full max-w-md space-y-5">
-        <div className="space-y-2">
-          <Label htmlFor="desktop-display-name" className="text-sm font-semibold">
-            {t('desktop.onboarding.nameLabel')}
-          </Label>
-          <Input
-            id="desktop-display-name"
-            type="text"
-            maxLength={80}
-            value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
-            placeholder={t('desktop.onboarding.namePlaceholder')}
-            autoFocus
-            disabled={quickStart.isPending}
-            className="h-10 rounded-lg px-3.5 text-sm"
-          />
-        </div>
+      <form onSubmit={handleSubmit} className="flex flex-col gap-5" noValidate>
+        <TextInput
+          // Astryx's field names no `maxLength` but hands its other props to the <input>.
+          {...({ maxLength: 80 } as Record<string, unknown>)}
+          label={t('desktop.onboarding.nameLabel')}
+          isOptional
+          placeholder={t('desktop.onboarding.namePlaceholder')}
+          value={displayName}
+          onChange={setDisplayName}
+          hasAutoFocus
+          width="100%"
+        />
 
-        {error && (
-          <AlertBanner variant="prominent" role="alert">
-            {error}
-          </AlertBanner>
-        )}
+        {error && <Banner status="error" role="alert" title={error} />}
 
         <Button
           type="submit"
-          disabled={quickStart.isPending}
-          className="h-10 w-full rounded-lg text-sm font-medium"
-        >
-          {quickStart.isPending && (
-            <CircleNotch className="size-4 animate-spin" aria-hidden="true" />
-          )}
-          {quickStart.isPending
-            ? t('desktop.onboarding.starting')
-            : t('desktop.onboarding.cta')}
-        </Button>
+          label={t('desktop.onboarding.cta')}
+          variant="primary"
+          isLoading={quickStart.isPending}
+          className="w-full"
+        />
       </form>
 
       <div className="flex justify-center">
