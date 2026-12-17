@@ -132,7 +132,7 @@ function ApplicationStep({ settings }: { settings: AdminEnableBankingSettings })
   }
 
   // Pasted IDs and addresses: no capitals, corrections or spell-check underlines.
-  const plainEntry = { autoCapitalize: 'none', spellCheck: false, autoComplete: 'off' } as Record<string, unknown>
+  const plainEntry = { autoCapitalize: 'none', hasAutoCorrect: false, hasSpellCheck: false } as const
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4 pt-1 pb-2" noValidate>
@@ -164,7 +164,7 @@ function ApplicationStep({ settings }: { settings: AdminEnableBankingSettings })
           status={uriInvalid ? { type: 'error', message: t('admin.enableBanking.app.redirectUriInvalid') } : undefined}
           width="100%"
           {...plainEntry}
-          {...({ inputMode: 'url' } as Record<string, unknown>)}
+          inputMode="url"
         />
       </div>
       {update.error && (

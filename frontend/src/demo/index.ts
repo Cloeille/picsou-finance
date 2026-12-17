@@ -1997,7 +1997,9 @@ handlers.set(key('POST', '/crypto/wallet/1/sync'), () => [])
 // Crypto wallet - remove
 handlers.set(key('DELETE', '/crypto/wallet/1'), () => null)
 
-// Admin settings. Enable Banking keeps what the demo saves, so its setup steps can be walked.
+// Admin settings. Enable Banking and the categorisation service keep what the demo saves, so
+// their setup can be walked.
+const demoAi = { provider: 'none', model: '', baseUrl: '', apiKeyPresent: false, maxConcurrency: 4 }
 const demoEnableBanking = { applicationId: '', redirectUri: '', privateKeyPresent: false }
 // Not a usable key: a placeholder shaped like the public part the server hands back.
 const DEMO_PUBLIC_PEM = '-----BEGIN PUBLIC KEY-----\nDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOU\nxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREAL\n-----END PUBLIC KEY-----\n'
@@ -2005,7 +2007,7 @@ handlers.set(key('GET', '/admin/settings'), () => ({
   security: { allowedOrigins: ['http://localhost:5173'], secureCookies: false },
   enableBanking: { ...demoEnableBanking },
   integrations: {},
-  ai: { provider: 'none', model: '', baseUrl: '', apiKeyPresent: false, maxConcurrency: 4 },
+  ai: { ...demoAi },
   telemetry: { available: false, consent: 'UNSET' },
   syncSchedule: { times: ['08:00'], timezone: 'Europe/Paris' },
 }))
@@ -2036,7 +2038,20 @@ handlers.set(key('POST', '/admin/settings/enablebanking/keypair/import'), (confi
   demoEnableBanking.privateKeyPresent = true
   return { publicKeyPem: DEMO_PUBLIC_PEM, regenerated: false }
 })
-handlers.set(key('PUT', '/admin/settings/ai'), () => ({}))
+handlers.set(key('PUT', '/admin/settings/ai'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const provider = body.provider ?? 'none'
+  // Like the server: a typed key replaces the saved one, a blank one keeps it for the same service.
+  const keyKept = demoAi.apiKeyPresent && provider === demoAi.provider
+  Object.assign(demoAi, {
+    provider,
+    model: body.model ?? '',
+    baseUrl: body.baseUrl ?? '',
+    apiKeyPresent: provider !== 'none' && (Boolean(body.apiKey) || keyKept),
+    maxConcurrency: body.maxConcurrency ?? 4,
+  })
+  return null
+})
 handlers.set(key('POST', '/admin/settings/ai/test'), () => ({ ok: true, message: 'Demo mode' }))
 handlers.set(key('POST', '/admin/settings/ai/models'), (config) => {
   const body: { provider?: string } =

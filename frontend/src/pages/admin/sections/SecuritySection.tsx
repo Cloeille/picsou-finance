@@ -105,7 +105,10 @@ export function SecuritySection({ settings }: { settings: AdminSecuritySettings 
                   onChange={(value) => setOrigins((prev) => prev.map((item, i) => (i === index ? value : item)))}
                   status={fieldInvalid(origin) ? { type: 'error' } : undefined}
                   width="100%"
-                  {...({ inputMode: 'url', autoCapitalize: 'none', spellCheck: false } as Record<string, unknown>)}
+                  inputMode="url"
+                  autoCapitalize="none"
+                  hasAutoCorrect={false}
+                  hasSpellCheck={false}
                 />
               </div>
               {origins.length > 1 && (

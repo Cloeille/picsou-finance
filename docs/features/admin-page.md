@@ -1,6 +1,6 @@
 # Feature: Admin Page (instance settings)
 
-> Last updated: 2026-12-17 (Members and access in Astryx: an add dialog that asks about access, a menu per member)
+> Last updated: 2026-12-17 (automatic categorisation as a summary and a dialog)
 
 ## Context
 
@@ -91,6 +91,10 @@ Frontend:
   file Enable Banking downloaded imports it at once; pasting it, or letting the server make a
   key whose public part goes to Enable Banking, is behind « Avancé ». The restricted-mode note
   closes the card.
+- `frontend/src/pages/admin/sections/AiCategorizationSection.tsx` — « Catégorisation
+  automatique », Astryx: the saved service as a summary with its test, edit and removal, or a
+  line and « Choisir un service »; the choice happens in a dialog whose address and parallel
+  requests sit behind « Avancé ». See [ai-categorization.md](./ai-categorization.md).
 - `frontend/src/pages/admin/sections/IntegrationsSection.tsx` — five hardcoded keys
   (`enablebanking, boursobank, traderepublic, finary, crypto`) toggled via
   `useToggleIntegration`.
