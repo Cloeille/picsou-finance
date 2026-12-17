@@ -39,6 +39,7 @@ const BANK: SidecarBank = SidecarBank::PremiereBrique;
 pub const PROVIDER: &str = providers::PREMIERE_BRIQUE;
 // Every account this connector writes has an external id starting with "premiere_brique_", which
 // is how `accounts::connection` traces an account back to its connection.
+const EXTERNAL_ID_PREFIX: &str = "premiere_brique_";
 const PORTFOLIO_ID: &str = "premiere_brique_loans";
 const PORTFOLIO_NAME: &str = "La Première Brique (prêts)";
 /// The account per loan and per subscription that imports wrote before the single account: the
@@ -599,16 +600,20 @@ async fn inherit_settings(
 /// provider label is the member's to edit. One the member turned manual is theirs now: it is
 /// neither migrated nor deleted, whatever it holds.
 async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<Vec<Account>> {
-    Ok(accounts::find_all_by_member(&mut *conn, member_id)
-        .await?
-        .into_iter()
-        .filter(|a| {
-            !a.is_manual
-                && a.external_account_id
-                    .as_deref()
-                    .is_some_and(|id| RETIRED_PREFIXES.iter().any(|p| id.starts_with(p)))
-        })
-        .collect())
+    Ok(accounts::find_all_by_member_and_external_id_prefix(
+        &mut *conn,
+        member_id,
+        EXTERNAL_ID_PREFIX,
+    )
+    .await?
+    .into_iter()
+    .filter(|a| {
+        !a.is_manual
+            && a.external_account_id
+                .as_deref()
+                .is_some_and(|id| RETIRED_PREFIXES.iter().any(|p| id.starts_with(p)))
+    })
+    .collect())
 }
 
 /// The accounts per loan and per subscription earlier imports wrote, migrated into the loans

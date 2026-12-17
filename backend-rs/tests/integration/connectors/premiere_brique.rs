@@ -1624,7 +1624,7 @@ async fn a_gift_code_succeeding_at_an_interest_only_repayment_s_second_adds_only
 }
 
 #[tokio::test]
-async fn a_relabelled_account_is_carried_on_or_closed_like_any_other() {
+async fn a_relabelled_account_is_migrated_unless_the_member_made_it_manual() {
     let sidecar = MockServer::start().await;
     answer(
         &sidecar,
@@ -1650,14 +1650,15 @@ async fn a_relabelled_account_is_carried_on_or_closed_like_any_other() {
 
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
 
+    // Relabelled or not, an old account is found by its external id and migrated; the one the
+    // member made manual is theirs and stays. The subscription became its loan's line.
     assert_eq!(
         balances(&app).await,
         vec![
-            ("premiere_brique_loan_1".into(), d("250")),
-            ("premiere_brique_loan_gone".into(), d("0")),
             ("premiere_brique_loan_kept".into(), d("50")),
+            ("premiere_brique_loans".into(), d("250")),
             ("premiere_brique_wallet".into(), d("0")),
-        ],
-        "the subscription became its loan, without a second account"
+        ]
     );
+    assert_eq!(lines(&app).await.len(), 1);
 }
