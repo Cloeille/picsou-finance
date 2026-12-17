@@ -31,7 +31,6 @@
     "done": "Hecho",
     "labelColon": "{{label}}:",
     "errorTitle": "Error",
-    "skipToContent": "Skip to main content",
     "category": "Category",
     "notFound": "Elemento no encontrado.",
     "actionsFor": "Acciones para {{name}}",
@@ -43,28 +42,27 @@
     }
   },
   "nav": {
-    "dashboard": "Panel",
-    "dashboard.desc": "Resumen y patrimonio",
+    "dashboard": "Inicio",
     "accounts": "Cuentas",
-    "accounts.desc": "Saldos y transacciones",
     "goals": "Objetivos",
-    "goals.desc": "Sigue tu ahorro",
     "sync": "Sincronización",
     "settings": "Ajustes",
-    "settings.desc": "Preferencias y cuenta",
     "family": "Familia",
-    "family.desc": "Vista compartida",
     "account": "Mi cuenta",
     "managedProfile": "Perfil gestionado",
     "switchProfile": "Cambiar de perfil",
     "unknownProfile": "Perfil desconocido",
     "admin": "Administración",
     "analysis": "Análisis",
-    "analysis.desc": "Reparto y diversificación",
     "hideAmounts": "Ocultar importes",
     "showAmounts": "Mostrar importes",
-    "budget": "Budget",
-    "budget.desc": "Spending & cashflow"
+    "budget": "Presupuesto",
+    "main": "Navegación",
+    "household": "Hogar",
+    "more": "Más",
+    "tabBar": "Navegación principal",
+    "privacyShortcut": "Alt+Mayús+H",
+    "topBar": "Acceso rápido"
   },
   "auth": {
     "login": "Iniciar sesión",
@@ -113,7 +111,7 @@
     }
   },
   "dashboard": {
-    "title": "Panel",
+    "title": "Inicio",
     "netWorth": "Patrimonio neto total",
     "grossWorth": "Patrimonio bruto",
     "financialWorth": "Activos financieros",
