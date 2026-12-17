@@ -4,6 +4,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { Account, PeerLoansOverview, RealEstateMetadata } from '@/types/api'
 import type { NetWorthPoint } from '@/features/history/api'
+import { makeMoneyFormatter } from '@/lib/money'
+import { localeFromLanguage } from '@/lib/utils'
 
 const useAccounts = vi.fn()
 const useHistory = vi.fn()
@@ -705,7 +707,8 @@ describe('AccountsPage - balance history chart for cash-only filters (CHECKING, 
 
     render(<AccountsPage />)
 
-    expect(screen.getByRole('link', { name: 'Main Wallet' })).toHaveAttribute('href', '/accounts/10')
+    // A row's link reads its name, then the line under it.
+    expect(screen.getByRole('link', { name: /^Main Wallet/ })).toHaveAttribute('href', '/accounts/10')
     expect(screen.getByRole('link', { name: /Holiday Pocket/ })).toHaveAttribute('href', '/accounts/11')
   })
 })
@@ -761,3 +764,47 @@ describe('AccountsPage - cards moved from the home page', () => {
     expect(screen.queryByTestId('holdings-card')).not.toBeInTheDocument()
   })
 })
+
+describe('AccountsPage - grouped account list', () => {
+  beforeEach(() => {
+    useAccounts.mockReset()
+    useHistory.mockReset()
+    usePeerLoansOverview.mockReturnValue({ data: undefined })
+  })
+
+  // The figure as the page's own formatter prints it: the money guard keeps every currency
+  // symbol in the formatter, tests too.
+  const fr = makeMoneyFormatter({ hidden: false, locale: localeFromLanguage('fr') })
+  // Testing Library reads the page's no-break spaces as plain ones, and compares a string as is.
+  const shown = (value: number) => fr.amount(value).replace(/\s/g, ' ')
+
+  it('files accounts under their family, current accounts first, and drops the headings under a filter', () => {
+    const accounts = [investmentAccount(1, 'PEA', 1000), { ...investmentAccount(2, 'OTHER', 50), type: 'CHECKING' } as Account]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
+
+    render(<AccountsPage />)
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'accounts.filters.CHECKING',
+      'accounts.filters.STOCKS',
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.STOCKS' }))
+    expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0)
+    expect(screen.getByRole('link', { name: /^Compte 1/ })).toHaveAttribute('href', '/accounts/1')
+  })
+
+  it('totals only the member\'s share of a co-owned property and its mortgage', () => {
+    const house = { ...property(1, 400000), sharePercent: 50 } as Account
+    const mortgage = { ...investmentAccount(2, 'OTHER', 300000), type: 'LOAN', sharePercent: 50 } as Account
+    useAccounts.mockReturnValue({ data: [house, mortgage], isLoading: false })
+    useHistory.mockReturnValue({ data: history([house, mortgage]), isLoading: false })
+
+    render(<AccountsPage />)
+
+    // 50 % of 400 000 owned, less 50 % of 300 000 owed. The full value counted 100 000.
+    expect(screen.getByText(shown(50000))).toBeInTheDocument()
+    expect(screen.queryByText(shown(100000))).not.toBeInTheDocument()
+  })
+})
+

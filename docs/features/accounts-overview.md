@@ -4,7 +4,7 @@
 
 ## Context
 
-The Accounts page (`/accounts`) shows a grid of account cards. Users need a visual overview of PnL evolution over time for assets with a cost basis, and balance evolution over time for cash-only filters (`CHECKING`, `SAVINGS`), with the ability to filter by asset type (stocks, savings, crypto, etc.). A summary card at top shows the total balance and PnL for the current filter, similar to the Dashboard hero card.
+The Accounts page (`/accounts`) lists the member's accounts grouped by asset type. Users need a visual overview of PnL evolution over time for assets with a cost basis, and balance evolution over time for cash-only filters (`CHECKING`, `SAVINGS`), with the ability to filter by asset type (stocks, savings, crypto, etc.). A summary card at top shows the total balance and PnL for the current filter, similar to the Dashboard hero card.
 
 ## How it works
 
@@ -17,67 +17,72 @@ The buttons sit beside the title only once the header itself is 40rem wide (a co
 640px, and from 768px the sidebar leaves the content column about 420px: an account page's three
 buttons (pin, edit, more) then crushed its title to a letter a line.
 
-### Account card anatomy
+### Account list
 
-`AccountCard` renders every account to the same five-line shape, so the grid stays on one
-rhythm whatever the asset:
+The page lists accounts as rows, not cards: one Astryx `Card` per asset group, in
+`ASSET_GROUP_ORDER` (everyday money first, debts last), each with a heading, the group's total
+and one `ListItem` per account (`AccountGroupList`, `AccountRow`). Under a filter only one group
+is left, so the heading and its total are dropped: the summary card above already says both.
+From a 65rem-wide container the groups flow into two CSS columns, so a row does not stretch
+its name and its amount 1,200px apart.
 
-| Line | Bank / broker / crypto account | Property (`REAL_ESTATE`) |
+| Part | Bank / broker / crypto account | Property (`REAL_ESTATE`) |
 |---|---|---|
-| Mark | wallet logo key, connector logo, bundled brand asset, or color circle — see [bank-logos.md](./bank-logos.md) | the property-kind glyph on a tint of the account color |
-| Name | `name` + type badge + co-ownership share | same |
-| Subtitle | `provider` | property kind and city, joined by ` · ` |
-| Balance | `currentBalanceEur` (negated and red for a `LOAN`) | same |
-| Freshness | `lastSyncedAt`, graded green → yellow → orange → red by age | `realEstate.lastValuedAt`, graded on the monthly scale |
+| Mark | wallet logo key, connector logo, bundled brand asset, then the bank behind a bridge — see [bank-logos.md](./bank-logos.md); else a neutral disc with the group's glyph | the property-kind glyph on the same neutral disc |
+| Name | `name`, wrapping instead of being cut, then a "Your share: 50 %" badge below 100 % and a "Closed" badge for a settled peer loan | same |
+| Subtitle | type (only in a group that mixes several), bank (left out when the name already contains it), "via provider" behind a bridge | property kind and city, joined by ` · ` |
+| Amount | `listedAmount`: the member's share, a debt read positive under "Debts" | same |
+| Warning | only when the sync is `stale` or `old`, and only on a connected account | only when the valuation is `stale` or `old` |
 
-A property is a manual account: it has no `provider` and nothing ever writes its
-`lastSyncedAt`, so before this shape it rendered two lines shorter than its neighbours *and*
-carried an unrealized-gain line no other type showed. The gain now lives only on the account
-detail page and in `RealEstateSummaryCard`; the kind, the city and the valuation date fill
-the two slots that were empty.
+A `LOAN` row adds what was borrowed under its subtitle, in whole euros, so how far along the
+loan is reads beside what is left. Pockets stay under their parent account, indented, in their
+own currency, and count nowhere in the group's total, since the parent's balance already holds them.
 
-Every line is still conditional — an account with no provider and no sync date (a manual
-`OTHER` account, or a property described but never valued) renders short, as it always has.
-Only the property case, where the data existed but was not surfaced, was fixed.
+**Colour is not the signal.** The cards used to print every sync date in green, which said
+nothing until it went wrong; a group of categories told apart by hue said nothing to a
+colour-blind reader. The mark is neutral, the row shows no date while the figure is fresh, and
+a stale one gets a `Warning` glyph and a sentence ("Synced 9 days ago"). Red
+(`FRESHNESS_TEXT_CLASS.old`) is kept for that failure; a debt being repaid is never red.
 
-The freshness line is colour-graded by age, so how old a figure is reads at a glance instead
-of only crossing one 48h threshold. `freshnessLevel(date, bounds, now)`
-(`frontend/src/lib/utils.ts`) buckets the age against a bounds object; `FRESHNESS_TEXT_CLASS`
-maps the bucket to a Tailwind pair that stays legible in both themes.
+The warning has no tooltip: the whole row is a link, and a tab stop inside a link is a second,
+nested control. The account's page, one click away, has the reconnect button.
 
-**Two scales, because the two dates are produced on entirely different cadences** — a scale
-that cries wolf is one users learn to ignore:
+`freshnessLevel(date, bounds, now)` (`frontend/src/lib/utils.ts`) buckets the age against a
+bounds object. **Two scales, because the two dates are produced on entirely different
+cadences** — a scale that cries wolf is one users learn to ignore:
 
-| Level | `lastSyncedAt` (daily jobs) | `lastValuedAt` (monthly job) | Colour |
+| Level | `lastSyncedAt` (daily jobs) | `lastValuedAt` (monthly job) | Row |
 |---|---|---|---|
-| `fresh` | < 24 h | < 35 d | green |
-| `recent` | < 48 h | < 60 d | yellow |
-| `stale` | < 7 d | < 90 d | orange |
-| `old` | beyond | beyond | red |
+| `fresh` | < 24 h | < 35 d | nothing |
+| `recent` | < 48 h | < 60 d | nothing |
+| `stale` | < 7 d | < 90 d | warning, body ink |
+| `old` | beyond | beyond | warning, red |
 
 Both live in `frontend/src/lib/constants.ts` as `SYNC_FRESHNESS_BOUNDS_MS` and
 `VALUATION_FRESHNESS_BOUNDS_MS`. The valuation scale is month-shaped because
 `SchedulerService.monthlyPropertyValuation` runs on the 1st of each month against sources that
-themselves refresh twice a year: a 40-day-old estimate is the system working as designed, and
-would be permanently red on the sync scale.
-
-The `TriangleAlert` glyph and its tooltip are **narrower than the colour**: they appear only on
-the `stale`/`old` levels *and* only for non-manual accounts. Colour alone carries no meaning for
-a colour-blind reader, so the worst levels need a second signal — but the tooltip names a dead
-provider session and tells the user to reconnect, which is meaningless for a figure they type in
-themselves. A manual account still gets the colour, since age is age.
+themselves refresh twice a year: a 40-day-old estimate is the system working as designed.
 
 A missing date is `unknown`, not `old`: never synced is not the same as very stale, and must not
-read as an alarm. In this card the line is simply not rendered in that case.
+read as an alarm. A manual account never warns: the sentence is about a sync, and a figure the
+member types in has none.
 
-The card re-renders on a 5-minute interval so a tab left open crosses a boundary without a
+The row re-reads the clock every 5 minutes, so a tab left open crosses a boundary without a
 remount, and `now` is a parameter of `freshnessLevel` rather than a `Date.now()` call inside it,
 which keeps the helper pure and its tests free of fake timers.
 
-The glyphs come from `frontend/src/lib/property-icons.ts` (`PROPERTY_KIND_ICONS`), which
+The property glyphs come from `frontend/src/lib/property-icons.ts` (`PROPERTY_KIND_ICONS`), which
 `AddPropertyModal`'s kind picker shares so a property looks the same wherever it is shown.
 They are keyed on `RealEstateMetadata.propertyKind` — the backend's `PropertyKind.parse` of
 the free-text `property_type` column — never on the raw string.
+
+#### Arranging
+
+"Reorder" turns the rows into controls: the links go, and each row gets up and down buttons and
+an eye that collapses the account. An account moves within its group only (`moveInGroup`), and
+the full order is saved through `PUT /accounts/display-order`. Collapsed accounts leave the list
+under "All" for a recap card with their count and total, whose "Manage" button opens the same
+mode; while arranging they stay listed, faded, so they can be expanded again.
 
 ### Sorting the position tables
 
@@ -261,7 +266,7 @@ Seven asset categories defined in `AccountsPage.tsx`:
 | REAL_ESTATE | REAL_ESTATE, SCPI | `#a855f7` |
 | OTHER | OTHER, CROWDFUNDING | see `AccountsPage.tsx` |
 
-The filter affects the summary card, chart, and account card grid simultaneously.
+The filter affects the summary card, chart, and account list simultaneously.
 
 ### History fetching
 
@@ -281,8 +286,12 @@ and EUR conversion.
 - `frontend/src/components/shared/AccountForm.tsx` — `OPENING_DATE_TYPES` and the date field
 - `frontend/src/components/accounts/LifeContractSection.tsx` — an assurance-vie's contract figures on the detail page
 - `backend-rs/migrations/V91__account_opened_at.sql`
-- `frontend/src/pages/accounts/AccountsPage.tsx` — page with summary card, PnL chart, and grid
-- `frontend/src/components/shared/AccountCard.tsx` — one card; `AccountAvatar` / `PropertyAvatar`
+- `frontend/src/pages/accounts/AccountsPage.tsx` — page with summary card, PnL chart, and the grouped list
+- `frontend/src/pages/accounts/AccountGroupList.tsx` — one card per asset group, the arrange controls
+- `frontend/src/pages/accounts/AccountRow.tsx` — one account row, its mark, subtitle and staleness warning; `PocketRow`
+- `frontend/src/pages/accounts/account-list.ts` — grouping, group totals, the member's share, moves within a group
+- `frontend/src/features/accounts/asset-groups.ts` — `ASSET_GROUP_ORDER`, the order the groups are listed in
+- `frontend/src/components/shared/AccountCard.tsx` — the older card, still used by the home page's favourites and the savings-rate summary
 - `frontend/src/lib/property-icons.ts` — `PROPERTY_KIND_ICONS`, shared with `AddPropertyModal`
 - `frontend/src/components/shared/AccountsStackedChart.tsx` — PnL line chart component
 - `frontend/src/components/shared/NetWorthChart.tsx` — summed balance area chart reused for `CHECKING` / `SAVINGS` (`showInvested={false}`, `totalLabel`)
@@ -311,7 +320,7 @@ AccountsPage
   ├─ <AccountsStackedChart> (when hasPnl)
   ├─ <NetWorthChart showInvested={false} ranges={CASH_BALANCE_RANGES}> (when showBalanceChart)
   │
-  └─ Account card grid
+  └─ <AccountGroupList> (groupAccountEntries → one card per asset group)
 ```
 
 ## Technical choices
@@ -328,21 +337,16 @@ AccountsPage
 ## Gotchas / Pitfalls
 
 - **A new `PropertyKind` needs an entry in `PROPERTY_KIND_ICONS`.** The map is typed
-  `Record<PropertyKind, LucideIcon>`, so a missing key fails the build rather than silently
+  `Record<PropertyKind, Icon>` (Phosphor), so a missing key fails the build rather than silently
   dropping the glyph — but the enum lives in the backend, and adding a value there without
-  adding it to `PropertyKind.parse` leaves `propertyKind` null and the card back on the color
-  circle.
-- **The property glyph tints itself with relative color syntax.** `PropertyAvatar` sets
-  `--account-color` inline and derives both the disc and the glyph from it, darkening the
-  glyph in light mode and brightening it in dark (see the
-  [CSS relative color ADR](../decisions/2026-04-08-css-relative-color-syntax.md)). The
-  account palette runs from indigo to yellow; a raw yellow-500 glyph on its own pale tint is
-  barely visible in light mode.
+  adding it to `PropertyKind.parse` leaves `propertyKind` null and the row back on the group glyph.
+- **A new asset group needs a place in `ASSET_GROUP_ORDER`.** A group missing from it is never
+  listed, whatever its accounts.
 - **Never derive an account type's label key from its name.** `accountTypeLabelKey()` in `lib/constants.ts` is the only mapping; a local `type.toLowerCase()` renders the raw key (`accountTypes.livret_a`) for any type whose key isn't simply its lowercased value. See [add-account-modal.md](./add-account-modal.md#account-type-labels).
 - **`TYPE_TO_GROUP` must cover every `AccountType`** — if a new type is added to the enum but not to this map, those accounts silently disappear from the ALL chart. It is typed `Record<AccountType, string>`, so the compiler catches the omission; `ASSET_FILTER_MAP` is **not** exhaustive by type and needs the same edit by hand.
 - **This grouping is not the investment pyramid's.** `WealthTier.of()` answers a different question (the role an asset plays, not how a user browses it) and lives on the backend — see [wealth-pyramid.md](./wealth-pyramid.md). Do not collapse the two without deciding which answer to lose.
 - **`HOLDING_ACCOUNT_TYPES` lives in `lib/constants.ts`**, not in this page. It used to be duplicated here, in `AccountDetailPage` and in `features/accounts/hooks.ts`, so a new position-bearing type meant three chances to forget one.
-- **`currentBalanceEur` is the account's full value, not the viewer's share.** Co-owned accounts carry `sharePercent` alongside it (see [account-ownership-shares.md](account-ownership-shares.md)); anything summing balances on this page must apply it, because the server only weights its own aggregates.
+- **`currentBalanceEur` is the account's full value, not the viewer's share.** Co-owned accounts carry `sharePercent` alongside it (see [account-ownership-shares.md](account-ownership-shares.md)); anything summing balances on this page must apply it, because the server only weights its own aggregates. `memberBalance` and `netWorthContribution` in `account-list.ts` do; the page total and the collapsed recap go through them.
 - **`Account.id` cast to `number`** — virtual group accounts use string keys (`'STOCKS'`, `'CRYPTO'`) cast as `number` via `as unknown as number`. This works because Recharts uses `dataKey` as a string lookup, but it's fragile.
 - **`totalInvested` relies on the last invested point** — if an account has no snapshots at all, its invested amount is 0 and PnL equals its full balance. This is correct for newly created accounts where balance = invested.
 - **Cash accounts have `investedAmount = balance`** — set by `AccountService.calculateInvestedAmount()` which returns `currentBalance` for accounts without holdings. This means their PnL = 0.
@@ -350,12 +354,18 @@ AccountsPage
 
 ## Tests
 
-- `frontend/src/components/shared/AccountCard.test.tsx` — a property renders its kind glyph
-  instead of the color circle, each kind gets its own glyph, an unparseable `property_type`
-  falls back to the circle, kind and city stand in for the provider line (and either half
-  may be missing), the valuation date replaces the sync date, and the unrealized gain is
-  gone. Glyph assertions match lucide's own `lucide-<icon>` class. A second block covers the
-  stale badge: flagged past 48h, the plain last-sync line below it, never on a manual account.
+- `frontend/src/pages/accounts/AccountGroupList.test.tsx` — group headings and totals, the type
+  and bank left out where heading or name already say them, the share badge with the halved
+  amount, a debt read positive with what was borrowed, the stale warning (a connected account
+  past 48h, never a fresh or manual one; a valuation past 60 days, never a recent one), pockets in
+  their own currency and out of the total, and the arrange mode (no links, edge buttons disabled,
+  move and collapse callbacks).
+- `frontend/src/pages/accounts/account-list.test.ts` — group order, debts positive, the share
+  counted, pockets out of totals, and `moveInGroup` swapping within a group and refusing at its edges.
+- `frontend/src/components/shared/AccountCard.test.tsx` — the older card: kind glyph, kind and
+  city line, valuation date, stale badge.
+- `frontend/e2e/narrow-cards.spec.ts` — at 360px, account names wrap instead of being cut and the
+  group headings stay whole.
 - `frontend/src/hooks/use-table-sort.test.ts` — direction flips, a new column starting at its
   natural direction, nulls last both ways, collator ordering, stability, and that the caller's
   array is never mutated.
@@ -370,7 +380,7 @@ AccountsPage
   the scheduled payment with its cadence, rows hidden when null, nothing without a contract.
   `AccountDetailPage.test.tsx` shows the section on an assurance-vie with contract figures and
   leaves it off otherwise.
-- `frontend/src/pages/accounts/AccountsPage.test.tsx` — verifies the header action buttons share a wrapping container (`flex flex-wrap`) for mobile viewports, Immobilier PnL, closed peer loans, category filters, account reordering, and the balance history chart for `CHECKING` and `SAVINGS` (plus the unchanged PnL chart on other filters, a single full-history query without `24H`, and a card that stays when the history is empty).
+- `frontend/src/pages/accounts/AccountsPage.test.tsx` — verifies the header action buttons share a wrapping container (`flex flex-wrap`) for mobile viewports, Immobilier PnL, closed peer loans, category filters, account reordering, the groups in order with no heading under a filter, a page total weighted by the member's share, and the balance history chart for `CHECKING` and `SAVINGS` (plus the unchanged PnL chart on other filters, a single full-history query without `24H`, and a card that stays when the history is empty).
 - `frontend/src/components/shared/NetWorthChart.test.tsx` & `frontend/src/lib/money-axis.test.tsx` — cover `totalLabel`, `showInvested={false}` (neutral Ledger Ink tooltip without invested/PnL rows), the empty state that keeps the range selector, and live privacy-mode masking of the Y axis.
 
 ## Links
