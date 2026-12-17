@@ -446,8 +446,6 @@
     "title": "Análisis",
     "editTargets": "Mis objetivos",
     "error": "No se pudo cargar el análisis",
-    "points": "pts",
-    "targetShort": "objetivo {{value}}",
     "empty": {
       "title": "Nada que analizar todavía",
       "description": "Añade cuentas para que Picsou pueda valorar cómo está construido tu patrimonio."
@@ -460,37 +458,23 @@
       "ALTERNATIVE": "Activos alternativos"
     },
     "score": {
-      "title": "Puntuación de composición",
-      "safetyNet": "Colchón",
-      "allocation": "Reparto",
-      "cryptoPenalty": "Penalización cripto",
-      "leverageBonus": "Bonus de apalancamiento",
-      "notRated": "sin evaluar",
-      "misplaced": "El {{value}} de tu patrimonio tendría que moverse para alcanzar tus objetivos.",
-      "safetyNetUnknownHint": "Indica tus gastos mensuales obligatorios en «Mis objetivos» para que se evalúe el colchón de seguridad.",
-      "notRatedYet": "Aún sin puntuación: indica tus gastos mensuales en «Mis objetivos» o invierte más allá de tu colchón."
+      "cryptoPenalty": "Criptos de baja capitalización",
+      "leverageBonus": "Inmueble comprado a crédito",
+      "notRated": "sin evaluar"
     },
     "safetyNet": {
-      "title": "Colchón de seguridad y reparto",
-      "ofTarget": "sobre un objetivo de",
       "short": "{{value}} del objetivo",
       "covered": "Cubierto",
       "excess": "Excedente",
-      "excessHint": "Lo que supera el objetivo es liquidez por recolocar: no entra en el reparto de abajo.",
       "unknown": "Indica tus gastos mensuales obligatorios en «Mis objetivos» para definir el objetivo de tu colchón.",
-      "dailyCash": "Tus cuentas corrientes tienen",
-      "dailyCashHint": "no contabilizado ni en el colchón ni en el reparto.",
       "inPassbooks": "en cuentas de ahorro.",
       "cardTitle": "Colchón de seguridad",
-      "configureCta": "Indicar mis gastos",
-      "dailyCashNote": "en cuentas corrientes (fuera del colchón de seguridad)."
+      "configureCta": "Indicar mis gastos"
     },
     "targets": {
       "title": "Mis objetivos de reparto",
-      "description": "El colchón se define en importe; el resto, en porcentaje de lo que lo supera.",
       "expenses": "Gastos mensuales obligatorios",
-      "expensesPlaceholder": "1.850",
-      "expensesHint": "Alquiler, préstamos, energía, alimentación — lo que sale cada mes pase lo que pase.",
+      "expensesHint": "Alquiler, créditos, energía y alimentación: lo que pagas cada mes pase lo que pase.",
       "estimatePrefillHint_one": "Rellenado a partir de tus gastos del último mes. Ajústalo: solo cuentan los gastos obligatorios.",
       "estimatePrefillHint_other": "Rellenado a partir de tus gastos de los últimos {{count}} meses. Ajústalo: solo cuentan los gastos obligatorios.",
       "recurringPrefillHint": "Rellenado a partir de tus gastos recurrentes. Ajústalo: solo cuentan los gastos obligatorios.",
@@ -501,30 +485,34 @@
       "useSuggestion": "Usar",
       "months": "Meses de gastos a cubrir",
       "allocation": "Reparto objetivo del resto",
-      "sum": "Total {{value}} / {{max}}",
-      "allocationHint": "Los cuatro porcentajes deben sumar 100%."
+      "allocationHint": "Una vez apartado el colchón, en porcentaje del resto.",
+      "expensesInvalid": "Un importe positivo en cifras, por ejemplo 1850.",
+      "monthsHint": "De 1 a 24 meses.",
+      "monthsInvalid": "Un número entero de meses, de 1 a 24.",
+      "safetyNetTarget": "Tu colchón objetivo: {{amount}}.",
+      "safetyNetNoTarget": "Sin estos gastos, el colchón no tiene objetivo ni recibe nota.",
+      "tierField": "{{label}} (%)",
+      "tierInvalid": "Entre 0 y 100.",
+      "sumOk": "Las cuatro partes suman {{total}}.",
+      "sumMissing": "Quedan {{value}} por repartir para llegar a {{total}}.",
+      "sumOver": "{{value}} de más: las cuatro partes deben sumar {{total}}."
     },
-    "targetAmount": "objetivo",
     "diversification": {
       "title": "Diversificación",
       "sectors": "Sectores",
       "countries": "Regiones",
-      "effective": "{{value}} posiciones efectivas / {{target}} previstas",
-      "coverage": "Calculado sobre el {{value}} de la bolsa de acciones y ETF",
-      "unclassified": "sin clasificar",
-      "noData": "No hay datos de reparto disponibles",
+      "coverage": "Este reparto cubre el {{value}} de tus acciones y ETF.",
       "noHoldings": "No hay línea de acciones o ETF que analizar.",
-      "basisNote": "En un ETF el país es la exposición real del índice; en una acción en directo es el país de emisión del ISIN. Son magnitudes distintas, sumadas aquí.",
       "views": {
-        "bar": "Barras",
+        "bar": "Lista",
         "donut": "Anillo",
         "treemap": "Mosaico"
       },
-      "pendingProfiles": "La distribución sectorial y geográfica aparecerá cuando se analicen los perfiles de tus títulos. Pulsa Actualizar perfiles abajo o clasifícalos manualmente.",
+      "pendingProfiles": "El reparto aparecerá cuando se reconozcan tus títulos. Inicia la consulta o clasifícalos tú mismo.",
       "unclassifiedAria": "Ver el detalle del importe sin clasificar",
       "unclassifiedAxisAria": "Ver el detalle del importe sin clasificar para {{dimension}}",
       "unclassifiedDialogTitle": "Posiciones sin clasificar",
-      "unclassifiedDialogDescription": "Posiciones que contribuyen al importe sin clasificar de esta distribución. Puedes clasificarlas manualmente.",
+      "unclassifiedDialogDescription": "Los títulos que faltan en este reparto. Clasifícalos tú mismo cuando Picsou no encuentre su perfil.",
       "unclassifiedDialogEmpty": "Todas las posiciones están clasificadas en esta dimensión.",
       "unclassifiedShare": "{{percent}} de la posición",
       "unclassifiedReasons": {
@@ -533,47 +521,72 @@
         "NO_DATA": "Perfil sin datos para esta dimensión",
         "INCOMPLETE_COMPOSITION": "Composición incompleta"
       },
-      "incompleteCompositionHint": "Composición publicada parcial: no se conoce el resto"
+      "incompleteCompositionHint": "Composición publicada parcial: no se conoce el resto",
+      "conclusion": {
+        "balanced": "Tus acciones y ETF están bien repartidos, entre sectores y entre países.",
+        "dependence": "Tu mayor dependencia: {{label}}, el {{percent}} de tus acciones y ETF."
+      },
+      "unclassifiedAmount": "{{amount}} sin clasificar",
+      "breakdownTitle": "Reparto",
+      "viewLabel": "Vista",
+      "effectiveSectors": "Como {{value}} sectores de igual peso; la nota es completa a partir de {{target}}.",
+      "effectiveCountries": "Como {{value}} regiones de igual peso; la nota es completa a partir de {{target}}.",
+      "axisCount": "{{label}} ({{count}})",
+      "noData": "Aún no hay ningún título clasificado aquí."
     },
     "projection": {
-      "title": "Proyección del patrimonio",
       "years": "{{count}} años",
-      "basis": "Base invertible",
-      "monthly": "aportaciones",
-      "monthlySource": "Según tus objetivos de «Inversión mensual».",
-      "createRecurringLink": "Crear uno",
-      "detectedPrefix": "Detectado: unos",
-      "detectedSuffix": "/mes, según tus aportaciones recientes",
-      "detectedAction": "Crear una inversión mensual",
+      "basis": "Punto de partida: {{base}} ya invertidos y luego {{monthly}} al mes de tus inversiones mensuales.",
+      "createRecurringLink": "Crear una inversión mensual",
       "nothingToProject": "Define una inversión mensual en Objetivos para ver una proyección.",
-      "disclaimer": "Proyectado a partir de tus aportaciones recurrentes, capitalizado mensualmente. Excluye inmuebles, préstamos y activos alternativos. No es una previsión.",
       "scenarios": {
-        "PESSIMISTIC": "Pesimista ({{value}})",
-        "CAUTIOUS": "Prudente ({{value}})",
-        "REFERENCE": "Referencia ({{value}})",
-        "OPTIMISTIC": "Optimista ({{value}})",
-        "CUSTOM": "Personalizado ({{value}})"
+        "PESSIMISTIC": "Pesimista",
+        "CAUTIOUS": "Prudente",
+        "REFERENCE": "Referencia",
+        "OPTIMISTIC": "Optimista"
       },
-      "contributed": "Sus aportaciones",
+      "contributed": "Tus aportaciones",
       "views": {
-        "wealth": "Patrimonio",
+        "wealth": "Importe",
         "allocation": "Reparto"
       },
       "target": "Objetivo",
-      "blendNote": "Tasa efectiva de su mezcla: cada aportación capitaliza al tipo de su soporte.",
       "tier": "Bolsa",
       "today": "Hoy",
       "atHorizon": "En {{count}} años",
       "atAge": "{{age}} años",
-      "referenceAt": "Proyección a {{count}} años (referencia)",
-      "customRateLabel": "Tasa personalizada",
-      "customRateHint": "Introduce una tasa anual (p. ej. 12 %) para simular tu propio rendimiento.",
-      "customRateResult": "En {{count}} años ({{value}}):",
-      "customRateGains": "de ganancias",
-      "customRateClear": "Borrar la tasa personalizada",
-      "planEnded": "Su plan «{{name}}» terminó el {{date}}.",
-      "planUpcoming": "Su plan «{{name}}» empieza el {{date}}.",
-      "editPlanLink": "Modificarlo"
+      "customRateLabel": "Probar otra rentabilidad",
+      "customRateHint": "Introduce una rentabilidad para compararla con la referencia.",
+      "customRateResult": "Dentro de {{years}} años: {{amount}}, de los que {{gains}} son ganancias.",
+      "planEnded": "Tu plan «{{name}}» terminó el {{date}}.",
+      "planUpcoming": "Tu plan «{{name}}» empieza el {{date}}.",
+      "editPlanLink": "Modificarlo",
+      "chartTitle": "Evolución",
+      "horizonLabel": "Horizonte",
+      "viewLabel": "Vista",
+      "conclusion": "Dentro de {{years}} años, tus ahorros invertidos alcanzarían unos {{amount}}.",
+      "reference": "Con la rentabilidad de referencia del {{rate}} al año, para {{contributed}} aportados en total. Según los mercados, entre {{low}} y {{high}}.",
+      "basisNoMonthly": "Punto de partida: {{base}} ya invertidos, sin aportaciones mensuales por ahora.",
+      "scope": "Incluye tu colchón de seguridad, tus acciones y ETF y tus criptomonedas. Los inmuebles, los préstamos y los activos alternativos quedan fuera, así que no es tu patrimonio.",
+      "detected": "Según tus aportaciones de los últimos meses, inviertes unos {{amount}} al mes.",
+      "howTitle": "Cómo se calcula la proyección",
+      "howBody": "Cada mes, lo invertido genera su rentabilidad y luego se suma la aportación del mes. Los mercados mueven las acciones y las criptomonedas, no el colchón de seguridad: cada hipótesis suma o resta unos puntos a su rentabilidad. No es una previsión.",
+      "scenarioValue": "{{amount}} al {{rate}} anual",
+      "series": {
+        "reference": "Referencia",
+        "range": "Según los mercados",
+        "custom": "Tu rentabilidad"
+      },
+      "referenceLegend": "Referencia, {{rate}} al año",
+      "rangeLegend": "Según los mercados, del {{low}} al {{high}} al año",
+      "customLegend": "Tu rentabilidad, {{rate}} al año",
+      "rangeValue": "{{low}} a {{high}}",
+      "allocationHint": "Lo que tus inversiones mensuales hacen con tu reparto a la rentabilidad de referencia, frente a tus objetivos.",
+      "targetInEuros": "En euros",
+      "noTarget": "Ninguno",
+      "customRateUnit": "En % al año.",
+      "customRateInvalid": "Un número de 0 a 100.",
+      "todayValue": "Hoy: {{value}}"
     },
     "classification": {
       "title": "Clasificar este valor",
@@ -584,21 +597,21 @@
       "inherit": "Dejar que Picsou decida",
       "inferred": "Detectado automáticamente: {{value}}",
       "tierHint": "Indíquelo solo si el valor no pertenece al nivel de su cuenta — por ejemplo un ETC de oro o un ETP de bitcoin en una cuenta de valores.",
-      "scopeHint": "Esta clasificación se aplica a {{ticker}} allá donde lo tenga, y sobrevive a las sincronizaciones.",
       "listTitle": "Líneas por clasificar",
-      "missing": "falta: {{fields}}",
-      "notLookedUp": "aún sin consultar",
+      "missing": "Falta: {{fields}}",
+      "notLookedUp": "Aún sin consultar",
       "refresh": "Consultar ahora",
       "refreshQueued": "Consulta iniciada para {{count}} valores. Vuelva en un minuto.",
       "refreshAlready": "Ya hay una consulta en curso.",
       "editAria": "Clasificar {{ticker}}",
-      "andMore": "y {{count}} más."
+      "andMore_one": "Y {{count}} línea más, en el detalle.",
+      "andMore_other": "Y {{count}} líneas más, en el detalle."
     },
     "drilldown": {
       "holdingCount_one": "en {{count}} línea",
       "holdingCount_other": "en {{count}} líneas",
-      "others_one": "y {{count}} más",
-      "others_other": "y {{count}} más"
+      "others_one": "{{count}} línea más",
+      "others_other": "{{count}} líneas más"
     },
     "alerts": {
       "SINGLE_ASSET_CONCENTRATION": "{{label}} representa el {{percent}} de su patrimonio: un solo activo concentra el riesgo.",
@@ -606,16 +619,15 @@
       "CUSHION_OVERFUNDED": "{{value}} por encima de su objetivo de colchón: dinero disponible para colocar."
     },
     "tabs": {
-      "pyramid": "Pirámide",
+      "pyramid": "Equilibrio",
       "diversification": "Diversificación",
       "projection": "Proyección",
-      "simulation": "Simulaciones"
+      "simulation": "Escenarios"
     },
     "alertsTitle": "Puntos de atención",
     "allocationCardTitle": "Distribución por clase de activo",
     "simulation": {
       "title": "Escenario",
-      "presetsLabel": "Escenarios predefinidos",
       "presets": {
         "equity20": "La bolsa cae un 20 %",
         "equity35": "La bolsa cae un 35 %",
@@ -628,18 +640,12 @@
         "incomeLoss": "6 meses sin ingresos",
         "custom": "Personalizado"
       },
-      "before": "Patrimonio hoy",
-      "after": "Tras el choque",
-      "recovery": "Vuelta al nivel actual",
-      "months_one": "{{count}} mes",
-      "months_other": "{{count}} meses",
-      "unreachable": "No alcanzado",
       "byClass": "Por clase de activo",
       "byAccount": "Por cuenta",
-      "goals": "Efecto en sus objetivos",
+      "goals": "Efecto en tus objetivos",
       "noGoals": "Ningún objetivo de ahorro que desplazar.",
-      "slip_one": "+{{count}} mes",
-      "slip_other": "+{{count}} meses",
+      "slip_one": "{{count}} mes de retraso",
+      "slip_other": "{{count}} meses de retraso",
       "classes": {
         "EQUITY": "Acciones y ETF",
         "REAL_ESTATE": "Inmobiliario (neto del préstamo)",
@@ -650,17 +656,109 @@
       "rows": {
         "cash": "Liquidez",
         "propertyDebt": "Hipoteca",
-        "incomeLoss": "Gastos sin ingresos"
+        "incomeLoss": "Gastos sin ingresos",
+        "rest": "Otros préstamos, tarjetas y préstamos entre particulares"
       },
-      "expensesMissing": "Indique sus gastos mensuales esenciales para simular una pérdida de ingresos.",
+      "expensesMissing": "Indica tus gastos mensuales esenciales para simular una pérdida de ingresos.",
       "configureExpenses": "Indicar mis gastos",
       "custom": {
         "shock": "{{label}} (%)",
         "incomeLossMonths": "Meses sin ingresos",
         "monthlySavings": "Ahorro mensual (€)",
         "monthlyExpenses": "Gastos mensuales (€)",
-        "invalid": "Corrija los campos señalados para ver el resultado: un choque va de −100 % a +200 % y los meses sin ingresos son un número entero de 0 a 120."
+        "invalid": "Corrige los campos señalados para ver el resultado.",
+        "shocksTitle": "Variación de cada clase de activo",
+        "shockInvalid": "Entre −100 y +200.",
+        "monthsInvalid": "Un número entero de 0 a 120.",
+        "amountInvalid": "Un importe en cifras, por ejemplo 1500.",
+        "keepHint": "Déjalo vacío para mantener {{amount}}.",
+        "shocksHint": "Deja vacía una clase que no se mueve.",
+        "monthsHint": "Tus aportaciones se detienen."
+      },
+      "presetGroups": {
+        "markets": "Mercados",
+        "pastCrises": "Crisis pasadas",
+        "economy": "Economía e ingresos"
+      },
+      "customDescription": "Tus propios choques, clase por clase.",
+      "applied": "Choque aplicado: {{shocks}}.",
+      "appliedNone": "Aún no hay choque: indica una variación abajo.",
+      "shockPart": {
+        "EQUITY": "acciones y ETF {{percent}}",
+        "REAL_ESTATE": "inmobiliario {{percent}}",
+        "CRYPTO": "cripto {{percent}}",
+        "ALTERNATIVE": "activos alternativos {{percent}}",
+        "CASH": "liquidez {{percent}}",
+        "incomeLoss_one": "{{count}} mes sin ingresos",
+        "incomeLoss_other": "{{count}} meses sin ingresos"
+      },
+      "conclusion": "Tu patrimonio neto pasaría de {{before}} a {{after}}, es decir {{change}} ({{percent}}).",
+      "conclusionNoPercent": "Tu patrimonio neto pasaría de {{before}} a {{after}}, es decir {{change}}.",
+      "unchanged": "Este escenario no cambia tu patrimonio neto, que sigue en {{amount}}.",
+      "recovery": {
+        "savings": "Invirtiendo {{monthly}} al mes al {{rate}} anual, volvería al nivel de hoy en {{duration}}.",
+        "paused_one": "Invirtiendo de nuevo {{monthly}} al mes al {{rate}} anual tras ese mes sin ingresos, volvería al nivel de hoy en {{duration}}.",
+        "paused_other": "Invirtiendo de nuevo {{monthly}} al mes al {{rate}} anual tras esos {{count}} meses sin ingresos, volvería al nivel de hoy en {{duration}}.",
+        "returnOnly": "Sin aportaciones mensuales, al {{rate}} anual, volvería al nivel de hoy en {{duration}}.",
+        "never": "Al ritmo de hoy, no volvería al nivel actual en {{years}} años."
+      },
+      "duration": {
+        "months_one": "{{count}} mes",
+        "months_other": "{{count}} meses",
+        "years_one": "{{count}} año",
+        "years_other": "{{count}} años",
+        "both": "{{years}} y {{months}}"
+      },
+      "detailTitle": "Antes y después del choque",
+      "detailView": "Vista",
+      "table": {
+        "class": "Clase de activo",
+        "account": "Cuenta",
+        "today": "Hoy",
+        "after": "Tras el choque",
+        "todayValue": "Hoy: {{value}}"
+      },
+      "goalStatus": {
+        "same": "Sigue previsto para {{month}}.",
+        "slipped": "Previsto para {{before}}, y para {{after}} tras el choque.",
+        "lost": "Previsto para {{before}}, y no alcanzado en {{years}} años tras el choque.",
+        "noDate": "Sin fecha al ritmo de hoy.",
+        "reachedKept": "Ya alcanzado, y también tras el choque.",
+        "reachedAgain": "Ya alcanzado, y alcanzado de nuevo en {{after}} tras el choque.",
+        "reachedLost": "Ya alcanzado, y no alcanzado de nuevo en {{years}} años tras el choque."
+      },
+      "shortClasses": {
+        "EQUITY": "Acciones y ETF",
+        "REAL_ESTATE": "Inmobiliario",
+        "CRYPTO": "Cripto",
+        "ALTERNATIVE": "Activos alternativos",
+        "CASH": "Liquidez"
       }
+    },
+    "balance": {
+      "conclusion": {
+        "notRated": "Aún no hay nota: indica tus gastos esenciales en «Mis objetivos» o invierte más allá de tu colchón.",
+        "cushionShort": "Tu colchón de seguridad cubre el {{percent}} de su objetivo.",
+        "misplaced": "El {{percent}} de lo que tienes invertido debe moverse para seguir tus objetivos.",
+        "onTarget": "Tu patrimonio sigue tus objetivos."
+      },
+      "score": "Nota: {{score}} sobre 100, donde 100 significa que tu colchón y tu reparto siguen exactamente tus objetivos.",
+      "howTitle": "Cómo se calcula la nota",
+      "howBody": "La nota mide la distancia entre tu patrimonio y los objetivos que has fijado: el colchón de seguridad cuenta un 40 %, el reparto de lo invertido un 60 %. Las criptomonedas fuera de las diez mayores restan hasta 10 puntos; un inmueble comprado a crédito suma hasta 5. La nota no dice si tus objetivos son buenos: los puntos de atención no dependen de ellos.",
+      "safetyNetPart": "Colchón de seguridad",
+      "allocationPart": "Reparto",
+      "outOf100": "{{value}} sobre 100",
+      "minusPoints": "−{{value}}",
+      "plusPoints": "+{{value}}",
+      "tierBar": "{{tier}}: {{percent}} de lo invertido",
+      "targetMark": "Objetivo: {{percent}}",
+      "target": "Objetivo: {{percent}}, es decir {{amount}}",
+      "above": "{{amount}} por encima del objetivo",
+      "below": "{{amount}} por debajo del objetivo",
+      "ofTarget": "de un objetivo de {{amount}}",
+      "excessHint": "{{amount}} superan el objetivo y pueden invertirse.",
+      "dailyCash": "{{amount}} en tus cuentas corrientes, además del colchón.",
+      "allocationHint": "Lo invertido, sin el colchón ni las cuentas corrientes, frente a tus objetivos."
     }
   },
   "accountTypes": {

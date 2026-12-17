@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { ProjectionSection } from './ProjectionSection'
-import type { Projection } from '@/types/api'
+import type { Projection, ProjectionScenario } from '@/types/api'
 
 function renderProjection() {
   return render(
@@ -41,11 +41,20 @@ vi.mock('@/components/ui/chart', () => ({
   ChartTooltipContent: () => null,
 }))
 
+/** Two yearly points per scenario, each ending at its own value; contributions are shared. */
+function scenario(key: ProjectionScenario['key'], annualPercent: number, final: number): ProjectionScenario {
+  return {
+    key,
+    annualPercent,
+    riskyDelta: 0,
+    points: [
+      { date: '2026-12-31', valueEur: 96400, contributedEur: 96400 },
+      { date: '2046-12-31', valueEur: final, contributedEur: 168400 },
+    ],
+  }
+}
+
 function projection(overrides: Partial<Projection> = {}): Projection {
-  const points = [
-    { date: '2026-12-31', valueEur: 100000, contributedEur: 100000 },
-    { date: '2027-12-31', valueEur: 110000, contributedEur: 103600 },
-  ]
   return {
     baseValueEur: 96400,
     monthlyInflowEur: 300,
@@ -54,10 +63,10 @@ function projection(overrides: Partial<Projection> = {}): Projection {
     // Blended rates, not headline assumptions: what a scenario works out to depends on where the
     // money sits, so the payload carries the number and the client never restates it.
     scenarios: [
-      { key: 'PESSIMISTIC', annualPercent: 4.4, riskyDelta: -2.5, points },
-      { key: 'CAUTIOUS', annualPercent: 5.6, riskyDelta: -1, points },
-      { key: 'REFERENCE', annualPercent: 6.4, riskyDelta: 0, points },
-      { key: 'OPTIMISTIC', annualPercent: 8.2, riskyDelta: 2.5, points },
+      scenario('PESSIMISTIC', 4.4, 342078.4),
+      scenario('CAUTIOUS', 5.6, 417211),
+      scenario('REFERENCE', 6.4, 475633.28),
+      scenario('OPTIMISTIC', 8.2, 640933.1),
     ],
     ...overrides,
   }
@@ -69,92 +78,92 @@ describe('ProjectionSection', () => {
     goalsData.mockReturnValue([])
   })
 
-  it('labels every scenario with the rate the backend sent', () => {
+  it('opens on the reference amount at the horizon, to the thousand', () => {
     renderProjection()
+
+    // "About 475 633 euros" would claim a precision the assumed rate cannot have.
+    expect(screen.getByText(/^analysis\.projection\.conclusion:20,476\s000\s\u20ac$/)).toBeInTheDocument()
+  })
+
+  it('gives the reference rate, what was paid in, and the range from the lowest to the highest scenario', () => {
+    renderProjection()
+
+    // The paid-in total is known to the euro and keeps it; the two bounds are projections.
+    expect(
+      screen.getByText(/^analysis\.projection\.reference:6\.4%,168\s400\s\u20ac,342\s000\s\u20ac,641\s000\s\u20ac$/),
+    ).toBeInTheDocument()
+  })
+
+  it('says what it projects from, and why that is not the net worth', () => {
+    renderProjection()
+
+    expect(screen.getByText(/^analysis\.projection\.basis:96\s400\s\u20ac,300\s\u20ac/)).toBeInTheDocument()
+    expect(screen.getByText('analysis.projection.scope')).toBeInTheDocument()
+  })
+
+  it('lists every scenario with the rate the backend sent, on demand', () => {
+    renderProjection()
+
+    fireEvent.click(screen.getByText('analysis.projection.howTitle'))
 
     // The rates are never restated client-side: a label that disagrees with the curve behind it
-    // is worse than no label.
-    expect(screen.getByText('analysis.projection.scenarios.PESSIMISTIC:4.4%')).toBeInTheDocument()
-    expect(screen.getByText('analysis.projection.scenarios.REFERENCE:6.4%')).toBeInTheDocument()
-    expect(screen.getByText('analysis.projection.scenarios.OPTIMISTIC:8.2%')).toBeInTheDocument()
+    // is worse than no label. Payload order, not alphabetical.
+    const names = ['PESSIMISTIC', 'CAUTIOUS', 'REFERENCE', 'OPTIMISTIC'].map((key) =>
+      screen.getByText(`analysis.projection.scenarios.${key}`),
+    )
+    expect(names).toHaveLength(4)
+    expect(screen.getByText(/^analysis\.projection\.scenarioValue:342\s000\s\u20ac,4\.4%$/)).toBeInTheDocument()
+    expect(screen.getByText(/^analysis\.projection\.scenarioValue:417\s000\s\u20ac,5\.6%$/)).toBeInTheDocument()
+    expect(screen.getByText(/^analysis\.projection\.scenarioValue:641\s000\s\u20ac,8\.2%$/)).toBeInTheDocument()
   })
 
-  it('keeps the legend in the payload order, not alphabetical', () => {
+  it('names one reference curve and one range, not four lines to tell apart', () => {
     renderProjection()
 
-    const labels = screen.getAllByRole('listitem').map((li) => li.textContent)
-    expect(labels).toEqual([
-      // Contributions first: they are the floor the gain sits on, not a scenario.
-      'analysis.projection.contributed',
-      'analysis.projection.scenarios.PESSIMISTIC:4.4%',
-      'analysis.projection.scenarios.CAUTIOUS:5.6%',
-      'analysis.projection.scenarios.REFERENCE:6.4%',
-      'analysis.projection.scenarios.OPTIMISTIC:8.2%',
-    ])
-  })
-
-  it('states what it is projecting from, because it is not the net worth', () => {
-    renderProjection()
-    // The label shares its paragraph with the amount, so the text node is split.
-    expect(screen.getByText(/analysis\.projection\.basis/)).toBeInTheDocument()
-    expect(screen.queryByText('analysis.projection.disclaimer')).not.toBeInTheDocument()
+    expect(screen.getByText('analysis.projection.referenceLegend:6.4%')).toBeInTheDocument()
+    expect(screen.getByText('analysis.projection.rangeLegend:4.4%,8.2%')).toBeInTheDocument()
+    expect(screen.getByText('analysis.projection.contributed')).toBeInTheDocument()
+    // No per-scenario switches any more: the range replaced the need to hide three curves to
+    // compare two.
+    expect(screen.queryByRole('button', { pressed: true })).not.toBeInTheDocument()
   })
 
   it('asks for a plan rather than drawing a flat line at zero', () => {
-    useProjection.mockReturnValue({ data: projection({ baseValueEur: 0, monthlyInflowEur: 0 }) })
+    useProjection.mockReturnValue({
+      data: projection({ baseValueEur: 0, monthlyInflowEur: 0, detectedMonthlyInflowEur: null }),
+    })
     renderProjection()
 
     expect(screen.getByText(/analysis\.projection\.nothingToProject/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'analysis.projection.createRecurringLink' })).toHaveAttribute(
+      'href',
+      '/goals?create=recurring',
+    )
+    expect(screen.queryByText(/analysis\.projection\.conclusion/)).not.toBeInTheDocument()
   })
 
-  it('still projects a portfolio with no recurring plan', () => {
+  it('still projects a portfolio with no recurring plan, and says so', () => {
     useProjection.mockReturnValue({ data: projection({ monthlyInflowEur: 0 }) })
     renderProjection()
 
     expect(screen.queryByText(/analysis\.projection\.nothingToProject/)).not.toBeInTheDocument()
+    expect(screen.getByText(/^analysis\.projection\.basisNoMonthly:96\s400\s\u20ac/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'analysis.projection.createRecurringLink' })).toHaveAttribute(
+      'href',
+      '/goals?create=recurring',
+    )
   })
 
   it('offers the three horizons and defaults to twenty years', () => {
     renderProjection()
 
-    expect(screen.getByRole('button', { name: 'analysis.projection.years:10' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'analysis.projection.years:30' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'analysis.projection.years:20' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'analysis.projection.years:10' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'analysis.projection.years:30' })).toBeInTheDocument()
     expect(useProjection).toHaveBeenCalledWith(20)
-  })
 
-  it('hides a scenario when its legend entry is clicked, and brings it back', () => {
-    renderProjection()
-
-    // Four scenarios plus contributions is more than a 320px chart separates, and comparing two
-    // of them means removing the other three. The assertion is on the control's pressed state
-    // rather than on the curve: the chart body is mocked out here, as everywhere in this file.
-    const optimistic = screen.getByRole('button', {
-      name: 'analysis.projection.scenarios.OPTIMISTIC:8.2%',
-    })
-    expect(optimistic).toHaveAttribute('aria-pressed', 'true')
-
-    fireEvent.click(optimistic)
-    expect(optimistic).toHaveAttribute('aria-pressed', 'false')
-    expect(optimistic.className).toContain('line-through')
-    expect(optimistic.className).not.toMatch(/text-muted-foreground\/\d+/)
-    // Toggling one leaves the others alone -- the legend is a set of independent switches.
-    expect(
-      screen.getByRole('button', { name: 'analysis.projection.scenarios.REFERENCE:6.4%' }),
-    ).toHaveAttribute('aria-pressed', 'true')
-
-    fireEvent.click(optimistic)
-    expect(optimistic).toHaveAttribute('aria-pressed', 'true')
-  })
-
-  it('lets the contributions floor be hidden too', () => {
-    renderProjection()
-
-    // It is a series like any other on this chart, and the one a reader most often wants out of
-    // the way once they have seen where it sits.
-    const contributed = screen.getByRole('button', { name: 'analysis.projection.contributed' })
-    fireEvent.click(contributed)
-
-    expect(contributed).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(screen.getByRole('radio', { name: 'analysis.projection.years:30' }))
+    expect(useProjection).toHaveBeenLastCalledWith(30)
   })
 
   it('switches to the mix and shows where each tier lands against its target', () => {
@@ -177,7 +186,7 @@ describe('ProjectionSection', () => {
               { tier: 'REAL_ESTATE', valueEur: 189351, percent: 57.0, targetPercent: 75 },
               { tier: 'EQUITY', valueEur: 140000, percent: 37.0, targetPercent: 18 },
               { tier: 'CRYPTO', valueEur: 18000, percent: 5.0, targetPercent: 5 },
-              { tier: 'ALTERNATIVE', valueEur: 0, percent: 0, targetPercent: 2 },
+              { tier: 'ALTERNATIVE', valueEur: 0, percent: 0, targetPercent: null },
               { tier: 'SAFETY_NET', valueEur: 16101, percent: 1.0, targetPercent: null },
             ],
           },
@@ -186,22 +195,25 @@ describe('ProjectionSection', () => {
     })
     renderProjection()
 
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.projection.views.allocation' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'analysis.projection.views.allocation' }))
 
     // The answer the wealth curve could not give: property drifts away from its target while
     // alternatives, which no plan funds, stay at zero however long the horizon.
     expect(screen.getByText('79.2%')).toBeInTheDocument()
     expect(screen.getByText('57.0%')).toBeInTheDocument()
-    expect(screen.getAllByText('0.0%').length).toBeGreaterThan(0)
-    // The cushion is measured in euros against an absolute target, so it has no share to compare.
-    expect(screen.getByText('—')).toBeInTheDocument()
+    // A projected amount is rounded like every other one on the tab.
+    expect(screen.getByText(/^189\s000\s\u20ac$/)).toBeInTheDocument()
+    // The cushion is measured in euros against an absolute target, so it has no share to compare;
+    // a tier without a target says so in words rather than with a dash.
+    expect(screen.getByText('analysis.projection.targetInEuros')).toBeInTheDocument()
+    expect(screen.getByText('analysis.projection.noTarget')).toBeInTheDocument()
   })
 
   it('renders the mix when the API omits a null target, as it actually does', () => {
-    // The regression. The backend declares targetPercent nullable for the cushion, but
-    // spring.jackson's non_null inclusion means a null is not sent as null -- it is not sent at
-    // all. Every fixture here wrote `targetPercent: null`, describing the DTO rather than the
-    // response, so `=== null` passed in tests and threw in the browser.
+    // The regression. The backend declares targetPercent nullable for the cushion, but the API
+    // omits null fields: a null is not sent as null -- it is not sent at all. Every fixture here
+    // wrote `targetPercent: null`, describing the DTO rather than the response, so `=== null`
+    // passed in tests and threw in the browser.
     useProjection.mockReturnValue({
       data: projection({
         allocation: [
@@ -225,34 +237,35 @@ describe('ProjectionSection', () => {
     })
     renderProjection()
 
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.projection.views.allocation' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'analysis.projection.views.allocation' }))
 
     expect(screen.getByText('89.7%')).toBeInTheDocument()
-    expect(screen.getByText('—')).toBeInTheDocument()
+    expect(screen.getByText('analysis.projection.targetInEuros')).toBeInTheDocument()
   })
 
-  it('lets the user enter a custom annual return rate, appends the custom legend entry, and clears it', () => {
+  it('applies a custom annual rate as it is typed, refuses one it cannot read, and drops it when emptied', () => {
     renderProjection()
 
-    const input = screen.getByLabelText('analysis.projection.customRateLabel')
-    expect(screen.queryByRole('button', { name: /analysis\.projection\.scenarios\.CUSTOM/ })).not.toBeInTheDocument()
+    const input = screen.getByRole('textbox', { name: /analysis\.projection\.customRateLabel/ })
+    expect(screen.getByText('analysis.projection.customRateHint')).toBeInTheDocument()
 
-    fireEvent.change(input, { target: { value: '12' } })
+    fireEvent.change(input, { target: { value: '12,5' } })
+    expect(screen.getByText('analysis.projection.customLegend:12.5%')).toBeInTheDocument()
+    expect(screen.getByText(/^analysis\.projection\.customRateResult:20,/)).toBeInTheDocument()
+    expect(screen.queryByText('analysis.projection.customRateHint')).not.toBeInTheDocument()
 
-    const customLegendButton = screen.getByRole('button', {
-      name: 'analysis.projection.scenarios.CUSTOM:12%',
-    })
-    expect(customLegendButton).toBeInTheDocument()
-    const customSwatch = customLegendButton.querySelector('span')
-    expect(customSwatch).toHaveClass('border-dashed')
-    expect(customSwatch).toHaveAttribute('style', expect.stringContaining('var(--foreground)'))
-    expect(screen.getByText('analysis.projection.customRateResult:20,12%')).toBeInTheDocument()
+    fireEvent.change(input, { target: { value: '150' } })
+    expect(screen.getByText('analysis.projection.customRateInvalid')).toBeInTheDocument()
+    expect(screen.queryByText(/analysis\.projection\.customLegend/)).not.toBeInTheDocument()
+    // The field's own message says what is wrong; the hint beside it would say something else.
+    expect(screen.queryByText('analysis.projection.customRateHint')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.projection.customRateClear' }))
-    expect(screen.queryByRole('button', { name: /analysis\.projection\.scenarios\.CUSTOM/ })).not.toBeInTheDocument()
+    fireEvent.change(input, { target: { value: '' } })
+    expect(screen.queryByText(/analysis\.projection\.customLegend/)).not.toBeInTheDocument()
+    expect(screen.getByText('analysis.projection.customRateHint')).toBeInTheDocument()
   })
 
-  it('shows no source note once recurring goals feed the monthly inflows and hides redundant suggestions', () => {
+  it('offers no plan and no suggestion once recurring goals feed the projection', () => {
     useProjection.mockReturnValue({
       data: projection({
         monthlyInflowEur: 300,
@@ -263,16 +276,11 @@ describe('ProjectionSection', () => {
     })
     renderProjection()
 
-    expect(screen.queryByText('analysis.projection.monthlySource')).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('link', { name: 'analysis.projection.createRecurringLink' }),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('link', { name: 'analysis.projection.detectedAction' }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'analysis.projection.createRecurringLink' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/analysis\.projection\.detected/)).not.toBeInTheDocument()
   })
 
-  it('offers to create a recurring goal and shows a prefilled detected suggestion at 0 EUR', () => {
+  it('suggests the detected amount with a prefilled plan, and no second empty one, at 0 EUR a month', () => {
     useProjection.mockReturnValue({
       data: projection({
         monthlyInflowEur: 0,
@@ -283,20 +291,13 @@ describe('ProjectionSection', () => {
     })
     renderProjection()
 
-    const sourceNote = screen.getByText(/analysis\.projection\.monthlySource/)
-    expect(sourceNote).toBeInTheDocument()
-    expect(sourceNote).toHaveClass('text-sm')
-    const createLink = screen.getByRole('link', { name: 'analysis.projection.createRecurringLink' })
-    expect(createLink).toHaveAttribute('href', '/goals?create=recurring')
-
-    expect(screen.getByText(/analysis\.projection\.detectedPrefix/)).toBeInTheDocument()
-    expect(screen.getByText(/200/)).toBeInTheDocument()
-    expect(screen.getByText(/analysis\.projection\.detectedSuffix/)).toBeInTheDocument()
-    const suggestionLink = screen.getByRole('link', { name: 'analysis.projection.detectedAction' })
-    expect(suggestionLink).toHaveAttribute('href', '/goals?create=recurring&amount=200&accountId=2')
+    expect(screen.getByText(/^analysis\.projection\.detected:200\s\u20ac$/)).toBeInTheDocument()
+    const links = screen.getAllByRole('link', { name: 'analysis.projection.createRecurringLink' })
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAttribute('href', '/goals?create=recurring&amount=200&accountId=2')
   })
 
-  it('also shows the detected suggestion when existing recurring goals are significantly lower than observed', () => {
+  it('also suggests the detected amount when existing recurring goals are significantly lower', () => {
     useProjection.mockReturnValue({
       data: projection({
         monthlyInflowEur: 100,
@@ -307,10 +308,10 @@ describe('ProjectionSection', () => {
     })
     renderProjection()
 
-    expect(screen.queryByText('analysis.projection.monthlySource')).not.toBeInTheDocument()
-    const suggestionLink = screen.getByRole('link', { name: 'analysis.projection.detectedAction' })
-    expect(suggestionLink).toHaveAttribute('href', '/goals?create=recurring&amount=300&accountId=5')
-    expect(screen.getByText(/analysis\.projection\.detectedSuffix/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'analysis.projection.createRecurringLink' })).toHaveAttribute(
+      'href',
+      '/goals?create=recurring&amount=300&accountId=5',
+    )
   })
 
   it('displays the member-weighted detected amount while prefilling the unweighted account amount', () => {
@@ -325,15 +326,19 @@ describe('ProjectionSection', () => {
     })
     renderProjection()
 
-    expect(screen.getByText(/200/)).toBeInTheDocument()
-    const suggestionLink = screen.getByRole('link', { name: 'analysis.projection.detectedAction' })
-    expect(suggestionLink).toHaveAttribute('href', '/goals?create=recurring&amount=400&accountId=2')
+    expect(screen.getByText(/^analysis\.projection\.detected:200\s\u20ac$/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'analysis.projection.createRecurringLink' })).toHaveAttribute(
+      'href',
+      '/goals?create=recurring&amount=400&accountId=2',
+    )
   })
 
-  // A plan whose end date has passed pays nothing, so the projection shows 0 € a month. Before,
+  // A plan whose end date has passed pays nothing, so the projection shows 0 \u20ac a month. Before,
   // it then offered to create a plan, and the member made a second one for the same money.
   it('points at an ended plan instead of offering to create another one', () => {
-    useProjection.mockReturnValue({ data: projection({ monthlyInflowEur: 0 }) })
+    useProjection.mockReturnValue({
+      data: projection({ monthlyInflowEur: 0, detectedMonthlyInflowEur: null }),
+    })
     goalsData.mockReturnValue([
       {
         id: 7,
@@ -351,6 +356,6 @@ describe('ProjectionSection', () => {
       'href',
       '/goals?edit=7',
     )
-    expect(screen.queryByText('analysis.projection.createRecurringLink')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'analysis.projection.createRecurringLink' })).not.toBeInTheDocument()
   })
 })

@@ -1,6 +1,6 @@
 # Feature: Recurring investment plans and the wealth projection
 
-> Last updated: 2026-11-27
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -328,13 +328,34 @@ of them went through a formatter at all.
 
 ### Reading the chart
 
-Every legend entry is a toggle for its curve, contributions included: five series is more than a
-320 px chart separates, and comparing two of them means removing the other three.
+The tab opens on **one sentence**: what the invested savings would reach at the horizon on the
+reference scenario, then its rate, what will have been paid in, and the range from the lowest
+scenario to the highest. The starting point follows in words, with what it counts and what it
+leaves out (property, loans, alternatives), because the member compares it with the net worth on
+the dashboard and finds a different figure. How the four scenarios are built, and each one's
+amount and blended rate, sit in a collapsed "How the projection is worked out".
 
-**The Y axis is pinned to the full set of series, not to the visible ones.** Letting it breathe
-when a curve is hidden rescales every remaining curve, so hiding the optimistic line appears to
-move the pessimistic one — the opposite of what the reader clicked for. The maximum is rounded up
-to a 1 / 2 / 2.5 / 5 × 10ⁿ figure so the ticks stay readable.
+Projected amounts are rounded to what an assumed rate can claim: the thousand from 100 000 €, the
+hundred from 10 000 €, the ten below (`projection-rounding.ts`). "About 475 633 €" read as a
+promise. Amounts already placed or paid in are known and keep every euro.
+
+**One curve and one range instead of four lines.** The reference scenario is the chart's line,
+in its deepest green; the other three become a band from the lowest scenario to the highest. Four
+greens a few points apart read as one thick stroke, and the question is "how much, roughly?",
+which has one answer and a spread. The per-series toggles went with them: they existed so that
+comparing two curves did not mean reading through the other three, and a range has nothing to
+hide. Contributions are a dashed grey line; a rate the member types is a dashed ink line, applied
+as it is typed, its result written beside the field.
+
+**The Y axis is zero-anchored on a round step** (1, 2, 2.5 or 5 × 10ⁿ) that fits the highest
+curve in at most four intervals with 5 % of headroom. The previous ceiling rounded 640 k up to
+1 M and left a third of the chart empty. Years are labelled every five (every two over ten
+years), and the chart keeps 20 px on its right for the last year's label.
+
+The mix view stacks the tiers in steps of the same green ramp as the diversification slices,
+spread over its length so neighbours stay apart, with a card-coloured edge between bands. On a
+phone, today's share moves under each tier's name so the horizon and the target stay on screen
+without a sideways scroll; a tier with no share target says so in words.
 
 ### Plan cards and ended plans
 
@@ -365,7 +386,8 @@ the form warns when the end date it holds has already passed.
 - `frontend/src/pages/goals/SavingsRateSummary.tsx`, `plan-math.ts` — the savings rate, plan status
   and schedule, and their pure helpers
 - `frontend/src/pages/analysis/ProjectionSection.tsx`,
-  `AllocationTrajectory.tsx` — the two tabs, both labelled by `useProjectionDateLabel`
+  `AllocationTrajectory.tsx` — the two views, both labelled by `useProjectionDateLabel`;
+  `projection-rounding.ts` — the precision a projected amount is shown to
 
 ## The bug this fixes
 
@@ -478,9 +500,12 @@ after.
   age on that date, and falls back to the date alone with no birth date or before the profile
   loads; `lib/utils.test.ts` covers `ageAt` itself (completed years, the birthday turning over,
   timezone independence, malformed input, a negative age)
-- `ProjectionSection.test.tsx` — rates from the payload, legend in payload order, base stated,
-  empty state, the legend toggles hide and restore a series, and **the mix renders when the API
-  omits a null `targetPercent`** rather than sending it; `e2e/goals.spec.ts` — the two sections
+- `ProjectionSection.test.tsx` — the sentence on the reference to the thousand, the range from
+  the lowest to the highest scenario, the starting point and what it leaves out, the scenarios'
+  rates from the payload, one curve and one range in the legend, the horizon switch, a custom
+  rate applied as typed and refused out of range, the detected suggestion without a second empty
+  link, an ended plan named instead of a new one offered, and **the mix renders when the API
+  omits a null `targetPercent`** rather than sending it; `projection-rounding.test.ts`; `e2e/goals.spec.ts` — the two sections
   and the form switch
 - `PyramidSection.test.tsx` — the same omission on `coverage`, `global` and `allocation` reads as
   "not rated" instead of `NaN` and `undefined / 100`

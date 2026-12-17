@@ -458,8 +458,6 @@
     "title": "Analysis",
     "editTargets": "My targets",
     "error": "Could not load the analysis",
-    "points": "pts",
-    "targetShort": "target {{value}}",
     "empty": {
       "title": "Nothing to analyse yet",
       "description": "Add accounts so Picsou can judge how your wealth is built."
@@ -472,37 +470,23 @@
       "ALTERNATIVE": "Alternative assets"
     },
     "score": {
-      "title": "Composition score",
-      "safetyNet": "Emergency fund",
-      "allocation": "Allocation",
-      "cryptoPenalty": "Crypto penalty",
-      "leverageBonus": "Leverage bonus",
-      "notRated": "not rated",
-      "misplaced": "{{value}} of your wealth would have to move to hit your targets.",
-      "safetyNetUnknownHint": "Set your compulsory monthly expenses in My targets so the emergency fund can be scored.",
-      "notRatedYet": "No score yet: set your monthly expenses in My targets, or invest beyond your cushion."
+      "cryptoPenalty": "Small-cap crypto",
+      "leverageBonus": "Property bought on credit",
+      "notRated": "not rated"
     },
     "safetyNet": {
-      "title": "Emergency fund and allocation",
-      "ofTarget": "of a target of",
       "short": "{{value}} of target",
       "covered": "Covered",
       "excess": "Excess",
-      "excessHint": "Anything beyond the target is idle cash to redeploy: it does not enter the allocation below.",
       "unknown": "Set your compulsory monthly expenses in My targets to define your emergency fund target.",
-      "dailyCash": "Your current accounts hold",
-      "dailyCashHint": "counted neither in the cushion nor in the allocation.",
       "inPassbooks": "in savings passbooks.",
       "cardTitle": "Safety net",
-      "configureCta": "Set monthly expenses",
-      "dailyCashNote": "in checking accounts (excluded from the safety net)."
+      "configureCta": "Set monthly expenses"
     },
     "targets": {
       "title": "My allocation targets",
-      "description": "The emergency fund is an amount; the rest is a share of whatever exceeds it.",
       "expenses": "Compulsory monthly expenses",
-      "expensesPlaceholder": "1,850",
-      "expensesHint": "Rent, loans, utilities, food — what goes out every month no matter what.",
+      "expensesHint": "Rent, loans, energy and food: what you pay every month whatever happens.",
       "estimatePrefillHint_one": "Prefilled from your spending over the last month. Adjust it: only essential expenses count.",
       "estimatePrefillHint_other": "Prefilled from your spending over the last {{count}} months. Adjust it: only essential expenses count.",
       "recurringPrefillHint": "Prefilled from your recurring expenses. Adjust it: only essential expenses count.",
@@ -513,30 +497,34 @@
       "useSuggestion": "Use",
       "months": "Months of expenses to cover",
       "allocation": "Target split of the rest",
-      "sum": "Total {{value}} / {{max}}",
-      "allocationHint": "The four percentages must add up to 100%."
+      "allocationHint": "Once the safety net is set aside, as a percentage of the rest.",
+      "expensesInvalid": "A positive amount in figures, for example 1850.",
+      "monthsHint": "From 1 to 24 months.",
+      "monthsInvalid": "A whole number of months, from 1 to 24.",
+      "safetyNetTarget": "Your safety net target: {{amount}}.",
+      "safetyNetNoTarget": "Without these expenses, the safety net has no target and gets no rating.",
+      "tierField": "{{label}} (%)",
+      "tierInvalid": "Between 0 and 100.",
+      "sumOk": "The four shares add up to {{total}}.",
+      "sumMissing": "{{value}} left to allocate to reach {{total}}.",
+      "sumOver": "{{value}} too many: the four shares must add up to {{total}}."
     },
-    "targetAmount": "target",
     "diversification": {
       "title": "Diversification",
       "sectors": "Sectors",
       "countries": "Regions",
-      "effective": "{{value}} effective positions / {{target}} targeted",
-      "coverage": "Computed over {{value}} of the stocks & ETFs sleeve",
-      "unclassified": "unclassified",
-      "noData": "No breakdown data available",
+      "coverage": "This breakdown covers {{value}} of your stocks and ETFs.",
       "noHoldings": "No stock or ETF line to analyse.",
-      "basisNote": "For an ETF the country is the index's actual exposure; for a directly held share it is the ISIN's country of issuance. These are different quantities, added together here.",
       "views": {
-        "bar": "Bars",
+        "bar": "List",
         "donut": "Donut",
         "treemap": "Treemap"
       },
-      "pendingProfiles": "Sector and country breakdowns will appear once your holdings' profiles have been analyzed. Click Refresh profiles below or classify them manually.",
+      "pendingProfiles": "The breakdown will appear once your holdings are recognised. Start the lookup or classify them yourself.",
       "unclassifiedAria": "View details of the unclassified amount",
       "unclassifiedAxisAria": "View details of the unclassified amount for {{dimension}}",
       "unclassifiedDialogTitle": "Unclassified positions",
-      "unclassifiedDialogDescription": "Positions contributing to the unclassified amount on this breakdown. You can classify them manually.",
+      "unclassifiedDialogDescription": "The holdings missing from this breakdown. Classify them yourself when Picsou cannot find their profile.",
       "unclassifiedDialogEmpty": "All positions are classified on this dimension.",
       "unclassifiedShare": "{{percent}} of holding",
       "unclassifiedReasons": {
@@ -545,47 +533,72 @@
         "NO_DATA": "Profile has no data for this dimension",
         "INCOMPLETE_COMPOSITION": "Incomplete composition"
       },
-      "incompleteCompositionHint": "Partial published composition: the remainder is unknown"
+      "incompleteCompositionHint": "Partial published composition: the remainder is unknown",
+      "conclusion": {
+        "balanced": "Your stocks and ETFs are well spread, across sectors as across countries.",
+        "dependence": "Your largest dependence: {{label}}, {{percent}} of your stocks and ETFs."
+      },
+      "unclassifiedAmount": "{{amount}} unclassified",
+      "breakdownTitle": "Breakdown",
+      "viewLabel": "Display",
+      "effectiveSectors": "Like {{value}} equally weighted sectors; the score is full from {{target}}.",
+      "effectiveCountries": "Like {{value}} equally weighted regions; the score is full from {{target}}.",
+      "axisCount": "{{label}} ({{count}})",
+      "noData": "No holding is classified here yet."
     },
     "projection": {
-      "title": "Wealth projection",
       "years": "{{count}} years",
-      "basis": "Investable base",
-      "monthly": "contributions",
-      "monthlySource": "From your monthly investment goals.",
-      "createRecurringLink": "Create one",
-      "detectedPrefix": "Detected: about",
-      "detectedSuffix": "/month, based on your recent contributions",
-      "detectedAction": "Create a monthly investment",
+      "basis": "Starting point: {{base}} already invested, then {{monthly}} a month from your monthly investments.",
+      "createRecurringLink": "Create a monthly investment",
       "nothingToProject": "Set a monthly investment under Goals to see a projection.",
-      "disclaimer": "Projected from your recurring contributions, compounded monthly. Excludes property, loans and alternative assets. This is not a forecast.",
       "scenarios": {
-        "PESSIMISTIC": "Pessimistic ({{value}})",
-        "CAUTIOUS": "Cautious ({{value}})",
-        "REFERENCE": "Reference ({{value}})",
-        "OPTIMISTIC": "Optimistic ({{value}})",
-        "CUSTOM": "Custom ({{value}})"
+        "PESSIMISTIC": "Pessimistic",
+        "CAUTIOUS": "Cautious",
+        "REFERENCE": "Reference",
+        "OPTIMISTIC": "Optimistic"
       },
       "contributed": "Your contributions",
       "views": {
-        "wealth": "Wealth",
+        "wealth": "Amount",
         "allocation": "Mix"
       },
       "target": "Target",
-      "blendNote": "Effective blended rate: each contribution compounds at its own vehicle's rate.",
       "tier": "Tier",
       "today": "Today",
       "atHorizon": "In {{count}} years",
       "atAge": "age {{age}}",
-      "referenceAt": "Projected at {{count}} years (reference)",
-      "customRateLabel": "Custom rate",
-      "customRateHint": "Enter an annual rate (e.g. 12%) to simulate your own return.",
-      "customRateResult": "In {{count}} years ({{value}}):",
-      "customRateGains": "in gains",
-      "customRateClear": "Clear custom rate",
+      "customRateLabel": "Try another return",
+      "customRateHint": "Enter a return to compare it with the reference.",
+      "customRateResult": "In {{years}} years: {{amount}}, of which {{gains}} in gains.",
       "planEnded": "Your “{{name}}” plan ended on {{date}}.",
       "planUpcoming": "Your “{{name}}” plan starts on {{date}}.",
-      "editPlanLink": "Edit it"
+      "editPlanLink": "Edit it",
+      "chartTitle": "Over time",
+      "horizonLabel": "Horizon",
+      "viewLabel": "View",
+      "conclusion": "In {{years}} years, your invested savings would reach about {{amount}}.",
+      "reference": "At the reference return of {{rate}} a year, for {{contributed}} put in overall. Depending on the markets, between {{low}} and {{high}}.",
+      "basisNoMonthly": "Starting point: {{base}} already invested, with nothing paid in each month for now.",
+      "scope": "It counts your emergency fund, your stocks and ETFs and your crypto. Property, loans and alternative assets are left out, so it is not your net worth.",
+      "detected": "From what you paid in over the last months, you invest about {{amount}} a month.",
+      "howTitle": "How the projection is worked out",
+      "howBody": "Each month, what is invested earns its return, then the month's payment is added. Markets move stocks and crypto, not the emergency fund: each assumption adds or removes a few points from their return. It is not a forecast.",
+      "scenarioValue": "{{amount}} at {{rate}} a year",
+      "series": {
+        "reference": "Reference",
+        "range": "Depending on the markets",
+        "custom": "Your return"
+      },
+      "referenceLegend": "Reference, {{rate}} a year",
+      "rangeLegend": "Depending on the markets, {{low}} to {{high}} a year",
+      "customLegend": "Your return, {{rate}} a year",
+      "rangeValue": "{{low}} to {{high}}",
+      "allocationHint": "What your monthly investments do to your mix at the reference return, against your targets.",
+      "targetInEuros": "In euros",
+      "noTarget": "None",
+      "customRateUnit": "In % a year.",
+      "customRateInvalid": "A number from 0 to 100.",
+      "todayValue": "Today: {{value}}"
     },
     "classification": {
       "title": "Classify this security",
@@ -596,21 +609,21 @@
       "inherit": "Let Picsou decide",
       "inferred": "Detected automatically: {{value}}",
       "tierHint": "Only set this when the security does not belong to its account's tier — a gold ETC or a bitcoin ETP held in a brokerage account, for instance.",
-      "scopeHint": "This classification applies to {{ticker}} wherever you hold it, and survives syncing.",
       "listTitle": "Lines to classify",
-      "missing": "missing: {{fields}}",
-      "notLookedUp": "not looked up yet",
+      "missing": "Missing: {{fields}}",
+      "notLookedUp": "Not looked up yet",
       "refresh": "Look up now",
       "refreshQueued": "Lookup started for {{count}} securities. Check back in a minute.",
       "refreshAlready": "A lookup is already running.",
       "editAria": "Classify {{ticker}}",
-      "andMore": "and {{count}} more."
+      "andMore_one": "And {{count}} more line, in the details.",
+      "andMore_other": "And {{count}} more lines, in the details."
     },
     "drilldown": {
       "holdingCount_one": "across {{count}} holding",
       "holdingCount_other": "across {{count}} holdings",
-      "others_one": "and {{count}} other",
-      "others_other": "and {{count}} others"
+      "others_one": "{{count}} other holding",
+      "others_other": "{{count}} other holdings"
     },
     "alerts": {
       "SINGLE_ASSET_CONCENTRATION": "{{label}} is {{percent}} of your wealth — a single asset carries most of the risk.",
@@ -618,16 +631,15 @@
       "CUSHION_OVERFUNDED": "{{value}} beyond your cushion target — money available to put elsewhere."
     },
     "tabs": {
-      "pyramid": "Pyramid",
+      "pyramid": "Balance",
       "diversification": "Diversification",
       "projection": "Projection",
-      "simulation": "Simulations"
+      "simulation": "Scenarios"
     },
     "alertsTitle": "Key observations",
     "allocationCardTitle": "Allocation by asset class",
     "simulation": {
       "title": "Scenario",
-      "presetsLabel": "Preset scenarios",
       "presets": {
         "equity20": "Stocks down 20%",
         "equity35": "Stocks down 35%",
@@ -640,18 +652,12 @@
         "incomeLoss": "6 months without income",
         "custom": "Custom"
       },
-      "before": "Net worth today",
-      "after": "After the shock",
-      "recovery": "Back to today's level",
-      "months_one": "{{count}} month",
-      "months_other": "{{count}} months",
-      "unreachable": "Not reached",
       "byClass": "By asset class",
       "byAccount": "By account",
       "goals": "Effect on your goals",
       "noGoals": "No savings goal to move.",
-      "slip_one": "+{{count}} month",
-      "slip_other": "+{{count}} months",
+      "slip_one": "{{count}} month late",
+      "slip_other": "{{count}} months late",
       "classes": {
         "EQUITY": "Stocks and ETFs",
         "REAL_ESTATE": "Real estate (net of loan)",
@@ -662,7 +668,8 @@
       "rows": {
         "cash": "Cash",
         "propertyDebt": "Mortgage",
-        "incomeLoss": "Expenses with no income"
+        "incomeLoss": "Expenses with no income",
+        "rest": "Other loans, cards and loans to friends and family"
       },
       "expensesMissing": "State your essential monthly expenses to simulate a loss of income.",
       "configureExpenses": "Set my expenses",
@@ -671,8 +678,99 @@
         "incomeLossMonths": "Months without income",
         "monthlySavings": "Monthly savings (€)",
         "monthlyExpenses": "Monthly expenses (€)",
-        "invalid": "Fix the highlighted fields to see the result: a shock is between −100% and +200%, and months without income are a whole number from 0 to 120."
+        "invalid": "Fix the highlighted fields to see the result.",
+        "shocksTitle": "Change for each asset class",
+        "shockInvalid": "Between −100 and +200.",
+        "monthsInvalid": "A whole number from 0 to 120.",
+        "amountInvalid": "An amount in figures, for example 1500.",
+        "keepHint": "Leave empty to keep {{amount}}.",
+        "shocksHint": "Leave a class empty if it does not move.",
+        "monthsHint": "Your monthly savings stop."
+      },
+      "presetGroups": {
+        "markets": "Markets",
+        "pastCrises": "Past crises",
+        "economy": "Economy and income"
+      },
+      "customDescription": "Your own shocks, class by class.",
+      "applied": "Shock applied: {{shocks}}.",
+      "appliedNone": "No shock yet: enter a change below.",
+      "shockPart": {
+        "EQUITY": "stocks and ETFs {{percent}}",
+        "REAL_ESTATE": "real estate {{percent}}",
+        "CRYPTO": "crypto {{percent}}",
+        "ALTERNATIVE": "alternative assets {{percent}}",
+        "CASH": "cash {{percent}}",
+        "incomeLoss_one": "{{count}} month without income",
+        "incomeLoss_other": "{{count}} months without income"
+      },
+      "conclusion": "Your net worth would go from {{before}} to {{after}}, a change of {{change}} ({{percent}}).",
+      "conclusionNoPercent": "Your net worth would go from {{before}} to {{after}}, a change of {{change}}.",
+      "unchanged": "This scenario does not change your net worth, which stays at {{amount}}.",
+      "recovery": {
+        "savings": "Putting in {{monthly}} a month at {{rate}} a year, it would be back to today's level in {{duration}}.",
+        "paused_one": "Putting in {{monthly}} a month again at {{rate}} a year after that month without income, it would be back to today's level in {{duration}}.",
+        "paused_other": "Putting in {{monthly}} a month again at {{rate}} a year after those {{count}} months without income, it would be back to today's level in {{duration}}.",
+        "returnOnly": "With nothing put in each month, at {{rate}} a year, it would be back to today's level in {{duration}}.",
+        "never": "At today's pace, it would not be back to today's level within {{years}} years."
+      },
+      "duration": {
+        "months_one": "{{count}} month",
+        "months_other": "{{count}} months",
+        "years_one": "{{count}} year",
+        "years_other": "{{count}} years",
+        "both": "{{years}} and {{months}}"
+      },
+      "detailTitle": "Before and after the shock",
+      "detailView": "View",
+      "table": {
+        "class": "Asset class",
+        "account": "Account",
+        "today": "Today",
+        "after": "After the shock",
+        "todayValue": "Today: {{value}}"
+      },
+      "goalStatus": {
+        "same": "Still expected in {{month}}.",
+        "slipped": "Expected in {{before}}, then in {{after}} after the shock.",
+        "lost": "Expected in {{before}}, then not reached within {{years}} years after the shock.",
+        "noDate": "No date at today's pace.",
+        "reachedKept": "Already reached, and still after the shock.",
+        "reachedAgain": "Already reached, then reached again in {{after}} after the shock.",
+        "reachedLost": "Already reached, then not reached again within {{years}} years after the shock."
+      },
+      "shortClasses": {
+        "EQUITY": "Stocks and ETFs",
+        "REAL_ESTATE": "Real estate",
+        "CRYPTO": "Crypto",
+        "ALTERNATIVE": "Alternative assets",
+        "CASH": "Cash"
       }
+    },
+    "balance": {
+      "conclusion": {
+        "notRated": "No score yet: enter your essential expenses in “My targets”, or invest beyond your safety net.",
+        "cushionShort": "Your safety net covers {{percent}} of its target.",
+        "misplaced": "{{percent}} of what you have invested needs moving to follow your targets.",
+        "onTarget": "Your wealth follows your targets."
+      },
+      "score": "Score: {{score}} out of 100, where 100 means your safety net and your allocation follow your targets exactly.",
+      "howTitle": "How the score is worked out",
+      "howBody": "The score measures the gap between your wealth and the targets you set: the safety net counts for 40%, the allocation of what is invested for 60%. Crypto outside the ten largest takes off up to 10 points; property bought on credit adds up to 5. The score does not say whether your targets are good: the points to watch do not depend on them.",
+      "safetyNetPart": "Safety net",
+      "allocationPart": "Allocation",
+      "outOf100": "{{value}} out of 100",
+      "minusPoints": "−{{value}}",
+      "plusPoints": "+{{value}}",
+      "tierBar": "{{tier}}: {{percent}} of what is invested",
+      "targetMark": "Target: {{percent}}",
+      "target": "Target: {{percent}}, i.e. {{amount}}",
+      "above": "{{amount}} above target",
+      "below": "{{amount}} below target",
+      "ofTarget": "of a {{amount}} target",
+      "excessHint": "{{amount}} exceed the target and can be invested.",
+      "dailyCash": "{{amount}} on your current accounts, on top of the safety net.",
+      "allocationHint": "What is invested, outside the safety net and current accounts, against your targets."
     }
   },
   "accountTypes": {

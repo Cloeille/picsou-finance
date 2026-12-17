@@ -446,8 +446,6 @@
     "title": "Analyse",
     "editTargets": "Meine Ziele",
     "error": "Analyse konnte nicht geladen werden",
-    "points": "Pkt",
-    "targetShort": "Ziel {{value}}",
     "empty": {
       "title": "Noch nichts zu analysieren",
       "description": "Füge Konten hinzu, damit Picsou den Aufbau deines Vermögens bewerten kann."
@@ -460,37 +458,23 @@
       "ALTERNATIVE": "Alternative Anlagen"
     },
     "score": {
-      "title": "Zusammensetzungs-Score",
-      "safetyNet": "Notgroschen",
-      "allocation": "Aufteilung",
-      "cryptoPenalty": "Krypto-Abzug",
-      "leverageBonus": "Hebel-Bonus",
-      "notRated": "nicht bewertet",
-      "misplaced": "{{value}} deines Vermögens müssten umgeschichtet werden, um deine Ziele zu erreichen.",
-      "safetyNetUnknownHint": "Trage deine monatlichen Fixkosten unter „Meine Ziele“ ein, damit der Notgroschen bewertet werden kann.",
-      "notRatedYet": "Noch keine Bewertung: Trage deine monatlichen Fixkosten unter „Meine Ziele“ ein oder investiere über deinen Notgroschen hinaus."
+      "cryptoPenalty": "Kryptos mit kleiner Marktkapitalisierung",
+      "leverageBonus": "Auf Kredit gekaufte Immobilie",
+      "notRated": "nicht bewertet"
     },
     "safetyNet": {
-      "title": "Notgroschen und Aufteilung",
-      "ofTarget": "von einem Ziel von",
       "short": "{{value}} des Ziels",
       "covered": "Gedeckt",
       "excess": "Überschuss",
-      "excessHint": "Alles über dem Ziel ist umzuschichtendes Geld: es fließt nicht in die Aufteilung unten ein.",
       "unknown": "Trage deine monatlichen Fixkosten unter „Meine Ziele“ ein, um das Ziel für deinen Notgroschen festzulegen.",
-      "dailyCash": "Auf deinen Girokonten liegen",
-      "dailyCashHint": "weder im Notgroschen noch in der Aufteilung gezählt.",
       "inPassbooks": "auf Sparkonten.",
       "cardTitle": "Sicherheitsrücklage",
-      "configureCta": "Ausgaben festlegen",
-      "dailyCashNote": "auf Girokonten (nicht in der Sicherheitsrücklage enthalten)."
+      "configureCta": "Ausgaben festlegen"
     },
     "targets": {
       "title": "Meine Zielaufteilung",
-      "description": "Der Notgroschen ist ein Betrag, der Rest ein Anteil dessen, was darüber hinausgeht.",
       "expenses": "Monatliche Fixkosten",
-      "expensesPlaceholder": "1.850",
-      "expensesHint": "Miete, Kredite, Energie, Lebensmittel — was jeden Monat anfällt.",
+      "expensesHint": "Miete, Kredite, Energie und Lebensmittel: was du jeden Monat zahlst, egal was passiert.",
       "estimatePrefillHint_one": "Vorausgefüllt aus deinen Ausgaben des letzten Monats. Passe den Wert an: nur Fixkosten zählen.",
       "estimatePrefillHint_other": "Vorausgefüllt aus deinen Ausgaben der letzten {{count}} Monate. Passe den Wert an: nur Fixkosten zählen.",
       "recurringPrefillHint": "Vorausgefüllt aus deinen wiederkehrenden Ausgaben. Passe den Wert an: nur Fixkosten zählen.",
@@ -501,30 +485,34 @@
       "useSuggestion": "Übernehmen",
       "months": "Zu deckende Monate",
       "allocation": "Zielaufteilung des Rests",
-      "sum": "Summe {{value}} / {{max}}",
-      "allocationHint": "Die vier Prozentsätze müssen zusammen 100% ergeben."
+      "allocationHint": "Nach Abzug des Notgroschens, in Prozent des Rests.",
+      "expensesInvalid": "Ein positiver Betrag in Ziffern, zum Beispiel 1850.",
+      "monthsHint": "1 bis 24 Monate.",
+      "monthsInvalid": "Eine ganze Zahl von Monaten, von 1 bis 24.",
+      "safetyNetTarget": "Dein Ziel für den Notgroschen: {{amount}}.",
+      "safetyNetNoTarget": "Ohne diese Ausgaben hat der Notgroschen kein Ziel und keine Bewertung.",
+      "tierField": "{{label}} (%)",
+      "tierInvalid": "Zwischen 0 und 100.",
+      "sumOk": "Die vier Anteile ergeben {{total}}.",
+      "sumMissing": "Noch {{value}} zu verteilen, um {{total}} zu erreichen.",
+      "sumOver": "{{value}} zu viel: Die vier Anteile müssen {{total}} ergeben."
     },
-    "targetAmount": "Ziel",
     "diversification": {
       "title": "Diversifikation",
       "sectors": "Sektoren",
       "countries": "Regionen",
-      "effective": "{{value}} effektive Positionen / {{target}} angestrebt",
-      "coverage": "Berechnet über {{value}} des Aktien- & ETF-Anteils",
-      "unclassified": "nicht klassifiziert",
-      "noData": "Keine Aufteilungsdaten verfügbar",
+      "coverage": "Diese Aufteilung umfasst {{value}} deiner Aktien und ETFs.",
       "noHoldings": "Keine Aktien- oder ETF-Position zu analysieren.",
-      "basisNote": "Bei einem ETF ist das Land die tatsächliche Indexausrichtung; bei einer direkt gehaltenen Aktie das Emissionsland der ISIN. Das sind zwei verschiedene Größen, die hier addiert werden.",
       "views": {
-        "bar": "Balken",
+        "bar": "Liste",
         "donut": "Ring",
         "treemap": "Kacheln"
       },
-      "pendingProfiles": "Branchen- und Länderaufteilungen erscheinen, sobald die Wertpapierprofile analysiert wurden. Klicken Sie unten auf Profile aktualisieren oder klassifizieren Sie sie manuell.",
+      "pendingProfiles": "Die Aufteilung erscheint, sobald deine Wertpapiere erkannt sind. Starte die Abfrage oder ordne sie selbst ein.",
       "unclassifiedAria": "Details zum nicht klassifizierten Betrag anzeigen",
       "unclassifiedAxisAria": "Details zum nicht klassifizierten Betrag für {{dimension}} anzeigen",
       "unclassifiedDialogTitle": "Nicht klassifizierte Positionen",
-      "unclassifiedDialogDescription": "Positionen, die zum nicht klassifizierten Betrag dieser Aufteilung beitragen. Sie können sie manuell einordnen.",
+      "unclassifiedDialogDescription": "Die Wertpapiere, die dieser Aufteilung fehlen. Ordne sie selbst ein, wenn Picsou ihr Profil nicht findet.",
       "unclassifiedDialogEmpty": "Alle Positionen sind in dieser Dimension klassifiziert.",
       "unclassifiedShare": "{{percent}} der Position",
       "unclassifiedReasons": {
@@ -533,47 +521,72 @@
         "NO_DATA": "Profil ohne Daten für diese Dimension",
         "INCOMPLETE_COMPOSITION": "Unvollständige Zusammensetzung"
       },
-      "incompleteCompositionHint": "Teilweise veröffentlichte Zusammensetzung: Der Rest ist nicht bekannt"
+      "incompleteCompositionHint": "Teilweise veröffentlichte Zusammensetzung: Der Rest ist nicht bekannt",
+      "conclusion": {
+        "balanced": "Deine Aktien und ETFs sind gut verteilt, über Sektoren wie über Länder.",
+        "dependence": "Deine größte Abhängigkeit: {{label}}, {{percent}} deiner Aktien und ETFs."
+      },
+      "unclassifiedAmount": "{{amount}} nicht eingeordnet",
+      "breakdownTitle": "Aufteilung",
+      "viewLabel": "Ansicht",
+      "effectiveSectors": "Wie {{value}} gleich gewichtete Sektoren; ab {{target}} ist die Bewertung voll.",
+      "effectiveCountries": "Wie {{value}} gleich gewichtete Regionen; ab {{target}} ist die Bewertung voll.",
+      "axisCount": "{{label}} ({{count}})",
+      "noData": "Hier ist noch kein Wertpapier eingeordnet."
     },
     "projection": {
-      "title": "Vermögensprojektion",
       "years": "{{count}} Jahre",
-      "basis": "Anlagefähige Basis",
-      "monthly": "Einzahlungen",
-      "monthlySource": "Aus deinen Zielen „Monatliche Anlage“.",
-      "createRecurringLink": "Eines erstellen",
-      "detectedPrefix": "Erkannt: rund",
-      "detectedSuffix": "/Monat, basierend auf deinen letzten Einzahlungen",
-      "detectedAction": "Monatliche Anlage erstellen",
+      "basis": "Ausgangspunkt: {{base}} bereits angelegt, dann {{monthly}} pro Monat aus deinen monatlichen Anlagen.",
+      "createRecurringLink": "Monatliche Anlage anlegen",
       "nothingToProject": "Lege unter Ziele eine monatliche Anlage an, um eine Projektion zu sehen.",
-      "disclaimer": "Projiziert aus deinen wiederkehrenden Einzahlungen, monatlich verzinst. Ohne Immobilien, Kredite und alternative Anlagen. Das ist keine Prognose.",
       "scenarios": {
-        "PESSIMISTIC": "Pessimistisch ({{value}})",
-        "CAUTIOUS": "Vorsichtig ({{value}})",
-        "REFERENCE": "Referenz ({{value}})",
-        "OPTIMISTIC": "Optimistisch ({{value}})",
-        "CUSTOM": "Benutzerdefiniert ({{value}})"
+        "PESSIMISTIC": "Pessimistisch",
+        "CAUTIOUS": "Vorsichtig",
+        "REFERENCE": "Referenz",
+        "OPTIMISTIC": "Optimistisch"
       },
-      "contributed": "Ihre Einzahlungen",
+      "contributed": "Deine Einzahlungen",
       "views": {
-        "wealth": "Vermögen",
+        "wealth": "Betrag",
         "allocation": "Aufteilung"
       },
       "target": "Ziel",
-      "blendNote": "Effektiver Mischsatz: jede Einzahlung verzinst sich zum Satz ihres Trägers.",
       "tier": "Stufe",
       "today": "Heute",
       "atHorizon": "In {{count}} Jahren",
       "atAge": "{{age}} Jahre",
-      "referenceAt": "Prognose in {{count}} Jahren (Referenz)",
-      "customRateLabel": "Eigener Zinssatz",
-      "customRateHint": "Geben Sie einen jährlichen Zinssatz (z. B. 12 %) für eine eigene Simulation ein.",
-      "customRateResult": "In {{count}} Jahren ({{value}}):",
-      "customRateGains": "Gewinn",
-      "customRateClear": "Eigenen Zinssatz löschen",
-      "planEnded": "Ihr Plan „{{name}}“ ist am {{date}} ausgelaufen.",
-      "planUpcoming": "Ihr Plan „{{name}}“ beginnt am {{date}}.",
-      "editPlanLink": "Bearbeiten"
+      "customRateLabel": "Andere Rendite testen",
+      "customRateHint": "Gib eine Rendite ein, um sie mit der Referenz zu vergleichen.",
+      "customRateResult": "In {{years}} Jahren: {{amount}}, davon {{gains}} Gewinn.",
+      "planEnded": "Dein Plan „{{name}}“ ist am {{date}} ausgelaufen.",
+      "planUpcoming": "Dein Plan „{{name}}“ beginnt am {{date}}.",
+      "editPlanLink": "Bearbeiten",
+      "chartTitle": "Verlauf",
+      "horizonLabel": "Zeithorizont",
+      "viewLabel": "Ansicht",
+      "conclusion": "In {{years}} Jahren käme dein angelegtes Vermögen auf etwa {{amount}}.",
+      "reference": "Bei der Referenzrendite von {{rate}} pro Jahr und insgesamt {{contributed}} eingezahlt. Je nach Marktlage zwischen {{low}} und {{high}}.",
+      "basisNoMonthly": "Ausgangspunkt: {{base}} bereits angelegt, vorerst ohne monatliche Einzahlung.",
+      "scope": "Er umfasst deinen Notgroschen, deine Aktien und ETFs und deine Kryptowährungen. Immobilien, Kredite und alternative Anlagen gehören nicht dazu, er ist also nicht dein Vermögen.",
+      "detected": "Nach deinen Einzahlungen der letzten Monate legst du etwa {{amount}} pro Monat an.",
+      "howTitle": "Wie die Projektion berechnet wird",
+      "howBody": "Jeden Monat bringt das Angelegte seine Rendite, dann kommt die Einzahlung des Monats hinzu. Die Märkte bewegen Aktien und Kryptowährungen, nicht den Notgroschen: Jede Annahme fügt ihrer Rendite einige Prozentpunkte hinzu oder zieht sie ab. Es ist keine Vorhersage.",
+      "scenarioValue": "{{amount}} bei {{rate}} pro Jahr",
+      "series": {
+        "reference": "Referenz",
+        "range": "Je nach Marktlage",
+        "custom": "Deine Rendite"
+      },
+      "referenceLegend": "Referenz, {{rate}} pro Jahr",
+      "rangeLegend": "Je nach Marktlage, {{low}} bis {{high}} pro Jahr",
+      "customLegend": "Deine Rendite, {{rate}} pro Jahr",
+      "rangeValue": "{{low}} bis {{high}}",
+      "allocationHint": "Was deine monatlichen Anlagen bei der Referenzrendite aus deiner Aufteilung machen, gemessen an deinen Zielen.",
+      "targetInEuros": "In Euro",
+      "noTarget": "Keines",
+      "customRateUnit": "In % pro Jahr.",
+      "customRateInvalid": "Eine Zahl von 0 bis 100.",
+      "todayValue": "Heute: {{value}}"
     },
     "classification": {
       "title": "Wertpapier einordnen",
@@ -584,21 +597,21 @@
       "inherit": "Picsou entscheiden lassen",
       "inferred": "Automatisch erkannt: {{value}}",
       "tierHint": "Nur setzen, wenn das Wertpapier nicht zur Stufe seines Kontos gehört — etwa ein Gold-ETC oder ein Bitcoin-ETP im Wertpapierdepot.",
-      "scopeHint": "Diese Einordnung gilt für {{ticker}} überall, wo Sie es halten, und übersteht die Synchronisierung.",
       "listTitle": "Einzuordnende Positionen",
-      "missing": "fehlt: {{fields}}",
-      "notLookedUp": "noch nicht abgefragt",
+      "missing": "Fehlt: {{fields}}",
+      "notLookedUp": "Noch nicht abgefragt",
       "refresh": "Jetzt abfragen",
       "refreshQueued": "Abfrage für {{count}} Wertpapiere gestartet. Schauen Sie in einer Minute wieder vorbei.",
       "refreshAlready": "Eine Abfrage läuft bereits.",
       "editAria": "{{ticker}} einordnen",
-      "andMore": "und {{count}} weitere."
+      "andMore_one": "Und {{count}} weitere Position, im Detail.",
+      "andMore_other": "Und {{count}} weitere Positionen, im Detail."
     },
     "drilldown": {
       "holdingCount_one": "aus {{count}} Position",
       "holdingCount_other": "aus {{count}} Positionen",
-      "others_one": "und {{count}} weitere",
-      "others_other": "und {{count}} weitere"
+      "others_one": "{{count}} weitere Position",
+      "others_other": "{{count}} weitere Positionen"
     },
     "alerts": {
       "SINGLE_ASSET_CONCENTRATION": "{{label}} macht {{percent}} Ihres Vermögens aus — ein einzelner Wert trägt das meiste Risiko.",
@@ -606,16 +619,15 @@
       "CUSHION_OVERFUNDED": "{{value}} über Ihrem Polsterziel — Geld, das anderswo arbeiten könnte."
     },
     "tabs": {
-      "pyramid": "Pyramide",
+      "pyramid": "Gleichgewicht",
       "diversification": "Diversifikation",
       "projection": "Projektion",
-      "simulation": "Simulationen"
+      "simulation": "Szenarien"
     },
     "alertsTitle": "Wichtige Hinweise",
     "allocationCardTitle": "Aufteilung nach Anlageklasse",
     "simulation": {
       "title": "Szenario",
-      "presetsLabel": "Vordefinierte Szenarien",
       "presets": {
         "equity20": "Aktien fallen um 20 %",
         "equity35": "Aktien fallen um 35 %",
@@ -628,18 +640,12 @@
         "incomeLoss": "6 Monate ohne Einkommen",
         "custom": "Eigenes"
       },
-      "before": "Vermögen heute",
-      "after": "Nach dem Schock",
-      "recovery": "Zurück auf heutigem Stand",
-      "months_one": "{{count}} Monat",
-      "months_other": "{{count}} Monate",
-      "unreachable": "Nicht erreicht",
       "byClass": "Nach Anlageklasse",
       "byAccount": "Nach Konto",
-      "goals": "Auswirkung auf Ihre Ziele",
+      "goals": "Auswirkung auf deine Ziele",
       "noGoals": "Kein Sparziel zu verschieben.",
-      "slip_one": "+{{count}} Monat",
-      "slip_other": "+{{count}} Monate",
+      "slip_one": "{{count}} Monat Verzug",
+      "slip_other": "{{count}} Monate Verzug",
       "classes": {
         "EQUITY": "Aktien und ETFs",
         "REAL_ESTATE": "Immobilien (abzüglich Kredit)",
@@ -650,17 +656,109 @@
       "rows": {
         "cash": "Liquidität",
         "propertyDebt": "Immobilienkredit",
-        "incomeLoss": "Ausgaben ohne Einkommen"
+        "incomeLoss": "Ausgaben ohne Einkommen",
+        "rest": "Andere Kredite, Karten und private Darlehen"
       },
-      "expensesMissing": "Geben Sie Ihre monatlichen Grundausgaben an, um einen Einkommensverlust zu simulieren.",
+      "expensesMissing": "Gib deine monatlichen Grundausgaben an, um einen Einkommensverlust zu simulieren.",
       "configureExpenses": "Ausgaben angeben",
       "custom": {
         "shock": "{{label}} (%)",
         "incomeLossMonths": "Monate ohne Einkommen",
         "monthlySavings": "Monatliche Sparrate (€)",
         "monthlyExpenses": "Monatliche Ausgaben (€)",
-        "invalid": "Korrigieren Sie die markierten Felder, um das Ergebnis zu sehen: Ein Schock liegt zwischen −100 % und +200 %, die Monate ohne Einkommen sind eine ganze Zahl von 0 bis 120."
+        "invalid": "Korrigiere die markierten Felder, um das Ergebnis zu sehen.",
+        "shocksTitle": "Veränderung je Anlageklasse",
+        "shockInvalid": "Zwischen −100 und +200.",
+        "monthsInvalid": "Eine ganze Zahl von 0 bis 120.",
+        "amountInvalid": "Ein Betrag in Ziffern, zum Beispiel 1500.",
+        "keepHint": "Leer lassen, um {{amount}} zu behalten.",
+        "shocksHint": "Lass eine Klasse leer, wenn sie sich nicht bewegt.",
+        "monthsHint": "Deine Sparraten ruhen."
+      },
+      "presetGroups": {
+        "markets": "Märkte",
+        "pastCrises": "Frühere Krisen",
+        "economy": "Wirtschaft und Einkommen"
+      },
+      "customDescription": "Deine eigenen Schocks, Klasse für Klasse.",
+      "applied": "Angewandter Schock: {{shocks}}.",
+      "appliedNone": "Noch kein Schock: Gib unten eine Veränderung ein.",
+      "shockPart": {
+        "EQUITY": "Aktien und ETFs {{percent}}",
+        "REAL_ESTATE": "Immobilien {{percent}}",
+        "CRYPTO": "Krypto {{percent}}",
+        "ALTERNATIVE": "alternative Anlagen {{percent}}",
+        "CASH": "Liquidität {{percent}}",
+        "incomeLoss_one": "{{count}} Monat ohne Einkommen",
+        "incomeLoss_other": "{{count}} Monate ohne Einkommen"
+      },
+      "conclusion": "Dein Nettovermögen ginge von {{before}} auf {{after}}, also {{change}} ({{percent}}).",
+      "conclusionNoPercent": "Dein Nettovermögen ginge von {{before}} auf {{after}}, also {{change}}.",
+      "unchanged": "Dieses Szenario ändert dein Nettovermögen nicht, es bleibt bei {{amount}}.",
+      "recovery": {
+        "savings": "Mit {{monthly}} pro Monat bei {{rate}} pro Jahr wäre es in {{duration}} wieder auf dem heutigen Stand.",
+        "paused_one": "Mit wieder {{monthly}} pro Monat bei {{rate}} pro Jahr nach diesem Monat ohne Einkommen wäre es in {{duration}} wieder auf dem heutigen Stand.",
+        "paused_other": "Mit wieder {{monthly}} pro Monat bei {{rate}} pro Jahr nach diesen {{count}} Monaten ohne Einkommen wäre es in {{duration}} wieder auf dem heutigen Stand.",
+        "returnOnly": "Ohne monatliche Einzahlung, bei {{rate}} pro Jahr, wäre es in {{duration}} wieder auf dem heutigen Stand.",
+        "never": "Im heutigen Tempo wäre es innerhalb von {{years}} Jahren nicht wieder auf dem heutigen Stand."
+      },
+      "duration": {
+        "months_one": "{{count}} Monat",
+        "months_other": "{{count}} Monaten",
+        "years_one": "{{count}} Jahr",
+        "years_other": "{{count}} Jahren",
+        "both": "{{years}} und {{months}}"
+      },
+      "detailTitle": "Vor und nach dem Schock",
+      "detailView": "Ansicht",
+      "table": {
+        "class": "Anlageklasse",
+        "account": "Konto",
+        "today": "Heute",
+        "after": "Nach dem Schock",
+        "todayValue": "Heute: {{value}}"
+      },
+      "goalStatus": {
+        "same": "Weiterhin für {{month}} erwartet.",
+        "slipped": "Erwartet für {{before}}, nach dem Schock für {{after}}.",
+        "lost": "Erwartet für {{before}}, nach dem Schock nicht innerhalb von {{years}} Jahren erreicht.",
+        "noDate": "Kein Datum im heutigen Tempo.",
+        "reachedKept": "Bereits erreicht, auch nach dem Schock.",
+        "reachedAgain": "Bereits erreicht, nach dem Schock erneut für {{after}} erwartet.",
+        "reachedLost": "Bereits erreicht, nach dem Schock nicht innerhalb von {{years}} Jahren wieder erreicht."
+      },
+      "shortClasses": {
+        "EQUITY": "Aktien und ETFs",
+        "REAL_ESTATE": "Immobilien",
+        "CRYPTO": "Krypto",
+        "ALTERNATIVE": "Alternative Anlagen",
+        "CASH": "Liquidität"
       }
+    },
+    "balance": {
+      "conclusion": {
+        "notRated": "Noch keine Bewertung: Gib deine wesentlichen Ausgaben unter „Meine Ziele“ an oder lege Geld über deine Rücklage hinaus an.",
+        "cushionShort": "Deine Sicherheitsrücklage deckt {{percent}} ihres Ziels.",
+        "misplaced": "{{percent}} deiner Anlagen müssten umgeschichtet werden, um deinen Zielen zu folgen.",
+        "onTarget": "Dein Vermögen folgt deinen Zielen."
+      },
+      "score": "Bewertung: {{score}} von 100; 100 bedeutet, dass Rücklage und Aufteilung genau deinen Zielen folgen.",
+      "howTitle": "Wie die Bewertung berechnet wird",
+      "howBody": "Die Bewertung misst den Abstand zwischen deinem Vermögen und den Zielen, die du gesetzt hast: Die Sicherheitsrücklage zählt zu 40 %, die Aufteilung der Anlagen zu 60 %. Kryptowährungen außerhalb der zehn größten ziehen bis zu 10 Punkte ab; eine auf Kredit gekaufte Immobilie bringt bis zu 5 hinzu. Ob deine Ziele gut sind, sagt die Bewertung nicht: Die Hinweise hängen nicht von ihnen ab.",
+      "safetyNetPart": "Sicherheitsrücklage",
+      "allocationPart": "Aufteilung",
+      "outOf100": "{{value}} von 100",
+      "minusPoints": "−{{value}}",
+      "plusPoints": "+{{value}}",
+      "tierBar": "{{tier}}: {{percent}} der Anlagen",
+      "targetMark": "Ziel: {{percent}}",
+      "target": "Ziel: {{percent}}, also {{amount}}",
+      "above": "{{amount}} über dem Ziel",
+      "below": "{{amount}} unter dem Ziel",
+      "ofTarget": "von einem Ziel von {{amount}}",
+      "excessHint": "{{amount}} liegen über dem Ziel und können angelegt werden.",
+      "dailyCash": "{{amount}} auf deinen Girokonten, zusätzlich zur Rücklage.",
+      "allocationHint": "Deine Anlagen ohne Rücklage und Girokonten, verglichen mit deinen Zielen."
     }
   },
   "accountTypes": {

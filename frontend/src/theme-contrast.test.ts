@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import css from './index.css?raw'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 type Rgb = [number, number, number]
 
 function themeBlock(selector: string): string {
-  const escaped = selector.replace('.', '\\.')
+  const escaped = escapeRegExp(selector)
   const block = new RegExp(`^${escaped} \\{([\\s\\S]*?)^\\}`, 'm').exec(css)?.[1]
   if (!block) throw new Error(`no ${selector} block in index.css`)
   return block

@@ -1,6 +1,6 @@
 # Feature: Portfolio diversification (sector + geography)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -174,12 +174,40 @@ reports the true number.
 Names and accounts live in a top-level `securities` dictionary rather than being repeated: one ETF
 lands in a dozen slices across two axes.
 
+### How the tab says it
+
+The tab opens on **one sentence**: the largest named slice of the axis with the lower score
+(« Votre plus forte dépendance : États-Unis, 60 % de vos actions et ETF »), or, once both axes
+score 75 or more, that the holdings are well spread. A share is something a member can weigh;
+"71 out of 100" is not. Under it, what the breakdown covers and the amount it could not place,
+then the **lines to classify**, before any chart, since they are what the member can act on.
+Each is one row with its amount in a column of its own and Classify beside it; a line whose fund
+published only part of its composition says so instead, at body size.
+
+Each axis then gives its score as « 78 sur 100 » with what the effective count means (« Comme 4,7
+secteurs de même poids ; la note est pleine à partir de 6 »), not "4.7 effective positions / 6
+targeted". The unclassified lines open in a side panel (a sheet on a phone) with one tab per axis.
+
 ### Ways to draw it
 
-Bars, donut or treemap, chosen in the card header and remembered in `localStorage`. All three
-share **one** selection model, so a slice opened from the treemap shows the same panel the legend
-opens. The selected slice keeps its colour and the others dim — highlighting the selection instead
-would break the tie between chart, legend and panel that makes the three read as one chart.
+A list, a donut or a treemap, chosen in the card header and remembered in `localStorage`. The
+**list** is the default: one row per slice, its share over a bar, which reads before it is
+decoded; each row opens the holdings behind it beneath itself. The stored value stays `bar`, the
+key the stacked bar it replaced used, so an earlier choice still lands somewhere sensible.
+
+All three share **one** selection model, so a slice opened from the treemap shows the same panel
+the legend opens. The selected slice keeps its colour and the others dim; highlighting the
+selection instead would break the tie between chart, legend and panel that makes the three read
+as one chart.
+
+Slices are drawn in the app's green, from the deepest on the largest slice to the palest
+(`--slice-1..10`, reversed on dark so the largest is the brightest); the remainder is grey. Ten
+hues made a portfolio read like a children's chart and fought the One Voice rule; the names
+carry identity, the ramp carries rank. The ramp is never cycled (`sliceColor()`): an eleventh
+slice takes the palest step rather than coming back to the deepest, which would read as the
+largest. Its steps jump between the fourth and the fifth so a label drawn on a treemap tile keeps
+4.5:1, white on the deep greens and Forest on the pale ones (`sliceInk()`). The holding panel's
+composition uses the same ramp.
 
 The treemap layout is `frontend/src/lib/treemap.ts`, shared with the account distribution chart
 rather than reimplemented. Recharts' own `Treemap` is unused: it cannot express the hover
@@ -342,7 +370,10 @@ PUT /api/accounts/{id}/holdings/{ticker}/classification
   whose ticker Yahoo does not chart classified by its known ISIN
 - `tests/integration/market/runners.rs` — the one-shot recheck of the `NO_DATA` profiles that
   know their ISIN, due at once and applied once
-- `DiversificationSection.test.tsx`, `e2e/analysis.spec.ts`
+- `DiversificationSection.test.tsx` — the sentence from the axis that leans hardest, the list as
+  the default view, the effective counts in words, the merged remainder's drill-down, the
+  unclassified panel's axes and its Classify rules
+- `e2e/analysis.spec.ts`
 
 ## Links
 
