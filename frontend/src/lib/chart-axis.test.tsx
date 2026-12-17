@@ -17,7 +17,7 @@ const signedThousands = (v: number) => {
   const abs = Math.abs(v)
   return `${v < 0 ? '-' : ''}${(abs / 1000).toFixed(0)}k`
 }
-// AccountsStackedChart's PnL formatter: one decimal under 10k, none above.
+// A PnL formatter of the kind the old accounts chart used: one decimal under 10k, none above.
 const pnlTick = (v: number) => {
   const abs = Math.abs(v)
   const formatted = abs >= 1000 ? `${(abs / 1000).toFixed(abs >= 10000 ? 0 : 1)}k` : abs.toFixed(0)

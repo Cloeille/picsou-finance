@@ -268,6 +268,12 @@
     "viaProvider": "vía {{provider}}",
     "shareBadge": "Tu parte: {{percent}}",
     "borrowed": "Prestado",
+    "stillOwed": "Pendiente de pago",
+    "moreActions": "Más acciones",
+    "unrealisedGain": "Plusvalía latente",
+    "unrealisedLoss": "Minusvalía latente",
+    "unrealisedGainHelpLabel": "¿Qué es la plusvalía latente?",
+    "unrealisedGainHelp": "Cuánto valen sus inversiones por encima de lo que aportó desde el principio. Solo es suya cuando vende.",
     "holdings": "Posiciones",
     "transactions": "Transacciones",
     "noTransactions": "No hay transacciones en esta cuenta.",
@@ -355,8 +361,6 @@
     "snapshots": "Registros mensuales",
     "addSnapshot": "Guardar",
     "monthlyHistory": "Saldo a fin de mes",
-    "balanceHistory": "Evolución del saldo",
-    "pnl": "Ganancia",
     "filters": {
       "ALL": "Todo",
       "STOCKS": "Acciones y fondos",
@@ -367,8 +371,7 @@
       "REAL_ESTATE": "Inmobiliario",
       "RECEIVABLES": "Créditos",
       "DEBTS": "Deudas",
-      "OTHER": "Otros",
-      "more": "Más"
+      "OTHER": "Otros"
     },
     "showClosedLoans": "Mostrar préstamos cerrados",
     "hideClosedLoans": "Ocultar préstamos cerrados",
@@ -4196,9 +4199,9 @@
     "projectionFullYear": "Full year estimate",
     "projectionNextCapitalization": "Next capitalization",
     "projectionDisclaimer": "This is an estimate. The bank's annual credit is authoritative.",
-    "suggestionsBanner_one": "{{count}} savings account to configure",
-    "suggestionsBanner_other": "{{count}} savings accounts to configure",
-    "configureSavings": "Configure"
+    "suggestionsBanner_one": "{{count}} cuenta de ahorro por configurar",
+    "suggestionsBanner_other": "{{count}} cuentas de ahorro por configurar",
+    "configureSavings": "Configurar"
   },
   "activation": {
     "title": "Activa tu cuenta",

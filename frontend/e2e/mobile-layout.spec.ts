@@ -93,12 +93,12 @@ test.describe('Phone layout (360px)', () => {
     expect(tops).toBe(1)
   })
 
-  test('account filters sit on one swipeable row', async ({ page }) => {
+  test('account types sit on one swipeable row', async ({ page }) => {
     await open(page, '/accounts')
-    const filter = page.getByRole('main').getByRole('button', { name: 'Actions et fonds' })
-    await expect(filter).toBeVisible()
-    const tops = await filter.locator('xpath=..').locator('button')
-      .evaluateAll((buttons) => new Set(buttons.map((b) => Math.round(b.getBoundingClientRect().top))).size)
+    await expect(page.getByRole('main').getByRole('tab', { name: 'Actions et fonds' })).toBeAttached()
+    const tops = await page.getByRole('main').getByRole('tab').evaluateAll((tabs) =>
+      new Set(tabs.map((tab) => Math.round(tab.getBoundingClientRect().top))).size,
+    )
     expect(tops).toBe(1)
   })
 
@@ -176,7 +176,7 @@ test.describe('Phone layout (360px)', () => {
   // The global focus ring is drawn 4px outside the control (index.css), so a strip's overflow
   // must leave room for it above and below, or keyboard users lose sight of where they are.
   const STRIP_ITEMS = [
-    ['/accounts', 'button', 'Actions et fonds'],
+    ['/accounts', 'tab', 'Actions et fonds'],
     ['/budget/review', 'link', /À catégoriser/],
     ['/sync?tab=visibility', 'tab', 'Tous les comptes actuels'],
   ] as const
@@ -236,9 +236,10 @@ test.describe('Phone layout (360px)', () => {
     expect(inputState.outlineStyle, 'input outlineStyle').not.toBe('none')
     expect(inputState.outlineWidth, 'input outlineWidth').toBeGreaterThanOrEqual(2)
 
+    // The page's main action, an Astryx Button: Astryx draws its own ring, held to the same 2px.
     await open(page, '/accounts')
-    const toggleBtn = page.getByRole('main').locator('[data-slot="button"][aria-pressed]').first()
-    const btnState = await readOutline(toggleBtn)
+    const button = page.getByRole('main').getByRole('button', { name: 'Ajouter un compte' })
+    const btnState = await readOutline(button)
     expect(btnState.focusVisible, 'button should match :focus-visible').toBe(true)
     expect(btnState.outlineStyle, 'button outlineStyle').not.toBe('none')
     expect(btnState.outlineWidth, 'button outlineWidth').toBeGreaterThanOrEqual(2)
@@ -246,9 +247,20 @@ test.describe('Phone layout (360px)', () => {
     // Pointer click on a Button should not trigger :focus-visible (run last so pointer
     // modality cannot affect earlier :focus-visible checks).
     // Blur first: an element already focused by keyboard keeps :focus-visible when clicked.
-    await toggleBtn.evaluate((el) => (el as HTMLElement).blur())
-    await toggleBtn.click()
-    expect(await toggleBtn.evaluate((el) => el.matches(':focus-visible'))).toBe(false)
+    // The click opens a dialog that takes the focus away, so the state is read on the press,
+    // when the button gains it. Left unset, the button was never focused, and the check fails.
+    await button.evaluate((el) => {
+      ;(el as HTMLElement).blur()
+      el.addEventListener(
+        'focus',
+        () => {
+          ;(window as { pointerFocusVisible?: boolean }).pointerFocusVisible = el.matches(':focus-visible')
+        },
+        { once: true },
+      )
+    })
+    await button.click()
+    expect(await page.evaluate(() => (window as { pointerFocusVisible?: boolean }).pointerFocusVisible)).toBe(false)
   })
 })
 

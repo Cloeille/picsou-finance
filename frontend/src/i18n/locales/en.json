@@ -281,6 +281,12 @@
     "viaProvider": "via {{provider}}",
     "shareBadge": "Your share: {{percent}}",
     "borrowed": "Borrowed",
+    "stillOwed": "Still owed",
+    "moreActions": "More actions",
+    "unrealisedGain": "Unrealised gain",
+    "unrealisedLoss": "Unrealised loss",
+    "unrealisedGainHelpLabel": "What is an unrealised gain?",
+    "unrealisedGainHelp": "How much more your investments are worth than what you paid into them, since the start. It is only yours once you sell.",
     "syncStale": "Synced {{time}}",
     "syncStaleTooltip": "This account has not synced recently. Run a sync or reconnect the provider.",
     "holdings": "Holdings",
@@ -377,8 +383,6 @@
     "importError": "Import error: {{message}}",
     "addSnapshot": "Save",
     "monthlyHistory": "Month-end balance",
-    "balanceHistory": "Balance history",
-    "pnl": "Gain",
     "filters": {
       "ALL": "All",
       "STOCKS": "Stocks & Funds",
@@ -389,8 +393,7 @@
       "REAL_ESTATE": "Real estate",
       "RECEIVABLES": "Receivables",
       "DEBTS": "Debts",
-      "OTHER": "Other",
-      "more": "More"
+      "OTHER": "Other"
     },
     "showClosedLoans": "Show closed loans",
     "hideClosedLoans": "Hide closed loans",

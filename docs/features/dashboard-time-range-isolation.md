@@ -28,7 +28,7 @@ Those statements add no dates to the chart. Live valuations replace any point fo
 
 - `frontend/src/pages/dashboard/DashboardPage.tsx` — owns `range` (default `'1Y'`) and the wealth mode, passes them down
 - `frontend/src/pages/dashboard/WealthCard.tsx` — picks the history source, computes the change over the period
-- `frontend/src/pages/dashboard/home-period.ts` — `rangeStart`, `historyMonths`, `pnlFromDate`, `pointsInRange`
+- `frontend/src/lib/periods.ts` — `rangeStart`, `historyMonths`, `pnlFromDate`, `pointsInRange`
 - `backend-rs/src/accounts/dashboard.rs` — `buildNetWorthHistory()` always fetches last 12 months
 
 ### Flow
@@ -98,7 +98,7 @@ signed performance row in its tooltip when `invested` is present.
 
 ## Tests
 
-Covered by `frontend/src/pages/dashboard/DashboardPage.test.tsx` (range isolation, `netWorthHistory` reuse, the change over the period, the allocation's financial filter), `home-period.test.ts` (period starts in local time) and `frontend/src/features/accounts/hooks.test.tsx` (`usePortfolio` cache deduplication, `useHistory`/`usePnl` range-only `placeholderData`).
+Covered by `frontend/src/pages/dashboard/DashboardPage.test.tsx` (range isolation, `netWorthHistory` reuse, the change over the period, the allocation's financial filter), `frontend/src/lib/periods.test.ts` (period starts in local time) and `frontend/src/features/accounts/hooks.test.tsx` (`usePortfolio` cache deduplication, `useHistory`/`usePnl` range-only `placeholderData`).
 
 ## Links
 

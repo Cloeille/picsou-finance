@@ -1,16 +1,16 @@
 import { toDate, toLocalIsoDate } from '@/lib/utils'
 
 /**
- * The periods the home page offers. 24 hours, 7 days and the year to date left it: on a
- * household's wealth, mostly property and savings, they show noise. They stay on an investment
- * account's own chart.
+ * The periods the home page and the accounts page offer. 24 hours, 7 days and the year to date
+ * left them: on a household's wealth, mostly property and savings, they show noise. They stay on
+ * an investment account's own chart.
  */
-export type HomeRange = '1M' | '3M' | '1Y' | 'ALL'
+export type Period = '1M' | '3M' | '1Y' | 'ALL'
 
-export const HOME_RANGES: readonly HomeRange[] = ['1M', '3M', '1Y', 'ALL']
+export const PERIODS: readonly Period[] = ['1M', '3M', '1Y', 'ALL']
 
 /** First day the period covers, counted back from `now` in local time; `null` for everything. */
-export function rangeStart(range: HomeRange, now: Date): Date | null {
+export function rangeStart(range: Period, now: Date): Date | null {
   const y = now.getFullYear()
   const m = now.getMonth()
   const d = now.getDate()
@@ -25,12 +25,12 @@ export function rangeStart(range: HomeRange, now: Date): Date | null {
  * months the dashboard payload already carries, so switching between them filters what is
  * loaded instead of fetching again.
  */
-export function historyMonths(range: HomeRange): number {
+export function historyMonths(range: Period): number {
   return range === 'ALL' ? 1200 : 12
 }
 
 /** `fromDate` of a performance request over the period: none for everything, as live PnL. */
-export function pnlFromDate(range: HomeRange, now: Date): string | undefined {
+export function pnlFromDate(range: Period, now: Date): string | undefined {
   const start = rangeStart(range, now)
   return start ? toLocalIsoDate(start) : undefined
 }
@@ -42,7 +42,7 @@ export function pnlFromDate(range: HomeRange, now: Date): string | undefined {
  */
 export function pointsInRange(
   history: readonly { date: string; total: number }[],
-  range: HomeRange,
+  range: Period,
   now: Date,
 ): { t: number; total: number }[] {
   const start = rangeStart(range, now)?.getTime() ?? -Infinity

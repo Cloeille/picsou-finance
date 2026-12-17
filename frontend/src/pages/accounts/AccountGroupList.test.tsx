@@ -101,6 +101,17 @@ describe('AccountGroupList', () => {
     expect(within(row('Account 2')).getByRole('link')).toHaveAttribute('href', '/accounts/2')
   })
 
+  it('lays several groups out in two columns on a wide page, and a single one across it', () => {
+    const columns = (container: HTMLElement) => container.querySelector('[class*="columns-2"]')
+    const { container, unmount } = renderList([entry(account(1, 'CHECKING')), entry(account(2, 'LIVRET_A'))])
+    expect(columns(container)).not.toBeNull()
+    unmount()
+
+    // One group, a type's tab: alone in the first column it left the second one empty.
+    const single = renderList([entry(account(1, 'CHECKING'))], { showHeadings: false })
+    expect(columns(single.container)).toBeNull()
+  })
+
   it('names the type only where a group mixes several, and the bank only when the name does not', () => {
     renderList([
       entry(account(1, 'CHECKING', { name: 'Example Bank current' })),

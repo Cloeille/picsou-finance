@@ -11,7 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatPercent } from '@/lib/utils'
 import type { Account } from '@/types/api'
-import type { HomeRange } from './home-period'
+import type { Period } from '@/lib/periods'
 
 interface Props {
   /** Accounts the dashboard knows carry holdings: only these get a performance line. */
@@ -19,7 +19,7 @@ interface Props {
   /** Start of the selected range, `yyyy-MM-dd`; undefined for ALL (live PnL). */
   pnlFromDate?: string
   /** The page's period, which names the performance line as the wealth card names its change. */
-  range: HomeRange
+  range: Period
 }
 
 /** The viewer's pinned accounts (issue #805), one compact card each. Renders nothing when none is pinned. */
@@ -60,7 +60,7 @@ function FavouriteAccountCard({
   account: Account
   withPerformance: boolean
   pnlFromDate?: string
-  range: HomeRange
+  range: Period
 }) {
   const { t } = useTranslation()
   const { data: pnlData, isLoading: isPnlLoading } = usePnl(withPerformance ? [account.id] : [], pnlFromDate)

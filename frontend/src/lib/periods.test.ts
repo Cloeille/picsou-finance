@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { historyMonths, pnlFromDate, pointsInRange, rangeStart } from './home-period'
+import { historyMonths, pnlFromDate, pointsInRange, rangeStart } from './periods'
 
 const now = new Date(2026, 11, 16, 9, 30)
 

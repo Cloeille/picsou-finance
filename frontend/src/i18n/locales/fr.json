@@ -281,6 +281,12 @@
     "viaProvider": "via {{provider}}",
     "shareBadge": "Votre part : {{percent}}",
     "borrowed": "Emprunté",
+    "stillOwed": "Restant dû",
+    "moreActions": "Plus d'actions",
+    "unrealisedGain": "Plus-value latente",
+    "unrealisedLoss": "Moins-value latente",
+    "unrealisedGainHelpLabel": "Qu'est-ce que la plus-value latente ?",
+    "unrealisedGainHelp": "Ce que vos placements valent de plus que les sommes que vous y avez versées, depuis le début. Elle ne vous est acquise qu'à la vente.",
     "syncStale": "Synchronisé {{time}}",
     "syncStaleTooltip": "Ce compte n'a pas été synchronisé récemment. Relancez la synchronisation ou reconnectez le fournisseur.",
     "holdings": "Positions",
@@ -377,8 +383,6 @@
     "importError": "Erreur lors de l'import : {{message}}",
     "addSnapshot": "Enregistrer",
     "monthlyHistory": "Solde en fin de mois",
-    "balanceHistory": "Évolution du solde",
-    "pnl": "Gain",
     "filters": {
       "ALL": "Tout",
       "STOCKS": "Actions et fonds",
@@ -389,8 +393,7 @@
       "REAL_ESTATE": "Immobilier",
       "RECEIVABLES": "Créances",
       "DEBTS": "Dettes",
-      "OTHER": "Autre",
-      "more": "Plus"
+      "OTHER": "Autre"
     },
     "showClosedLoans": "Afficher les prêts clôturés",
     "hideClosedLoans": "Masquer les prêts clôturés",
