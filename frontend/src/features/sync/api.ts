@@ -273,17 +273,21 @@ export const caisseEpargneApi = {
       .get<CaisseEpargneSessionStatus>('/caisse-epargne/status', { skipGlobalErrorRedirect: true })
       .then(r => r.data),
 
-  /** One status read that gives up after `timeoutMs`, outside the query cache. */
-  getStatusWithin: (timeoutMs: number) =>
+  /** One status per connection of the member; `timeoutMs` bounds a read made outside the query cache. */
+  listSessions: (timeoutMs?: number) =>
     api
-      .get<CaisseEpargneSessionStatus>('/caisse-epargne/status', {
+      .get<CaisseEpargneSessionStatus[]>('/caisse-epargne/sessions', {
         skipGlobalErrorRedirect: true,
-        timeout: timeoutMs,
+        ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
       })
       .then(r => r.data),
 
-  clearSession: () =>
-    api.delete<CaisseEpargneDeleteResponse>('/caisse-epargne/session').then(r => r.data),
+  /** No id removes every connection. */
+  clearSession: (sessionId?: number) =>
+    (sessionId === undefined
+      ? api.delete<CaisseEpargneDeleteResponse>('/caisse-epargne/session')
+      : api.delete<CaisseEpargneDeleteResponse>('/caisse-epargne/session', { params: { sessionId } })
+    ).then(r => r.data),
 }
 
 // --- Banque Populaire ---
@@ -315,17 +319,21 @@ export const banquePopulaireApi = {
       .get<BanquePopulaireSessionStatus>('/banque-populaire/status', { skipGlobalErrorRedirect: true })
       .then(r => r.data),
 
-  /** One status read that gives up after `timeoutMs`, outside the query cache. */
-  getStatusWithin: (timeoutMs: number) =>
+  /** One status per connection of the member; `timeoutMs` bounds a read made outside the query cache. */
+  listSessions: (timeoutMs?: number) =>
     api
-      .get<BanquePopulaireSessionStatus>('/banque-populaire/status', {
+      .get<BanquePopulaireSessionStatus[]>('/banque-populaire/sessions', {
         skipGlobalErrorRedirect: true,
-        timeout: timeoutMs,
+        ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
       })
       .then(r => r.data),
 
-  clearSession: () =>
-    api.delete<BanquePopulaireDeleteResponse>('/banque-populaire/session').then(r => r.data),
+  /** No id removes every connection. */
+  clearSession: (sessionId?: number) =>
+    (sessionId === undefined
+      ? api.delete<BanquePopulaireDeleteResponse>('/banque-populaire/session')
+      : api.delete<BanquePopulaireDeleteResponse>('/banque-populaire/session', { params: { sessionId } })
+    ).then(r => r.data),
 }
 
 // --- La Banque Postale ---

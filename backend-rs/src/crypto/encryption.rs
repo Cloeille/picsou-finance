@@ -4,9 +4,17 @@ use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes128Gcm, Aes256Gcm, Nonce};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use hmac::{Hmac, Mac};
 use rand::RngExt;
+use sha2::Sha256;
 
 const IV_LENGTH: usize = 12;
+
+/// Separates the parts of a fingerprint input: it never appears in an identifier or a scope.
+const FINGERPRINT_SEPARATOR: u8 = 0x1f;
+
+/// Binds the fingerprint key to its purpose, so it is not the key that seals the data.
+const FINGERPRINT_KEY_LABEL: &[u8] = b"picsou:fingerprint:v1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum CryptoError {
@@ -32,6 +40,7 @@ enum Cipher {
 #[derive(Clone)]
 pub struct CryptoEncryption {
     cipher: Cipher,
+    fingerprint_key: [u8; 32],
 }
 
 impl std::fmt::Debug for CryptoEncryption {
@@ -70,7 +79,26 @@ impl CryptoEncryption {
                 )));
             }
         };
-        Ok(Self { cipher })
+        let mut mac = Hmac::<Sha256>::new_from_slice(&key).expect("HMAC takes any key length");
+        mac.update(FINGERPRINT_KEY_LABEL);
+        Ok(Self {
+            cipher,
+            fingerprint_key: mac.finalize().into_bytes().into(),
+        })
+    }
+
+    /// A keyed, one-way tag of `value` within `scope` (hex HMAC-SHA256). The same inputs give the
+    /// same tag, so two values can be matched without keeping either. It cannot be reversed, and
+    /// it is useless without the encryption key.
+    pub fn fingerprint(&self, scope: &[&str], value: &str) -> String {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.fingerprint_key)
+            .expect("HMAC takes any key length");
+        for part in scope {
+            mac.update(part.as_bytes());
+            mac.update(&[FINGERPRINT_SEPARATOR]);
+        }
+        mac.update(value.as_bytes());
+        hex::encode(mac.finalize().into_bytes())
     }
 
     pub fn encrypt(&self, plain: &str) -> Result<String, CryptoError> {

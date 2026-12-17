@@ -51,6 +51,17 @@ pub struct SyncJob {
 }
 
 impl SyncJob {
+    /// A job of a request the member made (not a history rebuild, not the member sync): the
+    /// banks that queue one job per connection build theirs from the connection's row.
+    pub fn interactive(session_id: i64, member_id: i64, plain_state: String) -> Self {
+        Self {
+            session_id,
+            member_id,
+            plain_state,
+            mode: ImportMode::interactive(false),
+        }
+    }
+
     pub fn history(&self) -> bool {
         matches!(self.mode, ImportMode::History)
     }
@@ -472,6 +483,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
             encrypted_credentials: None,
             unsupported_contracts: None,
             region: None,
+            identifier_fingerprint: None,
             validated_at: now,
         };
         prepare(&mut draft)?;

@@ -82,12 +82,14 @@ pub fn register(routes: &mut Routes) {
         .post("/api/banque-populaire/auth/complete", complete)
         .post("/api/banque-populaire/sync", sync_now)
         .get("/api/banque-populaire/status", status)
+        .get("/api/banque-populaire/sessions", sessions)
         .delete("/api/banque-populaire/session", clear);
 }
 
-/// Starts the login at the regional bank. An empty identifier reuses the remembered one with its
-/// own region; the request's region is then ignored, so the remembered identifier never goes to
-/// another regional bank.
+/// Starts the login at the regional bank. An empty identifier reuses the one remembered by the
+/// member's only connection, with its own region; the request's region is then ignored, so the
+/// remembered identifier never goes to another regional bank. An identifier a connection already
+/// holds at the same regional bank replaces it once approved; any other adds a connection.
 async fn initiate(
     State(state): State<AppState>,
     auth: Auth,
@@ -146,9 +148,15 @@ async fn initiate_auth(
         if let (Err(e), Some(stored)) = (&result, &stored)
             && bpce::rejects_identifier(&BANK, e)
         {
-            bpce::forget_customer_id(state, &BANK, member_id, &stored.ciphertext)
-                .await
-                .map_err(|_| e.clone())?;
+            bpce::forget_customer_id(
+                state,
+                &BANK,
+                member_id,
+                stored.session_id,
+                &stored.ciphertext,
+            )
+            .await
+            .map_err(|_| e.clone())?;
         }
         result
     };
@@ -180,8 +188,16 @@ async fn status(State(state): State<AppState>, auth: Auth) -> AppResult<Response
     web::status(&state, &BANK, auth.member_id).await
 }
 
-async fn clear(State(state): State<AppState>, auth: Auth) -> AppResult<Response> {
-    web::clear(&state, &BANK, auth.member_id).await
+async fn sessions(State(state): State<AppState>, auth: Auth) -> AppResult<Response> {
+    web::sessions(&state, &BANK, auth.member_id).await
+}
+
+async fn clear(
+    State(state): State<AppState>,
+    auth: Auth,
+    query: web::SessionIdQuery,
+) -> AppResult<Response> {
+    web::clear(&state, &BANK, auth.member_id, query).await
 }
 
 /// Turns this bank's persisted in-flight syncs into retryable failures at startup.

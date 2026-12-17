@@ -48,6 +48,7 @@ const V17_PREMIERE_BRIQUE_SIDECAR_SESSION: &str =
 
 const V18_LAST_SUCCESSFUL_SIDECAR_SYNC: &str =
     include_str!("migrations/V18__last_successful_sidecar_sync.sql");
+const V19_BPCE_MULTIPLE_SESSIONS: &str = include_str!("migrations/V19__bpce_multiple_sessions.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -239,6 +240,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V18_LAST_SUCCESSFUL_SIDECAR_SYNC,
             checksum: sha256_checksum(V18_LAST_SUCCESSFUL_SIDECAR_SYNC),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "19",
+            description: "bpce multiple sessions",
+            sql: V19_BPCE_MULTIPLE_SESSIONS,
+            checksum: sha256_checksum(V19_BPCE_MULTIPLE_SESSIONS),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }
@@ -1246,5 +1254,94 @@ mod tests {
         let integrity = db.check_integrity().expect("integrity check after V15");
         assert!(integrity.integrity_ok, "{:?}", integrity.integrity_messages);
         assert!(integrity.foreign_key_violations.is_empty());
+    }
+
+    #[test]
+    fn v19_lets_bpce_banks_hold_several_sessions_and_keeps_the_rows_and_ids() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        let before_v19: Vec<SqliteMigration> =
+            all.iter().filter(|m| m.version != "19").cloned().collect();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &before_v19)?, all.len() - 1);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO sidecar_session (id, bank, member_id, session_state, skipped_accounts, last_successful_sync_at) VALUES (7, 'BOURSO', 1, 's', '[]', '2026-12-01T10:00:00.000000Z');
+                 INSERT INTO sidecar_session (id, bank, member_id, session_state) VALUES (5, 'PREMIERE_BRIQUE', 1, 's');
+                 INSERT INTO sidecar_session (id, bank, member_id, session_state) VALUES (8, 'CAISSE_EPARGNE', 1, 's');
+                 INSERT INTO sidecar_session (id, bank, member_id, session_state) VALUES (9, 'CMES', 1, 's');
+                 DELETE FROM sidecar_session WHERE id = 9;",
+            )?;
+
+            assert_eq!(migrate_with(conn, &all)?, 1);
+
+            let fk_on: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
+            assert_eq!(fk_on, 1);
+            let skipped: Option<String> = conn.query_row(
+                "SELECT skipped_accounts FROM sidecar_session WHERE id = 7",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(skipped.as_deref(), Some("[]"));
+            let succeeded: Option<String> = conn.query_row(
+                "SELECT last_successful_sync_at FROM sidecar_session WHERE id = 7",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(
+                succeeded.as_deref(),
+                Some("2026-12-01T10:00:00.000000Z"),
+                "V18's last_successful_sync_at survives the rebuild"
+            );
+            let kept: i64 = conn.query_row(
+                "SELECT count(*) FROM sidecar_session WHERE id = 5 AND bank = 'PREMIERE_BRIQUE'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(kept, 1, "V17's PREMIERE_BRIQUE bank survives the rebuild");
+            conn.execute(
+                "INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('CAISSE_EPARGNE', 1, 's')",
+                [],
+            )?;
+            let new_id: i64 =
+                conn.query_row("SELECT max(id) FROM sidecar_session", [], |r| r.get(0))?;
+            assert_eq!(new_id, 10, "a deleted id is never handed out again");
+            for region in ["SUD", "NORD"] {
+                conn.execute(
+                    "INSERT INTO sidecar_session (bank, member_id, session_state, region) VALUES ('BANQUE_POPULAIRE', 1, 's', ?1)",
+                    [region],
+                )?;
+            }
+            assert!(
+                conn.execute(
+                    "INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('BOURSO', 1, 's')",
+                    [],
+                )
+                .is_err(),
+                "every other bank keeps one session per member"
+            );
+            assert!(
+                conn.execute(
+                    "INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts) VALUES ('CORUM', 1, 's', '[]')",
+                    [],
+                )
+                .is_err(),
+                "V6's CHECK survives the rebuild"
+            );
+            let indexes: Vec<String> = conn
+                .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sidecar_session' AND name NOT LIKE 'sqlite_%'")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            for index in ["ix_sidecar_session_member", "uq_sidecar_session_bank_member"] {
+                assert!(indexes.iter().any(|i| i == index), "{index} is missing");
+            }
+            conn.execute("DELETE FROM family_member WHERE id = 1", [])?;
+            let remaining: i64 =
+                conn.query_row("SELECT count(*) FROM sidecar_session", [], |r| r.get(0))?;
+            assert_eq!(remaining, 0, "deleting a member still cascades");
+            Ok(())
+        })
+        .expect("v19");
+        db.verify_schema().expect("schema parity after V19");
     }
 }
