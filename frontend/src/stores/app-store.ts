@@ -6,6 +6,11 @@ export type DateFormat = 'locale' | 'iso'
 interface AppState {
   sidebarCollapsed: boolean
   demoMode: boolean
+  /**
+   * The demo answers as an instance with every option on and a few things failing
+   * (`VITE_DEMO_EVERYTHING`, see `demo/everything.ts`), for a design review. Runtime only.
+   */
+  demoEverything: boolean
   /** True when the backend runs inside the local Desktop app (APP_DESKTOP_MODE=true). Runtime only. */
   desktopMode: boolean
   /** True when Desktop password lock is enabled on the backend. Runtime only. */
@@ -54,6 +59,14 @@ interface AppState {
 }
 
 /**
+ * The published demo: it serves no administrator alert, update or connector report, so the
+ * screens that show them stay closed. The everything-on demo serves them, and shows them.
+ */
+export function selectQuietDemo(state: Pick<AppState, 'demoMode' | 'demoEverything'>): boolean {
+  return state.demoMode && !state.demoEverything
+}
+
+/**
  * Effective advanced mode: always true on Web/Docker (!desktopMode),
  * opt-in via Settings on Desktop Mode.
  */
@@ -68,6 +81,7 @@ export const useAppStore = create<AppState>()(
     (set) => ({
       sidebarCollapsed: false,
       demoMode: import.meta.env.VITE_DEMO_MODE === 'true',
+      demoEverything: import.meta.env.VITE_DEMO_MODE === 'true' && import.meta.env.VITE_DEMO_EVERYTHING === 'true',
       desktopMode: false,
       desktopLockEnabled: false,
       legacyPostgresDetected: false,

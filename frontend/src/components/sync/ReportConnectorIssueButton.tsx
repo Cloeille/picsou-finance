@@ -13,7 +13,7 @@ import {
   type ConnectorRuntime,
 } from '@/lib/connector-report'
 import { isInsideDesktopShell } from '@/features/desktop/shell'
-import { useAppStore } from '@/stores/app-store'
+import { selectQuietDemo, useAppStore } from '@/stores/app-store'
 
 export interface ReportConnectorIssueButtonProps {
   connectorId: BankConnectorId
@@ -34,7 +34,7 @@ export function ReportConnectorIssueButton({
 }: ReportConnectorIssueButtonProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const demoMode = useAppStore((s) => s.demoMode)
+  const quietDemo = useAppStore(selectQuietDemo)
   const desktopMode = useAppStore((s) => s.desktopMode) || isInsideDesktopShell()
   const runtime: ConnectorRuntime = desktopMode ? 'desktop' : 'web'
 
@@ -49,7 +49,7 @@ export function ReportConnectorIssueButton({
     [connectorId, errorCode, runtime],
   )
 
-  if (demoMode) return null
+  if (quietDemo) return null
 
   return (
     <>

@@ -8,7 +8,7 @@ import { Link } from '@astryxdesign/core/Link'
 import { Text } from '@astryxdesign/core/Text'
 import { useInstanceStatus } from '@/features/admin/hooks'
 import { useAuthStore } from '@/stores/auth-store'
-import { useAppStore } from '@/stores/app-store'
+import { selectQuietDemo, useAppStore } from '@/stores/app-store'
 import {
   PICSOU_RELEASES_URL,
   PICSOU_UPDATE_COMMAND,
@@ -27,9 +27,9 @@ export function WhatsNewDialog({ open, onOpenChange }: WhatsNewDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = resolveWhatsNewLocale(i18n.resolvedLanguage ?? i18n.language)
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
-  const demoMode = useAppStore((s) => s.demoMode)
+  const quietDemo = useAppStore(selectQuietDemo)
   const desktopMode = useAppStore((s) => s.desktopMode)
-  const { data: instanceStatus } = useInstanceStatus(open && isAdmin && !demoMode)
+  const { data: instanceStatus } = useInstanceStatus(open && isAdmin && !quietDemo)
   const update = instanceStatus?.update
 
   return (

@@ -13,7 +13,7 @@ import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import { useInstanceStatus } from '@/features/admin/hooks'
 import type { InstanceStatusIssue } from '@/features/admin/api'
 import { useTelemetryConsentPrompt } from '@/features/telemetry/hooks'
-import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
+import { selectIsAdvancedMode, selectQuietDemo, useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { instanceStatusFingerprint } from './instance-status'
 
@@ -33,14 +33,14 @@ function explanationKey(issue: InstanceStatusIssue): string {
 export function InstanceStatusDialog() {
   const { t } = useTranslation()
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
-  const demoMode = useAppStore((s) => s.demoMode)
+  const quietDemo = useAppStore(selectQuietDemo)
   const desktopMode = useAppStore((s) => s.desktopMode)
   const isAdvancedMode = useAppStore(selectIsAdvancedMode)
   const dismissedFingerprint = useAppStore((s) => s.dismissedInstanceStatusFingerprint)
   const dismiss = useAppStore((s) => s.setDismissedInstanceStatusFingerprint)
   // Docker Compose sidecar diagnostics and manual release banners do not apply on Picsou Desktop
   // (where connectors run natively/bundled and Tauri handles app updates).
-  const enabled = isAdmin && !demoMode && !desktopMode && isAdvancedMode
+  const enabled = isAdmin && !quietDemo && !desktopMode && isAdvancedMode
   const { data: status } = useInstanceStatus(enabled)
   const telemetryConsent = useTelemetryConsentPrompt()
 

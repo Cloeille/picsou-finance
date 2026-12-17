@@ -10,7 +10,7 @@ import { CardHeader } from '@/components/shared/CardHeader'
 import { useInstanceStatus } from '@/features/admin/hooks'
 import { APP_VERSION } from '@/lib/app-version'
 import { PICSOU_GITHUB_URL } from '@/lib/whats-new-latest'
-import { useAppStore } from '@/stores/app-store'
+import { selectQuietDemo, useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { useDesktopUpdateBridge, useDesktopUpdateStore } from '@/stores/desktop-update-store'
 import { DataExportCard } from './DataExportCard'
@@ -55,14 +55,14 @@ export function SystemSection() {
 
 function AboutCard() {
   const { t } = useTranslation()
-  const demoMode = useAppStore((s) => s.demoMode)
+  const quietDemo = useAppStore(selectQuietDemo)
   const desktopMode = useAppStore((s) => s.desktopMode)
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
   useDesktopUpdateBridge()
   const desktop = useDesktopUpdateStore()
   // The desktop app updates itself; on the web an administrator is told when the server has a
   // newer release, since only they can install it.
-  const webUpdates = isAdmin && !demoMode && !desktopMode && !desktop.enabled
+  const webUpdates = isAdmin && !quietDemo && !desktopMode && !desktop.enabled
   const instance = useInstanceStatus(webUpdates)
   const version = desktop.currentVersion || instance.data?.currentVersion || APP_VERSION
 
