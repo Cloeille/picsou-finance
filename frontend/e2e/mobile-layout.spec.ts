@@ -10,7 +10,7 @@ import { login, setupLocale } from './helpers'
  * sideways is allowed to hold wider content, since the user can swipe to it.
  */
 async function clippedElements(page: Page): Promise<string[]> {
-  return page.locator('main').evaluate((main) => {
+  return page.getByRole('main').evaluate((main) => {
     const found: string[] = []
     for (const el of main.querySelectorAll<HTMLElement>('*')) {
       if (el.closest('svg, [aria-hidden="true"], .sr-only, .recharts-wrapper')) continue
@@ -252,12 +252,22 @@ test.describe('Phone layout (360px)', () => {
   })
 })
 
+// The gap left between the end of a page and the tab bar, and the content's side gutter.
 const NAV_INSET = 16
 
+/** The tab bar: the only fixed navigation landmark below 1024 px. */
+const tabBar = (page: Page) => page.getByRole('navigation', { name: 'Navigation principale' })
+
+/**
+ * The content box of a page scrolled to its end: the main region scrolls, and the page column
+ * inside it carries the gutters and the room kept for the tab bar.
+ */
 function contentBox(page: Page) {
-  return page.locator('#main-content .overflow-auto').first().evaluate((el) => {
-    const style = getComputedStyle(el)
-    const box = el.getBoundingClientRect()
+  return page.getByRole('main').evaluate((main) => {
+    main.scrollTop = main.scrollHeight
+    const column = main.firstElementChild as HTMLElement
+    const style = getComputedStyle(column)
+    const box = column.getBoundingClientRect()
     return {
       left: box.left + parseFloat(style.paddingLeft),
       right: box.right - parseFloat(style.paddingRight),
@@ -275,10 +285,10 @@ test.describe('Mobile layout', () => {
   })
 
   for (const route of ['/accounts', '/goals', '/settings']) {
-    test(`the end of ${route} stays clear of the bottom nav`, async ({ page }) => {
+    test(`the end of ${route} stays clear of the tab bar`, async ({ page }) => {
       await page.goto(route)
-
-      const nav = (await page.locator('nav.fixed').boundingBox())!
+      await page.waitForLoadState('networkidle')
+      const nav = (await tabBar(page).boundingBox())!
       const content = await contentBox(page)
       expect(content.bottom).toBeLessThanOrEqual(nav.y - NAV_INSET)
     })
@@ -291,31 +301,45 @@ test.describe('Mobile layout', () => {
     const cdp = await page.context().newCDPSession(page)
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: safeArea } })
     await page.goto('/accounts')
-
-    const nav = (await page.locator('nav.fixed').boundingBox())!
+    await page.waitForLoadState('networkidle')
+    const nav = (await tabBar(page).boundingBox())!
     const content = await contentBox(page)
     expect(content.bottom).toBeLessThanOrEqual(nav.y - NAV_INSET)
-
-    // The visible bar sits above the nav's safe-area spacer: it must clear the inset by its
-    // own bottom-4, which also fails this test if the override had no effect.
-    const bar = (await page.locator('nav.fixed > div').first().boundingBox())!
-    expect(bar.y + bar.height).toBeLessThanOrEqual(page.viewportSize()!.height - safeArea - NAV_INSET)
+    // The tabs sit above the bar's safe-area padding, clear of the home indicator; this also
+    // fails if the override had no effect.
+    const tabs = (await tabBar(page).locator('> div').boundingBox())!
+    expect(tabs.y + tabs.height).toBeLessThanOrEqual(page.viewportSize()!.height - safeArea)
+    expect(nav.y + nav.height).toBe(page.viewportSize()!.height)
   })
 
-  test('page content lines up with the bottom nav gutter', async ({ page }) => {
+  test('the tab bar spans the screen and page content keeps its gutter', async ({ page }) => {
     await page.goto('/accounts')
-
-    const nav = (await page.locator('nav.fixed').boundingBox())!
+    const nav = (await tabBar(page).boundingBox())!
+    expect(nav.x).toBe(0)
+    expect(nav.width).toBe(page.viewportSize()!.width)
     const content = await contentBox(page)
-    expect(content.left).toBe(nav.x)
-    expect(content.right).toBe(nav.x + nav.width)
-    expect(content.top).toBeGreaterThanOrEqual(NAV_INSET)
+    expect(content.left).toBe(NAV_INSET)
+    expect(content.right).toBe(page.viewportSize()!.width - NAV_INSET)
   })
 
-  test('Famille is reachable from the bottom nav', async ({ page }) => {
-    const famille = page.locator('nav.fixed').getByRole('link', { name: 'Famille' })
-    await famille.click()
+  test('More opens the menu, which reaches Famille and closes on the way', async ({ page }) => {
+    await tabBar(page).getByRole('button', { name: 'Plus' }).click()
+    const menu = page.getByRole('dialog')
+    await menu.getByRole('link', { name: 'Famille' }).click()
     await page.waitForURL('**/family')
-    await expect(famille).toHaveAttribute('aria-current', 'page')
+    await expect(menu).toBeHidden()
+    // More stays lit: Famille is one of the pages it holds.
+    await expect(tabBar(page).getByRole('button', { name: 'Plus' })).toHaveClass(/text-primary/)
+    // By attribute: getByRole has no `current` option, and an unknown option is dropped, which
+    // counted every link in the bar.
+    await expect(tabBar(page).locator('[aria-current="page"]')).toHaveCount(0)
+  })
+
+  test('the privacy eye stays in the top bar on every page', async ({ page }) => {
+    for (const route of ['/', '/budget', '/settings']) {
+      await page.goto(route)
+      await expect(page.getByRole('navigation', { name: 'Accès rapide' })
+        .getByRole('button', { name: /Masquer les montants|Afficher les montants/ })).toBeInViewport({ ratio: 1 })
+    }
   })
 })

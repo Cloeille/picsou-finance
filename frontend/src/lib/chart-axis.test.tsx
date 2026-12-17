@@ -2,7 +2,15 @@ import { describe, it, expect } from 'vitest'
 import { render } from '@testing-library/react'
 import { Line, LineChart, YAxis } from 'recharts'
 import { AXIS_MASK, makeMoneyFormatter } from './money'
-import { fittedTickFormatter, fittedYTicks, ticksWidth, yAxisWidth } from './chart-axis'
+import {
+  calendarTickLabel,
+  calendarTicks,
+  calendarUnit,
+  fittedTickFormatter,
+  fittedYTicks,
+  ticksWidth,
+  yAxisWidth,
+} from './chart-axis'
 
 const thousandsTwoDecimals = (v: number) => `${(v / 1_000).toFixed(2)}k`
 const signedThousands = (v: number) => {
@@ -19,7 +27,9 @@ const pnlTick = (v: number) => {
 // What Recharts leaves the tick text: the axis width minus `tickMargin` (8) and the default
 // `tickSize` (6), which offsets the text even when `tickLine={false}`.
 const textRoom = (width: number) => width - 8 - 6
-const labelPx = (label: string) => label.length * 7.5
+// Widest Picsou Text figure at 12px (Libre Franklin's, 8.3px at weight 500), rounded up: a label
+// of figures only is the worst case.
+const labelPx = (label: string) => label.length * 8.5
 
 /** The Y tick labels Recharts actually draws for a series, through a default axis. */
 function renderedTicks(values: number[], format: (value: number) => string): string[] {
@@ -145,5 +155,58 @@ describe('fittedTickFormatter', () => {
     const format = fittedTickFormatter(ticks, money)
     const longest = Math.max(...ticks.map((v) => format(v).length))
     expect(textRoom(ticksWidth(ticks, format))).toBeGreaterThanOrEqual(labelPx('x'.repeat(longest)))
+  })
+})
+
+describe('calendar time axis', () => {
+  const at = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime()
+
+  it('labels weeks up to a month and a half, months up to eighteen, years beyond', () => {
+    expect(calendarUnit(at(2026, 11, 16), at(2026, 12, 16))).toBe('week')
+    expect(calendarUnit(at(2026, 9, 16), at(2026, 12, 16))).toBe('month')
+    expect(calendarUnit(at(2025, 12, 16), at(2026, 12, 16))).toBe('month')
+    expect(calendarUnit(at(2023, 1, 1), at(2026, 12, 16))).toBe('year')
+  })
+
+  it('puts month ticks on the first day of each month, not on the samples', () => {
+    const ticks = calendarTicks(at(2026, 9, 16), at(2026, 12, 16), 0)
+    expect(ticks).toEqual([at(2026, 10, 1), at(2026, 11, 1), at(2026, 12, 1)])
+  })
+
+  it('puts week ticks on Mondays', () => {
+    // 16 November 2026 is a Monday, 16 December a Wednesday.
+    const ticks = calendarTicks(at(2026, 11, 16), at(2026, 12, 16), 0, 'week')
+    expect(ticks.map((t) => new Date(t).getDay())).toEqual([1, 1, 1, 1, 1])
+    expect(ticks[0]).toBe(at(2026, 11, 16))
+  })
+
+  it('drops a boundary too close to either end for its label to stay inside the plot', () => {
+    // A year of months over 600 px: 1 January 2026 sits 0.4 px from the left end.
+    const ticks = calendarTicks(at(2026, 1, 1) - 3_600_000, at(2026, 12, 31), 600, 'month')
+    expect(ticks).not.toContain(at(2026, 1, 1))
+    expect(ticks.at(-1)).toBe(at(2026, 12, 1))
+  })
+
+  it('thins the labels to the width and keeps the latest one that fits', () => {
+    const t0 = at(2025, 12, 16)
+    const t1 = at(2026, 12, 16)
+    const wide = calendarTicks(t0, t1, 700)
+    expect(wide).toHaveLength(12)
+    expect(wide.at(-1)).toBe(at(2026, 12, 1))
+    const narrow = calendarTicks(t0, t1, 260)
+    expect(narrow.length).toBeLessThanOrEqual(Math.floor(260 / 48))
+    // On 260 px, 1 December sits 11 px from the right end, too close for its label: thinning
+    // counts back from 1 November.
+    expect(narrow.at(-1)).toBe(at(2026, 11, 1))
+  })
+
+  it('returns nothing for an empty or single-instant span', () => {
+    expect(calendarTicks(at(2026, 12, 16), at(2026, 12, 16), 600)).toEqual([])
+  })
+
+  it('writes short months, a day with its month, and years', () => {
+    expect(calendarTickLabel(at(2026, 9, 1), 'month', 'fr-FR')).toBe('sept.')
+    expect(calendarTickLabel(at(2026, 12, 28), 'week', 'fr-FR')).toBe('28\u00a0déc.')
+    expect(calendarTickLabel(at(2026, 1, 1), 'year', 'fr-FR')).toBe('2026')
   })
 })

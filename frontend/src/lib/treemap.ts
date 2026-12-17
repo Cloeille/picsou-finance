@@ -1,10 +1,8 @@
 /**
  * Slice-and-dice treemap layout: proportional rectangles in a 0–100 coordinate space.
  *
- * Extracted from `DistributionPie`, where it was written against that component's own item
- * shape, once a second chart needed it. Generic over anything carrying a value, so the account
- * distribution and the diversification breakdown lay out through one implementation rather than
- * two that drift.
+ * Generic over anything carrying a value. Written for the dashboard's former account treemap,
+ * it now lays out the diversification breakdown.
  *
  * Percentage units rather than pixels: the caller positions absolutely and the layout stays
  * correct at any container size, with no measurement and no resize observer.

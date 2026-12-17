@@ -1,6 +1,6 @@
 # Feature: Loan accounts (LOAN type)
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-16
 
 ## Sign convention
 
@@ -60,7 +60,10 @@ remaining capital from the formula. As a result, the historical balance chart sh
 - `backend-rs/src/accounts/service.rs` — `GET /accounts/{id}/loan-summary`
 - `backend-rs/migrations/V27__loan_extra_fields.sql` — adds `insurance_monthly`, `file_fees`
 - `frontend/src/components/loan/LoanDetailSection.tsx` — orchestrator
-  (monthly breakdown, progress, cost summary, amortization chart)
+  (monthly breakdown, progress, cost summary, amortization chart). Its grids read the section's
+  width through container queries, not the screen's: the monthly and progress cards sit side by
+  side from 48rem, the progress figures go three a row from 22rem of card, and the summary takes
+  three columns from 52rem, the room a six-figure total needs beside its label
 - `frontend/src/components/shared/AccountForm.tsx` — extended form for LOAN
 - `frontend/src/pages/accounts/AccountDetailPage.tsx` — replaces holdings/transactions with the loan section
 

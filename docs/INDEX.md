@@ -110,6 +110,7 @@
 | 2026-12-14 | [Shared controls for direct bank connectors](./decisions/2026-12-14-connector-controls.md) | Active |
 | 2026-12-14 | [Share the scheduled import path for bank connectors](./decisions/2026-12-14-scheduled-sidecars.md) | Active |
 | 2026-12-14 | [Keep a Natixis renewal when plan collection fails](./decisions/2026-12-14-natixis-renewal.md) | Active |
+| 2026-12-16 | [Redesign the interface on Astryx, with Hubot Sans and Libre Franklin](./decisions/2026-12-16-astryx-redesign.md) | Active |
 
 ## Feature notes
 
@@ -133,17 +134,18 @@
 | Frontend utilities (lib/utils.ts) | 2026-11-01 | [frontend-utils.md](./features/frontend-utils.md) |
 | Demo mode | 2026-12-13 | [demo-mode.md](./features/demo-mode.md) |
 | Account list display order and collapse (Tout tab) | 2026-11-18 | [account-list-display.md](./features/account-list-display.md) |
-| Favourite accounts on the dashboard | 2026-11-30 | [dashboard-favourite-accounts.md](./features/dashboard-favourite-accounts.md) |
+| Home page: wealth, to do, this month, allocation, goals, debts | 2026-12-16 | [home-page.md](./features/home-page.md) |
+| Favourite accounts on the dashboard | 2026-12-16 | [dashboard-favourite-accounts.md](./features/dashboard-favourite-accounts.md) |
 | Theme (dark / light / system) + theme-adaptive rendering | 2026-10-31 | [theme-persistence.md](./features/theme-persistence.md) |
-| Dashboard — Time range isolation | 2026-12-13 | [dashboard-time-range-isolation.md](./features/dashboard-time-range-isolation.md) |
+| Dashboard — Time range isolation | 2026-12-16 | [dashboard-time-range-isolation.md](./features/dashboard-time-range-isolation.md) |
 | Bank sync | 2026-12-14 | [bank-sync.md](./features/bank-sync.md) |
 | SimpleFIN sync | 2026-10-04 | [simplefin-sync.md](./features/simplefin-sync.md) |
 | Wise jars | 2026-11-03 | [wise-jars.md](./features/wise-jars.md) |
 | Budget & Cashflow | 2026-12-13 | [budget.md](./features/budget.md) |
 | Budget categorization rules (word-picker authoring UX) | 2026-11-30 | [budget-rules.md](./features/budget-rules.md) |
 | Optional AI transaction categorization | 2026-06-26 | [ai-categorization.md](./features/ai-categorization.md) |
-| Dashboard — Liabilities separated from performance | 2026-11-26 | [dashboard-liabilities-separation.md](./features/dashboard-liabilities-separation.md) |
-| Dashboard — Liabilities card (repayment progress) | 2026-06-28 | [dashboard-liabilities-card.md](./features/dashboard-liabilities-card.md) |
+| Dashboard — Liabilities separated from performance | 2026-12-16 | [dashboard-liabilities-separation.md](./features/dashboard-liabilities-separation.md) |
+| Dashboard — Liabilities card (repayment progress) | 2026-12-16 | [dashboard-liabilities-card.md](./features/dashboard-liabilities-card.md) |
 | Trade Republic | 2026-12-15 | [trade-republic.md](./features/trade-republic.md) |
 | Bourse Direct | 2026-07-21 | [bourse-direct.md](./features/bourse-direct.md) |
 | Fortuneo — PEA/CTO positions, cash accounts, transactions | 2026-12-14 | [fortuneo.md](./features/fortuneo.md) |
@@ -166,7 +168,7 @@
 | Wealth simulations (what-if scenarios) | 2026-12-01 | [wealth-simulations.md](./features/wealth-simulations.md) |
 | Recurring investment plans + wealth projection | 2026-08-19 | [goal-recurring-investment.md](./features/goal-recurring-investment.md) |
 | Member profile (age, TMI, income) | 2026-08-19 | [member-profile.md](./features/member-profile.md) |
-| Savings goals | 2026-06-02 | [goals.md](./features/goals.md) |
+| Savings goals | 2026-12-16 | [goals.md](./features/goals.md) |
 | Goals — Grid view (donuts) | 2026-06-02 | [goal-calendar-donut.md](./features/goal-calendar-donut.md) |
 | Price service | 2026-12-03 | [price-service.md](./features/price-service.md) |
 | Live prices (holdings) | 2026-10-31 | [live-prices-holdings.md](./features/live-prices-holdings.md) |
@@ -184,7 +186,7 @@
 | Accounts overview (PnL & cash balance charts + summary card + filters + card anatomy + sortable positions) | 2026-11-29 | [accounts-overview.md](./features/accounts-overview.md) |
 | Savings livrets (classification + projected interest) | 2026-06-28 | [savings-livrets.md](./features/savings-livrets.md) |
 | Logos on account cards (catalog-resolved, bundled, wallet picker, property kind) | 2026-12-15 | [bank-logos.md](./features/bank-logos.md) |
-| Logos beside holding tickers (crypto: batched CoinGecko lookup; shares/ETFs: Yahoo quote page, stored in PostgreSQL) | 2026-11-05 | [holding-logos.md](./features/holding-logos.md) |
+| Logos beside holding tickers (crypto: batched CoinGecko lookup; shares/ETFs: Yahoo quote page, stored in PostgreSQL) | 2026-12-16 | [holding-logos.md](./features/holding-logos.md) |
 | La Banque Postale sync (sidecar replacing Enable Banking) | 2026-12-15 | [la-banque-postale.md](./features/la-banque-postale.md) |
 | BNP Paribas / Hello bank! sync (sidecar, unverified) | 2026-12-15 | [bnp-paribas.md](./features/bnp-paribas.md) |
 | Add Account modal (unified sync + manual) | 2026-11-28 | [add-account-modal.md](./features/add-account-modal.md) |
@@ -206,7 +208,7 @@
 | Frontend error display (`extractErrorMessage`) | 2026-12-14 | [frontend-error-display.md](./features/frontend-error-display.md) |
 | Loan accounts (LOAN type, amortization view) | 2026-04-26 | [loans.md](./features/loans.md) |
 | Peer loans (receivables between individuals) | 2026-11-05 | [peer-loans.md](./features/peer-loans.md) |
-| Real estate valuation | 2026-12-13 | [real-estate-valuation.md](./features/real-estate-valuation.md) |
+| Real estate valuation | 2026-12-16 | [real-estate-valuation.md](./features/real-estate-valuation.md) |
 | SCPI shares | 2026-12-14 | [scpi.md](./features/scpi.md) |
 | Louve Invest SCPI sync (official MCP server, OAuth, no sidecar) | 2026-11-17 | [louve-invest.md](./features/louve-invest.md) |
 | CORUM Life (assurance-vie) sync | 2026-11-05 | [corum-life.md](./features/corum-life.md) |

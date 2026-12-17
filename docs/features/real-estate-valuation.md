@@ -1,6 +1,6 @@
 # Feature: Real estate valuation
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -74,7 +74,9 @@ Daily snapshot job (unchanged) picks up the new balance -> gain curve for free
 - `components/property/PropertyValuationCard.tsx` — estimate, band, method disclosure
 - `components/property/PropertyValuationChart.tsx` — value over time vs cost basis
 - `components/property/PropertyFinancingCard.tsx` — linked loans and equity
-- `components/property/RealEstateSummaryCard.tsx` — dashboard roll-up
+- `components/property/RealEstateSummaryCard.tsx` — roll-up shown under the Accounts page's Real estate
+  filter (it left the home page in the 2026-12 redesign); four figures a row from a
+  44rem card (a container query), two below, and the gain's percentage wraps under a long gain
 
 ### What the account list sees
 

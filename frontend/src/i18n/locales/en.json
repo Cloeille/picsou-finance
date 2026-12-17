@@ -24,7 +24,6 @@
     "search": "Search",
     "noResults": "No results",
     "retry": "Retry",
-    "skipToContent": "Skip to main content",
     "back": "Back",
     "next": "Next",
     "close": "Close",
@@ -43,28 +42,27 @@
     }
   },
   "nav": {
-    "dashboard": "Dashboard",
-    "dashboard.desc": "Overview",
+    "dashboard": "Home",
     "accounts": "Accounts",
-    "accounts.desc": "Balances & transactions",
     "goals": "Goals",
-    "goals.desc": "Track your savings",
     "budget": "Budget",
-    "budget.desc": "Spending & cashflow",
     "sync": "Sync",
     "settings": "Settings",
-    "settings.desc": "Preferences & account",
     "family": "Family",
-    "family.desc": "Shared view",
     "account": "My account",
     "managedProfile": "Managed profile",
     "switchProfile": "Switch profile",
     "unknownProfile": "Unknown profile",
     "admin": "Administration",
     "analysis": "Analysis",
-    "analysis.desc": "Allocation & diversification",
     "hideAmounts": "Hide amounts",
-    "showAmounts": "Show amounts"
+    "showAmounts": "Show amounts",
+    "main": "Navigation",
+    "household": "Household",
+    "more": "More",
+    "tabBar": "Main navigation",
+    "privacyShortcut": "Alt+Shift+H",
+    "topBar": "Quick access"
   },
   "auth": {
     "login": "Sign in",
@@ -113,21 +111,16 @@
     }
   },
   "dashboard": {
-    "title": "Dashboard",
-    "netWorth": "Total net worth",
+    "title": "Home",
+    "netWorth": "Net worth",
     "grossWorth": "Gross worth",
     "financialWorth": "Financial assets",
     "syncAccounts": "Sync accounts",
-    "bankSyncFailed_one": "{{institution}} could not sync.",
-    "bankSyncFailed_other": "{{count}} bank connections could not sync.",
-    "fixConnections": "Fix connections",
     "invested": "Capital invested",
     "portfolioPerformance": "portfolio performance",
     "favouriteAccounts": "Favourite accounts",
     "marketsClosed": "Markets are closed — no intraday data available",
     "noHistoryForRange": "No history for this period",
-    "distribution": "Distribution",
-    "accountsLabel": "accounts",
     "ranges": {
       "24H": "24H",
       "7D": "7D",
@@ -137,11 +130,15 @@
       "1Y": "1Y",
       "ALL": "All"
     },
-    "allocation": "Allocation",
+    "allocation": {
+      "title": "Allocation",
+      "helpLabel": "What the allocation counts",
+      "help": "Your holdings by account family, as in Accounts, without debts or money you have lent. In Financial mode it counts the same accounts as the figure.",
+      "empty": "No holdings in this view."
+    },
     "goals": "Goals",
     "goalsDescription": "Active savings targets",
     "noGoals": "No goals defined",
-    "newGoal": "New Goal",
     "achieved": "achieved",
     "otherGoals_one": "{{count}} other goal",
     "otherGoals_other": "{{count}} other goals",
@@ -151,20 +148,12 @@
     "allHoldings": "All",
     "shares": "shares",
     "totalLiabilities": "Total liabilities",
-    "totalAssets": "Total assets",
     "liabilities": "Liabilities",
-    "monthlyPayment": "Monthly payment",
-    "perMonthSuffix": "/mo",
     "loanParamsUnconfigured": "Parameters not configured",
     "amountDue": "Amount due",
     "dueOn": "Due {{date}}",
     "lastStatement": "Last statement",
     "debitedOn": "Debited {{date}}",
-    "evolution": {
-      "net": "Net worth evolution",
-      "gross": "Gross assets evolution",
-      "financial": "Financial assets evolution"
-    },
     "viewAllHistory": "View all-time",
     "rangeTitles": {
       "24H": "Last 24 hours",
@@ -175,7 +164,69 @@
       "1Y": "Last 12 months",
       "ALL": "All history"
     },
-    "distributionTitle": "Account breakdown"
+    "period": "Period",
+    "periods": {
+      "1M": "1M",
+      "3M": "3M",
+      "1Y": "1Y",
+      "ALL": "All"
+    },
+    "periodChange": {
+      "1M": "over 1 month",
+      "3M": "over 3 months",
+      "1Y": "over 12 months",
+      "ALL": "since the start"
+    },
+    "amountShown": "Amount shown",
+    "modes": {
+      "net": "Net",
+      "gross": "Gross",
+      "financial": "Financial"
+    },
+    "modeHelpLabel": "What does this amount include?",
+    "modeHelp": "Net: everything you own minus what you owe. Gross: without taking debts off. Financial: the money you have invested, SCPIs included, without current accounts, property, precious metals, money you lent or “Other” accounts.",
+    "owned": "You own",
+    "owed": "You owe",
+    "repayments": "Loan repayments",
+    "perMonth": "{{amount}} a month",
+    "todo": {
+      "title": "To do",
+      "empty": "Nothing waiting. Everything is up to date.",
+      "bank_one": "Reconnect {{institution}}",
+      "bank_other": "Reconnect {{count}} banks",
+      "bankHint": "The last sync failed",
+      "review_one": "{{count}} transaction to categorize",
+      "review_other": "{{count}} transactions to categorize",
+      "reviewHint": "So that your budget adds up",
+      "card": "{{amount}} due on {{date}}",
+      "goal": "{{name}} is falling behind",
+      "goalHint": "{{amount}} a month to meet the deadline",
+      "goalHintNoAmount": "The deadline is at risk"
+    },
+    "month": {
+      "title": "This month",
+      "helpLabel": "About this month",
+      "help": "Income and spending of your current budget cycle. Transfers between your accounts are left out.",
+      "in": "Money in",
+      "out": "Money out",
+      "spentShare": "Share of income already spent",
+      "left": "You have {{amount}} left this cycle.",
+      "over": "You have spent {{amount}} more than your income this cycle.",
+      "empty": "No transactions this cycle yet.",
+      "error": "This month's budget could not be loaded."
+    },
+    "goalsCard": {
+      "all": "See all",
+      "onTrack": "On track",
+      "late": "Behind",
+      "progressLabel": "Progress of {{name}}",
+      "progress": "{{current}} of {{target}}"
+    },
+    "debts": {
+      "repaidLabel": "Repayment of {{name}}",
+      "repaid": "{{share}} repaid",
+      "repaidMonthly": "{{share}} repaid · {{amount}} a month"
+    }
   },
   "transactions": {
     "detail": "Transaction detail",
@@ -4214,10 +4265,10 @@
     "checkUpdates": "Check for updates",
     "howToUpdate": "How to update",
     "updateInstructions": "To update your Docker instance, run:",
-    "copied": "Copied",
-    "copy": "Copy",
-    "cardTitle": "Discover Picsou {{version}}",
-    "seeMore": "See everything on GitHub"
+    "seeMore": "See everything on GitHub",
+    "cardLabel": "What’s new · {{version}}",
+    "readMore": "Read more",
+    "dismiss": "Hide until the next version"
   },
   "desktop": {
     "unavailable": "Not on desktop",

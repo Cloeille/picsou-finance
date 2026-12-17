@@ -1,31 +1,72 @@
-# Feature: Navigation (Sidebar + Mobile Bottom Nav)
+# Feature: Navigation (app frame, menu and tab bar)
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-16
 
 ## Context
 
-Navigation adapts to screen size: a vertical sidebar on desktop (>=768px) and a horizontal bottom navbar on mobile (<768px). Desktop shows the primary app navigation, including Family, and exposes settings through the bottom account area. Admin users also get a visible profile switcher there so a managed-member override can never stay hidden. Mobile keeps the compact bottom bar, with the same routes as the sidebar plus Settings, and the same active state logic.
+The frame is Astryx's `AppShell` (`AppLayout.tsx`). From 1024 px a menu sits at the side; below
+that, phones and tablets get a top bar, a tab bar with the four daily destinations, and the same
+menu as a drawer behind the tab bar's **More** button. The redesign audit (2026-12) found the old
+frame named seven destinations at once on a phone, with icons only, and put the privacy eye out
+of reach there; the tab bar and the top bar answer both.
 
 ## How it works
 
-### Desktop: `AppSidebar` (hidden on mobile via `hidden md:flex`)
+### The menu (1024 px and wider)
 
-The sidebar lives in `AppSidebar.tsx` with two visual sections:
+`AppSidebar.tsx` renders an Astryx `SideNav`:
 
-1. **Primary nav items** — rendered by the `NavItem` internal component, one per route. Uses `react-router`'s `NavLink` with `useLocation` for active detection. Desktop intentionally does not render a separate Settings item because the bottom account link already targets `/settings`.
-2. **Bottom account area** — a `DropdownMenu` trigger showing the currently scoped profile. For admins the menu also switches back to their own account or into managed profiles from `selectSwitchableMembers()`. Every session gets the shared `AccountMenuFooterItems`: **Sync** (`/sync`, `RefreshCw` icon, `nav.sync` label, `bg-muted` plus `aria-current="page"` while on that route), **Administration** (admins only), and **Sign out**. The default style keeps a separate icon `NavLink` to `/settings` next to the trigger; the classic style lists Settings among its nav items instead.
+- **Header**: the Picsou coin wordmark, a link home (`PicsouWordmark`, inline SVG whose letters
+  follow `text-foreground` while the coin keeps its emerald fills in both themes).
+- **Destinations**: `NAV_ITEMS` (Home, Accounts, Budget, Goals, Analysis) in a section whose
+  heading is hidden, then the **Household** group (`HOUSEHOLD_NAV_ITEMS`: Family, Settings).
+  Both lists live in `sidebar-nav-items.ts`, the one registry the tab bar also reads. A row is
+  current on its path and every sub-path (`isNavActive`: `/accounts/12` lights Accounts; `/`
+  only lights on itself). The current row gets Astryx's selected fill and Phosphor's drawn
+  `fill` weight of its glyph (`selectedIcon`).
+- **Footer**: the release card, then the account row and the privacy eye.
 
-The menu opens **above** the trigger in the default style (`side="top"`), because the profile is pinned to the bottom of a full-height sidebar. The classic sidebar is `h-fit`, so its profile row can have free space underneath and the menu asks to open **below** it (`side="bottom"`). Radix collision handling flips either one when the viewport is too short. In the classic style that flip is common: the trigger ends about 770 px from the top and the demo menu is about 170 px tall, so the menu only opens below on viewports roughly 945 px tall or more (measured with Playwright at 1440×900, where it flips up, and 1440×1080, where it opens below).
+Astryx links render through `RouterLink` (`LinkProvider` in `AppLayout`): an app path goes
+through React Router, so a row changes page without reloading the app, and hovering, focusing or
+touching it starts loading that page's code (`prefetchRoute`). Any other address stays a plain
+anchor.
 
-The other permanent entry point is **Settings → Sync** (#910), on desktop and mobile alike: a link card to `/sync` (with a back state, so its Back link returns to the tab), a Sync all card and, for admins, the daily sync times. The dashboard `SyncAllModal` also links to `/sync?tab=…` for providers whose flow lives in the dedicated tab: a provider that needs re-authentication, Revolut, and Finary. Those links are contextual.
+### Phones and tablets (below 1024 px)
 
-Desktop navigation opens with the inline `<PicsouWordmark />` coin wordmark (`frontend/src/components/shared/PicsouWordmark.tsx`, rendering `picsou-wordmark.svg` inline so the letter paths use `fill="currentColor"` via `text-foreground` while the emerald coin keeps its native fills in both themes), then the route list. On desktop, the wordmark header block uses shared CSS layout tokens (`--page-header-height`, `--page-header-gap`, `--main-content-pad-y`, and the sidebar's `--sidebar-pad-y`) so the top edge of the first sidebar tab aligns flush with the first card below `PageHeader`.
+- **Top bar** (Astryx `TopNav`, landmark "Quick access"): the wordmark and the privacy eye, on
+  every page. It only exists below 1024 px (`useMediaQuery('(width < 1024px)')`, AppShell's
+  own switch point), since the menu carries both above.
+- **Tab bar** (`MobileBottomNav.tsx`, landmark "Main navigation", fixed, `z-40`): Home,
+  Accounts, Budget, Goals (`TAB_BAR_ITEMS`, the first four `NAV_ITEMS`), each with its icon
+  and its visible name, then **More**. A tab is at least 56 px tall; on a tablet the five sit
+  in a centred `max-w-xl` row. The current tab is drawn in the accent colour with the filled
+  glyph and carries `aria-current="page"`. More is lit while its menu is open and on any page
+  the four tabs do not hold (Analysis, Family, Settings, Sync, Admin), so the bar always says
+  where you are. The bar pads itself by `env(safe-area-inset-bottom)` for the home indicator.
+- **Drawer**: More opens AppShell's mobile navigation (`mobileNav={ breakpoint: 'lg',
+  hasToggle: false, isOpen, onOpenChange }`), a modal dialog from the right that holds the same
+  `AppSidebar`. It closes on Escape, on its close button, and when a row navigates; focus
+  returns to More. The eye is hidden in the drawer's footer (`max-lg:hidden`), since the top bar
+  carries it.
 
-Nav item subtitles (`ItemDescription`) use `line-clamp-2`. The classic card is `w-60`, too narrow for "Répartition & diversification" (fr) or "Aufteilung & Diversifikation" (de) on one line, so those wrap to a second line instead of ending in an ellipsis. At 1440×900 the classic card grows from 767 px to 777 px and still fits its `max-h`.
+Tablets take the phone's frame on purpose: a 260 px menu at 768 px would leave pages 508 px, less
+than the phone layouts they were drawn for.
 
-### Sidebar style prompt
+### Account menu
 
-`SidebarStylePromptModal` asks once which style to use and draws one miniature per style (`SidebarPreview`). Each miniature sketches its `AppSidebar` variant. Both show the logo on the left with the privacy eye on the right, and two-line nav rows built from `NAV_ITEMS` plus Family. The current sketch is a full-height column (`h-full`) whose member row (avatar, name, chevron, settings gear) is pinned to the bottom with `mt-auto`. The classic sketch is an `h-fit` card. It lists Settings between the routes and Family, and it ends on the member row (avatar, name, chevron, no gear) right under the list. When you change either variant in `AppSidebar`, update the sketch too. `SidebarStylePromptModal.test.tsx` pins this structure.
+`AccountMenu` in `AppSidebar.tsx` is an Astryx `DropdownMenu` that opens above its row (the row
+is pinned to the bottom of the menu). The row shows the avatar, the name of the profile on screen
+and what it is (a managed profile, Administrator, or "My account"). The menu holds:
+
+1. For admins, the profile switcher (radio group: their own account, then
+   `selectSwitchableMembers()`), then a divider.
+2. **Sync** (`/sync`). On that page the row carries `aria-current="page"` and the side menu's
+   selected fill, set in `index.css` because Astryx menu items have no selected state. Sync moves
+   into Accounts with a later lot of the redesign.
+3. **Administration**, for admins (in the desktop app, only in advanced mode).
+4. **Sign out**, except in an unlocked desktop app (`!desktopMode || desktopLockEnabled`).
+
+Settings left this menu: it is a destination now, in the Household group.
 
 ### Admin profile switching
 
@@ -33,37 +74,34 @@ The admin switcher is backed by `profile-store.activeMemberId`. Selecting a mana
 
 The switcher loads family members through `useFamilyMembers({ enabled: canSwitchProfile })`, where `canSwitchProfile = !demoMode && user?.role === 'ADMIN'`. It must stay disabled for non-admin and demo sessions because `/family/members` is admin-only and a regular member would otherwise be redirected to the global 403 page.
 
-### Mobile: `MobileBottomNav` (hidden on desktop via `md:hidden`)
+### Privacy eye
 
-A fixed bottom bar with seven evenly spaced nav items:
+`PrivacyToggle.tsx` is an Astryx icon button, at the right of the account row from 1024 px and in
+the top bar below. Its label says what a press does ("Hide amounts" / "Show amounts") and its
+tooltip adds the shortcut. **Alt+Shift+H** (Option+Shift+H on a Mac) toggles from anywhere but a
+text field (`use-hide-amounts-shortcut.ts`, mounted once in `AppLayout`); the button declares it
+in `aria-keyshortcuts`. See [privacy-mode.md](privacy-mode.md) for what the mode masks.
 
-```text
-[Dashboard] [Accounts] [Analysis] [Goals] [Budget] [Family] [Settings]
-```
+### Release card
 
-It used to centre the Picsou logo between two pairs of items and keep its **own** hardcoded copy
-of the route list. Adding Analysis (2026-08-13) left no honest way to keep that symmetry, and a
-private copy was one more place to forget a route, so both went: the bar now maps
-`[...NAV_ITEMS, FAMILY_NAV_ITEM, CLASSIC_SETTINGS_NAV_ITEM]` from the shared registry. Settings
-stays in the list because mobile has no other way to reach it — the desktop sidebar uses its
-bottom account row. `FAMILY_NAV_ITEM` is the same entry the sidebar renders after its nav items.
+`SidebarWhatsNewCard` sits above the account row: "What's new · 1.3.13", the release summary
+(three lines at most) and "Read more", which opens `WhatsNewDialog` with every release's
+highlights, the update command when an update is out (not in Desktop, which updates itself) and
+a link to the full changelog. Both are Astryx: the dialog is a `Dialog` whose `DialogHeader` sits
+in a `Layout` with the body and the actions, so all three share one inset.
 
-The FR/EN `LanguageToggle` left the bar when Family joined (2026-10-31, #272). Seven 40 px items
-plus the 79 px toggle need 383 px, more than the 358 px a 390 px screen leaves inside the bar, so
-flexbox squeezed every icon to 36 px (32 px at 360 px wide). Settings already offers all four
-languages, and the setup wizard has its own picker, so the component was deleted.
-
-`AppLayout` reserves the bar's footprint on `<main>`: `pb-[calc(5rem+env(safe-area-inset-bottom))]`
-(`size-10` items + `py-3` + `bottom-4` = 80 px, plus the same safe-area inset as the bar's spacer),
-reset by `md:pb-0`. The scroll container inside it has `p-4` on mobile, so page content lines up
-with the bar's `inset-x-4` and the last card ends 16 px above it; desktop keeps `md:px-1 md:pt-0
-md:pb-1`. `frontend/e2e/mobile-layout.spec.ts` checks both at 390×844, once without a safe
-area and once with a 34 px bottom inset set through Chromium's `Emulation.setSafeAreaInsetsOverride`
-(Playwright's viewport cannot set one).
-
-- Same icon styling as the sidebar: `size-10 rounded-lg bg-muted text-muted-foreground`
-- Active state: `ring-1 ring-border` + foreground icon color
-- Safe area padding for iOS notch: `env(safe-area-inset-bottom)`
+- **Closing.** A close button in the card's corner hides it until the next release: the store
+  keeps `dismissedWhatsNewVersion`, and a new version brings the card back. The button appears on
+  hover so a resting card stays quiet, and also on keyboard focus and on touch screens
+  (`@media (hover: none)`), where there is no hover. Its 32 px button takes a 44 px hit area under
+  a coarse pointer (`picsou-touch-hit` in `index.css`).
+- **Leaving.** The card collapses its row (grid `1fr` to `0fr`, 200 ms) so the account row slides
+  up instead of jumping; it is clipped only while collapsing, since at rest clipping would cut its
+  focus ring. The store holds the dismissal before the transition starts, so a transition that
+  never ends leaves the card gone after a reload. With reduced motion it leaves at once.
+- **Opening the dialog no longer marks anything as read**: the earlier unread dot and
+  `lastSeenWhatsNewVersion` are gone. The old key may linger in a browser's stored state and is
+  ignored.
 
 ### Install Picsou from Settings
 
@@ -81,10 +119,6 @@ for Safari, Edge, or Chrome. An insecure context shows the HTTPS requirement ins
 The [installation guide](../../README.md#install-the-web-app-on-iphone-or-windows) covers server
 access. The installed web app still connects to that server.
 
-### Active state (shared pattern)
-
-On desktop (`AppSidebar`), the active nav item uses `border-border bg-muted` (with `Item` `variant="muted"`); on mobile (`MobileBottomNav`), it uses `ring-1 ring-border bg-muted`. In both, the icon switches from `text-muted-foreground` to `text-foreground`, and the Phosphor icon goes from `weight="regular"` to `weight="fill"`. Phosphor ships a drawn fill variant per glyph, so this is not the SVG `fill` that made Lucide icons look like blobs.
-
 ### First visit to a page
 
 The dashboard and Budget routes share their JavaScript loaders with the sidebar, mobile bar
@@ -101,70 +135,102 @@ without mounting the abandoned page. A failed preload can be retried on the next
 
 ### Scrolling
 
-The app shell scrolls one element: the content column inside `<main>` (`AppLayout`). The document
-never scrolls, so the layout cannot slide under the sidebar. Three rules keep it that way:
+The app shell scrolls one element: AppShell's main region (`role="main"`,
+`#astryx-app-shell-main`). The document never scrolls, so the frame cannot slide under the menu.
 
 - **No scrollbar is drawn.** `frontend/src/index.css` sets `scrollbar-width: none` on every
   element and hides `::-webkit-scrollbar` for older WebKit and WebView2. `overflow` is untouched,
   so every area still scrolls with the wheel, the trackpad, the keyboard and touch, and nothing
   reserves room for a bar: a page that scrolls has the same width as one that does not.
-- **The column is the containing block of its content** (`relative`). An absolutely positioned
-  element with no positioned ancestor (an `sr-only` label or table) is otherwise placed against the
-  window: below the fold it stretched the document, which grew a second scrollbar next to the
-  column's (Budget > Cashflow in the desktop app). A table also ignores `sr-only`'s 1px size, so
-  `CashflowSankey` wraps its screen-reader table in a `div.sr-only` (the table alone was 364px tall
-  in demo data).
-- **The sidebar scrolls on its own** (`overflow-y-auto`) when the window is shorter than its
-  items (about 680px), instead of spilling out and pushing the account menu off-screen.
-
-The column has `tabIndex={-1}`, so a click on the page focuses it rather than `<main>` (which
-does not scroll) and the arrow, Page and space keys scroll the page. With no bar to drag, they are
-the keyboard's way down a page.
+- **The page column is the containing block of its content** (`relative`). An absolutely
+  positioned element with no positioned ancestor (an `sr-only` label or table) is otherwise
+  placed against the window: below the fold it stretched the document, which grew a second
+  scrollbar (Budget > Cashflow in the desktop app). A table also ignores `sr-only`'s 1px size, so
+  `CashflowSankey` wraps its screen-reader table in a `div.sr-only`.
+- **The menu scrolls on its own**: in a short window its destinations scroll between the pinned
+  header and footer, so the account row stays reachable.
+- **Keyboard.** AppShell makes the main region focusable when it overflows and gives the skip
+  link ("Skip to content", translated) as the first tab stop. With no bar to drag, the arrow,
+  Page and space keys are the keyboard's way down a page.
+- **Room for the tab bar.** Below 1024 px the page column's bottom padding is
+  `calc(5rem + env(safe-area-inset-bottom))`: the 57 px bar, at least 16 px of air, and the same
+  safe area the bar pads itself by.
 
 ### Key files
 
-- `frontend/src/components/layout/AppSidebar.tsx` — desktop sidebar with `NavItem`, admin profile switcher, and bottom-pinned account/settings access
-- `frontend/src/components/layout/MobileBottomNav.tsx` — mobile bottom navbar
-- `frontend/src/components/layout/AppLayout.tsx` — renders sidebar (desktop) + bottom nav (mobile)
-- `frontend/src/components/ui/item.tsx` — `Item` / `ItemMedia` / `ItemContent` primitives (do not edit)
-- `frontend/src/i18n/locales/{fr,en,de,es}.json` — `nav.*` keys for labels
-- `frontend/src/components/shared/PicsouWordmark.tsx` + `frontend/src/assets/picsou-wordmark.svg` — inline SVG coin wordmark rendered at the top of the desktop sidebar
+- `frontend/src/components/layout/AppLayout.tsx` — the frame: AppShell, top bar, drawer state, tab bar
+- `frontend/src/components/layout/AppSidebar.tsx` — the menu, its account row and account menu
+- `frontend/src/components/layout/MobileBottomNav.tsx` — the tab bar
+- `frontend/src/components/layout/sidebar-nav-items.ts` — the destination registry and `isNavActive`
+- `frontend/src/components/layout/RouterLink.tsx` — Astryx links through React Router
+- `frontend/src/components/layout/PrivacyToggle.tsx` + `frontend/src/hooks/use-hide-amounts-shortcut.ts` — the eye and its shortcut
+- `frontend/src/components/layout/SidebarWhatsNewCard.tsx` + `frontend/src/components/shared/WhatsNewDialog.tsx` — release card and its dialog
+- `frontend/src/i18n/locales/{fr,en,de,es}.json` — `nav.*` labels
 
 ## Technical choices
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
-| Phosphor `fill` weight for the active state | Each glyph has a designed filled variant, so the active item reads at a glance | `fill="currentColor"` on an outline icon — fills internal shapes and creates blob-like icons |
-| Standalone `Avatar` instead of `ItemMedia` wrapper | Avoids nested box-in-box (avatar inside icon container) | Wrapping avatar in `ItemMedia` adds redundant sizing layer |
-| Separate `MobileBottomNav` component | Keeps mobile/desktop nav logic isolated; each can evolve independently | One component with responsive internals — harder to read and maintain |
-| 768px breakpoint (`md:`) | Consistent with existing `useIsMobile` hook and shadcn UI sidebar pattern | Custom breakpoint — would diverge from the rest of the codebase |
-| Hide every scrollbar in one unlayered rule in `index.css` | One place, and no utility class can bring a bar back; `layout-guardrails.test.ts` refuses scrollbar styling, `scrollbar-gutter` and the shadcn `ScrollArea` anywhere else | Thin themed bars (the previous 6px thumb), which macOS WebKit always draws once styled; `scrollbar-gutter: stable`, which keeps the room for a bar the user asked never to see |
+| Four labelled tabs plus More | Labels are what an occasional user reads; five slots is what a 360 px screen holds with names at 12 px. Home, Accounts, Budget and Goals are the daily pages | Seven icon-only items (the old bar); a scrolling tab bar |
+| One menu component for the side and the drawer | AppShell moves `AppSidebar` into the drawer, so a destination cannot be on one and missing from the other | A separate list for phones |
+| The phone frame up to 1023 px | Tablet pages keep the width their layouts were drawn for | The side menu from 768 px, as before |
+| The eye in the top bar on phones | Hiding amounts is for the train and the shared screen, where a phone is likeliest; it takes one tap from every page | The eye in Settings only, on phones |
+| Phosphor `fill` weight for the current page | Each glyph has a drawn filled variant, so the current page reads at a glance | `fill="currentColor"` on an outline icon, which fills its inner shapes into blobs |
+| Hide every scrollbar in one unlayered rule in `index.css` | One place, and no utility class can bring a bar back; `layout-guardrails.test.ts` refuses scrollbar styling, `scrollbar-gutter` and the shadcn `ScrollArea` anywhere else | Thin themed bars, which macOS WebKit always draws once styled; `scrollbar-gutter: stable` |
 
 ## Gotchas / Pitfalls
 
-- **Babel spread in JSX props**: `{...(condition && { prop: value })}` causes a Vite/Babel parse error (500) in this project's config. Use a ternary `prop={condition ? value : fallback}` instead.
-- **Use `weight`, never `fill`, for the active state**: `fill="currentColor"` on a Phosphor icon colours its geometry instead of selecting the filled variant.
-- **File encoding**: Editing `AppSidebar.tsx` with the Edit tool introduced invisible characters that broke Babel parsing. If the file breaks after edits, rewrite it entirely with the Write tool.
-- **`ItemMedia` import**: The component is imported even though the user dropdown no longer uses it — it's still used by `NavItem`. Don't remove the import.
-- **Mobile bottom nav padding**: `AppLayout`'s `<main>` reserves `5rem` plus the safe-area inset on mobile so content never sits behind the fixed bottom nav. If the bottom nav height changes, update this value; `e2e/mobile-layout.spec.ts` fails when they drift, including when the
-  safe-area term is dropped from `<main>` or from the bar's spacer.
-- **Account menu scope**: the sidebar dropdown carries profile scope (admins), Sync, Administration (admins), and Sign out. Sync is also reachable from Settings → Sync (#910), the logical parent its Back link returns to. Language and account controls stay in Settings. Add new entries to `AccountMenuFooterItems` so both sidebar styles get them.
-- **Admin-only members query**: keep `useFamilyMembers({ enabled: isAdmin })` on the sidebar. Calling `/family/members` for non-admins causes a 403 redirect.
-- **No duplicate desktop Settings item**: desktop settings access is the bottom-pinned account row. Do not add `/settings` back to `NAV_ITEMS`, or the sidebar will show two entries for the same page.
-- **`hidden md:flex` on sidebar**: The sidebar nav element uses `hidden md:flex` — not `md:block` — because it needs flexbox for its internal layout. Changing to `md:block` will break the sidebar layout.
-- **Brand logo regression history**: commit `716228e` (PR #29) silently dropped the sidebar logo while restructuring the `<nav>`. Restored on 2026-07-12, and later migrated to the inline `<PicsouWordmark />` component (`picsou-wordmark.svg`). If you refactor the sidebar container, keep the `<PicsouWordmark />` header block as the first child of `<nav>` and preserve the `--page-header-height` / `--page-header-gap` / `--main-content-pad-y` / `--sidebar-pad-y` alignment.
+- **Add a destination to `sidebar-nav-items.ts`, nowhere else.** The menu and the tab bar read
+  it; the tab bar takes the first four `NAV_ITEMS`, so the order there is the order of the tabs.
+- **The tab bar's room is the page column's bottom padding.** If the bar's height changes,
+  change `pb-[calc(5rem+env(safe-area-inset-bottom))]` in `AppLayout`; `e2e/mobile-layout.spec.ts`
+  fails when they drift, safe area included.
+- **Admin-only members query**: keep `useFamilyMembers({ enabled: canSwitchProfile })`. Calling
+  `/family/members` for a non-admin causes a 403 redirect.
+- **Astryx links need `LinkProvider`.** A `SideNavItem` or menu row rendered outside
+  `AppLayout` (a test, a new layout) falls back to a plain anchor and reloads the app; wrap it in
+  `<LinkProvider component={RouterLink}>`.
+- **The drawer is a modal `<dialog>`** in the top layer: it covers the tab bar, whatever its
+  z-index, and the page behind it is inert while it is open.
+- **Brand logo regression history**: commit `716228e` (PR #29) silently dropped the sidebar logo
+  while restructuring the `<nav>`. Keep the wordmark as the menu's header.
 
 ## Tests
 
-- `frontend/e2e/install-picsou.spec.ts` checks the device guides, HTTPS requirement, and browser
-  events. `SettingsPage.test.tsx` checks that the desktop app omits the action.
+- `frontend/src/components/layout/AppSidebar.test.tsx` — the wordmark link, the destinations in
+  order and the Household group, the current row on sub-paths, client-side navigation, the admin
+  switcher (non-admins load no members and see no switcher, managed-profile filtering, Query
+  invalidation, the reset when the impersonated member disappears), the Sync row (`href`,
+  `aria-current` on `/sync`), the eye (toggle, persistence) and the shortcut (ignored in a field
+  and with other modifiers).
+- `frontend/src/components/layout/MobileBottomNav.test.tsx` — the four tabs and More, the current
+  tab on sub-paths, More lit on a page the tabs do not hold and while the menu is open, More
+  opening the menu.
+- `frontend/src/features/desktop/desktop-mode.test.tsx` — Administration and Sign out in the
+  account menu by desktop mode, lock and advanced mode.
+- `frontend/src/components/layout/SidebarWhatsNewCard.test.tsx` covers opening the dialog, closing the card for this version only, its return with the next one, and the reduced-motion path. `src/test/setup.ts` stands in for the `<dialog>` methods jsdom lacks; the top layer and focus trap are the browser's and are left to e2e.
+- `frontend/e2e/release-card.spec.ts` checks in Chromium that the close button is hidden on a resting
+  card, shown on hover and while keyboard focus is in the card, always shown on a touch screen
+  (`hover: none`), and that a closed card stays closed on the next visit.
 - `frontend/src/app/lazy-pages.test.tsx` covers the first render after prefetch, cold navigation,
   returning to a page, cancellation, shared imports and recovery after a failed preload.
-- `frontend/src/components/layout/AppSidebar.test.tsx` covers the admin switcher, query disabling for non-admins, managed-profile filtering, Query invalidation on profile switch, and, for both sidebar styles, the Sync entry (navigates to `/sync`, `aria-current` on that route) and the menu's opening side.
-- `frontend/src/components/layout/SidebarStylePromptModal.test.tsx` pins each style miniature to its variant: card height, member row placement, gear, Settings position, logo and privacy toggle, two-line rows.
-- `frontend/e2e/app-shell-scroll.spec.ts` checks, with Chromium drawing scrollbars (`--hide-scrollbars` dropped), that the document never scrolls and no element reserves room for a bar on four long pages at 1480×900, in a 1280×600 window (the sidebar scrolls and the account menu stays reachable) and on a phone; that the column still scrolls with the wheel and with Page Down after a click; and that a tab strip still scrolls sideways. `frontend/src/layout-guardrails.test.ts` checks the `index.css` rule and refuses scrollbar styling elsewhere.
-- Sidebar is also covered by E2E via Playwright (`make test-e2e`). `navigation.spec.ts` checks at 1440×900 that no nav subtitle is clipped in either style, in fr, en, de and es.
+- `frontend/e2e/navigation.spec.ts` — moving between pages from the menu, and every menu row and
+  tab label whole in fr, en, de and es (1440×900 and 360×800).
+- `frontend/e2e/mobile-layout.spec.ts` — at 390×844, the end of a page clears the tab bar (also
+  with a 34 px safe area, set through Chromium's `Emulation.setSafeAreaInsetsOverride`), the bar
+  spans the screen while content keeps its 16 px gutter, More reaches Family and the drawer
+  closes on the way, and the eye is on screen on every page.
+- `frontend/e2e/app-shell-scroll.spec.ts` checks, with Chromium drawing scrollbars, that the
+  document never scrolls and no element reserves room for a bar on four long pages at 1480×900,
+  in a 1280×600 window (the menu scrolls and the account menu stays reachable) and on a phone;
+  that the main region still scrolls with the wheel and with Page Down after a click; and that a
+  tab strip still scrolls sideways. `frontend/src/layout-guardrails.test.ts` checks the
+  `index.css` rule and refuses scrollbar styling elsewhere.
+- `frontend/e2e/install-picsou.spec.ts` checks the device guides, HTTPS requirement, and browser
+  events. `SettingsPage.test.tsx` checks that the desktop app omits the action.
 
 ## Links
 
-- Related: `docs/features/demo-mode.md` — the dropdown shows "Demo" in demo mode
+- Related: `docs/features/demo-mode.md` — the account row shows "Demo" in demo mode
+- Related: `docs/features/privacy-mode.md` — what the eye masks
+- Decision: [2026-12-16-astryx-redesign.md](../decisions/2026-12-16-astryx-redesign.md) — Astryx, the fonts and the redesign's lots

@@ -57,15 +57,20 @@ function BreakdownRow({ row, total }: { row: CategorySpend; total: number }) {
 
   const content = (
     <div className="min-w-0 flex-1">
-      <div className="flex items-center justify-between gap-3">
-        <span className="flex min-w-0 items-center gap-2">
+      <div className="flex items-start justify-between gap-3">
+        <span className="flex min-w-0 items-start gap-2">
+          {/* 5px centres the 10px dot on the name's first 20px line, also when the name wraps. */}
           <span
-            className="inline-block size-2.5 shrink-0 rounded-full"
+            className="mt-[5px] inline-block size-2.5 shrink-0 rounded-full"
             style={{ backgroundColor: color }}
           />
-          <span className="truncate text-sm font-medium">{name}</span>
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {t('budget.flow.transactionsCount', { count: row.count })}
+          {/* The transaction count drops under the name when both do not fit (phones), so the
+              name is never the part that gets cut. */}
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+            <span className="line-clamp-2 min-w-0 break-words text-sm font-medium">{name}</span>
+            <span className="text-xs text-muted-foreground">
+              {t('budget.flow.transactionsCount', { count: row.count })}
+            </span>
           </span>
         </span>
         <CurrencyDisplay value={row.amount} className="shrink-0 text-sm font-semibold tabular-nums" />

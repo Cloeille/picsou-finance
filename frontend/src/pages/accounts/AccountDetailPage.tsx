@@ -508,9 +508,11 @@ export function AccountDetailPage() {
             </div>
           </CardTitle>
         </CardHeader>
-        <CardContent>
+        {/* The card's figures read its own width (a container query): at 1024px the sidebar
+            leaves it 620px, and four viewport `lg:` columns ran the 3xl debt into the amount due. */}
+        <CardContent className="@container">
           {account.type === 'CREDIT_CARD' ? (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-4 @[26rem]:grid-cols-2 @[56rem]:grid-cols-4">
               <div>
                 <p className="mb-1 text-xs text-muted-foreground">{t('accounts.currentDebt')}</p>
                 <CurrencyDisplay value={displayBalance} className="text-3xl font-bold tabular-nums" />

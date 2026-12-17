@@ -54,6 +54,15 @@ vi.mock('@/components/shared/AddAccountModal', () => ({
   },
 }))
 vi.mock('@/components/property/AddPropertyModal', () => ({ AddPropertyModal: () => null }))
+// Both cards fetch on their own; these cases only decide where the page shows them.
+vi.mock('@/components/property/RealEstateSummaryCard', () => ({
+  RealEstateSummaryCard: ({ enabled }: { enabled?: boolean }) => (
+    <div data-testid="property-summary" data-enabled={String(enabled)} />
+  ),
+}))
+vi.mock('@/components/shared/HoldingsCard', () => ({
+  HoldingsCard: () => <div data-testid="holdings-card" />,
+}))
 vi.mock('@/components/shared/AccountsStackedChart', () => ({
   AccountsStackedChart: ({ data }: { data: { date: string; [key: string]: string | number }[] }) => (
     <div data-testid="pnl-chart" data-chart={JSON.stringify(data)} />
@@ -718,5 +727,37 @@ describe('AccountsPage lazy AddAccountModal', () => {
     const modal = await screen.findByTestId('add-account-modal')
     expect(modal).toHaveAttribute('data-open', 'true')
     expect(useHistory).toHaveBeenCalledWith([1], 1200, true)
+  })
+})
+
+describe('AccountsPage - cards moved from the home page', () => {
+  beforeEach(() => {
+    useAccounts.mockReset()
+    useHistory.mockReset()
+    usePeerLoansOverview.mockReturnValue({ data: undefined })
+  })
+
+  it('shows the property position under Immobilier only', () => {
+    const accounts = [property(1, 300000, 250000), investmentAccount(2, 'PEA', 10000)]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
+
+    render(<AccountsPage />)
+    expect(screen.queryByTestId('property-summary')).not.toBeInTheDocument()
+
+    selectRealEstate()
+    expect(screen.getByTestId('property-summary')).toHaveAttribute('data-enabled', 'true')
+  })
+
+  it('lists every position under All, and not under a category', () => {
+    const accounts = [property(1, 300000, 250000), investmentAccount(2, 'PEA', 10000)]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
+
+    render(<AccountsPage />)
+    expect(screen.getByTestId('holdings-card')).toBeInTheDocument()
+
+    selectRealEstate()
+    expect(screen.queryByTestId('holdings-card')).not.toBeInTheDocument()
   })
 })
