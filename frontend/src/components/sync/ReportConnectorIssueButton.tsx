@@ -1,15 +1,11 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowSquareOut, Bug } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Bug } from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Text } from '@astryxdesign/core/Text'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import { APP_VERSION } from '@/lib/app-version'
 import {
   buildConnectorReport,
@@ -57,77 +53,56 @@ export function ReportConnectorIssueButton({
 
   return (
     <>
-      {iconOnly ? (
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          title={t('sync.reportProblem.action')}
-          aria-label={t('sync.reportProblem.action')}
-          onClick={() => setOpen(true)}
-        >
-          <Bug className="size-4" />
-        </Button>
-      ) : (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="bg-background text-foreground"
-          onClick={() => setOpen(true)}
-        >
-          <Bug className="size-4" />
-          {t('sync.reportProblem.action')}
-        </Button>
-      )}
+      {/* An Astryx button carries its own ink, so it reads the same on a red banner as on a card. */}
+      <Button
+        label={t('sync.reportProblem.action')}
+        variant={iconOnly ? 'ghost' : 'secondary'}
+        size="sm"
+        icon={<Icon icon={Bug} />}
+        isIconOnly={iconOnly}
+        tooltip={iconOnly ? t('sync.reportProblem.action') : undefined}
+        onClick={() => setOpen(true)}
+      />
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{t('sync.reportProblem.dialogTitle')}</DialogTitle>
-            <DialogDescription>{t('sync.reportProblem.dialogDescription')}</DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-3 rounded-lg border border-border/60 bg-muted/40 p-3">
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-muted-foreground">
-                {t('common.labelColon', { label: t('sync.reportProblem.titleLabel') })}
-              </p>
-              <p data-testid="connector-report-title" className="break-words text-sm text-foreground">
-                {report.title}
-              </p>
+      <Dialog isOpen={open} onOpenChange={setOpen} width={560} padding={6} purpose="info">
+        {open && (
+          <DialogLayout
+            title={t('sync.reportProblem.dialogTitle')}
+            subtitle={t('sync.reportProblem.dialogDescription')}
+            onClose={() => setOpen(false)}
+            footer={
+              <DialogActions>
+                <Button label={t('common.cancel')} variant="secondary" onClick={() => setOpen(false)} className="picsou-touch-hit" />
+                {/* The dialog stays open on this click: closing it would unmount the anchor
+                    before the browser, or the desktop WebView, has followed it. */}
+                <Button
+                  label={t('sync.reportProblem.openGithub')}
+                  variant="primary"
+                  href={report.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  endContent={<Icon icon="externalLink" />}
+                  className="picsou-touch-hit"
+                />
+              </DialogActions>
+            }
+          >
+            {/* The exact text GitHub will be given, so nothing leaves Picsou unseen. */}
+            <div className="flex flex-col gap-3 rounded-[var(--radius-container)] border border-[var(--color-border)] bg-[var(--color-background-muted)] p-4">
+              <div className="flex flex-col gap-1">
+                <Text type="label" color="secondary">{t('sync.reportProblem.titleLabel')}</Text>
+                <Text data-testid="connector-report-title" className="break-words">{report.title}</Text>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Text type="label" color="secondary">{t('sync.reportProblem.bodyLabel')}</Text>
+                <pre data-testid="connector-report-body" className="whitespace-pre-wrap break-words font-sans text-sm text-[var(--color-text-primary)]">
+                  {report.body}
+                </pre>
+              </div>
             </div>
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-muted-foreground">
-                {t('common.labelColon', { label: t('sync.reportProblem.bodyLabel') })}
-              </p>
-              <pre
-                data-testid="connector-report-body"
-                className="whitespace-pre-wrap break-words font-sans text-sm text-foreground"
-              >
-                {report.body}
-              </pre>
-            </div>
-          </div>
-
-          <p className="text-sm text-muted-foreground">{t('sync.reportProblem.privacyNote')}</p>
-
-          <DialogFooter className="gap-2">
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
-              {t('common.cancel')}
-            </Button>
-            <Button asChild>
-              <a
-                href={report.url}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <ArrowSquareOut className="size-4" />
-                {t('sync.reportProblem.openGithub')}
-              </a>
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+            <Text type="supporting" color="secondary">{t('sync.reportProblem.privacyNote')}</Text>
+          </DialogLayout>
+        )}
       </Dialog>
     </>
   )

@@ -1,6 +1,6 @@
 # Feature: Opt-in anonymous telemetry & privacy
 
-> Last updated: 2026-10-07
+> Last updated: 2026-12-16
 > Status: ✅ Implemented (issue #200)
 
 ## Context
@@ -37,7 +37,9 @@ disabled. No Flyway migration is involved.
   Members never see it. Closing it without answering keeps it `UNSET` (off) and asks again on the
   next page load or the next sign-in. That closed state lives in the app store
   (`telemetryConsentDismissed`, not persisted), so dialogs that wait for this one, such as the
-  instance-status alert, follow its real visibility. In demo mode it never shows.
+  instance-status alert, follow its real visibility. In demo mode it never shows. It is an Astryx
+  dialog: only the chosen button spins while the choice saves, and a failed save is said inside
+  the dialog, which stays open for another try.
 - **Settings.** *Administration → Anonymous telemetry* has a switch, disabled with an explanation
   when no DSN is configured. Turning it off takes effect immediately: the backend closes its SDK
   in-process and the browser closes its SDK on the spot.
@@ -184,6 +186,8 @@ API, max 200 KB → `413`):
   well under a second): `TelemetryScrubberTest#scrubText_isLinearOnAdversarialInput`,
   `TelemetryEnvelopeSanitizerTest#adversarialFrameText_isSanitizedWellUnderASecond`.
 - Tags are closed lists server-side: `TelemetryScrubberTest#scrubEvent_tagsAreClosedListsServerSide`.
+- The consent prompt: shown only to an admin with a DSN and no answer, each answer saved, a failed
+  save said in the dialog: `TelemetryConsentDialog.test.tsx`.
 
 ## GlitchTip server-side hardening (recommended)
 

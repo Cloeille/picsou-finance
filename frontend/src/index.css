@@ -235,6 +235,11 @@
   :where([class*="astryx-"]) :where(input:not([type="checkbox"], [type="radio"]), textarea):focus-visible {
     box-shadow: none;
   }
+  /* Same for the control an Astryx wrapper draws its ring for (a Selector's button, a list row's
+     invisible button, a clickable card): Astryx marks it with data-astryx-focus-owner. */
+  [data-astryx-focus-owner=""]:focus-visible {
+    box-shadow: none;
+  }
   body {
     @apply bg-background text-foreground font-sans;
   }
@@ -432,5 +437,23 @@
   :where([class*="space-y-"], [class*="space-x-"], [class*="divide-"]) > dialog[class*="astryx-"] {
     margin: revert-layer;
     border: revert-layer;
+  }
+}
+
+/* Astryx draws a read-only field exactly like one you can type in. A tinted surface tells them
+   apart, while the value keeps its full contrast (a disabled field would grey it out). The tint
+   is the text colour at low strength, so it shows on a dialog, a card or the page, in both themes. */
+@layer components {
+  .astryx-text-input[data-readonly] {
+    background-color: color-mix(in oklab, currentColor 6%, transparent);
+  }
+}
+
+/* Astryx lays a field label out as one flex row: the label text, then « ∙ Facultatif ». A label
+   too long for a narrow field squeezed both into two columns, the mark stranded on the right of a
+   wrapped label. Wrapping sends the mark to the next line whole, under the label it belongs to. */
+@layer components {
+  .astryx-field-label {
+    flex-wrap: wrap;
   }
 }

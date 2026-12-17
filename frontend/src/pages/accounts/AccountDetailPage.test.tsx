@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, type InitialEntry } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAppStore } from '@/stores/app-store'
@@ -31,6 +31,17 @@ const hooks = vi.hoisted(() => ({
   useRealEstateSummary: vi.fn((): { data: unknown } => ({ data: undefined })),
   // Defaults to nothing loaded: only the tests of a loan to a relative give it one.
   usePeerLoan: vi.fn((): { data: unknown; isLoading: boolean } => ({ data: undefined, isLoading: false })),
+  useUpdateAccount: vi.fn(() => mutation()),
+}))
+
+// The last props the page gave the (stubbed) account form: what it shows is the page's to decide.
+const accountFormProps = vi.hoisted(() => ({
+  last: null as null | {
+    open: boolean
+    error?: string | null
+    onOpenChange: (open: boolean) => void
+    onSubmit: (data: unknown) => unknown
+  },
 }))
 
 vi.mock('@/features/accounts/hooks', async (importOriginal) => {
@@ -40,7 +51,7 @@ vi.mock('@/features/accounts/hooks', async (importOriginal) => {
     useAccount: hooks.useAccount,
     useAccounts: () => ({ data: [] }),
     useAccountDeletionImpact: () => ({ data: undefined }),
-    useUpdateAccount: () => mutation(),
+    useUpdateAccount: hooks.useUpdateAccount,
     useDeleteAccount: () => mutation(),
     useUpdateDebtMetadata: () => mutation(),
     useAccountHistory: hooks.useAccountHistory,
@@ -144,7 +155,12 @@ vi.mock('@/components/shared/TransactionsList', () => ({
   },
 }))
 vi.mock('@/components/shared/AddTransactionModal', () => ({ AddTransactionModal: () => null }))
-vi.mock('@/components/shared/AccountForm', () => ({ AccountForm: () => null }))
+vi.mock('@/components/shared/AccountForm', () => ({
+  AccountForm: (props: NonNullable<typeof accountFormProps.last>) => {
+    accountFormProps.last = props
+    return null
+  },
+}))
 vi.mock('@/components/shared/ConfirmDialog', () => ({
   ConfirmDialog: ({
     open,
@@ -608,6 +624,56 @@ describe('AccountDetailPage CSV import eligibility', () => {
   })
 })
 
+describe('AccountDetailPage edit form', () => {
+  beforeEach(() => {
+    hooks.useAccountHistory.mockReturnValue({ data: [] })
+    hooks.useHoldingsWithLivePrices.mockReturnValue({ data: [] })
+    hooks.useAccountPositions.mockReturnValue({ data: [] })
+    hooks.useAccountTransactions.mockReturnValue({ data: [] })
+    hooks.useAddTransaction.mockReturnValue(mutation())
+    hooks.useDeleteTransaction.mockReturnValue(mutation())
+    hooks.useUpdateTransaction.mockReturnValue(mutation())
+    hooks.useUpdateHolding.mockReturnValue(mutation())
+    hooks.useDeleteHolding.mockReturnValue(mutation())
+    hooks.useImportTRTransactions.mockReturnValue(mutation())
+    hooks.useHistory.mockReturnValue({ data: [] })
+    hooks.useSavingsSuggestions.mockReturnValue({ data: [] })
+    hooks.useCategories.mockReturnValue({ data: [] })
+    hooks.useCategorizeMany.mockReturnValue(mutation())
+    hooks.useMerchantLogoUrl.mockReset().mockReturnValue(() => null)
+    accountFormProps.last = null
+  })
+
+  it('says a refused edit in the form, which stays open, and forgets it once closed', async () => {
+    const refused = { response: { status: 400, data: { detail: 'Ce nom est déjà pris.' } } }
+    hooks.useUpdateAccount.mockReturnValue({ ...mutation(), mutateAsync: vi.fn().mockRejectedValue(refused) })
+    hooks.useAccount.mockReturnValue({ data: { ...PER_ACCOUNT, id: 42, isManual: true }, isLoading: false })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/accounts/42']}>
+          <Routes>
+            <Route path="/accounts/:id" element={<AccountDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
+    expect(accountFormProps.last?.open).toBe(true)
+    await act(async () => {
+      await accountFormProps.last!.onSubmit({ name: 'PER', type: 'PER', currency: 'EUR', isManual: true, color: '#000' })
+    })
+
+    expect(accountFormProps.last?.open).toBe(true)
+    expect(accountFormProps.last?.error).toBe('Ce nom est déjà pris.')
+
+    act(() => {
+      accountFormProps.last!.onOpenChange(false)
+    })
+    expect(accountFormProps.last?.error).toBeNull()
+  })
+})
+
 describe('AccountDetailPage back control', () => {
   beforeEach(() => {
     hooks.useAccount.mockReturnValue({ data: PER_ACCOUNT, isLoading: false, isError: false, refetch: vi.fn() })
@@ -672,6 +738,18 @@ describe('AccountDetailPage back control', () => {
 
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/accounts')
     expect(screen.getByText('common.error')).toBeInTheDocument()
+  })
+
+  it('says an account the server no longer has is missing, with no retry that could not bring it back', () => {
+    hooks.useAccount.mockReturnValue({
+      data: undefined, isLoading: false, isError: true, error: { response: { status: 404 } }, refetch: vi.fn(),
+    })
+
+    renderDetail()
+
+    expect(screen.getByText('common.notFound')).toBeInTheDocument()
+    expect(screen.queryByText('common.error')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /common\.retry/ })).not.toBeInTheDocument()
   })
 })
 

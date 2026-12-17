@@ -66,6 +66,17 @@ indicator, so financing a SCPI does not change a house's LTV.
 - `backend-rs/src/accounts/service.rs` — `PUT /api/accounts/{id}/scpi`
 - `backend-rs/src/accounts/analysis/property.rs` — paper line, not DVF gross
 - `frontend/src/components/scpi/AddScpiModal.tsx` — no address, no floor area
+- `frontend/src/components/scpi/ScpiPositionFields.tsx` and `scpi-position-draft.ts` — the
+  position's fields, shared by the add dialog and the "Edit position" dialog of the account page,
+  so both ask the same things in the same order. Figures are shown with the member's decimal
+  separator. Saving checks each field and marks the ones it cannot take: a share count of zero or
+  more, prices of zero or more, the annual distribution and its frequency together or neither, a
+  12-character ISIN, fund codes of 40 characters at most. The provider fund codes sit behind
+  « Avancé », which opens on its own when picking a fund a sync saw fills one in, or when one of
+  them is refused. A refused save is said inside the dialog; after a refused position, the add
+  dialog completes the account it already created instead of creating a second one. An emptied
+  fund code is sent as an empty string on an existing account, which detaches the fund, and as
+  `null` on a new one.
 
 ### CORUM sync
 
@@ -293,7 +304,12 @@ same `ScpiPositionService.save` and never sends a CORUM or Sofidy fund code. See
 - `ScpiSyncSummary.test.tsx` — per-fund counts, a run with nothing applied is a warning
 - `ScpiDetailSection.test.tsx` — the position without the value the page already states, a
   fund code only once a sync set one, the distribution label without its input's unit, the date
-  of entitlement formatted; editing, linking and ignoring a fund
+  of entitlement formatted; editing, linking and ignoring a fund; the distribution pair marked
+  when half set; a refused save said in the dialog; an account with no position asked for one
+- `AddScpiModal.test.tsx` — the two prices and no address; the funds a sync saw, the name and
+  code filled from one; missing name, share count and frequency marked; a 12-character ISIN; a
+  decimal comma sent as a number; a refused position said in the dialog, the retry completing
+  the same account
 - `ScpiPositionServiceSyncTest` — a synced share is valued at the withdrawal price, not
   CORUM's displayed figure
 - `RealEstateSummaryServiceTest` — a share stays out of the open-data gross

@@ -28,7 +28,7 @@
     "next": "Next",
     "close": "Close",
     "today": "Today",
-    "currency": "EUR",
+    "currency": "Currency",
     "category": "Category",
     "done": "Done",
     "labelColon": "{{label}}:",
@@ -301,7 +301,7 @@
     "description": "Description",
     "amount": "Amount",
     "tickerOrIsin": "Ticker or ISIN",
-    "tickerOrIsinPlaceholder": "IWDA.AS, IE00B4L5Y983, BTC...",
+    "tickerOrIsinPlaceholder": "IWDA.AS, IE00B4L5Y983, BTC…",
     "preciousMetalProduct": "Product",
     "preciousMetalProductPlaceholder": "Choose a product",
     "preciousMetalCatalogueLoading": "Loading catalogue…",
@@ -404,13 +404,12 @@
       "button": "Export data",
       "title": "Export data",
       "description": "Pick the accounts to extract. The Excel file holds one sheet per account, with its positions and detail.",
-      "selectAll": "Select all",
-      "selectNone": "Clear selection",
       "selected_one": "{{count}} account selected",
       "selected_other": "{{count}} accounts selected",
       "submit": "Export",
       "success": "Export complete: {{filename}}",
-      "empty": "No account to export"
+      "empty": "No account to export",
+      "all": "All accounts"
     },
     "amex": {
       "amountDue": "Amount to pay",
@@ -426,7 +425,25 @@
       "search": "Search holdings",
       "priceFrom": "Last known price: {{date}}"
     },
-    "deleteTitle": "Delete {{name}}?"
+    "deleteTitle": "Delete {{name}}?",
+    "transactionForm": {
+      "direction": "Direction",
+      "side": "Order",
+      "dateRequired": "Choose a date.",
+      "tickerRequired": "Enter a ticker or an ISIN.",
+      "productRequired": "Choose a product.",
+      "descriptionRequired": "Enter a description.",
+      "amountInvalid": "Enter an amount other than zero.",
+      "priceInvalid": "Enter a price of zero or more.",
+      "feesInvalid": "Fees cannot be negative."
+    },
+    "form": {
+      "nameRequired": "Enter a name.",
+      "nameTooLong": "100 characters at most.",
+      "amountInvalid": "Enter an amount of zero or more.",
+      "rateInvalid": "Enter a rate between 0 and 100.",
+      "scpiInEuros": "An SCPI is tracked in euros."
+    }
   },
   "analysis": {
     "title": "Analysis",
@@ -680,7 +697,8 @@
     "linkedAccountHint": "Required: the account that receives the repayments, so net worth stays correct.",
     "termsHint": {
       "noCashLeg": "The outflow is already reflected in the cash account balance: no entry will be created.",
-      "syncedAccount": "Synced account: Picsou writes no bank movement."
+      "syncedAccount": "Synced account: Picsou writes no bank movement.",
+      "linkedAccount": "The one the money left from, and where repayments arrive."
     },
     "setupHint": "Enter the amount lent and the cash account to start tracking.",
     "saved": "Terms saved.",
@@ -692,12 +710,13 @@
     "editTerms": "Edit terms",
     "addRepayment": "Add a repayment",
     "editRepayment": "Edit repayment",
-    "withCashLeg": "Create the cash movement",
     "repaymentsTitle": "Repayments",
     "empty": "No repayment recorded yet.",
     "repaymentHint": {
       "single": "Accrued interest is applied first; the rest reduces the capital.",
-      "noCashLeg": "The capital falls with no bank deposit: use it for a compensation or a payment already booked elsewhere."
+      "noCashLeg": "The loan goes down without money reaching an account: for a compensation, or a payment already recorded elsewhere.",
+      "withAccrued": "The {{amount}} of accrued interest is deducted first; the rest reduces the capital.",
+      "remaining": "Still owed: {{amount}}"
     },
     "ledger": {
       "interestPart": "of which {{amount}} interest",
@@ -718,9 +737,9 @@
       "rateMonthly": "Monthly rate",
       "plannedMonths": "Planned duration (months)",
       "plannedMonthly": "Planned monthly payment",
-      "linkedAccount": "Linked cash account",
-      "outflowAlreadyBooked": "The outflow is already in the account balance",
-      "selectLinkedAccount": "Select an account",
+      "linkedAccount": "Linked account",
+      "outflowAlreadyBooked": "This outflow is already in the account's balance",
+      "selectLinkedAccount": "Pick an account",
       "note": "Note",
       "paidOn": "Date",
       "amount": "Amount",
@@ -742,7 +761,7 @@
       "writtenOff": "Written off"
     },
     "forecast": {
-      "planTitle": "Simulator",
+      "planTitle": "Forecast",
       "plannedInterest": "Planned interest",
       "behind_one": "{{count}} installment behind",
       "behind_other": "{{count}} installments behind",
@@ -751,8 +770,7 @@
       "onTrack": "On schedule",
       "disclaimer": "Indicative forecast, never contractual.",
       "simulationResult": "{{months}} months · {{monthlyPayment}}/month · {{interest}} of interest",
-      "accruedHint": "Interest accrued so far:",
-      "remainingHint": "Remaining due (most one repayment can take):"
+      "planHint": "A duration gives the monthly payment, a monthly payment gives the duration. It is an estimate, never a commitment."
     },
     "overview": {
       "interestAccrued": "Interest accrued",
@@ -766,22 +784,23 @@
     "fromTransaction": {
       "action": "Create a peer loan",
       "title": "Create a loan from this transaction",
-      "description": "The money already left: this transaction becomes the loan's cash leg, without being copied.",
+      "description": "This money already left the account: the transaction becomes the loan's payout and is not counted twice.",
       "beneficiaryHint": "This name becomes the account's name and identifies the loan.",
-      "beneficiaryRequired": "The borrower is required.",
+      "beneficiaryRequired": "Enter a borrower.",
       "confirm": "Create the loan",
       "created": "Loan created.",
-      "assignAction": "Assign to a repayment"
+      "assignAction": "Record as a repayment"
     },
     "assignRepayment": {
-      "title": "Assign to a repayment",
-      "description": "The transaction becomes the repayment's cash leg, without being copied.",
+      "title": "Record as a repayment",
+      "description": "This money repays a loan: the transaction becomes a repayment of the loan you pick and is not counted twice.",
       "loan": "Loan",
-      "selectLoan": "Select a loan",
+      "selectLoan": "Pick a loan",
       "loanRequired": "Select a loan.",
       "noLoans": "No open loan.",
-      "confirm": "Assign",
-      "created": "Repayment recorded."
+      "confirm": "Record",
+      "created": "Repayment recorded.",
+      "remaining": "{{amount}} left"
     },
     "linkedTransaction": "Linked to {{name}}'s loan",
     "actions": {
@@ -805,10 +824,11 @@
       "rateNegative": "The rate cannot be negative.",
       "linkedAccount": "The cash account is required.",
       "lentAt": "The lending date is required.",
-      "plan": "Provide a duration or a monthly payment, but not both.",
+      "plan": "Enter a duration or a monthly payment.",
       "simulation": "This forecast could not be computed.",
       "amount": "The amount must be greater than zero.",
-      "paidOn": "The date is required."
+      "paidOn": "The date is required.",
+      "noteTooLong": "{{max}} characters at most."
     },
     "row": {
       "repaid": "{{pct}} repaid",
@@ -826,6 +846,10 @@
       "title": "Capital left",
       "planned": "Planned",
       "plannedDuration": "Planned term"
+    },
+    "cashLeg": {
+      "into": "The money arrives in {{account}}",
+      "intoLinked": "The money arrives in the linked account"
     }
   },
   "scpi": {
@@ -841,17 +865,17 @@
     "withdrawalPrice": "Withdrawal price",
     "subscriptionHint": "Shown beside the balance, never as the balance. Entry fees sit in this price.",
     "corumFundCode": "CORUM fund code",
-    "corumFundHint": "Optional. A CORUM sync links its funds on its own; type a code only to force a link.",
+    "corumFundHint": "A CORUM sync links its funds on its own; type a code only to force a link.",
     "sofidyFundCode": "Sofidy fund code",
-    "sofidyFundHint": "Optional. A Sofidy sync links its funds on its own; type a code only to force a link.",
+    "sofidyFundHint": "A Sofidy sync links its funds on its own; type a code only to force a link.",
     "louveFundCode": "Louve Invest fund code",
-    "louveFundHint": "Optional. The Louve Invest sync links its funds by itself; only type a code (for example aurore) to force a link.",
+    "louveFundHint": "The Louve Invest sync links its funds by itself; only type a code (for example aurore) to force a link.",
     "dividendPolicy": "Dividends",
     "cash": "Paid out",
     "reinvest": "Reinvested",
     "jouissanceDate": "Enjoyment date",
     "annualDistribution": "Annual distribution per share (€)",
-    "annualDistributionHint": "Optional, but the amount and the frequency go together: both, or neither. Used to estimate upcoming payments. Reinvested amounts stay out of the budget.",
+    "annualDistributionHint": "The amount and the frequency go together: both, or neither. Used to estimate upcoming payments. Reinvested amounts stay out of the budget.",
     "distributionFrequency": "Distribution frequency",
     "frequencyMonthly": "Monthly",
     "frequencyQuarterly": "Quarterly",
@@ -893,7 +917,16 @@
     "seenFundHint": "Fills the name and the fund code, so the next sync updates this account.",
     "seenFundIgnored": "ignored — picking it syncs it again",
     "editPosition": "Edit the position",
-    "annualDistributionPerShare": "Annual distribution per share"
+    "annualDistributionPerShare": "Annual distribution per share",
+    "noPosition": "No position recorded for this account.",
+    "addPosition": "Add the position",
+    "validation": {
+      "shareCount": "Enter a number of shares of zero or more.",
+      "frequencyRequired": "Choose how often this distribution is paid.",
+      "distributionRequired": "Enter the amount paid per share.",
+      "isin": "An ISIN has 12 characters.",
+      "codeTooLong": "{{max}} characters at most."
+    }
   },
   "debt": {
     "borrowedAmount": "Borrowed amount",
@@ -972,8 +1005,8 @@
     "capitalInvested": "Capital invested",
     "avgBuyIn": "Avg buy-in",
     "totalInvested": "Total invested",
-    "quantitySyncedHint": "Quantity comes from the on-chain / exchange sync and can't be edited here.",
-    "costBasisHint": "Set your real cost basis so gain/loss reflects what you actually invested — editing one field updates the other.",
+    "quantitySyncedHint": "The quantity comes from the wallet or exchange sync: correct it there.",
+    "costBasisHint": "What you really paid, so the gain is right. Filling in one works out the other.",
     "quantityInvalid": "Enter a quantity greater than zero.",
     "costBasisInvalid": "Cost basis can't be negative.",
     "editTitle": "Edit {{ticker}}",
@@ -1533,7 +1566,6 @@
   "addAccount": {
     "title": "Add account",
     "searchPlaceholder": "Search for an institution",
-    "manual": "Manual",
     "desc": {
       "banks": "Connect your banks via OAuth",
       "exchanges": "Binance, Kraken, Meria, OKX",
@@ -1585,7 +1617,8 @@
       "none": "No new account for now. Any still being imported will appear in Accounts once synced.",
       "show": "Show {{name}}",
       "done": "Done"
-    }
+    },
+    "loanTermsFailed": "The loan was created, but its terms were not saved: enter them from its page."
   },
   "sync": {
     "failure": {
@@ -3941,7 +3974,6 @@
     "importCsv": "Import CSV",
     "title": "Import transactions from CSV",
     "uploadHint": "Drag & drop a CSV file here, or choose one",
-    "chooseFile": "Choose a file",
     "mapColumns": "Map columns",
     "delimiter": "Delimiter",
     "delimiterComma": "Comma (,)",
@@ -3950,14 +3982,9 @@
     "decimal": "Decimal separator",
     "dateFormat": "Date format",
     "feesIncluded": "Fees are already included in the amount",
-    "preview": "Preview",
-    "rowsTotal": "{{count}} rows",
     "none": "— none —",
     "back": "Back",
     "import": "Import",
-    "rowsImported": "{{count}} transactions imported",
-    "rowsSkipped": "{{count}} rows skipped",
-    "rowsDuplicate": "{{count}} lines already in the account, left out",
     "invertSign": "Outflows are positive in this file (flip every amount)",
     "cashHint": "Map either one signed amount column, or the debit and credit columns.",
     "rowLabel": "Row {{row}}",
@@ -3974,7 +4001,18 @@
       "description": "Label",
       "debit": "Debit",
       "credit": "Credit"
-    }
+    },
+    "file": "CSV file",
+    "previewTitle": "Preview, {{rows}}",
+    "options": "Reading the file",
+    "rowsTotal_one": "{{count}} row",
+    "rowsTotal_other": "{{count}} rows",
+    "rowsImported_one": "{{count}} transaction imported",
+    "rowsImported_other": "{{count}} transactions imported",
+    "rowsSkipped_one": "{{count}} row skipped",
+    "rowsSkipped_other": "{{count}} rows skipped",
+    "rowsDuplicate_one": "{{count}} line already in the account, left out",
+    "rowsDuplicate_other": "{{count}} lines already in the account, left out"
   },
   "realized": {
     "title": "Realized gains",
@@ -4007,7 +4045,6 @@
       "propertyType": "Property type",
       "category": "Category",
       "description": "Description",
-      "choose": "Choose…",
       "unknown": "Not set",
       "address": "Address",
       "street": "Street address",
@@ -4022,7 +4059,6 @@
       "bedrooms": "Bedrooms",
       "constructionYear": "Year built",
       "energyClass": "Energy rating (DPE)",
-      "details": "Details",
       "floorNumber": "Floor",
       "floorsTotal": "Floors in building",
       "hasElevator": "Lift",
@@ -4045,7 +4081,8 @@
       "createTitle": "Describe the property",
       "intro": "Fill in the type, living area and address to enable automatic valuation.",
       "saveError": "Could not save the property",
-      "bathrooms": "Bathrooms"
+      "bathrooms": "Bathrooms",
+      "categoryNone": "Not specified"
     },
     "details": {
       "title": "Characteristics",
@@ -4092,7 +4129,9 @@
         "PROVIDER_UNAVAILABLE": "The data service is temporarily unavailable. The previous value is kept."
       },
       "lastValued": "Last estimated on {{date}}",
-      "applied": "The property's value has been updated."
+      "applied": "The property's value has been updated.",
+      "never": "Not estimated yet",
+      "estimateNow": "Estimate"
     },
     "financing": {
       "title": "Financing",
@@ -4151,9 +4190,22 @@
       "addressHint": "The address locates the municipality and is what makes automatic valuation possible.",
       "feesHint": "Fees make up the total cost: gain is measured against that, not against the purchase price alone.",
       "notEstimable": "This property type has no reliable price per m², so its value stays manually entered.",
-      "error": "Could not create the property"
+      "error": "Could not create the property",
+      "steps": {
+        "kind": "The property",
+        "place": "Address and area",
+        "cost": "Purchase price"
+      }
     },
-    "estimatedValue": "Estimated value"
+    "estimatedValue": "Estimated value",
+    "validation": {
+      "kindRequired": "Choose the kind of property.",
+      "surfaceRequired": "Enter the living area: the estimate needs it.",
+      "addressRequired": "Enter the address: the estimate needs it.",
+      "purchasePrice": "Enter the purchase price, even a rough one.",
+      "wholeNumber": "Enter a whole number between {{min}} and {{max}}.",
+      "tooLong": "{{max}} characters at most."
+    }
   },
   "export": {
     "sheet": {

@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { PencilSimple } from '@phosphor-icons/react'
+import { PencilSimple, Plus } from '@phosphor-icons/react'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { Text } from '@astryxdesign/core/Text'
-import { PropertyMetadataForm } from './PropertyMetadataForm'
+import { EditPropertyDialog } from './EditPropertyDialog'
 import { PropertyValuationCard } from './PropertyValuationCard'
 import { PropertyFinancingCard } from './PropertyFinancingCard'
 import { OwnershipEditor } from './OwnershipEditor'
@@ -49,24 +49,33 @@ export function PropertyDetailSection({ account }: PropertyDetailSectionProps) {
     return null
   }
 
-  if (!metadata || editing) {
+  // One dialog for describing the property the first time and for editing it later, the fields the
+  // add dialog asked in the same words.
+  const dialog = (
+    <EditPropertyDialog
+      accountId={account.id}
+      accountName={account.name}
+      metadata={metadata}
+      open={isOwner && editing}
+      onClose={() => setEditing(false)}
+    />
+  )
+
+  if (!metadata) {
     return (
       <Card padding={5}>
-        <div className="flex flex-col gap-1">
-          <Heading level={2}>{metadata ? t('property.form.editTitle') : t('property.form.createTitle')}</Heading>
-          {!metadata && <Text type="supporting" color="secondary">{t('property.form.intro')}</Text>}
-        </div>
-        <div className="mt-4">
-          {/* Keyed on the metadata identity so reopening the form remounts it with fresh
-              defaults, rather than syncing state in an effect. */}
-          <PropertyMetadataForm
-            key={metadata ? `edit-${account.id}` : `create-${account.id}`}
-            accountId={account.id}
-            metadata={metadata}
-            onSaved={() => setEditing(false)}
-            onCancel={metadata ? () => setEditing(false) : undefined}
+        <div className="flex flex-col items-start gap-3">
+          {/* The card's title is the one it keeps once described; the action says what to do. */}
+          <Heading level={2}>{t('property.details.title')}</Heading>
+          <Text type="supporting" color="secondary">{t('property.form.intro')}</Text>
+          <Button
+            label={t('property.form.createTitle')}
+            variant="primary"
+            icon={<Icon icon={Plus} />}
+            onClick={() => setEditing(true)}
           />
         </div>
+        {dialog}
       </Card>
     )
   }
@@ -136,6 +145,7 @@ export function PropertyDetailSection({ account }: PropertyDetailSectionProps) {
       </Card>
 
       <OwnershipEditor accountId={account.id} canEdit={isOwner} />
+      {dialog}
     </div>
   )
 }

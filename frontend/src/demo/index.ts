@@ -1,5 +1,6 @@
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import type {
+  Account,
   CicSessionStatus,
   DeletedAccount,
   PeerLoanDetail,
@@ -13,6 +14,9 @@ import type {
   PeerLoanSimulationResponse,
   PeerLoanTermsRequest,
   PreciousMetalProduct,
+  PropertyKind,
+  RealEstateMetadata,
+  RealEstateMetadataRequest,
   ScpiPosition,
   ScpiPositionRequest,
 } from '@/types/api'
@@ -386,46 +390,102 @@ handlers.set(key('PUT', '/accounts/display-order'), (config) => {
 // SCPI funds seen by a sync: the demo has no CORUM/Sofidy/Louve Invest connection.
 handlers.set(key('GET', '/scpi/funds'), () => [])
 
-// Account CRUD
-for (const account of mockAccounts.filter(account => account.type === 'SCPI')) {
-  handlers.set(key('PUT', `/accounts/${account.id}/scpi`), config => {
-    const data: ScpiPositionRequest = JSON.parse(config.data || '{}')
-    const current = _demoAccounts.find(a => a.id === account.id)!
-    const withdrawalValue = data.withdrawalPriceEur == null ? null : data.shareCount * data.withdrawalPriceEur
-    const scpi: ScpiPosition = {
-      isin: data.isin?.trim() || null,
-      managementCompany: data.managementCompany?.trim() || null,
-      corumFundCode: data.corumFundCode == null ? current.scpi?.corumFundCode ?? null : data.corumFundCode.trim() || null,
-      sofidyFundCode: data.sofidyFundCode == null ? current.scpi?.sofidyFundCode ?? null : data.sofidyFundCode.trim() || null,
-      louveFundCode: data.louveFundCode == null ? current.scpi?.louveFundCode ?? null : data.louveFundCode.trim() || null,
-      shareCount: data.shareCount,
-      subscriptionPriceEur: data.subscriptionPriceEur ?? null,
-      withdrawalPriceEur: data.withdrawalPriceEur ?? null,
-      withdrawalValueEur: withdrawalValue,
-      dividendPolicy: data.dividendPolicy ?? 'CASH',
-      jouissanceDate: data.jouissanceDate ?? null,
-      // Fund-code rule: a missing field leaves the stored value.
-      // Null clears, because a number has no blank string the way a fund code does.
-      annualDistributionPerShareEur: data.annualDistributionPerShareEur === undefined
-        ? current.scpi?.annualDistributionPerShareEur ?? null
-        : data.annualDistributionPerShareEur,
-      distributionFrequency: data.distributionFrequency === undefined
-        ? current.scpi?.distributionFrequency ?? null
-        : data.distributionFrequency,
-      valuationStatus: withdrawalValue == null ? 'PRICE_INCOMPLETE' : 'OK',
-    }
-    _demoAccounts = _demoAccounts.map(a => a.id === account.id ? {
-      ...a, scpi,
-      currentBalance: withdrawalValue ?? a.currentBalance,
-      currentBalanceEur: withdrawalValue ?? a.currentBalanceEur,
-    } : a)
-    return scpi
-  })
-}
+const DEMO_PROPERTY_KINDS: readonly string[] = ['HOUSE', 'APARTMENT', 'BUILDING', 'LAND', 'PARKING', 'COMMERCIAL'] satisfies PropertyKind[]
 
+// A property's description, the fixture's or one added by hand, is kept until reload. The demo
+// geocodes nothing: an address it has not seen before stays without its INSEE code.
+handlers.set(key('PUT', '/accounts/:id/real-estate'), (config, { id }) => {
+  const data: RealEstateMetadataRequest = JSON.parse(config.data || '{}')
+  const current = _demoAccounts.find(a => a.id === Number(id) && a.type === 'REAL_ESTATE') ?? demoAccountNotFound()
+  const previous = current.realEstate
+  const samePlace = previous != null
+    && previous.address === (data.address ?? null)
+    && previous.postalCode === (data.postalCode ?? null)
+    && previous.city === (data.city ?? null)
+  const fees = (data.agencyFees ?? 0) + (data.notaryFees ?? 0) + (data.worksCost ?? 0)
+  const realEstate: RealEstateMetadata = {
+    purchasePrice: data.purchasePrice,
+    purchaseDate: data.purchaseDate ?? null,
+    agencyFees: data.agencyFees ?? null,
+    notaryFees: data.notaryFees ?? null,
+    worksCost: data.worksCost ?? null,
+    costBasis: data.purchasePrice + fees,
+    propertyType: data.propertyType ?? null,
+    propertyKind: DEMO_PROPERTY_KINDS.includes(data.propertyType ?? '') ? data.propertyType as PropertyKind : null,
+    category: data.category ?? null,
+    description: data.description ?? null,
+    address: data.address ?? null,
+    postalCode: data.postalCode ?? null,
+    city: data.city ?? null,
+    country: data.country ?? 'FR',
+    inseeCode: samePlace ? previous.inseeCode : null,
+    latitude: samePlace ? previous.latitude : null,
+    longitude: samePlace ? previous.longitude : null,
+    geocodeScore: samePlace ? previous.geocodeScore : null,
+    geocodedAt: samePlace ? previous.geocodedAt : null,
+    surfaceArea: data.surfaceArea ?? null,
+    landArea: data.landArea ?? null,
+    constructionYear: data.constructionYear ?? null,
+    rooms: data.rooms ?? null,
+    bedrooms: data.bedrooms ?? null,
+    bathrooms: data.bathrooms ?? null,
+    floorNumber: data.floorNumber ?? null,
+    floorsTotal: data.floorsTotal ?? null,
+    hasElevator: data.hasElevator ?? null,
+    garageCount: data.garageCount ?? null,
+    parkingCount: data.parkingCount ?? null,
+    hasGarden: data.hasGarden ?? null,
+    hasTerrace: data.hasTerrace ?? null,
+    hasBalcony: data.hasBalcony ?? null,
+    energyClass: data.energyClass ?? null,
+    valuationMode: data.valuationMode ?? 'ESTIMATED',
+    lastValuedAt: previous?.lastValuedAt ?? null,
+    rentalIncome: data.rentalIncome ?? null,
+  }
+  _demoAccounts = _demoAccounts.map(a => a.id === current.id ? { ...a, realEstate } : a)
+  return realEstate
+})
+
+// Account CRUD. Any SCPI account, the fixture's or one added by hand, takes a position.
+handlers.set(key('PUT', '/accounts/:id/scpi'), (config, { id }) => {
+  const data: ScpiPositionRequest = JSON.parse(config.data || '{}')
+  const current = _demoAccounts.find(a => a.id === Number(id) && a.type === 'SCPI')
+  if (!current) return {}
+  const withdrawalValue = data.withdrawalPriceEur == null ? null : data.shareCount * data.withdrawalPriceEur
+  const scpi: ScpiPosition = {
+    isin: data.isin?.trim() || null,
+    managementCompany: data.managementCompany?.trim() || null,
+    corumFundCode: data.corumFundCode == null ? current.scpi?.corumFundCode ?? null : data.corumFundCode.trim() || null,
+    sofidyFundCode: data.sofidyFundCode == null ? current.scpi?.sofidyFundCode ?? null : data.sofidyFundCode.trim() || null,
+    louveFundCode: data.louveFundCode == null ? current.scpi?.louveFundCode ?? null : data.louveFundCode.trim() || null,
+    shareCount: data.shareCount,
+    subscriptionPriceEur: data.subscriptionPriceEur ?? null,
+    withdrawalPriceEur: data.withdrawalPriceEur ?? null,
+    withdrawalValueEur: withdrawalValue,
+    dividendPolicy: data.dividendPolicy ?? 'CASH',
+    jouissanceDate: data.jouissanceDate ?? null,
+    // Fund-code rule: a missing field leaves the stored value.
+    // Null clears, because a number has no blank string the way a fund code does.
+    annualDistributionPerShareEur: data.annualDistributionPerShareEur === undefined
+      ? current.scpi?.annualDistributionPerShareEur ?? null
+      : data.annualDistributionPerShareEur,
+    distributionFrequency: data.distributionFrequency === undefined
+      ? current.scpi?.distributionFrequency ?? null
+      : data.distributionFrequency,
+    valuationStatus: withdrawalValue == null ? 'PRICE_INCOMPLETE' : 'OK',
+  }
+  _demoAccounts = _demoAccounts.map(a => a.id === current.id ? {
+    ...a, scpi,
+    currentBalance: withdrawalValue ?? a.currentBalance,
+    currentBalanceEur: withdrawalValue ?? a.currentBalanceEur,
+  } : a)
+  return scpi
+})
+
+// An account made by hand joins the list, so the page the form opens next can read it back.
 handlers.set(key('POST', '/accounts'), (config) => {
   const body = JSON.parse(config.data || '{}')
-  return {
+  const account = {
     id: Date.now(),
     name: body.name ?? 'New Account',
     type: body.type ?? 'CHECKING',
@@ -437,8 +497,14 @@ handlers.set(key('POST', '/accounts'), (config) => {
     isManual: body.isManual ?? true,
     color: body.color ?? '#6366f1',
     ticker: body.ticker ?? null,
+    logoUrl: null,
+    logoKey: null,
     createdAt: new Date().toISOString(),
-  }
+    isOwner: true,
+    hidden: false,
+  } as Account
+  _demoAccounts = [..._demoAccounts, account]
+  return account
 })
 handlers.set(key('PUT', '/accounts/1'), (config) => {
   const body = JSON.parse(config.data || '{}')
@@ -599,8 +665,15 @@ function demoTransactionById(transactionId: number) {
     .find((transaction) => transaction.id === transactionId)
 }
 
+/** The server's answer to an account it does not hold, thrown so the adapter rejects with it. */
+function demoAccountNotFound(): never {
+  throw Object.assign(new Error('Account not found'), { response: { status: 404, data: { message: 'Account not found' } } })
+}
+
+// An id the demo does not hold answers as the server does, with a 404: an account added by hand
+// is gone after a reload, and its page said "Autre, NaN €" from an empty object.
 handlers.set(key('GET', '/accounts/:id'), (_config, { id }) =>
-  _demoAccounts.find((account) => account.id === Number(id)) ?? {})
+  _demoAccounts.find((candidate) => candidate.id === Number(id)) ?? demoAccountNotFound())
 
 handlers.set(key('GET', '/accounts/:id/peer-loan'), (_config, { id }) =>
   demoPeerLoanDetail(Number(id)))
@@ -913,6 +986,10 @@ handlers.set(key('GET', '/prices/:ticker/intraday'), (_config, { ticker }) => {
   })
 })
 
+// An account the demo did not ship (one added by hand) has no ledger yet: an empty list, not
+// the adapter's {} fallback, which the ledger cannot iterate.
+handlers.set(key('GET', '/accounts/:id/transactions'), () => [])
+
 // Account details: transactions for all accounts
 for (let i = 1; i <= mockAccounts.length; i++) {
   handlers.set(key('GET', `/accounts/${i}/transactions`), (config) =>
@@ -1189,6 +1266,26 @@ handlers.set(key('GET', '/real-estate/summary'), () => ({
       endDate: demoMortgage.debt!.endDate,
     }],
   }],
+}))
+
+// A property added by hand has no price data in the demo: the estimate says its source is out of
+// reach, which is the truth here, rather than an error the member could not act on.
+handlers.set(key('POST', '/accounts/:id/valuation/refresh'), () => ({
+  status: 'PROVIDER_UNAVAILABLE',
+  mode: 'ESTIMATED',
+  appliedToBalance: false,
+  estimatedValue: null,
+  lowValue: null,
+  highValue: null,
+  pricePerSqm: null,
+  sampleSize: null,
+  confidence: null,
+  sourceYear: null,
+  provider: null,
+  scale: null,
+  valuedAt: null,
+  reindexRatio: null,
+  adjustments: [],
 }))
 
 handlers.set(key('POST', '/accounts/11/valuation/refresh'), () => ({

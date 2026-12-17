@@ -39,6 +39,19 @@ export function parseAmount(value: string | null | undefined): number {
   return parseFloat(normalizeDecimal(value))
 }
 
+/**
+ * A stored number as a field shows it for editing: the locale's decimal separator, no grouping
+ * (a typed space is dropped as it comes), up to 8 decimals (a small crypto price) and never an
+ * exponent, so that `parseAmount` reads it back as the same number. The minus is a plain hyphen:
+ * some locales write U+2212, which the numeric fields drop.
+ */
+export function editableAmount(value: number | null | undefined, locale: string): string {
+  if (value == null || !Number.isFinite(value)) return ''
+  const digits = getCachedNumberFormat(locale, 'editable', { useGrouping: false, maximumFractionDigits: 8 })
+    .format(Math.abs(value))
+  return value < 0 && digits !== '0' ? `-${digits}` : digits
+}
+
 export function getLocale(): string {
   try {
     // <html lang> is kept in sync with the active i18next language (see i18n/index.ts).

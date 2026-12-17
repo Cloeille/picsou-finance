@@ -112,14 +112,12 @@ describe('ReportConnectorIssueButton', () => {
     useAppStore.setState({ demoMode: false, desktopMode: false })
   })
 
-  it('previews the exact prefilled text, uses foreground ink, and keeps the dialog open on link click', () => {
+  it('previews the exact prefilled text and keeps the dialog open on link click', () => {
     useAppStore.setState({ desktopMode: true })
 
     render(<ReportConnectorIssueButton connectorId="amundi" errorCode="UPSTREAM_FORMAT_CHANGED" />)
 
-    const trigger = screen.getByRole('button', { name: 'sync.reportProblem.action' })
-    expect(trigger).toHaveClass('text-foreground', 'bg-background')
-    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'sync.reportProblem.action' }))
 
     const titlePreview = screen.getByTestId('connector-report-title').textContent ?? ''
     const bodyPreview = screen.getByTestId('connector-report-body').textContent ?? ''

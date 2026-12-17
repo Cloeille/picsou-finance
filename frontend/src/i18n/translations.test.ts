@@ -21,6 +21,15 @@ async function translatorFor(lng: keyof typeof resources) {
 }
 
 describe('translations', () => {
+  // French puts a space before ? ! : ; and inside « », and that space must not break: a lone
+  // « ? » or « : » at the start of a line reads as a typo (the 375 px consent title showed one).
+  it('fr never lets its punctuation start a line', () => {
+    const offenders = Object.entries(flatten(fr)).filter(
+      ([, value]) => typeof value === 'string' && /( [?!:;»]|« )/.test(value),
+    )
+    expect(offenders.map(([key]) => key)).toEqual([])
+  })
+
   it.each([
     ['fr', '1 autre objectif', '2 autres objectifs'],
     ['en', '1 other goal', '2 other goals'],

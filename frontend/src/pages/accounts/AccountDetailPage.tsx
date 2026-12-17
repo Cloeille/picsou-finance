@@ -38,7 +38,7 @@ import {
   useOpenPeerLoans,
   usePeerLoan,
 } from '@/features/peer-loans/hooks'
-import { extractErrorMessage, formatApiError, getErrorCode } from '@/lib/errors'
+import { formatApiError, getErrorCode, getErrorStatus } from '@/lib/errors'
 import { OwnershipEditor } from '@/components/property/OwnershipEditor'
 import { SavingsConfigSection } from '@/features/savings/SavingsConfigSection'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
@@ -90,7 +90,7 @@ export function AccountDetailPage() {
   const hasValidAccountId = Number.isFinite(accountId) && accountId > 0
   const activeSavingsTab = searchParams.get('tab') === 'config' ? 'config' : 'overview'
 
-  const { data: account, isLoading, isError, refetch } = useAccount(accountId)
+  const { data: account, isLoading, isError, error, refetch } = useAccount(accountId)
   const showHoldings = account ? HOLDING_ACCOUNT_TYPES.includes(account.type) : false
   const { data: accounts } = useAccounts()
   const updateAccount = useUpdateAccount()
@@ -133,6 +133,7 @@ export function AccountDetailPage() {
 
   const [showHistory, setShowHistory] = useState(false)
   const [showEditForm, setShowEditForm] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [showAddTx, setShowAddTx] = useState(false)
   const { data: deletionImpact } = useAccountDeletionImpact(showDeleteConfirm ? accountId : null)
@@ -170,6 +171,7 @@ export function AccountDetailPage() {
 
   async function handleEditSubmit(data: AccountFormData) {
     if (!account) return
+    setEditError(null)
     const request: AccountRequest = {
       name: data.name,
       type: data.type,
@@ -203,7 +205,8 @@ export function AccountDetailPage() {
       }
       setShowEditForm(false)
     } catch (err) {
-      toast.error(
+      // Said in the form, which stays open with the edits, so the member can retry.
+      setEditError(
         getErrorCode(err) === 'ACCOUNT_TAKE_OVER_UNSUPPORTED'
           ? t('accounts.takeOverUnsupported')
           : formatApiError(err, t),
@@ -244,6 +247,7 @@ export function AccountDetailPage() {
     setPrevAccountId(accountId)
     setShowHistory(false)
     setShowEditForm(false)
+    setEditError(null)
     setShowDeleteConfirm(false)
     setDeleteAccountError(null)
     setSelectedTicker(null)
@@ -295,12 +299,15 @@ export function AccountDetailPage() {
   )
 
   if (!account && !isLoading) {
+    // A 404 is an account that is gone (deleted, or never this member's): trying again would not
+    // bring it back, so it is said as missing, without the retry a failed load gets.
+    const failed = isError && getErrorStatus(error) !== 404
     return (
       <div className="space-y-4">
         <PageHeader title={t('accounts.title')} back={{ to: '/accounts' }} />
         <ErrorState
-          message={isError ? t('common.error') : t('common.notFound')}
-          onRetry={isError ? () => void refetch() : undefined}
+          message={failed ? t('common.error') : t('common.notFound')}
+          onRetry={failed ? () => void refetch() : undefined}
         />
       </div>
     )
@@ -768,16 +775,12 @@ export function AccountDetailPage() {
         onOpenChange={(open) => { if (!open) setPeerLoanTx(null) }}
         transaction={peerLoanTx}
         loading={createPeerLoan.isPending}
+        // A refusal rejects into the dialog, which says it and stays open.
         onSubmit={async (data) => {
-          try {
-            const created = await createPeerLoan.mutateAsync(data)
-            toast.success(t('peerLoan.fromTransaction.created'))
-            setPeerLoanTx(null)
-            navigate(`/accounts/${created.accountId}`, { state: buildBackState(location) })
-          } catch (err) {
-            toast.error(extractErrorMessage(err, t('common.error')))
-            throw err
-          }
+          const created = await createPeerLoan.mutateAsync(data)
+          toast.success(t('peerLoan.fromTransaction.created'))
+          setPeerLoanTx(null)
+          navigate(`/accounts/${created.accountId}`, { state: buildBackState(location) })
         }}
       />
 
@@ -788,15 +791,10 @@ export function AccountDetailPage() {
         loans={openLoans.data ?? []}
         loading={assignRepayment.isPending}
         onSubmit={async (loanAccountId, data) => {
-          try {
-            await assignRepayment.mutateAsync({ accountId: loanAccountId, data })
-            toast.success(t('peerLoan.assignRepayment.created'))
-            setRepaymentTx(null)
-            navigate(`/accounts/${loanAccountId}`, { state: buildBackState(location) })
-          } catch (err) {
-            toast.error(extractErrorMessage(err, t('common.error')))
-            throw err
-          }
+          await assignRepayment.mutateAsync({ accountId: loanAccountId, data })
+          toast.success(t('peerLoan.assignRepayment.created'))
+          setRepaymentTx(null)
+          navigate(`/accounts/${loanAccountId}`, { state: buildBackState(location) })
         }}
       />
 
@@ -813,8 +811,12 @@ export function AccountDetailPage() {
       <AccountForm
         key={account?.id}
         open={showEditForm}
-        onOpenChange={setShowEditForm}
+        onOpenChange={(next) => {
+          setShowEditForm(next)
+          setEditError(null)
+        }}
         onSubmit={handleEditSubmit}
+        error={editError}
         defaultValues={editDefaultValues}
         canTakeOver={account?.canTakeOver}
         accounts={accounts}

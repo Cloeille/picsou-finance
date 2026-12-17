@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LinkedIdentity, SignInMethods } from '@/features/sso/api'
 import en from '@/i18n/locales/en.json'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 // Real-English lookup: a wrong key path fails the assertion instead of echoing the key.
 vi.mock('react-i18next', () => ({
@@ -89,7 +90,7 @@ describe('SignInMethodsCard', () => {
 
     expect(onAction.mock.calls).toEqual([['remove-password'], ['unlink-1'], ['link']])
     expect(screen.getByText('alice@example.com')).toBeInTheDocument()
-    expect(screen.getByText(new RegExp(`^${text('lastSignIn')}:`))).toBeInTheDocument()
+    expect(screen.getByText(new RegExp(`^${escapeRegExp(text('lastSignIn'))}:`))).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: text('setPassword') })).not.toBeInTheDocument()
     expect(screen.queryByText(text('turnOffHint'))).not.toBeInTheDocument()
     expect(screen.queryByText(text('adminGroupNote'))).not.toBeInTheDocument()

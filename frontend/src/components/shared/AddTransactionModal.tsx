@@ -1,25 +1,32 @@
-import { useState } from 'react'
-import { NativeSelect } from '@/components/shared/NativeSelect'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { NumericInput } from '@/components/shared/NumericInput'
-import { DateInput } from '@/components/shared/DateInput'
-import { Label } from '@/components/ui/label'
-import { localeFromLanguage, parseAmount, toLocalIsoDate } from '@/lib/utils'
+import { Button } from '@astryxdesign/core/Button'
+import { DateInput } from '@astryxdesign/core/DateInput'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import type { ISODateString } from '@astryxdesign/core/utils'
+import { DialogForm } from '@/components/shared/DialogForm'
+import { NumericField } from '@/components/shared/NumericInput'
+import { editableAmount, localeFromLanguage, parseAmount, toLocalIsoDate } from '@/lib/utils'
 import { formatCurrencyUnmasked } from '@/lib/money'
 import { extractErrorMessage } from '@/lib/errors'
-import { CircleNotch } from '@phosphor-icons/react'
 import type { AccountType, TransactionRequest } from '@/types/api'
 import { INVESTMENT_ACCOUNT_TYPES } from '@/lib/constants'
 import { useHoldingsWithLivePrices, usePreciousMetals } from '@/features/accounts/hooks'
 import { useCategories } from '@/features/budget/hooks'
-
-const SELECT_CLS =
-  'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm'
+import { categoryOptions } from '@/pages/budget/operations'
 
 type InitialValues = TransactionRequest & { id?: number }
+
+/** The Selector's value for "no category": Astryx options need a value, and no id is empty. */
+const NO_CATEGORY = 'none'
+
+type FieldErrors = Partial<Record<'date' | 'ticker' | 'quantity' | 'price' | 'fees' | 'description' | 'amount', string>>
+
+const errorStatus = (message: string | undefined) => (message ? { type: 'error' as const, message } : undefined)
 
 interface AddTransactionModalProps {
   open: boolean
@@ -32,26 +39,19 @@ interface AddTransactionModalProps {
 }
 
 export function AddTransactionModal({ open, onOpenChange, initialValues, ...rest }: AddTransactionModalProps) {
-  const { t } = useTranslation()
-
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{initialValues ? t('accounts.editTransaction') : t('accounts.addTransaction')}</DialogTitle>
-        </DialogHeader>
-        {/* Remount a fresh form each time the dialog opens (key changes per
-            edited transaction) so initial state derives straight from
-            `initialValues` — no populate/reset effect needed. */}
-        {open && (
-          <TransactionForm
-            key={initialValues?.id ?? 'new'}
-            onOpenChange={onOpenChange}
-            initialValues={initialValues}
-            {...rest}
-          />
-        )}
-      </DialogContent>
+    <Dialog isOpen={open} onOpenChange={onOpenChange} width={520} padding={6} purpose="form">
+      {/* Remount a fresh form each time the dialog opens (key changes per
+          edited transaction) so initial state derives straight from
+          `initialValues` — no populate/reset effect needed. */}
+      {open && (
+        <TransactionForm
+          key={initialValues?.id ?? 'new'}
+          onOpenChange={onOpenChange}
+          initialValues={initialValues}
+          {...rest}
+        />
+      )}
     </Dialog>
   )
 }
@@ -85,27 +85,32 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
   const [description, setDescription] = useState(() => (!isInvestmentTx ? (initialValues?.description ?? '') : ''))
   const [categoryId, setCategoryId] = useState<number | ''>(() => initialValues?.categoryId ?? '')
   const [error, setError] = useState<string | null>(null)
+  // Each mistake shows on its own field, and clears as soon as that field changes.
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const clearError = (field: keyof FieldErrors) =>
+    setFieldErrors(prev => (prev[field] ? { ...prev, [field]: undefined } : prev))
 
   // Cash fields
   const [txDirection, setTxDirection] = useState<'deposit' | 'withdrawal'>(() =>
     !isInvestmentTx && initialValues?.amount != null && Number(initialValues.amount) < 0 ? 'withdrawal' : 'deposit'
   )
   const [cashAmount, setCashAmount] = useState(() =>
-    !isInvestmentTx && initialValues?.amount != null ? String(Math.abs(Number(initialValues.amount))) : ''
+    !isInvestmentTx && initialValues?.amount != null ? editableAmount(Math.abs(Number(initialValues.amount)), locale) : ''
   )
 
   // Investment fields
   const [investType, setInvestType] = useState<'BUY' | 'SELL'>(() => (isInvestmentTx ? (initialValues!.txType as 'BUY' | 'SELL') : 'BUY'))
   const [ticker, setTicker] = useState(() => (isInvestmentTx ? (initialValues?.ticker ?? '') : ''))
   const [name, setName] = useState(() => (isInvestmentTx ? (initialValues?.name ?? '') : ''))
-  const [quantity, setQuantity] = useState(() => (isInvestmentTx && initialValues?.quantity != null ? String(initialValues.quantity) : ''))
-  const [pricePerUnit, setPricePerUnit] = useState(() => (isInvestmentTx && initialValues?.pricePerUnit != null ? String(initialValues.pricePerUnit) : ''))
-  const [fees, setFees] = useState(() => (isInvestmentTx && initialValues?.fees != null ? String(initialValues.fees) : ''))
+  const [quantity, setQuantity] = useState(() => (isInvestmentTx && initialValues?.quantity != null ? editableAmount(initialValues.quantity, locale) : ''))
+  const [pricePerUnit, setPricePerUnit] = useState(() => (isInvestmentTx && initialValues?.pricePerUnit != null ? editableAmount(initialValues.pricePerUnit, locale) : ''))
+  const [fees, setFees] = useState(() => (isInvestmentTx && initialValues?.fees != null ? editableAmount(initialValues.fees, locale) : ''))
 
   // Auto-fill the name from an existing holding when the ticker matches —
   // done in the change handler (not an effect) so it stays out of render.
   function handleTickerChange(value: string) {
     setTicker(value)
+    clearError('ticker')
     if (holdings && value) {
       const match = holdings.find(h => h.ticker.toUpperCase() === value.toUpperCase())
       if (match?.name) setName(match.name)
@@ -117,6 +122,7 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
   function handleProductChange(value: string) {
     const product = preciousMetals?.find(p => p.ticker === value)
     setTicker(value)
+    clearError('ticker')
     setName(product?.name ?? '')
   }
 
@@ -136,9 +142,44 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
     ? parseAmount(quantity) * parseAmount(pricePerUnit)
     : null
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
+  const products = useMemo<SelectorOptionType[]>(() => [
+    ...(preciousMetals ?? []).map(p => ({ value: p.ticker, label: p.name })),
+    ...(ticker.trim() !== '' && !selectedProduct ? [{ value: ticker, label: ticker }] : []),
+  ], [preciousMetals, selectedProduct, ticker])
+
+  const categoryChoices = useMemo<SelectorOptionType[]>(() => [
+    { value: NO_CATEGORY, label: t('budget.recurring.noCategory') },
+    { type: 'divider' },
+    ...categoryOptions(categories, t),
+  ], [categories, t])
+
+  /** What the fields say is wrong, before anything is sent: the browser's own checks are off. */
+  function validate(): FieldErrors {
+    const errors: FieldErrors = {}
+    if (!date) errors.date = t('accounts.transactionForm.dateRequired')
+    if (isInvestment) {
+      if (!ticker.trim()) {
+        errors.ticker = t(isPreciousMetals ? 'accounts.transactionForm.productRequired' : 'accounts.transactionForm.tickerRequired')
+      }
+      const qty = parseAmount(quantity)
+      if (!Number.isFinite(qty) || qty <= 0) errors.quantity = t('holdings.quantityInvalid')
+      const price = parseAmount(pricePerUnit)
+      if (!Number.isFinite(price) || price < 0) errors.price = t('accounts.transactionForm.priceInvalid')
+      // Empty fees are none; anything typed must read as a positive number.
+      if (fees.trim() !== '' && !(parseAmount(fees) >= 0)) errors.fees = t('accounts.transactionForm.feesInvalid')
+    } else {
+      if (!description.trim()) errors.description = t('accounts.transactionForm.descriptionRequired')
+      const raw = parseAmount(cashAmount)
+      if (!Number.isFinite(raw) || raw === 0) errors.amount = t('accounts.transactionForm.amountInvalid')
+    }
+    return errors
+  }
+
+  async function handleSubmit() {
     setError(null)
+    const errors = validate()
+    setFieldErrors(errors)
+    if (Object.values(errors).some(Boolean)) return
     let data: TransactionRequest
 
     if (isInvestment) {
@@ -166,7 +207,7 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
       const amount = txDirection === 'deposit' ? Math.abs(raw) : -Math.abs(raw)
       data = {
         date,
-        description,
+        description: description.trim(),
         amount,
         txType: txDirection === 'deposit' ? 'DEPOSIT' : 'WITHDRAWAL',
         categoryId: categoryId !== '' ? categoryId : undefined,
@@ -182,144 +223,145 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      {/* Date */}
-      <div className="space-y-1">
-        <Label>{t('accounts.transactionDate')}</Label>
-        <DateInput value={date} onChange={setDate} required />
-      </div>
+    <DialogForm
+      title={initialValues ? t('accounts.editTransaction') : t('accounts.addTransaction')}
+      onClose={() => onOpenChange(false)}
+      onSubmit={() => void handleSubmit()}
+      submitLabel={initialValues ? t('common.save') : t('common.create')}
+      submitting={isLoading}
+      error={error}
+    >
+      {isInvestment ? (
+        <SegmentedControl
+          label={t('accounts.transactionForm.side')}
+          value={investType}
+          onChange={value => setInvestType(value as 'BUY' | 'SELL')}
+          layout="fill"
+        >
+          <SegmentedControlItem value="BUY" label={t('accounts.buy')} />
+          <SegmentedControlItem value="SELL" label={t('accounts.sell')} />
+        </SegmentedControl>
+      ) : (
+        <SegmentedControl
+          label={t('accounts.transactionForm.direction')}
+          value={txDirection}
+          onChange={value => setTxDirection(value as 'deposit' | 'withdrawal')}
+          layout="fill"
+        >
+          <SegmentedControlItem value="deposit" label={t('accounts.deposit')} />
+          <SegmentedControlItem value="withdrawal" label={t('accounts.withdrawal')} />
+        </SegmentedControl>
+      )}
+
+      <DateInput
+        label={t('accounts.transactionDate')}
+        // The state holds the local calendar day, already in the YYYY-MM-DD shape Astryx reads.
+        value={(date || undefined) as ISODateString | undefined}
+        onChange={value => { setDate(value ?? ''); clearError('date') }}
+        status={errorStatus(fieldErrors.date)}
+        width="100%"
+      />
 
       {isInvestment ? (
         <>
-          {/* BUY / SELL toggle */}
-          <div className="flex gap-2">
-            {(['BUY', 'SELL'] as const).map(type => (
-              <Button
-                key={type}
-                type="button"
-                variant={investType === type ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => setInvestType(type)}
-              >
-                {type === 'BUY' ? t('accounts.buy') : t('accounts.sell')}
-              </Button>
-            ))}
-          </div>
           {isPreciousMetals ? (
-            <div className="space-y-1">
-              <Label>{t('accounts.preciousMetalProduct')}</Label>
-              <NativeSelect
-                aria-label={t('accounts.preciousMetalProduct')}
-                value={productValue}
-                onChange={e => handleProductChange(e.target.value)}
-                className={SELECT_CLS}
-                required
-              >
-                <option value="">
-                  {preciousMetals || catalogueFailed ? t('accounts.preciousMetalProductPlaceholder') : t('accounts.preciousMetalCatalogueLoading')}
-                </option>
-                {(preciousMetals ?? []).map(p => (
-                  <option key={p.ticker} value={p.ticker}>{p.name}</option>
-                ))}
-                {ticker.trim() !== '' && !selectedProduct && <option value={ticker}>{ticker}</option>}
-              </NativeSelect>
+            <div className="flex flex-col items-start gap-2">
+              <Selector
+                label={t('accounts.preciousMetalProduct')}
+                width="100%"
+                presentation="adaptive"
+                options={products}
+                value={productValue || undefined}
+                onChange={handleProductChange}
+                isLoading={!preciousMetals && !catalogueFailed}
+                placeholder={preciousMetals || catalogueFailed ? t('accounts.preciousMetalProductPlaceholder') : t('accounts.preciousMetalCatalogueLoading')}
+                status={catalogueFailed
+                  ? { type: 'error', message: t('accounts.preciousMetalCatalogueError') }
+                  : errorStatus(fieldErrors.ticker)}
+              />
               {catalogueFailed && (
-                <div className="flex items-center gap-2">
-                  <p className="text-sm text-destructive">{t('accounts.preciousMetalCatalogueError')}</p>
-                  <Button type="button" variant="outline" size="sm" onClick={() => void retryCatalogue()}>
-                    {t('common.retry')}
-                  </Button>
-                </div>
+                <Button label={t('common.retry')} variant="secondary" size="sm" onClick={() => void retryCatalogue()} className="picsou-touch-hit" />
               )}
             </div>
           ) : (
             <>
-              <div className="space-y-1">
-                <Label>{t('accounts.tickerOrIsin')}</Label>
-                <Input placeholder={t('accounts.tickerOrIsinPlaceholder')} value={ticker} onChange={e => handleTickerChange(e.target.value)} required />
-              </div>
-              <div className="space-y-1">
-                <Label>{t('holdings.name')} <span className="text-muted-foreground text-xs">({t('common.optional')})</span></Label>
-                <Input placeholder={t('accounts.assetNamePlaceholder')} value={name} onChange={e => setName(e.target.value)} />
-              </div>
+              <TextInput
+                label={t('accounts.tickerOrIsin')}
+                placeholder={t('accounts.tickerOrIsinPlaceholder')}
+                value={ticker}
+                onChange={handleTickerChange}
+                autoComplete="off"
+                hasSpellCheck={false}
+                status={errorStatus(fieldErrors.ticker)}
+              />
+              <TextInput
+                label={t('holdings.name')}
+                placeholder={t('accounts.assetNamePlaceholder')}
+                value={name}
+                onChange={setName}
+                isOptional
+                autoComplete="off"
+              />
             </>
           )}
-          <div className="space-y-1">
-            <Label>{quantityLabel}</Label>
-            <NumericInput value={quantity} onChange={e => setQuantity(e.target.value)} required />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <NumericField
+              label={quantityLabel}
+              value={quantity}
+              onChange={value => { setQuantity(value); clearError('quantity') }}
+              status={errorStatus(fieldErrors.quantity)}
+            />
+            <NumericField
+              label={t('holdings.unitPrice')}
+              value={pricePerUnit}
+              onChange={value => { setPricePerUnit(value); clearError('price') }}
+              status={errorStatus(fieldErrors.price)}
+            />
           </div>
-          <div className="space-y-1">
-            <Label>{t('holdings.unitPrice')}</Label>
-            <NumericInput value={pricePerUnit} onChange={e => setPricePerUnit(e.target.value)} required />
-          </div>
-          <div className="space-y-1">
-            <Label>{t('accounts.fees')} <span className="text-muted-foreground text-xs">({t('common.optional')})</span></Label>
-            <NumericInput value={fees} onChange={e => setFees(e.target.value)} />
-          </div>
-          <p className="text-sm text-muted-foreground">
-            {/* Deliberately unmasked in privacy mode: this is quantity x price as the member is
-                typing them, so both operands are already on screen and masking the product would
-                protect nothing while making the form unreadable. */}
-            {t('common.labelColon', { label: t('accounts.total') })} {total != null && Number.isFinite(total) ? formatCurrencyUnmasked(total, 'EUR', locale) : '—'}
-          </p>
+          <NumericField
+            label={t('accounts.fees')}
+            value={fees}
+            onChange={value => { setFees(value); clearError('fees') }}
+            isOptional
+            status={errorStatus(fieldErrors.fees)}
+          />
+          {/* Shown once both factors are typed. Deliberately unmasked in privacy mode: both
+              operands are already on screen, so masking the product would protect nothing. */}
+          {total != null && Number.isFinite(total) && (
+            <Text color="secondary" hasTabularNumbers>
+              {t('common.labelColon', { label: t('accounts.total') })} {formatCurrencyUnmasked(total, 'EUR', locale)}
+            </Text>
+          )}
         </>
       ) : (
         <>
-          {/* DEPOSIT / WITHDRAWAL toggle */}
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              variant={txDirection === 'deposit' ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setTxDirection('deposit')}
-            >
-              + {t('accounts.deposit')}
-            </Button>
-            <Button
-              type="button"
-              variant={txDirection === 'withdrawal' ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setTxDirection('withdrawal')}
-            >
-              − {t('accounts.withdrawal')}
-            </Button>
-          </div>
-          <div className="space-y-1">
-            <Label>{t('accounts.description')}</Label>
-            <Input value={description} onChange={e => setDescription(e.target.value)} required />
-          </div>
-          <div className="space-y-1">
-            <Label>{t('accounts.amount')}</Label>
-            <NumericInput value={cashAmount} onChange={e => setCashAmount(e.target.value)} required />
-          </div>
-          <div className="space-y-1">
-            <Label>
-              {t('budget.recurring.category')}{' '}
-              <span className="text-muted-foreground text-xs">({t('common.optional')})</span>
-            </Label>
-            <NativeSelect
-              value={categoryId}
-              onChange={e => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
-              className={SELECT_CLS}
-            >
-              <option value="">{t('budget.recurring.noCategory')}</option>
-              {(categories ?? []).filter(c => !c.archived).map(c => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </NativeSelect>
-          </div>
+          <TextInput
+            label={t('accounts.description')}
+            value={description}
+            onChange={value => { setDescription(value); clearError('description') }}
+            autoComplete="off"
+            status={errorStatus(fieldErrors.description)}
+          />
+          <NumericField
+            label={t('accounts.amount')}
+            value={cashAmount}
+            onChange={value => { setCashAmount(value); clearError('amount') }}
+            status={errorStatus(fieldErrors.amount)}
+          />
+          <Selector
+            label={t('budget.recurring.category')}
+            isOptional
+            width="100%"
+            presentation="adaptive"
+            hasSearch
+            searchPlaceholder={t('common.search')}
+            emptySearchText={t('common.noResults')}
+            options={categoryChoices}
+            value={categoryId === '' ? NO_CATEGORY : String(categoryId)}
+            onChange={value => setCategoryId(value === NO_CATEGORY ? '' : Number(value))}
+          />
         </>
       )}
-
-      {error && <p className="text-sm text-destructive">{error}</p>}
-
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
-        <Button type="submit" disabled={isLoading}>
-          {isLoading && <CircleNotch className="h-4 w-4 animate-spin" />}
-          {initialValues ? t('common.save') : t('common.create')}
-        </Button>
-      </DialogFooter>
-    </form>
+    </DialogForm>
   )
 }

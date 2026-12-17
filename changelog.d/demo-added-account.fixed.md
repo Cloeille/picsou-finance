@@ -1,0 +1,1 @@
+- **An account added in the demo opens.** Adding an account by hand in the demo, an SCPI for instance, no longer ends on an error page: the account joins the list and keeps the position it is given.

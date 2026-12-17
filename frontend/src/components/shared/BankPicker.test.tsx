@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 /** Mutable so each test can seed what the institution catalog answers. */
@@ -32,7 +32,7 @@ describe('BankPicker', () => {
   it('reports the picked bank with the catalog id the backend resolves its logo from', () => {
     institutionSearch.current = { data: [CREDIT_AGRICOLE] }
     const onChange = vi.fn()
-    render(<BankPicker value="crédit" onChange={onChange} />)
+    render(<BankPicker label="accounts.provider" value="crédit" onChange={onChange} />)
 
     // The list only arms on a keystroke, so a freshly opened form shows no suggestions.
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'crédit a' } })
@@ -45,7 +45,7 @@ describe('BankPicker', () => {
     // Otherwise the account saves under one bank's name and another bank's logo.
     institutionSearch.current = { data: [CREDIT_AGRICOLE] }
     const onChange = vi.fn()
-    render(<BankPicker value="Crédit Agricole" onChange={onChange} />)
+    render(<BankPicker label="accounts.provider" value="Crédit Agricole" onChange={onChange} />)
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Crédit Agricole Pro' } })
 
@@ -56,7 +56,7 @@ describe('BankPicker', () => {
     // Enable Banking unconfigured, or a bank it does not list: the name is still editable.
     institutionSearch.current = { data: undefined }
     const onChange = vi.fn()
-    render(<BankPicker value="" onChange={onChange} />)
+    render(<BankPicker label="accounts.provider" value="" onChange={onChange} />)
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Ma banque locale' } })
 
@@ -66,7 +66,7 @@ describe('BankPicker', () => {
 
   it('closes the suggestions once a bank is picked', () => {
     institutionSearch.current = { data: [CREDIT_AGRICOLE] }
-    render(<BankPicker value="crédit" onChange={vi.fn()} />)
+    render(<BankPicker label="accounts.provider" value="crédit" onChange={vi.fn()} />)
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'crédit a' } })
     expect(screen.getByRole('list')).toBeInTheDocument()
@@ -78,7 +78,7 @@ describe('BankPicker', () => {
   it('hides the country picker and shows no error when Enable Banking countries fail to load', () => {
     bankCountries.current = { data: undefined, isError: true, isSuccess: false }
     institutionSearch.current = { data: undefined }
-    render(<BankPicker value="Trade Republic" onChange={vi.fn()} />)
+    render(<BankPicker label="accounts.provider" value="Trade Republic" onChange={vi.fn()} />)
 
     expect(screen.getByRole('textbox')).toHaveValue('Trade Republic')
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
@@ -90,7 +90,7 @@ describe('BankPicker', () => {
     (accountType) => {
       institutionSearch.current = { data: undefined }
       const onChange = vi.fn()
-      render(<BankPicker value="" accountType={accountType} onChange={onChange} />)
+      render(<BankPicker label="accounts.provider" value="" accountType={accountType} onChange={onChange} />)
 
       fireEvent.focus(screen.getByRole('textbox'))
 
@@ -113,20 +113,19 @@ describe('BankPicker', () => {
         { id: 'AXA Banque::FR::personal', name: 'AXA Banque', bic: null, logoUrl: 'https://cdn.example/axab.png', country: 'FR', psuType: 'personal' },
       ],
     }
-    render(<BankPicker value="axa" accountType="ASSURANCE_VIE" onChange={vi.fn()} />)
+    render(<BankPicker label="accounts.provider" value="axa" accountType="ASSURANCE_VIE" onChange={vi.fn()} />)
 
     fireEvent.focus(screen.getByRole('textbox'))
 
-    const buttons = screen.getAllByRole('button')
-    expect(buttons.map((b) => b.textContent)).toEqual([
-      'AXAaccounts.insurerBadge',
-      'AXA BanqueFR',
-    ])
+    // One row each, the insurer marked as such and the bank by its country.
+    const rows = screen.getAllByRole('listitem')
+    expect(rows.map((row) => within(row).getByRole('button').textContent)).toEqual(['AXA', 'AXA Banque'])
+    expect(rows.map((row) => row.textContent)).toEqual(['AXAaccounts.insurerBadge', 'AXA BanqueFR'])
   })
 
   it('does not suggest French insurers for checking accounts', () => {
     institutionSearch.current = { data: undefined }
-    render(<BankPicker value="" accountType="CHECKING" onChange={vi.fn()} />)
+    render(<BankPicker label="accounts.provider" value="" accountType="CHECKING" onChange={vi.fn()} />)
 
     fireEvent.focus(screen.getByRole('textbox'))
     expect(screen.queryByRole('list')).not.toBeInTheDocument()

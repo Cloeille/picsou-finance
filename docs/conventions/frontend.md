@@ -181,6 +181,20 @@ shadcn screen goes.
   Phosphor glyph in `src/astryx/icons.ts`. A bare Phosphor component there keeps its own size.
 - **Touch targets.** A small Astryx button takes `picsou-touch-hit` (`index.css`): its drawn size
   stays, and a coarse pointer gets a 44 px hit area. Leave room around it for that area.
+- **Dialogs with a form** render `DialogForm` (`components/shared/DialogForm.tsx`) inside an
+  Astryx `Dialog` with `purpose="form"`: the title, the fields, which scroll between a fixed header
+  and footer, then Cancel and the one primary button, stacked full width on a phone. Enter
+  submits. A field the form cannot take gets `status={{ type: 'error', message }}` and the focus
+  goes to the first such field; what the server refused goes in the banner under the fields. A
+  dialog of several steps uses `DialogLayout` with its own footer and names each `step`, so the
+  focus returns to the title when the step changes. Mount the form inside the dialog only while
+  it is open, keyed by what it edits (see the key-remount rule above).
+- **Amounts in a form** go through `NumericField` (`components/shared/NumericInput.tsx`): an
+  Astryx `TextInput` with the decimal keypad, which takes a comma or a point and keeps digits
+  only. Seed it with `editableAmount(value, locale)` (`lib/utils.ts`), which writes the locale's
+  separator, no grouping and up to eight decimals, and read it back with `parseAmount`. Astryx's
+  `NumberInput` is not used: it shows `12.5` at rest in French and writes tiny values with an
+  exponent. A read-only field keeps its full contrast on a tinted surface (`index.css`).
 - **Screens not migrated yet** keep their look: `index.css` makes bare `p`, `small`, `h1`-`h6`,
   `code` and `pre` inherit instead of taking Astryx's prose type, and makes the root `Theme`
   wrapper inherit the page's type. Migrated screens set text with Astryx's `Text` and `Heading`.
@@ -219,7 +233,10 @@ Transitions name the animated properties (`layer-guardrails.test.ts` refuses `tr
 #### Focus styling
 
 Keyboard focus is the central `:focus-visible` ring of `index.css`; `layout-guardrails.test.ts`
-refuses one-off focus classes outside skip links.
+refuses one-off focus classes outside skip links. Inside Astryx components the ring is Astryx's:
+`index.css` drops the global halo on their text fields and on the controls an Astryx wrapper
+rings (`[data-astryx-focus-owner=""]`: a Selector's button, a list row, a clickable card), which
+would otherwise draw a second box inside the first (`design-guardrails.test.ts`).
 
 #### Page layout
 
