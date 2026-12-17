@@ -8,6 +8,8 @@ import { useSavingsSuggestions } from '@/features/savings/hooks'
 import { usePeerLoansOverview } from '@/features/peer-loans/hooks'
 import { PeerLoansOverviewCard } from '@/components/peer-loan/PeerLoansOverviewCard'
 import { AddPropertyModal } from '@/components/property/AddPropertyModal'
+import { RealEstateSummaryCard } from '@/components/property/RealEstateSummaryCard'
+import { HoldingsCard } from '@/components/shared/HoldingsCard'
 import { lazyWithRetry } from '@/lib/chunk-reload'
 import { ExportAccountsModal } from '@/components/shared/ExportAccountsModal'
 import { AddScpiModal } from '@/components/scpi/AddScpiModal'
@@ -46,28 +48,23 @@ import {
 } from '@phosphor-icons/react'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatPercent } from '@/lib/utils'
-import { HOLDING_ACCOUNT_TYPES, LIABILITY_ACCOUNT_TYPES } from '@/lib/constants'
+import { HOLDING_ACCOUNT_TYPES } from '@/lib/constants'
+import { ASSET_GROUP_OF, accountTypesOf, type AssetGroup } from '@/features/accounts/asset-groups'
 import { accountInvestedAt, accountPnlAt, hasMeasurableGain } from '@/features/accounts/pnl'
 import { useAppStore } from '@/stores/app-store'
 import type { Account, AccountType } from '@/types/api'
 
-type AssetFilter = 'ALL' | 'STOCKS' | 'METALS' | 'SAVINGS' | 'CHECKING' | 'CRYPTO' | 'REAL_ESTATE' | 'RECEIVABLES' | 'DEBTS' | 'OTHER'
+type AssetFilter = 'ALL' | AssetGroup
 
 const FILTER_KEYS: AssetFilter[] = ['ALL', 'STOCKS', 'METALS', 'SAVINGS', 'CHECKING', 'CRYPTO', 'REAL_ESTATE', 'RECEIVABLES', 'DEBTS', 'OTHER']
 const CATEGORY_FILTER_KEYS: AssetFilter[] = FILTER_KEYS.filter((f) => f !== 'ALL')
 const MAX_PRIMARY_CATEGORIES = 5
 
+// Derived from the shared groups, so a filter and the home page's allocation never disagree on
+// where an account type belongs.
 const ASSET_FILTER_MAP: Record<AssetFilter, AccountType[] | null> = {
   ALL: null,
-  STOCKS: ['PEA', 'COMPTE_TITRES', 'EMPLOYEE_SAVINGS', 'ASSURANCE_VIE', 'PER', 'BROKERAGE'],
-  METALS: ['PRECIOUS_METALS'],
-  SAVINGS: ['LEP', 'LIVRET_A', 'LDDS', 'LIVRET_JEUNE', 'PEL', 'CEL', 'SAVINGS'],
-  CHECKING: ['CHECKING'],
-  CRYPTO: ['CRYPTO'],
-  REAL_ESTATE: ['REAL_ESTATE', 'SCPI'],
-  RECEIVABLES: ['PEER_LOAN'],
-  DEBTS: LIABILITY_ACCOUNT_TYPES,
-  OTHER: ['OTHER', 'CROWDFUNDING'],
+  ...(Object.fromEntries(CATEGORY_FILTER_KEYS.map((f) => [f, accountTypesOf(f as AssetGroup)])) as Record<AssetGroup, AccountType[]>),
 }
 
 const TYPE_GROUP_META: Record<string, { key: string; labelKey: string; color: string }> = {
@@ -80,32 +77,6 @@ const TYPE_GROUP_META: Record<string, { key: string; labelKey: string; color: st
   RECEIVABLES: { key: 'RECEIVABLES', labelKey: 'accounts.filters.RECEIVABLES', color: '#0d9488' },
   DEBTS:       { key: 'DEBTS',       labelKey: 'accounts.filters.DEBTS',       color: '#ef4444' },
   OTHER:       { key: 'OTHER',       labelKey: 'accounts.filters.OTHER',       color: '#94a3b8' },
-}
-
-const TYPE_TO_GROUP: Record<AccountType, string> = {
-  PEA: 'STOCKS',
-  COMPTE_TITRES: 'STOCKS',
-  EMPLOYEE_SAVINGS: 'STOCKS',
-  ASSURANCE_VIE: 'STOCKS',
-  PER: 'STOCKS',
-  BROKERAGE: 'STOCKS',
-  PRECIOUS_METALS: 'METALS',
-  OTHER: 'OTHER',
-  CROWDFUNDING: 'OTHER',
-  LEP: 'SAVINGS',
-  LIVRET_A: 'SAVINGS',
-  LDDS: 'SAVINGS',
-  LIVRET_JEUNE: 'SAVINGS',
-  PEL: 'SAVINGS',
-  CEL: 'SAVINGS',
-  SAVINGS: 'SAVINGS',
-  CHECKING: 'CHECKING',
-  CRYPTO: 'CRYPTO',
-  REAL_ESTATE: 'REAL_ESTATE',
-  SCPI: 'REAL_ESTATE',
-  PEER_LOAN: 'RECEIVABLES',
-  LOAN: 'DEBTS',
-  CREDIT_CARD: 'DEBTS',
 }
 
 // Cash balances only move when a sync records a snapshot, so a 24H view would be a flat line
@@ -431,7 +402,7 @@ export function AccountsPage() {
     // basis lives there).
     const groupMembers: Record<string, Account[]> = {}
     for (const a of nonPocketAccounts) {
-      const group = TYPE_TO_GROUP[a.type]
+      const group = ASSET_GROUP_OF[a.type]
       if (!groupMembers[group]) groupMembers[group] = []
       groupMembers[group].push(a)
     }
@@ -681,6 +652,13 @@ export function AccountsPage() {
           </Card>
           )}
 
+          {/* The property position (gross value, mortgage, equity, gain, rental income) moved here
+              from the home page: this is where the properties are listed. It renders nothing
+              while the member owns no property or SCPI. */}
+          {filter === 'REAL_ESTATE' && (
+            <RealEstateSummaryCard enabled={filteredNonPockets.length > 0} />
+          )}
+
           {/* PnL chart */}
           {hasPnl && (
             <Card>
@@ -898,6 +876,11 @@ export function AccountsPage() {
           )}
         </div>
       )}
+
+      {/* Every position across the member's accounts, moved here from the home page. Under "All"
+          only: the card has its own account-type filters, which would contradict a category tab.
+          It renders nothing while no account holds a position. */}
+      {filter === 'ALL' && !isAccountsError && !isLoading && <HoldingsCard />}
 
       {showPropertyModal && (
         <AddPropertyModal open onOpenChange={setShowPropertyModal} />

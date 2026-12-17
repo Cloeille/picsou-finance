@@ -119,8 +119,6 @@
     "invested": "Capital invertido",
     "marketsClosed": "Mercados cerrados — sin datos intradía disponibles",
     "noHistoryForRange": "Sin historial para este periodo",
-    "distribution": "Distribución",
-    "accountsLabel": "cuentas",
     "ranges": {
       "24H": "24H",
       "7D": "7D",
@@ -130,11 +128,15 @@
       "1Y": "1A",
       "ALL": "Todo"
     },
-    "allocation": "Asignación",
+    "allocation": {
+      "title": "Distribución",
+      "helpLabel": "Qué cuenta la distribución",
+      "help": "Tu patrimonio por familia de cuentas, como en Cuentas, sin deudas ni el dinero que has prestado. En modo Financiero cuenta las mismas cuentas que la cifra.",
+      "empty": "Sin activos en esta vista."
+    },
     "goals": "Objetivos",
     "goalsDescription": "Objetivos de ahorro activos",
     "noGoals": "Sin objetivos definidos",
-    "newGoal": "Nuevo objetivo",
     "achieved": "conseguido",
     "otherGoals_one": "{{count}} objetivo más",
     "otherGoals_other": "{{count}} objetivos más",
@@ -144,16 +146,9 @@
     "allHoldings": "Todo",
     "shares": "participaciones",
     "totalLiabilities": "Total de pasivos",
-    "evolution": {
-      "net": "Evolución del patrimonio neto",
-      "gross": "Evolución de los activos brutos",
-      "financial": "Evolución de los activos financieros"
-    },
     "portfolioPerformance": "portfolio performance",
     "favouriteAccounts": "Cuentas favoritas",
     "liabilities": "Pasivos",
-    "monthlyPayment": "Cuota mensual",
-    "perMonthSuffix": "/mes",
     "loanParamsUnconfigured": "Parámetros no configurados",
     "amountDue": "Importe a pagar",
     "dueOn": "Vence el {{date}}",
@@ -169,7 +164,6 @@
       "1Y": "Últimos 12 meses",
       "ALL": "Todo el historial"
     },
-    "distributionTitle": "Distribución de cuentas",
     "period": "Periodo",
     "periods": {
       "1M": "1M",
@@ -190,7 +184,7 @@
       "financial": "Financiero"
     },
     "modeHelpLabel": "¿Qué incluye este importe?",
-    "modeHelp": "Neto: todo lo que tienes menos lo que debes. Bruto: sin restar las deudas. Financiero: el dinero invertido, sin cuentas corrientes ni inmuebles.",
+    "modeHelp": "Neto: todo lo que tienes menos lo que debes. Bruto: sin restar las deudas. Financiero: el dinero invertido, SCPI incluidas, sin cuentas corrientes, inmuebles, metales preciosos, dinero prestado ni cuentas «Otros».",
     "owned": "Tienes",
     "owed": "Debes",
     "repayments": "Cuotas de préstamos",
@@ -220,6 +214,18 @@
       "over": "Has gastado {{amount}} más que tus ingresos en este ciclo.",
       "empty": "Aún no hay movimientos en este ciclo.",
       "error": "No se ha podido cargar el presupuesto de este mes."
+    },
+    "goalsCard": {
+      "all": "Ver todo",
+      "onTrack": "A tiempo",
+      "late": "Con retraso",
+      "progressLabel": "Progreso de {{name}}",
+      "progress": "{{current}} de {{target}}"
+    },
+    "debts": {
+      "repaidLabel": "Amortización de {{name}}",
+      "repaid": "{{share}} amortizado",
+      "repaidMonthly": "{{share}} amortizado · {{amount}} al mes"
     }
   },
   "accounts": {

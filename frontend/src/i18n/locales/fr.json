@@ -121,8 +121,6 @@
     "favouriteAccounts": "Comptes favoris",
     "marketsClosed": "Marchés fermés : aucune donnée intraday disponible",
     "noHistoryForRange": "Aucun historique sur cette période",
-    "distribution": "Répartition",
-    "accountsLabel": "comptes",
     "ranges": {
       "24H": "24H",
       "7D": "7J",
@@ -132,11 +130,15 @@
       "1Y": "1A",
       "ALL": "Tout"
     },
-    "allocation": "Allocation",
+    "allocation": {
+      "title": "Répartition",
+      "helpLabel": "Ce que compte la répartition",
+      "help": "Vos avoirs par famille de comptes, comme dans Comptes, sans les dettes ni l'argent que vous avez prêté. En mode Financier, elle compte les mêmes comptes que le chiffre.",
+      "empty": "Aucun avoir dans ce périmètre."
+    },
     "goals": "Objectifs",
     "goalsDescription": "Objectifs d'épargne actifs",
     "noGoals": "Aucun objectif défini",
-    "newGoal": "Nouvel objectif",
     "achieved": "atteint",
     "otherGoals_one": "{{count}} autre objectif",
     "otherGoals_other": "{{count}} autres objectifs",
@@ -147,18 +149,11 @@
     "shares": "parts",
     "totalLiabilities": "Total des dettes",
     "liabilities": "Dettes",
-    "monthlyPayment": "Mensualité totale",
-    "perMonthSuffix": "/mois",
     "loanParamsUnconfigured": "Paramètres non renseignés",
     "amountDue": "Montant à régler",
     "dueOn": "Prélevé le {{date}}",
     "lastStatement": "Dernier relevé",
     "debitedOn": "Prélevé le {{date}}",
-    "evolution": {
-      "net": "Évolution du patrimoine net",
-      "gross": "Évolution du patrimoine brut",
-      "financial": "Évolution du patrimoine financier"
-    },
     "viewAllHistory": "Voir tout l'historique",
     "rangeTitles": {
       "24H": "Dernières 24 heures",
@@ -169,7 +164,6 @@
       "1Y": "12 derniers mois",
       "ALL": "Tout l'historique"
     },
-    "distributionTitle": "Répartition des comptes",
     "period": "Période",
     "periods": {
       "1M": "1 mois",
@@ -190,7 +184,7 @@
       "financial": "Financier"
     },
     "modeHelpLabel": "Que comprend ce montant ?",
-    "modeHelp": "Net : tout ce que vous possédez moins ce que vous devez. Brut : sans retirer les dettes. Financier : l’argent placé, sans comptes courants ni immobilier.",
+    "modeHelp": "Net : tout ce que vous possédez moins ce que vous devez. Brut : sans retirer les dettes. Financier : l’argent placé, SCPI comprises, sans comptes courants, biens immobiliers, métaux précieux, argent prêté ni comptes « Autre ».",
     "owned": "Vous possédez",
     "owed": "Vous devez",
     "repayments": "Crédits à rembourser",
@@ -220,6 +214,18 @@
       "over": "Vous avez dépensé {{amount}} de plus que vos revenus sur ce cycle.",
       "empty": "Aucune opération sur ce cycle pour l’instant.",
       "error": "Le budget de ce mois n’a pas pu être chargé."
+    },
+    "goalsCard": {
+      "all": "Tout voir",
+      "onTrack": "Dans les temps",
+      "late": "En retard",
+      "progressLabel": "Progression : {{name}}",
+      "progress": "{{current}} sur {{target}}"
+    },
+    "debts": {
+      "repaidLabel": "Remboursement : {{name}}",
+      "repaid": "{{share}} remboursé",
+      "repaidMonthly": "{{share}} remboursé · {{amount}} par mois"
     }
   },
   "transactions": {

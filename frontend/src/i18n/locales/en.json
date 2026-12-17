@@ -121,8 +121,6 @@
     "favouriteAccounts": "Favourite accounts",
     "marketsClosed": "Markets are closed — no intraday data available",
     "noHistoryForRange": "No history for this period",
-    "distribution": "Distribution",
-    "accountsLabel": "accounts",
     "ranges": {
       "24H": "24H",
       "7D": "7D",
@@ -132,11 +130,15 @@
       "1Y": "1Y",
       "ALL": "All"
     },
-    "allocation": "Allocation",
+    "allocation": {
+      "title": "Allocation",
+      "helpLabel": "What the allocation counts",
+      "help": "Your holdings by account family, as in Accounts, without debts or money you have lent. In Financial mode it counts the same accounts as the figure.",
+      "empty": "No holdings in this view."
+    },
     "goals": "Goals",
     "goalsDescription": "Active savings targets",
     "noGoals": "No goals defined",
-    "newGoal": "New Goal",
     "achieved": "achieved",
     "otherGoals_one": "{{count}} other goal",
     "otherGoals_other": "{{count}} other goals",
@@ -147,18 +149,11 @@
     "shares": "shares",
     "totalLiabilities": "Total liabilities",
     "liabilities": "Liabilities",
-    "monthlyPayment": "Monthly payment",
-    "perMonthSuffix": "/mo",
     "loanParamsUnconfigured": "Parameters not configured",
     "amountDue": "Amount due",
     "dueOn": "Due {{date}}",
     "lastStatement": "Last statement",
     "debitedOn": "Debited {{date}}",
-    "evolution": {
-      "net": "Net worth evolution",
-      "gross": "Gross assets evolution",
-      "financial": "Financial assets evolution"
-    },
     "viewAllHistory": "View all-time",
     "rangeTitles": {
       "24H": "Last 24 hours",
@@ -169,7 +164,6 @@
       "1Y": "Last 12 months",
       "ALL": "All history"
     },
-    "distributionTitle": "Account breakdown",
     "period": "Period",
     "periods": {
       "1M": "1M",
@@ -190,7 +184,7 @@
       "financial": "Financial"
     },
     "modeHelpLabel": "What does this amount include?",
-    "modeHelp": "Net: everything you own minus what you owe. Gross: without taking debts off. Financial: the money you have invested, without current accounts or property.",
+    "modeHelp": "Net: everything you own minus what you owe. Gross: without taking debts off. Financial: the money you have invested, SCPIs included, without current accounts, property, precious metals, money you lent or “Other” accounts.",
     "owned": "You own",
     "owed": "You owe",
     "repayments": "Loan repayments",
@@ -220,6 +214,18 @@
       "over": "You have spent {{amount}} more than your income this cycle.",
       "empty": "No transactions this cycle yet.",
       "error": "This month's budget could not be loaded."
+    },
+    "goalsCard": {
+      "all": "See all",
+      "onTrack": "On track",
+      "late": "Behind",
+      "progressLabel": "Progress of {{name}}",
+      "progress": "{{current}} of {{target}}"
+    },
+    "debts": {
+      "repaidLabel": "Repayment of {{name}}",
+      "repaid": "{{share}} repaid",
+      "repaidMonthly": "{{share}} repaid · {{amount}} a month"
     }
   },
   "transactions": {

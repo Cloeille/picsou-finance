@@ -31,8 +31,26 @@ queries): three columns from about 1040 px of content, two from about 670 px, on
   cycle (`useCashflow('CYCLE')`; transfers between the member's accounts do not count), a bar of
   the share of income spent, red once spending passes income, and a link to the Budget.
 
-Below the grid, unchanged for now: pinned accounts (their performance follows the page period),
-the distribution donut, the property summary, goals, liabilities and holdings.
+Below the grid:
+
+- **Pinned accounts** (`FavouriteAccounts`): one card each, with the balance and its performance
+  over the page period, named with that period. A pinned loan shows what is owed in neutral ink.
+- **Allocation** (`AllocationCard`): where the money sits, by the Accounts page's groups and with
+  their labels (`allocationRows` in `home-allocation.ts`, groups from
+  `features/accounts/asset-groups.ts`). One green bar per group on a shared baseline, largest
+  first, with the amount and the share. It reads the backend's `distribution`, which leaves debts
+  and money lent out; in financial mode it keeps the accounts the figure counts. A group whose
+  sum is zero or negative (an overdrawn current account) is left out of the rows and the total.
+- **Goals** (`GoalsCard`): the three target goals closest to done, each with its bar, the amount
+  saved against the target and, only when the goal has a deadline, whether it keeps pace. The
+  header link counts the others.
+- **Debts** (`LiabilitiesCard`), only when there is one: each debt's amount in neutral ink, a
+  loan's repayment bar and monthly payment, a card's amount due and debit date
+  ([dashboard-liabilities-card.md](./dashboard-liabilities-card.md)).
+
+Three columns from about 1040 px of content, the debts card spanning two below that. The property
+summary and the list of positions left the home page for the Accounts page, under its Real estate
+and All filters: they detail one family of accounts, which is what that page filters by.
 
 ### Key files
 
@@ -42,6 +60,9 @@ the distribution donut, the property summary, goals, liabilities and holdings.
 - `frontend/src/pages/dashboard/home-period.ts` — period start, history months, points in range
 - `frontend/src/pages/dashboard/home-todo.ts`, `TodoCard.tsx` — the to-do list
 - `frontend/src/pages/dashboard/MonthCard.tsx` — the current cycle
+- `frontend/src/pages/dashboard/AllocationCard.tsx`, `home-allocation.ts` — the allocation
+- `frontend/src/features/accounts/asset-groups.ts` — account type to group, shared with Accounts
+- `frontend/src/pages/dashboard/GoalsCard.tsx`, `LiabilitiesCard.tsx`, `FavouriteAccounts.tsx`
 - `frontend/src/lib/chart-axis.ts` — `calendarTicks`, `calendarTickLabel`: time-axis labels
 
 ### Flow
@@ -53,6 +74,8 @@ useHistory(ids of the mode, months) ─────────────┘  
                                                       ALL or another mode asks /api/history)
 useBankSyncStatus + useUncategorized + liabilities + goals ─► buildTodo ─► TodoCard
 useCashflow('CYCLE') ─► MonthCard
+distribution (filtered in financial mode) ─► allocationRows ─► AllocationCard
+goalSummaries ─► GoalsCard          liabilities ─► LiabilitiesCard
 ```
 
 ## Technical choices
@@ -63,6 +86,9 @@ useCashflow('CYCLE') ─► MonthCard
 | 1M, 3M, 1Y, All | On a household's wealth, mostly property and savings, 24 hours and 7 days show noise | Keep 24H/7D/YTD: they stay on an account's own chart |
 | Change of the figure, not portfolio PnL | The figure is what the member reads; its change is what they expect beside it | PnL under the net worth: read as a rise of everything |
 | Calendar ticks on a time scale | Labels on month starts or Mondays, thinned to the chart's own width, keeping the latest | Recharts' sample ticks: uneven, crowded on phones |
+| Ranked bars in one green for the allocation | Shares of a whole beside their amounts read at a glance; one hue keeps colour for status | The donut with one hue per account: twenty slices, a legend to decode |
+| Allocation by the Accounts page's groups | The member meets the same families on both pages | Account by account: the long tail drowns the picture |
+| Goal pace only with a deadline | Without a date, "on track" means nothing | A pace on every goal |
 | Short period labels in English, German and Spanish (1M, 3M, 1Y) | "3 Monate", "3 months", "3 meses" are cut in four equal segments on a 360 px phone | Hug-width segments: the control stops short of the sync button |
 
 ## Gotchas / Pitfalls
@@ -75,16 +101,21 @@ useCashflow('CYCLE') ─► MonthCard
   as `seriesName`.
 - A new period re-mounts the curve (`key` on the `Area`): Recharts would otherwise morph the old
   points into the new ones by index.
+- A goal's state and a debt's amount sit in the item's label row, not in Astryx's end column: that
+  column takes each row's own width, so the bars below would end at a different place per row.
 - The demo's history has monthly points, so one month shows two readings; a real instance has
   daily snapshots.
 
 ## Tests
 
-- `DashboardPage.test.tsx` — modes, period, balance sheet, to-do links, loading and error, lazy
-  dialogs, property summary gating
-- `MonthCard.test.tsx`, `WealthChart.test.tsx`, `home-period.test.ts`, `home-todo.test.ts`
+- `DashboardPage.test.tsx` — modes, period, balance sheet, to-do links, goals (pace, order,
+  empty state), debts card, loading and error, lazy dialogs
+- `MonthCard.test.tsx`, `WealthChart.test.tsx`, `home-period.test.ts`, `home-todo.test.ts`,
+  `home-allocation.test.ts`, `LiabilitiesCard.test.tsx`, `FavouriteAccounts.test.tsx`
+- `AccountsPage.test.tsx` — the property summary under Real estate, the positions under All
 - `chart-axis.test.tsx` — calendar ticks and labels
-- e2e: `auth.spec.ts`, `app-shell-scroll.spec.ts` wait for "Patrimoine net"
+- e2e: `auth.spec.ts`, `app-shell-scroll.spec.ts` wait for "Patrimoine net"; `narrow-cards.spec.ts`
+  checks the bottom cards whole at 768 px
 
 ## Links
 
