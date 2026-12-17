@@ -286,7 +286,8 @@ test.describe('Two-column cards at 1024px', () => {
     for (const name of ['Amazon', 'SNCF', 'Boulangerie du Coin']) {
       await expectWhole(main.getByText(name, { exact: true }))
     }
-    await expectTextWhole(page, main.getByRole('button', { name: 'Affecter' }).first())
+    // Choosing the category is the whole gesture: its field must read in full beside the amount.
+    await expectTextWhole(page, main.getByText('Choisir une catégorie', { exact: true }).first())
   })
 
   test('the real-estate gain fits its card', async ({ page }) => {

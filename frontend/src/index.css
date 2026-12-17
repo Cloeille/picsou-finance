@@ -289,6 +289,20 @@
   }
 }
 
+/* Below 1024 px the tab bar holds the bottom of the screen (3.5rem of tabs, its 1px top border and
+   the home indicator's inset): notices stand 1rem above it instead of over its labels. Toaster
+   reads these for Sonner's desktop and phone offsets, which Sonner splits at 600 px, not here. */
+:root {
+  --picsou-toast-bottom: 24px;
+  --picsou-toast-bottom-phone: 16px;
+}
+@media (width < 64rem) {
+  :root {
+    --picsou-toast-bottom: calc(3.5rem + 1px + 1rem + env(safe-area-inset-bottom));
+    --picsou-toast-bottom-phone: var(--picsou-toast-bottom);
+  }
+}
+
 /* Small Astryx controls keep their drawn size but take a 44 px hit area under a coarse pointer,
    the touch minimum: Astryx does it for its segmented controls and info tips, not for its small
    buttons. The element must be positioned (Astryx buttons are) with the room around it free. */

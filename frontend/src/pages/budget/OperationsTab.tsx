@@ -17,7 +17,7 @@ import {
 } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { CaretDown, MagnifyingGlass, Receipt } from '@phosphor-icons/react'
+import { MagnifyingGlass, Receipt } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { DateInput } from '@/components/shared/DateInput'
@@ -37,11 +37,12 @@ import {
 import { useWidthTier } from '@/hooks/use-width-tier'
 import { CASH_ACCOUNT_TYPES } from '@/lib/constants'
 import { extractErrorMessage } from '@/lib/errors'
-import { cn, getCachedDateTimeFormat, localeFromLanguage } from '@/lib/utils'
+import { cn, localeFromLanguage } from '@/lib/utils'
 import type { Category, Transaction } from '@/types/api'
 import { useBudgetPeriod } from './BudgetPeriodContext'
+import { CategoryPicker } from './CategoryPicker'
 import { PeriodNavigator } from './PeriodNavigator'
-import { categoryIdOf, categoryOptions, currencyTotals, matchesSearch, operationLabel } from './operations'
+import { UNDO_TOAST_MS, categoryIdOf, categoryOptions, currencyTotals, matchesSearch, operationLabel, shortDay } from './operations'
 import { cycleRange, pad2, yearRange } from './period-navigator-helpers'
 
 /**
@@ -64,12 +65,6 @@ type Row = { key: string; tx: Transaction }
  * the Table cannot window rows whose cells are rendered by the caller; the totals still cover all.
  */
 const PAGE = 200
-
-/**
- * How long "Undo" stays on screen. The four seconds of a plain notice are gone before a member who
- * picked the wrong line has found the button; Sonner also holds it while the pointer is over it.
- */
-const UNDO_TOAST_MS = 10_000
 
 /** The nearest ancestor that scrolls: the app's content area, which a sticky line sticks to. */
 function scrollParent(el: HTMLElement): HTMLElement | null {
@@ -239,11 +234,7 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
   const ticking = selectionState.hasSelection && tier !== 'narrow'
   const [marker, stuck] = useStuck(ticking)
   const showYear = range.from.slice(0, 4) !== range.to.slice(0, 4)
-  const dayOf = useCallback((iso: string) => getCachedDateTimeFormat(locale, showYear ? 'op-day-y' : 'op-day', {
-    day: 'numeric',
-    month: 'short',
-    ...(showYear ? { year: 'numeric' } : {}),
-  }).format(new Date(`${iso}T00:00:00`)), [locale, showYear])
+  const dayOf = useCallback((iso: string) => shortDay(iso, locale, showYear), [locale, showYear])
 
   const columns = useMemo<TableColumn<Row>[]>(() => [
     ...(tier === 'wide'
@@ -585,13 +576,7 @@ function Totals({ rows, net = false }: { rows: readonly Transaction[]; net?: boo
   )
 }
 
-/**
- * A row's category, changed in place. The Astryx Selector keeps its whole list of options in the
- * page even closed, which for a year of operations is some 2,400 options and a second to draw; so
- * the cell is a light button drawn like the Selector's ghost trigger, and the Selector itself
- * mounts, open, on the first press. Both shift left by their own padding so the name lines up with
- * the column header.
- */
+/** The category cell; memoized on stable props, so ticking a row redraws none of them. */
 const CategoryCell = memo(function CategoryCell({ tx, label, options, onFile }: {
   tx: Transaction
   label: string
@@ -599,49 +584,16 @@ const CategoryCell = memo(function CategoryCell({ tx, label, options, onFile }: 
   onFile: (tx: Transaction, id: string) => void
 }) {
   const { t } = useTranslation()
-  const [live, setLive] = useState(false)
-  const shown = tx.category ?? t('budget.transactions.toReview')
   return (
-    <div className="-ms-3 w-[calc(100%+0.75rem)] min-w-0">
-      {live ? (
-        <Selector
-          label={label}
-          isLabelHidden
-          variant="ghost"
-          size="sm"
-          width="100%"
-          hasSearch
-          searchPlaceholder={t('common.search')}
-          emptySearchText={t('common.noResults')}
-          presentation="adaptive"
-          isDefaultOpen
-          options={options}
-          // An archived category is not offered, so the cell shows its name as the placeholder.
-          value={options.length > 0 && tx.categoryId != null ? String(tx.categoryId) : undefined}
-          placeholder={shown}
-          onChange={(id) => onFile(tx, id)}
-        />
-      ) : (
-        <button
-          type="button"
-          aria-haspopup="listbox"
-          aria-expanded={false}
-          onClick={() => setLive(true)}
-          onKeyDown={(event) => {
-            // The Selector opens on the arrows as well as on Enter and Space.
-            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-              event.preventDefault()
-              setLive(true)
-            }
-          }}
-          className="flex h-7 w-full cursor-pointer items-center justify-between gap-2 rounded-[10px] px-3 text-start text-sm font-medium hover:bg-[var(--color-overlay-hover)]"
-        >
-          <span className="sr-only">{label}, </span>
-          <span className={tx.category ? 'min-w-0 truncate' : 'min-w-0 truncate text-[var(--color-text-secondary)]'}>{shown}</span>
-          <CaretDown aria-hidden className="size-4 shrink-0 text-[var(--color-text-secondary)]" />
-        </button>
-      )}
-    </div>
+    <CategoryPicker
+      appearance="cell"
+      label={label}
+      value={tx.categoryId != null ? String(tx.categoryId) : undefined}
+      shown={tx.category ?? t('budget.transactions.toReview')}
+      isEmpty={tx.category == null}
+      options={options}
+      onChange={(id) => onFile(tx, id)}
+    />
   )
 })
 

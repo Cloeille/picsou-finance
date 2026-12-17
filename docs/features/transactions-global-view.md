@@ -84,8 +84,19 @@ on this shared refresh. Calling `refetch` again from a page restarts the same re
 ## Page — `/budget/transactions`
 
 `BudgetTransactionsPage` holds a `SegmentedControl` (every operation, or with `?show=toReview`
-the queue of `CategorizeTab`). Every operation is `OperationsTab` (`pages/budget/OperationsTab.tsx`,
-pure helpers in `operations.ts`).
+the queue of `CategorizeTab`), passed to either tab as the start of its first line. Every operation
+is `OperationsTab` (`pages/budget/OperationsTab.tsx`, pure helpers in `operations.ts`).
+
+**To classify** (`CategorizeTab`): one row per operation without a category, avatar, title, day
+(written as on the Operations tab, `shortDay`) and amount, then the category field
+(`CategoryPicker`, shared with the Operations rows: a light button until first pressed, then the
+Astryx `Selector`, a bottom sheet on a phone). Choosing a category is the whole gesture: the row
+leaves at once and is filed through `useCategorizeMany`; the notice says where it went and offers
+"Undo" (`categoryId: null`, the row comes back) and "Create a rule" (see `budget-rules.md`) for ten
+seconds. A failure brings the row back with an error notice. The focus moves to the next row's field.
+No category is preselected and no AI suggestion is shown on the rows. The search appears past three
+rows; "Automate" (`DropdownMenu`) holds Categorize with AI, Recategorize, Manage rules and, for an
+admin, the AI settings.
 
 **Period:** the line of the filter above also holds a `SegmentedControl` Cycle | Year | Dates and,
 except for Dates, the `PeriodNavigator`. Cycle and Year read the Budget's shared anchor

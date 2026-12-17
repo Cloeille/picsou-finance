@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
@@ -17,8 +18,11 @@ vi.mock('@/features/budget/hooks', () => ({
   useMerchantLogoUrl: () => () => null,
 }))
 
-// The queue to classify has its own tests; here only which list the filter shows matters.
-vi.mock('./CategorizeTab', () => ({ CategorizeTab: () => <div>operations to classify</div> }))
+// The queue to classify has its own tests; here only which list the filter shows matters. The
+// filter rides in the tab's own first line, so the stand-in shows what it is given.
+vi.mock('./CategorizeTab', () => ({
+  CategorizeTab: ({ leading }: { leading?: ReactNode }) => <div>{leading}operations to classify</div>,
+}))
 
 vi.mock('@/hooks/use-touch-device', () => ({ useIsTouchDevice: () => false }))
 
