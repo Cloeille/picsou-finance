@@ -156,6 +156,29 @@ export function useCategorize() {
   })
 }
 
+/**
+ * Files several operations at once, or puts them back with `categoryId: null`: the Operations
+ * table's own changes, its bulk action and every undo. The batch refreshes once, and does so even
+ * when one request failed, since the others may have gone through before it.
+ */
+export function useCategorizeMany() {
+  const queryClient = useQueryClient()
+  return useInvalidatingMutation({
+    mutationFn: async (items: readonly { id: number; categoryId: number | null }[]) => {
+      const results = await Promise.allSettled(
+        items.map((item) => budgetApi.categorize(item.id, { categoryId: item.categoryId, createRule: false })),
+      )
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+      if (failed) throw failed.reason
+    },
+    when: 'settled',
+    onSettled: () => {
+      void invalidateAccountTransactions(queryClient)
+    },
+    invalidates: [ROOT, ['dashboard']],
+  })
+}
+
 /** Poll the async AI categorization job; auto-refetches every 2 s while running. */
 export function useCategorizeAiStatus(enabled: boolean) {
   return useQuery({
@@ -376,6 +399,8 @@ export function useTransactions(params: {
   return useQuery({
     queryKey: ['budget', 'transactions', params],
     queryFn: () => budgetApi.searchTransactions(params.from, params.to, params.accountId, params.categoryId),
+    // The Operations tab knows its range only once the member's cycle start day has loaded.
+    enabled: params.from !== '' && params.to !== '',
     staleTime: QUERY_STALE_TIMES.budget,
   })
 }

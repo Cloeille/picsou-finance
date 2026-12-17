@@ -1,0 +1,66 @@
+import { test, expect, type Page } from '@playwright/test'
+import { login } from './helpers'
+
+// The Budget's Operations tab, on the demo data. The unit tests cover what is sent; these cover
+// what jsdom cannot: the popover and the bottom sheet the browser draws, and the notification.
+
+async function openOperations(page: Page) {
+  await login(page)
+  await page.goto('/budget/transactions')
+  // A table from a tablet up, a list of buttons on a phone: both name the merchant.
+  await expect(page.getByRole('main').getByRole('button', { name: /Amazon/ }).first()).toBeVisible()
+}
+
+test.describe('Operations', () => {
+  test.use({ viewport: { width: 1280, height: 900 } })
+
+  test('files an operation from its row and puts it back with Undo', async ({ page }) => {
+    await openOperations(page)
+    const category = page.getByRole('main').getByRole('row').filter({ hasText: 'Amazon' })
+      .getByRole('button', { name: /Catégorie de Amazon/ })
+    await expect(category).toContainText('À classer')
+
+    await category.click()
+    await page.getByRole('option', { name: 'Courses', exact: true }).click()
+    await expect(category).toContainText('Courses')
+
+    await page.getByRole('button', { name: 'Annuler' }).click()
+    await expect(category).toContainText('À classer')
+  })
+
+  test('totals the ticked rows', async ({ page }) => {
+    await openOperations(page)
+    const rows = page.getByRole('main').getByRole('row')
+    await rows.filter({ hasText: 'Amazon' }).getByRole('checkbox').check()
+    await rows.filter({ hasText: 'Netflix' }).getByRole('checkbox').check()
+
+    const bulk = page.getByRole('group', { name: 'Actions sur la sélection' })
+    await expect(bulk).toContainText('2 sélectionnées')
+    await expect(bulk).toContainText('-61,40')
+
+    // The ticks and the amounts line up with the text of the card, as everywhere else.
+    const card = (await page.getByText(/^\d+ sélectionnées?$/).boundingBox())!
+    const tick = (await rows.filter({ hasText: 'Amazon' }).getByRole('checkbox').boundingBox())!
+    expect(Math.abs(tick.x - card.x)).toBeLessThanOrEqual(1)
+  })
+})
+
+test.describe('Operations on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  test('lists the rows, opens a filter as a sheet and a row as its details', async ({ page }) => {
+    await openOperations(page)
+    const main = page.getByRole('main')
+
+    await main.getByRole('button', { name: /Toutes les catégories/ }).click()
+    const option = page.getByRole('option', { name: 'Courses', exact: true })
+    await expect(option).toBeVisible()
+    // A sheet rises from the bottom of the screen rather than hanging under the field.
+    const box = await option.boundingBox()
+    expect(box!.y).toBeGreaterThan(844 / 2)
+    await page.keyboard.press('Escape')
+
+    await main.getByRole('button', { name: /Amazon/ }).first().click()
+    await expect(page.getByRole('dialog')).toContainText('Amazon')
+  })
+})

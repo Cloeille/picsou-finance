@@ -193,7 +193,10 @@ test.describe('Phone layout (360px)', () => {
       expect(state.outlineWidth, `${slot} outlineWidth`).toBeGreaterThanOrEqual(2)
     }
 
+    // The page's own inputs are the bounds of a chosen range; the search is an Astryx field, which
+    // draws its focus on its frame (see design-guardrails.test.ts).
     await open(page, '/budget/transactions')
+    await page.getByRole('main').getByRole('radio', { name: 'Dates' }).click()
     const inputState = await readOutline(page.getByRole('main').locator('[data-slot="input"]:not([disabled])').first())
     expect(inputState.focusVisible, 'input should match :focus-visible').toBe(true)
     expect(inputState.outlineStyle, 'input outlineStyle').not.toBe('none')

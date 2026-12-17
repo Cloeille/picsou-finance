@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { BudgetPeriodProvider } from './BudgetPeriodContext'
 import { BudgetTransactionsPage } from './BudgetTransactionsPage'
 
 vi.mock('react-i18next', () => ({
@@ -9,9 +10,10 @@ vi.mock('react-i18next', () => ({
 }))
 
 vi.mock('@/features/budget/hooks', () => ({
-  useTransactions: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
+  useTransactions: () => ({ data: [], isPending: false, isError: false, refetch: vi.fn() }),
   useCategories: () => ({ data: [] }),
-  useCategorize: () => ({ mutate: vi.fn() }),
+  useBudgetSettings: () => ({ data: { cycleStartDay: 1 }, isError: false }),
+  useCategorizeMany: () => ({ mutateAsync: vi.fn() }),
   useMerchantLogoUrl: () => () => null,
 }))
 
@@ -31,16 +33,23 @@ vi.mock('@/features/peer-loans/hooks', () => ({
   useAssignPeerLoanRepayment: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 
+/** A filter's trigger: its hidden label also names the list it opens. */
+function filter(name: string) {
+  return screen.queryAllByLabelText(name).find((el) => el.getAttribute('aria-haspopup') === 'listbox') ?? null
+}
+
 describe('BudgetTransactionsPage filters', () => {
   it('names the account and category filters for assistive technology', () => {
     render(
       <MemoryRouter>
-        <BudgetTransactionsPage />
+        <BudgetPeriodProvider>
+          <BudgetTransactionsPage />
+        </BudgetPeriodProvider>
       </MemoryRouter>,
     )
 
-    expect(screen.getByRole('combobox', { name: 'transactions.account' })).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'common.category' })).toBeInTheDocument()
+    expect(filter('transactions.account')).toBeInTheDocument()
+    expect(filter('common.category')).toBeInTheDocument()
   })
 })
 
@@ -52,7 +61,10 @@ function renderAt(entry: string) {
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
-        <Route path="/budget/transactions" element={<><BudgetTransactionsPage /><SearchProbe /></>} />
+        <Route
+          path="/budget/transactions"
+          element={<BudgetPeriodProvider><BudgetTransactionsPage /><SearchProbe /></BudgetPeriodProvider>}
+        />
       </Routes>
     </MemoryRouter>,
   )
@@ -65,7 +77,7 @@ describe('BudgetTransactionsPage to-classify filter', () => {
     renderAt('/budget/transactions')
 
     expect(screen.getByRole('radio', { name: 'budget.transactions.all' })).toBeChecked()
-    expect(screen.getByRole('combobox', { name: 'transactions.account' })).toBeInTheDocument()
+    expect(filter('transactions.account')).toBeInTheDocument()
     expect(screen.queryByText('operations to classify')).not.toBeInTheDocument()
   })
 
@@ -74,7 +86,7 @@ describe('BudgetTransactionsPage to-classify filter', () => {
 
     expect(screen.getByRole('radio', { name: 'budget.transactions.toReview' })).toBeChecked()
     expect(screen.getByText('operations to classify')).toBeInTheDocument()
-    expect(screen.queryByRole('combobox', { name: 'transactions.account' })).not.toBeInTheDocument()
+    expect(filter('transactions.account')).not.toBeInTheDocument()
   })
 
   it('keeps the choice in the address so Back and a reload return to it', () => {

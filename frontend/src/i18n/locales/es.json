@@ -39,7 +39,8 @@
       "KB": "{{value}} KB",
       "MB": "{{value}} MB",
       "GB": "{{value}} GB"
-    }
+    },
+    "undo": "Deshacer"
   },
   "nav": {
     "dashboard": "Inicio",
@@ -3881,7 +3882,8 @@
       "ytd": "Year",
       "prev": "Previous period",
       "next": "Next period",
-      "label": "Periodo"
+      "label": "Periodo",
+      "dates": "Fechas"
     },
     "asset": {
       "current": "Checking",
@@ -4097,7 +4099,8 @@
       "outgoing": "Salida",
       "incomeGroup": "Ingresos",
       "expenseGroup": "Gastos",
-      "automate": "Automatizar"
+      "automate": "Automatizar",
+      "transferGroup": "Ahorro y transferencias"
     },
     "category": {
       "title": "Categories",
@@ -4185,6 +4188,25 @@
       "toReview": "Por categorizar",
       "toReviewCount_one": "{{count}} movimiento por categorizar",
       "toReviewCount_other": "{{count}} movimientos por categorizar"
+    },
+    "operations": {
+      "date": "Fecha",
+      "operation": "Movimiento",
+      "amount": "Importe",
+      "categoryOf": "Categoría de {{label}}",
+      "count_one": "{{count}} movimiento",
+      "count_other": "{{count}} movimientos",
+      "selected_one": "{{count}} seleccionado",
+      "selected_other": "{{count}} seleccionados",
+      "total": "Total",
+      "clearSelection": "Quitar la selección",
+      "bulkActions": "Acciones sobre la selección",
+      "fileAs": "Clasificar en…",
+      "filed": "{{label}} clasificado en {{category}}",
+      "filedMany_one": "{{count}} movimiento clasificado en {{category}}",
+      "filedMany_other": "{{count}} movimientos clasificados en {{category}}",
+      "undone": "Cambio deshecho",
+      "showMore": "Mostrar {{count}} más"
     }
   },
   "oauthConsent": {

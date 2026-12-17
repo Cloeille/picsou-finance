@@ -715,6 +715,17 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     ).toEqual([])
   })
 
+  it('leaves the focus of an Astryx text field to the field itself', () => {
+    // The halo of the global :focus-visible rule outlives Astryx's own `outline: none` and draws a
+    // second box inside every Astryx TextInput and Selector search row.
+    expect(
+      indexCss.replace(/\s+/g, ' '),
+      'index.css must drop the global focus halo on text fields inside Astryx components',
+    ).toMatch(
+      /:where\(\[class\*="astryx-"\]\) :where\(input:not\(\[type="checkbox"\], \[type="radio"\]\), textarea\):focus-visible \{ box-shadow: none; \}/,
+    )
+  })
+
   it('keeps the centralized :focus-visible outline intact on interactive primitives and custom controls', () => {
     expect(indexCss, 'index.css must keep the centralized :focus-visible outline').toMatch(
       /:where\([^)]+(?:\([^)]*\))*[^)]*\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ring\);[^}]*outline-offset:\s*2px;/,

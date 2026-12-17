@@ -101,7 +101,7 @@ over an `<Outlet/>` of nested routes (`app/routes.tsx`, tabs in `pages/budget/bu
 |-----|-------|------|---------|
 | This month | `/budget` (index) | `BudgetOverviewPage` | Under the period navigator, the amount left (`OverviewTab`, see [This month](#this-month)), the link to the operations to classify, the four most used envelopes and the cycle's next dues; then where the money went (`SpendingSection`): the ranked category breakdown with its Cycle / Year choice, then the flow diagram, folded until opened (Sankey in a card ≥ 640px, Flow Bars below) |
 | | `/budget/spending/:categoryId` | `CategoryDetailPage` | Per-category drill: transactions with `MerchantAvatar`; the This month tab stays current |
-| Transactions | `/budget/transactions` | `BudgetTransactionsPage` | Every operation, or with `?show=toReview` the ones still to categorize (`CategorizeTab`), chosen with a `SegmentedControl`; the tab carries their count |
+| Transactions | `/budget/transactions` | `BudgetTransactionsPage` | Every operation as a table (`OperationsTab`: cycle, year or dates, filters on one line, totals, the category changed in the row; see `transactions-global-view.md`), or with `?show=toReview` the ones still to categorize (`CategorizeTab`), chosen with a `SegmentedControl`; the tab carries their count |
 | Recurring | `/budget/subscriptions` | `SubscriptionsPage` | KPI strip (monthly recurring expenses / income, net of the next 30 days), recurring series **v2** with Detect / Add in the list header: auto-confirm note + runtime/price badges (`SubscriptionCard`), upcoming agenda, then the "recent changes" feed + undo (`ActivityFeed`) |
 | Envelopes | `/budget/envelopes` | `EnvelopesPage` | Envelopes + allocation; a parent envelope rolls up its whole subtree (M4) |
 

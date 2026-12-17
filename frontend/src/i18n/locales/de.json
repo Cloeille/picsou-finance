@@ -39,7 +39,8 @@
       "KB": "{{value}} KB",
       "MB": "{{value}} MB",
       "GB": "{{value}} GB"
-    }
+    },
+    "undo": "Rückgängig"
   },
   "nav": {
     "dashboard": "Start",
@@ -3881,7 +3882,8 @@
       "ytd": "Year",
       "prev": "Previous period",
       "next": "Next period",
-      "label": "Zeitraum"
+      "label": "Zeitraum",
+      "dates": "Zeitraum"
     },
     "asset": {
       "current": "Checking",
@@ -4097,7 +4099,8 @@
       "outgoing": "Ausgang",
       "incomeGroup": "Einnahmen",
       "expenseGroup": "Ausgaben",
-      "automate": "Automatisieren"
+      "automate": "Automatisieren",
+      "transferGroup": "Sparen und Überweisungen"
     },
     "category": {
       "title": "Categories",
@@ -4185,6 +4188,25 @@
       "toReview": "Zu kategorisieren",
       "toReviewCount_one": "{{count}} Buchung zu kategorisieren",
       "toReviewCount_other": "{{count}} Buchungen zu kategorisieren"
+    },
+    "operations": {
+      "date": "Datum",
+      "operation": "Buchung",
+      "amount": "Betrag",
+      "categoryOf": "Kategorie von {{label}}",
+      "count_one": "{{count}} Buchung",
+      "count_other": "{{count}} Buchungen",
+      "selected_one": "{{count}} ausgewählt",
+      "selected_other": "{{count}} ausgewählt",
+      "total": "Summe",
+      "clearSelection": "Auswahl aufheben",
+      "bulkActions": "Aktionen für die Auswahl",
+      "fileAs": "Einordnen in…",
+      "filed": "{{label}} in {{category}} eingeordnet",
+      "filedMany_one": "{{count}} Buchung in {{category}} eingeordnet",
+      "filedMany_other": "{{count}} Buchungen in {{category}} eingeordnet",
+      "undone": "Änderung rückgängig gemacht",
+      "showMore": "{{count}} weitere anzeigen"
     }
   },
   "oauthConsent": {

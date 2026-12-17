@@ -39,7 +39,8 @@
       "KB": "{{value}} KB",
       "MB": "{{value}} MB",
       "GB": "{{value}} GB"
-    }
+    },
+    "undo": "Undo"
   },
   "nav": {
     "dashboard": "Home",
@@ -1177,7 +1178,8 @@
       "ytd": "Year",
       "prev": "Previous period",
       "next": "Next period",
-      "label": "Period"
+      "label": "Period",
+      "dates": "Dates"
     },
     "asset": {
       "current": "Checking",
@@ -1393,7 +1395,8 @@
       "outgoing": "Outgoing",
       "incomeGroup": "Income",
       "expenseGroup": "Expenses",
-      "automate": "Automate"
+      "automate": "Automate",
+      "transferGroup": "Savings and transfers"
     },
     "category": {
       "title": "Categories",
@@ -1481,6 +1484,25 @@
       "toReview": "To categorize",
       "toReviewCount_one": "{{count}} transaction to categorize",
       "toReviewCount_other": "{{count}} transactions to categorize"
+    },
+    "operations": {
+      "date": "Date",
+      "operation": "Operation",
+      "amount": "Amount",
+      "categoryOf": "Category of {{label}}",
+      "count_one": "{{count}} operation",
+      "count_other": "{{count}} operations",
+      "selected_one": "{{count}} selected",
+      "selected_other": "{{count}} selected",
+      "total": "Total",
+      "clearSelection": "Clear selection",
+      "bulkActions": "Actions on the selection",
+      "fileAs": "Move to…",
+      "filed": "{{label}} moved to {{category}}",
+      "filedMany_one": "{{count}} operation moved to {{category}}",
+      "filedMany_other": "{{count}} operations moved to {{category}}",
+      "undone": "Change undone",
+      "showMore": "Show {{count}} more"
     }
   },
   "addAccount": {
