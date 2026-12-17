@@ -66,10 +66,12 @@ Doing it in lots keeps every step reviewable and every release usable.
 
 - **Bundle weight.** The foundation alone adds 70 kB of JS and 58 kB of CSS (gzip) to the first
   load: Astryx's stylesheet holds every component, and its root `Theme` ships the run-time theme
-  compiler even for a compiled theme. The components the home page uses weigh about 250 kB gzip
-  more; while both libraries coexist the app carries both. Mitigated by per-route loading and a
-  first-load budget in CI (`frontend/scripts/bundle-budget.mjs`); removing Radix and the shadcn
-  copies at the end recovers part of it.
+  compiler even for a compiled theme. The redesigned frame, release card and pages add 208 kB of
+  JS more: the first load ends at 622 kB of JS and 81 kB of CSS, against 344 kB and 24 kB before
+  the redesign. While both libraries coexist the app carries both. Mitigated by per-route loading
+  and a first-load budget in CI (`frontend/scripts/bundle-budget.mjs`, 640 kB of JS); removing
+  Radix and the shadcn copies at the end recovers part of it, and so would drawing the icons the
+  first load needs in one weight (Phosphor ships all six with each icon).
 - **A pre-1.0 dependency** (0.7.x). Its interface may change: versions are pinned exactly and
   every upgrade is its own pull request.
 - **Mixed looks during the migration.** A page not yet migrated keeps its shadcn controls next to
