@@ -3,13 +3,12 @@ import { useTranslation } from 'react-i18next'
 import { Area, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from 'recharts'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Card } from '@astryxdesign/core/Card'
-import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { Link } from '@astryxdesign/core/Link'
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { CardHeader } from '@/components/shared/CardHeader'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { ChartContainer, ChartTooltip, type ChartConfig } from '@/components/ui/chart'
 import { AllocationTrajectory } from './AllocationTrajectory'
 import { projectionMoneyAxis, projectionYearTicks } from './projection-axis'
@@ -290,58 +289,49 @@ export function ProjectionSection() {
             )}
             <div className="shrink-0">{horizon}</div>
           </div>
-          {last && reference && (
-            <Text color="secondary">
-              {t('analysis.projection.reference', {
-                rate: rate(reference.annualPercent),
-                contributed: whole(last.contributed),
-                low: approx(last.range[0]),
-                high: approx(last.range[1]),
-              })}
-            </Text>
-          )}
+          {/* The figures behind the sentence, one a line. The method and what counts as placed
+              are behind the info icons: always there, never in the way. */}
+          <FactTable>
+            {reference && (
+              <FactRow
+                id="rate"
+                label={t('analysis.projection.facts.rate')}
+                help={{ label: t('analysis.projection.howTitle'), content: t('analysis.projection.howBody') }}
+                value={t('analysis.projection.facts.rateValue', { rate: rate(reference.annualPercent) })}
+              />
+            )}
+            {last && rates.length > 1 && (
+              <FactRow
+                id="range"
+                label={t('analysis.projection.series.range')}
+                value={`${approx(last.range[0])} – ${approx(last.range[1])}`}
+              />
+            )}
+            <FactRow
+              id="base"
+              label={t('analysis.projection.facts.base')}
+              help={{ label: t('analysis.projection.facts.base'), content: t('analysis.projection.scope') }}
+              value={whole(data.baseValueEur)}
+            />
+            <FactRow
+              id="monthly"
+              label={t('analysis.projection.facts.monthly')}
+              value={data.monthlyInflowEur > 0 ? whole(data.monthlyInflowEur) : t('analysis.projection.facts.noMonthly')}
+            />
+            {last && <FactRow id="contributed" label={t('analysis.projection.contributed')} value={whole(last.contributed)} />}
+          </FactTable>
 
-          <div className="flex flex-col gap-1 border-t border-border pt-4">
-            <Text>
-              {data.monthlyInflowEur > 0
-                ? t('analysis.projection.basis', {
-                    base: whole(data.baseValueEur),
-                    monthly: whole(data.monthlyInflowEur),
-                  })
-                : t('analysis.projection.basisNoMonthly', { base: whole(data.baseValueEur) })}{' '}
-              {data.monthlyInflowEur <= 0 && !idlePlan && createPlanLink}
-            </Text>
-            {data.monthlyInflowEur <= 0 && idlePlanNote}
-            <Text type="supporting" color="secondary">{t('analysis.projection.scope')}</Text>
-          </div>
+          {/* With nothing paid in each month, what to do about it, under the line that says so. */}
+          {data.monthlyInflowEur <= 0 && (idlePlanNote ?? <Text>{createPlanLink}</Text>)}
 
           {detectedBanner}
-
-          <Collapsible
-            defaultIsOpen={false}
-            trigger={<Text weight="medium">{t('analysis.projection.howTitle')}</Text>}
-          >
-            <div className="flex flex-col gap-4 pb-1">
-              <Text color="secondary">{t('analysis.projection.howBody')}</Text>
-              <MetadataList columns={2}>
-                {data.scenarios.map((scenario) => (
-                  <MetadataListItem key={scenario.key} label={t(`analysis.projection.scenarios.${scenario.key}`)}>
-                    {t('analysis.projection.scenarioValue', {
-                      amount: approx(scenario.points[scenario.points.length - 1]?.valueEur ?? 0),
-                      rate: rate(scenario.annualPercent),
-                    })}
-                  </MetadataListItem>
-                ))}
-              </MetadataList>
-            </div>
-          </Collapsible>
         </div>
       </Card>
 
       <Card padding={5}>
         <CardHeader
           title={t('analysis.projection.chartTitle')}
-          hint={view === 'allocation' ? t('analysis.projection.allocationHint') : undefined}
+          help={view === 'allocation' ? t('analysis.projection.allocationHint') : undefined}
           actions={
             <SegmentedControl
               label={t('analysis.projection.viewLabel')}
@@ -476,8 +466,6 @@ export function ProjectionSection() {
                     gains: approx(Math.max(0, customFinal - last.contributed)),
                   })}
                 </Text>
-              ) : customRateRaw.trim() === '' ? (
-                <Text color="secondary" className="sm:pb-1.5">{t('analysis.projection.customRateHint')}</Text>
               ) : null}
             </div>
           </div>

@@ -52,6 +52,7 @@ function renderSavings(partial: Partial<GoalProgress>) {
 }
 
 const EUR = '\\s\\u20ac'
+const fact = (id: string) => document.querySelector(`[data-fact="${id}"]`)
 
 describe('SavingsGoalCard', () => {
   it('says how much is left by which month, and how much that is a month, in whole euros', () => {
@@ -59,8 +60,8 @@ describe('SavingsGoalCard', () => {
 
     expect(screen.getByText(new RegExp(`^3\\s241${EUR}$`))).toBeInTheDocument()
     expect(screen.getByText(new RegExp(`^goals\\.card\\.of 12\\s000${EUR}$`))).toBeInTheDocument()
-    expect(screen.getByText(new RegExp(`^goals\\.card\\.remaining 8\\s759${EUR} \\| avril 2028 \\| 584${EUR}$`))).toBeInTheDocument()
-    expect(screen.getByText(new RegExp(`^goals\\.card\\.pace 120${EUR}$`))).toBeInTheDocument()
+    expect(fact('monthly')).toHaveTextContent(new RegExp(`^goals\\.card\\.monthlyUntil avril 2028584${EUR}$`))
+    expect(fact('pace')).toHaveTextContent(new RegExp(`^goals\\.card\\.pace120${EUR}$`))
     expect(screen.getByText('goals.card.state.onTrack')).toBeInTheDocument()
   })
 
@@ -102,7 +103,7 @@ describe('SavingsGoalCard', () => {
     renderSavings({ deadline: null, monthlyNeeded: null })
 
     expect(screen.queryByText(/goals\.card\.state/)).not.toBeInTheDocument()
-    expect(screen.getByText(new RegExp(`^goals\\.card\\.remainingNoDeadline 8\\s759${EUR}$`))).toBeInTheDocument()
+    expect(fact('remaining')).toHaveTextContent(new RegExp(`^goals\\.card\\.remainingNoDeadline8\\s759${EUR}$`))
   })
 
   it('opens the goal from its name, the whole card being the link target', () => {

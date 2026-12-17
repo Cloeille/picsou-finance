@@ -183,7 +183,11 @@ export function AppSidebar() {
   return (
     <SideNav
       header={
-        <Link to="/" className="block w-fit rounded-md px-2 pt-1 pb-3">
+        // From 1024 px the menu stands beside the page: 16 px more above the wordmark sets it on
+        // the page title's line (the page starts 24 px down, the menu 8), and 2 px less under
+        // it brings the first item level with the top of the first card. The drawer of smaller
+        // screens has no page beside it and keeps its own spacing.
+        <Link to="/" className="block w-fit rounded-md px-2 pt-1 pb-3 lg:pt-5 lg:pb-2.5">
           <PicsouWordmark className="h-7" />
         </Link>
       }
