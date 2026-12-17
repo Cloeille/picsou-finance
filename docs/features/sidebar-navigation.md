@@ -1,6 +1,6 @@
 # Feature: Navigation (Sidebar + Mobile Bottom Nav)
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -64,6 +64,27 @@ area and once with a 34 px bottom inset set through Chromium's `Emulation.setSaf
 - Same icon styling as the sidebar: `size-10 rounded-lg bg-muted text-muted-foreground`
 - Active state: `ring-1 ring-border` + foreground icon color
 - Safe area padding for iOS notch: `env(safe-area-inset-bottom)`
+
+### Release card
+
+`SidebarWhatsNewCard` sits above the account row: "What's new · 1.3.13", the release summary
+(three lines at most) and "Read more", which opens `WhatsNewDialog` with every release's
+highlights, the update command when an update is out (not in Desktop, which updates itself) and
+a link to the full changelog. Both are Astryx: the dialog is a `Dialog` whose `DialogHeader` sits
+in a `Layout` with the body and the actions, so all three share one inset.
+
+- **Closing.** A close button in the card's corner hides it until the next release: the store
+  keeps `dismissedWhatsNewVersion`, and a new version brings the card back. The button appears on
+  hover so a resting card stays quiet, and also on keyboard focus and on touch screens
+  (`@media (hover: none)`), where there is no hover. Its 32 px button takes a 44 px hit area under
+  a coarse pointer (`picsou-touch-hit` in `index.css`).
+- **Leaving.** The card collapses its row (grid `1fr` to `0fr`, 200 ms) so the account row slides
+  up instead of jumping; it is clipped only while collapsing, since at rest clipping would cut its
+  focus ring. The store holds the dismissal before the transition starts, so a transition that
+  never ends leaves the card gone after a reload. With reduced motion it leaves at once.
+- **Opening the dialog no longer marks anything as read**: the earlier unread dot and
+  `lastSeenWhatsNewVersion` are gone. The old key may linger in a browser's stored state and is
+  ignored.
 
 ### Install Picsou from Settings
 
@@ -129,6 +150,7 @@ the keyboard's way down a page.
 - `frontend/src/components/ui/item.tsx` — `Item` / `ItemMedia` / `ItemContent` primitives (do not edit)
 - `frontend/src/i18n/locales/{fr,en,de,es}.json` — `nav.*` keys for labels
 - `frontend/src/components/shared/PicsouWordmark.tsx` + `frontend/src/assets/picsou-wordmark.svg` — inline SVG coin wordmark rendered at the top of the desktop sidebar
+- `frontend/src/components/layout/SidebarWhatsNewCard.tsx` + `frontend/src/components/shared/WhatsNewDialog.tsx` — release card and its dialog
 
 ## Technical choices
 
@@ -161,6 +183,10 @@ the keyboard's way down a page.
 - `frontend/src/app/lazy-pages.test.tsx` covers the first render after prefetch, cold navigation,
   returning to a page, cancellation, shared imports and recovery after a failed preload.
 - `frontend/src/components/layout/AppSidebar.test.tsx` covers the admin switcher, query disabling for non-admins, managed-profile filtering, Query invalidation on profile switch, and, for both sidebar styles, the Sync entry (navigates to `/sync`, `aria-current` on that route) and the menu's opening side.
+- `frontend/src/components/layout/SidebarWhatsNewCard.test.tsx` covers opening the dialog, closing the card for this version only, its return with the next one, and the reduced-motion path. `src/test/setup.ts` stands in for the `<dialog>` methods jsdom lacks; the top layer and focus trap are the browser's and are left to e2e.
+- `frontend/e2e/release-card.spec.ts` checks in Chromium that the close button is hidden on a resting
+  card, shown on hover and while keyboard focus is in the card, always shown on a touch screen
+  (`hover: none`), and that a closed card stays closed on the next visit.
 - `frontend/src/components/layout/SidebarStylePromptModal.test.tsx` pins each style miniature to its variant: card height, member row placement, gear, Settings position, logo and privacy toggle, two-line rows.
 - `frontend/e2e/app-shell-scroll.spec.ts` checks, with Chromium drawing scrollbars (`--hide-scrollbars` dropped), that the document never scrolls and no element reserves room for a bar on four long pages at 1480×900, in a 1280×600 window (the sidebar scrolls and the account menu stays reachable) and on a phone; that the column still scrolls with the wheel and with Page Down after a click; and that a tab strip still scrolls sideways. `frontend/src/layout-guardrails.test.ts` checks the `index.css` rule and refuses scrollbar styling elsewhere.
 - Sidebar is also covered by E2E via Playwright (`make test-e2e`). `navigation.spec.ts` checks at 1440×900 that no nav subtitle is clipped in either style, in fr, en, de and es.

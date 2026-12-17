@@ -94,7 +94,8 @@ describe('WhatsNewDialog', () => {
   it('links every release to its GitHub release page', async () => {
     renderDialog()
 
-    const links = await screen.findAllByRole('link', { name: 'whatsNew.seeMore' })
+    // The name also carries the "opens in a new tab" notice of an external link.
+    const links = await screen.findAllByRole('link', { name: /^whatsNew\.seeMore/ })
     expect(links.map((a) => a.getAttribute('href'))).toEqual(
       WHATS_NEW_RELEASES.map(
         (r) => `https://github.com/Cloeille/picsou-finance/releases/tag/${r.version}`,
