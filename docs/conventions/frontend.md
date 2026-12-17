@@ -181,7 +181,9 @@ shadcn screen goes.
   for German and Spanish load with Picsou's bundle for that language (`i18n/astryx.ts`).
 - **Icons in Astryx slots** (`icon`, `startContent`, `endContent`) go through Astryx's `Icon`
   (`<Icon icon="close" />`), which takes the control's icon size and maps the name to the
-  Phosphor glyph in `src/astryx/icons.ts`. A bare Phosphor component there keeps its own size.
+  Phosphor glyph in `src/astryx/icons.ts`, or the glyph itself (`<Icon icon={Tag} />`). A bare
+  Phosphor component there takes the size of its text instead, and one wrapped in a box of its
+  own drew at that box's size: the home's to-do rows had 32 px icons where every list has 20 px.
 - **Touch targets.** A small Astryx button takes `picsou-touch-hit` (`index.css`): its drawn size
   stays, and a coarse pointer gets a 44 px hit area. Leave room around it for that area.
 - **Dialogs with a form** render `DialogForm` (`components/shared/DialogForm.tsx`) inside an
@@ -264,7 +266,7 @@ All theme color tokens are defined in the `@theme` block of `frontend/src/index.
 
 ### Icons
 
-Use icons from `@phosphor-icons/react` as direct JSX components (e.g., `<PencilSimple className="size-4" />`). No other icon libraries; `design-guardrails.test.ts` refuses `lucide-react`. `ICON_DEFAULTS` (`lib/icon-defaults.ts`, applied in `app/providers.tsx`) sets the regular weight and `aria-hidden`: an icon that carries meaning on its own passes `aria-hidden={false}` and `alt`, and an icon-only button keeps its `aria-label`.
+Use icons from `@phosphor-icons/react` as direct JSX components (e.g., `<PencilSimple className="size-4" />`). No other icon libraries; `design-guardrails.test.ts` refuses `lucide-react`. `ICON_DEFAULTS` (`lib/icon-defaults.ts`, applied in `app/providers.tsx`) sets the regular weight, `aria-hidden` and Phosphor's own `1em` size (a context value replaces Phosphor's defaults, so without it a glyph with no size filled its box): an icon that carries meaning on its own passes `aria-hidden={false}` and `alt`, and an icon-only button keeps its `aria-label`.
 
 ## Internationalization
 

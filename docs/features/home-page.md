@@ -27,7 +27,8 @@ queries): three columns from about 1040 px of content, two from about 670 px, on
   `/budget/transactions?show=toReview`), the recurring payments detection found and nobody has
   confirmed or ignored yet, as one count (links to `/budget/subscriptions`), each credit card's coming debit (links to the account), each savings goal off
   track with the monthly amount that would catch up (links to the goal). A due date already past
-  is the statement a deferred-debit card has debited: it is left out.
+  is the statement a deferred-debit card has debited: it is left out. Each line starts with its
+  icon at the list's icon size (20 px), as in the Settings lists.
 - **This month** (`MonthCard`). Money in and money out over the current budget cycle, a bar of
   the share of income spent, red once spending passes income, and the amount left on the cycle's
   last day once the known dues are paid: the Budget's figure (`useMonthOutlook`, see
