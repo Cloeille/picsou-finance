@@ -232,7 +232,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
             id="degiro-panel-totp" kind="otp" label={t("sync.degiro.totpCode")}
             minLength={6} maxLength={6} value={totpCode} onChange={setTotpCode}
           />
-          <ConnectorSubmit busy={complete.isPending} disabled={totpCode.length !== 6} label={t("sync.degiro.connect")} />
+          <ConnectorSubmit busy={complete.isPending} label={t("sync.degiro.connect")} />
         </form>
       )}
     </div>

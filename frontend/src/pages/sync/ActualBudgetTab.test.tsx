@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
+import { SHOWN } from '@/test/visible-text'
 
 const { apiPost } = vi.hoisted(() => ({ apiPost: vi.fn() }))
 
@@ -174,10 +175,12 @@ describe('ActualBudgetTab', () => {
     await expectDialogTexts('sync.actual.largeDeletionTitle', 'sync.actual.largeDeletion',
       'sync.actual.planSummary 0/250/0', 'sync.actual.confirmDescription')
     const confirm = await confirmButton()
-    // Astryx keeps a button that may not be pressed focusable and says so with aria-disabled.
-    expect(confirm).toHaveAttribute('aria-disabled', 'true')
+    // Never greyed out: pressed before the count is typed, it says what to type and deletes nothing.
+    const calls = apiPost.mock.calls.length
+    fireEvent.click(confirm)
+    expect(apiPost).toHaveBeenCalledTimes(calls)
+    expect(screen.getAllByText('common.confirmPhraseMismatch').length).toBeGreaterThan(0)
     fireEvent.change(screen.getByPlaceholderText('250'), { target: { value: '250' } })
-    expect(confirm).not.toHaveAttribute('aria-disabled', 'true')
     apiPost.mockResolvedValueOnce({ data: { ...result, transactionsDeleted: 250 } })
     fireEvent.click(confirm)
     await screen.findByText('sync.actual.transactionsDeleted')
@@ -324,11 +327,12 @@ describe('ActualBudgetTab', () => {
     const action = combobox('sync.actual.categoryAction')
 
     await chooseSelectorOption(action, 'sync.actual.mapExistingCategory')
-    expect(importButton()).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByText('sync.actual.incomplete')).toBeInTheDocument()
+    const calls = apiPost.mock.calls.length
+    fireEvent.click(importButton())
+    expect(apiPost).toHaveBeenCalledTimes(calls)
+    expect(screen.getAllByText('sync.actual.incomplete').length).toBeGreaterThan(0)
     await chooseSelectorOption(action, 'sync.actual.uncategorized')
-    expect(importButton()).not.toHaveAttribute('aria-disabled', 'true')
-    expect(screen.queryByText('sync.actual.incomplete')).not.toBeInTheDocument()
+    expect(screen.queryByText('sync.actual.incomplete', SHOWN)).not.toBeInTheDocument()
 
     const [, request] = await confirmImport()
     expect(request.categoryMappings).toEqual([{ sourceId: 'cat-1', action: 'UNCATEGORIZED' }])
@@ -339,9 +343,8 @@ describe('ActualBudgetTab', () => {
     await uploadPreview()
     await screen.findByText('Weekly shop')
     fireEvent.click(screen.getByRole('radio', { name: 'sync.actual.skip' }))
-    expect(importButton()).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByText('sync.actual.nothingToImport')).toBeInTheDocument()
     fireEvent.click(importButton())
+    expect(screen.getAllByText('sync.actual.nothingToImport').length).toBeGreaterThan(0)
     expect(apiPost).toHaveBeenCalledTimes(1)
   })
 

@@ -169,7 +169,11 @@ describe('EnableBankingSection', () => {
     openAdvanced()
     const pasted = screen.getByRole('textbox', { name: eb.key.pasteLabel })
     const importButton = screen.getByRole('button', { name: eb.key.pasteImport })
-    expect(importButton).toHaveAttribute('aria-disabled', 'true')
+    // Never greyed out: pressed with nothing pasted, it says so under the field.
+    expect(importButton).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(importButton)
+    expect(screen.getAllByText(eb.key.pasteEmpty).length).toBeGreaterThan(0)
+    expect(api.importEnableBankingPrivateKey).not.toHaveBeenCalled()
 
     fireEvent.change(pasted, { target: { value: 'not a key' } })
     fireEvent.click(importButton)

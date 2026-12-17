@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
+import { SHOWN } from '@/test/visible-text'
 
 const { apiPost } = vi.hoisted(() => ({ apiPost: vi.fn() }))
 
@@ -22,7 +23,15 @@ vi.mock('@/hooks/use-money', () => ({
 const { HomeBankTab } = await import('./HomeBankTab')
 
 // Astryx buttons stay focusable when off and say so with aria-disabled.
-const off = (el: HTMLElement) => expect(el).toHaveAttribute('aria-disabled', 'true')
+// Preview and Import are never greyed out: a press that cannot go ahead sends nothing and opens
+// no confirmation; the reason is said beside the button.
+const off = (el: HTMLElement) => {
+  expect(el).not.toHaveAttribute('aria-disabled')
+  const calls = apiPost.mock.calls.length
+  fireEvent.click(el)
+  expect(apiPost).toHaveBeenCalledTimes(calls)
+  expect(screen.queryByText('sync.homebank.confirmDescription')).not.toBeInTheDocument()
+}
 const on = (el: HTMLElement) => expect(el).not.toHaveAttribute('aria-disabled', 'true')
 // The label also carries Astryx's "required" marker, so it is matched by its start.
 const CURRENCY_LABEL = /^sync\.homebank\.currency/
@@ -297,18 +306,18 @@ describe('HomeBankTab', () => {
 
     expect(screen.getByText('sync.homebank.categoryParentKindMismatch')).toBeInTheDocument()
     off(importButton())
-    expect(screen.getByText('sync.homebank.kindMismatchPending')).toBeInTheDocument()
+    expect(screen.getAllByText('sync.homebank.kindMismatchPending').length).toBeGreaterThan(0)
     const action = combobox('sync.homebank.categoryAction', 1)
     expect(await selectorOptions(action)).toContain('sync.homebank.uncategorized')
 
     await chooseSelectorOption(action, 'sync.homebank.uncategorized')
     on(importButton())
-    expect(screen.queryByText('sync.homebank.kindMismatchPending')).not.toBeInTheDocument()
+    expect(screen.queryByText('sync.homebank.kindMismatchPending', SHOWN)).not.toBeInTheDocument()
     expect(screen.queryByText('sync.homebank.categoryParentKindMismatch')).not.toBeInTheDocument()
     await chooseSelectorOption(action, 'sync.homebank.mapExistingCategory')
     off(importButton())
     // Matched but with no target yet: a missing choice, not the kind problem.
-    expect(screen.getByText('sync.homebank.incomplete')).toBeInTheDocument()
+    expect(screen.getAllByText('sync.homebank.incomplete').length).toBeGreaterThan(0)
     const target = combobox('sync.homebank.targetCategory')
     expect(await selectorOptions(target)).toEqual(['Income target'])
     await chooseSelectorOption(target, 'Income target')
@@ -355,7 +364,7 @@ describe('HomeBankTab', () => {
     on(importButton())
     fireEvent.click(screen.getByRole('radio', { name: 'sync.homebank.skip' }))
     off(importButton())
-    expect(screen.getByText('sync.homebank.nothingToImport')).toBeInTheDocument()
+    expect(screen.getAllByText('sync.homebank.nothingToImport').length).toBeGreaterThan(0)
     fireEvent.click(importButton())
     expect(screen.queryByText('sync.homebank.confirmDescription')).not.toBeInTheDocument()
   })
@@ -369,7 +378,7 @@ describe('HomeBankTab', () => {
     await uploadPreview()
     fireEvent.click(screen.getByRole('radio', { name: 'sync.homebank.mapExisting' }))
     off(importButton())
-    expect(screen.getByText('sync.homebank.incomplete')).toBeInTheDocument()
+    expect(screen.getAllByText('sync.homebank.incomplete').length).toBeGreaterThan(0)
     await chooseSelectorOption(combobox('sync.homebank.targetAccount'), /Main account/)
     on(importButton())
 

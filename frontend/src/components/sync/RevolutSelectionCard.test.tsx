@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { DiscoveredRevolutAccount } from '@/types/api'
 import { RevolutSelectionCard } from './RevolutSelectionCard'
+import { SHOWN } from '@/test/visible-text'
 
 vi.mock('react-i18next', () => ({
   // The balance is formatted in the reader's language.
@@ -56,15 +57,16 @@ describe('RevolutSelectionCard', () => {
     expect(onConfirm).toHaveBeenCalledWith(['w1', 'p1', 'w2'])
   })
 
-  it('offers no import until an account is ticked', () => {
+  it('imports nothing until an account is ticked, and says so rather than greying out', () => {
     const onConfirm = renderCard()
     const confirm = screen.getByRole('button', { name: 'sync.revolut.selection.confirm' })
-    expect(confirm).toHaveAttribute('aria-disabled', 'true')
+    expect(confirm).not.toHaveAttribute('aria-disabled')
     fireEvent.click(confirm)
     expect(onConfirm).not.toHaveBeenCalled()
+    expect(screen.getAllByText('sync.revolut.selection.noneSelected').length).toBeGreaterThan(0)
 
     fireEvent.click(box('Travel'))
-    expect(confirm).not.toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByText('sync.revolut.selection.noneSelected', SHOWN)).not.toBeInTheDocument()
   })
 
   it('names each account with what it holds, so a box is read with its account', () => {

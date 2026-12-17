@@ -38,7 +38,8 @@
     "moreActions": "Más acciones",
     "showAmount": "Mostrar importe",
     "hideAmount": "Ocultar importe",
-    "copied": "Copiado"
+    "copied": "Copiado",
+    "confirmPhraseMismatch": "Escribe {{phrase}} exactamente, con mayúsculas."
   },
   "nav": {
     "dashboard": "Inicio",
@@ -390,7 +391,8 @@
       "submit": "Exportar",
       "success": "Exportación completada: {{filename}}",
       "empty": "Ninguna cuenta para exportar",
-      "all": "Todas las cuentas"
+      "all": "Todas las cuentas",
+      "noneSelected": "Elige al menos una cuenta."
     },
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",
@@ -1861,7 +1863,8 @@
       "nothingToImport": "Todas las cuentas se omiten: no hay nada que importar.",
       "accountAction": "Qué hacer con {{name}}",
       "categoryParentKindMismatchTitle": "Tipo distinto de su categoría principal",
-      "kindMismatchPending": "Una categoría señalada arriba no se puede crear: asóciela a una categoría existente o elija Sin categoría."
+      "kindMismatchPending": "Una categoría señalada arriba no se puede crear: asóciela a una categoría existente o elija Sin categoría.",
+      "currencyInvalid": "Escribe un código de moneda de tres letras, como EUR."
     },
     "all": {
       "title": "Sincronizar cuentas",
@@ -2379,7 +2382,8 @@
         "alreadyImported": "Already imported",
         "transactions_one": "{{count}} transacción",
         "transactions_other": "{{count}} transacciones",
-        "allImported": "All your Revolut accounts are already imported."
+        "allImported": "All your Revolut accounts are already imported.",
+        "noneSelected": "Marca al menos una cuenta para importar."
       },
       "webview": {
         "hint": "Inicia sesión directamente en el portal oficial de Revolut en una ventana dedicada. Picsou nunca ve tus credenciales.",
@@ -2649,7 +2653,18 @@
       "imports": "Importar desde otra aplicación",
       "yourAccounts": "Tus cuentas"
     },
-    "disconnectSessionConfirm": "¿Desconectar esta sesión? Las cuentas ya importadas se conservan, pero dejarán de actualizarse automáticamente."
+    "disconnectSessionConfirm": "¿Desconectar esta sesión? Las cuentas ya importadas se conservan, pero dejarán de actualizarse automáticamente.",
+    "field": {
+      "missing": "Rellena este campo.",
+      "digitsExact": "Escribe {{digits}} dígitos.",
+      "digitsRange": "Escribe de {{min}} a {{max}} dígitos.",
+      "invalid": "Revisa este dato.",
+      "chooseOne": "Elige una opción de la lista."
+    },
+    "keypad": {
+      "incomplete": "Introduce todas las cifras antes de validar."
+    },
+    "fileMissing": "Elige primero un archivo."
   },
   "settings": {
     "install": {
@@ -2909,7 +2924,8 @@
     "dataExport": {
       "title": "Exportar datos"
     },
-    "memberGroup": "Tus ajustes"
+    "memberGroup": "Tus ajustes",
+    "mfaAcknowledgeMissing": "Marca la casilla cuando hayas guardado los códigos."
   },
   "accessKeys": {
     "sectionTitle": "Claves de acceso",
@@ -3064,7 +3080,9 @@
     "copySecret": "Copiar la clave",
     "revokedOn": "Revocada el {{value}}",
     "expiredOn": "Caducada el {{value}}",
-    "connectHttpsWarningDetail": "Una clave enviada a esta dirección viajaría sin cifrar por la red. Sirve Picsou por HTTPS antes de conectar un asistente."
+    "connectHttpsWarningDetail": "Una clave enviada a esta dirección viajaría sin cifrar por la red. Sirve Picsou por HTTPS antes de conectar un asistente.",
+    "nameRequired": "Dale un nombre.",
+    "scopeRequired": "Una clave sin permisos no podría hacer nada."
   },
   "telemetry": {
     "consent": {
@@ -3154,7 +3172,8 @@
         "showPublic": "Mostrar la parte pública de la clave",
         "uploadInstruction": "Pega este bloque en la aplicación de Enable Banking, donde va la clave pública.",
         "copy": "Copiar la parte pública",
-        "download": "Descargar el archivo"
+        "download": "Descargar el archivo",
+        "pasteEmpty": "Pega primero la clave privada."
       }
     },
     "members": {
@@ -3196,7 +3215,8 @@
       "resetTitle": "Enlace de restablecimiento de {{name}}",
       "resetHint": "Envía este enlace a {{name}}, que elegirá ahí una nueva contraseña. Sigue siendo válido 7 días.",
       "copyLink": "Copiar el enlace",
-      "noMembers": "Ningún miembro"
+      "noMembers": "Ningún miembro",
+      "nameRequired": "Indica su nombre."
     },
     "ai": {
       "title": "Categorización automática",
@@ -3791,7 +3811,8 @@
     "rowsSkipped_one": "{{count}} fila omitida",
     "rowsSkipped_other": "{{count}} filas omitidas",
     "rowsDuplicate_one": "{{count}} línea ya presente en la cuenta, descartada",
-    "rowsDuplicate_other": "{{count}} líneas ya presentes en la cuenta, descartadas"
+    "rowsDuplicate_other": "{{count}} líneas ya presentes en la cuenta, descartadas",
+    "amountMissing": "Elige la columna del importe, o las del débito y el crédito."
   },
   "realized": {
     "title": "Plusvalías realizadas",
@@ -4440,7 +4461,8 @@
         "keywords_all": "Cada una de estas palabras aparece en el movimiento.",
         "keywords_any": "Al menos una de estas palabras aparece en el movimiento."
       },
-      "deleted": "Regla «{{pattern}}» eliminada"
+      "deleted": "Regla «{{pattern}}» eliminada",
+      "noWord": "Conserva al menos una palabra del concepto."
     },
     "settings": {
       "cycleTitle": "Día de cobro",

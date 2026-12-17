@@ -1,5 +1,7 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
+import { FieldStatus } from '@astryxdesign/core/FieldStatus'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Text } from '@astryxdesign/core/Text'
 import { formatCountdown } from '@/features/sync/sidecar-errors'
@@ -38,8 +40,12 @@ export function ConnectorKeypad({
   testIdPrefix, title, description, columns, keys, keyLabel, enteredCount, enteredLabel, countdownLabel,
   secondsLeft, canValidate, onPress, onClear, onCancel, onValidate, labels,
 }: ConnectorKeypadProps) {
+  const { t } = useTranslation()
   const titleId = useId()
   const titleRef = useRef<HTMLHeadingElement>(null)
+  // Validate is never greyed out: pressed too early, it says that digits are missing and
+  // the message goes as soon as the last one is in.
+  const [attempted, setAttempted] = useState(false)
 
   useEffect(() => {
     titleRef.current?.focus()
@@ -115,8 +121,16 @@ export function ConnectorKeypad({
         </div>
       </div>
 
+      {attempted && !canValidate && (
+        <FieldStatus type="error" variant="detached" message={t('sync.keypad.incomplete')} />
+      )}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" label={labels.validate} variant="primary" isDisabled={!canValidate} onClick={onValidate} />
+        <Button
+          type="button"
+          label={labels.validate}
+          variant="primary"
+          onClick={() => (canValidate ? onValidate() : setAttempted(true))}
+        />
         <Button type="button" label={labels.clear} variant="secondary" isDisabled={enteredCount === 0} onClick={onClear} />
         <Button type="button" label={labels.cancel} variant="ghost" onClick={onCancel} />
       </div>

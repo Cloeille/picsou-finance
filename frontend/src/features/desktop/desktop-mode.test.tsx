@@ -217,21 +217,28 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
     useAuthStore.getState().login(LOCAL_ADMIN)
     useAppStore.setState({ desktopMode: true, desktopLockEnabled: false, advancedMode: false })
 
-    render(
-      <QueryClientProvider client={makeClient()}>
-        <MemoryRouter initialEntries={['/settings']}>
-          <SettingsPage />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
+    // The list of sections is the page; the switch is in Appearance, on a page of its own.
+    const renderAt = (path: string) =>
+      render(
+        <QueryClientProvider client={makeClient()}>
+          <MemoryRouter initialEntries={[path]}>
+            <SettingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      )
 
+    const list = renderAt('/settings')
     expect(screen.queryByRole('link', { name: 'settings.tabs.api' })).not.toBeInTheDocument()
+    list.unmount()
+    const appearance = renderAt('/settings?tab=appearance')
     const toggle = screen.getByRole('switch', { name: 'desktop.advancedMode.title' })
     expect(toggle).not.toBeChecked()
 
     fireEvent.click(toggle)
 
     expect(useAppStore.getState().advancedMode).toBe(true)
+    appearance.unmount()
+    renderAt('/settings')
     expect(screen.getByRole('link', { name: 'settings.tabs.api' })).toBeInTheDocument()
   })
 

@@ -72,7 +72,9 @@ export function HoldingPriceAliasField({ accountId, ticker, open }: HoldingPrice
         submit(value.trim() || null)
       }}
     >
-      <div className="flex items-end gap-2">
+      {/* The buttons level with the field rather than its foot: a failed save's message under the
+          field would otherwise carry them down. The label above is one 20 px line, then 4 px. */}
+      <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <TextInput
             label={t('holdings.priceAlias.label')}
@@ -90,14 +92,14 @@ export function HoldingPriceAliasField({ accountId, ticker, open }: HoldingPrice
             isDisabled={save.isPending || !data}
           />
         </div>
-        <Button type="submit" label={t('holdings.priceAlias.save')} variant="secondary" isDisabled={!canSave} isLoading={save.isPending} className="picsou-touch-hit" />
+        <Button type="submit" label={t('holdings.priceAlias.save')} variant="secondary" isDisabled={!canSave} isLoading={save.isPending} className="picsou-touch-hit mt-6" />
         {current && (
           <Button
             label={t('holdings.priceAlias.clear')}
             variant="ghost"
             isDisabled={save.isPending}
             onClick={() => submit(null)}
-            className="picsou-touch-hit"
+            className="picsou-touch-hit mt-6"
           />
         )}
       </div>

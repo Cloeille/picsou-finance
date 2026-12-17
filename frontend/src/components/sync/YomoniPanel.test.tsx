@@ -104,16 +104,18 @@ describe('YomoniPanel', () => {
   })
 
   describe('disconnected', () => {
-    it('keeps Connect disabled while email or password is empty', async () => {
+    it('says what is missing while email or password is empty, rather than greying Connect out', async () => {
       apiGet.mockResolvedValue(DISCONNECTED)
       renderPanel()
 
       const emailInput = await screen.findByLabelText('sync.yomoni.email')
       const button = screen.getByRole('button', { name: 'sync.yomoni.connect' })
-      expect(button).toHaveAttribute('aria-disabled', 'true')
+      expect(button).not.toHaveAttribute('aria-disabled')
+      fireEvent.click(button)
+      expect(screen.getAllByText('sync.field.missing').length).toBeGreaterThan(0)
 
       fireEvent.change(emailInput, { target: { value: '  ' } })
-      expect(button).toHaveAttribute('aria-disabled', 'true')
+      fireEvent.click(button)
       fireEvent.submit(emailInput.closest('form')!)
       expect(apiPost).not.toHaveBeenCalled()
     })

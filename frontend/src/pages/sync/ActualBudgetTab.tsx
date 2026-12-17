@@ -4,6 +4,7 @@ import { Badge } from '@astryxdesign/core/Badge'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { Field } from '@astryxdesign/core/Field'
+import { FieldStatus } from '@astryxdesign/core/FieldStatus'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
@@ -109,6 +110,10 @@ export function ActualBudgetTab() {
   const planMutation = usePlanActualImport()
   const importMutation = useImportActualBudget()
   const [file, setFile] = useState<File | null>(null)
+  // Preview and Import are never greyed out for something missing: a press says what, under
+  // the file for the first, over the buttons for the second.
+  const [fileAttempted, setFileAttempted] = useState(false)
+  const [importAttempted, setImportAttempted] = useState(false)
   const [preview, setPreview] = useState<ActualPreviewResponse | null>(null)
   const [currency, setCurrency] = useState('EUR')
   const [accountMappings, setAccountMappings] = useState<ActualAccountMapping[]>([])
@@ -127,7 +132,11 @@ export function ActualBudgetTab() {
   }
 
   async function handlePreview() {
-    if (!file || busy) return
+    if (busy) return
+    if (!file) {
+      setFileAttempted(true)
+      return
+    }
     setError(null)
     try {
       const data = await previewMutation.mutateAsync(file)
@@ -212,6 +221,8 @@ export function ActualBudgetTab() {
 
   function reset() {
     if (busy) return
+    setFileAttempted(false)
+    setImportAttempted(false)
     previewMutation.reset()
     planMutation.reset()
     importMutation.reset()
@@ -254,12 +265,15 @@ export function ActualBudgetTab() {
               <Text maxLines={1}>{file.name}</Text>
             </span>
           )}
+          {fileAttempted && !file && (
+            <FieldStatus type="error" variant="detached" message={t('sync.fileMissing')} />
+          )}
           <Button
             label={t('sync.actual.preview')}
             variant="primary"
             width="100%"
             isLoading={previewMutation.isPending}
-            isDisabled={!file || busy}
+            isDisabled={busy}
             onClick={() => void handlePreview()}
           />
         </div>
@@ -486,11 +500,13 @@ export function ActualBudgetTab() {
             </ul>
           </section>
 
-          {/* Why Import is off, said where the member looks for the button. */}
-          {held && (
-            <Text type="supporting" color="secondary">
-              {t(!hasWork ? 'sync.actual.nothingToImport' : 'sync.actual.incomplete')}
-            </Text>
+          {/* What holds the import back, said once Import is pressed, where the member looks. */}
+          {importAttempted && held && (
+            <FieldStatus
+              type="error"
+              variant="detached"
+              message={t(!hasWork ? 'sync.actual.nothingToImport' : 'sync.actual.incomplete')}
+            />
           )}
 
           {/* After the review, where it ends, as the Finary and HomeBank imports. */}
@@ -506,8 +522,8 @@ export function ActualBudgetTab() {
               label={t('sync.actual.import')}
               variant="primary"
               isLoading={planMutation.isPending}
-              isDisabled={busy || held}
-              onClick={() => void reviewImport()}
+              isDisabled={busy}
+              onClick={() => (held ? setImportAttempted(true) : void reviewImport())}
             />
           </div>
         </div>

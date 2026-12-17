@@ -73,6 +73,12 @@ function makeSeries(overrides: Partial<RecurringSeries>): RecurringSeries {
 
 describe('AllocationTargetsModal', () => {
   const mutate = vi.fn()
+  // Save is never greyed out: pressed while a field is wrong, it saves nothing.
+  const expectSaveRefused = () => {
+    expect(saveButton()).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(saveButton())
+    expect(mutate).not.toHaveBeenCalled()
+  }
 
   beforeEach(() => {
     mutate.mockReset()
@@ -412,11 +418,10 @@ describe('AllocationTargetsModal', () => {
     fireEvent.change(expensesInput, { target: { value: '-500' } })
     expect(expensesInput).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByText('analysis.targets.expensesInvalid')).toBeInTheDocument()
-    expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
+    expectSaveRefused()
 
     fireEvent.change(expensesInput, { target: { value: '1500' } })
     expect(expensesInput).not.toHaveAttribute('aria-invalid', 'true')
-    expect(saveButton()).not.toHaveAttribute('aria-disabled', 'true')
 
     // A negative share balanced by a larger one still totals 100, but is refused on its own.
     fireEvent.change(shareField('CRYPTO'), { target: { value: '-10' } })
@@ -424,7 +429,7 @@ describe('AllocationTargetsModal', () => {
     expect(shareField('CRYPTO')).toHaveAttribute('aria-invalid', 'true')
     expect(shareField('EQUITY')).not.toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByText('analysis.targets.tierInvalid')).toBeInTheDocument()
-    expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
+    expectSaveRefused()
     // No total while a share is wrong: the field says what to fix.
     expect(screen.queryByText(/^analysis\.targets\.sum/)).not.toBeInTheDocument()
   })
@@ -439,7 +444,7 @@ describe('AllocationTargetsModal', () => {
       fireEvent.change(months, { target: { value } })
       expect(months, value).toHaveAttribute('aria-invalid', 'true')
       expect(screen.getByText('analysis.targets.monthsInvalid')).toBeInTheDocument()
-      expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
+      expectSaveRefused()
     }
 
     fireEvent.change(months, { target: { value: '12' } })
@@ -458,7 +463,7 @@ describe('AllocationTargetsModal', () => {
     expect(screen.getByText('analysis.targets.safetyNetNoTarget')).toBeInTheDocument()
   })
 
-  it('says how far the shares are from 100, and blocks the save until they get there', () => {
+  it('says how far the shares are from 100, and saves nothing until they get there', () => {
     render(
       <AllocationTargetsModal open onOpenChange={vi.fn()} targets={{ ...baseTargets, monthlyEssentialExpenses: 1850 }} />,
     )
@@ -472,7 +477,7 @@ describe('AllocationTargetsModal', () => {
     fireEvent.change(shareField('CRYPTO'), { target: { value: '5' } })
     expect(status()).toHaveTextContent(/^analysis\.targets\.sumMissing:5\s?%,100\s?%$/)
     expect(status()).not.toHaveClass('text-destructive')
-    expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
+    expectSaveRefused()
 
     // Only an overrun takes the destructive colour.
     fireEvent.change(shareField('CRYPTO'), { target: { value: '22,5' } })

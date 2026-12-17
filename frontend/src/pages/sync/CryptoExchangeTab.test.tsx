@@ -189,8 +189,11 @@ describe('CryptoExchangeTab credential fields', () => {
     const connect = screen.getByRole('button', { name: 'sync.exchanges.connect' })
     expect(regionTrigger()).toHaveTextContent('sync.exchanges.regionPlaceholder')
     expect(regionTrigger()).toHaveAccessibleDescription(/sync\.exchanges\.okxRegionHelp/)
-    // The list is no native field: Connect says it is off, and Enter in a field submits nothing.
-    expect(connect).toHaveAttribute('aria-disabled', 'true')
+    // The list is no native field: a press of Connect says a region is missing under it, and
+    // Enter in a field submits nothing either.
+    expect(connect).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(connect)
+    expect(screen.getAllByText('sync.field.chooseOne').length).toBeGreaterThan(0)
     fireEvent.submit(connect.closest('form')!)
     expect(apiPost).not.toHaveBeenCalled()
 

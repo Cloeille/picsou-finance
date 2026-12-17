@@ -44,6 +44,9 @@ export function SyncScheduleSection({ settings }: { settings: AdminSyncScheduleS
 
   function onSubmit(event: FormEvent) {
     event.preventDefault()
+    // A wrong or repeated time is already said under the times: Save then saves nothing. It is
+    // greyed out only while there is nothing to save.
+    if (invalid) return
     update.mutate(times, { onSuccess: () => toast.success(t('admin.syncSchedule.saved')) })
   }
 
@@ -122,7 +125,7 @@ export function SyncScheduleSection({ settings }: { settings: AdminSyncScheduleS
             variant="primary"
             label={t('common.save')}
             isLoading={update.isPending}
-            isDisabled={!dirty || invalid}
+            isDisabled={!dirty}
           />
         </div>
       </form>

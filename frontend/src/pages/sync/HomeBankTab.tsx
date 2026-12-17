@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { Field } from '@astryxdesign/core/Field'
+import { FieldStatus } from '@astryxdesign/core/FieldStatus'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
@@ -54,6 +55,10 @@ export function HomeBankTab() {
   const importMutation = useImportHomeBank()
   const previewInFlightRef = useRef(false)
   const [file, setFile] = useState<File | null>(null)
+  // Preview and Import are never greyed out for something missing: a press says what, under
+  // the file for the first, over the buttons for the second.
+  const [fileAttempted, setFileAttempted] = useState(false)
+  const [importAttempted, setImportAttempted] = useState(false)
   const [password, setPassword] = useState('')
   const [currency, setCurrency] = useState('')
   const [preview, setPreview] = useState<HomeBankPreviewResponse | null>(null)
@@ -66,7 +71,11 @@ export function HomeBankTab() {
   async function handlePreview() {
     const isQif = file?.name.toLowerCase().endsWith('.qif') ?? false
     const normalizedCurrency = currency.trim().toUpperCase()
-    if (!file || (isQif && !isValidCurrencyCode(normalizedCurrency)) || previewInFlightRef.current || previewMutation.isPending) return
+    if (previewInFlightRef.current || previewMutation.isPending) return
+    if (!file || (isQif && !isValidCurrencyCode(normalizedCurrency))) {
+      setFileAttempted(true)
+      return
+    }
     previewInFlightRef.current = true
     setError(null)
     try {
@@ -144,6 +153,8 @@ export function HomeBankTab() {
 
   function resetWizard() {
     if (previewInFlightRef.current || importMutation.isPending) return
+    setFileAttempted(false)
+    setImportAttempted(false)
     previewMutation.reset()
     importMutation.reset()
     setFile(null)
@@ -207,6 +218,9 @@ export function HomeBankTab() {
               <Text maxLines={1}>{file.name}</Text>
             </span>
           )}
+          {fileAttempted && !file && (
+            <FieldStatus type="error" variant="detached" message={t('sync.fileMissing')} />
+          )}
           {/* A QIF names no currency, so it is asked for; an iOS backup may be locked by a password. */}
           {isQif ? (
             <>
@@ -220,6 +234,9 @@ export function HomeBankTab() {
                 placeholder={t('sync.homebank.currencyPlaceholder')}
                 value={currency}
                 onChange={(value) => setCurrency(value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3))}
+                status={fileAttempted && !qifCurrencyValid
+                  ? { type: 'error', message: t('sync.homebank.currencyInvalid') }
+                  : undefined}
               />
               <Text type="supporting" color="secondary">{t('sync.homebank.qifLimitations')}</Text>
             </>
@@ -240,7 +257,7 @@ export function HomeBankTab() {
             variant="primary"
             width="100%"
             isLoading={previewMutation.isPending}
-            isDisabled={!file || busy || (isQif && !qifCurrencyValid)}
+            isDisabled={busy}
             onClick={() => void handlePreview()}
           />
         </div>
@@ -443,8 +460,8 @@ export function HomeBankTab() {
             </ul>
           </section>
 
-          {/* Why Import is off, said where the member looks for the button. */}
-          {held && <Text type="supporting" color="secondary">{t(heldReason)}</Text>}
+          {/* What holds the import back, said once Import is pressed, where the member looks. */}
+          {importAttempted && held && <FieldStatus type="error" variant="detached" message={t(heldReason)} />}
 
           {/* After the review, where it ends, as the Finary import. */}
           <div className="flex justify-between gap-2">
@@ -458,8 +475,8 @@ export function HomeBankTab() {
             <Button
               label={t('sync.homebank.import')}
               variant="primary"
-              isDisabled={busy || held}
-              onClick={() => setConfirmOpen(true)}
+              isDisabled={busy}
+              onClick={() => (held ? setImportAttempted(true) : setConfirmOpen(true))}
             />
           </div>
         </div>

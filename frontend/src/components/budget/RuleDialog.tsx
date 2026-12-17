@@ -5,6 +5,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { Icon } from '@astryxdesign/core/Icon'
 import { CheckboxList, CheckboxListItem } from '@astryxdesign/core/CheckboxList'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
+import { FieldStatus } from '@astryxdesign/core/FieldStatus'
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Spinner } from '@astryxdesign/core/Spinner'
@@ -121,6 +122,8 @@ function RuleWordPicker({
   )
   const [matchType, setMatchType] = useState<RuleMatchType>('KEYWORDS_ALL')
   const [uncheckedIds, setUncheckedIds] = useState<Set<number>>(() => new Set())
+  // Confirm is never greyed out for want of a word: pressed with none kept, it says so.
+  const [attempted, setAttempted] = useState(false)
   const [debouncedPattern, setDebouncedPattern] = useState(() => buildPattern(tokens, selected))
 
   const pattern = useMemo(() => buildPattern(tokens, selected), [tokens, selected])
@@ -157,7 +160,8 @@ function RuleWordPicker({
       : 0
 
   // Stale ids from an earlier preview must never be sent: no confirming while one is on its way.
-  const canConfirm = trimmedPattern.length > 0 && !isPreviewLoading
+  // That wait is the one thing that greys Confirm out; a missing word is said under the words.
+  const noWord = trimmedPattern.length === 0
 
   function toggleToken(i: number) {
     const next = new Set(selected)
@@ -177,7 +181,11 @@ function RuleWordPicker({
   }
 
   function handleConfirm() {
-    if (!canConfirm) return
+    if (isPreviewLoading) return
+    if (noWord) {
+      setAttempted(true)
+      return
+    }
     onConfirm({ pattern, matchType, applyToIds: checkedPreviewIds })
   }
 
@@ -220,6 +228,9 @@ function RuleWordPicker({
                   ),
                 )}
               </div>
+              {attempted && noWord && (
+                <FieldStatus type="error" variant="detached" message={t('budget.rule.noWord')} />
+              )}
             </div>
 
             <div className="flex flex-col items-start gap-1">
@@ -307,7 +318,7 @@ function RuleWordPicker({
             <Button
               label={t('budget.rule.confirm')}
               variant="primary"
-              isDisabled={!canConfirm}
+              isDisabled={isPreviewLoading}
               isLoading={isPending}
               onClick={handleConfirm}
               className="picsou-touch-hit"

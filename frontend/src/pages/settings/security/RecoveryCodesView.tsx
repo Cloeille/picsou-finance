@@ -28,6 +28,8 @@ export function RecoveryCodesView({
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   const [acknowledged, setAcknowledged] = useState(false)
+  // Done is never greyed out: pressed before the box is ticked, it says so under the box.
+  const [attempted, setAttempted] = useState(false)
 
   useEffect(() => {
     if (!copied) return
@@ -61,8 +63,7 @@ export function RecoveryCodesView({
           <Button
             label={saveLabel}
             variant="primary"
-            isDisabled={!acknowledged}
-            onClick={onSaved}
+            onClick={() => (acknowledged ? onSaved() : setAttempted(true))}
             className="picsou-touch-hit"
           />
         </DialogActions>
@@ -103,6 +104,7 @@ export function RecoveryCodesView({
         label={t('settings.mfaEnrollStep4Confirm')}
         value={acknowledged}
         onChange={setAcknowledged}
+        status={attempted && !acknowledged ? { type: 'error', message: t('settings.mfaAcknowledgeMissing') } : undefined}
       />
     </DialogLayout>
   )

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/i18n/locales/en.json'
+import { SHOWN } from '@/test/visible-text'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -101,18 +102,29 @@ describe('ExportArchiveDialog', () => {
   it('refuses a passphrase under 12 characters', async () => {
     renderDialog()
     await fillPassphrases('too short')
-    expect(downloadButton()).toHaveAttribute('aria-disabled', 'true')
     expect(within(dialog()).getByText(en.settings.archive.passphraseTooShort)).toBeInTheDocument()
+    fireEvent.click(downloadButton())
+    expect(downloadApiCalls()).toBe(0)
   })
 
   it('refuses a confirmation that does not match, and says so', async () => {
     renderDialog()
     await fillPassphrases(PASSPHRASE, 'a long enough passphrasX')
-    expect(downloadButton()).toHaveAttribute('aria-disabled', 'true')
     expect(within(dialog()).getByText(en.settings.archive.mismatch)).toBeInTheDocument()
     fireEvent.change(within(dialog()).getByLabelText(en.settings.archive.confirmationLabel), { target: { value: PASSPHRASE } })
-    fireEvent.change(within(dialog()).getByLabelText(en.settings.currentPassword), { target: { value: 'pw' } })
-    expect(downloadButton()).not.toHaveAttribute('aria-disabled', 'true')
+    expect(within(dialog()).queryByText(en.settings.archive.mismatch, SHOWN)).not.toBeInTheDocument()
+    expect(downloadApiCalls()).toBe(0)
+  })
+
+  // The button is never greyed out: pressed with fields empty, it says under each what is missing.
+  it('says what is missing under each field when Download is pressed too early', async () => {
+    renderDialog()
+    await screen.findByRole('note')
+    expect(downloadButton()).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(downloadButton())
+
+    expect(within(dialog()).getByText(en.settings.archive.passphraseTooShort)).toBeInTheDocument()
+    expect(within(dialog()).getAllByText(en.auth.passwordMissing).length).toBeGreaterThan(0)
     expect(downloadApiCalls()).toBe(0)
   })
 
@@ -260,7 +272,8 @@ describe('DataExportCard', () => {
     expect(screen.getByLabelText(en.settings.archive.passphraseLabel)).toHaveValue('')
     expect(screen.getByLabelText(en.settings.archive.confirmationLabel)).toHaveValue('')
     expect(screen.getByLabelText(en.settings.currentPassword)).toHaveValue('')
-    expect(downloadButton()).toHaveAttribute('aria-disabled', 'true')
+    // Nor any message left from the first opening.
+    expect(screen.queryByText(en.settings.archive.mismatch, SHOWN)).not.toBeInTheDocument()
   })
 
   it('uses the IdP confirmation for the returning dialog only', async () => {

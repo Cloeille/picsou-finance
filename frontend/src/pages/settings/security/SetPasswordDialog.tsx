@@ -53,7 +53,8 @@ function SetPasswordSteps({ resumed, providerName, onDone }: { resumed: boolean;
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (save.isPending) return
-    // The same rules as the server's, said under the field before the round trip.
+    // The same rules as the server's, said under the field before the round trip; the button is
+    // never greyed out, so an empty field lands here too.
     if (password.length < MIN_PASSWORD_LENGTH) {
       setFieldError({ field: 'password', message: t('auth.validation.passwordTooShort') })
       return
@@ -91,7 +92,6 @@ function SetPasswordSteps({ resumed, providerName, onDone }: { resumed: boolean;
               type="submit"
               label={t('settings.signInMethods.setPassword')}
               variant="primary"
-              isDisabled={!password || !confirmation}
               isLoading={save.isPending}
               className="picsou-touch-hit"
             />

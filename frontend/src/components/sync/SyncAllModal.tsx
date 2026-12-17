@@ -408,6 +408,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const [trPhone, setTrPhone] = useState('')
   const [trPin, setTrPin] = useState('')
   const [trTan, setTrTan] = useState('')
+  const [trTanAttempted, setTrTanAttempted] = useState(false)
   const [trProcessId, setTrProcessId] = useState<string | null>(null)
   const [trCountdown, setTrCountdown] = useState(0)
   const [trAuthenticator, setTrAuthenticator] = useState(false)
@@ -824,6 +825,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         onError: (err: unknown) => {
           setTrAuthError(formatTrAuthError(err, t))
           setTrTan('')
+          setTrTanAttempted(false)
           // An in-app confirmation or a dead attempt cannot be retried: start over.
           if (tan === undefined || isTrAttemptOverError(err)) {
             setTrProcessId(null)
@@ -860,6 +862,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         }
         setTrProcessId(null)
         setTrTan('')
+        setTrTanAttempted(false)
         setTrAuthStep('phone')
       },
     }
@@ -869,15 +872,21 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
 
   function handleTrComplete(e: React.FormEvent) {
     e.preventDefault()
-    if (!trProcessId || trTan.length !== trCodeLength) return
+    if (!trProcessId) return
+    if (trTan.length !== trCodeLength) {
+      setTrTanAttempted(true)
+      return
+    }
     completeTrLogin(trProcessId, trTan)
   }
 
   function resetTrAuth() {
+    setTrTanAttempted(false)
     setTrAuthStep('idle')
     setTrPhone('')
     setTrPin('')
     setTrTan('')
+    setTrTanAttempted(false)
     setTrProcessId(null)
     setTrAuthError(null)
     setTrAuthenticator(false)
@@ -1119,6 +1128,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                               hasAutoFocus
                               value={trTan}
                               onChange={(value) => setTrTan(digitsOnly(value, trCodeLength))}
+                              status={trTanAttempted && trTan.length !== trCodeLength
+                                ? { type: 'error', message: t('sync.field.digitsExact', { digits: trCodeLength }) }
+                                : undefined}
                             />
                             <div className="flex flex-wrap gap-2">
                               <Button
@@ -1127,7 +1139,6 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                                 variant="primary"
                                 size="sm"
                                 isLoading={completeTrMutation.isPending}
-                                isDisabled={trTan.length !== trCodeLength}
                               />
                               <Button type="button" label={t('common.cancel')} variant="secondary" size="sm" onClick={resetTrAuth} />
                             </div>

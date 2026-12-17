@@ -188,7 +188,8 @@ describe('FinaryTab', () => {
 
     const code = await screen.findByLabelText('sync.finary.totp')
     expect(code).not.toHaveFocus()
-    expect(screen.getByRole('button', { name: 'sync.finary.verify' })).toHaveAttribute('aria-disabled', 'true')
+    // Never greyed out: a press with no code says so under the field.
+    expect(screen.getByRole('button', { name: 'sync.finary.verify' })).not.toHaveAttribute('aria-disabled')
     expect(screen.queryByRole('button', { name: 'sync.finary.sync' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'sync.finary.deleteConnection' })).toBeInTheDocument()
   })

@@ -64,13 +64,18 @@ export function ConfirmDialog({
   const titleId = useId()
   const descriptionId = useId()
   const [typed, setTyped] = useState('')
+  // The action stays pressable before the phrase is typed: pressed, it says so under the field.
+  const [attempted, setAttempted] = useState(false)
   const [wasOpen, setWasOpen] = useState(open)
 
   // Clear any previous input each time the dialog (re)opens — adjusting state
   // during render rather than in an effect avoids a cascading-render lint error.
   if (open !== wasOpen) {
     setWasOpen(open)
-    if (open) setTyped('')
+    if (open) {
+      setTyped('')
+      setAttempted(false)
+    }
   }
 
   // Where a keyboard is at hand the phrase field takes the focus. On a touch screen that focus would
@@ -119,6 +124,9 @@ export function ConfirmDialog({
                     autoComplete="off"
                     // On the input itself: a data-autofocus passed through lands on the field's frame.
                     hasAutoFocus={!coarsePointer}
+                    status={attempted && phraseMissing
+                      ? { type: 'error', message: t('common.confirmPhraseMismatch', { phrase: confirmPhrase }) }
+                      : undefined}
                   />
                 )}
                 {details && <div className="flex flex-col gap-3">{details}</div>}
@@ -144,9 +152,14 @@ export function ConfirmDialog({
                 <Button
                   label={confirmLabel ?? t('common.delete')}
                   variant={variant === 'destructive' ? 'destructive' : 'primary'}
-                  onClick={onConfirm}
+                  onClick={() => {
+                    if (phraseMissing) {
+                      setAttempted(true)
+                      return
+                    }
+                    onConfirm()
+                  }}
                   isLoading={loading}
-                  isDisabled={phraseMissing}
                   className="picsou-touch-hit"
                 />
               </div>

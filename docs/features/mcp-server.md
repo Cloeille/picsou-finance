@@ -105,7 +105,8 @@ The create dialog (600 px, Astryx `Dialog` with a `DialogForm`) asks for a name,
 group is partly ticked; from mixed it completes the group, as a header checkbox does. Each group's
 list is a named `role="group"`, so a screen reader can tell the two "Accounts" apart. The name field
 takes the focus, except on a touch screen, where it would open the keyboard over the form. Create
-stays disabled until the key has a name and at least one permission.
+pressed without a name or without a permission says which is missing, under the name or under
+the permissions.
 
 The "Connect an assistant" card shows a tab per client (`McpQuickConnect.tsx`, command builders in
 `features/accessKeys/snippets.ts`) with one-command Streamable HTTP setups for **Claude Code**,

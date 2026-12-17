@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
+import { FieldStatus } from '@astryxdesign/core/FieldStatus'
 import { Text } from '@astryxdesign/core/Text'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import type { DiscoveredRevolutAccount } from '@/types/api'
@@ -27,6 +28,7 @@ interface AccountNode {
 export function RevolutSelectionCard({ discovered, onConfirm, confirming = false }: RevolutSelectionCardProps) {
   const { t } = useTranslation()
 
+  const [attempted, setAttempted] = useState(false)
   const [checked, setChecked] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(discovered.map((d) => [d.externalId, d.alreadyImported]))
   )
@@ -78,6 +80,11 @@ export function RevolutSelectionCard({ discovered, onConfirm, confirming = false
   }
 
   function handleConfirm() {
+    // Adding is all this step does: with nothing ticked, the press says so over the button.
+    if (!someSelected) {
+      setAttempted(true)
+      return
+    }
     onConfirm(discovered.filter((d) => checked[d.externalId]).map((d) => d.externalId))
   }
 
@@ -119,13 +126,14 @@ export function RevolutSelectionCard({ discovered, onConfirm, confirming = false
         ))}
       </ul>
 
+      {attempted && !someSelected && (
+        <FieldStatus type="error" variant="detached" message={t('sync.revolut.selection.noneSelected')} />
+      )}
       <Button
         label={confirming ? t('sync.revolut.selection.importing') : t('sync.revolut.selection.confirm')}
         variant="primary"
         width="100%"
         isLoading={confirming}
-        // Adding is all this step does: with nothing ticked there is nothing to import.
-        isDisabled={!someSelected}
         onClick={handleConfirm}
       />
     </div>

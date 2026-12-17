@@ -30,10 +30,16 @@ function MfaDisableForm({ close }: { close: () => void }) {
   const [isRecoveryCode, setIsRecoveryCode] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const ready = currentPassword.length > 0 && (isRecoveryCode ? code.length > 0 : code.length === 6)
+  // The button is never greyed out: a press says under each field what is missing.
+  const [attempted, setAttempted] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!ready || disable.isPending) return
+    if (disable.isPending) return
+    if (!ready) {
+      setAttempted(true)
+      return
+    }
     setError(null)
     try {
       await disable.mutateAsync({ currentPassword, code, isRecoveryCode }, { onSuccess: close })
@@ -58,17 +64,30 @@ function MfaDisableForm({ close }: { close: () => void }) {
               type="submit"
               label={t('settings.mfaDisableConfirm')}
               variant="destructive"
-              isDisabled={!ready}
               isLoading={disable.isPending}
               className="picsou-touch-hit"
             />
           </DialogActions>
         }
       >
-        <PasswordField label={t('settings.currentPassword')} value={currentPassword} onChange={setCurrentPassword} autoFocus />
+        <PasswordField
+          label={t('settings.currentPassword')}
+          value={currentPassword}
+          onChange={setCurrentPassword}
+          autoFocus
+          error={attempted && !currentPassword ? t('auth.passwordMissing') : undefined}
+        />
         <div className="flex flex-col gap-2">
           {/* Keyed: the field changes kind, so it starts empty rather than with the other's text. */}
-          <CodeField key={String(isRecoveryCode)} value={code} onChange={setCode} recovery={isRecoveryCode} />
+          <CodeField
+            key={String(isRecoveryCode)}
+            value={code}
+            onChange={setCode}
+            recovery={isRecoveryCode}
+            error={attempted && (isRecoveryCode ? code.length === 0 : code.length !== 6)
+              ? t(isRecoveryCode ? 'auth.mfaRecoveryMissing' : 'auth.mfaCodeMissing')
+              : undefined}
+          />
           <FieldToggle
             label={isRecoveryCode ? t('auth.mfaUseTotp') : t('auth.mfaUseRecovery')}
             onClick={() => {

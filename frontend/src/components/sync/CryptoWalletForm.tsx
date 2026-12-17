@@ -8,6 +8,7 @@ import { TextInput } from '@astryxdesign/core/TextInput'
 import type { ChainType } from '@/types/api'
 import { SUPPORTED_CHAINS } from '@/types/api'
 import { useAddCryptoWallet } from '@/features/sync/hooks'
+import { useNativeFieldError } from '@/hooks/use-native-field-error'
 import { CHAIN_NAMES } from '@/features/sync/crypto-names'
 import { formatApiError } from '@/lib/errors'
 import { ConnectorErrorCard } from './ConnectorDiagnostic'
@@ -32,6 +33,8 @@ export function CryptoWalletForm({ onSuccess, onCancel, variant }: CryptoWalletF
   const [address, setAddress] = useState('')
   const [label, setLabel] = useState('')
   const [error, setError] = useState<string | null>(null)
+  // An empty address is said under the field when Track is pressed, not in the browser's bubble.
+  const addressCheck = useNativeFieldError(() => t('sync.field.missing'))
 
   const addMutation = useAddCryptoWallet()
 
@@ -84,10 +87,15 @@ export function CryptoWalletForm({ onSuccess, onCancel, variant }: CryptoWalletF
 
       <TextInput
         {...REQUIRED}
+        {...addressCheck.fieldProps}
         id="wallet-address"
         label={t('sync.wallets.address')}
+        status={addressCheck.message ? { type: 'error', message: addressCheck.message } : undefined}
         value={address}
-        onChange={setAddress}
+        onChange={(value) => {
+          addressCheck.clear()
+          setAddress(value)
+        }}
         autoComplete="off"
         autoCapitalize="none"
         hasSpellCheck={false}

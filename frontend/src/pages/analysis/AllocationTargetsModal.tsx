@@ -165,7 +165,9 @@ function TargetsForm({
   const total = formatPercent(100, { fractionDigits: 0 })
 
   function submit() {
-    if (parsedMonths === null || !sharesValid) return
+    // Save stays pressable: every field already says under it what is wrong, and the total
+    // what is missing, so a press that cannot save does nothing more.
+    if (parsedMonths === null || !balanced || !expensesValid) return
     const [realEstatePct, equityPct, cryptoPct, alternativePct] = parsedShares as number[]
     onSubmit({
       monthlyEssentialExpenses: parsedExpenses,
@@ -186,7 +188,6 @@ function TargetsForm({
       onSubmit={submit}
       submitLabel={t('common.save')}
       submitting={saving}
-      canSubmit={balanced && expensesValid && parsedMonths !== null}
       error={error}
     >
       <FormSection title={t('analysis.tiers.SAFETY_NET')}>

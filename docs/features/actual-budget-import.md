@@ -138,9 +138,9 @@ Finary imports are.
   created is pre-selected and said to be so. Each category row has a list (Create, Match,
   Uncategorized) and, beside it, the new name or the target. Sample operations mark a
   transfer or an opening balance with a badge.
-- **Import held.** Back and Import close the review. Import stays off, with the reason written
-  above it, while every account is skipped or while a match lacks its target or a creation its
-  name.
+- **Import held.** Back and Import close the review. Import pressed while every account is
+  skipped, or while a match lacks its target or a creation its name, imports nothing and writes
+  the reason beside it. Preview pressed with no file says one is needed, under the drop zone.
 - **Confirmation.** The dialog's button is named Import, as the one that opened it. Its body is
   laid out in parts: the large-deletion warning with a short title, then the dry run's counts.
   The typed count follows them; the rows kept aside and the rules a re-import follows come

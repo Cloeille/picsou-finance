@@ -99,7 +99,7 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
             placeholder={t('sync.ibkr.queryIdPlaceholder')} value={queryId} onChange={setQueryId}
           />
           <ConnectorSubmit
-            busy={connectMutation.isPending} disabled={!token.trim() || !queryId.trim()}
+            busy={connectMutation.isPending}
             label={t('sync.ibkr.connect')}
           />
         </form>

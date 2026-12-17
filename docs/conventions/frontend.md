@@ -192,6 +192,15 @@ shadcn screen goes.
   dialog of several steps uses `DialogLayout` with its own footer and names each `step`, so the
   focus returns to the title when the step changes. Mount the form inside the dialog only while
   it is open, keyed by what it edits (see the key-remount rule above).
+- **A button is never greyed out for an entry.** Pressed with a field empty or wrong, it does
+  nothing but say what is missing, under that field, and move the focus there; the messages wait
+  for that first press. A greyed-out button gave no reason. It is disabled only for a state the
+  member cannot fix in the form: a save under way, nothing changed, nothing to act on, a lock.
+  A field the browser checks (`required`, `pattern`, a length) keeps its native check, and
+  `useNativeFieldError` (`hooks/use-native-field-error.ts`) writes what it found as the field's
+  Astryx status instead of the browser's bubble. Astryx also speaks each message through a live
+  region that keeps its text for a while, so a test that a message is gone queries with `SHOWN`
+  (`test/visible-text.ts`).
 - **Amounts in a form** go through `NumericField` (`components/shared/NumericInput.tsx`): an
   Astryx `TextInput` with the decimal keypad, which takes a comma or a point and keeps digits
   only. Seed it with `editableAmount(value, locale)` (`lib/utils.ts`), which writes the locale's

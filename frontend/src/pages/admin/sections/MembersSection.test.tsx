@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FamilyMemberItem } from '@/features/family/api'
 import en from '@/i18n/locales/en.json'
 import { escapeRegExp } from '@/test/escape-regexp'
+import { SHOWN } from '@/test/visible-text'
 
 // Real-English lookup: a wrong key path fails the assertion instead of echoing the key.
 vi.mock('react-i18next', () => ({
@@ -163,6 +164,21 @@ describe('MembersSection rows', () => {
 })
 
 describe('MembersSection access links', () => {
+  it('says the name is missing rather than greying out Add', async () => {
+    renderSection()
+
+    fireEvent.click(await screen.findByRole('button', { name: m.add }))
+    const form = await screen.findByRole('dialog', { name: m.add })
+    const add = within(form).getByRole('button', { name: en.common.add })
+    expect(add).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(add)
+
+    expect(within(form).getAllByText(m.nameRequired).length).toBeGreaterThan(0)
+    expect(family.createMember).not.toHaveBeenCalled()
+    fireEvent.change(within(form).getByRole('textbox', { name: m.displayName }), { target: { value: 'Frank' } })
+    expect(within(form).queryByText(m.nameRequired, SHOWN)).not.toBeInTheDocument()
+  })
+
   it('adds a member with their own access and shows the link to pass on', async () => {
     family.createMember.mockResolvedValue(member({ id: 6, displayName: 'Frank', hasLogin: false, activated: false }))
     family.generateActivationLink.mockResolvedValue({ activationLink: '/activate/token-1' })
@@ -240,9 +256,10 @@ describe('MembersSection deletion', () => {
     await choose('Bob', m.delete)
     const dialog = await screen.findByRole('alertdialog')
     const confirm = within(dialog).getByRole('button', { name: m.delete })
-    expect(confirm).toHaveAttribute('aria-disabled', 'true')
     fireEvent.click(confirm)
     expect(family.deleteMember).not.toHaveBeenCalled()
+    // Said under the field rather than by a greyed-out button.
+    expect(within(dialog).getAllByText(en.common.confirmPhraseMismatch.replace('{{phrase}}', 'Bob')).length).toBeGreaterThan(0)
   })
 })
 

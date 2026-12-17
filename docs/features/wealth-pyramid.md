@@ -232,7 +232,8 @@ fits a laptop screen with no scrolling.
   much is left to allocate, or how much is over. Only the overrun takes the destructive colour;
   a total under 100 is not an error, only unfinished. Within a hundredth of 100 counts as 100, so
   three thirds typed to the hundredth save.
-- **Save stays greyed out** (`aria-disabled`) until every field is valid and the total is 100.
+- **Save is never greyed out.** Pressed while a field is invalid or the total is not 100, it saves
+  nothing and each field says what is wrong under itself.
 - **Opened from a scenario that needs the expenses**, the expenses field takes the focus
   (`hasAutoFocus`, which Astryx gives priority over the title).
 

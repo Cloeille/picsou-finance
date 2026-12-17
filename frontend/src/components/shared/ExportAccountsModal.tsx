@@ -37,6 +37,8 @@ function ExportPicker({ accounts, onClose }: { accounts: Account[]; onClose: () 
   const { t } = useTranslation()
   const exportAccounts = useExportAccountsXlsx()
   const [error, setError] = useState<string | null>(null)
+  // Export stays pressable with nothing ticked: pressing it says why under the list's box.
+  const [attempted, setAttempted] = useState(false)
 
   // Everything selected on open: exporting the lot is the common intent, and unticking the two
   // accounts you do not want beats ticking the eight you do.
@@ -82,6 +84,10 @@ function ExportPicker({ accounts, onClose }: { accounts: Account[]; onClose: () 
   }
 
   function submit() {
+    if (selected.size === 0) {
+      setAttempted(true)
+      return
+    }
     setError(null)
     exportAccounts.mutate(
       { accountIds: [...selected], labels: sheetLabels(t) },
@@ -103,7 +109,6 @@ function ExportPicker({ accounts, onClose }: { accounts: Account[]; onClose: () 
       onSubmit={submit}
       submitLabel={t('accounts.export.submit')}
       submitting={exportAccounts.isPending}
-      canSubmit={selected.size > 0}
       error={error}
     >
       <Text type="supporting" color="secondary">{t('accounts.export.description')}</Text>
@@ -113,6 +118,8 @@ function ExportPicker({ accounts, onClose }: { accounts: Account[]; onClose: () 
         value={allState}
         // A partial selection completes first, as a header checkbox does in any list.
         onChange={() => setSelected(allState === true ? new Set() : new Set(accounts.map((a) => a.id)))}
+        // Gone as soon as one account is ticked again.
+        status={attempted && selected.size === 0 ? { type: 'error', message: t('accounts.export.noneSelected') } : undefined}
       />
       {groups.map(({ group, accounts: groupAccounts }) => (
         // Plain rows rather than a CheckboxList: its rows tint once ticked, and every row starts

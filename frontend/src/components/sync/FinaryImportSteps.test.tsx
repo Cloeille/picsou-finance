@@ -196,14 +196,18 @@ describe('FinaryMappingStep import button', () => {
     return screen.getByRole('button', { name: 'sync.finary.import' })
   }
 
-  it('waits for every match to name its account, and says so', () => {
-    expect(renderStep({ hasSkipAll: false, hasIncomplete: true })).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByText('sync.finary.incomplete')).toBeInTheDocument()
+  // Import is never greyed out: a press says what holds it back, and nothing is imported.
+  it('waits for every match to name its account, and says so when pressed', () => {
+    const button = renderStep({ hasSkipAll: false, hasIncomplete: true })
+    expect(button).not.toHaveAttribute('aria-disabled')
+    expect(screen.queryByText('sync.finary.incomplete')).not.toBeInTheDocument()
+    fireEvent.click(button)
+    expect(screen.getAllByText('sync.finary.incomplete').length).toBeGreaterThan(0)
   })
 
   it('says there is nothing to import when every account is skipped', () => {
-    expect(renderStep({ hasSkipAll: true, hasIncomplete: false })).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByText('sync.finary.nothingToImport')).toBeInTheDocument()
+    fireEvent.click(renderStep({ hasSkipAll: true, hasIncomplete: false }))
+    expect(screen.getAllByText('sync.finary.nothingToImport').length).toBeGreaterThan(0)
   })
 
   it('offers Import, with no note, once every row is ready', () => {

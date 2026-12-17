@@ -38,7 +38,8 @@
     "moreActions": "More actions",
     "showAmount": "Show amount",
     "hideAmount": "Hide amount",
-    "copied": "Copied"
+    "copied": "Copied",
+    "confirmPhraseMismatch": "Type {{phrase}} exactly, capitals included."
   },
   "nav": {
     "dashboard": "Home",
@@ -407,7 +408,8 @@
       "submit": "Export",
       "success": "Export complete: {{filename}}",
       "empty": "No account to export",
-      "all": "All accounts"
+      "all": "All accounts",
+      "noneSelected": "Choose at least one account."
     },
     "amex": {
       "amountDue": "Amount to pay",
@@ -1651,7 +1653,8 @@
         "keywords_all": "Each of these words appears in the transaction.",
         "keywords_any": "At least one of these words appears in the transaction."
       },
-      "deleted": "Rule “{{pattern}}” deleted"
+      "deleted": "Rule “{{pattern}}” deleted",
+      "noWord": "Keep at least one word of the label."
     },
     "settings": {
       "cycleTitle": "Payday",
@@ -1912,7 +1915,8 @@
         "alreadyImported": "Already imported",
         "transactions_one": "{{count}} transaction",
         "transactions_other": "{{count}} transactions",
-        "allImported": "All your Revolut accounts are already imported."
+        "allImported": "All your Revolut accounts are already imported.",
+        "noneSelected": "Tick at least one account to import."
       },
       "webview": {
         "hint": "Sign in directly on the official Revolut web app in a dedicated window. Picsou never sees your credentials.",
@@ -2282,7 +2286,8 @@
       "nothingToImport": "Every account is skipped: there is nothing to import.",
       "accountAction": "What to do with {{name}}",
       "categoryParentKindMismatchTitle": "Not the same type as its parent category",
-      "kindMismatchPending": "A category flagged above cannot be created: match it to an existing category or choose Uncategorized."
+      "kindMismatchPending": "A category flagged above cannot be created: match it to an existing category or choose Uncategorized.",
+      "currencyInvalid": "Enter a three-letter currency code, such as EUR."
     },
     "all": {
       "title": "Sync accounts",
@@ -3026,7 +3031,18 @@
       "imports": "Import from another app",
       "yourAccounts": "Your accounts"
     },
-    "disconnectSessionConfirm": "Disconnect this session? Already imported accounts are kept, but will no longer update automatically."
+    "disconnectSessionConfirm": "Disconnect this session? Already imported accounts are kept, but will no longer update automatically.",
+    "field": {
+      "missing": "Fill in this field.",
+      "digitsExact": "Enter {{digits}} digits.",
+      "digitsRange": "Enter {{min}} to {{max}} digits.",
+      "invalid": "Check this entry.",
+      "chooseOne": "Choose one from the list."
+    },
+    "keypad": {
+      "incomplete": "Enter every digit before confirming."
+    },
+    "fileMissing": "Choose a file first."
   },
   "settings": {
     "install": {
@@ -3286,7 +3302,8 @@
     "dataExport": {
       "title": "Export data"
     },
-    "memberGroup": "Your settings"
+    "memberGroup": "Your settings",
+    "mfaAcknowledgeMissing": "Tick the box once the codes are put away."
   },
   "accessKeys": {
     "sectionTitle": "Access keys",
@@ -3441,7 +3458,9 @@
     "copySecret": "Copy the key",
     "revokedOn": "Revoked on {{value}}",
     "expiredOn": "Expired on {{value}}",
-    "connectHttpsWarningDetail": "A key sent to this address would cross the network unencrypted. Serve Picsou over HTTPS before you connect an assistant."
+    "connectHttpsWarningDetail": "A key sent to this address would cross the network unencrypted. Serve Picsou over HTTPS before you connect an assistant.",
+    "nameRequired": "Give it a name.",
+    "scopeRequired": "A key without a permission could do nothing."
   },
   "oauthConsent": {
     "title": "Allow {{app}} to access your Picsou data?",
@@ -3601,7 +3620,8 @@
         "showPublic": "Show the key's public part",
         "uploadInstruction": "Paste this block into the Enable Banking application, where the public key goes.",
         "copy": "Copy the public part",
-        "download": "Download the file"
+        "download": "Download the file",
+        "pasteEmpty": "Paste the private key first."
       }
     },
     "members": {
@@ -3643,7 +3663,8 @@
       "resetTitle": "Reset link for {{name}}",
       "resetHint": "Send this link to {{name}}, who will choose a new password there. It stays valid for 7 days.",
       "copyLink": "Copy the link",
-      "noMembers": "No members"
+      "noMembers": "No members",
+      "nameRequired": "Enter their name."
     },
     "aiActivity": {
       "title": "Request log",
@@ -4241,7 +4262,8 @@
     "rowsSkipped_one": "{{count}} row skipped",
     "rowsSkipped_other": "{{count}} rows skipped",
     "rowsDuplicate_one": "{{count}} line already in the account, left out",
-    "rowsDuplicate_other": "{{count}} lines already in the account, left out"
+    "rowsDuplicate_other": "{{count}} lines already in the account, left out",
+    "amountMissing": "Choose the amount column, or the debit and credit ones."
   },
   "realized": {
     "title": "Realized gains",

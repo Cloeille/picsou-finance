@@ -38,7 +38,8 @@
     "moreActions": "Weitere Aktionen",
     "showAmount": "Betrag anzeigen",
     "hideAmount": "Betrag ausblenden",
-    "copied": "Kopiert"
+    "copied": "Kopiert",
+    "confirmPhraseMismatch": "Gib {{phrase}} genau ein, mit Groß- und Kleinschreibung."
   },
   "nav": {
     "dashboard": "Start",
@@ -390,7 +391,8 @@
       "submit": "Exportieren",
       "success": "Export abgeschlossen: {{filename}}",
       "empty": "Keine Konten zum Exportieren",
-      "all": "Alle Konten"
+      "all": "Alle Konten",
+      "noneSelected": "Wähle mindestens ein Konto."
     },
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",
@@ -1861,7 +1863,8 @@
       "nothingToImport": "Alle Konten werden übersprungen: Es gibt nichts zu importieren.",
       "accountAction": "Was mit {{name}} geschehen soll",
       "categoryParentKindMismatchTitle": "Anderer Typ als die übergeordnete Kategorie",
-      "kindMismatchPending": "Eine oben markierte Kategorie kann nicht erstellt werden: Ordnen Sie sie einer bestehenden Kategorie zu oder wählen Sie Ohne Kategorie."
+      "kindMismatchPending": "Eine oben markierte Kategorie kann nicht erstellt werden: Ordnen Sie sie einer bestehenden Kategorie zu oder wählen Sie Ohne Kategorie.",
+      "currencyInvalid": "Gib einen dreistelligen Währungscode ein, etwa EUR."
     },
     "all": {
       "title": "Konten synchronisieren",
@@ -2379,7 +2382,8 @@
         "alreadyImported": "Already imported",
         "transactions_one": "{{count}} Transaktion",
         "transactions_other": "{{count}} Transaktionen",
-        "allImported": "All your Revolut accounts are already imported."
+        "allImported": "All your Revolut accounts are already imported.",
+        "noneSelected": "Wähle mindestens ein Konto zum Importieren."
       },
       "webview": {
         "hint": "Melde dich direkt im offiziellen Revolut Webportal in einem eigenen Fenster an. Picsou sieht deine Zugangsdaten nie.",
@@ -2649,7 +2653,18 @@
       "imports": "Aus einer anderen App importieren",
       "yourAccounts": "Ihre Konten"
     },
-    "disconnectSessionConfirm": "Diese Sitzung trennen? Bereits importierte Konten bleiben erhalten, werden aber nicht mehr automatisch aktualisiert."
+    "disconnectSessionConfirm": "Diese Sitzung trennen? Bereits importierte Konten bleiben erhalten, werden aber nicht mehr automatisch aktualisiert.",
+    "field": {
+      "missing": "Fülle dieses Feld aus.",
+      "digitsExact": "Gib {{digits}} Ziffern ein.",
+      "digitsRange": "Gib {{min}} bis {{max}} Ziffern ein.",
+      "invalid": "Prüfe diese Eingabe.",
+      "chooseOne": "Wähle einen Eintrag aus der Liste."
+    },
+    "keypad": {
+      "incomplete": "Gib alle Ziffern ein, bevor du bestätigst."
+    },
+    "fileMissing": "Wähle zuerst eine Datei."
   },
   "settings": {
     "install": {
@@ -2909,7 +2924,8 @@
     "dataExport": {
       "title": "Daten exportieren"
     },
-    "memberGroup": "Ihre Einstellungen"
+    "memberGroup": "Ihre Einstellungen",
+    "mfaAcknowledgeMissing": "Setze das Häkchen, sobald die Codes aufbewahrt sind."
   },
   "accessKeys": {
     "sectionTitle": "Zugriffsschlüssel",
@@ -3064,7 +3080,9 @@
     "copySecret": "Schlüssel kopieren",
     "revokedOn": "Widerrufen am {{value}}",
     "expiredOn": "Abgelaufen am {{value}}",
-    "connectHttpsWarningDetail": "Ein an diese Adresse gesendeter Schlüssel ginge unverschlüsselt über das Netzwerk. Stelle Picsou über HTTPS bereit, bevor du einen Assistenten verbindest."
+    "connectHttpsWarningDetail": "Ein an diese Adresse gesendeter Schlüssel ginge unverschlüsselt über das Netzwerk. Stelle Picsou über HTTPS bereit, bevor du einen Assistenten verbindest.",
+    "nameRequired": "Gib ihr einen Namen.",
+    "scopeRequired": "Ein Schlüssel ohne Berechtigung könnte nichts tun."
   },
   "telemetry": {
     "consent": {
@@ -3154,7 +3172,8 @@
         "showPublic": "Öffentlichen Teil des Schlüssels anzeigen",
         "uploadInstruction": "Füge diesen Block in der Enable-Banking-Anwendung dort ein, wo der öffentliche Schlüssel hingehört.",
         "copy": "Öffentlichen Teil kopieren",
-        "download": "Datei herunterladen"
+        "download": "Datei herunterladen",
+        "pasteEmpty": "Füge zuerst den privaten Schlüssel ein."
       }
     },
     "members": {
@@ -3196,7 +3215,8 @@
       "resetTitle": "Link zum Zurücksetzen für {{name}}",
       "resetHint": "Sende diesen Link an {{name}}, um dort ein neues Passwort zu wählen. Er bleibt 7 Tage gültig.",
       "copyLink": "Link kopieren",
-      "noMembers": "Keine Mitglieder"
+      "noMembers": "Keine Mitglieder",
+      "nameRequired": "Gib den Namen ein."
     },
     "ai": {
       "title": "Automatische Kategorisierung",
@@ -3791,7 +3811,8 @@
     "rowsSkipped_one": "{{count}} Zeile übersprungen",
     "rowsSkipped_other": "{{count}} Zeilen übersprungen",
     "rowsDuplicate_one": "{{count}} Zeile bereits im Konto, ausgelassen",
-    "rowsDuplicate_other": "{{count}} Zeilen bereits im Konto, ausgelassen"
+    "rowsDuplicate_other": "{{count}} Zeilen bereits im Konto, ausgelassen",
+    "amountMissing": "Wähle die Betragsspalte oder die Spalten für Soll und Haben."
   },
   "realized": {
     "title": "Realisierte Gewinne",
@@ -4440,7 +4461,8 @@
         "keywords_all": "Jedes dieser Wörter kommt im Umsatz vor.",
         "keywords_any": "Mindestens eines dieser Wörter kommt im Umsatz vor."
       },
-      "deleted": "Regel „{{pattern}}“ gelöscht"
+      "deleted": "Regel „{{pattern}}“ gelöscht",
+      "noWord": "Behalte mindestens ein Wort der Bezeichnung."
     },
     "settings": {
       "cycleTitle": "Zahltag",

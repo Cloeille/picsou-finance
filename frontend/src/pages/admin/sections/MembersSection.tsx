@@ -243,13 +243,19 @@ function AddMemberForm({
   const createManaged = useCreateMember()
   const [name, setName] = useState('')
   const [access, setAccess] = useState<Access>('login')
+  // Add stays pressable: an empty name is said under the field once pressed.
+  const [attempted, setAttempted] = useState(false)
+  const nameMissing = name.trim() === ''
   // The name first, but not on a phone: its keyboard would hide the choice under it.
   const [coarsePointer] = useState(() => window.matchMedia('(pointer: coarse)').matches)
   const mutation = access === 'login' ? createWithLogin : createManaged
 
   function submit() {
     const displayName = name.trim()
-    if (!displayName) return
+    if (!displayName) {
+      setAttempted(true)
+      return
+    }
     if (access === 'login') {
       createWithLogin.mutate({ displayName }, { onSuccess: ({ member, activationLink }) => onCreatedWithLink(member, activationLink) })
     } else {
@@ -265,7 +271,6 @@ function AddMemberForm({
       onSubmit={submit}
       submitLabel={t('common.add')}
       submitting={mutation.isPending}
-      canSubmit={!!name.trim()}
       error={mutation.isError ? formatApiError(mutation.error, t) : null}
     >
       <TextInput
@@ -274,6 +279,7 @@ function AddMemberForm({
         onChange={setName}
         width="100%"
         hasAutoFocus={!coarsePointer}
+        status={attempted && nameMissing ? { type: 'error', message: t('admin.members.nameRequired') } : undefined}
         {...({ maxLength: 100 } as Record<string, unknown>)}
       />
       {/* Each choice's radio on its label: Astryx centres it on the label and the two-line hint. */}

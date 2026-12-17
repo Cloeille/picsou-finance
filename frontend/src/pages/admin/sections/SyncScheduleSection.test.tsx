@@ -64,7 +64,9 @@ describe('SyncScheduleSection', () => {
     renderSection(['08:00', '18:00'])
     fireEvent.change(screen.getByDisplayValue('18:00'), { target: { value: '08:00' } })
     expect(screen.getByText('admin.syncSchedule.invalid')).toHaveAttribute('role', 'alert')
-    expect(save()).toHaveAttribute('aria-disabled', 'true')
+    // Save is greyed out only while nothing changed: here it is pressable and saves nothing.
+    fireEvent.click(save())
+    expect(api.updateSyncSchedule).not.toHaveBeenCalled()
   })
 
   it('removes a time down to one', () => {

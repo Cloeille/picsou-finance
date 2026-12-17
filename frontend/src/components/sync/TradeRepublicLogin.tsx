@@ -167,7 +167,7 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
   const initiateSubmit = <ConnectorSubmit busy={initiatePending} label={t('sync.tr.connect')} layout="full" />
   const tanSubmit = (
     <ConnectorSubmit
-      busy={completeMutation.isPending} disabled={tan.length !== codeLength}
+      busy={completeMutation.isPending}
       label={t('sync.tr.connect')} layout="full"
     />
   )
