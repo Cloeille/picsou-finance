@@ -13,7 +13,7 @@ import { useIgnoreScpiFund, useUpdateScpiPosition } from '@/features/accounts/ho
 import { useMoney } from '@/hooks/use-money'
 import { CaretDown } from '@phosphor-icons/react'
 import { formatApiError } from '@/lib/errors'
-import { cn, parseAmount } from '@/lib/utils'
+import { cn, formatQuantity, parseAmount } from '@/lib/utils'
 import type { Account, DistributionFrequency, DividendPolicy, ScpiPositionRequest, ScpiProvider } from '@/types/api'
 
 const selectControlClassName =
@@ -117,7 +117,7 @@ export function ScpiDetailSection({ account }: { account: Account }) {
           <dl className="grid grid-cols-2 gap-4 text-sm">
             <div>
               <dt className="text-muted-foreground">{t('scpi.shareCount')}</dt>
-              <dd className="tabular-nums font-medium">{money.quantity(position.shareCount)}</dd>
+              <dd className="tabular-nums font-medium">{money.quantity(formatQuantity(position.shareCount))}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">{t('scpi.withdrawalValue')}</dt>

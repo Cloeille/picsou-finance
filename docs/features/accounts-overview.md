@@ -175,6 +175,18 @@ curves of the same estimate and listed an empty ledger and monthly statements un
   which holds their figures and their one curve, without a ledger or statements.
 - **Order.** The summary, an assurance-vie's contract figures, the positions, the dividends, the
   realised gains, then the ledger.
+- **Positions and realised gains.** Tables whose columns follow the card's width
+  (`useWidthTier`, measured rather than hidden by CSS, so a figure is never in the page twice):
+  every column on a wide card; beside the sidebar or on a tablet, the quantity and the average
+  price go, the quantity moving under the name; on a phone, the name and the value, the gain under
+  the value. The ticker and the name share the first column, sorted by name. Eight columns used to
+  scroll sideways on a phone, three of them visible. A row's edit, classify and delete are an
+  Astryx `MoreMenu`, a bottom sheet on a phone. Quantities are written in the reader's language
+  (`formatQuantity`): `money.quantity` only masks, and the tables printed "0.5" in French.
+- **Dividends.** A short list (`AccountDividendsSection`): the next four payments, when each is
+  paid, by whom, how much and whether that amount is announced or estimated, then "Show the next
+  2". A PEA says once that they stay in the envelope. It replaces a carousel of cards with four
+  badges, two dates and a per-share amount each.
 - **Ledger.** `TransactionsList` with `singleAccount`: it opens on the latest month that has a
   transaction, named above its first day, and "Show November 2026" adds the month before that has
   one; a search looks through every month. Rows leave the account name off. A current account's
@@ -399,6 +411,9 @@ weighting and EUR conversion, and appends a live point.
 - `frontend/src/pages/accounts/account-template.ts` — `accountTemplate`, `drawsBalanceCurve`, `monthFlows`
 - `frontend/src/pages/accounts/account-facts.ts` — an account page's facts: in its currency, the month's flows, an investment's, a card's
 - `frontend/src/components/accounts/usePinToDashboardItem.tsx` — the page menu's pin entry
+- `frontend/src/hooks/use-width-tier.ts` — `useWidthTier`, the narrow, medium and wide tables
+- `frontend/src/components/shared/HoldingsTable.tsx`, `PositionsByProduct.tsx`, `RealizedPnlSection.tsx` — an investment account's tables
+- `frontend/src/components/dividends/AccountDividendsSection.tsx` — the upcoming dividends' short list
 - `frontend/src/pages/accounts/summary-facts.ts` — the facts: the gain, the property position, the interest owed
 - `frontend/src/components/shared/ValueChart.tsx` — the one-amount curve shared with the home page
 - `frontend/src/lib/periods.ts` — the periods and their first day, shared with the home page
@@ -484,9 +499,11 @@ AccountsPage
 - `frontend/src/hooks/use-table-sort.test.ts` — direction flips, a new column starting at its
   natural direction, nulls last both ways, collator ordering, stability, and that the caller's
   array is never mutated.
-- `HoldingsTable.test.tsx` — opens on the largest position, a column flips, ticker sorts
-  alphabetically while P&L sorts numerically, an unpriced line stays at the bottom either way, and
-  `aria-sort` follows the active column. `PositionsByProduct.test.tsx` adds the one-sort-three-
+- `HoldingsTable.test.tsx` — opens on the largest position, a column flips, the position sorts
+  by name while P&L sorts numerically, an unpriced line stays at the bottom either way, and
+  `aria-sort` follows the active column; the columns at each width, the gain once under the value
+  on a phone, a quantity in French, a coin in its unit. `use-width-tier.test.ts` checks the tiers'
+  edges. `PositionsByProduct.test.tsx` adds the one-sort-three-
   sections case.
 - `AccountsWorkbookServiceTest` — the opening date is written on the account sheet, and the line
   is absent rather than blank when none is stated.
