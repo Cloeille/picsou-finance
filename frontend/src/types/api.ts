@@ -1974,7 +1974,8 @@ export interface CategorizationRuleRequest {
 
 /** Assign a category to a transaction, optionally learning a rule from it. */
 export interface CategorizeRequest {
-  categoryId: number
+  /** `null` puts the operation back among the ones to categorize (the undo of a first choice). */
+  categoryId: number | null
   createRule: boolean
   /** Explicit rule pattern from RuleWordPicker (KEYWORDS_ALL/KEYWORDS_ANY). When set, ruleMatchType must also be set. */
   rulePattern?: string

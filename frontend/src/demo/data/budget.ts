@@ -493,10 +493,13 @@ const categoryById = (id: number | null | undefined): Category | undefined =>
  * The ledger and changed row are replaced, so previous query responses stay unchanged. An unknown
  * transaction or category changes nothing and returns false.
  */
-export function categorizeDemoTransaction(id: number, categoryId: number): boolean {
-  const category = categoryById(categoryId)
-  if (!category || !mockLedger.some((tx) => tx.id === id)) return false
-  mockLedger = mockLedger.map((tx) => (tx.id === id ? { ...tx, category: category.name, categoryId: category.id } : tx))
+/** `null` puts the row back in the review inbox, as the real endpoint does to undo a choice. */
+export function categorizeDemoTransaction(id: number, categoryId: number | null): boolean {
+  const category = categoryId == null ? null : categoryById(categoryId)
+  if (category === undefined || !mockLedger.some((tx) => tx.id === id)) return false
+  mockLedger = mockLedger.map((tx) => (tx.id === id
+    ? { ...tx, category: category?.name ?? null, categoryId: category?.id ?? null }
+    : tx))
   return true
 }
 
