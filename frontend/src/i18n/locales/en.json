@@ -39,7 +39,8 @@
       "KB": "{{value}} KB",
       "MB": "{{value}} MB",
       "GB": "{{value}} GB"
-    }
+    },
+    "undo": "Undo"
   },
   "nav": {
     "dashboard": "Home",
@@ -202,12 +203,12 @@
     "month": {
       "title": "This month",
       "helpLabel": "About this month",
-      "help": "Income and spending of your current budget cycle. Transfers between your accounts are left out.",
+      "help": "Income and spending of your current budget cycle. What is left also takes off the money put aside and the dues ahead, as in the Budget. Moves between your current accounts are left out.",
       "in": "Money in",
       "out": "Money out",
       "spentShare": "Share of income already spent",
-      "left": "You have {{amount}} left this cycle.",
-      "over": "You have spent {{amount}} more than your income this cycle.",
+      "left": "You will have {{amount}} left on {{date}}, once the known dues are paid.",
+      "over": "You will be {{amount}} short on {{date}}, once the known dues are paid.",
       "empty": "No transactions this cycle yet.",
       "error": "This month's budget could not be loaded."
     },
@@ -1145,15 +1146,12 @@
   },
   "budget": {
     "surtitle": "FINANCES",
-    "title": "Budget & Cashflow",
+    "title": "Budget",
     "tab": {
-      "overview": "Overview",
       "envelopes": "Envelopes",
-      "cashflow": "Cashflow",
       "recurring": "Recurring",
-      "categorize": "To categorize",
       "transactions": "Transactions",
-      "manage": "Manage"
+      "thisMonth": "This month"
     },
     "a11y": {
       "edit": "Edit {{name}}",
@@ -1179,7 +1177,9 @@
       "cycle": "Cycle",
       "ytd": "Year",
       "prev": "Previous period",
-      "next": "Next period"
+      "next": "Next period",
+      "label": "Period",
+      "dates": "Dates"
     },
     "asset": {
       "current": "Checking",
@@ -1187,29 +1187,47 @@
       "investment": "Investment",
       "other": "Other"
     },
+    "outlook": {
+      "title": "Left to spend",
+      "titlePast": "Left at cycle end",
+      "helpLabel": "How this amount is worked out",
+      "help": "Your income this cycle, less your spending, the money put into savings and the money sent to accounts Picsou does not see, plus the recurring dues expected before the cycle ends. Moves between your current accounts are not part of it.",
+      "leftBy": "What you will have left on {{date}}, once the known dues are paid.",
+      "shortBy": "What you will be short on {{date}}, once the known dues are paid.",
+      "wasLeft": "What you had left at the end of the cycle, on {{date}}.",
+      "wasShort": "What you were short at the end of the cycle, on {{date}}.",
+      "income": "Money in",
+      "expense": "Money out",
+      "saved": "Put aside",
+      "withdrawn": "Taken from savings",
+      "sentOut": "Sent to other accounts",
+      "receivedIn": "Received from other accounts",
+      "upcoming": "Dues ahead",
+      "upcomingCount_zero": "None by {{date}}",
+      "upcomingCount_one": "{{count}} by {{date}}",
+      "upcomingCount_other": "{{count}} by {{date}}"
+    },
     "overview": {
-      "netThisCycle": "Net this cycle",
-      "incomeVsExpense": "{{income}} in · {{expense}} out",
       "envelopes": "Envelopes",
-      "onTrack": "Everything on track",
-      "overBudget_one": "{{count}} envelope over budget",
-      "overBudget_other": "{{count}} envelopes over budget",
-      "upcoming30": "Upcoming (30 d)",
-      "upcomingCount_one": "{{count}} payment due",
-      "upcomingCount_other": "{{count}} payments due",
-      "investable": "Savings & invest.",
-      "contributedThisCycle": "{{amount}} contributed this cycle",
       "toCategorize_one": "{{count}} transaction to categorize",
       "toCategorize_other": "{{count}} transactions to categorize",
-      "topEnvelopes": "Most-used envelopes",
-      "pastPeriodNote": "Envelope budgets and upcoming charges always reflect the current cycle.",
+      "pastPeriodNote": "Envelopes and next dues are shown for the current cycle only.",
       "error": "Couldn't load the overview.",
-      "capitalIncome": "Capital income ahead",
-      "capitalIncomeGross": "Gross estimated amounts",
-      "capitalIncomeEmpty": "No capital income expected in the next 60 days.",
-      "reinvested": "Reinvested",
       "staysInEnvelope": "Stays in the envelope",
-      "capitalizedOutside": "capitalized, outside the budget"
+      "envelopeOver": "Over by {{amount}}",
+      "envelopeLeft": "{{amount}} left",
+      "envelopesError": "The envelopes could not be loaded.",
+      "noEnvelopes": "No envelopes yet. An envelope sets a spending limit for a category.",
+      "envelopesSpent": "{{spent}} spent of {{limit}} planned this cycle.",
+      "allEnvelopes": "See all",
+      "dues": "Coming up",
+      "duesUntil": "By {{date}}",
+      "noDues": "No known dues by {{date}}.",
+      "moreDues_one": "And {{count}} more before the cycle ends.",
+      "moreDues_other": "And {{count}} more before the cycle ends.",
+      "dividendsAhead": "{{amount}} of capital income expected by {{date}}",
+      "dividendsHelpLabel": "About capital income",
+      "dividendsHelp": "Estimated dividends and SCPI distributions, before tax. Often paid into a brokerage account, they are not counted in the amount left to spend. Each account's page has the details."
     },
     "cashflow": {
       "income": "Income",
@@ -1230,7 +1248,7 @@
       "colAmount": "Amount",
       "transactionsCount_one": "{{count}} transaction",
       "transactionsCount_other": "{{count}} transactions",
-      "includeTransfers": "Savings and transfers",
+      "includeTransfers": "Include savings and transfers",
       "node": {
         "hub": "Budget",
         "incomeOther": "Other income",
@@ -1245,7 +1263,11 @@
         "transferOut": "Transferred out",
         "transferIn": "Transferred in",
         "withdrawalAccount": "From · {{name}}"
-      }
+      },
+      "diagramYtd": "Year-to-date flow",
+      "breakdownEmpty": "No spending in this period.",
+      "showDiagram": "Show the diagram",
+      "hideDiagram": "Hide the diagram"
     },
     "detail": {
       "back": "Back to spending",
@@ -1347,7 +1369,6 @@
       "deleteDescription": "Delete \"{{name}}\"? Associated transactions are kept."
     },
     "categorize": {
-      "subtitle": "Assign a category to unclassified transactions.",
       "recategorize": "Re-categorize",
       "recategorized_one": "{{count}} transaction categorized automatically.",
       "recategorized_other": "{{count}} transactions categorized automatically.",
@@ -1355,25 +1376,23 @@
       "categorizeAi": "Categorize with AI",
       "aiSuggested": "AI: {{name}} · {{confidence}}",
       "selectCategory": "Pick a category",
-      "assign": "Assign",
       "empty": "Everything is categorized",
       "emptyHint": "New transactions to classify will appear here.",
       "error": "Couldn't load transactions to categorize.",
       "aiProgress": "AI categorizing… {{processed}}/{{total}}",
       "aiDone": "AI done: {{applied}} applied, {{suggested}} suggested",
       "createRule": "Create rule",
-      "editRule": "Edit rule",
       "manageRules": "Manage rules",
       "configureAi": "Configure AI",
       "aiSettings": "AI settings",
       "enableAdvancedMode": "Enable advanced mode",
       "enableAdvancedModeHint": "Required to set up AI categorization",
-      "searchPlaceholder": "Search transactions...",
-      "incoming": "Incoming",
-      "outgoing": "Outgoing",
       "incomeGroup": "Income",
       "expenseGroup": "Expenses",
-      "automate": "Automate"
+      "automate": "Automate",
+      "transferGroup": "Savings and transfers",
+      "ruleCreated": "Rule created: matching operations will go to {{category}}.",
+      "ruleHint": "Operations whose label contains the chosen words will go to {{category}}."
     },
     "category": {
       "title": "Categories",
@@ -1422,7 +1441,6 @@
       "previewCount_other": "{{count}} transactions will change",
       "previewCapped": "Showing first 200 of {{count}} matches",
       "createRule": "Create rule",
-      "ruleActive": "Rule: {{pattern}}",
       "deleteTitle": "Delete rule",
       "deleteDescription": "Delete rule \"{{pattern}}\"? Already categorized transactions are not changed."
     },
@@ -1435,7 +1453,7 @@
       "logoHint": "Fetch brand and bank logos online through your Picsou server instead of monograms. Off by default and purely cosmetic.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
-      "aiAvailableHint": "Run it from \"Automate\" in the To categorize tab. It only handles transactions your rules did not recognize.",
+      "aiAvailableHint": "Run it from \"Automate\", on the Budget transactions to categorize. It only handles transactions your rules did not recognize.",
       "aiMissingAdmin": "No AI provider is configured. Configure one to categorize the remaining transactions.",
       "aiMissingMember": "No AI provider is configured on this Picsou. The administrator can add one.",
       "aiHint": "Let a model suggest categories for the merchants your rules and the brand list don't recognize. Off by default; it only runs on transactions left uncategorized.",
@@ -1452,7 +1470,34 @@
       },
       "aiThresholdLabel": "Confidence threshold",
       "aiThresholdHint": "Below this, the AI leaves a suggestion instead of applying the category.",
-      "error": "Couldn't load settings."
+      "error": "Couldn't load settings.",
+      "preferencesTitle": "Budget preferences"
+    },
+    "transactions": {
+      "shown": "Transactions shown",
+      "all": "All",
+      "toReview": "To categorize",
+      "toReviewCount_one": "{{count}} transaction to categorize",
+      "toReviewCount_other": "{{count}} transactions to categorize"
+    },
+    "operations": {
+      "date": "Date",
+      "operation": "Operation",
+      "amount": "Amount",
+      "categoryOf": "Category for {{label}}",
+      "count_one": "{{count}} operation",
+      "count_other": "{{count}} operations",
+      "selected_one": "{{count}} selected",
+      "selected_other": "{{count}} selected",
+      "total": "Total",
+      "clearSelection": "Clear selection",
+      "bulkActions": "Actions on the selection",
+      "fileAs": "Move to…",
+      "filed": "{{label}} moved to {{category}}",
+      "filedMany_one": "{{count}} operation moved to {{category}}",
+      "filedMany_other": "{{count}} operations moved to {{category}}",
+      "undone": "Change undone",
+      "showMore": "Show {{count}} more"
     }
   },
   "addAccount": {
@@ -2933,7 +2978,8 @@
       "sync": "Sync",
       "security": "Security",
       "api": "API & Apps",
-      "system": "Workspace & System"
+      "system": "Workspace & System",
+      "budget": "Budget"
     },
     "sync": {
       "connectionsDescription": "Add a bank, a broker or an import, and reconnect an expired connection.",

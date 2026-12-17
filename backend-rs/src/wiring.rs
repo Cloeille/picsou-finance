@@ -649,6 +649,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             K::Fortuneo => delete_sidecar(&mut *conn, SidecarBank::Fortuneo, member_id).await?,
             K::Corum => delete_sidecar(&mut *conn, SidecarBank::Corum, member_id).await?,
             K::Bnp => delete_sidecar(&mut *conn, SidecarBank::Bnp, member_id).await?,
+            K::Bricks => delete_sidecar(&mut *conn, SidecarBank::Bricks, member_id).await?,
             K::PremiereBrique => {
                 // A sign-in still waiting on the sidecar must not bring the connection back: the
                 // member lock orders this removal with the sign-in's own check and insert.
@@ -1411,6 +1412,7 @@ impl SidecarSources for ConnectorSidecars {
                 connectors::bourse_direct::resync_reporting(state, member_id).await
             }
             Some(Bank::Bourso) => connectors::bourso::resync_reporting(state, member_id).await,
+            Some(Bank::Bricks) => connectors::bricks::resync_reporting(state, member_id).await,
             Some(Bank::Lbp) => connectors::lbp::resync_reporting(state, member_id).await,
             Some(Bank::Cic) => connectors::cic::resync_reporting(state, member_id).await,
             Some(Bank::Cmes) => connectors::cmes::resync_reporting(state, member_id).await,

@@ -265,11 +265,19 @@ export function mockAllocation(period: CashflowPeriod, accounts: Account[]): All
 // low-confidence suggestion (manual confirm/ignore); the car insurance is a variable-amount
 // series the user ignored. runtimeStatus is what the backend would compute from nextDueDate vs
 // today (Netflix at +6d → DUE_SOON, everything else outside the 7-day window → SCHEDULED).
+// The rent and the salary are dated as the ledger below pays them (rent two days ago, pay on the
+// cycle's first day), and fall due again next cycle: a rent still "due" in a cycle that has paid it
+// would be counted twice in the month's amount left. The subscriptions keep their own dates, to
+// leave a due or two ahead in the cycle.
+const RENT_PAID = daysAgoWithin(2, CYCLE_FROM)
+const RENT_NEXT = isoDate(nextMonth(new Date(`${RENT_PAID}T00:00:00`)))
+const PAY_NEXT = isoDate(new Date(NOW.getFullYear(), NOW.getMonth() + 1, 1))
+
 export const mockRecurring: RecurringSeries[] = [
   { id: 1, label: 'Netflix', counterparty: 'NETFLIX.COM', expectedAmount: -13.49, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: daysFromNow(6), lastSeenDate: daysFromNow(-24), categoryId: 6, categoryName: 'Abonnements', categoryColor: '#8b5cf6', categoryIcon: null, confidence: 0.86, amountMin: -13.49, amountMax: -13.49, variable: false, previousAmount: -10.99, priceChangedAt: daysFromNow(-3), autoConfirmed: true, runtimeStatus: 'DUE_SOON' },
-  { id: 2, label: 'Loyer', counterparty: 'AGENCE IMMO', expectedAmount: -1100, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: daysFromNow(12), lastSeenDate: daysFromNow(-18), categoryId: 3, categoryName: 'Logement', categoryColor: '#6366f1', categoryIcon: null, confidence: 0.92, amountMin: -1100, amountMax: -1100, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED' },
+  { id: 2, label: 'Loyer', counterparty: 'AGENCE IMMO', expectedAmount: -900, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: RENT_NEXT, lastSeenDate: RENT_PAID, categoryId: 3, categoryName: 'Logement', categoryColor: '#6366f1', categoryIcon: null, confidence: 0.92, amountMin: -900, amountMax: -900, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED' },
   { id: 3, label: 'Spotify', counterparty: 'SPOTIFY', expectedAmount: -10.99, cadence: 'MONTHLY', status: 'SUGGESTED', nextDueDate: daysFromNow(9), lastSeenDate: daysFromNow(-21), categoryId: 6, categoryName: 'Abonnements', categoryColor: '#8b5cf6', categoryIcon: null, confidence: 0.74, amountMin: -10.99, amountMax: -10.99, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED' },
-  { id: 4, label: 'Salaire', counterparty: 'EMPLOYEUR SAS', expectedAmount: 3200, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: daysFromNow(20), lastSeenDate: daysFromNow(-5), categoryId: 1, categoryName: 'Salaire', categoryColor: '#10b981', categoryIcon: null, confidence: 0.95, amountMin: 3180, amountMax: 3220, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: true, runtimeStatus: 'SCHEDULED' },
+  { id: 4, label: 'Salaire', counterparty: 'EMPLOYEUR SAS', expectedAmount: 3200, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: PAY_NEXT, lastSeenDate: CYCLE_FROM, categoryId: 1, categoryName: 'Salaire', categoryColor: '#10b981', categoryIcon: null, confidence: 0.95, amountMin: 3180, amountMax: 3220, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: true, runtimeStatus: 'SCHEDULED' },
   { id: 5, label: 'Assurance auto', counterparty: 'MAIF', expectedAmount: -42.6, cadence: 'MONTHLY', status: 'IGNORED', nextDueDate: daysFromNow(15), lastSeenDate: daysFromNow(-16), categoryId: 4, categoryName: 'Transport', categoryColor: '#0ea5e9', categoryIcon: null, confidence: 0.61, amountMin: -55.2, amountMax: -38.4, variable: true, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED' },
 ]
 
@@ -485,10 +493,13 @@ const categoryById = (id: number | null | undefined): Category | undefined =>
  * The ledger and changed row are replaced, so previous query responses stay unchanged. An unknown
  * transaction or category changes nothing and returns false.
  */
-export function categorizeDemoTransaction(id: number, categoryId: number): boolean {
-  const category = categoryById(categoryId)
-  if (!category || !mockLedger.some((tx) => tx.id === id)) return false
-  mockLedger = mockLedger.map((tx) => (tx.id === id ? { ...tx, category: category.name, categoryId: category.id } : tx))
+/** `null` puts the row back in the review inbox, as the real endpoint does to undo a choice. */
+export function categorizeDemoTransaction(id: number, categoryId: number | null): boolean {
+  const category = categoryId == null ? null : categoryById(categoryId)
+  if (category === undefined || !mockLedger.some((tx) => tx.id === id)) return false
+  mockLedger = mockLedger.map((tx) => (tx.id === id
+    ? { ...tx, category: category?.name ?? null, categoryId: category?.id ?? null }
+    : tx))
   return true
 }
 

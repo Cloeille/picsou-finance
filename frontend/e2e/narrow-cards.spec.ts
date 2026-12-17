@@ -274,18 +274,20 @@ test.describe('Two-column cards at 1024px', () => {
     }
   })
 
-  test('budget totals stay inside their cards', async ({ page }) => {
+  test('the parts of the amount left stay inside their card', async ({ page }) => {
     await open(page, '/budget')
-    await expectTextWhole(page, page.getByRole('main').getByText('Épargne et investissement', { exact: true }))
+    // The longest label of the parts, in three columns at this width.
+    await expectTextWhole(page, page.getByRole('main').getByText("Envoyé vers d'autres comptes", { exact: true }))
   })
 
   test('each transaction to categorize keeps its merchant and date in view', async ({ page }) => {
-    await open(page, '/budget/review')
+    await open(page, '/budget/transactions?show=toReview')
     const main = page.getByRole('main')
     for (const name of ['Amazon', 'SNCF', 'Boulangerie du Coin']) {
       await expectWhole(main.getByText(name, { exact: true }))
     }
-    await expectTextWhole(page, main.getByRole('button', { name: 'Affecter' }).first())
+    // Choosing the category is the whole gesture: its field must read in full beside the amount.
+    await expectTextWhole(page, main.getByText('Choisir une catégorie', { exact: true }).first())
   })
 
   test('the real-estate gain fits its card', async ({ page }) => {
@@ -343,8 +345,8 @@ test.describe('Phones at 360px', () => {
 
   for (const period of ['Cycle', 'Année']) {
     test(`category names are shown in full (${period})`, async ({ page }) => {
-      await open(page, '/budget/spending')
-      await page.getByRole('main').getByRole('tab', { name: period, exact: true }).click()
+      await open(page, '/budget')
+      await page.getByRole('main').getByRole('radio', { name: period, exact: true }).click()
       for (const name of ['Logement', 'Courses', 'Restaurants', 'Abonnements']) {
         const row = page.getByRole('main').getByRole('link', { name: new RegExp(`^${name}\\b`) })
         await expectWhole(row.getByText(name, { exact: true }))

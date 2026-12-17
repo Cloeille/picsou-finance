@@ -4,15 +4,18 @@ import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
 import { InfoTip } from '@astryxdesign/core/InfoTip'
 
-/** The "see more" link of a home card: ghost and small, with a full touch target. */
-export function HomeCardLink({ label, href }: { label: string; href: string }) {
+/** The "see more" link of a card: ghost and small, with a full touch target. */
+export function CardLink({ label, href }: { label: string; href: string }) {
   return (
     <Button label={label} variant="ghost" size="sm" endContent={<Icon icon="chevronRight" />} href={href} className="picsou-touch-hit" />
   )
 }
 
-/** Title row of a home card, with an optional explanation and link. */
-export function HomeCardHeader({ title, info, action }: {
+/**
+ * Title row of a card on the home page or the Budget's month, with an optional explanation and
+ * link.
+ */
+export function CardTitleRow({ title, info, action }: {
   title: string
   /** Accessible name and content of the explanation beside the title. */
   info?: { label: string; content: string }

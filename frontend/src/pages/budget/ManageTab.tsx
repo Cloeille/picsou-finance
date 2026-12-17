@@ -102,13 +102,20 @@ function BudgetPreferencesCard() {
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="text-base">
-          {t('settings.title')}
+          {t('budget.settings.preferencesTitle')}
         </CardTitle>
       </CardHeader>
       <CardContent>
         {isLoading && <Skeleton className="h-36 w-full rounded-xl" />}
         {!isLoading && isError && !data && (
           <ErrorState message={t('budget.settings.error')} onRetry={() => void refetch()} />
+        )}
+        {/* Every preference saves on change, so a refused save has to say so here: the control
+            springs back to the stored value and would otherwise look ignored. */}
+        {update.isError && (
+          <p className="pt-2 text-sm text-destructive" role="alert">
+            {t('common.error')}
+          </p>
         )}
         {data && (
           <div className="divide-y divide-border/60">
@@ -145,12 +152,13 @@ function BudgetPreferencesCard() {
                 <Label htmlFor="logo-fetch" className="text-sm font-medium text-foreground">
                   {t('budget.settings.logoTitle')}
                 </Label>
-                <p className="text-sm text-muted-foreground">
+                <p id="logo-fetch-hint" className="text-sm text-muted-foreground">
                   {t('budget.settings.logoHint')}
                 </p>
               </div>
               <Switch
                 id="logo-fetch"
+                aria-describedby="logo-fetch-hint"
                 className="shrink-0 dark:data-unchecked:bg-muted-foreground/50"
                 checked={data.logoFetchEnabled}
                 disabled={update.isPending}
@@ -566,12 +574,20 @@ function RulesCard() {
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [formKey, setFormKey] = useState(0)
   const cardRef = useRef<HTMLDivElement>(null)
+  // The preferences card above loads at the same time and grows from a short skeleton:
+  // scrolling before it settled left the rules most of a screen below the window's top.
+  const { isLoading: preferencesLoading } = useBudgetSettings()
+  const scrolledToRules = useRef(false)
 
   useEffect(() => {
-    if (hash === '#rules') {
-      cardRef.current?.scrollIntoView({ block: 'start' })
+    if (hash !== '#rules') {
+      scrolledToRules.current = false
+      return
     }
-  }, [hash])
+    if (scrolledToRules.current || preferencesLoading || isLoading) return
+    scrolledToRules.current = true
+    cardRef.current?.scrollIntoView({ block: 'start' })
+  }, [hash, preferencesLoading, isLoading])
 
   function open(rule: CategorizationRule | null) {
     setEditing(rule)

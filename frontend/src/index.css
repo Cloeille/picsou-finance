@@ -229,6 +229,12 @@
     outline-offset: 2px;
     box-shadow: 0 0 0 4px color-mix(in oklab, var(--ring) 20%, transparent);
   }
+  /* An Astryx text field shows its focus on the box around the input (an inset ring, or the search
+     row of a Selector) and drops the outline above from its own layer; the halo would still draw a
+     second, smaller box inside the field. */
+  :where([class*="astryx-"]) :where(input:not([type="checkbox"], [type="radio"]), textarea):focus-visible {
+    box-shadow: none;
+  }
   body {
     @apply bg-background text-foreground font-sans;
   }
@@ -280,6 +286,20 @@
     font-size: inherit;
     line-height: inherit;
     color: inherit;
+  }
+}
+
+/* Below 1024 px the tab bar holds the bottom of the screen (3.5rem of tabs, its 1px top border and
+   the home indicator's inset): notices stand 1rem above it instead of over its labels. Toaster
+   reads these for Sonner's desktop and phone offsets, which Sonner splits at 600 px, not here. */
+:root {
+  --picsou-toast-bottom: 24px;
+  --picsou-toast-bottom-phone: 16px;
+}
+@media (width < 64rem) {
+  :root {
+    --picsou-toast-bottom: calc(3.5rem + 1px + 1rem + env(safe-area-inset-bottom));
+    --picsou-toast-bottom-phone: var(--picsou-toast-bottom);
   }
 }
 

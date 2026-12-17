@@ -8,7 +8,7 @@ Three related improvements shipped together:
 
 1. **Fix** — wire up inline category editing in `CategoryDetailPage` (`/budget/spending/:id`)
 2. **Shared components** — `TransactionRow` (atomic row) + `TransactionDetailSheet` (detail modal) used everywhere
-3. **Global view** — new `/budget/transactions` page with cross-account search, date range, account and category filters
+3. **Global view** — the Budget's Operations tab (`/budget/transactions`): every operation of a period across accounts, as a dense table with search, account and category filters, totals, and the category changed in the row
 
 ## Shared Components
 
@@ -72,21 +72,79 @@ not even with an `accountId` filter: they belong on the account page, which read
 
 `useTransactions({ from, to, accountId?, categoryId? })` in `features/budget/hooks.ts`. React Query key includes all four params. Enabled only when `from` and `to` are set.
 
+`useCategorizeMany` files several operations at once, or puts them back with `categoryId: null`:
+the Operations tab's own changes, its bulk action and every Undo. It refreshes the same queries as
+`useCategorize`, once per batch, and even when one request failed, since the others may have gone
+through.
+
 After a successful categorization, `useCategorize` refreshes active budget, dashboard and
 account transaction queries. The global list, category detail, inbox and account page rely
 on this shared refresh. Calling `refetch` again from a page restarts the same request.
 
 ## Page — `/budget/transactions`
 
-New page `BudgetTransactionsPage`.
+`BudgetTransactionsPage` holds a `SegmentedControl` (every operation, or with `?show=toReview`
+the queue of `CategorizeTab`), passed to either tab as the start of its first line. Every operation
+is `OperationsTab` (`pages/budget/OperationsTab.tsx`, pure helpers in `operations.ts`).
 
-**Filters bar:**
-- Date from / Date to (date inputs)
-- Account select (all accounts, optional filter)
-- Category select (all categories, optional filter)
-- Default: current month, all accounts, all categories
+**To classify** (`CategorizeTab`): one row per operation without a category, avatar, title, day
+(written as on the Operations tab, `shortDay`) and amount, then the category field
+(`CategoryPicker`, shared with the Operations rows: a light button until first pressed, then the
+Astryx `Selector`, a bottom sheet on a phone). Choosing a category is the whole gesture: the row
+leaves at once and is filed through `useCategorizeMany`; the notice says where it went and offers
+"Undo" (`categoryId: null`, the row comes back) and "Create a rule" (see `budget-rules.md`) for ten
+seconds. A failure brings the row back with an error notice. The focus moves to the next row's field.
+No category is preselected and no AI suggestion is shown on the rows. The search appears past three
+rows; "Automate" (`DropdownMenu`) holds Categorize with AI, Recategorize, Manage rules and, for an
+admin, the AI settings.
 
-**Results:** `TransactionsList` with `onCategorize` wired, or an `EmptyState` when the period has no transactions. In demo mode `GET /transactions` is served by `mockTransactionSearch` (`demo/data/budget.ts`), which filters the shared ledger like the repository query. The ledger covers every month since January, including salary, categorized spending, and the current cycle's review inbox. Date bounds are inclusive, account and category filters are exact, and results are sorted newest first. A category picked through the demo `PUT /transactions/:id/category` stays visible in transaction searches for the rest of the session. `TransactionRow` shows account name as a sub-text line (left off on an account's own page by `hideAccount`, useful here to identify origin). Its label wraps to two lines before it is cut.
+**Period:** the line of the filter above also holds a `SegmentedControl` Cycle | Year | Dates and,
+except for Dates, the `PeriodNavigator`. Cycle and Year read the Budget's shared anchor
+(`BudgetPeriodContext`), so the tab shows the period the This month tab shows. The cycle is cut in
+the browser by `cycleRange` (`period-navigator-helpers.ts`), on the same days as the server's
+`cycle_for`; until the member's start day has loaded the tab shows a skeleton and asks for nothing,
+and a settings read that fails falls back to the calendar month. Dates starts from the range on
+screen and shows two date fields; a bound moved past the other drags it along.
+
+**Filters:** one line under it: the search (the displayed label, the bank wording and the merchant
+name), then an account `Selector` and a category `Selector` (with a search, in sections Spending,
+Income, Savings and transfers; a sub-category names its parent under it). Both open as a bottom
+sheet on a phone (`presentation="adaptive"`).
+
+**Summary:** the card opens on the number of rows shown and what they add up to, money in and money
+out, one pair per currency (`currencyTotals`): an amount is in its row's `nativeCurrency`, and two
+currencies are never added together. With rows ticked, the same line (a `group` named "Actions on
+the selection") shows the count, the net total of the ticked rows, a "Move to…" `Selector` that
+files them all and "Unselect all"; it then sticks to the top of the scroll area, in the card's
+colour, with a drawn rule under it once rows pass beneath. Both states keep one height and the
+card's padding, so ticking a row moves nothing. It is not Astryx's `TableSelectionToolbar`: that
+grey band bled into the card's padding and, sticky, overlapped the first row.
+
+The tick column is 48px instead of Astryx's 36px: as the first column of a card it takes the card's
+20px padding, and at 36px the 20px tick spilled 6px past the line the card's text starts on. Ticks
+and amounts now line up with that text, on both sides.
+
+**Rows:** an Astryx `Table` (dense, row dividers, selection) from 36rem up, by `useWidthTier`: a
+Date column on wide cards (the date joins the account under the name on medium ones), the operation
+(avatar, name as a button that opens `TransactionDetailSheet`, "Manual" badge, account), its
+category and its amount. Below 36rem the rows are a list of buttons: avatar, name, then category,
+date and account on one line that loses the account first, and the amount; a row opens the detail
+sheet, where the category changes. 200 rows are drawn at first, then "Show N more": the Table
+cannot window rows whose cells the caller renders, and the totals still cover every row.
+
+**Category in the row:** the cell shows the category (or "To categorize") as a light button drawn
+like the `Selector`'s ghost trigger; the `Selector` itself mounts, open with its search focused, on
+the first press. A closed `Selector` keeps every option in the page: mounted on every row, a year of
+operations drew some 2,400 options and took a second. Choosing a category files the row at once
+(`useCategorizeMany`, `createRule: false`) and a notification says so with "Undo" for ten seconds;
+Undo puts back the category each row had, `null` for a row that had none (the backend's
+`{ categoryId: null }` returns it to the queue). Choosing the category a row already has sends
+nothing.
+
+**Peer loans:** from the detail sheet a cash outflow can become a loan to a relative and a cash
+inflow a repayment of one (`CreatePeerLoanDialog`, `AssignRepaymentDialog`), as before.
+
+In demo mode `GET /transactions` is served by `mockTransactionSearch` (`demo/data/budget.ts`), which filters the shared ledger like the repository query. The ledger covers every month since January, including salary, categorized spending, and the current cycle's review inbox. Date bounds are inclusive, account and category filters are exact, and results are sorted newest first. A category picked through the demo `PUT /transactions/:id/category` stays visible in transaction searches for the rest of the session.
 
 Every demo ledger row belongs to the main checking account. Its account view uses the same search, so it agrees with the global results and the spending breakdown. `categorizeDemoTransaction` replaces the ledger row, and the review inbox derives its rows from the updated ledger. Categorization therefore appears in both transaction views and budget summaries after a refetch, while previous responses stay unchanged.
 
@@ -100,4 +158,4 @@ Every demo ledger row belongs to the main checking account. Its account view use
 |------|-----------|--------------|---------------|
 | `AccountDetailPage` | ✓ (via `useCategories`) | ✓ (via `useCategorize`) | no |
 | `CategoryDetailPage` | ✓ (fix) | ✓ (fix) | no |
-| `BudgetTransactionsPage` | ✓ | ✓ | yes |
+| `OperationsTab` (`/budget/transactions`) | ✓ | ✓ (in the row, the detail sheet and in bulk) | yes |

@@ -17,16 +17,14 @@ const hooks = vi.hoisted(() => ({
   useHistory: vi.fn(),
   useBankSyncStatus: vi.fn(),
   useUncategorized: vi.fn(),
-  useCashflow: vi.fn(),
+  useMonthOutlook: vi.fn(),
 }))
 
 vi.mock('@/features/dashboard/hooks', () => ({ useDashboard: hooks.useDashboard }))
 vi.mock('@/features/history/hooks', () => ({ useHistory: hooks.useHistory }))
 vi.mock('@/features/sync/hooks', () => ({ useBankSyncStatus: hooks.useBankSyncStatus }))
-vi.mock('@/features/budget/hooks', () => ({
-  useUncategorized: hooks.useUncategorized,
-  useCashflow: hooks.useCashflow,
-}))
+vi.mock('@/features/budget/hooks', () => ({ useUncategorized: hooks.useUncategorized }))
+vi.mock('@/pages/budget/month-outlook', () => ({ useMonthOutlook: hooks.useMonthOutlook }))
 // Keys stand for the copy; interpolated values follow them, so a test can read both.
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -149,7 +147,7 @@ beforeEach(() => {
   hooks.useHistory.mockReturnValue({ data: [] })
   hooks.useBankSyncStatus.mockReturnValue({ data: [] })
   hooks.useUncategorized.mockReturnValue({ data: [] })
-  hooks.useCashflow.mockReturnValue({ data: { income: 0, expense: 0, net: 0 }, isError: false })
+  hooks.useMonthOutlook.mockReturnValue({ data: { income: 0, expense: 0, leftAtEnd: 0, to: '2026-12-31' }, isError: false })
   for (const spy of [allocationSpy, wealthChartSpy, favouritesSpy, syncModalSpy, addAccountModalSpy]) {
     spy.mockClear()
   }
@@ -312,7 +310,7 @@ describe('DashboardPage to-do', () => {
     hooks.useUncategorized.mockReturnValue({ data: [{ id: 1 }, { id: 2 }] })
     renderDashboard()
 
-    expect(screen.getByRole('link', { name: /dashboard\.todo\.review 2/ })).toHaveAttribute('href', '/budget/review')
+    expect(screen.getByRole('link', { name: /dashboard\.todo\.review 2/ })).toHaveAttribute('href', '/budget/transactions?show=toReview')
     fireEvent.click(screen.getByRole('button', { name: /dashboard\.todo\.bank 1 Banque Exemple/ }))
     expect(await screen.findByTestId('sync-all-modal')).toHaveAttribute('data-open', 'true')
   })

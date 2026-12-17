@@ -83,32 +83,26 @@ describe('flowNodeLabel', () => {
 })
 
 describe('flowNodeColor', () => {
-  it('prefers a node’s own colour', () => {
-    expect(flowNodeColor({ key: 'cat:2', color: '#abcdef' })).toBe('#abcdef')
+  it('colours by the money’s role, never by a category’s own colour', () => {
+    // A category or an account colour would paint the diagram in every hue: names say which is which.
+    expect(flowNodeColor({ type: 'EXPENSE' })).toBe('var(--color-border-control)')
+    expect(flowNodeColor({ type: 'INCOME' })).toBe('var(--color-accent)')
   })
 
-  it('uses the semantic colour for known sentinels', () => {
-    expect(flowNodeColor({ key: '__unspent__', color: null })).toBe('#0ea5e9')
-    expect(flowNodeColor({ key: '__shortfall__', color: null })).toBe('#f59e0b')
+  it('keeps green for what is kept and paler green for money in that was not earned', () => {
+    expect(flowNodeColor({ type: 'SAVINGS' })).toBe('var(--color-accent)')
+    expect(flowNodeColor({ type: 'UNSPENT' })).toBe('var(--color-accent)')
+    expect(flowNodeColor({ type: 'WITHDRAWAL' })).toBe('var(--chart-5)')
+    expect(flowNodeColor({ type: 'TRANSFER_IN' })).toBe('var(--chart-5)')
   })
 
-  it('uses the semantic colours for the transfer sentinels', () => {
-    expect(flowNodeColor({ key: '__transfer_out__', color: null, type: 'TRANSFER_OUT' })).toBe('#64748b')
-    expect(flowNodeColor({ key: '__transfer_in__', color: null, type: 'TRANSFER_IN' })).toBe('#14b8a6')
+  it('keeps red for a shortfall only: money sent elsewhere is grey like spending', () => {
+    expect(flowNodeColor({ type: 'SHORTFALL' })).toBe('var(--color-error)')
+    expect(flowNodeColor({ type: 'TRANSFER_OUT' })).toBe('var(--color-border-control)')
   })
 
-  it('colours a WITHDRAWAL node amber without colour, but keeps an account’s own colour', () => {
-    expect(flowNodeColor({ key: 'acct:1', color: null, type: 'WITHDRAWAL' })).toBe('#f59e0b')
-    expect(flowNodeColor({ key: 'acct:2', color: '#123456', type: 'WITHDRAWAL' })).toBe('#123456')
-  })
-
-  it('colours a SAVINGS node without colour green, but keeps an account’s own colour', () => {
-    expect(flowNodeColor({ key: 'acct:1', color: null, type: 'SAVINGS' })).toBe('#22c55e')
-    expect(flowNodeColor({ key: 'acct:2', color: '#123456', type: 'SAVINGS' })).toBe('#123456')
-  })
-
-  it('falls back when neither colour nor sentinel matches', () => {
-    expect(flowNodeColor({ key: '__mystery__', color: null })).toBe(FLOW_FALLBACK_COLOR)
+  it('stays neutral for a node type this client does not know', () => {
+    expect(flowNodeColor({ type: 'MYSTERY' as never })).toBe(FLOW_FALLBACK_COLOR)
   })
 })
 

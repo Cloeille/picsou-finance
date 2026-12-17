@@ -1,47 +1,29 @@
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router'
-import {
-  Check,
-  CaretDown,
-  Tray,
-  ArrowsClockwise,
-  MagnifyingGlass,
-  GearSix,
-  SlidersHorizontal,
-  Sparkle,
-  X,
-} from '@phosphor-icons/react'
-import { Card, CardContent } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Input } from '@/components/ui/input'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { DropdownMenu, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import type { SelectorOptionType } from '@astryxdesign/core/Selector'
+import { ArrowsClockwise, GearSix, MagnifyingGlass, SlidersHorizontal, Sparkle, Tray } from '@phosphor-icons/react'
+import { toast } from 'sonner'
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
@@ -49,13 +31,13 @@ import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { MerchantAvatar } from '@/components/shared/MerchantAvatar'
-import { Skeleton } from '@/components/ui/skeleton'
 import { RuleWordPicker } from '@/components/budget/RuleWordPicker'
 import {
   useBudgetSettings,
   useCategories,
   useCategorize,
   useCategorizeAiStatus,
+  useCategorizeMany,
   useMerchantLogoUrl,
   useRecategorize,
   useStartCategorizeAi,
@@ -64,11 +46,12 @@ import {
 import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import { buildBackState } from '@/lib/back-navigation'
-import { signedAmountClass } from '@/lib/money'
-import { cn, formatDate, localeFromLanguage } from '@/lib/utils'
+import { localeFromLanguage } from '@/lib/utils'
 import { extractErrorMessage } from '@/lib/errors'
-import { toast } from 'sonner'
 import type { Category, RuleMatchType, UncategorizedTransaction } from '@/types/api'
+import { BUDGET_SETTINGS_PATH } from './budget-nav'
+import { CategoryPicker } from './CategoryPicker'
+import { UNDO_TOAST_MS, categoryOptions, shortDay } from './operations'
 
 type RulePayload = {
   pattern: string
@@ -76,7 +59,8 @@ type RulePayload = {
   applyToIds: number[]
 }
 
-const EMPTY_CATEGORY = '__EMPTY__'
+/** The operation just filed, and where: what "Create a rule" in its notice is about. */
+type RuleTarget = { tx: UncategorizedTransaction; label: string; category: Category }
 
 /**
  * Turn raw bank/broker descriptions (which often carry UUIDs, full IBANs, or English Trade Republic
@@ -132,6 +116,11 @@ function formatTransactionDisplay(raw: string, lang: string): { title: string; d
   return { title: finalTitle, detail }
 }
 
+/** The bank's wording a row is read from, and the one a rule is built from. */
+function rawLabelOf(tx: UncategorizedTransaction): string {
+  return tx.merchantLabel || tx.counterparty || tx.description
+}
+
 function useIsMobile() {
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
@@ -151,197 +140,59 @@ interface InboxRowProps {
   lang: string
   dateLocale: string
   logoUrl: string | null
-  activeCategories: Category[]
-  incomeCategories: Category[]
-  expenseCategories: Category[]
-  rulePayload: RulePayload | undefined
-  onOpenRulePicker: (txId: number, rawLabel: string) => void
-  onClearRulePayload: (txId: number) => void
+  options: SelectorOptionType[]
+  onFile: (tx: UncategorizedTransaction, categoryId: string) => void
 }
 
-const InboxRow = memo(function InboxRow({
-  tx,
-  lang,
-  dateLocale,
-  logoUrl,
-  activeCategories,
-  incomeCategories,
-  expenseCategories,
-  rulePayload,
-  onOpenRulePicker,
-  onClearRulePayload,
-}: InboxRowProps) {
+/**
+ * One operation to classify. Choosing its category is the whole gesture: the row is filed at once
+ * and leaves the list, and the notice that follows offers to undo it or to make a rule of it.
+ */
+const InboxRow = memo(function InboxRow({ tx, lang, dateLocale, logoUrl, options, onFile }: InboxRowProps) {
   const { t } = useTranslation()
-  const categorize = useCategorize()
-
-  const [categoryId, setCategoryId] = useState<string>('')
-
-  const rawLabel = tx.merchantLabel || tx.counterparty || tx.description
+  const rawLabel = rawLabelOf(tx)
   const { title, detail } = useMemo(() => formatTransactionDisplay(rawLabel, lang), [rawLabel, lang])
-
-  function assign() {
-    if (categoryId === '') return
-    categorize.mutate(
-      {
-        id: tx.id,
-        data: {
-          categoryId: Number(categoryId),
-          createRule: rulePayload != null,
-          rulePattern: rulePayload?.pattern,
-          ruleMatchType: rulePayload?.matchType,
-          applyToTransactionIds: rulePayload?.applyToIds,
-        },
-      },
-      {
-        onSuccess: () => {
-          onClearRulePayload(tx.id)
-        },
-      }
-    )
-  }
-
-  const renderCategoryItem = (c: Category) => (
-    <SelectItem key={c.id} value={String(c.id)}>
-      <span className="inline-flex items-center gap-2">
-        {c.color && (
-          <span
-            className="size-2 shrink-0 rounded-full"
-            style={{ backgroundColor: c.color }}
-            aria-hidden="true"
-          />
-        )}
-        <span>{c.name}</span>
-      </span>
-    </SelectItem>
-  )
+  // Written as on the Operations tab; an operation left from an earlier year says which.
+  const day = shortDay(tx.date, dateLocale, tx.date.slice(0, 4) !== String(new Date().getFullYear()))
+  const amount = <CurrencyDisplay value={tx.amount} currency={tx.nativeCurrency} showSign colorBySign="inflow" />
 
   return (
-    // One line from 54rem of list width, the room the four controls and a readable title need.
-    // The list is the container: at 1024 px the sidebar leaves it 700 px, and the old `lg:` row
-    // squeezed the title away and slid the date under the amount.
-    <div className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-muted/25 [content-visibility:auto] [contain-intrinsic-size:auto_76px] @[54rem]:flex-row @[54rem]:items-center @[54rem]:justify-between @[54rem]:gap-4">
-      {/* Left: avatar + readable title + date/type/detail */}
-      <div className="flex min-w-0 flex-1 items-start gap-3">
-        <MerchantAvatar
-          label={title}
-          logoUrl={logoUrl}
-        />
+    // One line from 36rem of list width, where the title keeps some 17rem beside the amount and the
+    // category; the list is the container, so the sidebar's width counts. Below it, on a phone, the
+    // category takes a line of its own, lined up with the title. The inline padding is the one other
+    // cards give their text, 16px on a phone and 20px from 36rem, as the Operations table does; less
+    // the card's 1px border, which Astryx also takes from a padded card's padding.
+    <li
+      data-tx={tx.id}
+      className="flex flex-col gap-2 px-[calc(1rem-1px)] py-3 [content-visibility:auto] [contain-intrinsic-size:auto_72px] @[36rem]:flex-row @[36rem]:items-center @[36rem]:gap-4 @[36rem]:px-[calc(1.25rem-1px)]"
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <MerchantAvatar label={title} logoUrl={logoUrl} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-foreground" title={rawLabel}>
-            {title}
-          </p>
-          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-            <span className="tabular-nums">{formatDate(tx.date, dateLocale)}</span>
-            <span>{tx.amount >= 0 ? t('budget.categorize.incoming') : t('budget.categorize.outgoing')}</span>
-            {detail && (
-              <span className="max-w-xs truncate opacity-80" title={rawLabel}>
-                {detail}
-              </span>
-            )}
-            {rulePayload != null && (
-              <Badge
-                variant="outline"
-                className="h-5 max-w-full min-w-0 shrink justify-start gap-1 px-1.5 text-xs"
-                title={
-                  rulePayload.applyToIds.length > 0
-                    ? `${t('budget.rule.ruleActive', { pattern: rulePayload.pattern })} (+${rulePayload.applyToIds.length})`
-                    : t('budget.rule.ruleActive', { pattern: rulePayload.pattern })
-                }
-              >
-                <span className="truncate">
-                  {t('budget.rule.ruleActive', { pattern: rulePayload.pattern })}
-                </span>
-                {rulePayload.applyToIds.length > 0 && (
-                  <span className="shrink-0 tabular-nums">{`(+${rulePayload.applyToIds.length})`}</span>
-                )}
-              </Badge>
-            )}
-          </div>
+          <Text as="p" weight="medium" maxLines={1} hasTruncateTooltip>{title}</Text>
+          {/* The bank's own wording after the date, when the title is a cleaned-up version of it. */}
+          <Text as="p" type="supporting" color="secondary" hasTabularNumbers maxLines={1} hasTruncateTooltip>
+            {detail ? `${day} · ${detail}` : day}
+          </Text>
         </div>
-        {/* On a narrow list the amount sits top right, beside the title */}
-        <span
-          className={cn(
-            'shrink-0 text-sm font-semibold tabular-nums text-foreground @[54rem]:hidden',
-            signedAmountClass(tx.amount, { negative: 'neutral' }),
-          )}
-        >
-          <CurrencyDisplay value={tx.amount} showSign />
-        </span>
+        <Text weight="semibold" hasTabularNumbers className="shrink-0 whitespace-nowrap">{amount}</Text>
       </div>
-
-      {/* Right: the amount on a wide list + custom category dropdown + rule + validate */}
-      <div className="flex flex-wrap items-center gap-2 @[54rem]:shrink-0">
-        <span
-          className={cn(
-            'mr-2 hidden min-w-24 text-right text-sm font-semibold tabular-nums text-foreground @[54rem]:inline-block',
-            signedAmountClass(tx.amount, { negative: 'neutral' }),
-          )}
-        >
-          <CurrencyDisplay value={tx.amount} showSign />
-        </span>
-
-        <div className="min-w-48 flex-1 sm:w-52 sm:flex-none">
-          <Select
-            value={categoryId === '' ? EMPTY_CATEGORY : categoryId}
-            onValueChange={(next) => setCategoryId(next === EMPTY_CATEGORY ? '' : next)}
-          >
-            <SelectTrigger
-              aria-label={t('budget.categorize.selectCategory')}
-              data-value={categoryId}
-              className="h-9"
-            >
-              <SelectValue placeholder={t('budget.categorize.selectCategory')} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={EMPTY_CATEGORY}>
-                <span className="text-muted-foreground">{t('budget.categorize.selectCategory')}</span>
-              </SelectItem>
-              {incomeCategories.length > 0 && expenseCategories.length > 0 ? (
-                <>
-                  <SelectGroup>
-                    <SelectLabel>{t('budget.categorize.incomeGroup')}</SelectLabel>
-                    {incomeCategories.map(renderCategoryItem)}
-                  </SelectGroup>
-                  <SelectGroup>
-                    <SelectLabel>{t('budget.categorize.expenseGroup')}</SelectLabel>
-                    {expenseCategories.map(renderCategoryItem)}
-                  </SelectGroup>
-                </>
-              ) : (
-                activeCategories.map(renderCategoryItem)
-              )}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <Button
-          type="button"
-          size="sm"
-          variant={rulePayload != null ? 'secondary' : 'outline'}
-          onClick={() => onOpenRulePicker(tx.id, rawLabel)}
-          title={rulePayload != null ? t('budget.categorize.editRule') : t('budget.categorize.createRule')}
-        >
-          <SlidersHorizontal className="size-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">
-            {rulePayload != null ? t('budget.categorize.editRule') : t('budget.categorize.createRule')}
-          </span>
-        </Button>
-
-        <Button
-          type="button"
-          size="sm"
-          onClick={assign}
-          disabled={categoryId === '' || categorize.isPending}
-        >
-          <Check className="size-3.5" aria-hidden="true" />
-          {t('budget.categorize.assign')}
-        </Button>
+      <div className="ps-11 @[36rem]:w-56 @[36rem]:shrink-0 @[36rem]:ps-0">
+        <CategoryPicker
+          appearance="field"
+          label={t('budget.operations.categoryOf', { label: title })}
+          value={undefined}
+          shown={t('budget.categorize.selectCategory')}
+          isEmpty
+          options={options}
+          onChange={(id) => onFile(tx, id)}
+        />
       </div>
-    </div>
+    </li>
   )
 })
 
-export function CategorizeTab() {
+export function CategorizeTab({ leading }: { leading?: ReactNode }) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const location = useLocation()
@@ -352,6 +203,8 @@ export function CategorizeTab() {
   const { data: categories } = useCategories()
   const { data: settings } = useBudgetSettings()
   const recategorize = useRecategorize()
+  const { mutateAsync: categorizeMany } = useCategorizeMany()
+  const learnRule = useCategorize()
   const logoUrlFor = useMerchantLogoUrl()
   const isMobile = useIsMobile()
   // No switch: configuring a provider is what makes the action available, and the job only runs
@@ -363,56 +216,128 @@ export function CategorizeTab() {
 
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
-  const [rulePayloads, setRulePayloads] = useState<Record<number, RulePayload>>({})
-  const [pickerTarget, setPickerTarget] = useState<{ txId: number; rawLabel: string } | null>(null)
+  // Filed rows leave at once rather than when the list comes back from the server; one put back by
+  // "Undo", or whose filing failed, shows again.
+  const [hidden, setHidden] = useState<ReadonlySet<number>>(() => new Set())
+  const [ruleTarget, setRuleTarget] = useState<RuleTarget | null>(null)
   const prevRunningRef = useRef<boolean | undefined>(undefined)
+  const listRef = useRef<HTMLUListElement>(null)
+  // The row whose category control takes the focus once the one filed has left: without it, the
+  // focus falls back to the page and a keyboard user starts over from the top.
+  const focusNext = useRef<number | null>(null)
 
   const lang = i18n?.resolvedLanguage ?? i18n?.language ?? 'fr'
   const dateLocale = localeFromLanguage(lang)
+  const options = useMemo(() => categoryOptions(categories, t), [categories, t])
 
-  const activeCategories = useMemo(
-    () => (categories ?? []).filter((c) => !c.archived),
-    [categories],
-  )
-  const incomeCategories = useMemo(
-    () => activeCategories.filter((c) => c.kind === 'INCOME'),
-    [activeCategories],
-  )
-  const expenseCategories = useMemo(
-    () => activeCategories.filter((c) => c.kind !== 'INCOME'),
-    [activeCategories],
-  )
-
-  const handleOpenRulePicker = useCallback((txId: number, rawLabel: string) => {
-    setPickerTarget({ txId, rawLabel })
-  }, [])
-
-  const handleClearRulePayload = useCallback((txId: number) => {
-    setRulePayloads((prev) => {
-      if (!(txId in prev)) return prev
-      const next = { ...prev }
-      delete next[txId]
+  const show = useCallback((id: number) => {
+    setHidden((prev) => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
       return next
     })
-    setPickerTarget((prev) => (prev?.txId === txId ? null : prev))
   }, [])
 
-  const handlePickerConfirm = useCallback(
-    (payload: RulePayload) => {
-      if (pickerTarget) {
-        const { txId } = pickerTarget
-        setRulePayloads((prev) => ({ ...prev, [txId]: payload }))
-      }
-      setPickerTarget(null)
-    },
-    [pickerTarget],
-  )
+  const filteredTxs = useMemo(() => {
+    const visible = (txs ?? []).filter((tx) => !hidden.has(tx.id))
+    const q = deferredQuery.trim().toLowerCase()
+    if (!q) return visible
+    return visible.filter((tx) => {
+      const raw = rawLabelOf(tx)
+      const { title } = formatTransactionDisplay(raw, lang)
+      return raw.toLowerCase().includes(q) || title.toLowerCase().includes(q)
+    })
+  }, [txs, hidden, deferredQuery, lang])
 
-  const handlePickerOpenChange = useCallback((open: boolean) => {
-    if (!open) setPickerTarget(null)
+  // Read by the filing callback without making it, and every row, change with the list.
+  const shownRef = useRef(filteredTxs)
+  useLayoutEffect(() => {
+    shownRef.current = filteredTxs
+  }, [filteredTxs])
+
+  const file = useCallback(async (tx: UncategorizedTransaction, id: string) => {
+    const target = categories?.find((c) => String(c.id) === id)
+    if (!target) return
+    const shown = shownRef.current
+    const at = shown.findIndex((row) => row.id === tx.id)
+    focusNext.current = (shown[at + 1] ?? shown[at - 1])?.id ?? null
+    setHidden((prev) => new Set(prev).add(tx.id))
+    try {
+      await categorizeMany([{ id: tx.id, categoryId: target.id }])
+    } catch (err) {
+      show(tx.id)
+      toast.error(extractErrorMessage(err, t('common.error')))
+      return
+    }
+    const label = formatTransactionDisplay(rawLabelOf(tx), lang).title
+    toast.success(t('budget.operations.filed', { label, category: target.name }), {
+      duration: UNDO_TOAST_MS,
+      // The rule comes after the choice, never in its way: offered here, where it can be ignored.
+      cancel: {
+        label: t('budget.categorize.createRule'),
+        onClick: () => setRuleTarget({ tx, label, category: target }),
+      },
+      action: {
+        label: t('common.undo'),
+        onClick: () => {
+          categorizeMany([{ id: tx.id, categoryId: null }]).then(
+            () => {
+              show(tx.id)
+              toast.success(t('budget.operations.undone'))
+            },
+            (err: unknown) => toast.error(extractErrorMessage(err, t('common.error'))),
+          )
+        },
+      },
+    })
+  }, [categories, categorizeMany, lang, show, t])
+
+  useLayoutEffect(() => {
+    const id = focusNext.current
+    if (id == null) return
+    focusNext.current = null
+    // Only when the filed row took the focus with it; a member who moved on keeps their place.
+    if (document.activeElement && document.activeElement !== document.body) return
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-tx="${id}"] [aria-haspopup="listbox"]`)
+      ?.focus()
+  }, [hidden])
+
+  const confirmRule = useCallback((payload: RulePayload) => {
+    if (!ruleTarget) return
+    const { tx, category } = ruleTarget
+    learnRule.mutate(
+      {
+        id: tx.id,
+        data: {
+          categoryId: category.id,
+          createRule: true,
+          rulePattern: payload.pattern,
+          ruleMatchType: payload.matchType,
+          applyToTransactionIds: payload.applyToIds,
+        },
+      },
+      {
+        onSuccess: () => {
+          setRuleTarget(null)
+          toast.success(t('budget.categorize.ruleCreated', { category: category.name }))
+        },
+        onError: (err) => toast.error(extractErrorMessage(err, t('common.error'))),
+      },
+    )
+  }, [learnRule, ruleTarget, t])
+
+  const closeRule = useCallback(() => setRuleTarget(null), [])
+  // The notice that opened the dialog is gone when it closes, so the focus would fall back to the
+  // page: it goes to the first operation still to classify instead.
+  const returnFocus = useCallback((event: Event) => {
+    event.preventDefault()
+    listRef.current?.querySelector<HTMLElement>('[aria-haspopup="listbox"]')?.focus()
   }, [])
-
-  const handlePickerClose = useCallback(() => setPickerTarget(null), [])
+  const onRuleOpenChange = useCallback((open: boolean) => {
+    if (!open) setRuleTarget(null)
+  }, [])
 
   useEffect(() => {
     const running = aiStatus.data?.running
@@ -428,171 +353,138 @@ export function CategorizeTab() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiStatus.data?.running])
 
-  const filteredTxs = useMemo(() => {
-    if (!txs) return []
-    const q = deferredQuery.trim().toLowerCase()
-    if (!q) return txs
-    return txs.filter((tx) => {
-      const raw = tx.merchantLabel || tx.counterparty || tx.description
-      const { title } = formatTransactionDisplay(raw, lang)
-      return raw.toLowerCase().includes(q) || title.toLowerCase().includes(q)
-    })
-  }, [txs, deferredQuery, lang])
+  const automate: DropdownMenuOption[] = [
+    ...(canRunAi
+      ? [{
+          label: t('budget.categorize.categorizeAi'),
+          icon: <Icon icon={Sparkle} />,
+          isDisabled: startAi.isPending,
+          onClick: () => startAi.mutate(),
+        }]
+      : []),
+    {
+      label: t('budget.categorize.recategorize'),
+      icon: <Icon icon={ArrowsClockwise} />,
+      isDisabled: recategorize.isPending,
+      onClick: () =>
+        recategorize.mutate(undefined, {
+          // The result is otherwise invisible when no rule matches, and the click looked like it
+          // did nothing.
+          onSuccess: ({ categorized }) =>
+            categorized > 0
+              ? toast.success(t('budget.categorize.recategorized', { count: categorized }))
+              : toast(t('budget.categorize.recategorizedNone')),
+          onError: (err) => toast.error(extractErrorMessage(err, t('common.error'))),
+        }),
+    },
+    {
+      label: t('budget.categorize.manageRules'),
+      icon: <Icon icon={SlidersHorizontal} />,
+      onClick: () => navigate(`${BUDGET_SETTINGS_PATH}#rules`),
+    },
+    ...(isAdmin && isAdvancedMode
+      ? [
+          { type: 'divider' as const },
+          {
+            label: canRunAi ? t('budget.categorize.aiSettings') : t('budget.categorize.configureAi'),
+            icon: <Icon icon={GearSix} />,
+            onClick: () => navigate('/admin?tab=ai', { state: buildBackState(location) }),
+          },
+        ]
+      : []),
+    ...(isAdmin && !isAdvancedMode && !canRunAi
+      ? [
+          { type: 'divider' as const },
+          {
+            label: t('budget.categorize.enableAdvancedMode'),
+            description: t('budget.categorize.enableAdvancedModeHint'),
+            icon: <Icon icon={GearSix} />,
+            onClick: () => {
+              setAdvancedMode(true)
+              navigate('/admin?tab=ai', { state: buildBackState(location) })
+            },
+          },
+        ]
+      : []),
+  ]
 
+  // A handful of rows is read at a glance; the search only earns its place past that.
   const showSearch = !isLoading && !isError && (txs?.length ?? 0) > 3
+  const remaining = (txs ?? []).filter((tx) => !hidden.has(tx.id)).length
+
+  const rulePicker = ruleTarget && (
+    <RuleWordPicker
+      key={ruleTarget.tx.id}
+      label={rawLabelOf(ruleTarget.tx)}
+      onConfirm={confirmRule}
+      onClose={closeRule}
+    />
+  )
+  const ruleHint = ruleTarget && t('budget.categorize.ruleHint', { category: ruleTarget.category.name })
 
   return (
-    <div className="space-y-4">
-      {/* Header toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {showSearch ? (
-          <div className="relative w-full max-w-sm">
-            <MagnifyingGlass className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
+    <div className="flex flex-col gap-4">
+      {/* The view switch and the menu share the first line; the search takes the second on a
+          phone and sits between them from 40rem. */}
+      <div className="flex flex-wrap items-center gap-3">
+        {leading}
+        {showSearch && (
+          <div className="order-last basis-full sm:order-none sm:basis-auto sm:w-72">
+            <TextInput
               type="search"
+              label={t('common.search')}
+              isLabelHidden
+              placeholder={t('common.search')}
+              startIcon={MagnifyingGlass}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('budget.categorize.searchPlaceholder')}
-              className="pl-10 pr-9"
+              onChange={setQuery}
+              hasClear
+              width="100%"
             />
-            {query && (
-              <button
-                type="button"
-                aria-label={t('setup.integrations.clearSearch')}
-                onClick={() => setQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-4" />
-              </button>
-            )}
           </div>
-        ) : (
-          <div />
         )}
-
-        <div className="flex items-center gap-2">
+        <div className="ms-auto">
           {aiStatus.data?.running ? (
-            <Button size="sm" variant="outline" disabled>
-              <Sparkle className="size-4 animate-pulse" aria-hidden="true" />
-              {t('budget.categorize.aiProgress', {
+            <Button
+              variant="secondary"
+              isLoading
+              label={t('budget.categorize.aiProgress', {
                 processed: aiStatus.data.processed,
                 total: aiStatus.data.total,
               })}
-            </Button>
+            />
           ) : (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" size="sm" variant="outline">
-                  <Sparkle className="size-4 text-muted-foreground" aria-hidden="true" />
-                  <span>{t('budget.categorize.automate')}</span>
-                  <CaretDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-64">
-                {canRunAi && (
-                  <DropdownMenuItem
-                    disabled={startAi.isPending}
-                    onSelect={() => startAi.mutate()}
-                  >
-                    <Sparkle className="size-4" aria-hidden="true" />
-                    <span>{t('budget.categorize.categorizeAi')}</span>
-                  </DropdownMenuItem>
-                )}
-
-                <DropdownMenuItem
-                  disabled={recategorize.isPending}
-                  onSelect={() =>
-                    recategorize.mutate(undefined, {
-                      // The result is otherwise invisible when no rule matches, and the click
-                      // looked like it did nothing.
-                      onSuccess: ({ categorized }) =>
-                        categorized > 0
-                          ? toast.success(t('budget.categorize.recategorized', { count: categorized }))
-                          : toast(t('budget.categorize.recategorizedNone')),
-                      onError: (err) => toast.error(extractErrorMessage(err, t('common.error'))),
-                    })
-                  }
-                >
-                  <ArrowsClockwise className={cn('size-4', recategorize.isPending && 'animate-spin')} aria-hidden="true" />
-                  <span>{t('budget.categorize.recategorize')}</span>
-                </DropdownMenuItem>
-
-                <DropdownMenuItem onSelect={() => navigate('/budget/settings#rules')}>
-                  <SlidersHorizontal className="size-4" aria-hidden="true" />
-                  <span>{t('budget.categorize.manageRules')}</span>
-                </DropdownMenuItem>
-
-                {isAdmin && isAdvancedMode && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => navigate('/admin?tab=ai', { state: buildBackState(location) })}>
-                      <GearSix className="size-4" aria-hidden="true" />
-                      <span>{canRunAi ? t('budget.categorize.aiSettings') : t('budget.categorize.configureAi')}</span>
-                    </DropdownMenuItem>
-                  </>
-                )}
-
-                {isAdmin && !isAdvancedMode && !canRunAi && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      className="items-start"
-                      onSelect={() => {
-                        setAdvancedMode(true)
-                        navigate('/admin?tab=ai', { state: buildBackState(location) })
-                      }}
-                    >
-                      <GearSix className="mt-0.5 size-4" aria-hidden="true" />
-                      <span className="flex max-w-64 flex-col">
-                        <span>{t('budget.categorize.enableAdvancedMode')}</span>
-                        <span className="text-sm text-muted-foreground">
-                          {t('budget.categorize.enableAdvancedModeHint')}
-                        </span>
-                      </span>
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <DropdownMenu
+              button={{ label: t('budget.categorize.automate'), variant: 'secondary', icon: <Icon icon={Sparkle} /> }}
+              hasChevron
+              items={automate}
+              alignment="end"
+              presentation="adaptive"
+              menuWidth={288}
+            />
           )}
         </div>
       </div>
 
-      {aiStatus.data?.error && (
-        <p role="alert" className="text-sm text-destructive">
-          {aiStatus.data.error}
-        </p>
-      )}
+      {aiStatus.data?.error && <Banner status="error" title={aiStatus.data.error} />}
 
-      {isLoading && (
-        <div className="space-y-3">
-          <Skeleton className="h-20 w-full rounded-xl" />
-          <Skeleton className="h-20 w-full rounded-xl" />
-          <Skeleton className="h-20 w-full rounded-xl" />
-        </div>
-      )}
+      {isLoading && <Skeleton height={240} />}
 
       {!isLoading && isError && (
         <ErrorState message={t('budget.categorize.error')} onRetry={() => void refetch()} />
       )}
 
-      {!isLoading && !isError && (txs?.length ?? 0) === 0 && (
-        <Card>
-          <CardContent>
+      {!isLoading && !isError && (
+        <Card padding={0}>
+          {remaining === 0 || filteredTxs.length === 0 ? (
             <EmptyState
-              className="py-8"
-              icon={<Tray className="size-10" />}
-              title={t('budget.categorize.empty')}
-              description={t('budget.categorize.emptyHint')}
+              className="py-10"
+              icon={remaining === 0 ? <Tray className="size-10" /> : <MagnifyingGlass className="size-10" />}
+              title={remaining === 0 ? t('budget.categorize.empty') : t('common.noResults')}
+              description={remaining === 0 ? t('budget.categorize.emptyHint') : undefined}
             />
-          </CardContent>
-        </Card>
-      )}
-
-      {!isLoading && !isError && (txs?.length ?? 0) > 0 && (
-        filteredTxs.length > 0 ? (
-          <Card className="overflow-hidden py-0">
-            <div className="@container divide-y divide-border/60">
+          ) : (
+            <ul ref={listRef} className="@container divide-y divide-[var(--color-border)]">
               {filteredTxs.map((tx) => (
                 <InboxRow
                   key={tx.id}
@@ -600,60 +492,33 @@ export function CategorizeTab() {
                   lang={lang}
                   dateLocale={dateLocale}
                   logoUrl={logoUrlFor(tx.merchantBrandId)}
-                  activeCategories={activeCategories}
-                  incomeCategories={incomeCategories}
-                  expenseCategories={expenseCategories}
-                  rulePayload={rulePayloads[tx.id]}
-                  onOpenRulePicker={handleOpenRulePicker}
-                  onClearRulePayload={handleClearRulePayload}
+                  options={options}
+                  onFile={file}
                 />
               ))}
-            </div>
-          </Card>
-        ) : (
-          <Card>
-            <CardContent>
-              <EmptyState
-                className="py-8"
-                icon={<MagnifyingGlass className="size-8" />}
-                title={t('common.noResults')}
-              />
-            </CardContent>
-          </Card>
-        )
+            </ul>
+          )}
+        </Card>
       )}
 
-      {/* Single shared rule picker hoisted out of InboxRow */}
       {isMobile ? (
-        <Sheet open={pickerTarget != null} onOpenChange={handlePickerOpenChange}>
-          <SheetContent side="bottom" className="max-h-[90dvh] overflow-x-hidden overflow-y-auto px-4 pt-4 pb-6">
+        <Sheet open={ruleTarget != null} onOpenChange={onRuleOpenChange}>
+          <SheetContent side="bottom" className="max-h-[90dvh] overflow-x-hidden overflow-y-auto px-4 pt-4 pb-6" onCloseAutoFocus={returnFocus}>
             <SheetHeader className="mb-4 p-0">
               <SheetTitle>{t('budget.categorize.createRule')}</SheetTitle>
+              <SheetDescription>{ruleHint}</SheetDescription>
             </SheetHeader>
-            {pickerTarget && (
-              <RuleWordPicker
-                key={pickerTarget.txId}
-                label={pickerTarget.rawLabel}
-                onConfirm={handlePickerConfirm}
-                onClose={handlePickerClose}
-              />
-            )}
+            {rulePicker}
           </SheetContent>
         </Sheet>
       ) : (
-        <Dialog open={pickerTarget != null} onOpenChange={handlePickerOpenChange}>
-          <DialogContent className="sm:max-w-xl" aria-describedby={undefined}>
+        <Dialog open={ruleTarget != null} onOpenChange={onRuleOpenChange}>
+          <DialogContent className="sm:max-w-xl" onCloseAutoFocus={returnFocus}>
             <DialogHeader>
               <DialogTitle>{t('budget.categorize.createRule')}</DialogTitle>
+              <DialogDescription>{ruleHint}</DialogDescription>
             </DialogHeader>
-            {pickerTarget && (
-              <RuleWordPicker
-                key={pickerTarget.txId}
-                label={pickerTarget.rawLabel}
-                onConfirm={handlePickerConfirm}
-                onClose={handlePickerClose}
-              />
-            )}
+            {rulePicker}
           </DialogContent>
         </Dialog>
       )}

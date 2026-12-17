@@ -7,7 +7,8 @@ import { Text } from '@astryxdesign/core/Text'
 import { CheckCircle, CreditCard, Tag, Target, WarningCircle } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
 import { formatDate } from '@/lib/utils'
-import { HomeCardHeader } from './HomeSection'
+import { TO_REVIEW_PATH } from '@/pages/budget/budget-nav'
+import { CardTitleRow } from '@/components/shared/CardTitleRow'
 import type { TodoItem } from './home-todo'
 
 function TodoIcon({ children }: { children: ReactNode }) {
@@ -40,7 +41,7 @@ export function TodoCard({ items, onFixBanks }: TodoCardProps) {
 
   return (
     <Card padding={5}>
-      <HomeCardHeader title={t('dashboard.todo.title')} />
+      <CardTitleRow title={t('dashboard.todo.title')} />
       {items.length === 0 ? (
         <div className="flex items-center gap-2">
           <CheckCircle aria-hidden className="size-5 shrink-0 text-primary" />
@@ -65,7 +66,7 @@ export function TodoCard({ items, onFixBanks }: TodoCardProps) {
                 return (
                   <ListItem
                     key={item.key}
-                    href="/budget/review"
+                    href={TO_REVIEW_PATH}
                     startContent={<TodoIcon><Tag /></TodoIcon>}
                     label={<Text weight="medium">{t('dashboard.todo.review', { count: item.count })}</Text>}
                     description={line(t('dashboard.todo.reviewHint'))}

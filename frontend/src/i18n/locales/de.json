@@ -39,7 +39,8 @@
       "KB": "{{value}} KB",
       "MB": "{{value}} MB",
       "GB": "{{value}} GB"
-    }
+    },
+    "undo": "Rückgängig"
   },
   "nav": {
     "dashboard": "Start",
@@ -202,12 +203,12 @@
     "month": {
       "title": "Diesen Monat",
       "helpLabel": "Über diesen Monat",
-      "help": "Einnahmen und Ausgaben deines laufenden Budgetzyklus. Überweisungen zwischen deinen Konten zählen nicht mit.",
+      "help": "Einnahmen und Ausgaben deines laufenden Budgetzyklus. Was übrig bleibt, zieht auch das Gesparte und die anstehenden Zahlungen ab, wie im Budget. Überweisungen zwischen deinen Girokonten zählen nicht mit.",
       "in": "Eingegangen",
       "out": "Ausgegeben",
       "spentShare": "Bereits ausgegebener Anteil der Einnahmen",
-      "left": "Dir bleiben {{amount}} in diesem Zyklus.",
-      "over": "Du hast in diesem Zyklus {{amount}} mehr ausgegeben als eingenommen.",
+      "left": "Am {{date}} bleiben dir {{amount}}, wenn die bekannten Zahlungen erledigt sind.",
+      "over": "Am {{date}} fehlen dir {{amount}}, wenn die bekannten Zahlungen erledigt sind.",
       "empty": "In diesem Zyklus gibt es noch keine Buchungen.",
       "error": "Das Budget dieses Monats konnte nicht geladen werden."
     },
@@ -2608,7 +2609,8 @@
       "sync": "Synchronisierung",
       "security": "Sicherheit",
       "api": "API & Apps",
-      "system": "Bereich & System"
+      "system": "Bereich & System",
+      "budget": "Budget"
     },
     "sync": {
       "connectionsDescription": "Eine Bank, einen Broker oder einen Import hinzufügen und eine abgelaufene Verbindung erneuern.",
@@ -3848,15 +3850,12 @@
   },
   "budget": {
     "surtitle": "FINANCES",
-    "title": "Budget & Cashflow",
+    "title": "Budget",
     "tab": {
-      "overview": "Overview",
-      "envelopes": "Envelopes",
-      "cashflow": "Cashflow",
-      "recurring": "Recurring",
-      "categorize": "To categorize",
-      "transactions": "Transactions",
-      "manage": "Manage"
+      "envelopes": "Umschläge",
+      "recurring": "Wiederkehrend",
+      "transactions": "Buchungen",
+      "thisMonth": "Dieser Monat"
     },
     "a11y": {
       "edit": "Edit {{name}}",
@@ -3882,7 +3881,9 @@
       "cycle": "Cycle",
       "ytd": "Year",
       "prev": "Previous period",
-      "next": "Next period"
+      "next": "Next period",
+      "label": "Zeitraum",
+      "dates": "Zeitraum"
     },
     "asset": {
       "current": "Checking",
@@ -3890,39 +3891,57 @@
       "investment": "Investment",
       "other": "Other"
     },
+    "outlook": {
+      "title": "Frei verfügbar",
+      "titlePast": "Am Zyklusende übrig",
+      "helpLabel": "So wird dieser Betrag berechnet",
+      "help": "Deine Einnahmen im Zyklus, abzüglich deiner Ausgaben, des Geldes, das du gespart hast, und des Geldes, das auf Konten ging, die Picsou nicht sieht, zuzüglich der wiederkehrenden Zahlungen, die bis zum Zyklusende erwartet werden. Überweisungen zwischen deinen Girokonten zählen nicht mit.",
+      "leftBy": "So viel bleibt dir am {{date}}, wenn die bekannten Zahlungen erledigt sind.",
+      "shortBy": "So viel fehlt dir am {{date}}, wenn die bekannten Zahlungen erledigt sind.",
+      "wasLeft": "So viel blieb dir am Ende des Zyklus, am {{date}}.",
+      "wasShort": "So viel fehlte dir am Ende des Zyklus, am {{date}}.",
+      "income": "Eingegangen",
+      "expense": "Ausgegeben",
+      "saved": "Zurückgelegt",
+      "withdrawn": "Aus Ersparnissen entnommen",
+      "sentOut": "An andere Konten gesendet",
+      "receivedIn": "Von anderen Konten erhalten",
+      "upcoming": "Anstehende Zahlungen",
+      "upcomingCount_zero": "Keine bis {{date}}",
+      "upcomingCount_one": "{{count}} bis {{date}}",
+      "upcomingCount_other": "{{count}} bis {{date}}"
+    },
     "overview": {
-      "netThisCycle": "Net this cycle",
-      "incomeVsExpense": "{{income}} ein · {{expense}} aus",
       "envelopes": "Envelopes",
-      "onTrack": "Everything on track",
-      "overBudget_one": "{{count}} envelope over budget",
-      "overBudget_other": "{{count}} envelopes over budget",
-      "upcoming30": "Upcoming (30 d)",
-      "upcomingCount_one": "{{count}} payment due",
-      "upcomingCount_other": "{{count}} payments due",
-      "investable": "Savings & invest.",
-      "contributedThisCycle": "{{amount}} in diesem Zyklus eingezahlt",
-      "toCategorize_one": "{{count}} transaction to categorize",
-      "toCategorize_other": "{{count}} transactions to categorize",
-      "topEnvelopes": "Most-used envelopes",
-      "pastPeriodNote": "Envelope budgets and upcoming charges always reflect the current cycle.",
+      "toCategorize_one": "{{count}} Buchung zu kategorisieren",
+      "toCategorize_other": "{{count}} Buchungen zu kategorisieren",
+      "pastPeriodNote": "Umschläge und nächste Zahlungen werden nur für den laufenden Zyklus angezeigt.",
       "error": "Couldn't load the overview.",
-      "capitalIncome": "Bevorstehende Kapitaleinkünfte",
-      "capitalIncomeGross": "Geschätzte Bruttobeträge",
-      "capitalIncomeEmpty": "Keine Kapitaleinkünfte in den nächsten 60 Tagen erwartet.",
-      "reinvested": "Reinvestiert",
       "staysInEnvelope": "Bleibt im Mantel",
-      "capitalizedOutside": "thesauriert, außerhalb des Budgets"
+      "envelopeOver": "Um {{amount}} überschritten",
+      "envelopeLeft": "Noch {{amount}}",
+      "envelopesError": "Die Umschläge konnten nicht geladen werden.",
+      "noEnvelopes": "Noch keine Umschläge. Ein Umschlag legt eine Ausgabengrenze für eine Kategorie fest.",
+      "envelopesSpent": "{{spent}} von {{limit}} in diesem Zyklus ausgegeben.",
+      "allEnvelopes": "Alle ansehen",
+      "dues": "Anstehend",
+      "duesUntil": "Bis {{date}}",
+      "noDues": "Keine bekannten Zahlungen bis {{date}}.",
+      "moreDues_one": "Und {{count}} weitere vor Zyklusende.",
+      "moreDues_other": "Und {{count}} weitere vor Zyklusende.",
+      "dividendsAhead": "{{amount}} Kapitalerträge bis {{date}} erwartet",
+      "dividendsHelpLabel": "Über Kapitalerträge",
+      "dividendsHelp": "Geschätzte Dividenden und SCPI-Ausschüttungen, vor Steuern. Sie gehen oft auf ein Depot und zählen nicht zum frei verfügbaren Betrag. Die Einzelheiten stehen auf der Seite jedes Kontos."
     },
     "cashflow": {
-      "income": "Income",
-      "expense": "Expense",
-      "net": "Net"
+      "income": "Einnahmen",
+      "expense": "Ausgaben",
+      "net": "Saldo"
     },
     "flow": {
       "subtitle": "How your money moves.",
-      "diagram": "This cycle's flow",
-      "breakdown": "Where your money goes",
+      "diagram": "Fluss dieses Zyklus",
+      "breakdown": "Wohin dein Geld fließt",
       "inflows": "In",
       "outflows": "Einkommensverteilung",
       "empty": "No flow to show for this period.",
@@ -3931,9 +3950,9 @@
       "colDirection": "Direction",
       "colName": "Item",
       "colAmount": "Amount",
-      "transactionsCount_one": "{{count}} transaction",
-      "transactionsCount_other": "{{count}} transactions",
-      "includeTransfers": "Sparen und Überweisungen",
+      "transactionsCount_one": "{{count}} Buchung",
+      "transactionsCount_other": "{{count}} Buchungen",
+      "includeTransfers": "Sparen und Überweisungen einbeziehen",
       "node": {
         "hub": "Budget",
         "incomeOther": "Other income",
@@ -3948,7 +3967,11 @@
         "transferOut": "Ausgehende Überweisungen",
         "transferIn": "Eingehende Überweisungen",
         "withdrawalAccount": "Entnahme · {{name}}"
-      }
+      },
+      "diagramYtd": "Fluss seit Jahresbeginn",
+      "breakdownEmpty": "Keine Ausgaben in diesem Zeitraum.",
+      "showDiagram": "Diagramm anzeigen",
+      "hideDiagram": "Diagramm ausblenden"
     },
     "detail": {
       "back": "Back to spending",
@@ -4050,7 +4073,6 @@
       "deleteDescription": "„{{name}}“ löschen? Zugehörige Transaktionen bleiben erhalten."
     },
     "categorize": {
-      "subtitle": "Assign a category to unclassified transactions.",
       "recategorize": "Re-categorize",
       "recategorized_one": "{{count}} Umsatz automatisch kategorisiert.",
       "recategorized_other": "{{count}} Umsätze automatisch kategorisiert.",
@@ -4058,25 +4080,23 @@
       "categorizeAi": "Categorize with AI",
       "aiSuggested": "KI: {{name}} · {{confidence}}",
       "selectCategory": "Pick a category",
-      "assign": "Assign",
       "empty": "Everything is categorized",
       "emptyHint": "New transactions to classify will appear here.",
       "error": "Couldn't load transactions to categorize.",
       "aiProgress": "AI categorizing… {{processed}}/{{total}}",
       "aiDone": "AI done: {{applied}} applied, {{suggested}} suggested",
       "createRule": "Create rule",
-      "editRule": "Edit rule",
       "manageRules": "Regeln verwalten",
       "configureAi": "KI konfigurieren",
       "aiSettings": "KI-Einstellungen",
       "enableAdvancedMode": "Erweiterten Modus aktivieren",
       "enableAdvancedModeHint": "Erforderlich, um die KI-Kategorisierung einzurichten",
-      "searchPlaceholder": "Transaktionen suchen...",
-      "incoming": "Eingang",
-      "outgoing": "Ausgang",
       "incomeGroup": "Einnahmen",
       "expenseGroup": "Ausgaben",
-      "automate": "Automatisieren"
+      "automate": "Automatisieren",
+      "transferGroup": "Sparen und Überweisungen",
+      "ruleCreated": "Regel erstellt: passende Umsätze landen in {{category}}.",
+      "ruleHint": "Umsätze, deren Bezeichnung die gewählten Wörter enthält, landen in {{category}}."
     },
     "category": {
       "title": "Categories",
@@ -4125,7 +4145,6 @@
       "previewCount_other": "{{count}} transactions will change",
       "previewCapped": "Showing first 200 of {{count}} matches",
       "createRule": "Create rule",
-      "ruleActive": "Rule: {{pattern}}",
       "deleteTitle": "Regel löschen",
       "deleteDescription": "Regel „{{pattern}}“ löschen? Bereits kategorisierte Transaktionen bleiben unverändert."
     },
@@ -4138,7 +4157,7 @@
       "logoHint": "Lädt Marken- und Banklogos online über deinen Picsou-Server anstelle von Monogrammen. Standardmäßig aus und rein optisch.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
-      "aiAvailableHint": "Starten Sie sie über „Automatisieren“ im Tab Zu kategorisieren. Sie bearbeitet nur Umsätze, die Ihre Regeln nicht erkannt haben.",
+      "aiAvailableHint": "Starten Sie sie über „Automatisieren“ bei den zu kategorisierenden Buchungen im Budget. Sie bearbeitet nur Buchungen, die Ihre Regeln nicht erkannt haben.",
       "aiMissingAdmin": "Es ist keine KI konfiguriert. Konfigurieren Sie eine, um die übrigen Umsätze zu kategorisieren.",
       "aiMissingMember": "Auf diesem Picsou ist keine KI konfiguriert. Der Administrator kann eine hinzufügen.",
       "aiHint": "Let a model suggest categories for the merchants your rules and the brand list don't recognize. Off by default; it only runs on transactions left uncategorized.",
@@ -4155,7 +4174,34 @@
       },
       "aiThresholdLabel": "Confidence threshold",
       "aiThresholdHint": "Below this, the AI leaves a suggestion instead of applying the category.",
-      "error": "Einstellungen konnten nicht geladen werden."
+      "error": "Einstellungen konnten nicht geladen werden.",
+      "preferencesTitle": "Budget-Einstellungen"
+    },
+    "transactions": {
+      "shown": "Angezeigte Buchungen",
+      "all": "Alle",
+      "toReview": "Zu kategorisieren",
+      "toReviewCount_one": "{{count}} Buchung zu kategorisieren",
+      "toReviewCount_other": "{{count}} Buchungen zu kategorisieren"
+    },
+    "operations": {
+      "date": "Datum",
+      "operation": "Buchung",
+      "amount": "Betrag",
+      "categoryOf": "Kategorie für {{label}}",
+      "count_one": "{{count}} Buchung",
+      "count_other": "{{count}} Buchungen",
+      "selected_one": "{{count}} ausgewählt",
+      "selected_other": "{{count}} ausgewählt",
+      "total": "Summe",
+      "clearSelection": "Auswahl aufheben",
+      "bulkActions": "Aktionen für die Auswahl",
+      "fileAs": "Einordnen in…",
+      "filed": "{{label}} in {{category}} eingeordnet",
+      "filedMany_one": "{{count}} Buchung in {{category}} eingeordnet",
+      "filedMany_other": "{{count}} Buchungen in {{category}} eingeordnet",
+      "undone": "Änderung rückgängig gemacht",
+      "showMore": "{{count}} weitere anzeigen"
     }
   },
   "oauthConsent": {

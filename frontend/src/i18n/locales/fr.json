@@ -39,7 +39,8 @@
       "KB": "{{value}} Ko",
       "MB": "{{value}} Mo",
       "GB": "{{value}} Go"
-    }
+    },
+    "undo": "Annuler"
   },
   "nav": {
     "dashboard": "Accueil",
@@ -202,12 +203,12 @@
     "month": {
       "title": "Ce mois-ci",
       "helpLabel": "À propos de ce mois-ci",
-      "help": "Revenus et dépenses de votre cycle budgétaire en cours. Les virements entre vos comptes n’y comptent pas.",
+      "help": "Revenus et dépenses de votre cycle budgétaire en cours. Ce qui reste déduit aussi l'argent mis de côté et les échéances à venir, comme dans le Budget. Les virements entre vos comptes courants n'y comptent pas.",
       "in": "Rentré",
       "out": "Dépensé",
       "spentShare": "Part des revenus déjà dépensée",
-      "left": "Il vous reste {{amount}} sur ce cycle.",
-      "over": "Vous avez dépensé {{amount}} de plus que vos revenus sur ce cycle.",
+      "left": "Il vous restera {{amount}} le {{date}}, une fois passées les échéances connues.",
+      "over": "Il vous manquera {{amount}} le {{date}}, une fois passées les échéances connues.",
       "empty": "Aucune opération sur ce cycle pour l’instant.",
       "error": "Le budget de ce mois n’a pas pu être chargé."
     },
@@ -231,7 +232,7 @@
     "filterTo": "Au",
     "allAccounts": "Tous les comptes",
     "allCategories": "Toutes les catégories",
-    "empty": "Aucune transaction sur cette période.",
+    "empty": "Aucune opération sur cette période.",
     "error": "Impossible de charger les transactions.",
     "viewAll": "Voir toutes les transactions",
     "deleteTitle": "Supprimer la transaction",
@@ -1145,15 +1146,12 @@
   },
   "budget": {
     "surtitle": "FINANCES",
-    "title": "Budget et trésorerie",
+    "title": "Budget",
     "tab": {
-      "overview": "Aperçu",
       "envelopes": "Enveloppes",
-      "cashflow": "Trésorerie",
       "recurring": "Récurrents",
-      "categorize": "À catégoriser",
-      "transactions": "Transactions",
-      "manage": "Gérer"
+      "transactions": "Opérations",
+      "thisMonth": "Ce mois-ci"
     },
     "a11y": {
       "edit": "Modifier {{name}}",
@@ -1179,7 +1177,9 @@
       "cycle": "Cycle",
       "ytd": "Année",
       "prev": "Période précédente",
-      "next": "Période suivante"
+      "next": "Période suivante",
+      "label": "Période",
+      "dates": "Dates"
     },
     "asset": {
       "current": "Comptes courants",
@@ -1187,29 +1187,47 @@
       "investment": "Investissement",
       "other": "Autre"
     },
+    "outlook": {
+      "title": "Reste à vivre",
+      "titlePast": "Reste du cycle",
+      "helpLabel": "Comment ce montant est calculé",
+      "help": "Vos revenus du cycle, moins vos dépenses, l'argent versé sur votre épargne et celui envoyé vers des comptes que Picsou ne voit pas, plus les échéances récurrentes attendues d'ici la fin du cycle. Les virements entre vos comptes courants n'en font pas partie.",
+      "leftBy": "Ce qu'il vous restera le {{date}}, une fois passées les échéances connues.",
+      "shortBy": "Ce qui vous manquera le {{date}}, une fois passées les échéances connues.",
+      "wasLeft": "Ce qu'il vous restait à la fin du cycle, le {{date}}.",
+      "wasShort": "Ce qui vous a manqué à la fin du cycle, le {{date}}.",
+      "income": "Rentré",
+      "expense": "Dépensé",
+      "saved": "Mis de côté",
+      "withdrawn": "Repris sur l'épargne",
+      "sentOut": "Envoyé vers d'autres comptes",
+      "receivedIn": "Reçu d'autres comptes",
+      "upcoming": "Échéances à venir",
+      "upcomingCount_zero": "Aucune d'ici le {{date}}",
+      "upcomingCount_one": "{{count}} d'ici le {{date}}",
+      "upcomingCount_other": "{{count}} d'ici le {{date}}"
+    },
     "overview": {
-      "netThisCycle": "Solde net du cycle",
-      "incomeVsExpense": "{{income}} de revenus et {{expense}} de dépenses",
       "envelopes": "Enveloppes",
-      "onTrack": "Tout est sous contrôle",
-      "overBudget_one": "{{count}} enveloppe dépassée",
-      "overBudget_other": "{{count}} enveloppes dépassées",
-      "upcoming30": "À venir (30 j)",
-      "upcomingCount_one": "{{count}} échéance à venir",
-      "upcomingCount_other": "{{count}} échéances à venir",
-      "investable": "Épargne et investissement",
-      "contributedThisCycle": "{{amount}} versés ce cycle",
-      "toCategorize_one": "{{count}} transaction à catégoriser",
-      "toCategorize_other": "{{count}} transactions à catégoriser",
-      "topEnvelopes": "Enveloppes les plus sollicitées",
-      "pastPeriodNote": "Les budgets d'enveloppes et les prochaines échéances reflètent toujours le cycle en cours.",
+      "toCategorize_one": "{{count}} opération à classer",
+      "toCategorize_other": "{{count}} opérations à classer",
+      "pastPeriodNote": "Les enveloppes et les prochaines échéances ne s'affichent que pour le cycle en cours.",
       "error": "Impossible de charger l'aperçu.",
-      "capitalIncome": "Revenus du capital à venir",
-      "capitalIncomeGross": "Montants bruts estimés",
-      "capitalIncomeEmpty": "Aucun revenu du capital prévu sur 60 jours.",
-      "reinvested": "Réinvesti",
       "staysInEnvelope": "Reste dans l'enveloppe",
-      "capitalizedOutside": "capitalisés, hors budget"
+      "envelopeOver": "Dépassée de {{amount}}",
+      "envelopeLeft": "Reste {{amount}}",
+      "envelopesError": "Les enveloppes n'ont pas pu être chargées.",
+      "noEnvelopes": "Aucune enveloppe pour l'instant. Une enveloppe fixe un plafond de dépenses à une catégorie.",
+      "envelopesSpent": "{{spent}} dépensés sur {{limit}} prévus ce cycle.",
+      "allEnvelopes": "Tout voir",
+      "dues": "Échéances",
+      "duesUntil": "D'ici le {{date}}",
+      "noDues": "Aucune échéance connue d'ici le {{date}}.",
+      "moreDues_one": "Et {{count}} autre avant la fin du cycle.",
+      "moreDues_other": "Et {{count}} autres avant la fin du cycle.",
+      "dividendsAhead": "{{amount}} de revenus du capital attendus d'ici le {{date}}",
+      "dividendsHelpLabel": "À propos des revenus du capital",
+      "dividendsHelp": "Dividendes et distributions de SCPI estimés, avant impôts. Souvent versés sur un compte-titres, ils ne comptent pas dans le reste à vivre. Le détail est sur la page de chaque compte."
     },
     "cashflow": {
       "income": "Entrées",
@@ -1228,9 +1246,9 @@
       "colDirection": "Sens",
       "colName": "Poste",
       "colAmount": "Montant",
-      "transactionsCount_one": "{{count}} transaction",
-      "transactionsCount_other": "{{count}} transactions",
-      "includeTransfers": "Épargne et virements",
+      "transactionsCount_one": "{{count}} opération",
+      "transactionsCount_other": "{{count}} opérations",
+      "includeTransfers": "Inclure l'épargne et les virements",
       "node": {
         "hub": "Budget",
         "incomeOther": "Autres revenus",
@@ -1245,7 +1263,11 @@
         "transferOut": "Virements sortants",
         "transferIn": "Virements entrants",
         "withdrawalAccount": "Retrait · {{name}}"
-      }
+      },
+      "diagramYtd": "Flux de l'année",
+      "breakdownEmpty": "Aucune dépense sur cette période.",
+      "showDiagram": "Afficher le diagramme",
+      "hideDiagram": "Masquer le diagramme"
     },
     "detail": {
       "back": "Retour aux dépenses",
@@ -1347,7 +1369,6 @@
       "deleteDescription": "Supprimer « {{name}} » ? Les transactions associées sont conservées."
     },
     "categorize": {
-      "subtitle": "Affectez une catégorie aux transactions non classées.",
       "recategorize": "Recatégoriser",
       "recategorized_one": "{{count}} opération catégorisée automatiquement.",
       "recategorized_other": "{{count}} opérations catégorisées automatiquement.",
@@ -1355,25 +1376,23 @@
       "categorizeAi": "Catégoriser par intelligence artificielle",
       "aiSuggested": "Suggestion d'intelligence artificielle : {{name}} ({{confidence}})",
       "selectCategory": "Choisir une catégorie",
-      "assign": "Affecter",
       "empty": "Tout est catégorisé",
-      "emptyHint": "Les nouvelles transactions à classer apparaîtront ici.",
+      "emptyHint": "Les nouvelles opérations à classer apparaîtront ici.",
       "error": "Impossible de charger les transactions à catégoriser.",
       "aiProgress": "Catégorisation par intelligence artificielle… {{processed}}/{{total}}",
       "aiDone": "Analyse par intelligence artificielle terminée : {{applied}} appliquées et {{suggested}} suggérées.",
       "createRule": "Créer une règle",
-      "editRule": "Modifier la règle",
       "manageRules": "Gérer les règles",
       "configureAi": "Configurer l'intelligence artificielle",
       "aiSettings": "Paramétrer l'intelligence artificielle",
       "enableAdvancedMode": "Activer le mode avancé",
       "enableAdvancedModeHint": "Nécessaire pour configurer la catégorisation par intelligence artificielle",
-      "searchPlaceholder": "Rechercher une opération...",
-      "incoming": "Entrée",
-      "outgoing": "Sortie",
       "incomeGroup": "Revenus",
       "expenseGroup": "Dépenses",
-      "automate": "Automatiser"
+      "automate": "Automatiser",
+      "transferGroup": "Épargne et virements",
+      "ruleCreated": "Règle créée : les opérations correspondantes iront dans {{category}}.",
+      "ruleHint": "Les opérations dont le libellé contient les mots choisis iront dans {{category}}."
     },
     "category": {
       "title": "Catégories",
@@ -1422,7 +1441,6 @@
       "previewCount_other": "{{count}} transactions seront modifiées",
       "previewCapped": "Affichage des 200 premières correspondances sur {{count}}",
       "createRule": "Créer une règle",
-      "ruleActive": "Règle : {{pattern}}",
       "deleteTitle": "Supprimer la règle",
       "deleteDescription": "Supprimer la règle « {{pattern}} » ? Les transactions déjà catégorisées ne sont pas modifiées."
     },
@@ -1435,7 +1453,7 @@
       "logoHint": "Récupère en ligne, via votre serveur Picsou, le logo des enseignes et des banques à la place des initiales. Désactivé par défaut.",
       "logoFetchLabel": "Afficher les logos en ligne",
       "aiTitle": "Catégorisation par intelligence artificielle",
-      "aiAvailableHint": "Lancez-la depuis « Automatiser » dans l'onglet À catégoriser. Elle ne traite que les opérations que vos règles n'ont pas reconnues.",
+      "aiAvailableHint": "Lancez-la depuis « Automatiser », sur les opérations à classer du Budget. Elle ne traite que les opérations que vos règles n'ont pas reconnues.",
       "aiMissingAdmin": "Aucune intelligence artificielle n'est configurée. Configurez-en une pour catégoriser les opérations restantes.",
       "aiMissingMember": "Aucune intelligence artificielle n'est configurée sur ce Picsou. L'administrateur peut en ajouter une.",
       "aiHint": "Laissez un modèle proposer une catégorie pour les opérations non reconnues par vos règles.",
@@ -1452,7 +1470,34 @@
       },
       "aiThresholdLabel": "Seuil de confiance",
       "aiThresholdHint": "En dessous de ce seuil, l'intelligence artificielle propose une suggestion sans l'appliquer.",
-      "error": "Impossible de charger les réglages."
+      "error": "Impossible de charger les réglages.",
+      "preferencesTitle": "Préférences du budget"
+    },
+    "transactions": {
+      "shown": "Opérations affichées",
+      "all": "Toutes",
+      "toReview": "À classer",
+      "toReviewCount_one": "{{count}} opération à classer",
+      "toReviewCount_other": "{{count}} opérations à classer"
+    },
+    "operations": {
+      "date": "Date",
+      "operation": "Opération",
+      "amount": "Montant",
+      "categoryOf": "Catégorie pour {{label}}",
+      "count_one": "{{count}} opération",
+      "count_other": "{{count}} opérations",
+      "selected_one": "{{count}} sélectionnée",
+      "selected_other": "{{count}} sélectionnées",
+      "total": "Total",
+      "clearSelection": "Tout désélectionner",
+      "bulkActions": "Actions sur la sélection",
+      "fileAs": "Classer dans…",
+      "filed": "{{label}} classée dans {{category}}",
+      "filedMany_one": "{{count}} opération classée dans {{category}}",
+      "filedMany_other": "{{count}} opérations classées dans {{category}}",
+      "undone": "Classement annulé",
+      "showMore": "Afficher {{count}} de plus"
     }
   },
   "addAccount": {
@@ -2933,7 +2978,8 @@
       "sync": "Synchronisation",
       "security": "Sécurité",
       "api": "API et applications",
-      "system": "Espace et système"
+      "system": "Espace et système",
+      "budget": "Budget"
     },
     "sync": {
       "connectionsDescription": "Ajouter une banque, un courtier ou un import, et reconnecter une connexion expirée.",
