@@ -24,7 +24,6 @@
     "search": "Search",
     "noResults": "No results",
     "retry": "Retry",
-    "skipToContent": "Skip to main content",
     "back": "Back",
     "next": "Next",
     "close": "Close",
@@ -43,28 +42,27 @@
     }
   },
   "nav": {
-    "dashboard": "Dashboard",
-    "dashboard.desc": "Overview",
+    "dashboard": "Home",
     "accounts": "Accounts",
-    "accounts.desc": "Balances & transactions",
     "goals": "Goals",
-    "goals.desc": "Track your savings",
     "budget": "Budget",
-    "budget.desc": "Spending & cashflow",
     "sync": "Sync",
     "settings": "Settings",
-    "settings.desc": "Preferences & account",
     "family": "Family",
-    "family.desc": "Shared view",
     "account": "My account",
     "managedProfile": "Managed profile",
     "switchProfile": "Switch profile",
     "unknownProfile": "Unknown profile",
     "admin": "Administration",
     "analysis": "Analysis",
-    "analysis.desc": "Allocation & diversification",
     "hideAmounts": "Hide amounts",
-    "showAmounts": "Show amounts"
+    "showAmounts": "Show amounts",
+    "main": "Navigation",
+    "household": "Household",
+    "more": "More",
+    "tabBar": "Main navigation",
+    "privacyShortcut": "Alt+Shift+H",
+    "topBar": "Quick access"
   },
   "auth": {
     "login": "Sign in",
@@ -113,21 +111,16 @@
     }
   },
   "dashboard": {
-    "title": "Dashboard",
-    "netWorth": "Total net worth",
+    "title": "Home",
+    "netWorth": "Net worth",
     "grossWorth": "Gross worth",
     "financialWorth": "Financial assets",
     "syncAccounts": "Sync accounts",
-    "bankSyncFailed_one": "{{institution}} could not sync.",
-    "bankSyncFailed_other": "{{count}} bank connections could not sync.",
-    "fixConnections": "Fix connections",
     "invested": "Capital invested",
     "portfolioPerformance": "portfolio performance",
     "favouriteAccounts": "Favourite accounts",
     "marketsClosed": "Markets are closed — no intraday data available",
     "noHistoryForRange": "No history for this period",
-    "distribution": "Distribution",
-    "accountsLabel": "accounts",
     "ranges": {
       "24H": "24H",
       "7D": "7D",
@@ -137,11 +130,15 @@
       "1Y": "1Y",
       "ALL": "All"
     },
-    "allocation": "Allocation",
+    "allocation": {
+      "title": "Allocation",
+      "helpLabel": "What the allocation counts",
+      "help": "Your holdings by account family, as in Accounts, without debts or money you have lent. In Financial mode it counts the same accounts as the figure.",
+      "empty": "No holdings in this view."
+    },
     "goals": "Goals",
     "goalsDescription": "Active savings targets",
     "noGoals": "No goals defined",
-    "newGoal": "New Goal",
     "achieved": "achieved",
     "otherGoals_one": "{{count}} other goal",
     "otherGoals_other": "{{count}} other goals",
@@ -151,20 +148,12 @@
     "allHoldings": "All",
     "shares": "shares",
     "totalLiabilities": "Total liabilities",
-    "totalAssets": "Total assets",
     "liabilities": "Liabilities",
-    "monthlyPayment": "Monthly payment",
-    "perMonthSuffix": "/mo",
     "loanParamsUnconfigured": "Parameters not configured",
     "amountDue": "Amount due",
     "dueOn": "Due {{date}}",
     "lastStatement": "Last statement",
     "debitedOn": "Debited {{date}}",
-    "evolution": {
-      "net": "Net worth evolution",
-      "gross": "Gross assets evolution",
-      "financial": "Financial assets evolution"
-    },
     "viewAllHistory": "View all-time",
     "rangeTitles": {
       "24H": "Last 24 hours",
@@ -175,7 +164,69 @@
       "1Y": "Last 12 months",
       "ALL": "All history"
     },
-    "distributionTitle": "Account breakdown"
+    "period": "Period",
+    "periods": {
+      "1M": "1M",
+      "3M": "3M",
+      "1Y": "1Y",
+      "ALL": "All"
+    },
+    "periodChange": {
+      "1M": "over 1 month",
+      "3M": "over 3 months",
+      "1Y": "over 12 months",
+      "ALL": "since the start"
+    },
+    "amountShown": "Amount shown",
+    "modes": {
+      "net": "Net",
+      "gross": "Gross",
+      "financial": "Financial"
+    },
+    "modeHelpLabel": "What does this amount include?",
+    "modeHelp": "Net: everything you own minus what you owe. Gross: without taking debts off. Financial: the money you have invested, SCPIs included, without current accounts, property, precious metals, money you lent or “Other” accounts.",
+    "owned": "You own",
+    "owed": "You owe",
+    "repayments": "Loan repayments",
+    "perMonth": "{{amount}} a month",
+    "todo": {
+      "title": "To do",
+      "empty": "Nothing waiting. Everything is up to date.",
+      "bank_one": "Reconnect {{institution}}",
+      "bank_other": "Reconnect {{count}} banks",
+      "bankHint": "The last sync failed",
+      "review_one": "{{count}} transaction to categorize",
+      "review_other": "{{count}} transactions to categorize",
+      "reviewHint": "So that your budget adds up",
+      "card": "{{amount}} due on {{date}}",
+      "goal": "{{name}} is falling behind",
+      "goalHint": "{{amount}} a month to meet the deadline",
+      "goalHintNoAmount": "The deadline is at risk"
+    },
+    "month": {
+      "title": "This month",
+      "helpLabel": "About this month",
+      "help": "Income and spending of your current budget cycle. Transfers between your accounts are left out.",
+      "in": "Money in",
+      "out": "Money out",
+      "spentShare": "Share of income already spent",
+      "left": "You have {{amount}} left this cycle.",
+      "over": "You have spent {{amount}} more than your income this cycle.",
+      "empty": "No transactions this cycle yet.",
+      "error": "This month's budget could not be loaded."
+    },
+    "goalsCard": {
+      "all": "See all",
+      "onTrack": "On track",
+      "late": "Behind",
+      "progressLabel": "Progress of {{name}}",
+      "progress": "{{current}} of {{target}}"
+    },
+    "debts": {
+      "repaidLabel": "Repayment of {{name}}",
+      "repaid": "{{share}} repaid",
+      "repaidMonthly": "{{share}} repaid · {{amount}} a month"
+    }
   },
   "transactions": {
     "detail": "Transaction detail",
@@ -228,6 +279,15 @@
     "lastSync": "Last sync",
     "lastValuation": "Last valuation",
     "viaProvider": "via {{provider}}",
+    "shareBadge": "Your share: {{percent}}",
+    "borrowed": "Borrowed",
+    "stillOwed": "Still owed",
+    "owedToYou": "Owed to you",
+    "moreActions": "More actions",
+    "unrealisedGain": "Unrealised gain",
+    "unrealisedLoss": "Unrealised loss",
+    "unrealisedGainHelpLabel": "What is an unrealised gain?",
+    "unrealisedGainHelp": "How much more your investments are worth than what you paid into them, since the start. It is only yours once you sell.",
     "syncStale": "Synced {{time}}",
     "syncStaleTooltip": "This account has not synced recently. Run a sync or reconnect the provider.",
     "holdings": "Holdings",
@@ -324,8 +384,6 @@
     "importError": "Import error: {{message}}",
     "addSnapshot": "Save",
     "monthlyHistory": "Month-end balance",
-    "balanceHistory": "Balance history",
-    "pnl": "Gain",
     "filters": {
       "ALL": "All",
       "STOCKS": "Stocks & Funds",
@@ -336,11 +394,11 @@
       "REAL_ESTATE": "Real estate",
       "RECEIVABLES": "Receivables",
       "DEBTS": "Debts",
-      "OTHER": "Other",
-      "more": "More"
+      "OTHER": "Other"
     },
     "showClosedLoans": "Show closed loans",
     "hideClosedLoans": "Hide closed loans",
+    "allLoansClosed": "All your loans are closed",
     "reorder": "Reorder",
     "doneReordering": "Done",
     "moveUp": "Move up",
@@ -711,27 +769,13 @@
       "remainingHint": "Remaining due (most one repayment can take):"
     },
     "overview": {
-      "title": "Peer loans",
-      "subtitle": "Who owes what, and where the repayments stand.",
-      "totalOutstanding": "Total outstanding",
-      "openLoans": "Open loans",
       "interestAccrued": "Interest accrued",
-      "curveTitle": "Outstanding over 12 months",
-      "columns": {
-        "borrower": "Borrower",
-        "remaining": "Remaining",
-        "repaid": "Repaid",
-        "status": "Status",
-        "lastPayment": "Last payment",
-        "expectedBack": "Expected back"
-      },
       "status": {
-        "closed": "Closed",
         "behind_one": "{{count}} instalment behind",
-        "behind_other": "{{count}} instalments behind",
-        "onTime": "On time",
-        "noPlan": "No plan"
-      }
+        "behind_other": "{{count}} instalments behind"
+      },
+      "interestAccruedHelpLabel": "What is accrued interest?",
+      "interestAccruedHelp": "The interest your loans have earned that has not been paid to you yet."
     },
     "fromTransaction": {
       "action": "Create a peer loan",
@@ -779,6 +823,10 @@
       "simulation": "This forecast could not be computed.",
       "amount": "The amount must be greater than zero.",
       "paidOn": "The date is required."
+    },
+    "row": {
+      "repaid": "{{pct}} repaid",
+      "expectedBack": "due back {{date}}"
     }
   },
   "scpi": {
@@ -816,11 +864,6 @@
     "edit": "Edit",
     "save": "Save",
     "summary": {
-      "title": "Paper property",
-      "gross": "Withdrawal value",
-      "debt": "Linked loan",
-      "net": "Net",
-      "hint": "Kept out of the price-per-square-metre estimate. The subscription price is not in this total.",
       "incomplete": "One share still uses its last known balance: the withdrawal price is missing."
     },
     "sync": {
@@ -2659,6 +2702,37 @@
     "disconnectSessionConfirm": "Disconnect this session? Already imported accounts are kept, but will no longer update automatically."
   },
   "settings": {
+    "install": {
+      "action": "Install Picsou",
+      "mobile": "Launch Picsou from your home screen.",
+      "desktop": "Open Picsou in its own window.",
+      "https": "Open Picsou at an HTTPS address with a certificate this device trusts, then try again.",
+      "ios": [
+        "In Safari, tap <strong>Share</strong>.",
+        "Choose <strong>Add to Home Screen</strong>.",
+        "Turn on <strong>Open as Web App</strong> if shown, then tap <strong>Add</strong>."
+      ],
+      "android": [
+        "In Chrome, open the <strong>More</strong> menu.",
+        "Tap <strong>Install and create shortcut</strong> or <strong>Add to Home screen</strong>.",
+        "Choose <strong>Install</strong> and confirm."
+      ],
+      "edge": [
+        "Open this page in <strong>Microsoft Edge</strong>.",
+        "Click the install icon in the address bar. You can also open <strong>More tools</strong>, then <strong>Apps</strong> in the Edge menu.",
+        "Select <strong>Install</strong> and confirm."
+      ],
+      "chrome": [
+        "In Chrome, open the <strong>More</strong> menu.",
+        "Choose <strong>Cast, save, and share</strong>, then <strong>Install page as app</strong>.",
+        "Select <strong>Install</strong> to confirm."
+      ],
+      "mac": [
+        "Open this page in <strong>Safari</strong>.",
+        "In the <strong>File</strong> menu, choose <strong>Add to Dock</strong>.",
+        "Click <strong>Add</strong>."
+      ]
+    },
     "title": "Settings",
     "appearance": "Appearance",
     "language": "Language",
@@ -3919,13 +3993,12 @@
       "equityShare": "{{pct}} of the property is genuinely yours"
     },
     "summary": {
-      "title": "Property wealth",
-      "gross": "Gross",
-      "debt": "Debt",
-      "net": "Net",
-      "gain": "Gain",
-      "loanToValue": "Loan-to-value: {{pct}} of the properties' value",
-      "rentalIncome": "Monthly rental income:"
+      "net": "Net value",
+      "debtShare": "{{pct}} of the value",
+      "netHelpLabel": "What is net value?",
+      "netHelp": "What is yours: the value of your property minus the loan still to repay.",
+      "gainHelp": "How much more your property is worth than you paid for it, purchase costs included. It is only yours once you sell.",
+      "monthlyRent": "Rent per month"
     },
     "ownership": {
       "title": "Ownership split",
@@ -4183,10 +4256,10 @@
     "checkUpdates": "Check for updates",
     "howToUpdate": "How to update",
     "updateInstructions": "To update your Docker instance, run:",
-    "copied": "Copied",
-    "copy": "Copy",
-    "cardTitle": "Discover Picsou {{version}}",
-    "seeMore": "See everything on GitHub"
+    "seeMore": "See everything on GitHub",
+    "cardLabel": "What’s new · {{version}}",
+    "readMore": "Read more",
+    "dismiss": "Hide until the next version"
   },
   "desktop": {
     "unavailable": "Not on desktop",

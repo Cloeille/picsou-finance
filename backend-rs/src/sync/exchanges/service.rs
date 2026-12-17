@@ -19,7 +19,7 @@ use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::decimal::{HALF_UP, set_scale};
-use crate::ledger::model::{Account, AccountType};
+use crate::ledger::model::{Account, AccountType, HoldingDraft};
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::sync_values::{java_is_blank, java_strip, java_trim};
 use crate::ledger::valuation::{self, SnapshotContext};
@@ -363,6 +363,7 @@ async fn run_sync(
             exchange,
             member_id,
             &valued,
+            adapter.renamed_tickers(),
             now,
             today,
         )
@@ -441,12 +442,14 @@ async fn value<'a>(
 
 /// Writes the account, its holdings (summed per asset), the per-product breakdown and today's
 /// snapshot.
+#[allow(clippy::too_many_arguments)]
 async fn apply(
     conn: &mut DbHandle<'_>,
     state: &AppState,
     exchange: ExchangeType,
     member_id: i64,
     valued: &Valued<'_>,
+    renamed: &[(&str, &str)],
     now: DateTime<Utc>,
     today: NaiveDate,
 ) -> Result<Account, Failure> {
@@ -511,6 +514,29 @@ async fn apply(
     };
     // The response reports the balance as computed, not at the column's scale.
     account.current_balance = total;
+
+    // A coin the adapter now reports under a new ticker keeps its holding, and the cost basis
+    // the member may have set, instead of being pruned and created again at today's price.
+    for &(old, new) in renamed {
+        if !quantities.contains_key(new) || quantities.contains_key(old) {
+            continue;
+        }
+        let Some(held) = holdings::find_by_account_and_ticker(&mut *conn, account.id, old).await?
+        else {
+            continue;
+        };
+        if holdings::find_by_account_and_ticker(&mut *conn, account.id, new)
+            .await?
+            .is_none()
+        {
+            let mut draft = HoldingDraft::from(&held);
+            draft.ticker = new.to_owned();
+            if draft.name.as_deref() == Some(old) {
+                draft.name = Some(new.to_owned());
+            }
+            holdings::update(&mut *conn, held.id, &draft, now).await?;
+        }
+    }
 
     for (ticker, quantity) in quantities {
         if let Some(price) = prices.get(ticker) {

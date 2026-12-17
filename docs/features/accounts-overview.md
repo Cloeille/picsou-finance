@@ -1,78 +1,100 @@
-# Feature: Accounts Overview (PnL & balance history charts + summary card + asset type filters)
+# Feature: Accounts Overview (type tabs, summary card, grouped list)
 
-> Last updated: 2026-11-29
+> Last updated: 2026-12-16
 
 ## Context
 
-The Accounts page (`/accounts`) shows a grid of account cards. Users need a visual overview of PnL evolution over time for assets with a cost basis, and balance evolution over time for cash-only filters (`CHECKING`, `SAVINGS`), with the ability to filter by asset type (stocks, savings, crypto, etc.). A summary card at top shows the total balance and PnL for the current filter, similar to the Dashboard hero card.
+The Accounts page (`/accounts`) lists the member's accounts grouped by asset type. Tabs narrow it
+to one type (stocks, savings, crypto, etc.). Above the list, a summary card gives the selection's
+amount, how it moved over a period the member picks, its curve, and the unrealised gain when the
+selection has a cost basis: the same card as the home page's net worth, so the two read alike.
 
 ## How it works
 
 ### Header actions
 
-The `PageHeader` actions container wraps its buttons (`flex flex-wrap items-center gap-2`, matching `AccountDetailPage`) so Export data, Add account, Reorder, and tab-specific buttons wrap onto multiple rows on narrow mobile viewports instead of overflowing a single line.
+One main action, an Astryx `Button`: "Add an account", "Add a property" under Real estate, "Create
+a loan" under Receivables. Everything else is in a `MoreMenu` beside it ("More actions"): "Reorder"
+under All, "Add an SCPI" under Real estate, "Show / Hide closed loans" under Receivables when one
+is closed, and "Export data" outside the demo (the demo has no export route, and an unhandled one
+would download a corrupt workbook). The menu is left out when it would be empty. Four buttons used
+to wrap onto two rows on a phone. While arranging, the header holds a single primary "Done".
 
-### Account card anatomy
+The buttons sit beside the title only once the header itself is 40rem wide (a container query on
+`PageHeader`); below that they go under it. A viewport breakpoint put them beside the title from
+640px, and from 768px the sidebar leaves the content column about 420px: an account page's three
+buttons (pin, edit, more) then crushed its title to a letter a line.
 
-`AccountCard` renders every account to the same five-line shape, so the grid stays on one
-rhythm whatever the asset:
+### Account list
 
-| Line | Bank / broker / crypto account | Property (`REAL_ESTATE`) |
+The page lists accounts as rows, not cards: one Astryx `Card` per asset group, in
+`ASSET_GROUP_ORDER` (everyday money first, debts last), each with a heading, the group's total
+and one `ListItem` per account (`AccountGroupList`, `AccountRow`). Under a type's tab only one
+group is left, so the heading and its total are dropped: the summary card above already says both.
+From a 65rem-wide container the groups flow into two CSS columns, so a row does not stretch
+its name and its amount 1,200px apart. A single group takes the whole width: alone in the first
+column, it left the second one empty.
+
+| Part | Bank / broker / crypto account | Property (`REAL_ESTATE`) |
 |---|---|---|
-| Mark | wallet logo key, connector logo, bundled brand asset, or color circle — see [bank-logos.md](./bank-logos.md) | the property-kind glyph on a tint of the account color |
-| Name | `name` + type badge + co-ownership share | same |
-| Subtitle | `provider` | property kind and city, joined by ` · ` |
-| Balance | `currentBalanceEur` (negated and red for a `LOAN`) | same |
-| Freshness | `lastSyncedAt`, graded green → yellow → orange → red by age | `realEstate.lastValuedAt`, graded on the monthly scale |
+| Mark | wallet logo key, connector logo, bundled brand asset, then the bank behind a bridge — see [bank-logos.md](./bank-logos.md); else a neutral disc with the group's glyph | the property-kind glyph on the same neutral disc |
+| Name | `name`, wrapping instead of being cut, then a "Your share: 50 %" badge below 100 % and a "Closed" badge for a settled peer loan | same |
+| Subtitle | type (only in a group that mixes several), bank (left out when the name already contains it), "via provider" behind a bridge | property kind and city, joined by ` · ` |
+| Amount | `listedAmount`: the member's share, a debt read positive under "Debts" | same |
+| Warning | only when the sync is `stale` or `old`, and only on a connected account | only when the valuation is `stale` or `old` |
 
-A property is a manual account: it has no `provider` and nothing ever writes its
-`lastSyncedAt`, so before this shape it rendered two lines shorter than its neighbours *and*
-carried an unrealized-gain line no other type showed. The gain now lives only on the account
-detail page and in `RealEstateSummaryCard`; the kind, the city and the valuation date fill
-the two slots that were empty.
+A `LOAN` row adds what was borrowed under its subtitle, in whole euros, so how far along the
+loan is reads beside what is left. A `PEER_LOAN` row adds how much is repaid and, until it
+closes, the day it is expected back ("43 % repaid · due back 1 February 2027"), from the
+peer-loans overview the page already fetches. A loan behind its plan carries a red "5 instalments
+behind" badge; one on time says nothing, one settled says "Closed". Pockets stay under their parent account, indented, in their
+own currency, and count nowhere in the group's total, since the parent's balance already holds them.
 
-Every line is still conditional — an account with no provider and no sync date (a manual
-`OTHER` account, or a property described but never valued) renders short, as it always has.
-Only the property case, where the data existed but was not surfaced, was fixed.
+**Colour is not the signal.** The cards used to print every sync date in green, which said
+nothing until it went wrong; a group of categories told apart by hue said nothing to a
+colour-blind reader. The mark is neutral, the row shows no date while the figure is fresh, and
+a stale one gets a `Warning` glyph and a sentence ("Synced 9 days ago"). Red
+(`FRESHNESS_TEXT_CLASS.old`) is kept for that failure; a debt being repaid is never red.
 
-The freshness line is colour-graded by age, so how old a figure is reads at a glance instead
-of only crossing one 48h threshold. `freshnessLevel(date, bounds, now)`
-(`frontend/src/lib/utils.ts`) buckets the age against a bounds object; `FRESHNESS_TEXT_CLASS`
-maps the bucket to a Tailwind pair that stays legible in both themes.
+The warning has no tooltip: the whole row is a link, and a tab stop inside a link is a second,
+nested control. The account's page, one click away, has the reconnect button.
 
-**Two scales, because the two dates are produced on entirely different cadences** — a scale
-that cries wolf is one users learn to ignore:
+`freshnessLevel(date, bounds, now)` (`frontend/src/lib/utils.ts`) buckets the age against a
+bounds object. **Two scales, because the two dates are produced on entirely different
+cadences** — a scale that cries wolf is one users learn to ignore:
 
-| Level | `lastSyncedAt` (daily jobs) | `lastValuedAt` (monthly job) | Colour |
+| Level | `lastSyncedAt` (daily jobs) | `lastValuedAt` (monthly job) | Row |
 |---|---|---|---|
-| `fresh` | < 24 h | < 35 d | green |
-| `recent` | < 48 h | < 60 d | yellow |
-| `stale` | < 7 d | < 90 d | orange |
-| `old` | beyond | beyond | red |
+| `fresh` | < 24 h | < 35 d | nothing |
+| `recent` | < 48 h | < 60 d | nothing |
+| `stale` | < 7 d | < 90 d | warning, body ink |
+| `old` | beyond | beyond | warning, red |
 
 Both live in `frontend/src/lib/constants.ts` as `SYNC_FRESHNESS_BOUNDS_MS` and
 `VALUATION_FRESHNESS_BOUNDS_MS`. The valuation scale is month-shaped because
 `SchedulerService.monthlyPropertyValuation` runs on the 1st of each month against sources that
-themselves refresh twice a year: a 40-day-old estimate is the system working as designed, and
-would be permanently red on the sync scale.
-
-The `TriangleAlert` glyph and its tooltip are **narrower than the colour**: they appear only on
-the `stale`/`old` levels *and* only for non-manual accounts. Colour alone carries no meaning for
-a colour-blind reader, so the worst levels need a second signal — but the tooltip names a dead
-provider session and tells the user to reconnect, which is meaningless for a figure they type in
-themselves. A manual account still gets the colour, since age is age.
+themselves refresh twice a year: a 40-day-old estimate is the system working as designed.
 
 A missing date is `unknown`, not `old`: never synced is not the same as very stale, and must not
-read as an alarm. In this card the line is simply not rendered in that case.
+read as an alarm. A manual account never warns: the sentence is about a sync, and a figure the
+member types in has none.
 
-The card re-renders on a 5-minute interval so a tab left open crosses a boundary without a
+The row re-reads the clock every 5 minutes, so a tab left open crosses a boundary without a
 remount, and `now` is a parameter of `freshnessLevel` rather than a `Date.now()` call inside it,
 which keeps the helper pure and its tests free of fake timers.
 
-The glyphs come from `frontend/src/lib/property-icons.ts` (`PROPERTY_KIND_ICONS`), which
+The property glyphs come from `frontend/src/lib/property-icons.ts` (`PROPERTY_KIND_ICONS`), which
 `AddPropertyModal`'s kind picker shares so a property looks the same wherever it is shown.
 They are keyed on `RealEstateMetadata.propertyKind` — the backend's `PropertyKind.parse` of
 the free-text `property_type` column — never on the raw string.
+
+#### Arranging
+
+"Reorder" turns the rows into controls: the links go, and each row gets up and down buttons and
+an eye that collapses the account. An account moves within its group only (`moveInGroup`), and
+the full order is saved through `PUT /accounts/display-order`. Collapsed accounts leave the list
+under "All" for a recap card with their count and total, whose "Manage" button opens the same
+mode; while arranging they stay listed, faded, so they can be expanded again.
 
 ### Sorting the position tables
 
@@ -127,15 +149,19 @@ another type is one entry in `OPENING_DATE_TYPES`.
 
 ### Receivables tab
 
-When the **RECEIVABLES** filter is active, the header also offers **"Create a loan"**: it
+When the **RECEIVABLES** tab is open, the header's main action is **"Create a loan"**: it
 opens the manual form with the peer-loan type preselected, then lands on the account detail
-where "Configure the loan" is waiting. The generic summary card is replaced by the
-peer-loans overview (`components/peer-loan/PeerLoansOverviewCard.tsx`): total outstanding,
-open loans and accrued interest, the 12-month outstanding curve, and one row per borrower.
-The **"Show closed loans"** header toggle reveals closed loans in the cards; the overview
-table always keeps them (muted, with a "Closed" badge) so their history and deletion stay
-readable. The overview is deliberately here rather than on the Dashboard or Analysis: it is
-an operational "who owes what" view, not a wealth-allocation one.
+where "Configure the loan" is waiting. The tab reads like any other: the summary card's figure is
+what relatives still owe ("Owed to you"), its change uncoloured as a debt's is, the interest
+accrued on top is a fact under the curve, and each borrower is a row with its progress and, when
+late, its badge.
+
+It used to show a peer-loans overview card instead: the same total, the open-loan count, a second
+curve of the same figure, and a table repeating every row's amount. Each figure is now shown once.
+**"Show closed loans"**, in the header's "More actions" menu, reveals closed loans in the list.
+When every loan is closed the tab would be empty, so it says so ("All your loans are closed")
+and offers that action, rather than the "no account yet" state. Who owes what is deliberately
+here rather than on the Dashboard or Analysis: it is operational, not a wealth-allocation view.
 
 ### Life-insurance contract figures
 
@@ -155,18 +181,46 @@ the foreground ink, like every other figure on the page.
 
 ### Summary card
 
-A `Card` at the top of the page shows the total balance for the filtered accounts. When the filter
-holds anything with a cost basis distinct from its value, it also displays the aggregate PnL with a
-green/red trend icon and percentage, in the same style as the Dashboard net worth card.
+`AccountsSummaryCard` sits under the tabs, on every tab. Its label says what the figure is: net
+worth under All, "Total" under a type, "Still owed" under Debts, where the amount and its curve
+read positive, and "Owed to you" under Receivables. Below the figure, the change since the first
+reading of the chosen period (1 month, 3 months, 1 year, all), named after it ("over 12 months");
+a debt's or a receivable's change is not coloured (`neutralChange`), since either going down is
+money being repaid. The period control and the curve are the home
+page's (`ValueChart`, `lib/periods.ts`). The period starts at 1 year and is the card's own state;
+the card is keyed by the tab, so a new tab starts on its own figures.
 
-That test is `hasPnl`, and it covers two different sources of a basis:
+The card replaced a "Total" whose variation named no period and was in fact the unrealised gain,
+beside a "Gain" chart with one colour per account family and no legend. Below the curve, the card
+now names the selection's own figures (`facts`, built by `pages/accounts/summary-facts.ts`), each
+a label over its amount, with an `InfoTip` where the term needs one:
+
+| Tab | Facts |
+|---|---|
+| All, a type with a cost basis | unrealised gain ("loss" when negative) and its share, counted since the money went in, so it is never read as the period's change |
+| Real estate | still owed and its share of the value, net value, the gain over the purchase price with its fees, the monthly rent; a note when a property company share has no withdrawal price |
+| Receivables | interest accrued |
+
+A fact shows only when it adds something: with no loan left, "still owed" and "net value" would
+both repeat the total, and a gain without any purchase price would be the whole value. The Real
+estate facts come from `GET /api/real-estate/summary`, asked for as soon as the member holds a
+property, so they are there when the tab opens rather than pushing the list down after it. They replace a
+property card below the summary that repeated the total and listed the loan twice. Its gain is
+summed over the properties that have a purchase price, not taken from the server's total: the
+server counts a property without one at its whole value.
+
+The facts sit two to a row on a phone and four from a 34rem-wide card; a fact alone on its row
+takes the row, so its label does not wrap beside an empty column, and a help icon stays with the
+label's last word when the label wraps.
+
+The gain's test is `hasPnl`, and it covers two different sources of a basis:
 
 - **an investment account** — `HOLDING_ACCOUNT_TYPES` (PEA, COMPTE_TITRES, CRYPTO,
   EMPLOYEE_SAVINGS, ASSURANCE_VIE, PER), whose basis is the sum of its holdings' cost
 - **a property** — `hasMeasurableGain(account)`, i.e. a `REAL_ESTATE` account whose
   `realEstate.costBasis` is positive
 
-Cash-only filters (SAVINGS, CHECKING) are still excluded: their PnL is 0 by construction.
+Cash-only tabs (Savings, Current accounts) have no gain line: their PnL is 0 by construction.
 
 #### Where a property's gain comes from
 
@@ -174,10 +228,10 @@ A property holds nothing, so `AccountService.valuation()` falls back to
 `invested = currentBalance` and the snapshot's `pnl` is structurally 0 — the Immobilier filter
 showed a total and no gain line for exactly that reason. Its real basis is the purchase price plus
 every acquisition fee, already on the wire as `RealEstateMetadataResponse.costBasis`, and already
-what `RealEstateSummaryCard` and `PropertyValuationChart` measure against.
+what the Real estate facts and `PropertyValuationChart` measure against.
 
-`frontend/src/features/accounts/pnl.ts` substitutes it. Two pure helpers, used by the summary card
-*and* both branches of the chart so the three cannot drift apart:
+`frontend/src/features/accounts/pnl.ts` substitutes it. Two pure helpers, used for the summary
+card's gain:
 
 | | `accountInvestedAt` | `accountPnlAt` |
 |---|---|---|
@@ -200,157 +254,134 @@ cost basis for a property would be the tidier fix, but existing `balance_snapsho
 `invested = balance` for properties, so the curve would step at the deployment date — and it would
 silently move the dashboard's net-worth PnL too.
 
-### PnL line chart
+### The selection over time
 
-The `AccountsStackedChart` renders a Recharts `LineChart` (not stacked — PnL can be negative). Each line represents one category or account's PnL (`balance - invested`) over time.
+The curve draws the figure above it, and comes from the history the page already holds: one
+`useHistory(allAccountIds, 1200, true)` query, whose `split` breakdown gives each account's
+reading. A tab sums the readings of its own non-pocket accounts at each date; nothing is fetched
+again on a tab or period change. Each reading is that account's share of net worth (share-weighted,
+a loan counted against it), as the page total is, so the curve ends on the figure; under Debts both
+are negated to read as what is owed. While the history loads the card shows a skeleton; with fewer
+than two readings in the period it says so and claims no change.
 
-Data preparation depends on the active filter:
+### Type tabs
 
-- **ALL filter**: PnL is aggregated by asset type group (one line per group: STOCKS, CRYPTO, etc.).
-- **Specific filter** (e.g. STOCKS): PnL is computed per individual account.
+An Astryx `TabList` (`role="tablist"`) over one panel: the summary card, the category cards and
+the list. A tab is offered for "All" and for each type the member has an account of, in the list's
+order (`ASSET_GROUP_ORDER`); an empty type has none. It used to have a filter chip behind a "More"
+menu, but everything it led to (a property, a loan to a relative) is in "Add an account". A tab
+that loses its last account hands over to "All". The tabs scroll sideways when the row is too
+narrow, and are hidden while arranging, which covers every account.
 
-The chart is rendered on the same `hasPnl` test as the summary line, so the Immobilier filter now
-draws a curve too: historical balance minus a constant cost basis, over real data — the daily
-snapshot job already records the balance `PropertyValuationService` writes each month. For cash-only
-filters (`SAVINGS`, `CHECKING`), PnL is always 0, so the PnL chart is replaced by the balance
-history chart below.
+`edge="outsetStart"` puts the first label on the page title's line. Astryx reads the gutter from a
+container that publishes `--container-padding-inline-start`; the page's is a plain div, so the
+tab list sets it itself (1rem, the smallest gutter: the move stops at a tab's own 12px anyway).
 
-Both branches of `chartPnlData` group by **account object**, not by id string, because a property's
-PnL is only computable from the account itself — that is where its cost basis lives.
+| Tab | Account types |
+|-----|---------------|
+| STOCKS | PEA, COMPTE_TITRES, BROKERAGE, EMPLOYEE_SAVINGS, ASSURANCE_VIE, PER |
+| METALS | PRECIOUS_METALS |
+| SAVINGS | LEP, LIVRET_A, LDDS, LIVRET_JEUNE, PEL, CEL, SAVINGS |
+| CHECKING | CHECKING |
+| CRYPTO | CRYPTO |
+| REAL_ESTATE | REAL_ESTATE, SCPI |
+| RECEIVABLES | PEER_LOAN |
+| DEBTS | LOAN, CREDIT_CARD |
+| OTHER | OTHER, CROWDFUNDING |
 
-### Balance history chart (cash-only filters)
-
-When the active filter is `CHECKING` or `SAVINGS` and at least one non-pocket account matches it,
-the page renders the summed balance over time in place of the hidden PnL chart, using the shared
-`NetWorthChart` component (`showInvested={false}`, `totalLabel={t('accounts.balance')}`) and its
-`TimeRangeSelector`, restricted through `ranges` to `7D`, `1M`, `3M`, `YTD`, `1Y` and `ALL`
-(default `1Y`). `24H` is left out: cash balances only change when a sync records a snapshot, so
-the intraday series would be a flat line drawn from the live balance.
-
-- **Data source**: `useHistory(cashAccountIds, 1200)` (`GET /api/history?accountIds=...&months=1200&split=false`),
-  enabled only when a cash filter is active and non-empty. Querying only the filtered non-pocket cash
-  account IDs lets the backend scope snapshot dates to those accounts (avoiding leading zero-balance
-  dates from older unrelated accounts) while applying ownership-share weighting and EUR conversion.
-  The full history is fetched once and `NetWorthChart` crops it to the selected range, so changing
-  the range never refetches.
-- **Card lifecycle**: the card renders whenever the filter shows the chart. A skeleton replaces the
-  chart only while the first response for the account set is loading. When the selected range holds
-  no point (for example, every snapshot is older than a year on `1Y`), `NetWorthChart` keeps its
-  range selector and shows `EmptyChartState` with `dashboard.noHistoryForRange`, so `ALL` stays
-  one click away.
-- **Styling & privacy**: draws the Growth Green (`--chart-1`) dot-free area curve with a hairline
-  grid, a Y axis fitted to the selected range (`fittedYTicks`, sized by `ticksWidth` with `money.tick`), neutral Ledger Ink tooltip amounts, and full privacy-mode
-  masking on both the Y axis and tooltip.
-
-### Asset type filters
-
-Seven asset categories defined in `AccountsPage.tsx`:
-
-| Filter key | Account types | Chart color |
-|-----------|--------------|-------------|
-| STOCKS | PEA, COMPTE_TITRES, BROKERAGE, EMPLOYEE_SAVINGS, ASSURANCE_VIE, PER | `#6366f1` |
-| METALS | PRECIOUS_METALS | `#eab308` |
-| SAVINGS | LEP, LIVRET_A, LDDS, LIVRET_JEUNE, PEL, CEL, SAVINGS | `#22c55e` |
-| CHECKING | CHECKING | `#0ea5e9` |
-| CRYPTO | CRYPTO | `#f97316` |
-| REAL_ESTATE | REAL_ESTATE, SCPI | `#a855f7` |
-| OTHER | OTHER, CROWDFUNDING | see `AccountsPage.tsx` |
-
-The filter affects the summary card, chart, and account card grid simultaneously.
+The types come from `features/accounts/asset-groups.ts`.
 
 ### History fetching
 
-The page issues at most two `useHistory` queries, both against `GET /api/history`:
-
-- `useHistory(allAccountIds, 12, true)` covers every non-pocket account over 12 months with
-  `split=true`, so each `NetWorthPoint` carries an `accounts` map of per-account `{ total, invested, pnl }`.
-  The PnL chart and the summary card's PnL read that breakdown for the filtered accounts.
-- `useHistory(cashAccountIds, 1200)` runs only on `CHECKING` / `SAVINGS` and returns the summed
-  series (`split=false`) for the filtered cash accounts, as described in the balance history chart above.
-
-The backend builds both series from the stored balance snapshots, with ownership-share weighting
-and EUR conversion.
+The page issues one `useHistory` query, `GET /api/history` over every non-pocket account, 1200
+months, `split=true`: each `NetWorthPoint` carries an `accounts` map of per-account
+`{ total, invested, pnl }`. The summary card's curve and its gain read that breakdown for the
+selected accounts. The backend builds it from the stored balance snapshots, with ownership-share
+weighting and EUR conversion, and appends a live point.
 
 ### Key files
 
 - `frontend/src/components/shared/AccountForm.tsx` — `OPENING_DATE_TYPES` and the date field
 - `frontend/src/components/accounts/LifeContractSection.tsx` — an assurance-vie's contract figures on the detail page
 - `backend-rs/migrations/V91__account_opened_at.sql`
-- `frontend/src/pages/accounts/AccountsPage.tsx` — page with summary card, PnL chart, and grid
-- `frontend/src/components/shared/AccountCard.tsx` — one card; `AccountAvatar` / `PropertyAvatar`
+- `frontend/src/pages/accounts/AccountsPage.tsx` — header, type tabs, summary, category cards and the grouped list
+- `frontend/src/pages/accounts/AccountsSummaryCard.tsx` — the selection's figure, change, curve and facts
+- `frontend/src/pages/accounts/summary-facts.ts` — the facts: the gain, the property position, the interest owed
+- `frontend/src/components/shared/ValueChart.tsx` — the one-amount curve shared with the home page
+- `frontend/src/lib/periods.ts` — the periods and their first day, shared with the home page
+- `frontend/src/pages/accounts/AccountGroupList.tsx` — one card per asset group, the arrange controls
+- `frontend/src/pages/accounts/AccountRow.tsx` — one account row, its mark, subtitle and staleness warning, a loan's progress and late badge; `PocketRow`
+- `frontend/src/pages/accounts/account-list.ts` — grouping, group totals, the member's share, moves within a group
+- `frontend/src/features/accounts/asset-groups.ts` — `ASSET_GROUP_ORDER`, the order the groups are listed in
+- `frontend/src/components/shared/AccountCard.tsx` — the older card, still used by the home page's favourites and the savings-rate summary
 - `frontend/src/lib/property-icons.ts` — `PROPERTY_KIND_ICONS`, shared with `AddPropertyModal`
-- `frontend/src/components/shared/AccountsStackedChart.tsx` — PnL line chart component
-- `frontend/src/components/shared/NetWorthChart.tsx` — summed balance area chart reused for `CHECKING` / `SAVINGS` (`showInvested={false}`, `totalLabel`)
 - `frontend/src/features/history/hooks.ts` — `useHistory` hook (`GET /api/history`)
-- `frontend/src/components/shared/TimeRangeSelector.tsx` — range buttons; `ranges` limits the ones offered
 - `frontend/src/demo/index.ts` — mock history data (12 months per account)
 
 ### Flow
 
 ```
 AccountsPage
-  ├─ useAccounts()                    → list of all accounts
-  ├─ useHistory(allAccountIds, 12, true) → split time series for PnL & summary
-  ├─ useHistory(cashAccountIds, 1200) → full summed cash balance series (only on CHECKING / SAVINGS)
+  ├─ useAccounts()                          → list of all accounts
+  ├─ useHistory(allAccountIds, 1200, true)  → split time series for the summary card
+  ├─ usePeerLoansOverview()                 → each loan's progress and state, the interest accrued
+  ├─ useRealEstateSummary(under Real estate) → the property position
   │
-  ├─ filteredNonPockets (useMemo)     → non-pocket accounts matching current filter
-  ├─ hasPnl                           → true if any filtered account has holdings or measurable property gain
-  ├─ showBalanceChart                 → true on CHECKING / SAVINGS with non-empty filteredNonPockets
+  ├─ tabs                                   → All + each type with an account
+  ├─ filteredNonPockets (useMemo)           → non-pocket accounts of the open tab
+  ├─ summaryHistory (useMemo)               → their readings summed per date (negated under Debts)
+  ├─ hasPnl / pnl                           → the gain, when the selection has a cost basis
+  ├─ summaryFacts (useMemo)                 → gainFact / realEstateFacts / receivableFacts
   │
-  ├─ Summary card (totalBalance + PnL)
-  │
-  ├─ chartPnlData (useMemo)
-  │   ├─ ALL  → aggregate (balance - invested) per type group per date
-  │   └─ else → (balance - invested) per individual account per date
-  │
-  ├─ <AccountsStackedChart> (when hasPnl)
-  ├─ <NetWorthChart showInvested={false} ranges={CASH_BALANCE_RANGES}> (when showBalanceChart)
-  │
-  └─ Account card grid
+  ├─ <TabList> (when more than one tab)
+  ├─ <AccountsSummaryCard facts>
+  └─ <AccountGroupList peerLoans> (groupAccountEntries → one card per asset group)
 ```
 
 ## Technical choices
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
-| Virtual `Account` objects for type groups in ALL mode | `AccountsStackedChart` expects `Account[]` — avoids a second component or prop variant | Separate `GroupedChart` component |
 | Client-side PnL computation in `useMemo` | PnL = balance - invested; both already available from the hook | Backend PnL endpoint |
-| `LineChart` instead of stacked `AreaChart` | PnL can be negative — stacking breaks with negative values | Stacked areas with clamping |
-| Separate `balances` / `invested` arrays from hook | Clean separation — chart consumes computed PnL, not raw data | Single array with `inv_` prefixed keys |
-| Forward-fill missing balance and invested values | Accounts may not have snapshots for every date; chart needs continuous data | Interpolation (would invent non-real values) |
-| Summed balance chart via `NetWorthChart` for `CHECKING` / `SAVINGS` | Cash accounts have PnL = 0; showing their summed balance matches the summary card above, follows Growth Green + Ledger Ink rules, and scopes snapshot dates to cash accounts via `useHistory(cashAccountIds)` | Hiding the chart completely, or drawing one colored PnL-styled line per cash account |
+| One curve of the selection's amount, the gain as a named line | The page's figure and its curve say the same thing; a period change and a gain since the start are different numbers, so each is named | A PnL chart with one coloured line per account family, which needed a legend and repeated the gain |
+| A category's figures as facts under its summary, a loan's state on its row | Each figure once: the total is the card's, what is specific to the category under it, what is specific to an account on its row | A card per category under the summary, which repeated the total and every row's amount |
+| A tab's curve summed from the split history | One query for the page: a tab or a period only reads it differently, and each reading is already share-weighted and signed as in net worth | A summed query per tab (`split=false`), which refetched on every tab and counted a loan positive |
 
 ## Gotchas / Pitfalls
 
 - **A new `PropertyKind` needs an entry in `PROPERTY_KIND_ICONS`.** The map is typed
-  `Record<PropertyKind, LucideIcon>`, so a missing key fails the build rather than silently
+  `Record<PropertyKind, Icon>` (Phosphor), so a missing key fails the build rather than silently
   dropping the glyph — but the enum lives in the backend, and adding a value there without
-  adding it to `PropertyKind.parse` leaves `propertyKind` null and the card back on the color
-  circle.
-- **The property glyph tints itself with relative color syntax.** `PropertyAvatar` sets
-  `--account-color` inline and derives both the disc and the glyph from it, darkening the
-  glyph in light mode and brightening it in dark (see the
-  [CSS relative color ADR](../decisions/2026-04-08-css-relative-color-syntax.md)). The
-  account palette runs from indigo to yellow; a raw yellow-500 glyph on its own pale tint is
-  barely visible in light mode.
+  adding it to `PropertyKind.parse` leaves `propertyKind` null and the row back on the group glyph.
+- **A new asset group needs a place in `ASSET_GROUP_ORDER`.** A group missing from it is never
+  listed, whatever its accounts.
 - **Never derive an account type's label key from its name.** `accountTypeLabelKey()` in `lib/constants.ts` is the only mapping; a local `type.toLowerCase()` renders the raw key (`accountTypes.livret_a`) for any type whose key isn't simply its lowercased value. See [add-account-modal.md](./add-account-modal.md#account-type-labels).
-- **`TYPE_TO_GROUP` must cover every `AccountType`** — if a new type is added to the enum but not to this map, those accounts silently disappear from the ALL chart. It is typed `Record<AccountType, string>`, so the compiler catches the omission; `ASSET_FILTER_MAP` is **not** exhaustive by type and needs the same edit by hand.
 - **This grouping is not the investment pyramid's.** `WealthTier.of()` answers a different question (the role an asset plays, not how a user browses it) and lives on the backend — see [wealth-pyramid.md](./wealth-pyramid.md). Do not collapse the two without deciding which answer to lose.
 - **`HOLDING_ACCOUNT_TYPES` lives in `lib/constants.ts`**, not in this page. It used to be duplicated here, in `AccountDetailPage` and in `features/accounts/hooks.ts`, so a new position-bearing type meant three chances to forget one.
-- **`currentBalanceEur` is the account's full value, not the viewer's share.** Co-owned accounts carry `sharePercent` alongside it (see [account-ownership-shares.md](account-ownership-shares.md)); anything summing balances on this page must apply it, because the server only weights its own aggregates.
-- **`Account.id` cast to `number`** — virtual group accounts use string keys (`'STOCKS'`, `'CRYPTO'`) cast as `number` via `as unknown as number`. This works because Recharts uses `dataKey` as a string lookup, but it's fragile.
+- **`currentBalanceEur` is the account's full value, not the viewer's share.** Co-owned accounts carry `sharePercent` alongside it (see [account-ownership-shares.md](account-ownership-shares.md)); anything summing balances on this page must apply it, because the server only weights its own aggregates. `memberBalance` and `netWorthContribution` in `account-list.ts` do; the page total and the collapsed recap go through them.
+- **A curve whose last reading is not the figure** — the server appends a live point to the history,
+  so the curve ends on the current amount. A tab that summed `currentBalanceEur` for the figure but
+  raw readings for the curve would end apart from it on a co-owned account or a loan; both go
+  through the net-worth contribution.
 - **`totalInvested` relies on the last invested point** — if an account has no snapshots at all, its invested amount is 0 and PnL equals its full balance. This is correct for newly created accounts where balance = invested.
 - **Cash accounts have `investedAmount = balance`** — set by `AccountService.calculateInvestedAmount()` which returns `currentBalance` for accounts without holdings. This means their PnL = 0.
 - **Demo mock history** — `generateHistory()` in `frontend/src/demo/index.ts` creates 12 monthly points. The last point should match the account's `currentBalance` to stay consistent.
 
 ## Tests
 
-- `frontend/src/components/shared/AccountCard.test.tsx` — a property renders its kind glyph
-  instead of the color circle, each kind gets its own glyph, an unparseable `property_type`
-  falls back to the circle, kind and city stand in for the provider line (and either half
-  may be missing), the valuation date replaces the sync date, and the unrealized gain is
-  gone. Glyph assertions match lucide's own `lucide-<icon>` class. A second block covers the
-  stale badge: flagged past 48h, the plain last-sync line below it, never on a manual account.
+- `frontend/src/pages/accounts/AccountGroupList.test.tsx` — group headings and totals, two columns
+  for several groups and one for a single group, the type
+  and bank left out where heading or name already say them, the share badge with the halved
+  amount, a debt read positive with what was borrowed, the stale warning (a connected account
+  past 48h, never a fresh or manual one; a valuation past 60 days, never a recent one), pockets in
+  their own currency and out of the total, a loan's progress with its badge only when late or
+  closed, and the arrange mode (no links, edge buttons disabled, move and collapse callbacks).
+- `frontend/src/pages/accounts/account-list.test.ts` — group order, debts positive, the share
+  counted, pockets out of totals, and `moveInGroup` swapping within a group and refusing at its edges.
+- `frontend/src/components/shared/AccountCard.test.tsx` — the older card: kind glyph, kind and
+  city line, valuation date, stale badge.
+- `frontend/e2e/narrow-cards.spec.ts` — at 360px, account names wrap instead of being cut and the
+  group headings stay whole.
 - `frontend/src/hooks/use-table-sort.test.ts` — direction flips, a new column starting at its
   natural direction, nulls last both ways, collator ordering, stability, and that the caller's
   array is never mutated.
@@ -365,14 +396,31 @@ AccountsPage
   the scheduled payment with its cadence, rows hidden when null, nothing without a contract.
   `AccountDetailPage.test.tsx` shows the section on an assurance-vie with contract figures and
   leaves it off otherwise.
-- `frontend/src/pages/accounts/AccountsPage.test.tsx` — verifies the header action buttons share a wrapping container (`flex flex-wrap`) for mobile viewports, Immobilier PnL, closed peer loans, category filters, account reordering, and the balance history chart for `CHECKING` and `SAVINGS` (plus the unchanged PnL chart on other filters, a single full-history query without `24H`, and a card that stays when the history is empty).
-- `frontend/src/components/shared/NetWorthChart.test.tsx` & `frontend/src/lib/money-axis.test.tsx` — cover `totalLabel`, `showInvested={false}` (neutral Ledger Ink tooltip without invested/PnL rows), the empty state that keeps the range selector, and live privacy-mode masking of the Y axis.
+- `frontend/src/pages/accounts/AccountsPage.test.tsx` — one main action with the rest behind
+  "More actions", the property and SCPI actions under Real estate, a tab only for the types held and
+  the hand-over to All, the unrealised gain (a property against its cost basis, a loss named as
+  such, none for a basis-less property or a partial basis), the property position asked for under
+  fetched for a member who holds a property only, what is owed and the net value once each, the curve under All, under a type
+  (pockets left out, one history query) and under Debts (positive), the empty and loading states,
+  the period switch, loans to relatives (summed as "Owed to you" with the interest, no overview
+  table, the late badge on its row only, every loan closed offering to show them), arranging (a
+  single Done, no tabs, no panel), the groups in order with no heading under a tab, and a page
+  total weighted by the member's share.
+- `frontend/src/pages/accounts/AccountsSummaryCard.test.tsx` — the change since the period's first
+  reading and its name, a debt's change left uncoloured, no change and no curve with one reading,
+  and the facts: labelled, a loss in its colour on the amount and its share, a debt uncoloured,
+  the help button, the note, none when the selection has no figure of its own.
+- `frontend/src/pages/accounts/summary-facts.test.ts` — what is owed and its share of buildings and
+  shares together, the net value, both left out without a loan, a property without a purchase
+  price left out of the gain, the rent and the note; the gain signed once; the interest owed.
+- `frontend/e2e/accounts.spec.ts`, `mobile-layout.spec.ts` — a type tab selected and back to All;
+  the tabs on one swipeable row with an uncut focus ring.
 
 ## Links
 
-- i18n keys: `accounts.lifeContract.*`, `accounts.pnl`, `accounts.balance`, `accounts.balanceHistory`, `accounts.total`, `accounts.filters.*`, `accounts.lastSync`,
+- i18n keys: `accounts.lifeContract.*`, `accounts.total`, `accounts.stillOwed`, `accounts.owedToYou`, `accounts.allLoansClosed`, `property.summary.*`, `peerLoan.row.*`, `accounts.unrealisedGain`, `accounts.unrealisedLoss`, `accounts.unrealisedGainHelp*`, `accounts.moreActions`, `accounts.filters.*`, `accounts.lastSync`,
   `accounts.lastValuation`, `property.kind.*`
-- Related: [dashboard-time-range-isolation.md](./dashboard-time-range-isolation.md) — Dashboard PnL chart
+- Related: [home-page.md](./home-page.md) — the same figure, period control and curve for net worth
 - Related: [live-prices-holdings.md](./live-prices-holdings.md) — per-holding PnL calculation
 - Related: [bank-logos.md](./bank-logos.md) — account card avatar (bank logo, falls back to `color`)
 - Related: [real-estate-valuation.md](./real-estate-valuation.md) — where `propertyKind` and `lastValuedAt` come from

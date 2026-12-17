@@ -1,6 +1,6 @@
 # Feature: Real estate valuation
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -74,7 +74,11 @@ Daily snapshot job (unchanged) picks up the new balance -> gain curve for free
 - `components/property/PropertyValuationCard.tsx` — estimate, band, method disclosure
 - `components/property/PropertyValuationChart.tsx` — value over time vs cost basis
 - `components/property/PropertyFinancingCard.tsx` — linked loans and equity
-- `components/property/RealEstateSummaryCard.tsx` — dashboard roll-up
+- `pages/accounts/summary-facts.ts` (`realEstateFacts`) — the roll-up, as figures under the
+  Accounts page's Real estate total: still owed and its share of the value, net value, the gain
+  over the purchase price, the monthly rent (see
+  [accounts-overview.md](./accounts-overview.md#summary-card)); it replaced the home page's
+  property card, then the Accounts page's, in the 2026-12 redesign
 
 ### What the account list sees
 
@@ -173,14 +177,13 @@ account card (see [accounts-overview.md](./accounts-overview.md#account-card-ana
 - **`lastValuedAt` is a valuation date, not a sync date.** Nothing writes `lastSyncedAt` on a
   property account — a property described but never valued has neither, and its card renders
   without a freshness line, like any other manual account.
-- **The account card grades it on a monthly scale, not the sync one.** `AccountCard` colours the
-  freshness line by age, and a valuation is judged against `VALUATION_FRESHNESS_BOUNDS_MS`
-  (green < 35 d, yellow < 60 d, orange < 90 d, red beyond) rather than the daily-cadence sync
-  bounds. `monthlyPropertyValuation` runs on the 1st of each month, against sources that refresh
-  twice a year at best, so a 40-day-old estimate is this feature working as designed — on the
-  sync scale it would be permanently red, and a warning that is always on is one nobody reads.
-  If the refresh cadence changes, move that scale with it. See
-  [accounts-overview.md](./accounts-overview.md).
+- **The accounts list judges it on a monthly scale, not the sync one.** A valuation is graded
+  against `VALUATION_FRESHNESS_BOUNDS_MS` (fresh < 35 d, recent < 60 d, stale < 90 d, old beyond)
+  rather than the daily-cadence sync bounds, and the property's row warns only once it is stale.
+  `monthlyPropertyValuation` runs on the 1st of each month, against sources that refresh twice a
+  year at best, so a 40-day-old estimate is this feature working as designed — on the sync scale
+  it would always warn, and a warning that is always on is one nobody reads. If the refresh
+  cadence changes, move that scale with it. See [accounts-overview.md](./accounts-overview.md).
 - **The q25/q75 band is not the raw commune spread.** `PropertyAdjustments.Result.applyTo`
   puts both bounds through the same multiplier and area-equivalent as the estimate, before
   re-indexing. It shipped re-indexing the bounds alone, which left a band that did not bracket

@@ -1,6 +1,6 @@
 # Feature: Peer loans (receivables between individuals)
 
-> Last updated: 2026-11-12
+> Last updated: 2026-12-16
 > Status: ✅ v1 implemented. See
 > [the ADR](../decisions/2026-11-05-peer-loans-receivable.md).
 
@@ -295,7 +295,9 @@ not a side effect of a payment.
 ### Frontend
 
 - `components/peer-loan/PeerLoanDetailSection.tsx` renders in `AccountDetailPage` where
-  `LoanDetailSection` does for `LOAN`:
+  `LoanDetailSection` does for `LOAN`. Its figure grids and repayment rows read the section's
+  width (container queries), so a repayment's date keeps its line beside the amount and buttons
+  when the sidebar narrows the page:
   - "Loan summary" card (the borrower is already the page title), with the lent → expected
     back period: lent / repaid (%) / remaining / accrued interest / written off; "capital
     repaid" is hidden when it is 0 on a written-off loan;
@@ -331,13 +333,16 @@ not a side effect of a payment.
   it opens the manual form with the peer-loan type already selected, then lands on the
   account detail where **"Configure the loan"** is waiting. A loan recorded after the fact
   can skip the lending outflow there.
-- `components/peer-loan/PeerLoansOverviewCard.tsx` is the member-wide view: total
-  outstanding, open loans and accrued interest, the outstanding curve over 12 months, and
-  one row per borrower with the remaining capital, repayment percentage, plan drift, last
-  payment and expected return. It is shown above the cards in **Accounts → Créances**; a
-  row opens the loan. Closed loans stay in the table with a "Closed" badge and a muted row,
-  so their ledger and their deletion remain reachable. It is facts only: a late badge
-  counts the instalments the plan says are missing, it does not score the borrower.
+- **Accounts → Créances** is the member-wide view, read from the overview: the summary card
+  sums what relatives still owe ("Owed to you") with its curve, the interest accrued is a
+  figure under it, and each borrower is a row with the remaining capital, the share repaid
+  and the expected return; a row opens the loan. A loan behind its plan carries a red badge
+  counting the missing instalments: facts only, it does not score the borrower. Closed
+  loans are listed, with a "Closed" badge, once "Show closed loans" is chosen; when every
+  loan is closed the tab offers that action, so their ledger and their deletion remain
+  reachable. See [accounts-overview.md](./accounts-overview.md#receivables-tab) for why the
+  former overview card, which repeated the total, the curve and every row's amount, was
+  folded into the page.
 - i18n keys in all four locales (`fr`, `en`, `de`, `es`).
 
 ### Key files
@@ -376,7 +381,8 @@ Frontend:
 - `frontend/src/features/peer-loans/{api,hooks}.ts`
 - `frontend/src/components/peer-loan/*` (detail, terms, repayment, create/assign dialogs,
   forecast chart)
-- `frontend/src/components/peer-loan/PeerLoansOverviewCard.tsx` (the member-wide overview)
+- `frontend/src/pages/accounts/AccountRow.tsx` (a loan's progress and late badge),
+  `frontend/src/pages/accounts/summary-facts.ts` (the interest accrued)
 - `frontend/src/pages/accounts/AccountDetailPage.tsx`,
   `frontend/src/pages/accounts/AccountsPage.tsx`
 - `frontend/src/components/shared/AccountForm.tsx`
@@ -416,7 +422,8 @@ Daily snapshot
 Overview in Accounts → Créances
    │
    └─ PeerLoanService.overview() → every configured loan + totals
-        └─ HistoryService on the same account ids → outstanding curve
+        └─ HistoryService on the same account ids → outstanding curve (the page draws
+           its own from the split history it already holds, like every tab)
 
 Close with a residual
    │
@@ -508,10 +515,10 @@ The `db` container has no host port: the database is only reachable by the test 
   dashboard. The explicit close action remains for the other case: abandoning a residual
   that will not be repaid.
 - **A closed loan leaves the current totals, not the record.** It is absent from the
-  dashboard's asset distribution, but the Créances overview always shows it with a "Closed"
+  dashboard's asset distribution and hidden from Accounts → Créances by default, but the
+  "Show closed loans" entry of the header's "More actions" menu lists it with a "Closed"
   badge (so its ledger and its deletion remain reachable), and the net-worth history keeps
-  the write-off. In Accounts, the "Show closed loans" header toggle only controls the
-  cards: the overview table keeps every loan either way.
+  the write-off. With every loan closed, the tab says so and offers that entry as its action.
 - **Deleting the closing write-off reopens the loan.** The marker is cleared when the
   recomputed capital is positive.
 - **The borrower is the account name, not a `FamilyMember`.** `FamilyMember` is a Picsou
@@ -584,8 +591,9 @@ The `db` container has no host port: the database is only reachable by the test 
   linked transaction, no cash leg).
 - `demo/peer-loans.test.ts` — the demo emits `peerLoanLink` on both transaction lists,
   drops it when the repayment is deleted, and reports `cashLegOwned` like the API.
-- `PeerLoansOverviewCard.test.tsx` — totals and one row per borrower, the
-  late/on-time/closed badges, and opening a loan by click or keyboard.
+- `AccountGroupList.test.tsx`, `AccountsPage.test.tsx` — a loan's row says how much is
+  repaid and when it is due back, a badge only when late or closed; the Créances total and
+  its interest, no overview table, and every loan closed offering to show them.
 - `constants.test.ts` — the new account type has a label, is not a liability and is not a
   holdings type.
 

@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -270,6 +270,18 @@ left untouched.
   re-balanced with the backend's exact `net` via `SHORTFALL` or `UNSPENT` while preserving
   `__expense_more__` order) without refetching, and keeps the switch visible on transfers-only periods
   so the user can turn it back on.
+- **Narrow cards never cut a name or an amount.** An envelope card keeps the category name alone in
+  its header (up to two lines) and puts the remaining amount after the spent / limit pair under the
+  bar: side by side from a 23rem card, stacked below that, so every card of a grid row has the same
+  layout. A spending-breakdown row lets its transaction count drop under the name, and the allocation
+  legend puts share and amount under the asset class on a card narrower than 20rem. The allocation
+  donut, like the dashboard's, sets its radii as a share of the chart box, so a two-column card at
+  768px shrinks the ring instead of clipping it. Grids take their columns from the tab's width, not
+  the screen's, since the sidebar takes 300px of it: the overview recap is two columns from 24rem
+  and four from 48rem, the recurring KPI strip three from 36rem (with "per month" wrapping under a
+  long amount), and a to-categorize row puts its controls beside the title only from a 54rem list.
+  `e2e/narrow-cards.spec.ts` checks these at 360, 768 and 1024px, with a check that no text in the
+  page is cut by its card or drawn over other text.
 - **`MerchantAvatar`** (`components/shared/MerchantAvatar.tsx`) — initial-monogram with a
   **deterministic colour derived from the name**, fully offline; switches to a proxied `<img>` only
   when `logo_fetch_enabled` (M5). Used across every transaction list.

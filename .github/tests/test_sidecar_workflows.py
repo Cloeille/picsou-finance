@@ -1173,6 +1173,8 @@ class CiJobSelectionTest(unittest.TestCase):
             (i, step) for i, step in enumerate(steps) if "bun run build" in step.get("run", "")
         )
         self.assertEqual(build_step["if"], "matrix.task == 'lint'")
+        # The first-load budget checks the bundle the same step just built.
+        self.assertIn("bun run build && bun run budget", build_step["run"])
         self.assertLess(deps_idx, lint_idx)
         self.assertLess(lint_idx, build_idx)
         self.assertIn(

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { setupLocale } from './helpers'
 
-// The app shell scrolls one element, the content column inside <main>, and draws no scrollbar
+// The app shell scrolls one element, its main region (AppShell's role="main"), and draws no scrollbar
 // anywhere. The document itself must never scroll: when something sticks out of the shell, the
 // window grows a second scrollbar next to the column's, and with scrollbars hidden the whole
 // layout would slide up once the column reaches its end.
@@ -45,12 +45,12 @@ const elementsDrawingAScrollbar = (page: Page) =>
     return found
   })
 
-/** The vertical scroll position of the element inside <main> that scrolls the page content. */
+/** The vertical scroll position of the element that scrolls the page content: the main region. */
 const contentScrollTop = (page: Page) =>
-  page.locator('main').evaluate((main) => {
-    const scroller = [...main.querySelectorAll<HTMLElement>('*')].find((el) =>
+  page.getByRole('main').evaluate((main) => {
+    const scroller = [main as HTMLElement, ...main.querySelectorAll<HTMLElement>('*')].find((el) =>
       /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight)
-    if (!scroller) throw new Error('nothing scrolls inside <main>')
+    if (!scroller) throw new Error('nothing scrolls in the main region')
     return scroller.scrollTop
   })
 
@@ -58,7 +58,7 @@ const DESKTOP_PAGES = [
   // The cash-flow diagram's screen-reader table used to stretch the document by its full height.
   ['/budget/spending', async (page: Page) => { await expect(page.getByRole('main').locator('figure table')).toBeAttached() }],
   ['/budget/transactions', mainText('Transactions')],
-  ['/', mainText('Patrimoine total')],
+  ['/', mainText('Patrimoine net')],
   ['/accounts', mainText('Actions et fonds')],
 ] as const
 
@@ -81,7 +81,7 @@ test.describe('App shell scrolling (desktop)', () => {
     await page.mouse.wheel(0, 400)
     await expect.poll(() => contentScrollTop(page)).toBeGreaterThan(0)
 
-    await page.locator('main').evaluate((main) => main.querySelectorAll<HTMLElement>('*').forEach((el) => { el.scrollTop = 0 }))
+    await page.getByRole('main').evaluate((main) => [main as HTMLElement, ...main.querySelectorAll<HTMLElement>('*')].forEach((el) => { el.scrollTop = 0 }))
     await heading.click()
     await page.keyboard.press('PageDown')
     await expect.poll(() => contentScrollTop(page)).toBeGreaterThan(0)
@@ -90,7 +90,7 @@ test.describe('App shell scrolling (desktop)', () => {
   test.describe('in a short window', () => {
     test.use({ viewport: { width: 1280, height: 600 } })
 
-    // The sidebar is taller than the window here: it scrolls on its own instead of the document.
+    // The menu may be taller than the window here: it scrolls on its own instead of the document.
     test('the document does not scroll and the account menu stays reachable', async ({ page }) => {
       await open(page, '/budget', mainText('Budget et trésorerie'))
       expect(await documentOverflow(page)).toEqual({ down: 0, sideways: 0 })

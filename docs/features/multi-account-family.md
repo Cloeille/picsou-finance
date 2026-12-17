@@ -113,11 +113,11 @@ switch into their profile and browse their data:
   password set, or any non-managed user is treated as independent and rejected with `403 "Cannot
   access an independent member's data"`. This is the single choke point through which every
   handler scopes data (`auth.member_id`), so all endpoints are covered at once.
-- **Frontend (UX):** admin users get a visible sidebar profile switcher. It is
+- **Frontend (UX):** admin users get a visible profile switcher in the account menu. It is
   built from `selectSwitchableMembers()` (`frontend/src/features/family/members.ts` =
   `managed && !activated`) so independent members cannot be impersonated from
-  the UI. Non-admin and demo sessions do not call `/family/members`; they keep
-  the simple Settings account link. Independent members remain listed in Family
+  the UI. Non-admin and demo sessions do not call `/family/members`; their
+  account menu has no switcher. Independent members remain listed in Family
   settings and on the family dashboard.
 
 This is an automatic confidentiality guarantee, not a toggle. **Voluntary sharing is
@@ -250,7 +250,7 @@ Step 3 is critical: without it, the next request would fail because the old JWT 
 - `frontend/src/features/family/hooks.ts` — TanStack Query hooks for members, sharing, dashboard
 - `frontend/src/features/family/api.ts` — API functions
 - `frontend/src/features/family/members.ts` — `selectSwitchableMembers()` helper used by the admin switcher; excludes independent members
-- `frontend/src/components/layout/AppSidebar.tsx` — admin profile switcher; non-admin/demo bottom account row links to Settings
+- `frontend/src/components/layout/AppSidebar.tsx` — the account row and menu, with the admin profile switcher
 - `frontend/src/lib/api-client.ts` — Axios interceptor adds `?memberId=X` only when an **admin** has a managed profile active
 - `frontend/src/lib/reset-client-state.ts` — `resetClientState(queryClient)`: resets profile-store + clears the Query cache; the one shared auth-boundary reset
 - `frontend/src/features/auth/hooks.ts` — `useLogout` calls `resetClientState` (logout side)

@@ -1,6 +1,6 @@
 # Feature: American Express France sidecar
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -100,7 +100,9 @@ Demo mode ships a fictional AMEX card (account 12, with history and transactions
 - `AmexSyncService.java` — account, transaction and history-recovery persistence
 - `backend-rs/src/budget/recurring.rs` — budget calendar occurrence
 - `backend-rs/migrations/V102__amex_payment_details.sql` — nullable account fields
-- `frontend/src/pages/accounts/AccountDetailPage.tsx` and `frontend/src/pages/budget/RecurringTab.tsx` — display
+- `frontend/src/pages/accounts/AccountDetailPage.tsx` and `frontend/src/pages/budget/RecurringTab.tsx` — display;
+  the card's figures go two a row from 26rem of card and four from 56rem (container queries), so
+  the debt and the amount due never meet
 - `frontend/src/components/sync/AmexPanel.tsx` — connection, sync and history recovery
 - `frontend/src/demo/data/accounts.ts` — demo AMEX card
 

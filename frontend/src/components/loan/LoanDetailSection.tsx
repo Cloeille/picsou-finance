@@ -28,8 +28,10 @@ export function LoanDetailSection({ accountId }: LoanDetailSectionProps) {
   const { summary, schedule } = data
 
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+    // The cards read the section's width, not the screen's: from 768px the sidebar takes 300px,
+    // and two columns at `md:` left the monthly split and the progress figures about 180px.
+    <div className="@container space-y-4">
+      <div className="grid grid-cols-1 gap-4 @[48rem]:grid-cols-2">
         <LoanMonthlyBreakdownCard summary={summary} />
         <LoanProgressCard summary={summary} />
       </div>

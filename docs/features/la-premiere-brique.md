@@ -1,6 +1,6 @@
 # Feature: La Première Brique connector (`premiere-brique-auth`)
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-15
 
 ## Context
 
@@ -41,7 +41,10 @@ The following accounts use the provider "La Première Brique".
 A loan repaid before its first import gets no account; one already imported is kept, at 0. When a
 project's collection closes, its subscription account takes the loan's external id, so the account
 and its history carry on. An account the snapshot no longer lists (a cancelled subscription) is
-kept at 0. When the sidecar could not read the wallet export, or the wallet's operations do not add
+kept at 0, whatever provider label the member gave it, unless they converted it to a manual one.
+That holds only while the snapshot no longer lists it: a listed account is synced again and stops
+being manual.
+When the sidecar could not read the wallet export, or the wallet's operations do not add
 up to its balance (`walletReconciled: false`), the subscription accounts with no loan yet are left
 as they were; a subscription whose project now has a loan is still adopted by it. The project key is
 the name lower-cased, letters, digits and single spaces only (the wallet's labels carry emoji the

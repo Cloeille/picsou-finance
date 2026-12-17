@@ -31,7 +31,6 @@
     "done": "Hecho",
     "labelColon": "{{label}}:",
     "errorTitle": "Error",
-    "skipToContent": "Skip to main content",
     "category": "Category",
     "notFound": "Elemento no encontrado.",
     "actionsFor": "Acciones para {{name}}",
@@ -43,28 +42,27 @@
     }
   },
   "nav": {
-    "dashboard": "Panel",
-    "dashboard.desc": "Resumen y patrimonio",
+    "dashboard": "Inicio",
     "accounts": "Cuentas",
-    "accounts.desc": "Saldos y transacciones",
     "goals": "Objetivos",
-    "goals.desc": "Sigue tu ahorro",
     "sync": "Sincronización",
     "settings": "Ajustes",
-    "settings.desc": "Preferencias y cuenta",
     "family": "Familia",
-    "family.desc": "Vista compartida",
     "account": "Mi cuenta",
     "managedProfile": "Perfil gestionado",
     "switchProfile": "Cambiar de perfil",
     "unknownProfile": "Perfil desconocido",
     "admin": "Administración",
     "analysis": "Análisis",
-    "analysis.desc": "Reparto y diversificación",
     "hideAmounts": "Ocultar importes",
     "showAmounts": "Mostrar importes",
-    "budget": "Budget",
-    "budget.desc": "Spending & cashflow"
+    "budget": "Presupuesto",
+    "main": "Navegación",
+    "household": "Hogar",
+    "more": "Más",
+    "tabBar": "Navegación principal",
+    "privacyShortcut": "Alt+Mayús+H",
+    "topBar": "Acceso rápido"
   },
   "auth": {
     "login": "Iniciar sesión",
@@ -113,19 +111,14 @@
     }
   },
   "dashboard": {
-    "title": "Panel",
-    "netWorth": "Patrimonio neto total",
+    "title": "Inicio",
+    "netWorth": "Patrimonio neto",
     "grossWorth": "Patrimonio bruto",
     "financialWorth": "Activos financieros",
     "syncAccounts": "Sincronizar cuentas",
-    "bankSyncFailed_one": "{{institution}} no se ha podido sincronizar.",
-    "bankSyncFailed_other": "{{count}} conexiones bancarias no se han podido sincronizar.",
-    "fixConnections": "Corregir conexiones",
     "invested": "Capital invertido",
     "marketsClosed": "Mercados cerrados — sin datos intradía disponibles",
     "noHistoryForRange": "Sin historial para este periodo",
-    "distribution": "Distribución",
-    "accountsLabel": "cuentas",
     "ranges": {
       "24H": "24H",
       "7D": "7D",
@@ -135,11 +128,15 @@
       "1Y": "1A",
       "ALL": "Todo"
     },
-    "allocation": "Asignación",
+    "allocation": {
+      "title": "Distribución",
+      "helpLabel": "Qué cuenta la distribución",
+      "help": "Tu patrimonio por familia de cuentas, como en Cuentas, sin deudas ni el dinero que has prestado. En modo Financiero cuenta las mismas cuentas que la cifra.",
+      "empty": "Sin activos en esta vista."
+    },
     "goals": "Objetivos",
     "goalsDescription": "Objetivos de ahorro activos",
     "noGoals": "Sin objetivos definidos",
-    "newGoal": "Nuevo objetivo",
     "achieved": "conseguido",
     "otherGoals_one": "{{count}} objetivo más",
     "otherGoals_other": "{{count}} objetivos más",
@@ -149,17 +146,9 @@
     "allHoldings": "Todo",
     "shares": "participaciones",
     "totalLiabilities": "Total de pasivos",
-    "totalAssets": "Total de activos",
-    "evolution": {
-      "net": "Evolución del patrimonio neto",
-      "gross": "Evolución de los activos brutos",
-      "financial": "Evolución de los activos financieros"
-    },
     "portfolioPerformance": "portfolio performance",
     "favouriteAccounts": "Cuentas favoritas",
     "liabilities": "Pasivos",
-    "monthlyPayment": "Cuota mensual",
-    "perMonthSuffix": "/mes",
     "loanParamsUnconfigured": "Parámetros no configurados",
     "amountDue": "Importe a pagar",
     "dueOn": "Vence el {{date}}",
@@ -175,7 +164,69 @@
       "1Y": "Últimos 12 meses",
       "ALL": "Todo el historial"
     },
-    "distributionTitle": "Distribución de cuentas"
+    "period": "Periodo",
+    "periods": {
+      "1M": "1M",
+      "3M": "3M",
+      "1Y": "1A",
+      "ALL": "Todo"
+    },
+    "periodChange": {
+      "1M": "en 1 mes",
+      "3M": "en 3 meses",
+      "1Y": "en 12 meses",
+      "ALL": "desde el inicio"
+    },
+    "amountShown": "Importe mostrado",
+    "modes": {
+      "net": "Neto",
+      "gross": "Bruto",
+      "financial": "Financiero"
+    },
+    "modeHelpLabel": "¿Qué incluye este importe?",
+    "modeHelp": "Neto: todo lo que tienes menos lo que debes. Bruto: sin restar las deudas. Financiero: el dinero invertido, SCPI incluidas, sin cuentas corrientes, inmuebles, metales preciosos, dinero prestado ni cuentas «Otros».",
+    "owned": "Tienes",
+    "owed": "Debes",
+    "repayments": "Cuotas de préstamos",
+    "perMonth": "{{amount}} al mes",
+    "todo": {
+      "title": "Pendiente",
+      "empty": "Nada pendiente. Todo está al día.",
+      "bank_one": "Volver a conectar {{institution}}",
+      "bank_other": "Volver a conectar {{count}} bancos",
+      "bankHint": "La última sincronización falló",
+      "review_one": "{{count}} movimiento por categorizar",
+      "review_other": "{{count}} movimientos por categorizar",
+      "reviewHint": "Para que tu presupuesto cuadre",
+      "card": "{{amount}} se cargarán el {{date}}",
+      "goal": "{{name}} se está retrasando",
+      "goalHint": "{{amount}} al mes para cumplir el plazo",
+      "goalHintNoAmount": "El plazo está en riesgo"
+    },
+    "month": {
+      "title": "Este mes",
+      "helpLabel": "Sobre este mes",
+      "help": "Ingresos y gastos de tu ciclo de presupuesto en curso. Las transferencias entre tus cuentas no cuentan.",
+      "in": "Ingresado",
+      "out": "Gastado",
+      "spentShare": "Parte de los ingresos ya gastada",
+      "left": "Te quedan {{amount}} en este ciclo.",
+      "over": "Has gastado {{amount}} más que tus ingresos en este ciclo.",
+      "empty": "Aún no hay movimientos en este ciclo.",
+      "error": "No se ha podido cargar el presupuesto de este mes."
+    },
+    "goalsCard": {
+      "all": "Ver todo",
+      "onTrack": "A tiempo",
+      "late": "Con retraso",
+      "progressLabel": "Progreso de {{name}}",
+      "progress": "{{current}} de {{target}}"
+    },
+    "debts": {
+      "repaidLabel": "Amortización de {{name}}",
+      "repaid": "{{share}} amortizado",
+      "repaidMonthly": "{{share}} amortizado · {{amount}} al mes"
+    }
   },
   "accounts": {
     "corumLifeOperation": {
@@ -215,6 +266,15 @@
     "lastSync": "Última sincronización",
     "lastValuation": "Última valoración",
     "viaProvider": "vía {{provider}}",
+    "shareBadge": "Tu parte: {{percent}}",
+    "borrowed": "Prestado",
+    "stillOwed": "Pendiente de pago",
+    "owedToYou": "Por cobrar",
+    "moreActions": "Más acciones",
+    "unrealisedGain": "Plusvalía latente",
+    "unrealisedLoss": "Minusvalía latente",
+    "unrealisedGainHelpLabel": "¿Qué es la plusvalía latente?",
+    "unrealisedGainHelp": "Cuánto valen sus inversiones por encima de lo que aportó desde el principio. Solo es suya cuando vende.",
     "holdings": "Posiciones",
     "transactions": "Transacciones",
     "noTransactions": "No hay transacciones en esta cuenta.",
@@ -302,8 +362,6 @@
     "snapshots": "Registros mensuales",
     "addSnapshot": "Guardar",
     "monthlyHistory": "Saldo a fin de mes",
-    "balanceHistory": "Evolución del saldo",
-    "pnl": "Ganancia",
     "filters": {
       "ALL": "Todo",
       "STOCKS": "Acciones y fondos",
@@ -314,11 +372,11 @@
       "REAL_ESTATE": "Inmobiliario",
       "RECEIVABLES": "Créditos",
       "DEBTS": "Deudas",
-      "OTHER": "Otros",
-      "more": "Más"
+      "OTHER": "Otros"
     },
     "showClosedLoans": "Mostrar préstamos cerrados",
     "hideClosedLoans": "Ocultar préstamos cerrados",
+    "allLoansClosed": "Todos sus préstamos están cerrados",
     "reorder": "Reordenar",
     "doneReordering": "Terminar",
     "moveUp": "Subir",
@@ -698,27 +756,13 @@
       "remainingHint": "Saldo restante (máximo por reembolso):"
     },
     "overview": {
-      "title": "Préstamos entre particulares",
-      "subtitle": "Quién debe qué y cómo van las devoluciones.",
-      "totalOutstanding": "Total pendiente",
-      "openLoans": "Préstamos en curso",
       "interestAccrued": "Intereses devengados",
-      "curveTitle": "Pendiente total en 12 meses",
-      "columns": {
-        "borrower": "Prestatario",
-        "remaining": "Pendiente",
-        "repaid": "Devuelto",
-        "status": "Estado",
-        "lastPayment": "Último pago",
-        "expectedBack": "Devolución prevista"
-      },
       "status": {
-        "closed": "Cerrado",
         "behind_one": "{{count}} cuota de retraso",
-        "behind_other": "{{count}} cuotas de retraso",
-        "onTime": "Al día",
-        "noPlan": "Sin plan"
-      }
+        "behind_other": "{{count}} cuotas de retraso"
+      },
+      "interestAccruedHelpLabel": "¿Qué son los intereses devengados?",
+      "interestAccruedHelp": "Los intereses que han generado sus préstamos y que aún no le han pagado."
     },
     "fromTransaction": {
       "action": "Crear un préstamo entre particulares",
@@ -766,6 +810,10 @@
       "simulation": "No se pudo calcular esta previsión.",
       "amount": "El importe debe ser mayor que cero.",
       "paidOn": "La fecha es obligatoria."
+    },
+    "row": {
+      "repaid": "{{pct}} devuelto",
+      "expectedBack": "devolución prevista el {{date}}"
     }
   },
   "scpi": {
@@ -803,11 +851,6 @@
     "edit": "Modificar",
     "save": "Guardar",
     "summary": {
-      "title": "Inversión inmobiliaria indirecta",
-      "gross": "Valor al reembolso",
-      "debt": "Crédito vinculado",
-      "net": "Neto",
-      "hint": "Fuera de la estimación por metro cuadrado. El precio de suscripción no entra en este total.",
       "incomplete": "Una participación sigue usando su último saldo conocido: falta el precio de reembolso."
     },
     "sync": {
@@ -2334,6 +2377,37 @@
     "disconnectSessionConfirm": "¿Desconectar esta sesión? Las cuentas ya importadas se conservan, pero dejarán de actualizarse automáticamente."
   },
   "settings": {
+    "install": {
+      "action": "Instalar Picsou",
+      "mobile": "Abre Picsou desde tu pantalla de inicio.",
+      "desktop": "Abre Picsou en su propia ventana.",
+      "https": "Abre Picsou con una dirección HTTPS cuyo certificado sea de confianza para este dispositivo y vuelve a intentarlo.",
+      "ios": [
+        "En Safari, toca <strong>Compartir</strong>.",
+        "Elige <strong>Añadir a pantalla de inicio</strong>.",
+        "Activa <strong>Abrir como app web</strong> si aparece la opción y toca <strong>Añadir</strong>."
+      ],
+      "android": [
+        "En Chrome, abre el menú <strong>Más</strong>.",
+        "Toca <strong>Instalar y crear acceso directo</strong> o <strong>Añadir a pantalla de inicio</strong>.",
+        "Elige <strong>Instalar</strong> y confirma."
+      ],
+      "edge": [
+        "Abre esta página en <strong>Microsoft Edge</strong>.",
+        "Haz clic en el icono de instalación de la barra de direcciones. También puedes abrir <strong>Más herramientas</strong> y luego <strong>Aplicaciones</strong> en el menú de Edge.",
+        "Elige <strong>Instalar</strong> y confirma."
+      ],
+      "chrome": [
+        "En Chrome, abre el menú <strong>Más</strong>.",
+        "Elige <strong>Enviar, guardar y compartir</strong> y luego <strong>Instalar página como aplicación</strong>.",
+        "Confirma con <strong>Instalar</strong>."
+      ],
+      "mac": [
+        "Abre esta página en <strong>Safari</strong>.",
+        "En el menú <strong>Archivo</strong>, elige <strong>Añadir al Dock</strong>.",
+        "Haz clic en <strong>Añadir</strong>."
+      ]
+    },
     "title": "Ajustes",
     "appearance": "Apariencia",
     "language": "Idioma",
@@ -3536,13 +3610,12 @@
       "equityShare": "El {{pct}} del inmueble es realmente tuyo"
     },
     "summary": {
-      "title": "Patrimonio inmobiliario",
-      "gross": "Bruto",
-      "debt": "Deuda",
-      "net": "Neto",
-      "gain": "Plusvalía",
-      "loanToValue": "Ratio de endeudamiento: {{pct}} del valor de los inmuebles",
-      "rentalIncome": "Ingresos por alquiler mensuales:"
+      "net": "Valor neto",
+      "debtShare": "{{pct}} del valor",
+      "netHelpLabel": "¿Qué es el valor neto?",
+      "netHelp": "Lo que es suyo: el valor de sus inmuebles menos el préstamo que queda por pagar.",
+      "gainHelp": "Cuánto valen sus inmuebles por encima de su precio de compra, gastos de adquisición incluidos. Solo es suya cuando vende.",
+      "monthlyRent": "Alquiler al mes"
     },
     "ownership": {
       "title": "Reparto de propiedad",
@@ -4112,9 +4185,9 @@
     "projectionFullYear": "Full year estimate",
     "projectionNextCapitalization": "Next capitalization",
     "projectionDisclaimer": "This is an estimate. The bank's annual credit is authoritative.",
-    "suggestionsBanner_one": "{{count}} savings account to configure",
-    "suggestionsBanner_other": "{{count}} savings accounts to configure",
-    "configureSavings": "Configure"
+    "suggestionsBanner_one": "{{count}} cuenta de ahorro por configurar",
+    "suggestionsBanner_other": "{{count}} cuentas de ahorro por configurar",
+    "configureSavings": "Configurar"
   },
   "activation": {
     "title": "Activa tu cuenta",
@@ -4183,10 +4256,10 @@
     "checkUpdates": "Buscar actualizaciones",
     "howToUpdate": "Cómo actualizar",
     "updateInstructions": "Para actualizar tu instancia de Docker, ejecuta:",
-    "copied": "Copiado",
-    "copy": "Copiar",
-    "cardTitle": "Descubre Picsou {{version}}",
-    "seeMore": "Ver todo en GitHub"
+    "seeMore": "Ver todo en GitHub",
+    "cardLabel": "Novedades · {{version}}",
+    "readMore": "Leer más",
+    "dismiss": "Ocultar hasta la próxima versión"
   },
   "desktop": {
     "unavailable": "No en la app de escritorio",

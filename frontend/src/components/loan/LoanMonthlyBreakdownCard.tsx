@@ -24,8 +24,9 @@ export function LoanMonthlyBreakdownCard({ summary }: LoanMonthlyBreakdownCardPr
           <CurrencyDisplay value={summary.monthlyPayment} className="text-base font-semibold" />
         </CardTitle>
       </CardHeader>
-      <CardContent>
-        <div className="flex flex-col gap-3 md:flex-row md:gap-6">
+      {/* One row per share until the card can hold the three side by side (30rem). */}
+      <CardContent className="@container">
+        <div className="flex flex-col gap-3 @[30rem]:flex-row @[30rem]:gap-6">
           {items.map(item => (
             <div key={item.label} className="flex items-center gap-2 flex-1 min-w-0">
               <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${item.color}`} />
