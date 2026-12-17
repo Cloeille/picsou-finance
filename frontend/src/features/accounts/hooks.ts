@@ -693,15 +693,6 @@ export function useRealEstateSummary(enabled: boolean = true) {
   })
 }
 
-export function usePropertyValuations(accountId: number, enabled: boolean = true) {
-  return useQuery({
-    queryKey: ['real-estate', accountId, 'valuations'],
-    queryFn: () => realEstateApi.valuations(accountId),
-    staleTime: QUERY_STALE_TIMES.realEstate,
-    enabled: enabled && isValidAccountId(accountId),
-  })
-}
-
 /**
  * Triggers a fresh estimate.
  *

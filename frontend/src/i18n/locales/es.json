@@ -824,7 +824,6 @@
     "shareCount": "Número de participaciones",
     "subscriptionPrice": "Precio de suscripción",
     "withdrawalPrice": "Precio de reembolso",
-    "withdrawalValue": "Valor al precio de reembolso",
     "subscriptionHint": "Se muestra junto al saldo, nunca como saldo. Las comisiones de entrada están en este precio.",
     "corumFundCode": "Código de fondo CORUM",
     "corumFundHint": "Opcional. La sincronización CORUM vincula sus fondos por sí sola; escriba un código solo para forzar una vinculación.",
@@ -845,7 +844,6 @@
     "isin": "ISIN",
     "incomplete": "Falta el precio de reembolso: se conserva el saldo anterior.",
     "position": "Posición",
-    "edit": "Modificar",
     "save": "Guardar",
     "summary": {
       "incomplete": "Una participación sigue usando su último saldo conocido: falta el precio de reembolso."
@@ -878,7 +876,9 @@
     "seenFund": "Fondo encontrado por una sincronización",
     "seenFundNone": "Ninguno — entrada manual",
     "seenFundHint": "Rellena el nombre y el código del fondo, para que la próxima sincronización actualice esta cuenta.",
-    "seenFundIgnored": "ignorado — elegirlo lo vuelve a sincronizar"
+    "seenFundIgnored": "ignorado — elegirlo lo vuelve a sincronizar",
+    "editPosition": "Editar la posición",
+    "annualDistributionPerShare": "Distribución anual por participación"
   },
   "debt": {
     "borrowedAmount": "Importe prestado",
@@ -3559,9 +3559,12 @@
     "details": {
       "title": "Características",
       "costBasis": "Coste total",
-      "currentValue": "Valor actual",
-      "gain": "Plusvalía",
-      "coOwnedNote": "Posees el {{percent}} de este inmueble. Los totales solo cuentan tu parte."
+      "coOwnedNote": "Posees el {{percent}} de este inmueble. Los totales solo cuentan tu parte.",
+      "yourShare": "Su parte",
+      "gainHelp": "Cuánto vale el inmueble por encima de su precio de compra, gastos de adquisición incluidos. Solo es suya cuando vende.",
+      "netHelp": "Lo que es suyo: el valor del inmueble menos el préstamo que queda por pagar.",
+      "surfaceArea": "Superficie habitable",
+      "edit": "Editar las características"
     },
     "valuation": {
       "title": "Valoración",
@@ -3596,14 +3599,13 @@
         "GEOCODING_FAILED": "No se pudo localizar la dirección. Revísala e inténtalo de nuevo.",
         "NO_COMPARABLE_DATA": "No hay transacciones comparables en este municipio.",
         "PROVIDER_UNAVAILABLE": "El servicio de datos no está disponible temporalmente. Se conserva el valor anterior."
-      }
+      },
+      "lastValued": "Última estimación el {{date}}",
+      "applied": "El valor del inmueble se ha actualizado."
     },
     "financing": {
       "title": "Financiación",
-      "gross": "Valor bruto",
-      "debt": "Capital pendiente",
-      "net": "Valor neto",
-      "equityShare": "El {{pct}} del inmueble es realmente tuyo"
+      "until": "hasta {{date}}"
     },
     "summary": {
       "net": "Valor neto",
@@ -3615,15 +3617,12 @@
     },
     "ownership": {
       "title": "Reparto de propiedad",
+      "edit": "Editar el reparto",
       "hint": "Indica la parte de cada miembro. Cada uno solo cuenta su parte en su patrimonio.",
       "total": "Total asignado",
       "overAllocated": "La suma supera el 100 %.",
       "unassigned": "El {{percent}} no está asignado a nadie: esa parte se considera fuera de Picsou y no cuenta en el patrimonio de nadie.",
       "saveError": "No se pudo guardar el reparto"
-    },
-    "chart": {
-      "title": "Evolución de la estimación",
-      "costBasis": "Coste total"
     },
     "adjustments": {
       "NO_ELEVATOR": "Planta alta sin ascensor",
@@ -3662,7 +3661,8 @@
       "feesHint": "Los gastos forman el coste total: la plusvalía se mide sobre ese total, no solo sobre el precio de compra.",
       "notEstimable": "Este tipo de inmueble no tiene un precio por m² fiable; su valor se introduce manualmente.",
       "error": "No se pudo crear el inmueble"
-    }
+    },
+    "estimatedValue": "Valor estimado"
   },
   "export": {
     "sheet": {

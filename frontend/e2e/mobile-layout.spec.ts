@@ -48,6 +48,10 @@ const PAGES = [
   ['/settings/family', 'Sélectionner'],
   ['/analysis', 'Score de composition'],
   ['/accounts/2', 'Ajouter'],
+  // A property's characteristics, two to a row, and its address on one of its own.
+  ['/accounts/11', 'Caractéristiques'],
+  // An SCPI's position, whose labels wrap in a phone's half column.
+  ['/accounts/13', 'Distribution annuelle par part'],
   ['/goals', 'Apport immobilier'],
   ['/goals/1/calendar', 'Voyage au Japon'],
 ] as const

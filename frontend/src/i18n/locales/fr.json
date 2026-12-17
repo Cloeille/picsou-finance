@@ -837,7 +837,6 @@
     "shareCount": "Nombre de parts",
     "subscriptionPrice": "Prix de souscription",
     "withdrawalPrice": "Prix de retrait",
-    "withdrawalValue": "Valeur au prix de retrait",
     "subscriptionHint": "Le prix de souscription inclut les frais d'entrée et reste affiché à titre informatif.",
     "corumFundCode": "Code fonds CORUM",
     "corumFundHint": "Facultatif. La synchronisation CORUM rattache ses fonds d'elle-même ; ne saisissez un code que pour forcer un rattachement.",
@@ -858,7 +857,6 @@
     "isin": "ISIN",
     "incomplete": "Le prix de retrait est manquant : le solde précédent est conservé.",
     "position": "Position",
-    "edit": "Modifier",
     "save": "Enregistrer",
     "summary": {
       "incomplete": "Une part utilise encore son dernier solde connu : le prix de retrait manque."
@@ -891,7 +889,9 @@
     "seenFund": "Fonds trouvé par une synchronisation",
     "seenFundNone": "Aucun (saisie manuelle)",
     "seenFundHint": "Remplit le nom et le code du fonds, pour que la prochaine synchronisation mette ce compte à jour.",
-    "seenFundIgnored": "ignoré (le sélectionner le resynchronise)"
+    "seenFundIgnored": "ignoré (le sélectionner le resynchronise)",
+    "editPosition": "Modifier la position",
+    "annualDistributionPerShare": "Distribution annuelle par part"
   },
   "debt": {
     "borrowedAmount": "Montant emprunté",
@@ -3943,9 +3943,12 @@
     "details": {
       "title": "Caractéristiques",
       "costBasis": "Prix de revient",
-      "currentValue": "Valeur actuelle",
-      "gain": "Plus-value",
-      "coOwnedNote": "Vous détenez {{percent}} de ce bien. Les totaux ne comptent que votre part."
+      "coOwnedNote": "Vous détenez {{percent}} de ce bien. Les totaux ne comptent que votre part.",
+      "yourShare": "Votre part",
+      "gainHelp": "Ce que le bien vaut de plus que son prix d'achat, frais d'acquisition compris. Elle ne vous est acquise qu'à la vente.",
+      "netHelp": "Ce qui vous revient : la valeur du bien moins le crédit qu'il reste à rembourser.",
+      "surfaceArea": "Surface habitable",
+      "edit": "Modifier les caractéristiques"
     },
     "valuation": {
       "title": "Estimation",
@@ -3980,14 +3983,13 @@
         "GEOCODING_FAILED": "L'adresse n'a pas pu être localisée. Vérifiez-la puis réessayez.",
         "NO_COMPARABLE_DATA": "Aucune transaction comparable dans cette commune.",
         "PROVIDER_UNAVAILABLE": "Le service de données est momentanément indisponible. La valeur précédente est conservée."
-      }
+      },
+      "lastValued": "Dernière estimation le {{date}}",
+      "applied": "La valeur du bien a été mise à jour."
     },
     "financing": {
       "title": "Financement",
-      "gross": "Valeur brute",
-      "debt": "Capital restant dû",
-      "net": "Valeur nette",
-      "equityShare": "{{pct}} du bien vous appartient réellement"
+      "until": "jusqu'en {{date}}"
     },
     "summary": {
       "net": "Valeur nette",
@@ -3999,15 +4001,12 @@
     },
     "ownership": {
       "title": "Répartition",
+      "edit": "Modifier la répartition",
       "hint": "Indiquez la part détenue par chaque membre. Chacun ne compte que sa part dans son patrimoine.",
       "total": "Total réparti",
       "overAllocated": "La somme dépasse 100 %.",
       "unassigned": "{{percent}} ne sont attribués à aucun membre : cette part est considérée comme détenue hors de Picsou et n'entre dans le patrimoine de personne.",
       "saveError": "Impossible d'enregistrer la répartition"
-    },
-    "chart": {
-      "title": "Évolution de l'estimation",
-      "costBasis": "Prix de revient"
     },
     "adjustments": {
       "NO_ELEVATOR": "Étage élevé sans ascenseur",
@@ -4046,7 +4045,8 @@
       "feesHint": "Les frais servent à calculer le prix de revient : la plus-value est mesurée par rapport à ce total, pas au seul prix d'achat.",
       "notEstimable": "Ce type de bien n'a pas de prix au m² fiable : sa valeur restera saisie manuellement.",
       "error": "Impossible de créer le bien"
-    }
+    },
+    "estimatedValue": "Valeur estimée"
   },
   "export": {
     "sheet": {

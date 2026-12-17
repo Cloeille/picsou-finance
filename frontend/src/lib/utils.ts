@@ -287,6 +287,14 @@ export function formatPercent(
   }).format(points / 100))
 }
 
+/**
+ * An ownership share: "50 %", "33,3 %". Shares are mostly whole, and "100,0 %" read as a measured
+ * figure rather than as "all of it": the decimal is written only when there is one.
+ */
+export function formatShare(points: number, locale = getLocale()): string {
+  return formatPercent(points, { fractionDigits: Number.isInteger(points) ? 0 : 1 }, locale)
+}
+
 /** A plain decimal at a fixed precision, with the locale's separator. */
 export function formatDecimal(value: number, fractionDigits: number, locale = getLocale()): string {
   return withDrawableSpaces(getCachedNumberFormat(locale, `dec:${fractionDigits}`, {

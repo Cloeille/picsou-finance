@@ -71,9 +71,15 @@ Daily snapshot job (unchanged) picks up the new balance -> gain curve for free
   `type === 'REAL_ESTATE'`
 - `components/property/PropertyMetadataForm.tsx` — RHF + zod, five sections
 - `components/property/AddressAutocomplete.tsx` — debounced, proxied through the backend
-- `components/property/PropertyValuationCard.tsx` — estimate, band, method disclosure
-- `components/property/PropertyValuationChart.tsx` — value over time vs cost basis
-- `components/property/PropertyFinancingCard.tsx` — linked loans and equity
+- `components/property/PropertyValuationCard.tsx` — how the value is obtained (manual, or the
+  last estimate's date and confidence), "Re-estimate", then the new estimate's band, details and
+  method; an estimate the server applied is announced, not shown again under the page's figure
+- `components/property/PropertyFinancingCard.tsx` — the linked loans, each a link; a balance
+  only when there are several
+- `pages/accounts/account-facts.ts` (`propertyFacts`) — the property page's figures under its
+  estimated value, from its summary line: the gain, still owed, net value, rent, a co-owned share.
+  The page draws one curve, the account's balance history; the chart of monthly valuations
+  against the cost basis drew the same estimate a second time and is gone
 - `pages/accounts/summary-facts.ts` (`realEstateFacts`) — the roll-up, as figures under the
   Accounts page's Real estate total: still owed and its share of the value, net value, the gain
   over the purchase price, the monthly rent (see
@@ -213,7 +219,11 @@ account card (see [accounts-overview.md](./accounts-overview.md#account-card-ana
   rolls back only that property's transaction while the others commit
 - `RealEstateSummaryServiceTest` — gross/net, multiple loans, divergent property/loan shares
 - `RealEstateValuationMigrationTest` — Testcontainers; existing properties survive V66
-- `PropertyValuationCard.test.tsx` — status rendering, manual mode, method disclosure
+- `PropertyValuationCard.test.tsx` — the last estimate's date and confidence without the value,
+  an applied estimate announced rather than repeated, one not applied shown to compare, status
+  rendering, manual mode, method disclosure
+- `account-facts.test.ts` (`propertyFacts`) — the facts without the value, a co-owned share and its
+  note, no gain without a purchase price
 
 ## Links
 

@@ -1,8 +1,8 @@
 import type { TFunction } from 'i18next'
 import type { MoneyFormatter } from '@/lib/money'
-import { formatNumber, getCachedDateTimeFormat, toDate } from '@/lib/utils'
+import { formatNumber, formatPercent, formatShare, getCachedDateTimeFormat, toDate } from '@/lib/utils'
 import { euroFundLabelKey, hasSyncedEuroFund } from '@/features/accounts/euro-fund'
-import type { Account } from '@/types/api'
+import type { Account, RealEstatePropertyLine } from '@/types/api'
 import type { SummaryFact } from './AccountsSummaryCard'
 import { gainFact } from './summary-facts'
 import type { MonthFlows } from './account-template'
@@ -110,4 +110,55 @@ export function cardFacts(
     facts.push({ id: 'miles', label: t('accounts.amex.miles'), value: money.quantity(formatNumber(account.rewardPoints, locale)) })
   }
   return facts
+}
+
+/**
+ * Under a property's estimated value: what it gained over its cost, what is still owed on it and
+ * what is left once that is repaid, then the rent. They come from the real-estate summary's line,
+ * which counts the member's share in euros, as the Accounts page's real-estate total does: so a
+ * co-owned property also says what the share is worth, and the footnote says the figures are it.
+ * The account's own balance, the figure above, is the whole property's.
+ *
+ * The line's gross value is not repeated when the property is held in full: it is the figure.
+ */
+export function propertyFacts(
+  line: RealEstatePropertyLine | undefined,
+  t: TFunction,
+  money: MoneyFormatter,
+): { facts: SummaryFact[]; footnote?: string } {
+  if (!line) return { facts: [] }
+  const facts: SummaryFact[] = []
+  const coOwned = line.sharePercent < 100
+  if (coOwned) {
+    facts.push({ id: 'share', label: t('property.details.yourShare'), value: money.amount(line.grossValue) })
+  }
+  // No purchase price, no gain: the server's gain would then be the whole value.
+  if (line.costBasis > 0) {
+    const amount = line.unrealizedGain
+    facts.push(gainFact({ amount, percent: (amount / line.costBasis) * 100 }, t, money, 'property.details.gainHelp'))
+  }
+  if (line.outstandingDebt > 0) {
+    facts.push({
+      id: 'debt',
+      label: t('accounts.stillOwed'),
+      value: money.amount(line.outstandingDebt),
+      detail:
+        line.grossValue > 0
+          ? t('property.summary.debtShare', { pct: formatPercent((line.outstandingDebt / line.grossValue) * 100, { fractionDigits: 0 }) })
+          : undefined,
+    })
+    facts.push({
+      id: 'equity',
+      label: t('property.summary.net'),
+      value: money.amount(line.netValue),
+      help: { label: t('property.summary.netHelpLabel'), content: t('property.details.netHelp') },
+    })
+  }
+  if (line.rentalIncome != null && line.rentalIncome > 0) {
+    facts.push({ id: 'rent', label: t('property.summary.monthlyRent'), value: money.amount(line.rentalIncome) })
+  }
+  return {
+    facts,
+    footnote: coOwned ? t('property.details.coOwnedNote', { percent: formatShare(line.sharePercent) }) : undefined,
+  }
 }

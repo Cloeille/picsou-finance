@@ -1,6 +1,6 @@
 # Feature: Ownership shares
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -53,7 +53,9 @@ PUT /accounts/{id}/ownership
 - `backend-rs/src/accounts/ownership.rs`, `backend-rs/src/accounts/ownership.rs`
 - Weighted consumers: `backend-rs/src/accounts/dashboard.rs`, `backend-rs/src/accounts/meta.rs` (`loan_summary`),
   `backend-rs/src/accounts/history.rs`, `backend-rs/src/family/view.rs`, `backend-rs/src/wealth/goals/`
-- `components/property/OwnershipEditor.tsx`
+- `components/property/OwnershipEditor.tsx` — the split read on the page (each holder and their
+  share, what nobody in Picsou holds); "Edit", for the owner, opens it in a dialog with its own
+  Save. The form used to sit open on the page, disabled for a co-owner
 - `pages/accounts/AccountDetailPage.tsx` — the loan account sheet carries the same editor next to the loan section (not inside it), so a mortgage split stays editable without debt details, for owners and co-owners (issues #354, #550)
 
 ## Technical choices
@@ -134,6 +136,9 @@ PUT /accounts/{id}/ownership
   trap it was written around — a `replace` that ran earlier in the same context leaves the
   owner loaded, so the association resolves to that managed instance and the proxy never
   appears; only a cold context (every HTTP request) reproduces the failure
+- `OwnershipEditor.test.tsx` — the split read without a Save of its own, changed in a dialog that
+  sends only the holders and closes once saved, a split over 100 % refused with its reason, a
+  co-owner given nothing to change
 - `RealEstateSummaryServiceTest` — divergent property/loan shares, and loan shares resolved in
   one query per property
 - `FamilyViewServiceTest` / `GoalServiceTest` — shares resolved in a single batch call

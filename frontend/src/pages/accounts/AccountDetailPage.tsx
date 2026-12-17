@@ -6,7 +6,7 @@ import {
   useAccount, useAccounts, useAccountDeletionImpact, useAccountHistory, useHoldingsWithLivePrices, useAccountPositions,
   useAccountTransactions, useAddTransaction, useDeleteTransaction,
   useUpdateTransaction, useUpdateHolding, useDeleteHolding, useImportTRTransactions,
-  useUpdateAccount, useDeleteAccount, useUpdateDebtMetadata, holdingToPortfolioLine,
+  useUpdateAccount, useDeleteAccount, useUpdateDebtMetadata, useRealEstateSummary, holdingToPortfolioLine,
 } from '@/features/accounts/hooks'
 import { useCategories, useCategorize, useMerchantLogoUrl } from '@/features/budget/hooks'
 import { useHistory } from '@/features/history/hooks'
@@ -59,7 +59,7 @@ import { accountTypeLabelKey, CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, INVESTM
 import type { AccountRequest, HoldingResponse, Transaction } from '@/types/api'
 import { AccountsSummaryCard, type SummaryFact } from './AccountsSummaryCard'
 import { accountTemplate, drawsBalanceCurve, monthFlows } from './account-template'
-import { cardFacts, investmentFacts, monthFlowFacts, nativeBalanceFact } from './account-facts'
+import { cardFacts, investmentFacts, monthFlowFacts, nativeBalanceFact, propertyFacts } from './account-facts'
 
 /**
  * One account's page, laid out by what the account is (`accountTemplate`). A current account or
@@ -109,6 +109,10 @@ export function AccountDetailPage() {
   // The whole history, as on the Accounts page: the card's period then filters what is loaded.
   const { data: pnlData, isLoading: isPnlLoading } = useHistory(hasValidAccountId ? [accountId] : [], 1200)
   const pinItem = usePinToDashboardItem({ id: accountId, dashboardPinned: account?.dashboardPinned })
+  // A property's figures under its value are its line of the real-estate summary: the share and
+  // the loans weighed the same way as on the Accounts page. Its section reads the same query.
+  const { data: realEstate } = useRealEstateSummary(account?.type === 'REAL_ESTATE')
+  const propertyLine = realEstate?.properties.find(p => p.accountId === account?.id)
   const { data: savingsSuggestions } = useSavingsSuggestions()
   const { data: categories } = useCategories()
   const categorizeMutation = useCategorize()
@@ -293,10 +297,12 @@ export function AccountDetailPage() {
   const isLoan = template === 'loan'
   const isPeerLoan = template === 'peerLoan'
   const isRealEstate = template === 'property'
-  // A loan, a loan to a relative and a property lead with their own section, which holds their
-  // figures and their one curve: a balance card above it repeated the amount and called a house's
-  // value a balance. Their transactions and monthly statements say nothing about them either.
-  const leadsWithSection = isLoan || isPeerLoan || isRealEstate
+  // A loan and a loan to a relative lead with their own section, which holds their figures and
+  // their one curve: a balance card above it repeated the amount. Their transactions and monthly
+  // statements say nothing about them either.
+  const leadsWithSection = isLoan || isPeerLoan
+  // A house has no ledger worth reading: what moves its value is the estimate, not transactions.
+  const hasLedger = !leadsWithSection && !isRealEstate
   const canStartPeerLoan = account ? CASH_ACCOUNT_TYPES.includes(account.type) : false
   // A freshly bank-synced livret is typed CHECKING until configured, so also surface the
   // section when it already has a config or the detector flagged it as a savings candidate.
@@ -328,6 +334,12 @@ export function AccountDetailPage() {
   const summary = (() => {
     if (!account || !template || leadsWithSection) return null
     const native = nativeBalanceFact(account, referenceCurrency, t, money)
+    if (template === 'property') {
+      // The estimate leads, under its own name: "balance" called a house's value what a bank
+      // account holds. Its curve is the only one on the page.
+      const { facts, footnote } = propertyFacts(propertyLine, t, money)
+      return { label: t('property.estimatedValue'), value: displayBalance, facts: [...facts, ...native], footnote, showsCurve: true }
+    }
     if (template === 'card') {
       // What the card owes reads as a positive amount, as the Accounts page's debts do.
       return {
@@ -361,10 +373,10 @@ export function AccountDetailPage() {
     return { label: t('accounts.balance'), value: displayBalance, facts: [...flows, ...native], showsCurve }
   })()
 
-  // An account's own ledger: the property's, the loans' are left out (see `leadsWithSection`).
+  // An account's own ledger: the property's, the loans' are left out (see `hasLedger`).
   // Keyed on the account: this route reuses the page across :id, and the months shown and the
   // search must not carry from one account to the next.
-  const transactionsCard = (inTab: boolean) => account && !leadsWithSection && transactions && (
+  const transactionsCard = (inTab: boolean) => account && hasLedger && transactions && (
     <>
       <input
         type="file"
@@ -484,6 +496,7 @@ export function AccountDetailPage() {
           value={summary.value}
           history={valueHistory}
           facts={summary.facts}
+          footnote={'footnote' in summary ? summary.footnote : undefined}
           showsCurve={summary.showsCurve}
           now={now}
         />

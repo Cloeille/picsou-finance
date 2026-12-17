@@ -824,7 +824,6 @@
     "shareCount": "Anzahl der Anteile",
     "subscriptionPrice": "Ausgabepreis",
     "withdrawalPrice": "Rücknahmepreis",
-    "withdrawalValue": "Wert zum Rücknahmepreis",
     "subscriptionHint": "Neben dem Saldo angezeigt, nie als Saldo. Die Einstiegsgebühren stecken in diesem Preis.",
     "corumFundCode": "CORUM-Fondscode",
     "corumFundHint": "Optional. Die CORUM-Synchronisierung verknüpft ihre Fonds selbst; geben Sie einen Code nur ein, um eine Verknüpfung zu erzwingen.",
@@ -845,7 +844,6 @@
     "isin": "ISIN",
     "incomplete": "Rücknahmepreis fehlt: der bisherige Saldo bleibt.",
     "position": "Position",
-    "edit": "Bearbeiten",
     "save": "Speichern",
     "summary": {
       "incomplete": "Ein Anteil nutzt noch den letzten bekannten Saldo: der Rücknahmepreis fehlt."
@@ -878,7 +876,9 @@
     "seenFund": "Von einer Synchronisierung gefundener Fonds",
     "seenFundNone": "Keiner — manuelle Eingabe",
     "seenFundHint": "Füllt Name und Fondscode aus, damit die nächste Synchronisierung dieses Konto aktualisiert.",
-    "seenFundIgnored": "ignoriert — Auswahl synchronisiert ihn wieder"
+    "seenFundIgnored": "ignoriert — Auswahl synchronisiert ihn wieder",
+    "editPosition": "Position bearbeiten",
+    "annualDistributionPerShare": "Jährliche Ausschüttung je Anteil"
   },
   "debt": {
     "borrowedAmount": "Kreditsumme",
@@ -3559,9 +3559,12 @@
     "details": {
       "title": "Merkmale",
       "costBasis": "Gesamtkosten",
-      "currentValue": "Aktueller Wert",
-      "gain": "Wertzuwachs",
-      "coOwnedNote": "Sie halten {{percent}} dieses Objekts. Summen zählen nur Ihren Anteil."
+      "coOwnedNote": "Sie halten {{percent}} dieses Objekts. Summen zählen nur Ihren Anteil.",
+      "yourShare": "Ihr Anteil",
+      "gainHelp": "Um wie viel die Immobilie mehr wert ist als ihr Kaufpreis, Erwerbsnebenkosten eingeschlossen. Er gehört Ihnen erst beim Verkauf.",
+      "netHelp": "Was Ihnen gehört: der Wert der Immobilie abzüglich des noch zu tilgenden Kredits.",
+      "surfaceArea": "Wohnfläche",
+      "edit": "Merkmale bearbeiten"
     },
     "valuation": {
       "title": "Bewertung",
@@ -3596,14 +3599,13 @@
         "GEOCODING_FAILED": "Die Adresse konnte nicht lokalisiert werden. Bitte prüfen und erneut versuchen.",
         "NO_COMPARABLE_DATA": "Keine vergleichbaren Transaktionen in dieser Gemeinde.",
         "PROVIDER_UNAVAILABLE": "Der Datendienst ist vorübergehend nicht erreichbar. Der bisherige Wert bleibt erhalten."
-      }
+      },
+      "lastValued": "Zuletzt geschätzt am {{date}}",
+      "applied": "Der Wert der Immobilie wurde aktualisiert."
     },
     "financing": {
       "title": "Finanzierung",
-      "gross": "Bruttowert",
-      "debt": "Restschuld",
-      "net": "Nettowert",
-      "equityShare": "{{pct}} des Objekts gehören Ihnen tatsächlich"
+      "until": "bis {{date}}"
     },
     "summary": {
       "net": "Nettowert",
@@ -3615,15 +3617,12 @@
     },
     "ownership": {
       "title": "Eigentumsanteile",
+      "edit": "Aufteilung bearbeiten",
       "hint": "Anteil je Mitglied festlegen. Jeder zählt nur seinen eigenen Anteil zum Vermögen.",
       "total": "Zugewiesen",
       "overAllocated": "Die Summe übersteigt 100 %.",
       "unassigned": "{{percent}} sind niemandem zugewiesen: Dieser Anteil liegt außerhalb von Picsou und zählt zu keinem Vermögen.",
       "saveError": "Aufteilung konnte nicht gespeichert werden"
-    },
-    "chart": {
-      "title": "Wertentwicklung der Schätzung",
-      "costBasis": "Gesamtkosten"
     },
     "adjustments": {
       "NO_ELEVATOR": "Hohe Etage ohne Aufzug",
@@ -3662,7 +3661,8 @@
       "feesHint": "Die Nebenkosten ergeben die Gesamtkosten: Der Wertzuwachs wird daran gemessen, nicht nur am Kaufpreis.",
       "notEstimable": "Für diese Objektart gibt es keinen verlässlichen Quadratmeterpreis; der Wert bleibt manuell.",
       "error": "Immobilie konnte nicht angelegt werden"
-    }
+    },
+    "estimatedValue": "Geschätzter Wert"
   },
   "export": {
     "sheet": {

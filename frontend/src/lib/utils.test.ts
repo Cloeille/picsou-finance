@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
+  formatShare,
   ageAt,
   cn,
   deriveMonogram,
@@ -63,6 +64,13 @@ describe('formatDate', () => {
       // rather than a parsing artefact — the date-only rule must not swallow it.
       expect(formatDate('2026-07-31T02:00:00Z', 'fr-FR', 'iso')).toBe('30-07-2026')
     })
+  })
+})
+
+describe('formatShare', () => {
+  it('writes a whole share without a decimal and keeps one that has it', () => {
+    expect(formatShare(100, 'fr-FR')).toBe('100\u00a0%')
+    expect(formatShare(33.3, 'fr-FR')).toBe('33,3\u00a0%')
   })
 })
 
