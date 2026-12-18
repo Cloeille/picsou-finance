@@ -46,6 +46,14 @@ The WebSocket does not go through the HTTP middleware that checks the key (Starl
 
 Cookie values, account tokens, URL query strings and payloads are never logged. A cookie value appears nowhere but in the `sessionState` handed to the backend.
 
+**The view in Picsou.** `RemoteBrowserView` fills the window under a title bar that holds the
+instruction on up to two lines and Cancel. Under the screen, a text field forwards the phone
+keyboard's keys and five keys (scroll up and down, backspace, tab, enter) send what a soft keyboard
+lacks; pressing one leaves the focus in the field so the keyboard stays open. The field stays empty:
+typed text is forwarded at once, and only an IME composition stays in it until it ends, then is sent
+once. While there is no picture (connecting, or waiting to retry) the state shows over the black
+screen, because the bar under it has a fixed height counted once to size the screen.
+
 ### Known limits
 
 - **One live attempt per member.** A second start for the same profile cancels the first. At most 1 attempt at once across the sidecar (`MAX_LIVE_ATTEMPTS`): each one is an Xvnc plus a Firefox (about 500 MB) and the container is limited to 1g (Compose) / 1Gi (Helm), so two would not fit. A second member who starts while another login is open gets a 503 and retries.

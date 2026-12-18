@@ -1,59 +1,132 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
+import { Icon } from '@astryxdesign/core/Icon'
+import { MoreMenu } from '@astryxdesign/core/MoreMenu'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { PencilSimple, Trash } from '@phosphor-icons/react'
 import { useDeleteGoal, useGoal } from '@/features/goals/hooks'
 import { useHistory } from '@/features/history/hooks'
-import { GoalCalendarSection } from './GoalCalendarPage'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ErrorState } from '@/components/shared/ErrorState'
-import { NetWorthChart } from '@/components/shared/NetWorthChart'
 import { PageHeader } from '@/components/shared/PageHeader'
-import { type TimeRange } from '@/components/shared/TimeRangeSelector'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { Skeleton } from '@/components/ui/skeleton'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ValueChart, type ValuePoint } from '@/components/shared/ValueChart'
+import { useMoney } from '@/hooks/use-money'
 import { buildBackState } from '@/lib/back-navigation'
 import { formatApiError, getErrorStatus } from '@/lib/errors'
-import { formatPercent, toDate } from '@/lib/utils'
-import { DotsThree, PencilSimple, Trash } from '@phosphor-icons/react'
+import { toDate, toLocalIsoDate } from '@/lib/utils'
+import { GoalStateLabel, RecurringPlanSummary, SavingsGoalSummary } from './GoalCards'
+import { GoalMonthsSection } from './GoalMonths'
+import { goalOutlook } from './goal-months'
+import { planSchedule, planStatus, savingsGoalState } from './plan-math'
+import { useMonthFormat } from './use-month-format'
+import type { GoalProgress } from '@/types/api'
 
-type GoalDetailTab = 'overview' | 'calendar'
-
-const GOAL_HISTORY_RANGES: TimeRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
-
-interface GoalDetailPageProps {
-  initialTab?: GoalDetailTab
+/** Local midnight of a `YYYY-MM` month's first day, in epoch ms. */
+function monthStartMs(yearMonth: string): number {
+  return toDate(`${yearMonth}-01`).getTime()
 }
 
-export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps) {
+/**
+ * The points of a goal's curve: the linked accounts' balance from the goal's first month, then,
+ * for a savings target still running, today's balance carried on at the last three months' pace
+ * to the deadline. The deadline gets a point even without a forecast, so the axis shows the time
+ * left. Today's point carries the balance the page states above the chart, so the curve ends on it.
+ */
+function goalPoints(
+  goal: GoalProgress,
+  history: readonly { date: string; total: number }[],
+  startMonth: string,
+  todayMs: number,
+  forecast: boolean,
+): ValuePoint[] {
+  const startMs = monthStartMs(startMonth)
+  const points: ValuePoint[] = history
+    .map((point) => ({ t: toDate(point.date).getTime(), total: point.total }))
+    .filter((point) => point.t >= startMs)
+  if (points.length === 0) return points
+  const last = points[points.length - 1]
+  if (last.t < todayMs) points.push({ t: todayMs, total: goal.currentTotal })
+  const deadlineMs = goal.deadline ? toDate(goal.deadline).getTime() : null
+  if (deadlineMs == null || deadlineMs <= todayMs) return points
+  if (forecast && goal.avgMonthlyContribution != null) {
+    const now = points[points.length - 1]
+    now.forecast = now.total
+    points.push({ t: deadlineMs, total: null, forecast: (now.total ?? 0) + goal.avgMonthlyContribution * Math.max(goal.monthsLeft, 0) })
+  } else {
+    points.push({ t: deadlineMs, total: null })
+  }
+  return points
+}
+
+/** The accounts a goal adds up, each opening its own page. */
+function IncludedAccounts({ goal }: { goal: GoalProgress }) {
+  const { t } = useTranslation()
+  const money = useMoney()
+  const location = useLocation()
+  if (goal.accounts.length === 0) return null
+  return (
+    <div className="mt-5 border-t border-[var(--color-border)] pt-4">
+      <Text weight="medium">{t('goals.includedAccounts')}</Text>
+      {/* Beside the chart, the list may close the card: a hovered last row then keeps the same
+          room below it as beside it. Above the chart, on a narrow card, the chart follows it. */}
+      <ul className="-mx-3 mt-1 flex flex-col @3xl:-mb-3">
+        {goal.accounts.map((account) => (
+          <li key={account.id}>
+            <Link
+              to={`/accounts/${account.id}`}
+              state={buildBackState(location)}
+              className="flex items-baseline justify-between gap-3 rounded-lg px-3 py-2 hover:bg-[var(--color-overlay-hover)]"
+            >
+              <Text>{account.name}</Text>
+              <Text color="secondary" hasTabularNumbers>
+                {money.amount(account.currentBalanceEur, undefined, { maximumFractionDigits: 0 })}
+              </Text>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+type GoalSection = 'overview' | 'months'
+
+/**
+ * A goal on one page: where it stands, where it is heading, and month by month how the saving
+ * went. It used to be two tabs, an overview whose target and pace were two near-identical dotted
+ * lines under six periods to pick from, and a "Calendar" tab holding a second "Calendar".
+ * `/goals/:id/calendar` and `?tab=calendar` still land here, on the months.
+ */
+export function GoalDetailPage({ initialSection = 'overview' }: { initialSection?: GoalSection }) {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const location = useLocation()
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [searchParams] = useSearchParams()
   const { t } = useTranslation()
+  const money = useMoney()
+  const month = useMonthFormat()
+  const whole = (value: number) => money.amount(value, undefined, { maximumFractionDigits: 0 })
 
   const goalId = id && /^\d+$/.test(id) ? Number(id) : Number.NaN
   const hasValidGoalId = Number.isSafeInteger(goalId) && goalId > 0
 
-  const [range, setRange] = useState<TimeRange>('ALL')
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [prevGoalId, setPrevGoalId] = useState(goalId)
   if (!Object.is(goalId, prevGoalId)) {
     setPrevGoalId(goalId)
-    setRange('ALL')
     setShowDeleteConfirm(false)
     setDeleteError(null)
   }
 
+  // The goal this page shows now: a delete that answers after the member moved to another goal
+  // must neither send them back to the list nor show its error there.
   const activeGoalIdRef = useRef<number | null>(null)
   useEffect(() => {
     activeGoalIdRef.current = hasValidGoalId ? goalId : null
@@ -66,39 +139,32 @@ export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps)
     hasValidGoalId ? goalId : 0,
   )
   const accountIds = useMemo(() => goal?.accounts.map((a) => a.id) ?? [], [goal])
-  // Always fetch full history so the goal creation baseline stays anchored even when zooming to shorter ranges.
   const { data: history, isLoading: historyLoading } = useHistory(accountIds, 1200)
   const deleteGoal = useDeleteGoal()
 
-  // Baseline = balance at goal creation so the ideal trajectory starts in the same reference
-  // frame as the live history curve (which starts from the linked accounts' pre-goal balance).
-  const baseline = useMemo(() => {
-    if (!goal || !history?.length) return 0
-    const createdMs = toDate(goal.createdAt).getTime()
-    if (!Number.isFinite(createdMs)) return 0
-    const firstKept = history.find((p) => toDate(p.date).getTime() >= createdMs)
-    return firstKept?.total ?? history[0]?.total ?? 0
-  }, [goal, history])
+  // Captured once, so today's point, the marker and the month in progress agree for the visit.
+  const [today] = useState(() => toLocalIsoDate())
+  const todayMs = toDate(today).getTime()
 
-  // Captured once at mount so the "today" guide and projection start stay aligned.
-  const [todayMs] = useState(() => Date.now())
+  // Straight to the months from the goals list's menu or an old calendar link, once per goal.
+  const wantsMonths = initialSection === 'months' || searchParams.get('tab') === 'calendar'
+  const scrolledFor = useRef<number | null>(null)
+  useEffect(() => {
+    if (!wantsMonths || !goal || scrolledFor.current === goal.id) return
+    scrolledFor.current = goal.id
+    const heading = document.getElementById('goal-months')
+    heading?.scrollIntoView({ block: 'start' })
+    heading?.focus({ preventScroll: true })
+  }, [wantsMonths, goal])
 
-  const projection = useMemo(() => {
-    if (!goal || goal.avgMonthlyContribution == null || goal.deadline == null) return undefined
-    const endValue = goal.currentTotal + goal.avgMonthlyContribution * Math.max(goal.monthsLeft, 0)
-    return {
-      startDate: new Date(todayMs).toISOString(),
-      startValue: goal.currentTotal,
-      endDate: goal.deadline,
-      endValue,
-      label: t('goals.atCurrentPace'),
-    }
-  }, [goal, t, todayMs])
+  const header = (title: string, actions?: React.ReactNode) => (
+    <PageHeader title={title} back={{ to: '/goals' }} actions={actions} />
+  )
 
   if (!hasValidGoalId) {
     return (
-      <div className="space-y-6">
-        <PageHeader title={t('goals.title')} back={{ to: '/goals' }} />
+      <div className="flex flex-col gap-6">
+        {header(t('goals.title'))}
         <ErrorState message={t('common.notFound')} />
       </div>
     )
@@ -106,19 +172,14 @@ export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps)
 
   if (goalLoading) {
     return (
-      <div className="space-y-6">
-        <PageHeader title={t('goals.title')} back={{ to: '/goals' }} />
-        <Skeleton className="h-10 w-full" />
-        <Card>
-          <CardContent className="space-y-6">
-            <Skeleton className="h-12 w-48" />
-            <Skeleton className="h-64 w-full" />
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-12 w-full" />
-              ))}
-            </div>
-          </CardContent>
+      <div className="flex flex-col gap-6">
+        {header(t('goals.title'))}
+        <Card padding={5}>
+          <div className="flex flex-col gap-3">
+            <Skeleton width={224} height={40} />
+            <Skeleton height={8} />
+            <Skeleton height={220} />
+          </div>
         </Card>
       </div>
     )
@@ -127,8 +188,8 @@ export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps)
   if (isError || !goal) {
     const isNotFound = !isError || getErrorStatus(goalError) === 404
     return (
-      <div className="space-y-6">
-        <PageHeader title={t('goals.title')} back={{ to: '/goals' }} />
+      <div className="flex flex-col gap-6">
+        {header(t('goals.title'))}
         <ErrorState
           message={isNotFound ? t('common.notFound') : formatApiError(goalError, t)}
           onRetry={isNotFound ? undefined : () => void refetch()}
@@ -138,202 +199,104 @@ export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps)
   }
 
   const isRecurring = goal.type === 'RECURRING_INVESTMENT'
-  const hasCalendar = !isRecurring
-  const tabParam = searchParams.get('tab')
-  const activeTab: GoalDetailTab = !hasCalendar
-    ? 'overview'
-    : tabParam === 'calendar'
-      ? 'calendar'
-      : tabParam === 'overview'
-        ? 'overview'
-        : initialTab
+  const state = isRecurring ? null : savingsGoalState(goal, today)
+  const outlook = isRecurring ? null : goalOutlook(goal, today)
+  const status = isRecurring ? planStatus(goal, today) : null
 
-  function handleTabChange(next: string) {
-    const targetTab = next === 'calendar' ? 'calendar' : 'overview'
-    if (initialTab === 'calendar' && targetTab === 'overview') {
-      navigate(`/goals/${goalId}`, { replace: true, state: location.state })
-      return
-    }
-    setSearchParams(targetTab === 'calendar' ? { tab: 'calendar' } : {}, {
-      replace: true,
-      state: location.state,
-    })
-  }
+  // A goal's curve starts with the goal: its own first month, or the earlier month its history
+  // was extended to. A plan's starts with its first payment.
+  const createdMonth = goal.createdAt.slice(0, 7)
+  const startMonth = isRecurring
+    ? (goal.startDate ?? goal.createdAt).slice(0, 7)
+    : goal.historyStartMonth && goal.historyStartMonth < createdMonth ? goal.historyStartMonth : createdMonth
+  const points = goalPoints(goal, history ?? [], startMonth, todayMs, outlook != null)
+  const hasFuture = points.some((point) => point.t > todayMs)
 
-  const overviewCard = (
-    <Card>
-      <CardContent className="space-y-6">
-        {/* Progress summary */}
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <p className="text-xs text-muted-foreground mb-1">{t('goals.currentTotal')}</p>
-            <CurrencyDisplay value={goal.currentTotal} className="text-3xl sm:text-4xl font-semibold tabular-nums" />
-          </div>
-          <div className="text-right">
-            <p className="text-xs text-muted-foreground mb-1">
-              {isRecurring ? t('goals.monthlyAmount') : t('goals.targetAmount')}
-            </p>
-            <CurrencyDisplay
-              value={isRecurring ? (goal.monthlyAmount ?? 0) : (goal.targetAmount ?? 0)}
-              className="text-xl font-medium tabular-nums text-foreground"
-            />
-          </div>
-        </div>
+  const outlookText =
+    outlook?.kind === 'reaches'
+      ? t('goals.detail.outlookReaches', { target: whole(goal.targetAmount ?? 0), month: month(outlook.month) })
+      : outlook?.kind === 'short'
+        ? t('goals.detail.outlookShort', { amount: whole(outlook.projected), month: month(outlook.month), gap: whole(outlook.gap) })
+        : null
 
-        {/* Chart */}
-        {historyLoading ? (
-          <Skeleton className="h-64 w-full" />
-        ) : history && history.length > 0 ? (
-          <NetWorthChart
-            data={history}
-            range={range}
-            ranges={GOAL_HISTORY_RANGES}
-            onRangeChange={setRange}
-            showInvested={false}
-            totalLabel={t('goals.currentTotal')}
-            target={
-              !isRecurring && goal.deadline != null && goal.targetAmount != null
-                ? {
-                    startDate: goal.createdAt,
-                    startValue: baseline,
-                    endDate: goal.deadline,
-                    endValue: goal.targetAmount,
-                    label: t('goals.targetAmount'),
-                  }
-                : undefined
-            }
-            projection={projection}
-            todayMs={todayMs}
-            todayLabel={t('common.today')}
-          />
-        ) : null}
+  const menuItems: DropdownMenuOption[] = [
+    {
+      label: t('common.delete'),
+      icon: <Icon icon={Trash} />,
+      variant: 'destructive',
+      onClick: () => {
+        setDeleteError(null)
+        setShowDeleteConfirm(true)
+      },
+    },
+  ]
 
-        {/* Stats grid — savings targets only (monthsLeft/monthlyNeeded are meaningless for recurring plans) */}
-        {!isRecurring && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t">
-            <div>
-              <p className="text-xs text-muted-foreground mb-0.5">{t('goals.progress')}</p>
-              <p className="text-sm font-semibold tabular-nums">{formatPercent(goal.percentComplete ?? 0, { fractionDigits: 0 })}</p>
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground mb-0.5">{t('goals.monthsLeft')}</p>
-              <p className="text-sm font-semibold tabular-nums">{goal.monthsLeft}</p>
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground mb-0.5">{t('goals.monthlyNeeded')}</p>
-              <p className="text-sm font-semibold tabular-nums"><CurrencyDisplay value={goal.monthlyNeeded ?? 0} /></p>
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground mb-0.5">{t('goals.avgContribution')}</p>
-              <p className="text-sm font-semibold tabular-nums">
-                {goal.avgMonthlyContribution != null ? (
-                  <CurrencyDisplay value={goal.avgMonthlyContribution} />
-                ) : (
-                  '\u2013'
-                )}
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* Linked accounts */}
-        {goal.accounts.length > 0 && (
-          <div className="pt-4 border-t">
-            <p className="mb-2 text-sm font-medium text-muted-foreground">
-              {t('goals.linkedAccounts')}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {goal.accounts.map((a) => (
-                <Link
-                  key={a.id}
-                  to={`/accounts/${a.id}`}
-                  state={buildBackState(location)}
-                  className="inline-flex items-center gap-2 rounded-lg bg-muted/50 px-3 py-1.5 transition-colors hover:bg-muted"
-                >
-                  <span
-                    className="size-2 rounded-full shrink-0"
-                    style={{ background: a.color }}
-                  />
-                  <span className="text-sm font-medium text-foreground">{a.name}</span>
-                  <span className="text-xs text-foreground font-medium tabular-nums">
-                    <CurrencyDisplay value={a.currentBalanceEur} />
-                  </span>
-                </Link>
-              ))}
-            </div>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+  const chart = historyLoading ? (
+    <Skeleton height={220} />
+  ) : points.length > 1 ? (
+    <ValueChart
+      points={points}
+      label={isRecurring ? t('goals.detail.planChartLabel', { account: goal.accounts[0]?.name ?? '' }) : t('goals.detail.chartTotal')}
+      forecastLabel={outlook ? t('goals.atCurrentPace') : undefined}
+      level={!isRecurring && goal.targetAmount != null
+        ? { value: goal.targetAmount, label: t('goals.detail.chartTarget', { amount: whole(goal.targetAmount) }) }
+        : undefined}
+      marker={hasFuture ? { t: todayMs, label: t('common.today') } : undefined}
+    />
+  ) : (
+    <Text color="secondary">{t('goals.detail.noHistory')}</Text>
   )
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={goal.name}
-        back={{ to: '/goals' }}
-        actions={
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                navigate(`/goals?edit=${goal.id}`, {
-                  replace: true,
-                  state: {
-                    returnTo: `${location.pathname}${location.search}`,
-                    returnState: location.state,
-                  },
-                })
-              }
-            >
-              <PencilSimple className="size-4" aria-hidden="true" />
-              {t('common.edit')}
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label={t('common.actions')}
-                >
-                  <DotsThree className="size-4" aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => {
-                    setDeleteError(null)
-                    setShowDeleteConfirm(true)
-                  }}
-                >
-                  <Trash className="size-4" aria-hidden="true" />
-                  {t('common.delete')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </>
-        }
-      />
+    <div className="@container flex flex-col gap-6">
+      {header(
+        goal.name,
+        <>
+          <Button
+            label={t('common.edit')}
+            variant="secondary"
+            icon={<Icon icon={PencilSimple} />}
+            onClick={() =>
+              // Replaces this entry: saving returns here, and Back from here still goes to the list.
+              navigate(`/goals?edit=${goal.id}`, {
+                replace: true,
+                state: { returnTo: `${location.pathname}${location.search}`, returnState: location.state },
+              })
+            }
+          />
+          <MoreMenu
+            label={t('common.actionsFor', { name: goal.name })}
+            variant="secondary"
+            items={menuItems}
+            alignment="end"
+            presentation="adaptive"
+          />
+        </>,
+      )}
 
-      {hasCalendar ? (
-        <Tabs value={activeTab} onValueChange={handleTabChange}>
-          <TabsList className="w-full">
-            <TabsTrigger value="overview">{t('accounts.tabOverview')}</TabsTrigger>
-            <TabsTrigger value="calendar">{t('goals.calendar')}</TabsTrigger>
-          </TabsList>
-          <TabsContent value="overview" className="mt-4">
-            {overviewCard}
-          </TabsContent>
-          <TabsContent value="calendar" className="mt-4">
-            <GoalCalendarSection key={goal.id} goalId={goal.id} goal={goal} />
-          </TabsContent>
-        </Tabs>
-      ) : (
-        overviewCard
+      <Card padding={5}>
+        {/* Figures and words first, the curve beside them on a wide screen and under them on a
+            narrow one: the sentence answers "am I keeping up", the curve shows how. */}
+        <div className="grid gap-6 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @3xl:gap-8">
+          <div className="flex min-w-0 flex-col">
+            {state && <div className="mb-3 flex"><GoalStateLabel state={state} /></div>}
+            {status && status !== 'active' && <div className="mb-3 flex"><Badge label={t(`goals.planStatus.${status}`)} /></div>}
+            {isRecurring && status ? (
+              <RecurringPlanSummary goal={goal} status={status} schedule={planSchedule(goal, today)} />
+            ) : (
+              <SavingsGoalSummary goal={goal} today={today} />
+            )}
+            {outlookText && <Text color="secondary" className="mt-0.5">{outlookText}</Text>}
+            {!isRecurring && <IncludedAccounts goal={goal} />}
+          </div>
+          <div className="min-w-0">{chart}</div>
+        </div>
+      </Card>
+
+      {!isRecurring && (
+        <Card padding={5}>
+          <GoalMonthsSection key={goal.id} goal={goal} today={today} />
+        </Card>
       )}
 
       <ConfirmDialog

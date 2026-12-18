@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { formatDate, formatTimeAgo } from '@/lib/utils'
+import { Tooltip } from '@astryxdesign/core/Tooltip'
+import { formatDate, formatSince } from '@/lib/utils'
 
 interface PriceFreshnessDotProps {
   priceUpdatedAt: string | null
@@ -58,15 +58,22 @@ function getClockSnapshot(): number {
 /**
  * The label is also the element's accessible name: a bare coloured dot conveys nothing to a
  * screen reader, and the tooltip that explains it only exists once the pointer is over it.
- * Relies on the root `TooltipProvider` in `app/providers.tsx`.
+ * Astryx's tooltip, not Radix's: `ui/tooltip.tsx` is in the first load for the root
+ * `TooltipProvider`, and a use of its `Tooltip` anywhere keeps that shared module whole, bringing
+ * Radix's tooltip (its layer, focus and presence code) into the first load with it.
+ *
+ * Live is the emerald of the theme; anything older is its grey "warning" ink, not amber: the
+ * One Voice Rule (DESIGN.md) keeps emerald the only saturated colour, and an old price is a
+ * fact to note, not an alarm.
  */
-function Dot({ className, label }: { className: string; label: string }) {
+function Dot({ live, label }: { live: boolean; label: string }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span role="img" aria-label={label} className={`size-1.5 shrink-0 rounded-full ${className}`} />
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+    <Tooltip content={label}>
+      <span
+        role="img"
+        aria-label={label}
+        className={`size-1.5 shrink-0 rounded-full ${live ? 'bg-[var(--color-icon-success)]' : 'bg-[var(--color-icon-warning)]'}`}
+      />
     </Tooltip>
   )
 }
@@ -77,10 +84,10 @@ function LiveFreshnessDot({ priceUpdatedAt }: { priceUpdatedAt: string }) {
 
   const age = now - new Date(priceUpdatedAt).getTime()
   if (age < LIVE_THRESHOLD_MS) {
-    return <Dot className="bg-emerald-500" label={t('accounts.priceLive')} />
+    return <Dot live label={t('accounts.priceLive')} />
   }
 
-  return <Dot className="bg-amber-500" label={t('accounts.priceStale', { time: formatTimeAgo(priceUpdatedAt) })} />
+  return <Dot live={false} label={t('accounts.priceStale', { time: formatSince(priceUpdatedAt, t) })} />
 }
 
 export function PriceFreshnessDot({ priceUpdatedAt, staleAsOf = null }: PriceFreshnessDotProps) {
@@ -90,7 +97,7 @@ export function PriceFreshnessDot({ priceUpdatedAt, staleAsOf = null }: PriceFre
   // says when the position was last synced, this one says the price on screen is not today's.
   // A position synced a minute ago can still be valued from yesterday's price.
   if (staleAsOf) {
-    return <Dot className="bg-amber-500" label={t('accounts.priceAsOf', { date: formatDate(staleAsOf) })} />
+    return <Dot live={false} label={t('accounts.priceAsOf', { date: formatDate(staleAsOf) })} />
   }
 
   if (!priceUpdatedAt) return null

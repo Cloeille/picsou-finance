@@ -20,6 +20,15 @@ The HomeBank tab on the Sync page uses the same two-phase import pattern as the 
 
 The password is used only to decode the upload. It is not put in the preview cache, persisted, included in the JSON confirmation request or logged. The browser clears its password field after a successful preview.
 
+### The import on the page
+
+The import is one panel, in a card of a form's width on the Sync page, as the Finary import is.
+
+- **Upload.** The dashed drop zone is `FileDropZone`, shared with the Finary import; on a phone its button opens the file picker. A `.qif` asks for the account currency (marked required) and says what a QIF lacks; any other file offers the backup password, marked optional.
+- **Review.** One line counts the operations found, another the forecast rows left out. Each source account is a row with its balance, its opening balance under its name, and a segmented choice: Skip, Match or Create. Match opens a list of compatible Picsou accounts, each with its kind and balance; Create shows the name and type. Each category row has a list (Create, Match an existing category, Uncategorized) and, beside it, the new name or the target. A category whose kind differs from its parent's carries a warning while it is still set to Create. A sample of operations follows.
+- **Import held.** Back and Import close the review. Import pressed while every account is skipped, while a flagged category is still set to Create, or while a match lacks its target or a creation its name, imports nothing and writes the reason beside it. Preview pressed with no file, or with a QIF whose currency is not three letters, says so under the drop zone or the currency.
+- **Confirmation and result.** The dialog's button is named Import, as the one that opened it. The result lists the six counters as rows.
+
 ### Key files
 
 - `backend-rs/src/transfer/homebank/` — immutable normalized source model and file decoding.
@@ -95,7 +104,7 @@ The password is used only to decode the upload. It is not put in the preview cac
 - Parser tests cover exact decimals/calendar dates, unencrypted and encrypted fixtures, passwords/authentication, versions, source references, duplicate IDs/keys, unsupported splits and size limits.
 - Shared preview-store and CSV regression tests cover owner/TTL binding, per-member and global eviction, atomic consumption and retry semantics.
 - Import service/controller tests cover preview without writes, complete mapping validation, ownership/currency/type checks, repeated import, additive existing-account mapping, opening amounts and transfer categories.
-- Wizard tests cover password upload/reset, preview/mapping/confirmation, result counters, double-submit prevention and error retry.
+- Wizard tests (`HomeBankTab.test.tsx`) cover password upload/reset, preview/mapping/confirmation, result counters, double-submit prevention and error retry, the exact matches chosen ahead, the compatible targets offered, and Import held with its reason (every account skipped, a flagged category left on Create, a match without its target).
 - Desktop QIF parser tests cover multi-account sections, exact money/dates, transfers, category hierarchy, splits, stable IDs and rejection cases. The wizard and API tests verify explicit currency is sent only for QIF.
 - `HomeBankQifPersistenceTest` runs against a Testcontainers PostgreSQL 16 in CI. It verifies split/transfer ledger sums, complete rollback with token retry and repeated-import deduplication. `HomeBankQifPrivateSmokeTest` stays opt-in: `-Dpicsou.homebank.qifFile=<private-file>` enables the authorized desktop export check; only counts and boolean equality results may be printed.
 - `HomeBankRealFileSmokeTest` is opt-in using `-Dpicsou.homebank.fixtureDir=<private-directory>` and compares normalized clear/encrypted source data without logging personal values.

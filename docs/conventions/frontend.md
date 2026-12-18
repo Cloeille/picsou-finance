@@ -157,6 +157,62 @@ Routes are declared in `frontend/src/app/routes.tsx`, lazy page components in `f
 - Theme tokens (light and dark) and the radius scale live in `frontend/src/index.css`.
 - Fonts: **Libre Franklin Variable** (`@fontsource-variable/libre-franklin`, `--font-heading`) for the logo and headings, and **Picsou Text** (`--font-sans` / `--font-mono`) for everything else (body text, tabular amounts, buttons, inputs, tables, charts): Hubot Sans Variable (`@fontsource-variable/hubot-sans`) letters with Libre Franklin figures, declared in `index.css`. Never add a third family or load remote CDN fonts.
 
+### Astryx
+
+The interface moves from shadcn/ui to [Astryx](https://astryx.atmeta.com/) (`@astryxdesign/core`)
+area by area ([ADR](../decisions/2026-12-16-astryx-redesign.md)); the two coexist until the last
+shadcn screen goes.
+
+- **Packages** at exact versions: `@astryxdesign/core` and `@astryxdesign/theme-neutral`, with
+  the `@astryxdesign/cli` for docs and the theme build (`bunx astryx docs <topic>` from
+  `frontend/`). An upgrade is a pull request of its own.
+- **Theme.** `src/astryx/theme.ts` extends the neutral theme: the emerald accent, Picsou Text,
+  Libre Franklin, and Phosphor for every icon slot (`src/astryx/icons.ts`). The app loads the
+  compiled `src/astryx/picsou.{js,css}`: after changing the source, run `bun run theme` and
+  commit the outputs; `make lint-frontend` fails while they are stale. The theme also pins the
+  status colours DESIGN.md allows: `info` and `warning` take neutral greys (no blue, no amber),
+  `success` the emerald, `error` the red. A `warning` banner or badge is therefore grey with its
+  icon; a delay, an overrun or a failure that must read as red is an `error`.
+- **Cascade layers.** `index.css` names them first (`reset, theme, base, astryx-base,
+  astryx-theme, components, utilities`) and `main.tsx` imports it first; `astryx-setup.test.ts`
+  checks both. A stylesheet imported without a layer beats every layer: never add one.
+- **Providers.** The root `Theme` and `InternationalizationProvider` (`app/providers.tsx`) follow
+  the app's state: the mode from the `.dark` class, the locale from i18next. Astryx's strings
+  for German and Spanish load with Picsou's bundle for that language (`i18n/astryx.ts`).
+- **Icons in Astryx slots** (`icon`, `startContent`, `endContent`) go through Astryx's `Icon`
+  (`<Icon icon="close" />`), which takes the control's icon size and maps the name to the
+  Phosphor glyph in `src/astryx/icons.ts`, or the glyph itself (`<Icon icon={Tag} />`). A bare
+  Phosphor component there takes the size of its text instead, and one wrapped in a box of its
+  own drew at that box's size: the home's to-do rows had 32 px icons where every list has 20 px.
+- **Touch targets.** A small Astryx button takes `picsou-touch-hit` (`index.css`): its drawn size
+  stays, and a coarse pointer gets a 44 px hit area. Leave room around it for that area.
+- **Dialogs with a form** render `DialogForm` (`components/shared/DialogForm.tsx`) inside an
+  Astryx `Dialog` with `purpose="form"`: the title, the fields, which scroll between a fixed header
+  and footer, then Cancel and the one primary button, stacked full width on a phone. Enter
+  submits. A field the form cannot take gets `status={{ type: 'error', message }}` and the focus
+  goes to the first such field; what the server refused goes in the banner under the fields. A
+  dialog of several steps uses `DialogLayout` with its own footer and names each `step`, so the
+  focus returns to the title when the step changes. Mount the form inside the dialog only while
+  it is open, keyed by what it edits (see the key-remount rule above).
+- **A button is never greyed out for an entry.** Pressed with a field empty or wrong, it does
+  nothing but say what is missing, under that field, and move the focus there; the messages wait
+  for that first press. A greyed-out button gave no reason. It is disabled only for a state the
+  member cannot fix in the form: a save under way, nothing changed, nothing to act on, a lock.
+  A field the browser checks (`required`, `pattern`, a length) keeps its native check, and
+  `useNativeFieldError` (`hooks/use-native-field-error.ts`) writes what it found as the field's
+  Astryx status instead of the browser's bubble. Astryx also speaks each message through a live
+  region that keeps its text for a while, so a test that a message is gone queries with `SHOWN`
+  (`test/visible-text.ts`).
+- **Amounts in a form** go through `NumericField` (`components/shared/NumericInput.tsx`): an
+  Astryx `TextInput` with the decimal keypad, which takes a comma or a point and keeps digits
+  only. Seed it with `editableAmount(value, locale)` (`lib/utils.ts`), which writes the locale's
+  separator, no grouping and up to eight decimals, and read it back with `parseAmount`. Astryx's
+  `NumberInput` is not used: it shows `12.5` at rest in French and writes tiny values with an
+  exponent. A read-only field keeps its full contrast on a tinted surface (`index.css`).
+- **Screens not migrated yet** keep their look: `index.css` makes bare `p`, `small`, `h1`-`h6`,
+  `code` and `pre` inherit instead of taking Astryx's prose type, and makes the root `Theme`
+  wrapper inherit the page's type. Migrated screens set text with Astryx's `Text` and `Heading`.
+
 ### shadcn/ui
 
 Components in `components/ui/` are **generated** — avoid one-off product styling inside them. App-wide primitive standards such as button or tab sizing may live there when the change deliberately applies across the whole application; document those standards in this file.
@@ -172,7 +228,7 @@ Text inputs, text buttons, tabs, dropdown menus, segmented controls, and pill fi
 
 Avoid local `h-6`, `h-7`, `h-8`, `h-9`, `text-xs`, or narrow `px-2` overrides for text controls, and never re-pill a control with a `rounded-full` className that overrides the shadcn `Button`/`Tabs` primitive. OTP slots should follow the same readable `h-10` control rhythm unless a dense, space-constrained surface has a documented reason to shrink them. Reserve smaller sizing for pure icon buttons, badges, dense table data, chart labels, and non-interactive metadata.
 
-On phones (below `sm`), nothing may be wider than the card that holds it; `e2e/mobile-layout.spec.ts` checks the main pages at 360px. A segmented control stretches to the full width with equal items (`flex-1 basis-0 px-4`), with its label above it, until its card is wide enough for the desktop row. Key that switch to the card's width with a container query (`@container` + `@xl:flex-none @xl:px-8`, as on the Settings page), not to the viewport: from 768px the sidebar takes a third of the screen. The same goes for a grid of cards or figures in the content column: put `@container` on the page, tab or list root and set the columns with `@[36rem]:grid-cols-3`, not `sm:grid-cols-3`. A cell that spans the row takes the same query, because a viewport `sm:col-span-2` in a one-column grid opens an implicit second column. Viewport breakpoints stay right for dialogs and sheets, which take the screen's width. A card header with toggles or buttons uses `flex-wrap` so they drop under the title. A tab or filter strip that does not fit stays on one row inside `ScrollStrip` (`components/shared/ScrollStrip.tsx`), which fades the edge that hides more items and scrolls the active one (`aria-selected`, `aria-current` or `aria-pressed`) into view. Pass it the live selection as `activeKey` (control the `Tabs` value; a `defaultValue` never changes), and do not strip its built-in `-m-1 p-1`: that is the room the 4px focus ring needs inside the overflow. The strip re-reveals the active item when it changes width, but not after a swipe when only its content grows. Titles wrap (`line-clamp-2`) rather than `truncate` when the name is what the user came to read.
+On phones (below `sm`), nothing may be wider than the card that holds it; `e2e/mobile-layout.spec.ts` checks the main pages at 360px. A segmented control stretches to the full width with equal items (`flex-1 basis-0 px-4`), with its label above it, until its card is wide enough for the desktop row. Key that switch to the card's width with a container query (`@container` + `@xl:flex-none @xl:px-8`, as on the Settings page), not to the viewport: from 1024px the side menu takes 260px of the screen. The same goes for a grid of cards or figures in the content column: put `@container` on the page, tab or list root and set the columns with `@[36rem]:grid-cols-3`, not `sm:grid-cols-3`. A cell that spans the row takes the same query, because a viewport `sm:col-span-2` in a one-column grid opens an implicit second column. Viewport breakpoints stay right for dialogs and sheets, which take the screen's width. A card header with toggles or buttons uses `flex-wrap` so they drop under the title. A tab or filter strip that does not fit stays on one row inside `ScrollStrip` (`components/shared/ScrollStrip.tsx`), which fades the edge that hides more items and scrolls the active one (`aria-selected`, `aria-current` or `aria-pressed`) into view. Pass it the live selection as `activeKey` (control the `Tabs` value; a `defaultValue` never changes), and do not strip its built-in `-m-1 p-1`: that is the room the 4px focus ring needs inside the overflow. The strip re-reveals the active item when it changes width, but not after a swipe when only its content grows. Titles wrap (`line-clamp-2`) rather than `truncate` when the name is what the user came to read.
 
 `Label` and `CardDescription` are app-wide readable primitives (`text-sm`). Do not shrink form labels or section descriptions locally unless the element is truly dense metadata rather than an input label.
 
@@ -191,13 +247,16 @@ Transitions name the animated properties (`layer-guardrails.test.ts` refuses `tr
 #### Focus styling
 
 Keyboard focus is the central `:focus-visible` ring of `index.css`; `layout-guardrails.test.ts`
-refuses one-off focus classes outside skip links.
+refuses one-off focus classes outside skip links. Inside Astryx components the ring is Astryx's:
+`index.css` drops the global halo on their text fields and on the controls an Astryx wrapper
+rings (`[data-astryx-focus-owner=""]`: a Selector's button, a list row, a clickable card), which
+would otherwise draw a second box inside the first (`design-guardrails.test.ts`).
 
 #### Page layout
 
-Top-level app pages should start flush with the main content column, not centered inside `mx-auto` wrappers. Use `PageHeader` so every page title carries the same date surtitle and action alignment as the dashboard. Sub-pages pass `back={{ to: '<logical-parent>' }}` to `PageHeader` (or render `<BackLink to="..." />` directly when mounted inside a parent section layout or standalone auth card) in every state (loading, error, not found) so the Back link stays top-left above the title and separate from right-hand actions. Cross-section callers can pass `{ state: buildBackState(location) }` from `@/lib/back-navigation`; `BackLink` validates `location.state.from` as an internal relative path before overriding the logical parent. An empty primary page state wraps its `EmptyState` in a `Card` (`design-guardrails.test.ts` refuses viewport-tall floating empty states).
+Top-level app pages should start flush with the main content column, not centered inside `mx-auto` wrappers. Use `PageHeader` so every page title has the same place, size and action alignment as the dashboard; it prints no date, and a `surtitle` only when the page passes one. Sub-pages pass `back={{ to: '<logical-parent>' }}` to `PageHeader` (or render `<BackLink to="..." />` directly when mounted inside a parent section layout or standalone auth card) in every state (loading, error, not found) so the Back link stays top-left above the title and separate from right-hand actions. Cross-section callers can pass `{ state: buildBackState(location) }` from `@/lib/back-navigation`; `BackLink` validates `location.state.from` as an internal relative path before overriding the logical parent. An empty primary page state wraps its `EmptyState` in a `Card` (`design-guardrails.test.ts` refuses viewport-tall floating empty states).
 
-No scrollbar is ever drawn: `index.css` hides them all, and `layout-guardrails.test.ts` refuses scrollbar styling, `scrollbar-gutter` and the shadcn `ScrollArea` elsewhere. Scroll with `overflow-*-auto` only. The page scrolls in `AppLayout`'s content column, never the document: content that must sit outside the flow (`absolute`, `sr-only`) stays inside that column, and a hidden `<table>` goes in a `div.sr-only` wrapper because a table ignores the 1px size ([sidebar-navigation.md](../features/sidebar-navigation.md#scrolling)).
+No scrollbar is ever drawn: `index.css` hides them all, and `layout-guardrails.test.ts` refuses scrollbar styling, `scrollbar-gutter` and the shadcn `ScrollArea` elsewhere. Scroll with `overflow-*-auto` only. The page scrolls in AppShell's main region (`AppLayout`), never the document: content that must sit outside the flow (`absolute`, `sr-only`) stays inside the page column, and a hidden `<table>` goes in a `div.sr-only` wrapper because a table ignores the 1px size ([sidebar-navigation.md](../features/sidebar-navigation.md#scrolling)).
 
 #### Color tokens — always semantic, never raw palette
 
@@ -207,7 +266,7 @@ All theme color tokens are defined in the `@theme` block of `frontend/src/index.
 
 ### Icons
 
-Use icons from `@phosphor-icons/react` as direct JSX components (e.g., `<PencilSimple className="size-4" />`). No other icon libraries; `design-guardrails.test.ts` refuses `lucide-react`. `ICON_DEFAULTS` (`lib/icon-defaults.ts`, applied in `app/providers.tsx`) sets the regular weight and `aria-hidden`: an icon that carries meaning on its own passes `aria-hidden={false}` and `alt`, and an icon-only button keeps its `aria-label`.
+Use icons from `@phosphor-icons/react` as direct JSX components (e.g., `<PencilSimple className="size-4" />`). No other icon libraries; `design-guardrails.test.ts` refuses `lucide-react`. `ICON_DEFAULTS` (`lib/icon-defaults.ts`, applied in `app/providers.tsx`) sets the regular weight, `aria-hidden` and Phosphor's own `1em` size (a context value replaces Phosphor's defaults, so without it a glyph with no size filled its box): an icon that carries meaning on its own passes `aria-hidden={false}` and `alt`, and an icon-only button keeps its `aria-label`.
 
 ## Internationalization
 
@@ -229,17 +288,17 @@ Use icons from `@phosphor-icons/react` as direct JSX components (e.g., `<PencilS
 
 Recharts v3 for all data visualizations. Chart color tokens (`--chart-1` through `--chart-5`) are defined in the Tailwind theme.
 
-Size a new or touched money Y axis with `yAxisWidth(values, money.tick)` (`lib/chart-axis.ts`), passing the same `money.tick` formatter the axis uses, rather than a fixed `width`. A fixed width clips the longer labels, such as "-250.000 €" (German). `AccountsStackedChart` uses it.
+Size a new or touched money Y axis with `yAxisWidth(values, money.tick)` (`lib/chart-axis.ts`), passing the same `money.tick` formatter the axis uses, rather than a fixed `width`. A fixed width clips the longer labels, such as "-250.000 €" (German). An axis fitted with `fittedYTicks` measures those ticks with `ticksWidth` instead, as `ValueChart` does.
 
-A value-over-time chart fits its Y axis to the range on screen (#1165): `fittedYTicks(values)` pads the span by 10% on each side, rounds to nice ticks, and never lets the padding cross zero: a positive series keeps a zero floor once it comes close to it, a negative one a zero ceiling. The axis goes below zero only when a value does. Pass the ticks as `ticks`, their ends as `domain`, and size the axis with `ticksWidth(ticks, format)`, where `format = fittedTickFormatter(ticks, money)` is also the `tickFormatter` (`money-guard.test.ts` accepts it only when bound to `fittedTickFormatter(ticks, money)` in the same file): it is `money.tick` unless adjacent ticks would read the same, then full amounts. `NetWorthChart` and `BalanceHistoryChart` use it. A stacked chart keeps Recharts' zero baseline: its layers are heights, and a cut axis misreports them. `LoanAmortizationChart`, `PropertyValuationChart` and `ProjectionSection` use the fixed `MONEY_AXIS_WIDTH`; `AllocationTrajectory` is a percent axis.
+A value-over-time chart fits its Y axis to the range on screen (#1165): `fittedYTicks(values)` pads the span by 10% on each side, rounds to nice ticks, and never lets the padding cross zero: a positive series keeps a zero floor once it comes close to it, a negative one a zero ceiling. The axis goes below zero only when a value does. Pass the ticks as `ticks`, their ends as `domain`, and size the axis with `ticksWidth(ticks, format)`, where `format = fittedTickFormatter(ticks, money)` is also the `tickFormatter` (`money-guard.test.ts` accepts it only when bound to `fittedTickFormatter(ticks, money)` in the same file): it is `money.tick` unless adjacent ticks would read the same, then full amounts. `NetWorthChart`, `BalanceHistoryChart` and `ValueChart` (the home and accounts curves, a loan's schedule, a loan to a relative's capital, its plan included in the ticks) use it. A stacked chart keeps Recharts' zero baseline: its layers are heights, and a cut axis misreports them. `ProjectionSection` uses the fixed `MONEY_AXIS_WIDTH`; `AllocationTrajectory` is a percent axis.
 
 ## Form controls
 
 Chart axes spread `AXIS_PROPS` (`lib/chart-axis.ts`: `tickLine={false} axisLine={false} tickMargin={8}`) instead of repeating the three props; `AXIS_PROPS_FLUSH` omits the margin. Keep `XAxis`/`YAxis` as direct children of the chart.
 
-A failed query on a tab renders `ErrorState`, and a destructive error banner goes through `AlertBanner` (`frontend/src/components/shared/ErrorState.tsx`, `frontend/src/components/shared/AlertBanner.tsx`), not hand-rolled markup.
+A failed query on a tab renders `ErrorState` (`frontend/src/components/shared/ErrorState.tsx`), and a banner is an Astryx `Banner`, not hand-rolled markup.
 
-A new native `<select>` goes through `NativeSelect` (`components/shared/NativeSelect.tsx`), which shares `Input`'s 40px height, border and fill. A date field goes through `DateInput`, which displays the user's date format. A range input takes the `range-input` class and sets `--range-fill` to its value's percentage.
+A choice from a list is an Astryx `Selector`, with `presentation="adaptive"` so a phone gets a bottom sheet. A date is a `DateField` (`components/shared/DateField.tsx`, the Astryx `DateInput` with the week starting on the locale's day), a period an Astryx `DateRangeInput`. `NativeSelect` has no caller left; the raw-`<select>` guard still names it until that guard is revised. A range input takes the `range-input` class and sets `--range-fill` to its value's percentage.
 
 ## Scripts
 

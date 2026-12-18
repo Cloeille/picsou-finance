@@ -123,18 +123,35 @@ pub async fn find_all_by_member_and_provider<'e>(
     .await
 }
 
-/// The provider's accounts of the member, row-locked until the transaction ends.
-pub async fn find_all_by_member_and_provider_for_update<'e>(
+/// The member's accounts whose external id starts with `prefix`, whatever their provider: the
+/// member can edit that label, not the external id.
+pub async fn find_all_by_member_and_external_id_prefix<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
-    provider: &str,
+    prefix: &str,
+) -> sqlx::Result<Vec<Account>> {
+    crate::db::query_as(&format!(
+        "{} ORDER BY a.id",
+        select("a.member_id = $1 AND substr(a.external_account_id, 1, length($2)) = $2")
+    ))
+    .bind(member_id)
+    .bind(prefix)
+    .fetch_all(db)
+    .await
+}
+
+/// `find_all_by_member_and_external_id_prefix`, row-locked until the transaction ends.
+pub async fn find_all_by_member_and_external_id_prefix_for_update<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+    prefix: &str,
 ) -> sqlx::Result<Vec<Account>> {
     crate::db::query_as(&format!(
         "{} ORDER BY a.id FOR UPDATE",
-        select("a.member_id = $1 AND a.provider = $2")
+        select("a.member_id = $1 AND substr(a.external_account_id, 1, length($2)) = $2")
     ))
     .bind(member_id)
-    .bind(provider)
+    .bind(prefix)
     .fetch_all(db)
     .await
 }

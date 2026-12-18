@@ -68,12 +68,42 @@ describe('DiversificationSection', () => {
     expect(screen.getByText('unmapped_sector')).toBeInTheDocument()
   })
 
-  it('shows both scores with their effective position counts', () => {
+  it('shows both scores with what their effective counts mean', () => {
     render(<DiversificationSection data={data()} />)
 
-    expect(screen.getByText('80 / 100')).toBeInTheDocument()
-    expect(screen.getByText('70 / 100')).toBeInTheDocument()
-    expect(screen.getByText('analysis.diversification.effective:4.8,6')).toBeInTheDocument()
+    expect(screen.getByText('analysis.balance.outOf100:80')).toBeInTheDocument()
+    expect(screen.getByText('analysis.balance.outOf100:70')).toBeInTheDocument()
+    expect(screen.getByText('analysis.diversification.effectiveSectors:4.8,6')).toBeInTheDocument()
+    expect(screen.getByText('analysis.diversification.effectiveCountries:2.1,3')).toBeInTheDocument()
+  })
+
+  it('opens on the largest dependence of the axis that leans hardest', () => {
+    render(
+      <DiversificationSection
+        data={data({
+          countries: {
+            score: 40, effectiveCount: 1.2, targetCount: 3, basis: 'EXPOSURE', classifiedValueEur: 10000, coveragePercent: 100,
+            slices: [
+              { label: 'US', percent: 90, valueEur: 9000, contributorCount: 1, contributors: [{ ticker: 'IWDA', valueEur: 9000, sharePercent: 100 }] },
+              { label: 'FR', percent: 10, valueEur: 1000, contributorCount: 1, contributors: [{ ticker: 'IWDA', valueEur: 1000, sharePercent: 100 }] },
+            ],
+          },
+        })}
+      />,
+    )
+
+    // The sectors score 80, the countries 40: the sentence is about the countries.
+    expect(screen.getByText(/^analysis\.diversification\.conclusion\.dependence:United States,90/)).toBeInTheDocument()
+  })
+
+  it('says the holdings are well spread once both axes score 75 or more', () => {
+    render(
+      <DiversificationSection
+        data={data({ countries: { ...data().countries, score: 90 } })}
+      />,
+    )
+
+    expect(screen.getByText('analysis.diversification.conclusion.balanced')).toBeInTheDocument()
   })
 
   it('states the coverage and lists what could not be placed', () => {
@@ -179,9 +209,10 @@ describe('DiversificationSection', () => {
     expect(othersButtons).toHaveLength(1)
     expect(othersButtons[0]).toHaveTextContent('5.0%')
 
-    // Clicking Others opens the drill-down with the exact same merged 5.0% and 500 € total.
+    // Clicking Others opens the drill-down over the same merged slice: 500 €, the 5.0 % row's
+    // amount, not the 440 € of the backend's `other` alone.
     fireEvent.click(othersButtons[0])
-    expect(screen.getAllByText('5.0%').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText(/^500\D+analysis\.drilldown\.holdingCount:1$/)).toBeInTheDocument()
     expect(screen.getByText('iShares Core MSCI World')).toBeInTheDocument()
   })
 
@@ -257,14 +288,16 @@ describe('DiversificationSection', () => {
     expect(screen.queryByText('iShares Core MSCI World')).not.toBeInTheDocument()
   })
 
-  it('offers the three renderings and remembers the choice', () => {
+  it('opens on the list, offers the two charts and remembers the choice', () => {
+    window.localStorage.removeItem('picsou.diversification.view')
     render(<DiversificationSection data={data()} />)
 
-    // Bars by default, and the legend is part of it — so the labels are present either way.
-    expect(screen.getByRole('button', { name: 'analysis.diversification.views.donut' }))
-      .toBeInTheDocument()
+    // The list reads before it is decoded: it is the default, and each row opens its holdings.
+    expect(screen.getByRole('radio', { name: 'analysis.diversification.views.bar' })).toBeChecked()
+    expect(screen.getByRole('button', { name: /Technology/ })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('radio', { name: 'analysis.diversification.views.donut' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.diversification.views.treemap' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'analysis.diversification.views.treemap' }))
 
     expect(window.localStorage.getItem('picsou.diversification.view')).toBe('treemap')
   })
@@ -272,7 +305,7 @@ describe('DiversificationSection', () => {
   it('keeps the drill-down working whichever rendering is chosen', () => {
     render(<DiversificationSection data={data()} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.diversification.views.treemap' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'analysis.diversification.views.treemap' }))
     // The three views share one selection model rather than each holding its own, so a slice
     // opened from the treemap resolves to the same panel the legend would have opened.
     fireEvent.click(screen.getAllByRole('button', { name: /Technology/ })[0])
@@ -366,9 +399,13 @@ describe('DiversificationSection', () => {
       screen.getByText('analysis.diversification.unclassifiedReasons.NO_DATA'),
     ).toBeInTheDocument()
 
-    // Switch to the sectors tab via keyboard arrow navigation to inspect INCOMPLETE_COMPOSITION.
+    // The arrows move between the axes (one Tab stop), and the chosen one opens on activation.
     const countriesTab = screen.getByRole('tab', { name: /analysis.diversification.countries/ })
+    const sectorsTab = screen.getByRole('tab', { name: /analysis.diversification.sectors/ })
+    countriesTab.focus()
     fireEvent.keyDown(countriesTab, { key: 'ArrowLeft' })
+    expect(sectorsTab).toHaveFocus()
+    fireEvent.click(sectorsTab)
     expect(screen.getByText('Partial Thematic ETF')).toBeInTheDocument()
     expect(screen.getByText('LU2090062436')).toBeInTheDocument()
     expect(screen.getByText('PEA BoursoBank')).toBeInTheDocument()
@@ -376,10 +413,9 @@ describe('DiversificationSection', () => {
       screen.getByText('analysis.diversification.unclassifiedReasons.INCOMPLETE_COMPOSITION'),
     ).toBeInTheDocument()
     // INCOMPLETE_COMPOSITION hides "Classify" (which would overwrite the whole ETF) and shows a hint.
+    // At body size, not supporting: why a line cannot be placed is the part to read.
     const dialogHint = screen.getByText('analysis.diversification.incompleteCompositionHint')
-    expect(dialogHint).toBeInTheDocument()
-    expect(dialogHint).toHaveClass('text-sm')
-    expect(dialogHint).not.toHaveClass('text-xs')
+    expect(dialogHint).toHaveAttribute('data-type', 'body')
     expect(
       screen.queryByRole('button', { name: 'analysis.classification.editAria:PARTIAL' }),
     ).not.toBeInTheDocument()
@@ -684,21 +720,21 @@ describe('DiversificationSection', () => {
       />,
     )
 
-    // Partial-composition-only line: no pencil button, short explanation shown in text-sm.
+    // Partial-composition-only line: no Classify button, the reason at body size instead.
     expect(
       screen.queryByRole('button', { name: 'analysis.classification.editAria:ETF-PARTIAL' }),
     ).not.toBeInTheDocument()
     const hints = screen.getAllByText('analysis.diversification.incompleteCompositionHint')
     expect(hints).toHaveLength(1)
-    expect(hints[0]).toHaveClass('text-sm')
+    expect(hints[0]).toHaveAttribute('data-type', 'body')
 
-    // Missing-profile line: pencil button is present and opens the classification modal.
+    // Missing-profile line: Classify is there and opens the classification dialog.
     const editBtn = screen.getByRole('button', {
       name: 'analysis.classification.editAria:FCPE-NOPROF',
     })
     expect(editBtn).toBeInTheDocument()
 
-    // Mixed-reason line (partial sectors, NO_DATA countries): pencil stays available for the NO_DATA axis.
+    // Mixed-reason line (partial sectors, NO_DATA countries): Classify stays for the NO_DATA axis.
     expect(
       screen.getByRole('button', { name: 'analysis.classification.editAria:ETF-MIXED' }),
     ).toBeInTheDocument()

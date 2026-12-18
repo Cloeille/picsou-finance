@@ -1,35 +1,33 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router'
-import { useForm, useWatch } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { Eye, EyeSlash } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { TextInput } from '@astryxdesign/core/TextInput'
 import { cn } from '@/lib/utils'
 import { formatSsoApiError, ssoErrorMessage } from '@/features/sso/errors'
-import { setupAdminSchema, type SetupAdminFormValues } from '@/features/setup/schemas'
+import { setupAdminSchema } from '@/features/setup/schemas'
 import { useSetupStatus, useSubmitAdmin } from '@/features/setup/hooks'
 import { useSetupFlowStore } from '@/stores/setup-flow-store'
 import { stashSetupCredentials } from '@/stores/setup-credentials'
+import { FieldToggle, PasswordField } from '@/components/shared/AuthFields'
 import { SetupAdminSso } from './SetupAdminSso'
+import { SetupHeader } from './components/SetupHeader'
 
 /**
- * Palette of 6 avatar colors pulled from Tailwind's semantic tokens.
- * Hex is used so the DB field (which stores raw hex) and this picker
- * agree on representation. Kept intentionally small — more swatches
- * just means more decision fatigue on a step users should breeze through.
+ * The colours a member's avatar can take, stored as hex in the member's row. Six, named for a
+ * screen reader: more would only slow down a step meant to be quick.
  */
 const AVATAR_SWATCHES = [
-  '#6366f1', // indigo-500
-  '#ec4899', // pink-500
-  '#10b981', // emerald-500
-  '#f59e0b', // amber-500
-  '#ef4444', // red-500
-  '#3b82f6', // blue-500
-]
+  { hex: '#6366f1', name: 'indigo' },
+  { hex: '#ec4899', name: 'pink' },
+  { hex: '#10b981', name: 'emerald' },
+  { hex: '#f59e0b', name: 'amber' },
+  { hex: '#ef4444', name: 'red' },
+  { hex: '#3b82f6', name: 'blue' },
+] as const
 
+/** A rough strength, as advice only: the server's rule is the eight characters the schema asks. */
 function scorePassword(pw: string): 0 | 1 | 2 | 3 | 4 {
   let score = 0
   if (pw.length >= 10) score++
@@ -39,12 +37,12 @@ function scorePassword(pw: string): 0 | 1 | 2 | 3 | 4 {
   return Math.min(score, 4) as 0 | 1 | 2 | 3 | 4
 }
 
-const STRENGTH_COPY: Record<0 | 1 | 2 | 3 | 4, { key: string; tone: string }> = {
-  0: { key: 'setup.admin.strength.weak', tone: 'bg-destructive' },
-  1: { key: 'setup.admin.strength.weak', tone: 'bg-destructive' },
-  2: { key: 'setup.admin.strength.fair', tone: 'bg-amber-500' },
-  3: { key: 'setup.admin.strength.good', tone: 'bg-emerald-500' },
-  4: { key: 'setup.admin.strength.strong', tone: 'bg-emerald-500' },
+const STRENGTH_KEY: Record<0 | 1 | 2 | 3 | 4, string> = {
+  0: 'setup.admin.strength.weak',
+  1: 'setup.admin.strength.weak',
+  2: 'setup.admin.strength.fair',
+  3: 'setup.admin.strength.good',
+  4: 'setup.admin.strength.strong',
 }
 
 /** With an SSO admin group configured, the server refuses the password form: only SSO is offered. */
@@ -56,22 +54,9 @@ export function SetupStepAdmin() {
   const ssoError = searchParams.get('ssoError')
 
   return (
-    <div className="space-y-8">
-      <div className="text-center space-y-2">
-        <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight">
-          {t('setup.admin.title')}
-        </h1>
-        <p className="mx-auto max-w-md text-sm text-muted-foreground">
-          {t('setup.admin.subtitle')}
-        </p>
-      </div>
-
-      {ssoError && (
-        <p role="alert" className="mx-auto max-w-md rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {ssoErrorMessage(t, ssoError)}
-        </p>
-      )}
-
+    <div className="mx-auto flex w-full max-w-md flex-col gap-8">
+      <SetupHeader title={t('setup.admin.title')}>{t('setup.admin.subtitle')}</SetupHeader>
+      {ssoError && <Banner role="alert" status="error" title={ssoErrorMessage(t, ssoError)} />}
       {sso?.adminBootstrap ? <SetupAdminSso sso={sso} /> : <AdminPasswordForm />}
     </div>
   )
@@ -83,184 +68,135 @@ function AdminPasswordForm() {
   const setAdminDisplayName = useSetupFlowStore((s) => s.setAdminDisplayName)
   const submitAdmin = useSubmitAdmin()
 
-  // Pick a default swatch once at mount — a lazy useState initializer keeps
-  // the impure Math.random() call out of render.
-  const [randomDefault] = useState(
-    () => AVATAR_SWATCHES[Math.floor(Math.random() * AVATAR_SWATCHES.length)]
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  // A default picked once at mount: the lazy initializer keeps Math.random() out of render.
+  const [avatarColor, setAvatarColor] = useState(
+    () => AVATAR_SWATCHES[Math.floor(Math.random() * AVATAR_SWATCHES.length)].hex,
   )
   const [showPassword, setShowPassword] = useState(false)
+  // Set by a press of Create: each field then says under itself what keeps it from being sent.
+  const [submitted, setSubmitted] = useState(false)
 
-  const { register, handleSubmit, control, setValue, formState } = useForm<SetupAdminFormValues>({
-    resolver: zodResolver(setupAdminSchema),
-    defaultValues: {
-      username: '',
-      password: '',
-      displayName: '',
-      avatarColor: randomDefault,
-    },
-    mode: 'onChange',
-  })
+  const parsed = setupAdminSchema.safeParse({ username, password, displayName, avatarColor })
+  const fieldError = (field: 'username' | 'password') => {
+    if (!submitted || parsed.success) return undefined
+    const issue = parsed.error.issues.find((i) => i.path[0] === field)
+    return issue ? t(issue.message) : undefined
+  }
+  const score = scorePassword(password)
 
-  const username = useWatch({ control, name: 'username' })
-  const password = useWatch({ control, name: 'password' })
-  const avatarColor = useWatch({ control, name: 'avatarColor' })
-  const score = scorePassword(password ?? '')
-  const strength = STRENGTH_COPY[score]
-  const usernameHasInput = (username ?? '').length > 0
-  const passwordHasInput = (password ?? '').length > 0
-  const showUsernameError = usernameHasInput && !!formState.errors.username
-  const showPasswordError = passwordHasInput && !!formState.errors.password
-  const usernameErrorKey = formState.errors.username?.message
-  const passwordErrorKey = formState.errors.password?.message
-
-  // `mutate`, not `mutateAsync`: a refusal shows through `submitAdmin.error`, and handleSubmit would
-  // rethrow a rejected promise as an unhandled rejection.
-  const onSubmit = handleSubmit((values) => {
-    const displayName = values.displayName?.trim() || values.username
+  // `mutate`, not `mutateAsync`: a refusal shows through `submitAdmin.error`.
+  const onSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    setSubmitted(true)
+    if (!parsed.success) {
+      // The focus goes to the first field that says what is wrong, once it has rendered.
+      const form = e.currentTarget as HTMLFormElement
+      requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+      return
+    }
+    if (submitAdmin.isPending) return
+    const name = parsed.data.displayName?.trim() || parsed.data.username
     submitAdmin.mutate(
-      {
-        username: values.username,
-        password: values.password,
-        displayName,
-        avatarColor: values.avatarColor,
-      },
+      { username: parsed.data.username, password: parsed.data.password, displayName: name, avatarColor },
       {
         onSuccess: () => {
-          setAdminDisplayName(displayName)
-          stashSetupCredentials(values.username, values.password)
+          setAdminDisplayName(name)
+          stashSetupCredentials(parsed.data.username, parsed.data.password)
           navigate('/setup/security')
         },
       },
     )
-  })
+  }
 
   return (
-    <form onSubmit={onSubmit} className="mx-auto w-full max-w-2xl space-y-5" noValidate>
-      <div className="space-y-2">
-        <Label htmlFor="setup-username" className="text-sm font-semibold">
-          {t('setup.admin.username')}
-        </Label>
-        <Input
-          id="setup-username"
-          autoComplete="username"
-          autoFocus
-          aria-invalid={showUsernameError}
-          className="rounded-lg"
-          {...register('username')}
-        />
-        <p className="text-sm text-muted-foreground">
-          {showUsernameError
-            ? t(usernameErrorKey ?? 'setup.admin.usernameHint')
-            : t('setup.admin.usernameHint')}
-        </p>
-      </div>
+    <form onSubmit={onSubmit} className="flex flex-col gap-5" noValidate>
+      <TextInput
+        label={t('setup.admin.username')}
+        description={t('setup.admin.usernameHint')}
+        value={username}
+        onChange={setUsername}
+        autoComplete="username"
+        autoCapitalize="none"
+        hasSpellCheck={false}
+        hasAutoFocus
+        status={fieldError('username') ? { type: 'error', message: fieldError('username')! } : undefined}
+      />
 
-      <div className="space-y-2">
-        <Label htmlFor="setup-password" className="text-sm font-semibold">
-          {t('setup.admin.password')}
-        </Label>
-        <div className="relative">
-          <Input
-            id="setup-password"
-            type={showPassword ? 'text' : 'password'}
-            autoComplete="new-password"
-            aria-invalid={showPasswordError}
-            className="rounded-lg pr-11"
-            {...register('password')}
-          />
-          <button
-            type="button"
-            aria-label={showPassword ? t('setup.admin.hidePassword') : t('setup.admin.showPassword')}
-            aria-pressed={showPassword}
-            onClick={() => setShowPassword((value) => !value)}
-            className={cn(
-              'absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2',
-              'items-center justify-center rounded-md text-muted-foreground',
-              'transition-colors hover:bg-muted hover:text-foreground'
-            )}
-          >
-            {showPassword ? (
-              <EyeSlash className="size-4" aria-hidden="true" />
-            ) : (
-              <Eye className="size-4" aria-hidden="true" />
-            )}
-          </button>
-        </div>
-        {passwordHasInput ? (
+      <div className="flex flex-col gap-2">
+        <PasswordField
+          label={t('setup.admin.password')}
+          // Empty, the field says what it needs; typed, how strong the password is.
+          description={password ? t(STRENGTH_KEY[score]) : t('setup.admin.passwordHint')}
+          value={password}
+          onChange={setPassword}
+          autoComplete="new-password"
+          revealed={showPassword}
+          error={fieldError('password')}
+        />
+        {password && (
           <div className="flex gap-1" aria-hidden="true">
             {[0, 1, 2, 3].map((i) => (
               <span
                 key={i}
-                className={cn(
-                  'h-1 flex-1 rounded-full bg-muted transition-colors',
-                  score > i && strength.tone
-                )}
+                className={cn('h-1 flex-1 rounded-full transition-colors', i < Math.max(score, 1) ? 'bg-primary' : 'bg-muted')}
               />
             ))}
           </div>
-        ) : null}
-        <p className="text-sm text-muted-foreground">
-          {passwordHasInput
-            ? showPasswordError
-              ? t(passwordErrorKey ?? 'setup.admin.passwordHint')
-              : t(strength.key)
-            : t('setup.admin.passwordHint')}
-        </p>
-      </div>
-
-      <div className="space-y-2">
-        <Label htmlFor="setup-display-name" className="text-sm font-semibold">
-          {t('setup.admin.displayName')}
-        </Label>
-        <Input
-          id="setup-display-name"
-          autoComplete="name"
-          className="rounded-lg"
-          {...register('displayName')}
+        )}
+        <FieldToggle
+          label={showPassword ? t('setup.admin.hidePassword') : t('setup.admin.showPassword')}
+          onClick={() => setShowPassword((v) => !v)}
         />
-        <p className="text-sm text-muted-foreground">
-          {t('setup.admin.displayNameHint')}
-        </p>
       </div>
 
-      <fieldset className="space-y-2">
-        <legend className="text-sm font-semibold">{t('setup.admin.avatarColor')}</legend>
+      <TextInput
+        label={t('setup.admin.displayName')}
+        description={t('setup.admin.displayNameHint')}
+        value={displayName}
+        onChange={setDisplayName}
+        autoComplete="name"
+        isOptional
+      />
+
+      {/* Native radios, so the arrow keys move between colours; each swatch rings its own focus. */}
+      <fieldset className="flex flex-col gap-3">
+        <legend className="mb-3 text-sm font-medium">{t('setup.admin.avatarColor')}</legend>
         <div className="flex flex-wrap gap-3">
-          {AVATAR_SWATCHES.map((hex) => {
+          {AVATAR_SWATCHES.map(({ hex, name }) => {
             const active = avatarColor === hex
             return (
-              <button
+              <label
                 key={hex}
-                type="button"
-                onClick={() => setValue('avatarColor', hex, { shouldValidate: true })}
-                aria-label={hex}
-                aria-pressed={active}
                 className={cn(
-                  'size-10 rounded-full border-2 transition-[border-color,box-shadow]',
-                  active ? 'border-background ring-2 ring-foreground' : 'border-transparent'
+                  'size-9 cursor-pointer rounded-full border-2 transition-[border-color,box-shadow]',
+                  'has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring',
+                  active ? 'border-background ring-2 ring-foreground' : 'border-transparent',
                 )}
                 style={{ backgroundColor: hex }}
-              />
+              >
+                <input
+                  type="radio"
+                  name="avatar-color"
+                  value={hex}
+                  checked={active}
+                  onChange={() => setAvatarColor(hex)}
+                  aria-label={t(`setup.admin.colors.${name}`)}
+                  className="sr-only"
+                />
+              </label>
             )
           })}
         </div>
       </fieldset>
 
       {submitAdmin.error && (
-        <p role="alert" className="text-sm text-destructive">
-          {formatSsoApiError(submitAdmin.error, t, 'setup.admin.submitError')}
-        </p>
+        <Banner role="alert" status="error" title={formatSsoApiError(submitAdmin.error, t, 'setup.admin.submitError')} />
       )}
 
-      <div className="pt-2">
-        <Button
-          type="submit"
-          disabled={submitAdmin.isPending || !formState.isValid}
-          className="w-full rounded-lg"
-        >
-          {submitAdmin.isPending ? t('setup.admin.creating') : t('setup.admin.cta')}
-        </Button>
-      </div>
+      <Button type="submit" label={t('setup.admin.cta')} variant="primary" isLoading={submitAdmin.isPending} className="mt-1 w-full" />
     </form>
   )
 }

@@ -194,8 +194,9 @@ and while polling for approval; shared app initialization does not replace it.
 ### Key files
 
 - `services/revolut-auth/main.py` — sidecar: `/sync`, `/progress/{memberId}`, Camoufox launch, login
-  auto-fill, harvest + synthetic wallet-parent emission (`_with_wallet_parents`), per-member
-  serialization + stale profile-lock clearing.
+  auto-fill, per-member serialization + stale profile-lock clearing.
+- `services/revolut-auth/harvest.py` — the account harvest: in-page API calls, transaction paging,
+  synthetic wallet-parent emission (`_with_wallet_parents`), internal-transfer classification.
 - `services/revolut-auth/captcha.py` owns the shared challenge detector. It checks hCaptcha frame
   URLs and visible geometry throughout login, including nested frames.
 - `services/revolut-auth/{test_profile_lock.py,test_harvest_shape.py,test_sidecar_auth.py}` —
@@ -206,8 +207,8 @@ and while polling for approval; shared app initialization does not replace it.
 - `services/revolut-auth/Dockerfile` — thin non-root layer on the same `camoufox`
   base digest as AMEX. Common FastAPI/uvicorn pins come from `services/base/requirements.txt`;
   `picsou_sidecar` comes from the same base (no `SIDECAR_LIB` copy); the old
-  per-sidecar requirements and browser downloads are removed. The image copies both `main.py`
-  and `captcha.py`, and uses `/opt/sidecar-base/entrypoint.sh` with port 8002, display `:99`
+  per-sidecar requirements and browser downloads are removed. The image copies `main.py`,
+  `captcha.py` and `harvest.py`, and uses `/opt/sidecar-base/entrypoint.sh` with port 8002, display `:99`
   and a `1280x1024x24` Xvfb screen; no local entrypoint is needed.
 - `services/base/pin_camoufox.py` — installs Firefox 152.0.4-beta.30 for the target
   CPU (`lin.x86_64` or `lin.arm64`) and pinned addons once in the base (no
@@ -232,9 +233,13 @@ and while polling for approval; shared app initialization does not replace it.
 - `RevolutSession.java`; `backend-rs/migrations/V48__revolut_session.sql`, `V49__…credentials.sql`,
   `V161__revolut_session_member_cascade.sql` (and SQLite `V8__revolut_session_member_cascade.sql`,
   cascading `revolut_session` deletion when its owning `family_member` is removed).
-- `frontend/src/pages/sync/RevolutTab.tsx` — auto-sync tab (live phase → auto-confirm all, no selection).
+- `frontend/src/pages/sync/RevolutTab.tsx` — auto-sync tab (live phase → auto-confirm all, no selection),
+  built from the shared connector parts: it names an open session only, and the last sync is a line under it.
 - `frontend/src/components/sync/RevolutSelectionCard.tsx` — Add-account selection (only not-imported;
-  child-check implies parent-check). `features/sync/revolut-phase.ts` — shared phase and error labels.
+  child-check implies parent-check, unticking a wallet unticks its pockets). *Select all* is partly
+  ticked while some accounts are. Import pressed with none ticked says so under the list. The add-account wizard waits
+  for the Revolut status before it draws a way in, so the phone form never flashes before the
+  remembered-session button. `features/sync/revolut-phase.ts` — shared phase and error labels.
 - `frontend/src/features/sync/{api.ts,hooks.ts}` (`useSyncProgress`/`useStartRevolutSync`/`useConfirmRevolutSync`),
   `types/api.ts`, `components/shared/AddAccountModal.tsx` (RevolutWizard), `components/sync/SyncAllModal.tsx`.
 - `SyncAllModal` syncs a remembered Revolut session in place (discover → auto-confirm all discovered
@@ -467,6 +472,8 @@ Unattended: `SchedulerService.dailyBankSync → resyncIfSessionActive` → synch
 - `RevolutAdapterTest` (`403`/`424` mapping), `RevolutSyncServiceTest` (code + friendly message on
   `discover`/`sync`), `SyncProgressServiceTest` (`errorCode`), and `features/sync/revolut-phase.test.ts`
   plus `SyncAllModal.test.tsx` (translated captcha message, no countdown).
+- `RevolutSelectionCard.test.tsx` (pocket implies wallet, partly ticked *Select all*, no import with
+  nothing ticked) and `RevolutWizard.test.tsx` (no form before the status is known).
 - `RevolutSyncServiceTest.java` — sync mapping (pockets/vaults), IBAN dedup vs
   Enable Banking, transaction dedup, remembered-vs-not credentials, always-upsert session marker row.
 - `SyncServiceCurrencyMatchTest` persists synthetic Enable Banking accounts with a shared IBAN,

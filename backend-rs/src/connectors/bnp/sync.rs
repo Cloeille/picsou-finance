@@ -1417,7 +1417,7 @@ async fn close_unlisted_accounts(
             .external_account_id
             .as_deref()
             .is_some_and(|id| id.starts_with(EXTERNAL_ID_PREFIX) && !kept.contains(id));
-        if !in_scope || account.current_balance.is_zero() {
+        if !in_scope || account.is_manual || account.current_balance.is_zero() {
             continue;
         }
         tracing::info!(

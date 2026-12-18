@@ -45,6 +45,22 @@ describe('squarify', () => {
     expect(rects.map((r) => r.item.v)).toEqual([70, 20, 10])
   })
 
+  // The bug: the layout split a square in alternate directions whatever the box's shape, and a
+  // breakdown drawn 2.5 times wider than tall ended in 4px slivers along the edges.
+  it('keeps every tile close to a square in a box of any shape', () => {
+    const sectors = [28.5, 16.5, 12.5, 10.5, 9, 5.5, 3.8, 2.8, 2.1, 8.8].map((v) => ({ v }))
+    for (const aspect of [1, 1.4, 2.5]) {
+      const rects = squarify(sectors, value, aspect)
+      expect(rects).toHaveLength(sectors.length)
+      for (const r of rects) {
+        // Back in the box's real proportions: a percent of width is `aspect` times a percent of height.
+        const ratio = Math.max((r.w * aspect) / r.h, r.h / (r.w * aspect))
+        expect(ratio).toBeLessThan(4)
+      }
+      expect(rects.reduce((s, r) => s + r.w * r.h, 0)).toBeCloseTo(10000, 6)
+    }
+  })
+
   it('returns nothing rather than dividing by zero', () => {
     expect(squarify([], value)).toEqual([])
     expect(squarify([{ v: 0 }, { v: 0 }], value)).toEqual([])

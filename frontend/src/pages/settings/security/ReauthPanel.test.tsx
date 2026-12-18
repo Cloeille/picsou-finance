@@ -60,10 +60,20 @@ function renderPanel(methods: Partial<typeof METHODS>, action: Parameters<typeof
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const { unmount } = render(
     <QueryClientProvider client={queryClient}>
-      <ReauthPanel action={action} onConfirmed={onConfirmed} />
+      <ReauthPanel action={action} onConfirmed={onConfirmed} title="Confirm" onClose={vi.fn()} />
     </QueryClientProvider>,
   )
   return { onConfirmed, unmount }
+}
+
+/**
+ * The announced message holding these words. Astryx keeps live regions of its own (fields,
+ * layout), so the message is found by its words rather than as the only alert.
+ */
+async function alertWith(text: string) {
+  const alert = (await screen.findByText(text)).closest('[role="alert"]')
+  expect(alert).not.toBeNull()
+  return alert
 }
 
 function apiError(status: number, code?: string) {
@@ -111,8 +121,7 @@ describe('ReauthPanel', () => {
     fireEvent.change(await screen.findByLabelText(en.settings.currentPassword), { target: { value: 'wrong' } })
     fireEvent.click(screen.getByRole('button', { name: en.reauth.confirm }))
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(en.ssoErrors.REAUTH_FAILED)
+    const alert = await alertWith(en.ssoErrors.REAUTH_FAILED)
     expect(alert).not.toHaveTextContent('REAUTH_FAILED')
     expect(onConfirmed).not.toHaveBeenCalled()
   })
@@ -141,13 +150,13 @@ describe('ReauthPanel', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm with Zitadel' }))
     await waitFor(() => expect(submitSsoStart).toHaveBeenCalledTimes(1))
-    expect(screen.getByRole('button', { name: 'Confirm with Zitadel' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Confirm with Zitadel' })).toHaveAttribute('aria-disabled', 'true')
 
     act(() => {
       window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
     })
 
-    expect(screen.getByRole('button', { name: 'Confirm with Zitadel' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Confirm with Zitadel' })).not.toHaveAttribute('aria-disabled', 'true')
   })
 
   it('never starts the round trip when the session refresh fails', async () => {
@@ -156,7 +165,7 @@ describe('ReauthPanel', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm with Zitadel' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(en.ssoErrors.SESSION_EXPIRED)
+    await alertWith(en.ssoErrors.SESSION_EXPIRED)
     expect(submitSsoStart).not.toHaveBeenCalled()
   })
 
@@ -215,7 +224,7 @@ describe('ReauthPanel', () => {
   it('explains that single sign-on is off instead of offering a confirmation that cannot work', async () => {
     renderPanel({ hasPassword: false, ssoEnabled: false }, 'set-password')
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(en.ssoErrors.SSO_DISABLED)
+    await alertWith(en.ssoErrors.SSO_DISABLED)
     expect(screen.queryByRole('button', { name: 'Confirm with Zitadel' })).not.toBeInTheDocument()
   })
 

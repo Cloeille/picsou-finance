@@ -1,6 +1,6 @@
 # Feature: Contributors page
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -30,7 +30,9 @@ contributors of its own commit, including newcomers since the last committed sna
 - `frontend/src/pages/settings/ContributorsPage.tsx` — podium and ranking. The podium stands in
   three columns from 40rem of page width, read with a container query on the page root: from
   768px the sidebar takes 300px, and the viewport `sm:` grid left the third column 116px. Below
-  40rem the three cards are rows.
+  40rem the three cards are rows. Cards are Astryx `ClickableCard`s to the contributor's profile,
+  with an Astryx `Avatar` and a rank `Badge`. Added lines are green (growth); removed lines stay
+  grey, since red is kept for an overrun, a delay or a failure.
 
 ### Flow
 

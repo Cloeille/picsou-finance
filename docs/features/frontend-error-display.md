@@ -1,6 +1,6 @@
 # Feature: Frontend Error Display (`formatApiError` / `safeBackendMessage`)
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -73,6 +73,17 @@ inline. The first use is bank institution search inside `AddAccountModal`: an
 Enable Banking connector failure is actionable in the modal and should not tear
 down the Accounts page.
 
+### Error pages and the crash screen
+
+`/error/403`, `/error/500` and any unknown address show `pages/error/ErrorScreen.tsx`: an
+icon, a title in words (« Page introuvable », « Accès réservé », « Picsou n'a pas pu
+répondre »), one sentence on what to do, then « Retour » when the tab came from another page of
+the app and « Revenir à l'accueil ». The status is never the title. The 500 page keeps it for a
+bug report as « Code de l'erreur : 502. », and only a three-digit `?code=`: the address is
+anyone's to write, so other text in it is never shown. A signed-in member sees the page inside
+the app; a visitor sees it in a card under the wordmark (`ErrorLayout` with `PublicPage`). A
+render crash anywhere shows `ErrorBoundary`'s card with « Recharger la page ».
+
 ### Direct bank connector failures
 
 `features/sync/sidecar-errors.ts` translates typed codes from requests and
@@ -114,9 +125,10 @@ Used by:
   `extractErrorMessage(error)`.
 - `frontend/src/pages/admin/sections/{Security,EnableBanking}Section.tsx` — TanStack
   Query mutation `error` rendered through the helper.
-- `frontend/src/pages/admin/sections/MembersSection.tsx` and
-  `frontend/src/pages/settings/FamilySettingsPage.tsx` — member-delete failure shown
+- `frontend/src/pages/admin/sections/MembersSection.tsx` — member-delete failure shown
   **inside** `ConfirmDialog` via `formatApiError(deleteMember.error, t)`.
+- `frontend/src/pages/settings/FamilySettingsPage.tsx` — a refused sharing save in a
+  notification, `formatApiError` as its description, the server's value refetched.
 - `frontend/src/pages/settings/security/{ExportDataDialog,RecoveryCodesDialog,MfaEnrollDialog}.tsx`
   — replaced raw `err.message` / `` `${status} — …` `` displays with
   `formatApiError(err, t)` (keeping their existing 401/429-specific branches).
@@ -167,6 +179,9 @@ Used by:
   - `formatApiError` (5): 401/429/5xx → generic translated keys ignoring the body;
     user-safe 4xx reason passthrough; 403 → forbidden key when no safe message;
     provided `fallbackKey` honoured; no internals leaked even on a 400.
+- `frontend/src/pages/error/{ErrorScreen,ServerErrorPage}.test.tsx`,
+  `frontend/src/app/{routes,error-shell}.test.tsx` — the titles, Back only with in-app history,
+  the home link, the status kept only when it is three digits, the shell for a member only.
 - No integration test wires this through a real Axios call — by design; the
   helpers are pure functions and the contract is asserted at the unit level.
 

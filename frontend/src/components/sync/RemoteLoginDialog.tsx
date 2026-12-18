@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { RemoteBrowserView } from '@/components/sync/RemoteBrowserView'
 import { HEADER_PX } from '@/components/sync/remote-browser-viewport'
 import { useIsTouchDevice } from '@/hooks/use-touch-device'
+import { usePortalContainer } from '@/lib/portal-container'
 
 interface RemoteLoginDialogProps {
   processId: string
@@ -34,15 +35,17 @@ function useNoPageZoom() {
 /**
  * The sidecar's Firefox, drawn full window over a WebSocket (Docker and server installs).
  * A PC gets a title bar; a phone gets the whole height and a floating cancel button, so no band
- * hides the remote page. A nested Radix dialog, so it stacks on the "Add account" dialog's focus trap.
+ * hides the remote page. A nested Radix dialog, so it stacks on the "Add account" dialog's focus trap,
+ * drawn inside that dialog because the page behind it is inert.
  */
 export function RemoteLoginDialog({ processId, wsPath, title, onCancel }: RemoteLoginDialogProps) {
   const { t } = useTranslation()
   const coarse = useIsTouchDevice()
+  const portalContainer = usePortalContainer()
   useNoPageZoom()
   return (
     <DialogPrimitive.Root open>
-      <DialogPrimitive.Portal>
+      <DialogPrimitive.Portal container={portalContainer}>
         <DialogPrimitive.Content
           aria-describedby={undefined}
           onEscapeKeyDown={(event) => event.preventDefault()}

@@ -1,17 +1,20 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { PencilSimple } from '@phosphor-icons/react'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { PropertyMetadataForm } from './PropertyMetadataForm'
+import { PencilSimple, Plus } from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Icon } from '@astryxdesign/core/Icon'
+import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
+import { Text } from '@astryxdesign/core/Text'
+import { EditPropertyDialog } from './EditPropertyDialog'
 import { PropertyValuationCard } from './PropertyValuationCard'
-import { PropertyValuationChart } from './PropertyValuationChart'
 import { PropertyFinancingCard } from './PropertyFinancingCard'
 import { OwnershipEditor } from './OwnershipEditor'
 import { useRealEstateSummary } from '@/features/accounts/hooks'
-import { signedAmountClass } from '@/lib/money'
-import { formatPercent } from '@/lib/utils'
+import { useMoney } from '@/hooks/use-money'
+import { useWidthTier } from '@/hooks/use-width-tier'
+import { formatNumber, localeFromLanguage } from '@/lib/utils'
 import type { Account } from '@/types/api'
 
 interface PropertyDetailSectionProps {
@@ -19,23 +22,25 @@ interface PropertyDetailSectionProps {
 }
 
 /**
- * Everything specific to a property, mounted from the account detail page.
+ * Everything specific to a property, under its estimated value on the account page: the loans
+ * that financed it, how the value is estimated, what the property is, and who owns it.
  *
- * <p>Mirrors the shape of the loan slice: a set of focused cards rather than one page-level
- * component, so each can be read and changed on its own.
+ * <p>The value, its curve, the gain and the equity are the summary card's above: none of them is
+ * repeated here. The page used to show the same estimate three times and draw two curves.
  */
 export function PropertyDetailSection({ account }: PropertyDetailSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const money = useMoney()
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const [editing, setEditing] = useState(false)
   const { data: summary } = useRealEstateSummary()
+  // Two columns on a phone, three wider: "multi" fits one 200 px column in a phone's card, which
+  // stacked eight short facts into a list longer than the screen.
+  const [measure, tier] = useWidthTier<HTMLDivElement>()
 
   const metadata = account.realEstate
   const line = summary?.properties.find(p => p.accountId === account.id)
-
-  // sharePercent is only sent when the member owns less than all of it, so its presence is
-  // exactly the "someone else has a say here" signal. Ownership is a separate question:
-  // a co-owner reads the property but may not edit it, so write actions key off isOwner.
-  const isCoOwned = account.sharePercent != null
+  // A co-owner reads the property but may not edit it, so write actions key off isOwner.
   const isOwner = account.isOwner !== false
 
   if (!metadata && !isOwner) {
@@ -44,123 +49,103 @@ export function PropertyDetailSection({ account }: PropertyDetailSectionProps) {
     return null
   }
 
-  if (!metadata || editing) {
+  // One dialog for describing the property the first time and for editing it later, the fields the
+  // add dialog asked in the same words.
+  const dialog = (
+    <EditPropertyDialog
+      accountId={account.id}
+      accountName={account.name}
+      metadata={metadata}
+      open={isOwner && editing}
+      onClose={() => setEditing(false)}
+    />
+  )
+
+  if (!metadata) {
     return (
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">
-            {metadata ? t('property.form.editTitle') : t('property.form.createTitle')}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {!metadata && (
-            <p className="mb-4 text-sm text-muted-foreground">{t('property.form.intro')}</p>
-          )}
-          {/* Keyed on the metadata identity so reopening the form remounts it with fresh
-              defaults, rather than syncing state in an effect. */}
-          <PropertyMetadataForm
-            key={metadata ? `edit-${account.id}` : `create-${account.id}`}
-            accountId={account.id}
-            metadata={metadata}
-            onSaved={() => setEditing(false)}
-            onCancel={metadata ? () => setEditing(false) : undefined}
+      <Card padding={5}>
+        <div className="flex flex-col items-start gap-3">
+          {/* The card's title is the one it keeps once described; the action says what to do. */}
+          <Heading level={2}>{t('property.details.title')}</Heading>
+          <Text type="supporting" color="secondary">{t('property.form.intro')}</Text>
+          <Button
+            label={t('property.form.createTitle')}
+            variant="primary"
+            icon={<Icon icon={Plus} />}
+            onClick={() => setEditing(true)}
           />
-        </CardContent>
+        </div>
+        {dialog}
       </Card>
     )
   }
 
-  const gain = account.currentBalanceEur - metadata.costBasis
-  const gainPct = metadata.costBasis > 0 ? (gain / metadata.costBasis) * 100 : null
+  // "12 rue de la République, 33000 Bordeaux": the postal code belongs with its town, on the
+  // same line when the address wraps.
+  const address = [metadata.address, [metadata.postalCode, metadata.city].filter(Boolean).join('\u00a0')]
+    .filter(Boolean)
+    .join(', ')
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2 pb-3">
-          <CardTitle className="text-base">{t('property.details.title')}</CardTitle>
-          {isOwner && (
-            <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
-              <PencilSimple className="size-4" />
-              {t('common.edit')}
-            </Button>
-          )}
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {metadata.propertyType && (
-              <Fact label={t('property.form.propertyType')}
-                    value={t(`property.kind.${metadata.propertyType}`, { defaultValue: metadata.propertyType })} />
-            )}
-            {metadata.category && (
-              <Fact label={t('property.form.category')} value={t(`property.category.${metadata.category}`)} />
-            )}
-            {metadata.surfaceArea != null && (
-              <Fact label={t('property.form.surfaceArea')} value={`${metadata.surfaceArea} m²`} />
-            )}
-            {metadata.rooms != null && (
-              <Fact label={t('property.form.rooms')} value={String(metadata.rooms)} />
-            )}
-            {metadata.constructionYear != null && (
-              <Fact label={t('property.form.constructionYear')} value={String(metadata.constructionYear)} />
-            )}
-            {metadata.energyClass && (
-              <Fact label={t('property.form.energyClass')} value={metadata.energyClass} />
-            )}
-          </dl>
-
-          {metadata.address && (
-            <p className="text-sm text-muted-foreground">
-              {[metadata.address, metadata.postalCode, metadata.city].filter(Boolean).join(', ')}
-            </p>
-          )}
-
-          <div className="grid grid-cols-2 gap-3 border-t pt-3 sm:grid-cols-3">
-            <Fact label={t('property.details.costBasis')}
-                  value={<CurrencyDisplay value={metadata.costBasis} />} />
-            <Fact label={t('property.details.currentValue')}
-                  value={<CurrencyDisplay value={account.currentBalanceEur} />} />
-            <Fact
-              label={t('property.details.gain')}
-              value={
-                <span className={signedAmountClass(gain)}>
-                  <CurrencyDisplay value={gain} showSign />
-                  {gainPct != null && <span className="ml-1 text-xs">({formatPercent(gainPct)})</span>}
-                </span>
-              }
-            />
-          </div>
-
-          {isCoOwned && (
-            <p className="text-sm text-muted-foreground">
-              {t('property.details.coOwnedNote', { percent: formatPercent(Number(account.sharePercent)) })}
-            </p>
-          )}
-        </CardContent>
-      </Card>
+      {line && <PropertyFinancingCard line={line} />}
 
       {/* Re-valuing writes the account balance, so it is an owner-only action. */}
       {isOwner && (
-        <PropertyValuationCard
-          accountId={account.id}
-          metadata={metadata}
-          currentValue={account.currentBalanceEur}
-        />
+        <PropertyValuationCard accountId={account.id} metadata={metadata} confidence={line?.lastConfidence ?? null} />
       )}
 
-      {line && <PropertyFinancingCard line={line} />}
-
-      <PropertyValuationChart accountId={account.id} costBasis={metadata.costBasis} />
+      <Card padding={5}>
+        <div className="flex items-center justify-between gap-3">
+          <Heading level={2}>{t('property.details.title')}</Heading>
+          {isOwner && (
+            // "Modifier" as the page header's is: the accessible name says which one this is.
+            <Button
+              label={t('property.details.edit')}
+              variant="ghost"
+              size="sm"
+              icon={<Icon icon={PencilSimple} />}
+              onClick={() => setEditing(true)}
+            >
+              {t('common.edit')}
+            </Button>
+          )}
+        </div>
+        <MetadataList ref={measure} columns={tier === 'narrow' ? 2 : 3} className="mt-4">
+          {metadata.propertyType && (
+            <MetadataListItem label={t('property.form.propertyType')}>
+              {t(`property.kind.${metadata.propertyType}`, { defaultValue: metadata.propertyType })}
+            </MetadataListItem>
+          )}
+          {metadata.category && (
+            <MetadataListItem label={t('property.form.category')}>{t(`property.category.${metadata.category}`)}</MetadataListItem>
+          )}
+          {metadata.surfaceArea != null && (
+            // The unit with the number, not in the label as the form has it ("(m²)").
+            <MetadataListItem label={t('property.details.surfaceArea')}>{`${formatNumber(metadata.surfaceArea, locale)} m²`}</MetadataListItem>
+          )}
+          {metadata.rooms != null && (
+            <MetadataListItem label={t('property.form.rooms')}>{String(metadata.rooms)}</MetadataListItem>
+          )}
+          {metadata.constructionYear != null && (
+            <MetadataListItem label={t('property.form.constructionYear')}>{String(metadata.constructionYear)}</MetadataListItem>
+          )}
+          {metadata.energyClass && (
+            <MetadataListItem label={t('property.form.energyClass')}>{metadata.energyClass}</MetadataListItem>
+          )}
+          {/* What the gain above is measured against, in the property's own currency. */}
+          {metadata.costBasis > 0 && (
+            <MetadataListItem label={t('property.details.costBasis')}>{money.amount(metadata.costBasis, account.currency)}</MetadataListItem>
+          )}
+          {/* The longest value, on a row of its own rather than wrapped into a narrow column. */}
+          {address && (
+            <MetadataListItem label={t('property.form.address')} className="col-span-full">{address}</MetadataListItem>
+          )}
+        </MetadataList>
+      </Card>
 
       <OwnershipEditor accountId={account.id} canEdit={isOwner} />
-    </div>
-  )
-}
-
-function Fact({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="flex flex-col">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="text-sm font-medium tabular-nums">{value}</dd>
+      {dialog}
     </div>
   )
 }

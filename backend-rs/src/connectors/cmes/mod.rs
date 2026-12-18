@@ -476,8 +476,12 @@ impl SyncStrategy for Strategy {
         {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
-        let imported =
-            accounts::find_all_by_member_and_provider(&mut *conn, job.member_id, PROVIDER).await?;
+        let imported = accounts::find_all_by_member_and_external_id_prefix(
+            &mut *conn,
+            job.member_id,
+            EXTERNAL_ID_PREFIX,
+        )
+        .await?;
         let mut inherited = inherited_accounts(prepared, &imported)?;
         let deleted =
             accounts::soft_deleted_external_ids(&mut *conn, job.member_id, EXTERNAL_ID_PREFIX)
@@ -750,7 +754,7 @@ async fn close_unlisted_plans(
         let Some(external_id) = account.external_account_id.as_deref() else {
             continue;
         };
-        if !external_id.starts_with(EXTERNAL_ID_PREFIX)
+        if account.is_manual
             || listed.contains(external_id)
             || moved.contains(&account.id)
             || account.current_balance.is_zero()

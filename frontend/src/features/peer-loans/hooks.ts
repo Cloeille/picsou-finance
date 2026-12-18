@@ -120,8 +120,12 @@ export function useOpenPeerLoans(enabled = true) {
   })
 }
 
-/** The member-wide view: totals, one row per loan and the outstanding curve. */
-export function usePeerLoansOverview(months = 12) {
+/**
+ * The member-wide view: totals and one row per loan. The server also builds an outstanding curve
+ * over `months` on every call, for its MCP tool; the Accounts page draws its own from the split
+ * history it already holds, so it asks for the shortest one.
+ */
+export function usePeerLoansOverview(months = 1) {
   return useQuery({
     queryKey: ['peer-loans', 'overview', months],
     queryFn: () => peerLoansApi.overview(months),

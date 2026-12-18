@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
-import { Progress } from '@/components/ui/progress'
-import { Button } from '@/components/ui/button'
+import { Button } from '@astryxdesign/core/Button'
+import { ProgressBar } from '@astryxdesign/core/ProgressBar'
+import { Text } from '@astryxdesign/core/Text'
 import { useSetupFlowStore } from '@/stores/setup-flow-store'
 import { nextIntegrationRoute } from '../navigation'
 
@@ -10,59 +11,41 @@ interface EBSubstepShellProps {
   current: number
   total: number
   children: ReactNode
-  /** Shown as an outlined button bottom-right. Defaults to navigating
-   *  to the next integration. Override to control "Skip" behavior. */
-  onSkip?: () => void
 }
 
 /**
- * Unified chrome for every EB substep: the "Step X of 5 — Enable Banking"
- * pill, a dedicated sub-progress bar, and the "Skip this integration"
- * escape hatch that routes past EB without flipping any DB flag.
+ * The frame of every Enable Banking step: where the person is among the five, a bar that fills
+ * with them, and a way past Enable Banking that changes nothing on the server.
  */
-export function EBSubstepShell({ current, total, children, onSkip }: EBSubstepShellProps) {
+export function EBSubstepShell({ current, total, children }: EBSubstepShellProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const selected = useSetupFlowStore((s) => s.selectedIntegrations)
-
-  const pct = Math.round((current / total) * 100)
-
-  const handleSkip = () => {
-    if (onSkip) {
-      onSkip()
-      return
-    }
-    navigate(nextIntegrationRoute('enablebanking', selected))
-  }
+  const position = t('setup.enablebanking.substep', { current, total })
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <p className="text-sm font-medium text-muted-foreground">
-          {t('setup.enablebanking.substep', { current, total })}
-        </p>
-        <button
-          type="button"
-          onClick={handleSkip}
-          className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-        >
-          {t('setup.enablebanking.skip')}
-        </button>
+    <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
+      <div className="flex flex-col gap-2">
+        {/* The skip button names the service, so the step count can stay short and the button
+            keeps its whole label on a phone. */}
+        <div className="flex items-center justify-between gap-4">
+          <Text color="secondary" weight="medium">{t('setup.enablebanking.substepShort', { current, total })}</Text>
+          <Button
+            label={t('setup.enablebanking.skip')}
+            variant="ghost"
+            size="sm"
+            onClick={() => navigate(nextIntegrationRoute('enablebanking', selected))}
+            className="shrink-0"
+          />
+        </div>
+        <ProgressBar label={position} isLabelHidden value={current} max={total} />
       </div>
-      <Progress value={pct} />
-
-      <div>{children}</div>
-
-      <div className="sm:hidden">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={handleSkip}
-          className="rounded-lg w-full text-muted-foreground"
-        >
-          {t('setup.enablebanking.skip')}
-        </Button>
-      </div>
+      {children}
     </div>
   )
+}
+
+/** Back on the left, the step's one primary action on the right; stacked, primary first, on a phone. */
+export function EBStepActions({ children }: { children: ReactNode }) {
+  return <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">{children}</div>
 }

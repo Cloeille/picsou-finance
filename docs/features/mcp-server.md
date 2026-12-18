@@ -1,6 +1,6 @@
 # Feature: Embedded MCP server + scoped access-keys
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -85,27 +85,39 @@ from an automation with a `transactions:write` key. See [Transaction hook](./tra
 - `backend-rs/src/config.rs` — the MCP settings (`MCP_PROTOCOL`, default `AUTO` serving both Streamable HTTP and legacy SSE; explicit `STREAMABLE` or `SSE` lock to one transport; `MCP_KEEP_ALIVE_INTERVAL`, 60 s; `MCP_ENABLED` gate).
 
 **Frontend**
-- `frontend/src/features/accessKeys/{api,hooks,scopes,snippets,status}.ts` — TanStack Query layer + scope/status/snippet helpers.
-- `frontend/src/pages/settings/sections/AccessKeysSection.tsx` + `McpQuickConnect.tsx` — the Settings UI (list, create dialog, one-time secret reveal, multi-client quick-connect block, revoke).
-- `i18n/locales/{en,fr}.json` — the `accessKeys.*` namespace.
+- `frontend/src/features/accessKeys/{api,hooks,scopes,snippets,status,transport}.ts` — TanStack Query layer + scope/status/snippet helpers; `transport.ts` tells whether the page is plain HTTP off this computer.
+- `frontend/src/pages/settings/sections/AccessKeysSection.tsx` + `McpQuickConnect.tsx` + `scope-summary.ts` — the Settings → Applications UI (key list, create dialog, one-time secret reveal, multi-client quick-connect block, revoke), in Astryx.
+- `i18n/locales/{fr,en,de,es}.json` — the `accessKeys.*` namespace.
 
 **Deployment — reverse proxy** (the public `https://<host>/mcp` path; see Gotchas)
 - The app image has no proxy: Tomcat serves `/mcp` directly. An external proxy in front of it needs the SSE settings below.
 - `frontend/vite.config.ts` — dev proxy `/mcp` → `VITE_API_TARGET`.
 
-The create access-key dialog is intentionally wider than the default dialog
-primitive (`42rem` on desktop) because scope cards render in two columns. The
-dialog itself stays inside `100dvh - 2rem`; only the form body scrolls, while the
-title and action buttons remain visible.
+Each key row says what the key may do in words (`scopeSummary`: "Read: Accounts, Dashboard", or
+"Read: all" for a whole group), never the server's scope ids, then, one a line, its last use, the date that matters for its
+state (when it expires, when it expired, or when it was revoked; nothing for a key without an
+end) and its prefix. A revoked key
+has no revoke button left. Each revoke button is named after its key for a screen reader.
 
-The "Connect your MCP client" block shows the MCP endpoint with a copy button and a client
-selector (`McpQuickConnect.tsx`, command builders in `features/accessKeys/snippets.ts`) with
-one-command Streamable HTTP setups for **Claude Code**, **Codex**, **Antigravity**, and
-**Gemini CLI** alongside the existing **Claude Desktop (`mcp-remote`)** JSON block. Immediately
-after creating a key, the one-time secret dialog renders the same selector with the newly issued
-secret pre-filled for inline clients (while Codex keeps its `PICSOU_API_KEY` env-var reference and
-guides the user to copy the key into their shell profile) and clears the secret from component state
-on close.
+The create dialog (600 px, Astryx `Dialog` with a `DialogForm`) asks for a name, an expiry preset
+(7, 30, 60 or 90 days, 90 by default, or never) and the permissions. Each group, reading and
+"write and actions", has its own checkbox over its permissions: ticked, empty, or mixed when the
+group is partly ticked; from mixed it completes the group, as a header checkbox does. Each group's
+list is a named `role="group"`, so a screen reader can tell the two "Accounts" apart. The name field
+takes the focus, except on a touch screen, where it would open the keyboard over the form. Create
+pressed without a name or without a permission says which is missing, under the name or under
+the permissions.
+
+The "Connect an assistant" card shows a tab per client (`McpQuickConnect.tsx`, command builders in
+`features/accessKeys/snippets.ts`) with one-command Streamable HTTP setups for **Claude Code**,
+**Codex**, **Antigravity** and **Gemini CLI** alongside the **Claude Desktop (`mcp-remote`)** JSON
+block, then the server address with a labelled copy button. A command scrolls sideways rather than
+wrapping: wrapped, it breaks inside its quotes and reads as several lines. When the page is plain
+HTTP on another machine (`isPlainHttpRemote`), a warning says the key would cross the network
+unencrypted. Immediately after creating a key, the one-time secret dialog (`purpose="required"`:
+neither Escape nor a click beside it closes it) shows the key with a copy button and the same tabs
+with the secret pre-filled for inline clients (Codex keeps its `PICSOU_API_KEY` env-var reference
+and says so). "Done" is the only way out, and it clears the secret from component state.
 
 ### Flow
 
@@ -306,10 +318,11 @@ sessions/credentials as the documented side effect of deleting a connection's la
 - **Triggers only reuse existing connections.** When their session has expired,
   BoursoBank, Crédit Mutuel / CIC Épargne Salariale, CIC, and CORUM (only when the member ticked
   "remember my credentials") log in again with their stored credentials (`reauthenticateAndFetch`).
-  `corum`, `lbp` and `bnp` are part of `trigger_broker_sync`. La Banque Postale and
-  BNP Paribas / Hello bank! store no credentials, so an expired session reads as
-  `NEEDS_REAUTH` and is renewed on its Sync-page tab. No source completes a new second factor: one that asks for it reads
-  as `NEEDS_REAUTH`.
+  `corum`, `lbp`, `bnp` and `bricks` are part of `trigger_broker_sync`. La Banque Postale,
+  BNP Paribas / Hello bank! and Bricks store no credentials, so an expired session reads as
+  `NEEDS_REAUTH`. The first two are renewed on their Sync-page tab; Bricks has no tab yet, so it is
+  renewed through `/api/bricks/auth/initiate` and `/api/bricks/auth/complete`. No source completes a
+  new second factor: one that asks for it reads as `NEEDS_REAUTH`.
 - **SimpleFIN is a bank source.** `MemberSyncService` runs it right after IBKR. Full sync includes
   it once, and `trigger_bank_sync` runs it with Enable Banking. A revoked access (HTTP 403) is
   `NEEDS_REAUTH` in the trigger summary. `get_sync_status` reads the stored connection: `ERROR`
@@ -326,8 +339,8 @@ sessions/credentials as the documented side effect of deleting a connection's la
   the user to reconnect; `NEEDS_REAUTH` is reserved for authentication/session-expiry codes.
 - **Inactive browser sessions preserve their stored failure reason.** BoursoBank, Bourse Direct,
   Amundi, Crédit Mutuel / CIC Épargne Salariale (`cmes`), CIC (`cic`), CORUM (`corum`), La Banque
-  Postale (`lbp`), Natixis Interépargne (`natixis`), BNP Paribas / Hello bank! (`bnp`), and Fortuneo report `NEEDS_REAUTH` for
-  `SESSION_EXPIRED` (also `INVALID_CREDENTIALS` for BoursoBank, `cmes`, `cic`, `corum`, `lbp`, `natixis`, and `bnp`; the
+  Postale (`lbp`), Natixis Interépargne (`natixis`), BNP Paribas / Hello bank! (`bnp`), Bricks (`bricks`), and Fortuneo report `NEEDS_REAUTH` for
+  `SESSION_EXPIRED` (also `INVALID_CREDENTIALS` for BoursoBank, `cmes`, `cic`, `corum`, `lbp`, `natixis`, `bnp`, and `bricks`, and `INVALID_SESSION_STATE` for `bricks`; the
   credential-storing ones clear a rejected password), `FAILED` for another stored error, and `SKIPPED_NOT_CONNECTED` only when no error is
   recorded. Database failures and sync exceptions retain their throwable in server logs; raw
   database messages are never returned in their MCP summary.
@@ -426,7 +439,8 @@ Frontend (`make test-frontend`):
 - `frontend/src/features/accessKeys/scopes.test.ts` — scope grouping, i18n-key mapping, a **vocabulary guard** asserting the frontend list equals backend `Scopes.ALL`, and a label guard so no scope reaches the consent screen as a raw key.
 - `frontend/src/features/accessKeys/status.test.ts` — `keyStatus` (revoked > expired > active, boundary at "now").
 - `frontend/src/features/accessKeys/snippets.test.ts` — one-command CLI snippets, flag ordering, IPv6 shell quoting, and Claude Desktop JSON preservation.
-- `frontend/src/pages/settings/sections/AccessKeysSection.test.tsx` — accessible client tabs, Codex env-var guidance, and one-time secret reveal/clear lifecycle.
+- `frontend/src/pages/settings/sections/AccessKeysSection.test.tsx` — key rows in words with their state's date and named revoke buttons, client tabs wired to their panel, the plain-HTTP warning, group checkboxes (mixed, complete, empty), expiry presets, the one-time secret that Escape cannot close and Done clears, the endpoint copy, the revoke confirmation.
+- `frontend/src/pages/settings/sections/scope-summary.test.ts` and `frontend/src/features/accessKeys/transport.test.ts` — the scope summary lines and the plain-HTTP rule (loopback and `*.localhost` count as this computer).
 
 **Not covered by unit tests** (they run on a single thread, so they can't reproduce it): the
 cross-thread `SecurityContext` propagation. `SyncToolsSseTest` covers that hop for

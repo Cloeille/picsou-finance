@@ -423,6 +423,19 @@ describe('RemoteBrowserView', () => {
       expect(el.value).toBe('')
     })
 
+    it('keeps the text being composed in the field, and sends it once when Safari fires input after compositionend', () => {
+      const el = input()
+      fireEvent.compositionStart(el)
+      fireEvent.input(el, { target: { value: 'ka' }, isComposing: true })
+      // Still in the field after the render the change caused: the IME is editing it.
+      expect(el.value).toBe('ka')
+      expect(last().sendKey).not.toHaveBeenCalled()
+      fireEvent.compositionEnd(el)
+      fireEvent.input(el)
+      expect(last().sendKey.mock.calls).toEqual([[0x6b], [0x61]])
+      expect(el.value).toBe('')
+    })
+
     it('does not send Enter while an IME composition is open, and sends it after', () => {
       const el = input()
       fireEvent.compositionStart(el)
