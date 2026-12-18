@@ -106,21 +106,25 @@ never values.
 ### Backend
 
 The site is stored with the credentials, as the CIC connector does for Crédit Mutuel: a Crédit
-Mutuel login stores and sends `{login, password}` as before (no `bank`, so a session stored by an
-earlier version reads as Crédit Mutuel), a CIC login adds `"bank": "CIC"`. A re-login and every
-read go to the site of the stored credentials; credentials naming a site this version does not
-know are never sent anywhere, and the sync ends as `SESSION_EXPIRED`. A login does not replay the
-stored session of the other site: its cookies mean nothing there. No schema change.
+Mutuel login stores and sends `{login, password}` as before (so a session stored by an earlier
+version reads as Crédit Mutuel), a CIC login stores `{"cic": {login, password}}`, where a
+version without CIC support, which reads the top-level pair only, finds no credentials. A re-login
+and every read go to the site of the stored credentials; credentials naming a site this version
+does not know are never sent anywhere, and the sync ends as `SESSION_EXPIRED`. A login does not
+replay the stored session of the other site: its cookies mean nothing there. No schema change.
 Both sites' plans keep the `cmes_` ids and the `Crédit Mutuel Épargne Salariale` provider: the
 platform and its operator are the same, and a member still has one CMES login. A member who moves
 that login to the other site keeps the account of a plan whose label is the same on both (the id
 comes from the label alone); the first site's other plans close at zero on the next sync, as
-unlisted plans. A rejected stored password clears the credentials, and with them the stored site:
-the saved session is then replayed by no later login, at either site, and the next login asks for
-the second factor again.
+unlisted plans. A plan deleted by hand stays deleted for both sites: the other site's plan with
+the same label has the same id and is skipped too, until the deleted account is restored from
+**Deleted accounts** in the settings. A rejected stored password clears the credentials, and with
+them the stored site: the saved session is then replayed by no later login, at either site, and
+the next login asks for the second factor again.
 
-Disconnect CIC Épargne Salariale savers before downgrading to a version without CIC support: it
-would renew their sessions at Crédit Mutuel with their CIC credentials.
+A version without CIC support finds no credentials in a CIC session, so it never sends them to
+Crédit Mutuel; it reads the session at Crédit Mutuel, though, where it expires. Disconnect CIC
+Épargne Salariale savers before downgrading to such a version.
 
 `CmesSyncService` follows `AmundiSyncService` for the import and `BoursoSyncService` for the
 session: credentials are stored encrypted (`sidecar_session.encrypted_credentials`, added to `cmes_session` by V117 and moved by V142), and a

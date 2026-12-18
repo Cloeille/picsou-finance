@@ -4,7 +4,7 @@
 //!
 //! CIC Épargne Salariale runs the same platform on its own host, with its own accounts, so the
 //! login also says which of the two sites it is for ([`Site`]). The site is stored with the
-//! credentials.
+//! credentials, CIC's in a shape versions before CIC cannot read ([`Credentials::to_json`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -114,8 +114,20 @@ impl Site {
             .as_deref()
             .and_then(|encrypted| state.crypto.decrypt(encrypted).ok());
         match plain.and_then(|plain| serde_json::from_str::<Value>(&plain).ok()) {
-            Some(node) => Self::parse(stored_bank(&node).as_deref()),
+            Some(node) => Self::of_stored(&node),
             None => Some(Self::CreditMutuel),
+        }
+    }
+
+    /// The site of stored credentials: CIC's sit under `cic`, Crédit Mutuel's at the top. A
+    /// `bank` names a site this version does not know (it never writes one).
+    fn of_stored(credentials: &Value) -> Option<Self> {
+        if credentials.get("bank").is_some_and(|bank| !bank.is_null()) {
+            None
+        } else if credentials.get(CIC_KEY).is_some() {
+            Some(Self::Cic)
+        } else {
+            Some(Self::CreditMutuel)
         }
     }
 
@@ -157,12 +169,18 @@ struct Credentials {
 }
 
 impl Credentials {
-    /// What `sidecar_session.encrypted_credentials` holds, before encryption.
+    /// What `sidecar_session.encrypted_credentials` holds, before encryption: `{login, password}`
+    /// for Crédit Mutuel, as before CIC; `{"cic": {login, password}}` for CIC, so that an earlier
+    /// version, which reads the top-level pair only, finds none and never sends them to Crédit
+    /// Mutuel.
     fn to_json(&self) -> String {
         let mut stored = Map::new();
         stored.insert("login".into(), self.login.as_str().into());
         stored.insert("password".into(), self.password.as_str().into());
-        self.site.tag(&mut stored);
+        let stored = match self.site {
+            Site::CreditMutuel => stored,
+            Site::Cic => Map::from_iter([(CIC_KEY.to_owned(), Value::Object(stored))]),
+        };
         Value::Object(stored).to_string()
     }
 
@@ -170,14 +188,18 @@ impl Credentials {
     /// credentials are never sent to a site they were not typed for.
     fn parse(plain: &str) -> Option<Self> {
         let node: Value = serde_json::from_str(plain).ok()?;
+        let site = Site::of_stored(&node)?;
+        let pair = match site {
+            Site::CreditMutuel => &node,
+            Site::Cic => node.get(CIC_KEY)?,
+        };
         let text = |key: &str| {
-            node.get(key)
+            pair.get(key)
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned()
         };
         let (login, password) = (text("login"), text("password"));
-        let site = Site::parse(stored_bank(&node).as_deref())?;
         (!login.trim().is_empty() && !password.trim().is_empty()).then_some(Self {
             login,
             password,
@@ -186,16 +208,8 @@ impl Credentials {
     }
 }
 
-/// The stored `bank`; a value that is not a string reads as an unknown site, never as the default.
-fn stored_bank(credentials: &Value) -> Option<String> {
-    credentials
-        .get("bank")
-        .filter(|bank| !bank.is_null())
-        .map(|bank| {
-            bank.as_str()
-                .map_or_else(|| bank.to_string(), str::to_owned)
-        })
-}
+/// The key CIC credentials are stored under.
+const CIC_KEY: &str = "cic";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
