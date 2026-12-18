@@ -1843,6 +1843,7 @@ async fn validates_and_stores_the_bourso_proxy() {
         &app.state.db,
         picsou::admin::settings::BOURSO_PROXY_URL,
         &unreadable,
+        app.state.clock.now(),
     )
     .await
     .unwrap();

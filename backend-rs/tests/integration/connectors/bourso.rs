@@ -219,9 +219,14 @@ async fn the_stored_proxy_is_sent_on_initiate_and_accounts() {
         .await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let encrypted = app.state.crypto.encrypt(PROXY).unwrap();
-    picsou::setup_auth::settings::upsert(&app.state.db, "bourso.proxy-url", &encrypted)
-        .await
-        .unwrap();
+    picsou::setup_auth::settings::upsert(
+        &app.state.db,
+        "bourso.proxy-url",
+        &encrypted,
+        app.state.clock.now(),
+    )
+    .await
+    .unwrap();
     let (client, _) = admin(&app).await;
 
     let response = client

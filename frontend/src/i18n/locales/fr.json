@@ -3728,7 +3728,7 @@
       "description": "BoursoBank refuse les connexions venant d'un hébergeur ou d'un VPN. Faites passer la connexion BoursoBank par un proxy HTTP optionnel. Laissez le champ vide pour utiliser la connexion par défaut du serveur.",
       "urlLabel": "URL du proxy",
       "urlPlaceholder": "http://proxy.example.com:8080",
-      "configured": "Proxy configuré : {{host}}",
+      "configured": "Proxy configuré : {{host}}",
       "save": "Enregistrer",
       "clear": "Effacer",
       "saved": "Proxy enregistré",

@@ -678,7 +678,7 @@ pub async fn update_bourso_proxy(
             .ok_or_else(|| AppError::BadRequest("Invalid proxy URL".to_owned()))?;
         encrypt(&state.crypto, &canonical)?
     };
-    settings::upsert(&state.db, BOURSO_PROXY_URL, &stored).await?;
+    settings::upsert(&state.db, BOURSO_PROXY_URL, &stored, state.clock.now()).await?;
     // The URL may carry credentials: only whether one is set is logged.
     tracing::info!(
         "admin.bourso.proxy.updated configured={}",

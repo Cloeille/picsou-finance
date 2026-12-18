@@ -480,7 +480,7 @@ origin only and never requests the logout page: a redirect there, from any page,
 
 BoursoBank refuses connections coming from a hosting provider or a VPN. On such an
 instance the admin can route the BoursoBank connection through an HTTP proxy from
-Admin → Integrations, **Réseau BoursoBank** card:
+Settings → Administration → Banques et intégrations, **Réseau BoursoBank** card:
 
 - `GET /api/admin/settings` returns `boursoNetwork: { proxyConfigured, proxyHost }`;
 - `PUT /api/admin/settings/bourso/proxy` accepts `{ proxyUrl: string | null }`, where
