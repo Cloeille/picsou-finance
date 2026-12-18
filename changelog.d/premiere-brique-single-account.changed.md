@@ -5,4 +5,6 @@
   interest the loans pay is in the wallet's transactions. The wallet stays its own current
   account. The next sync moves the accounts per loan created by earlier versions into the new
   account: their history (the net-worth curve stays the same on every past day) and the goals
-  they counted in, then deletes them.
+  they counted in, then deletes them. Only the accounts the connector still owns move: one made
+  manual or given another type stays as it is. Goals move all or nothing: a goal that counted
+  only some of the funded loans loses those links, and its owner can add the new account to it.

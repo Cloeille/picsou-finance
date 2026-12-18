@@ -2511,7 +2511,8 @@ One session per member, kept by the `premiere-brique-auth` sidecar (Camoufox) as
 cookies, encrypted. Signing in is one call with the LPB e-mail and password; no password is
 stored, and nothing signs in again on its own (LPB's form carries a reCAPTCHA). An import writes
 one `CROWDFUNDING` account with a line per project still owing capital and per subscription to a
-project still collecting, and the wallet as a `CHECKING` account. See
+project still collecting, and the wallet as a `CHECKING` account. A member with nothing lent,
+nothing collecting and no older account per loan gets only the wallet: that is a full import. See
 [`docs/features/la-premiere-brique.md`](../../docs/features/la-premiere-brique.md).
 
 #### `POST /api/premiere-brique/auth`

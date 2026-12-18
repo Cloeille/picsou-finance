@@ -782,7 +782,7 @@ async fn migrate_accounts_per_loan(
         // leave the account counted twice.
         let deleted = crate::db::query(
             "DELETE FROM account WHERE id = $1 AND member_id = $2 AND is_manual = FALSE \
-             AND external_account_id = $3",
+             AND external_account_id = $3 AND type = 'CROWDFUNDING' AND deleted_at IS NULL",
         )
         .bind(account.id)
         .bind(member_id)
