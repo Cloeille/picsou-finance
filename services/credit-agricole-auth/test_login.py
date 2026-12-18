@@ -487,6 +487,13 @@ class SecuriPassThenDeviceTest(BankTestCase):
 class SecuriPassTimeoutTest(BankTestCase):
     scenario = "securipass_timeout"
 
+    def test_no_poll_starts_with_less_than_a_second_of_approval_time_left(self):
+        process_id = self.initiate()["processId"]
+        self.keypad(process_id)
+        with patch.object(bank, "APPROVAL_SECONDS", 0.8):
+            self.assert_error(self.post("/complete", {"processId": process_id}), 408, "APP_VALIDATION_TIMEOUT")
+        self.assertEqual(self.bank.paths("/bff/api/af/securipass/validate"), [])
+
     def test_nobody_approves_in_time(self):
         process_id = self.initiate()["processId"]
         self.keypad(process_id)

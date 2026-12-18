@@ -423,7 +423,8 @@ class Login:
                     self.pending = data
                     return APPROVAL_PENDING
                 pause = SECURIPASS_FIRST_POLL_SECONDS if polls == 0 else SECURIPASS_POLL_SECONDS
-                if time.monotonic() + pause > deadline:
+                # A poll needs time to answer: none starts with less than a second of approval time left.
+                if time.monotonic() + pause + 1 > deadline:
                     raise fail(408, "APP_VALIDATION_TIMEOUT", "securipass", step=name)
                 await asyncio.sleep(pause)
                 polls += 1
@@ -584,10 +585,11 @@ class _Pending(PendingStore):
             state = self._states.get(process_id)
             if state is None:
                 return None
-            if state["created_at"] >= time.time() - self.ttl_seconds and state.get("stage") not in stages:
+            expired = state["created_at"] < time.time() - self.ttl_seconds
+            if not expired and state.get("stage") not in stages:
                 raise fail(409, "INVALID_DATA", "out_of_order", step=state.get("stage"))
             del self._states[process_id]
-        if state["created_at"] < time.time() - self.ttl_seconds:
+        if expired:
             await self._dispose(state)
             return None
         return state
