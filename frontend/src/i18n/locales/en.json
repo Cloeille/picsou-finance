@@ -1930,6 +1930,7 @@
         "noneSelected": "Tick at least one account to import."
       },
       "webview": {
+        "remoteWaiting": "Sign in in the browser below.",
         "hint": "Sign in directly on the official Revolut web app in a dedicated window. Picsou never sees your credentials.",
         "connect": "Sign in to Revolut",
         "reconnect": "Reconnect Revolut",

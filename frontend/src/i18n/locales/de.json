@@ -2404,6 +2404,7 @@
         "noneSelected": "Wähle mindestens ein Konto zum Importieren."
       },
       "webview": {
+        "remoteWaiting": "Melde dich im Browser unten an.",
         "hint": "Melde dich direkt im offiziellen Revolut Webportal in einem eigenen Fenster an. Picsou sieht deine Zugangsdaten nie.",
         "connect": "Bei Revolut anmelden",
         "reconnect": "Revolut erneut verbinden",
