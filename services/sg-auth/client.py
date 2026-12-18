@@ -28,6 +28,10 @@ class BankError(Exception):
     """The bank could not be read."""
 
 
+class SessionExpired(BankError):
+    """The bank rejected the stored session."""
+
+
 def _reason(document) -> str:
     value = str(((document or {}).get("commun") or {}).get("raison") or "")
     return value if REASON.fullmatch(value) else "unknown"
@@ -114,13 +118,15 @@ class SgSession:
         document = await self._get(ACCOUNTS)
         if not _ok(document):
             # A refusal here means the bank no longer recognises the session.
-            raise BankError(f"accounts refused ({_reason(document)})")
+            raise SessionExpired(f"accounts refused ({_reason(document)})")
         return document
 
     async def _get_text(self, path: str) -> str:
         status, text = await self.page.evaluate(
             "async u => { const r = await fetch(u, {credentials:'include'});"
             " return [r.status, await r.text()] }", path)
+        if status in (401, 403):
+            raise SessionExpired(f"HTTP {status}")
         if status != 200:
             raise BankError(f"HTTP {status}")
         return text

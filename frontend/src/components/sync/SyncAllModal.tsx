@@ -333,7 +333,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       !a.isManual && a.provider != null && BANQUE_POPULAIRE_PROVIDERS.has(a.provider)),
     useSidecarRow('lbp', 'La Banque Postale'),
     useSidecarRow('bnp', 'BNP Paribas / Hello bank!', 'BNP Paribas'),
-    useSidecarRow('sg', 'Société Générale'),
+    // Only session state establishes an SG sidecar connection; an Enable Banking or manual
+    // account labelled "Société Générale" must not surface as an expired SG session.
+    useSidecarRow('sg', 'Société Générale', null),
     useSidecarRow('bourseDirect', 'Bourse Direct'),
     {
       type: 'degiro' as const, name: 'DEGIRO', provider: 'DEGIRO',

@@ -2689,6 +2689,7 @@
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espera antes de reintentar.",
         "invalidCredentials": "Société Générale rechazó el identificador o el código. Compruébalos antes de reintentar.",
+        "keypadChanged": "El teclado cambió, empieza de nuevo. No se envió nada.",
         "invalidCode": "Código no válido. Vuelve a empezar.",
         "appValidationTimeout": "El acceso no se aprobó a tiempo. Vuelve a empezar.",
         "appValidationCancelled": "El acceso no se aprobó en la aplicación SG.",

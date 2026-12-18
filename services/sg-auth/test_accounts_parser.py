@@ -63,7 +63,21 @@ class Accounts(unittest.TestCase):
         self.assertIsNone(got[1].iban)
 
     def test_refusals(self):
-        for document in ({"commun": {"statut": "NOK"}}, listing(), listing({"ferme": False}), None):
+        null_number = dict(item("1"), numeroCompteFormate=None)
+        malformed_group = ok({
+            "syntheseParGroupeProduit": [
+                {"prestations": [item("1")]},
+                {"prestations": {}},
+            ]
+        })
+        for document in (
+            {"commun": {"statut": "NOK"}},
+            listing(),
+            listing({"ferme": False}),
+            listing(null_number),
+            malformed_group,
+            None,
+        ):
             with self.assertRaises(ap.FormatChanged):
                 ap.parse_accounts(document)
 

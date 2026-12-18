@@ -72,26 +72,43 @@ def _optional_iban(item: dict) -> str | None:
     return cleaned or None
 
 
+def _required_str(item: dict, key: str) -> str:
+    value = item[key]
+    if not isinstance(value, str):
+        raise FormatChanged(f"invalid {key}")
+    return value
+
+
 def parse_accounts(document) -> list[Account]:
     data = answer(document)
     accounts: dict[str, Account] = {}
     try:
-        for group in data["syntheseParGroupeProduit"]:
-            for item in group["prestations"]:
+        groups = data["syntheseParGroupeProduit"]
+        if not isinstance(groups, list):
+            raise FormatChanged("syntheseParGroupeProduit is not a list")
+        for group in groups:
+            if not isinstance(group, dict):
+                raise FormatChanged("account group is not an object")
+            prestations = group["prestations"]
+            if not isinstance(prestations, list):
+                raise FormatChanged("prestations is not a list")
+            for item in prestations:
+                if not isinstance(item, dict):
+                    raise FormatChanged("account entry is not an object")
                 if item["ferme"]:
                     continue
-                product = str(item["produit"])
+                product = _required_str(item, "produit")
                 kind = None if item["assuranceVie"] else PRODUCTS.get(product)
                 account = Account(
-                    number="".join(str(item["numeroCompteFormate"]).split()),
-                    label=str(item["labelToDisplay"]).strip(),
+                    number="".join(_required_str(item, "numeroCompteFormate").split()),
+                    label=_required_str(item, "labelToDisplay").strip(),
                     product=product,
                     kind=kind,
                     balance=number(item["soldes"]["soldeActuel"]),
-                    currency=str(item["soldes"]["devise"]),
+                    currency=_required_str(item["soldes"], "devise"),
                     represented=item["groupeRoleDTO"] == REPRESENTATION,
-                    technical_id=str(item["idTechnique"]),
-                    prestation_id=str(item["id"]),
+                    technical_id=_required_str(item, "idTechnique"),
+                    prestation_id=_required_str(item, "id"),
                     iban=_optional_iban(item),
                 )
                 if not account.number or not account.technical_id:

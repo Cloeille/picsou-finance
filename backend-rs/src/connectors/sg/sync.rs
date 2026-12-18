@@ -99,7 +99,6 @@ struct UnsupportedAccount {
 struct AccountsSnapshot {
     accounts: Option<Vec<AccountData>>,
     unsupported: Option<Vec<UnsupportedAccount>>,
-    session_state: Option<String>,
 }
 
 async fn auth_post<T: serde::de::DeserializeOwned>(
@@ -282,7 +281,7 @@ async fn finish_sign_in(
     };
     let logins = logins(state);
     let template = template();
-    let job = {
+    let (job, stored) = {
         let _write = logins.write_lock().await;
         if generation != logins.generation(member_id) {
             return Err(expired());
@@ -298,12 +297,14 @@ async fn finish_sign_in(
                 |_| Ok(()),
             )
             .await?;
+        let stored = session::find(&mut tx, BANK, member_id)
+            .await?
+            .ok_or_else(|| AppError::internal("queued sidecar session missing after insert"))?;
         tx.commit().await?;
-        job
+        (job, stored)
     };
-    let status = get_status(state, member_id).await?;
     template.submit(state, job)?;
-    Ok(status)
+    Ok(to_status(&stored))
 }
 
 // --- sync ------------------------------------------------------------------------------
@@ -334,20 +335,41 @@ impl SyncStrategy for Strategy {
     type Prepared = Prepared;
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Prepared> {
-        let snapshot: AccountsSnapshot =
-            SidecarClient::new(state, BANK, SidecarErrorCode::SessionExpired)
-                .post(
-                    "/accounts",
-                    &json!({ "sessionState": job.plain_state }),
-                    ACCOUNTS_TIMEOUT,
-                    "Could not fetch Société Générale accounts",
-                    Some(SidecarErrorCode::SessionExpired),
-                )
-                .await?;
-        let session_state = snapshot.session_state.clone();
-        let prepared = prepare(snapshot)?;
+        let client = SidecarClient::new(state, BANK, SidecarErrorCode::SessionExpired);
+        let message = "Could not fetch Société Générale accounts";
+        let response = client
+            .post_raw(
+                "/accounts",
+                &json!({ "sessionState": job.plain_state }),
+                ACCOUNTS_TIMEOUT,
+            )
+            .await
+            .map_err(|e| client.map_call_error(message, e))?;
+        if !response.is_success() {
+            return Err(client
+                .map_status(message, &response, Some(SidecarErrorCode::SessionExpired))
+                .into());
+        }
+        let raw_value: Value = serde_json::from_slice(&response.body).map_err(|_| {
+            client.coded(
+                SidecarErrorCode::UpstreamUnavailable,
+                "Société Générale returned malformed JSON",
+            )
+        })?;
+        // Persist any rotated cookie jar before decoding or validating account rows so a rejected
+        // snapshot never leaves the session holding an invalidated jar.
+        let session_state = raw_value
+            .get("sessionState")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         store_refreshed_state(state, job, session_state).await?;
-        Ok(prepared)
+        let snapshot: AccountsSnapshot = serde_json::from_value(raw_value).map_err(|_| {
+            client.coded(
+                SidecarErrorCode::UpstreamUnavailable,
+                "Could not decode the Société Générale sidecar answer",
+            )
+        })?;
+        Ok(prepare(snapshot)?)
     }
 
     async fn commit(
@@ -372,10 +394,22 @@ impl SyncStrategy for Strategy {
             EXTERNAL_ID_PREFIX,
         )
         .await?;
+        let mut touched_ids = HashSet::new();
         for data in &prepared.accounts {
-            upsert_account(state, conn, data, job.member_id, synced_at).await?;
+            if let Some(id) = upsert_account(state, conn, data, job.member_id, synced_at).await? {
+                touched_ids.insert(id);
+            }
         }
-        close_unlisted_accounts(state, conn, prepared, imported, job.member_id, synced_at).await
+        close_unlisted_accounts(
+            state,
+            conn,
+            prepared,
+            imported,
+            &touched_ids,
+            job.member_id,
+            synced_at,
+        )
+        .await
     }
 
     fn price_needs(&self, prepared: &Prepared) -> PriceNeeds {
@@ -450,11 +484,14 @@ fn prepare(snapshot: AccountsSnapshot) -> Result<Prepared, SyncError> {
         }
         accounts.push(prepared);
     }
-    let unsupported = snapshot
-        .unsupported
-        .unwrap_or_default()
+    let raw_unsupported = snapshot.unsupported.unwrap_or_default();
+    if raw_unsupported.len() > MAX_UNSUPPORTED {
+        return Err(invalid(
+            "Société Générale returned too many unsupported accounts",
+        ));
+    }
+    let unsupported = raw_unsupported
         .into_iter()
-        .take(MAX_UNSUPPORTED)
         .filter_map(|u| clean(u.external_id.as_deref()))
         .collect();
     Ok(Prepared {
@@ -535,19 +572,20 @@ async fn find_existing_account(
         return Ok(None);
     }
     // Enable Banking rewrites external_account_id on its own sync, so run this reconciliation
-    // on every sync for payment accounts of the member in SG's provider family.
-    if let Some(iban) = &data.iban
-        && let Some(account) = accounts::find_first_payment_by_iban_member_and_providers(
+    // on every sync for payment accounts of the member in SG's provider family. Only fall back to
+    // the 11-character French account number when SG did not supply a verified IBAN.
+    if let Some(iban) = &data.iban {
+        if let Some(account) = accounts::find_first_payment_by_iban_member_and_providers(
             &mut *conn,
             iban,
             member_id,
             PROVIDER_FAMILY,
         )
         .await?
-    {
-        return Ok(Some(account));
-    }
-    if let Some(acct_num) = &data.fr_account_number
+        {
+            return Ok(Some(account));
+        }
+    } else if let Some(acct_num) = &data.fr_account_number
         && let Some(account) = accounts::find_first_payment_by_fr_account_number(
             &mut *conn,
             acct_num,
@@ -574,8 +612,8 @@ async fn is_soft_deleted(
     if data.account_type != AccountType::Checking {
         return Ok(false);
     }
-    if let Some(iban) = &data.iban
-        && accounts::exists_soft_deleted_by_iban(
+    if let Some(iban) = &data.iban {
+        if accounts::exists_soft_deleted_by_iban(
             &mut *conn,
             iban,
             member_id,
@@ -583,10 +621,10 @@ async fn is_soft_deleted(
             Some(PROVIDER_FAMILY),
         )
         .await?
-    {
-        return Ok(true);
-    }
-    if let Some(acct_num) = &data.fr_account_number
+        {
+            return Ok(true);
+        }
+    } else if let Some(acct_num) = &data.fr_account_number
         && accounts::exists_soft_deleted_payment_by_fr_account_number(
             &mut *conn,
             acct_num,
@@ -600,20 +638,39 @@ async fn is_soft_deleted(
     Ok(false)
 }
 
+async fn lock_live_account(conn: &mut DbHandle<'_>, account_id: i64) -> sqlx::Result<bool> {
+    let live: Option<i64> = crate::db::query_scalar(
+        "SELECT id FROM account WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(account_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(live.is_some())
+}
+
 async fn upsert_account(
     state: &AppState,
     conn: &mut DbHandle<'_>,
     data: &PreparedAccount,
     member_id: i64,
     synced_at: DateTime<Utc>,
-) -> JobResult<()> {
+) -> JobResult<Option<i64>> {
     let existing = find_existing_account(conn, data, member_id).await?;
     let mut account = match existing {
-        Some(account) => account,
+        Some(account) => {
+            // Respect a member who took over the account manually.
+            if account.is_manual {
+                return Ok(Some(account.id));
+            }
+            if !lock_live_account(conn, account.id).await? {
+                return Ok(None);
+            }
+            account
+        }
         None => {
             // An account the member deleted, such as one held for someone else, stays deleted.
             if is_soft_deleted(conn, data, member_id).await? {
-                return Ok(());
+                return Ok(None);
             }
             let mut draft = NewAccount::new(member_id, data.name.clone(), data.account_type);
             draft.external_account_id = Some(data.external_id.clone());
@@ -647,7 +704,7 @@ async fn upsert_account(
         ctx.now,
     )
     .await?;
-    Ok(())
+    Ok(Some(saved.id))
 }
 
 /// An account previously imported by SG that a complete snapshot no longer lists is closed at 0.
@@ -656,6 +713,7 @@ async fn close_unlisted_accounts(
     conn: &mut DbHandle<'_>,
     prepared: &Prepared,
     imported: Vec<Account>,
+    touched_ids: &HashSet<i64>,
     member_id: i64,
     synced_at: DateTime<Utc>,
 ) -> JobResult<()> {
@@ -667,13 +725,16 @@ async fn close_unlisted_accounts(
         .collect();
     let ctx: SnapshotContext<'_> = snapshot_context(state);
     for mut account in imported {
-        if account.is_manual {
+        if account.is_manual || touched_ids.contains(&account.id) {
             continue;
         }
         let Some(external_id) = account.external_account_id.as_deref() else {
             continue;
         };
         if !external_id.starts_with(EXTERNAL_ID_PREFIX) || present.contains(external_id) {
+            continue;
+        }
+        if !lock_live_account(conn, account.id).await? {
             continue;
         }
         account.current_balance = Decimal::ZERO;

@@ -11,6 +11,10 @@ import accounts_parser as ap
 log = logging.getLogger("sg-auth")
 
 
+MAX_NAME_LENGTH = 100
+REPRESENTATION_SUFFIX = " (représentation)"
+
+
 async def read(session) -> dict:
     accounts, unsupported = [], []
     for account in ap.parse_accounts(await session.accounts()):
@@ -18,11 +22,15 @@ async def read(session) -> dict:
         if account.kind is None:
             unsupported.append({"externalId": external_id, "familyCode": account.product[:60]})
             continue
-        name = account.label[:180]
+        if account.represented:
+            prefix = account.label[: MAX_NAME_LENGTH - len(REPRESENTATION_SUFFIX)].rstrip()
+            name = f"{prefix}{REPRESENTATION_SUFFIX}"
+        else:
+            name = account.label[:MAX_NAME_LENGTH]
         accounts.append({
             "externalId": external_id,
             "kind": account.kind,
-            "name": f"{name} (représentation)" if account.represented else name,
+            "name": name,
             "balance": str(account.balance),
             "currency": account.currency,
             "iban": account.iban,

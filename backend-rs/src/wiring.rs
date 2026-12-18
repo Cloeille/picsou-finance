@@ -543,6 +543,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             ConnectionKind::Cmes
                 | ConnectionKind::Cic
                 | ConnectionKind::Natixis
+                | ConnectionKind::SocieteGenerale
                 | ConnectionKind::TradeRepublic
         )
     }
@@ -560,6 +561,10 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             K::Natixis => RemovalLock::new(
                 kind,
                 state.connectors.natixis_logins.write_lock_owned().await,
+            ),
+            K::SocieteGenerale => RemovalLock::new(
+                kind,
+                state.connectors.sg_logins.write_lock_owned().await,
             ),
             K::TradeRepublic => RemovalLock::new(
                 kind,

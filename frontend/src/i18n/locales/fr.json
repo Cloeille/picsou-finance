@@ -3067,6 +3067,7 @@
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Patientez avant de réessayer.",
         "invalidCredentials": "La Société Générale a refusé l'identifiant ou le code. Vérifiez-les avant de réessayer.",
+        "keypadChanged": "Le clavier a changé, recommencez. Rien n'a été envoyé.",
         "invalidCode": "Code invalide. Recommencez.",
         "appValidationTimeout": "La connexion n'a pas été validée à temps. Recommencez.",
         "appValidationCancelled": "La connexion n'a pas été validée dans l'application SG.",

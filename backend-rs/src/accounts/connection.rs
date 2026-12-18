@@ -181,7 +181,15 @@ async fn has_other_live_account(
         .await?
         .iter()
         .filter(|other| other.id != deleted_id)
-        .any(|other| resolve(other, links).as_ref() == Some(connection)))
+        .any(|other| {
+            resolve(other, links).as_ref() == Some(connection)
+                || (connection.kind == ConnectionKind::SocieteGenerale
+                    && !other.is_manual
+                    && other
+                        .external_account_id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("sg_")))
+        }))
 }
 
 async fn label(

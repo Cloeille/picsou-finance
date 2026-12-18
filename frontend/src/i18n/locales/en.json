@@ -3067,6 +3067,7 @@
       "errors": {
         "tooManyAttempts": "Too many attempts. Wait before retrying.",
         "invalidCredentials": "Société Générale refused the client number or the code. Check them before trying again.",
+        "keypadChanged": "The keypad changed, please start again. Nothing was sent.",
         "invalidCode": "Invalid code. Please start over.",
         "appValidationTimeout": "The sign-in was not approved in time. Please start over.",
         "appValidationCancelled": "The sign-in was not approved in the SG app.",

@@ -2689,6 +2689,7 @@
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warten.",
         "invalidCredentials": "Die Société Générale hat Kundennummer oder Code abgelehnt. Bitte vor einem neuen Versuch prüfen.",
+        "keypadChanged": "Die Tastatur hat sich geändert, bitte neu beginnen. Es wurde nichts gesendet.",
         "invalidCode": "Ungültiger Code. Bitte neu beginnen.",
         "appValidationTimeout": "Die Anmeldung wurde nicht rechtzeitig bestätigt. Bitte neu beginnen.",
         "appValidationCancelled": "Die Anmeldung wurde in der SG-App nicht bestätigt.",
