@@ -10,6 +10,7 @@
 //! still owed, the amount subscribed, the wallet's balance. The accounts per loan earlier imports
 //! wrote are removed by the next one.
 
+mod history;
 mod loans;
 mod names;
 mod portfolio;

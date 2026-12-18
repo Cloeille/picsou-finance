@@ -3002,3 +3002,536 @@ async fn an_import_that_skips_the_loans_details_leaves_them_stale_with_their_tic
     let line = lines(&app).await;
     assert_eq!(loans[0]["ticker"], line[0].0.as_str());
 }
+
+fn repayment(id: &str, project: &str, amount: &str, at: &str) -> Value {
+    let mut op = operation(id, "REPAYMENT", amount, at);
+    op["project"] = json!(project);
+    op["instalmentNumber"] = json!(1);
+    op
+}
+
+/// (date, balance, invested, source) of an account's points, oldest first.
+async fn history(
+    app: &TestApp,
+    external_id: &str,
+) -> Vec<(chrono::NaiveDate, Decimal, Decimal, String)> {
+    let id = account(app, external_id).await.unwrap().0;
+    picsou::db::query_as(
+        "SELECT date, balance, invested_amount, source::text FROM balance_snapshot \
+         WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+/// The points where an account's value changes: the days a filled history only carries over
+/// are left out. The first point always stays.
+fn changes(
+    points: Vec<(chrono::NaiveDate, Decimal, Decimal, String)>,
+) -> Vec<(chrono::NaiveDate, Decimal, Decimal, String)> {
+    let mut kept: Vec<(chrono::NaiveDate, Decimal, Decimal, String)> = Vec::new();
+    for point in points {
+        if kept
+            .last()
+            .is_none_or(|last| last.1 != point.1 || last.2 != point.2)
+        {
+            kept.push(point);
+        }
+    }
+    kept
+}
+
+/// Whether an account has a point on every day from its first one to `today`.
+fn every_day(points: &[(chrono::NaiveDate, Decimal, Decimal, String)], today: &str) -> bool {
+    let today = date(today).unwrap();
+    let first = points[0].0;
+    points.len() as i64 == (today - first).num_days() + 1
+        && points
+            .windows(2)
+            .all(|pair| pair[1].0 == pair[0].0.succ_opt().unwrap())
+}
+
+/// A wallet topped up once, three subscriptions (one cancelled, one still collecting), a running
+/// loan 400 back of 1 000, and a finished one that returned 300 of its 500: today is 10 December.
+fn a_year_of_loans() -> Value {
+    let mut running = loan("L1", "Projet Alpha", "1000", "600");
+    running["capitalRepaidEur"] = n("400");
+    let mut lost = loan("L2", "Projet Beta", "500", "0");
+    lost["capitalRepaidEur"] = n("300");
+    let mut body = snapshot(
+        vec![running, lost],
+        "1980",
+        Some(vec![pending("Projet Gamma", "300")]),
+    );
+    body["walletOperations"] = json!([
+        operation("top-up", "TOP_UP", "3000", "2026-01-02T10:00:00+01:00"),
+        operation(
+            "alpha",
+            "SUBSCRIPTION",
+            "-1000",
+            "2026-01-05T10:00:00+01:00"
+        ),
+        operation("beta", "SUBSCRIPTION", "-500", "2026-02-01T10:00:00+01:00"),
+        operation("delta", "SUBSCRIPTION", "-200", "2026-03-01T10:00:00+01:00"),
+        operation(
+            "delta-back",
+            "SUBSCRIPTION_CANCELLED",
+            "200",
+            "2026-03-10T10:00:00+01:00"
+        ),
+        repayment(
+            "alpha-1",
+            "Projet Alpha",
+            "450",
+            "2026-06-01T10:00:00+02:00"
+        ),
+        repayment("beta-1", "Projet Beta", "330", "2026-09-01T10:00:00+02:00"),
+        operation("gamma", "SUBSCRIPTION", "-300", "2026-12-05T10:00:00+01:00"),
+    ]);
+    body["walletOperationsTotalEur"] = n("1980");
+    body["instalments"] = json!([
+        instalment(
+            "Projet Alpha",
+            1,
+            true,
+            "2026-06-01",
+            ["400", "50", "0", "0"]
+        ),
+        instalment(
+            "Projet Alpha",
+            2,
+            false,
+            "2027-06-01",
+            ["600", "10", "0", "0"]
+        ),
+        instalment(
+            "Projet Beta",
+            1,
+            true,
+            "2026-09-01",
+            ["300", "30", "0", "0"]
+        ),
+    ]);
+    body
+}
+
+#[tokio::test]
+async fn the_first_import_rebuilds_the_history_of_the_loans_and_the_wallet() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-10T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", a_year_of_loans()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    // Every past day has a point, so a window starting between two moves still counts the loans.
+    assert!(every_day(&history(&app, LOANS).await, "2026-12-10"));
+    assert!(every_day(
+        &history(&app, "premiere_brique_wallet").await,
+        "2026-12-10"
+    ));
+    let loans: Vec<(String, Decimal, Decimal)> = changes(history(&app, LOANS).await)
+        .into_iter()
+        .map(|(day, balance, invested, _)| (day.to_string(), balance, invested))
+        .collect();
+    let point = |day: &str, value: &str| (day.to_owned(), d(value), d(value));
+    assert_eq!(
+        loans,
+        vec![
+            point("2026-01-05", "1000"),
+            point("2026-02-01", "1500"),
+            point("2026-03-01", "1700"),
+            // The cancellation gives the 200 back.
+            point("2026-03-10", "1500"),
+            // Alpha's first instalment returns 400 of capital.
+            point("2026-06-01", "1100"),
+            // Beta's last payment returns 300 and loses the other 200.
+            point("2026-09-01", "600"),
+            // Gamma, still collecting, counts from its subscription.
+            point("2026-12-05", "900"),
+        ]
+    );
+    let sources: Vec<String> = history(&app, LOANS)
+        .await
+        .into_iter()
+        .map(|p| p.3)
+        .collect();
+    assert!(sources.iter().all(|s| s == "DERIVED"), "{sources:?}");
+
+    let wallet: Vec<(String, Decimal)> = history(&app, "premiere_brique_wallet")
+        .await
+        .into_iter()
+        .map(|(day, balance, _, _)| (day.to_string(), balance))
+        .collect();
+    assert!(
+        wallet.contains(&("2026-01-02".to_owned(), d("3000"))),
+        "{wallet:?}"
+    );
+    assert!(
+        wallet.contains(&("2026-06-01".to_owned(), d("1950"))),
+        "{wallet:?}"
+    );
+    assert_eq!(wallet.last(), Some(&("2026-12-10".to_owned(), d("1980"))));
+    // A day the wallet did not move carries its balance.
+    assert!(
+        wallet.contains(&("2026-01-03".to_owned(), d("3000"))),
+        "{wallet:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_rebuilt_day_never_replaces_a_point_already_there() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-10T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", a_year_of_loans()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    // A point the member typed on 1 June, then the history written again by the next import.
+    let id = account(&app, LOANS).await.unwrap().0;
+    picsou::db::query("DELETE FROM balance_snapshot WHERE account_id = $1 AND date < $2")
+        .bind(id)
+        .bind(date("2026-12-10"))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    picsou::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+         VALUES ($1, $2, 1234, 1234, $3, 'MANUAL')",
+    )
+    .bind(id)
+    .bind(date("2026-06-01"))
+    .bind(app.state.clock.now())
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let loans = history(&app, LOANS).await;
+    let on = |day: &str| {
+        loans
+            .iter()
+            .find(|p| p.0 == date(day).unwrap())
+            .map(|p| (p.1, p.3.clone()))
+    };
+    assert_eq!(on("2026-06-01"), Some((d("1234"), "MANUAL".to_owned())));
+    assert_eq!(on("2026-09-01"), Some((d("600"), "DERIVED".to_owned())));
+}
+
+#[tokio::test]
+async fn a_history_that_misses_today_by_more_than_a_cent_is_not_written() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-10T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // Alpha owes 2 cents less than the wallet's operations and the schedule say.
+    let mut body = a_year_of_loans();
+    body["loans"][0]["valueEur"] = n("599.98");
+    body["loansTotalEur"] = n("599.98");
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let loans = history(&app, LOANS).await;
+    assert_eq!(loans.len(), 1, "{loans:?}");
+    assert_eq!(loans[0].1, d("899.98"));
+}
+
+#[tokio::test]
+async fn an_unreconciled_wallet_rebuilds_no_history() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-10T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut body = a_year_of_loans();
+    body["walletReconciled"] = json!(false);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(history(&app, LOANS).await.len(), 1);
+    assert_eq!(history(&app, "premiere_brique_wallet").await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_finished_loan_a_later_read_omits_still_counts_in_the_history() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-10T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", a_year_of_loans()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let id = account(&app, LOANS).await.unwrap().0;
+    picsou::db::query("DELETE FROM balance_snapshot WHERE account_id = $1")
+        .bind(id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    // A later read no longer lists Beta, finished: its stored payment still counts.
+    let mut body = a_year_of_loans();
+    body["loans"] = json!([body["loans"][0].clone()]);
+    body["loansTotalEur"] = n("600");
+    body["instalments"] = json!([
+        body["instalments"][0].clone(),
+        body["instalments"][1].clone()
+    ]);
+    sidecar.reset().await;
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let loans = history(&app, LOANS).await;
+    assert_eq!(changes(loans.clone()).len(), 7, "{loans:?}");
+    let on_september = loans.iter().find(|p| p.0 == date("2026-09-01").unwrap());
+    assert_eq!(on_september.map(|p| p.1), Some(d("600")));
+}
+
+/// The import of 5 December at 09:00 Paris, before Gamma's subscription later that morning.
+fn before_gamma() -> Value {
+    let mut body = a_year_of_loans();
+    body["walletOperations"].as_array_mut().unwrap().pop();
+    body["pendingSubscriptions"] = json!([]);
+    body["walletEur"] = n("2280");
+    body["walletOperationsTotalEur"] = n("2280");
+    body
+}
+
+/// Syncs `first` on 5 December, then `second` on 9 December.
+async fn two_syncs(app: &TestApp, sidecar: &MockServer, first: Value, second: Value) {
+    app.clock.set("2026-12-05T08:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(app).await;
+    store_session(app, BANK, member_id, "state-1").await;
+    answer(sidecar, "/portfolio", first).await;
+    assert_eq!(sync(app, &client).await["syncStatus"], "SUCCESS");
+    app.clock.set("2026-12-09T08:00:00Z".parse().unwrap());
+    let client = app.login_admin().await;
+    sidecar.reset().await;
+    answer(sidecar, "/portfolio", second).await;
+    assert_eq!(sync(app, &client).await["syncStatus"], "SUCCESS");
+}
+
+async fn balance_on(app: &TestApp, external_id: &str, day: &str) -> Option<Decimal> {
+    history(app, external_id)
+        .await
+        .into_iter()
+        .find(|p| p.0 == date(day).unwrap())
+        .map(|p| p.1)
+}
+
+#[tokio::test]
+async fn a_later_import_fills_the_days_since_the_last_one_with_their_closing_values() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    two_syncs(&app, &sidecar, before_gamma(), a_year_of_loans()).await;
+
+    // The 5th keeps the point read that morning; the days after it end with Gamma subscribed.
+    assert_eq!(balance_on(&app, LOANS, "2026-12-05").await, Some(d("600")));
+    for day in ["2026-12-06", "2026-12-07", "2026-12-08"] {
+        assert_eq!(balance_on(&app, LOANS, day).await, Some(d("900")), "{day}");
+        assert_eq!(
+            balance_on(&app, "premiere_brique_wallet", day).await,
+            Some(d("1980")),
+            "{day}"
+        );
+    }
+    // One point a day from the first subscription to today, written once.
+    let loans = history(&app, LOANS).await;
+    let first = date("2026-01-05").unwrap();
+    assert_eq!(loans.first().map(|p| p.0), Some(first));
+    assert_eq!(
+        loans.len() as i64,
+        (date("2026-12-09").unwrap() - first).num_days() + 1
+    );
+}
+
+#[tokio::test]
+async fn a_refused_import_leaves_the_days_since_the_last_one_blank() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    // Alpha owes 2 cents less than the operations and the schedule say on the 9th.
+    let mut off = a_year_of_loans();
+    off["loans"][0]["valueEur"] = n("599.98");
+    off["loansTotalEur"] = n("599.98");
+    two_syncs(&app, &sidecar, before_gamma(), off).await;
+
+    for day in ["2026-12-06", "2026-12-07", "2026-12-08"] {
+        assert_eq!(balance_on(&app, LOANS, day).await, None, "{day}");
+    }
+    // The wallet's own history does not depend on the loans'.
+    assert_eq!(
+        balance_on(&app, "premiere_brique_wallet", "2026-12-07").await,
+        Some(d("1980"))
+    );
+}
+
+/// Sets the point of `day` to `balance`, as written at `written_at`.
+async fn rewrite_point(
+    app: &TestApp,
+    external_id: &str,
+    day: &str,
+    balance: &str,
+    written_at: &str,
+) {
+    let id = account(app, external_id).await.unwrap().0;
+    let written_at: chrono::DateTime<chrono::Utc> = written_at.parse().unwrap();
+    picsou::db::query(
+        "UPDATE balance_snapshot SET balance = $1, invested_amount = $1, created_at = $2 \
+         WHERE account_id = $3 AND date = $4",
+    )
+    .bind(d(balance))
+    .bind(written_at)
+    .bind(id)
+    .bind(date(day))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_derived_point_that_misses_the_rebuilt_day_is_replaced_once() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-10T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", a_year_of_loans()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let rebuilt = (
+        history(&app, LOANS).await,
+        history(&app, "premiere_brique_wallet").await,
+    );
+
+    // Copies written after their day (a migration's), with other values.
+    rewrite_point(&app, LOANS, "2026-07-01", "5000", "2026-12-10T10:00:00Z").await;
+    rewrite_point(
+        &app,
+        "premiere_brique_wallet",
+        "2026-07-01",
+        "1",
+        "2026-12-10T10:00:00Z",
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(balance_on(&app, LOANS, "2026-07-01").await, Some(d("1100")));
+    assert_eq!(
+        balance_on(&app, "premiere_brique_wallet", "2026-07-01").await,
+        Some(d("1950"))
+    );
+    let values = |points: Vec<(chrono::NaiveDate, Decimal, Decimal, String)>| {
+        points.into_iter().map(|p| (p.0, p.1)).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        values(history(&app, LOANS).await),
+        values(rebuilt.0.clone())
+    );
+
+    // A third import changes nothing.
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(values(history(&app, LOANS).await), values(rebuilt.0));
+    assert_eq!(
+        values(history(&app, "premiere_brique_wallet").await),
+        values(rebuilt.1)
+    );
+}
+
+#[tokio::test]
+async fn a_point_a_sync_read_that_misses_the_rebuilt_day_stops_the_rebuild() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-10T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", a_year_of_loans()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    // Read by a sync on 1 July itself, at a value the loans never had that day.
+    rewrite_point(&app, LOANS, "2026-07-01", "5000", "2026-07-01T10:00:00Z").await;
+    let id = account(&app, LOANS).await.unwrap().0;
+    picsou::db::query("DELETE FROM balance_snapshot WHERE account_id = $1 AND date = $2")
+        .bind(id)
+        .bind(date("2026-08-01"))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(balance_on(&app, LOANS, "2026-07-01").await, Some(d("5000")));
+    assert_eq!(balance_on(&app, LOANS, "2026-08-01").await, None);
+}
+
+#[tokio::test]
+async fn the_history_carried_over_from_the_accounts_per_loan_gives_way_to_the_rebuilt_curve() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-10T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // Two accounts per loan an earlier import wrote, each with the balances its syncs read.
+    let now = app.state.clock.now();
+    for (external_id, points) in [
+        (
+            "premiere_brique_loan_L1",
+            [("2026-02-01", "1000"), ("2026-07-01", "777")],
+        ),
+        (
+            "premiere_brique_loan_L2",
+            [("2026-02-01", "450"), ("2026-07-01", "500")],
+        ),
+    ] {
+        let mut draft = NewAccount::new(member_id, "Ancien", AccountType::Crowdfunding);
+        draft.provider = Some("La Première Brique".to_owned());
+        draft.external_account_id = Some(external_id.to_owned());
+        draft.is_manual = false;
+        let id = accounts::insert(&app.state.db, &draft, now)
+            .await
+            .unwrap()
+            .id;
+        for (day, balance) in points {
+            picsou::db::query(
+                "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, \
+                 created_at, source) VALUES ($1, $2, $3, $3, $4, 'DERIVED')",
+            )
+            .bind(id)
+            .bind(date(day))
+            .bind(d(balance))
+            .bind(now)
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+        }
+    }
+    answer(&sidecar, "/portfolio", a_year_of_loans()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    // The copies (1 450 then 1 277) are replaced by the closing values, one point a day.
+    for (day, value) in [
+        ("2026-01-05", "1000"),
+        ("2026-02-01", "1500"),
+        ("2026-03-05", "1700"),
+        ("2026-07-01", "1100"),
+        ("2026-12-09", "900"),
+        ("2026-12-10", "900"),
+    ] {
+        assert_eq!(balance_on(&app, LOANS, day).await, Some(d(value)), "{day}");
+    }
+    let loans = history(&app, LOANS).await;
+    let first = date("2026-01-05").unwrap();
+    assert_eq!(loans.first().map(|p| p.0), Some(first));
+    assert_eq!(
+        loans.len() as i64,
+        (date("2026-12-10").unwrap() - first).num_days() + 1
+    );
+
+    // The next day, the point the migration's sync read live on the 10th fits: nothing is
+    // refused, and the 11th is added.
+    app.clock.set("2026-12-11T11:00:00Z".parse().unwrap());
+    let client = app.login_admin().await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(balance_on(&app, LOANS, "2026-12-10").await, Some(d("900")));
+    assert_eq!(history(&app, LOANS).await.len(), loans.len() + 1);
+}

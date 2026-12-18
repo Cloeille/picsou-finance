@@ -284,6 +284,43 @@ bank's side. When the operations do not
 add up to the balance within the sidecar's 5 cents (`walletReconciled` not true), none is written and
 a warning is logged: a missing line would shift the numbered keys of the identical lines after it.
 
+#### History
+
+A sync writes one point dated today; the days before it are rebuilt at the import, so the net-worth
+curve is not flat since the first one. Both only when the wallet's operations add up to its balance
+in that import:
+
+- the wallet: `ledger::reconstruct`, walking its transactions back from the balance, as Fortuneo;
+- the loans account, which holds no transactions (`premiere_brique/history.rs`): its value on a day
+  is the subscriptions less their cancellations up to that day (wallet operations, at their exact
+  date), less the capital the paid instalments returned, less what a finished loan lent and never
+  returned (on its last payment, else at its maturity). A paid instalment is dated by the wallet's
+  repayment of its project and rank, the day the money reached the wallet, else (when two loans
+  share the project, or the rank was paid on several lines or days) by its payment date. The loans
+  are the stored ones, those a later read omits included (they keep their paid instalments). Its
+  invested amount equals its value, as the import writes it. Nothing is written, and a warning is logged, when a loan's paid instalments
+  miss the capital LPB says it returned by more than a cent (capital returned outside the
+  schedule), when the curve misses today's value by more than a cent (a subscription the export
+  missed would shift every day before it), or when it goes below zero. The loans' details must
+  have been stored by the same import.
+
+Both accounts then get a point on every day from their first movement to yesterday that has none,
+the value at the end of that day (the loans' curve; the wallet's transactions walked back from its
+balance), as DERIVED: the net-worth history reads an account only
+from its first point inside the window it shows, so a sparse history would count as nothing at the
+start of a window falling between two of its points. That is a general limit of `/history`
+([#1300](https://github.com/Cloeille/picsou-finance/issues/1300)), worked around here. Nothing is
+filled when the rebuild was refused, nor any of the wallet's days (its reconstruction included) when
+its walk-back does not start from an empty wallet or goes below zero (a stored transaction edited or deleted by hand would shift every
+day before it). A point already stored must fit the rebuilt values: its
+day's closing value, or, for a point read live on a day that moved, anything between that day's
+opening and closing values. One that does not is replaced by the closing value when it was
+written after its day (a reconstruction, an earlier fill, the per-loan accounts' history copied at
+the migration to one account); when it was read live (typed by hand, or written on its own day by a
+sync or the daily snapshot, which are DERIVED too), nothing is written and a warning is logged. A
+loss LPB states later is dated on the loan's last payment: the filled days after it are rewritten
+lower, and a live point there stops the rebuild.
+
 ### Sidecar
 
 `app.lapremierebrique.fr` is server-rendered Rails (Devise sign-in, Hotwire Turbo) behind Cloudflare.
@@ -355,7 +392,8 @@ loan. One browser runs at a time.
 ### Key files
 
 - `backend-rs/src/connectors/premiere_brique/` — routes, sign-in, import strategy, account mapping;
-  `wallet.rs` turns the wallet operations into transactions, `loans.rs` reads each loan and its schedule
+  `wallet.rs` turns the wallet operations into transactions, `loans.rs` reads each loan and its schedule,
+  `history.rs` rebuilds the loans account's past days
 - `backend-rs/src/ledger/crowdfunding_loans.rs` — the loans and schedules, on
   `backend-rs/migrations/V173__crowdfunding_loan.sql` / SQLite `V20__crowdfunding_loan.sql`
 - `backend-rs/src/accounts/crowdfunding_loans.rs` — the loans' read API under `/api/accounts/{id}`
@@ -421,7 +459,12 @@ loan. One browser runs at a time.
   cancelled and unknown subscriptions, totals, expired session, refused reCAPTCHA,
   wallet transactions written gross and once, withholdings as taxes, every loan and its schedule
   stored and read through its account (another member gets 404), a loan a later read omits keeping only its
-  paid instalments, unreadable details holding up nothing
+  paid instalments, unreadable details holding up nothing, the loans' and the wallet's history
+  rebuilt (subscriptions, cancellations, a collection, repayments, a loss, a finished loan a later
+  read omits), never over a point read live, nor when it misses today by more than a cent or the
+  wallet is not reconciled, the days between two imports given their closing values, none after
+  a refused import
+- `backend-rs/src/connectors/premiere_brique/history.rs` (unit) — the loans account's curve and its checks
 - `backend-rs/src/connectors/premiere_brique/portfolio.rs` (unit) — one line per project and product,
   its cost, tickers
 - `backend-rs/src/connectors/premiere_brique/loans.rs` and `backend-rs/src/accounts/crowdfunding_loans.rs`
