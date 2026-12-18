@@ -710,7 +710,6 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((response.status_code, response.json()), (408, {"detail": "APP_VALIDATION_TIMEOUT"}))
         self.assertLess(asyncio.get_running_loop().time() - started, 5)
 
-
     @staticmethod
     def cookies(session):
         return sorted((c["name"], c["value"]) for c in json.loads(session)["cookies"])
@@ -742,6 +741,32 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
             200, headers=[("set-cookie", f"SESSION_ID=renewed-0001; Domain={fixtures.EC}; Path=/")], content=body)}
         response = await self.client.post("/accounts", json={"sessionState": session})
         self.assertIn(("SESSION_ID", "renewed-0001"), self.cookies(response.json()["sessionState"]))
+
+
+    async def test_an_unsendable_cookie_from_a_successful_optional_read_is_dropped(self):
+        session = await self.session()
+        body = json.dumps(fixtures.NO_INTERSTITIAL).encode()
+        self.answers = {"/bff/api/interstitials/post_authentication_journey_sequence": httpx.Response(
+            200, headers=[("set-cookie", "BROKEN=tök; Path=/".encode())], content=body)}
+        response = await self.client.post("/accounts", json={"sessionState": session})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(response.json()["accounts"]), 2)
+        returned = response.json()["sessionState"]
+        bank.load_session(returned)
+        self.assertNotIn("BROKEN", [name for name, _ in self.cookies(returned)])
+
+    async def test_a_cookie_rotated_by_a_failed_optional_read_is_used_afterwards(self):
+        # The bank may rotate a token even on an error answer: sending the old one again would be stale.
+        session = await self.session()
+        self.assertIn(("XSRF-TOKEN", "ec-xsrf-0002"), self.cookies(session))
+        self.answers = {"/bff/api/interstitials/post_authentication_journey_sequence": httpx.Response(
+            503, headers=[("set-cookie", "XSRF-TOKEN=ec-xsrf-0001; Path=/")])}
+        response = await self.client.post("/accounts", json={"sessionState": session})
+        self.assertEqual(response.status_code, 200, response.text)
+        comptes = [c for c in self.bank.paths("/bff/api/synthesis/contract/data")
+                   if c[3]["code_grande_famille"] == ["COMPTES"]][-1]
+        self.assertEqual(comptes[4]["x-xsrf-token"], "ec-xsrf-0001")
+        self.assertIn(("XSRF-TOKEN", "ec-xsrf-0001"), self.cookies(response.json()["sessionState"]))
 
 
 if __name__ == "__main__":
