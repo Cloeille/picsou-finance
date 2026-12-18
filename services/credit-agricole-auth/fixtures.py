@@ -203,7 +203,8 @@ class FakeBank:
         if endpoint == "authentication/login":
             # LIVE: {identifiant, liste_touches}, no token and no browserMetaData.
             assert set(body) == {"identifiant", "liste_touches"} and body["identifiant"] == IDENTIFIER
-            typed = "".join(LAYOUT[p] for p in json.loads(body["liste_touches"]))
+            issued = list(self.layout) if isinstance(self.layout, (str, list)) else LAYOUT  # the layout it sent
+            typed = "".join(str(issued[p]) for p in json.loads(body["liste_touches"]))
             # PUBLIC JS ONLY: the error keys (auth_brand_new: INVENTED, an unknown one).
             error = {"expired": "auth_keypad_expired", "locked": "auth_account_locked",
                      "no_method": "strong_auth_no_method_available", "new_error": "auth_brand_new"}.get(sc)

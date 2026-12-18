@@ -308,6 +308,14 @@ class KeypadLayoutTest(BankTestCase):
         self.bank.layout = "".join(fixtures.LAYOUT)  # GUESSED form, accepted for safety
         self.assertEqual(self.initiate()["keypad"]["keys"], fixtures.LAYOUT)
 
+    def test_positions_follow_the_layout_the_bank_sent(self):
+        layout = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+        self.bank.layout = layout
+        answer = self.initiate()
+        self.assertEqual(answer["keypad"]["keys"], layout)
+        positions = [layout.index(d) for d in CODE]
+        self.assertEqual(self.keypad(answer["processId"], positions).json()["status"], "AUTHENTICATED")
+
     def test_a_mangled_layout_is_a_format_change_never_a_crash(self):
         for layout in (None, 3920184756, "392018475", "3920184756x", ["3"] * 10, [3, 9, 2, 0, 1, 8, 4, 7, 5, True],
                        [["3"]] * 10, "３９２０１８４７５６", "<b>3920184756</b>", {"keys": fixtures.LAYOUT}):

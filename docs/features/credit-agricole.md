@@ -31,7 +31,7 @@ The website shows a Friendly Captcha widget on its login page. Live, the usernam
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
-| `externalId` = SHA-256 digest of `numero_compte` | An account number is stable between logins | `id_element_contrat`, whose stability was never shown |
+| `externalId` = `n` + the first 32 hex characters of SHA-256(`credit-agricole:` + `numero_compte`) | An account number is stable between logins | `id_element_contrat`, whose stability was never shown |
 | Per-family completeness (`completeFamilies`) | A missing account is closed only when its family listed every account | One flag for the whole synthesis |
 | Customer-space login finished inside `/keypad` | The `code` in `redirect_url` is short-lived | Waiting for `/complete` |
 | `sessionState` without CA-Connect's session cookie | That cookie opens other journeys without the keypad; balances do not need it | Keeping the whole jar (transactions will need it, and will justify it) |

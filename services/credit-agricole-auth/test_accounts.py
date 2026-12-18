@@ -1,5 +1,6 @@
 """/accounts against the synthetic customer space, and the pure synthesis parsers."""
 
+import hashlib
 import json
 import unittest
 
@@ -290,6 +291,11 @@ class SynthesisParserTest(unittest.TestCase):
         found, _ = accounts.rows({"COMPTES": [synthesis_item("00001", "COMPTES", 42, 1)]})
         self.assertEqual(found, [{"externalId": accounts.account_key("00000000001"), "kind": "CURRENT_ACCOUNT",
                                   "name": "COMPTE TEST", "balance": "1", "currency": "EUR"}])
+
+    def test_the_account_key_is_the_documented_digest(self):
+        # README and feature note: "n" + the first 32 hex characters of SHA-256("credit-agricole:" + numero_compte).
+        expected = "n" + hashlib.sha256(b"credit-agricole:00000000001").hexdigest()[:32]
+        self.assertEqual(accounts.account_key("00000000001"), expected)
 
     def test_the_account_key_follows_the_number_not_the_contract_id(self):
         first, _ = accounts.rows({"COMPTES": [synthesis_item("00001", "COMPTES", "id-a", 1)]})

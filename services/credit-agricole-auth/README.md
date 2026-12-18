@@ -54,21 +54,21 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   Every other product, parts sociales (`00913`) included, is listed as `unsupported: [{family, codeProduit}]`,
   without label or amount, until a later pull request maps it. A current account or Livret A that cannot be read (no balance, no currency,
   no or a repeated account number) is listed the same way rather than failing the others.
-  `externalId` is a SHA-256 digest of `numero_compte`, stable across logins by construction
-  (`id_element_contrat` was never shown to be). It is an unsalted digest: the number is not stored in clear, but
-  an account number is short enough to be found again from its digest.
+  `externalId` is `n` followed by the first 32 hex characters of the SHA-256 of `credit-agricole:` +
+  `numero_compte`, stable across logins by construction (`id_element_contrat` was never shown to be). It is an
+  unsalted digest: the number is not stored in clear, but it is short enough to be found again from its digest.
 - `completeFamilies`: the imported families (`COMPTES`, `EPARGNE`) that listed every account; the backend may
   close a missing account only when its family is in it. A family must answer a list (`[]` included): an empty
-  body or `null` says nothing. A family with a current account or Livret A listed unsupported, or with an item whose product code is
-  unreadable, is incomplete.
-  `listingComplete` is true when both are complete. `CREDITS`, `PLACEMENTS` and `ASSURANCES` are read only to
-  list their products: an unreadable answer there is logged and changes neither the balances nor completeness.
+  body or `null` says nothing. A family with a current account or Livret A listed unsupported, or with an item
+  whose product code is unreadable, is incomplete. `listingComplete` is true when both are complete. `CREDITS`,
+  `PLACEMENTS` and `ASSURANCES` are read only to list their products: an unreadable answer there is logged and
+  changes neither the balances nor completeness.
 - `actionRequired`: `FIRST_VISIT_PENDING` or `ACTION_REQUIRED` when a post-login interstitial is pending, `null`
   when none is or the sequence could not be read. The balances are still returned; the sidecar never
   acknowledges an interstitial.
 
-Errors are `{detail: "<CODE>"}` with the codes of `SidecarErrorCode`. A `/keypad` or `/complete` out of order (repeated, or
-too early) answers 409 `INVALID_DATA` and leaves the attempt as it was. A locked access answers
+Errors are `{detail: "<CODE>"}` with the codes of `SidecarErrorCode`. A `/keypad` or `/complete` out of order
+(repeated, or too early) answers 409 `INVALID_DATA` and leaves the attempt as it was. A locked access answers
 `INVALID_CREDENTIALS`. Logs hold step names, error keys, statuses and counts only: never the identifier,
 positions, codes, cookies, account numbers, labels or amounts.
 
