@@ -8,6 +8,7 @@ without touching BoursoBank.
 import asyncio
 import json
 import re
+import socket
 import time
 import unittest
 from datetime import date
@@ -29,8 +30,10 @@ from main import (
     _json_success,
     _new_client,
     _strong_auth_params,
+    accounts,
     extract_brs_config,
     extract_form_token,
+    initiate,
     is_fraud_education_page,
     notice_dismiss_link,
     redirects_to_identity_selector,
@@ -286,6 +289,44 @@ class ProxySettingTest(unittest.TestCase):
         self.assertEqual(
             async_client.call_args.kwargs["proxy"], "http://127.0.0.1:8080"
         )
+
+
+class UnreachableProxyTest(unittest.IsolatedAsyncioTestCase):
+    """An unreachable proxy is an upstream outage, never a page-format change."""
+
+    def closed_proxy(self) -> str:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        return f"http://127.0.0.1:{port}"
+
+    async def test_initiate_reports_an_unreachable_proxy_as_upstream_unavailable(self):
+        with self.assertRaises(HTTPException) as raised:
+            await initiate(
+                InitiateRequest(
+                    customerId="12345678",
+                    password="246810",
+                    proxy=self.closed_proxy(),
+                )
+            )
+        self.assertEqual(raised.exception.status_code, 502)
+        self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
+
+    async def test_accounts_reports_an_unreachable_proxy_as_upstream_unavailable(self):
+        source = httpx.AsyncClient(base_url=BASE_URL)
+        source.cookies.set("brsxds_x", "jwt", domain=".boursobank.com", path="/")
+        try:
+            with self.assertRaises(HTTPException) as raised:
+                await accounts(
+                    AccountsRequest(
+                        sessionState=serialize_cookies(source),
+                        proxy=self.closed_proxy(),
+                    )
+                )
+        finally:
+            await source.aclose()
+        self.assertEqual(raised.exception.status_code, 502)
+        self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
 
 
 class CollectAccountsTest(unittest.IsolatedAsyncioTestCase):
