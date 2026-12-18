@@ -6,6 +6,7 @@ use std::time::Duration;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures::{SinkExt, StreamExt};
 use http::{HeaderMap, HeaderName, HeaderValue, header};
+use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message as UpstreamMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -20,6 +21,13 @@ use crate::http::client_ip::RequestOrigin;
 /// The VNC bytes travel as binary frames; noVNC asks for this subprotocol.
 pub const SUBPROTOCOL: &str = "binary";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The size of the client's screen, for the sidecar's virtual display (the sidecar clamps it).
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+pub struct Viewport {
+    pub width: u32,
+    pub height: u32,
+}
 
 pub type Upstream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -60,7 +68,7 @@ pub async fn connect(url: &str, key: Option<&str>) -> AppResult<Upstream> {
     let unavailable = || {
         AppError::status(
             http::StatusCode::BAD_GATEWAY,
-            "The American Express remote browser is unavailable",
+            "The remote browser is unavailable",
         )
     };
     let mut request = url.into_client_request().map_err(|_| unavailable())?;

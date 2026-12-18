@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 use super::history::{self, PreparedTransaction};
 use crate::AppState;
 use crate::connectors::sidecar::cookie_renewal::account_renewal;
+use crate::connectors::sidecar::remote_view::{self, Viewport};
 use crate::connectors::sidecar::session;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
@@ -201,13 +202,6 @@ pub struct WebviewStartResponse {
     /// True when the login runs in the sidecar's browser, which the client views over the
     /// WebSocket; absent on Desktop.
     pub remote_view: Option<bool>,
-}
-
-/// The size of the client's screen, for the sidecar's virtual display (the sidecar clamps it).
-#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
-pub struct Viewport {
-    pub width: u32,
-    pub height: u32,
 }
 
 /// The optional body of the start request.
@@ -900,7 +894,7 @@ pub fn remote_view_target(state: &AppState, process_id: &str) -> (String, Option
     let base = state.connectors.base_url(BANK.service_name());
     let url = format!(
         "{}/remote/view/{process_id}",
-        super::remote_view::websocket_url(base)
+        remote_view::websocket_url(base)
     );
     (url, state.connectors.api_key().map(str::to_owned))
 }
