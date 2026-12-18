@@ -58,7 +58,8 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   an account number is short enough to be found again from its digest.
 - `completeFamilies`: the imported families (`COMPTES`, `EPARGNE`) that listed every account; the backend may
   close a missing account only when its family is in it. A family must answer a list (`[]` included): an empty
-  body or `null` says nothing. A family with a current account or Livret A listed unsupported is incomplete.
+  body or `null` says nothing. A family with a current account or Livret A listed unsupported, or with an item whose product code is
+  unreadable, is incomplete.
   `listingComplete` is true when both are complete. `CREDITS`, `PLACEMENTS` and `ASSURANCES` are read only to
   list their products: an unreadable answer there is logged and changes neither the balances nor completeness.
 - `actionRequired`: `FIRST_VISIT_PENDING` or `ACTION_REQUIRED` when a post-login interstitial is pending, `null`

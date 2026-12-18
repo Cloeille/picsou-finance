@@ -71,8 +71,9 @@ def family_listed(family: str, content: bytes) -> bool:
 def complete_families(listed: set[str], unsupported: list[dict]) -> list[str]:
     """The imported families whose every account was read: the backend closes only those families' missing
     accounts. A family must answer a list (`[]` included); a family with a mapped product listed as
-    unsupported (unreadable this time) is incomplete."""
-    hidden = {u["family"] for u in unsupported if (u["family"], u["codeProduit"]) in PRODUCT_KINDS}
+    unsupported (unreadable this time), or with an item whose product code is unreadable, is incomplete."""
+    hidden = {u["family"] for u in unsupported
+              if u["codeProduit"] is None or (u["family"], u["codeProduit"]) in PRODUCT_KINDS}
     return [family for family in IMPORTED_FAMILIES if family in listed and family not in hidden]
 
 

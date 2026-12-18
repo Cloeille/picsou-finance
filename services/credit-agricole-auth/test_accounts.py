@@ -142,6 +142,16 @@ class AccountsRouteTest(BankTestCase):
         self.assertIs(body["listingComplete"], False)
         self.assertEqual(body["completeFamilies"], ["EPARGNE"])
 
+    def test_an_item_without_a_readable_product_code_leaves_its_family_incomplete(self):
+        # It could be a current account the bank sent unreadable: no account of its family may be closed.
+        for item in ({}, {"code_produit": None}, {"code_produit": 1}, {"code_produit": "<b>"}):
+            with self.subTest(item=item):
+                self.bank.synthesis.update(COMPTES=keyed("COMPTES", [item]), EPARGNE=keyed("EPARGNE", []))
+                body = self.accounts().json()
+                self.assertEqual(body["unsupported"][0], {"family": "COMPTES", "codeProduit": None})
+                self.assertEqual(body["completeFamilies"], ["EPARGNE"])
+                self.assertIs(body["listingComplete"], False)
+
     def test_an_unreadable_listed_family_keeps_the_balances_and_the_listing_complete(self):
         # CREDITS, PLACEMENTS and ASSURANCES hold no imported product: they never block closing.
         for family in accounts.LISTED_FAMILIES:
