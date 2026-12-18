@@ -1319,7 +1319,13 @@ mod tests {
         let db = super::super::SqliteDb::open_in_memory().expect("open");
         let all = embedded_migrations();
         let read = |conn: &Connection| -> rusqlite::Result<
-            Vec<(String, String, Option<String>, Option<String>, Option<String>)>,
+            Vec<(
+                String,
+                String,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            )>,
         > {
             conn.prepare(
                 "SELECT bank, session_state, region, skipped_accounts, last_successful_sync_at

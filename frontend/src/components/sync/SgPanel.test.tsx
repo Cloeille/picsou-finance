@@ -1,66 +1,70 @@
 import '@testing-library/jest-dom/vitest'
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
-import i18n from 'i18next'
-import { initReactI18next, I18nextProvider } from 'react-i18next'
-import en from '@/i18n/locales/en.json'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ReactNode } from 'react'
 
-const initiateMutate = vi.fn()
+const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
+  apiGet: vi.fn(),
+  apiPost: vi.fn(),
+  apiDelete: vi.fn(),
+}))
 
-vi.mock('@/features/sync/hooks', () => ({
-  useProviderSession: () => ({
-    status: { data: { isActive: false, syncStatus: 'IDLE' }, isLoading: false },
-    initiate: { mutate: initiateMutate, isPending: false },
-    complete: { mutate: vi.fn(), isPending: false },
-    sync: { mutate: vi.fn(), isPending: false },
-    logout: { mutate: vi.fn(), isPending: false },
-    reconnect: { mutate: vi.fn(), isPending: false },
-  }),
+vi.mock('@/lib/api-client', () => ({
+  api: { get: apiGet, post: apiPost, delete: apiDelete },
+}))
+
+// Key-echo translator: assertions target i18n keys, locale content is covered by locales-parity.
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
 }))
 
 const { SgPanel } = await import('./SgPanel')
 
+const NO_SESSION = {
+  isActive: false,
+  syncStatus: 'IDLE',
+  lastSyncError: null,
+  lastSyncStartedAt: null,
+  lastSyncCompletedAt: null,
+}
+
 function renderPanel() {
-  const instance = i18n.createInstance()
-  void instance.use(initReactI18next).init({
-    lng: 'en',
-    resources: { en: { translation: en } },
-    interpolation: { escapeValue: false },
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <I18nextProvider i18n={instance}>
-        <MemoryRouter>
-          <SgPanel />
-        </MemoryRouter>
-      </I18nextProvider>
-    </QueryClientProvider>,
-  )
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  }
+  return render(<SgPanel />, { wrapper: Wrapper })
 }
 
 describe('SgPanel', () => {
   beforeEach(() => {
-    initiateMutate.mockReset()
+    vi.clearAllMocks()
+    apiGet.mockResolvedValue({ data: NO_SESSION })
+    apiPost.mockResolvedValue({ data: { processId: 'p1', mfaRequired: true } })
   })
 
-  it('requires terms confirmation before initiating sign-in', () => {
+  it('requires terms confirmation before initiating sign-in', async () => {
     renderPanel()
-    expect(screen.getByText(en.sync.sg.termsWarning)).toBeInTheDocument()
+    expect(await screen.findByText('sync.sg.termsWarning')).toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText(en.sync.sg.login), { target: { value: '12345678' } })
-    fireEvent.change(screen.getByLabelText(en.sync.sg.password), { target: { value: '123456' } })
-    fireEvent.click(screen.getByRole('button', { name: en.sync.sg.connect }))
+    fireEvent.change(screen.getByLabelText('sync.sg.login'), { target: { value: '12345678' } })
+    fireEvent.change(screen.getByLabelText('sync.sg.password'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'sync.sg.connect' }))
 
-    expect(initiateMutate).not.toHaveBeenCalled()
-    expect(screen.getByText(en.sync.sg.termsRequired)).toBeInTheDocument()
+    expect(apiPost).not.toHaveBeenCalled()
+    expect(screen.getByText('sync.sg.termsRequired')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('checkbox', { name: en.sync.sg.termsConfirm }))
-    fireEvent.click(screen.getByRole('button', { name: en.sync.sg.connect }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'sync.sg.termsConfirm' }))
+    fireEvent.click(screen.getByRole('button', { name: 'sync.sg.connect' }))
 
-    expect(initiateMutate).toHaveBeenCalledTimes(1)
-    expect(initiateMutate.mock.calls[0][0]).toEqual({ login: '12345678', password: '123456' })
+    await waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/sg/auth/initiate', {
+        identifier: '12345678',
+        code: '123456',
+      }),
+    )
   })
 })

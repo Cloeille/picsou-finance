@@ -16,9 +16,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::AppState;
+pub use crate::connectors::sidecar::SessionStatusResponse;
 use crate::connectors::sidecar::pending::{Pending, PendingLogins};
 use crate::connectors::sidecar::session::{self, SidecarSession, SidecarSyncStatus};
-pub use crate::connectors::sidecar::SessionStatusResponse;
 use crate::connectors::sidecar::{
     JobResult, SidecarClient, SidecarSessionState, SyncError, SyncJob, SyncStrategy, SyncTemplate,
 };
@@ -108,17 +108,13 @@ async fn auth_post<T: serde::de::DeserializeOwned>(
     timeout: Duration,
     message: &str,
 ) -> AppResult<T> {
-    let client = SidecarClient::new(state, BANK, SidecarErrorCode::UpstreamUnavailable);
+    let client = SidecarClient::new(state, BANK, SidecarErrorCode::AuthAttemptExpired);
     let response = client
         .post_raw(path, payload, timeout)
         .await
         .map_err(|e| client.map_call_error(message, e))?;
     if !response.is_success() {
-        let err = client.map_status(message, &response, None);
-        if response.status_code == 410 {
-            return Err(AppError::gone(err.message()));
-        }
-        return Err(err.into());
+        return Err(client.map_status(message, &response, None).into());
     }
     Ok(client
         .decode(message, &response)?
@@ -130,7 +126,11 @@ fn error(code: SidecarErrorCode, message: &str) -> SyncError {
 }
 
 fn expired() -> AppError {
-    AppError::gone("This Société Générale sign-in attempt expired. Start again.")
+    error(
+        SidecarErrorCode::AuthAttemptExpired,
+        "This Société Générale sign-in attempt expired. Start again.",
+    )
+    .into()
 }
 
 fn clean(value: Option<&str>) -> Option<String> {

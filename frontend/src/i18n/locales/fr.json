@@ -3079,7 +3079,7 @@
         "invalidData": "La Société Générale a renvoyé des données incohérentes. Vos données ont été conservées.",
         "serverError": "Société Générale injoignable. Réessayez."
       },
-      "termsWarning": "Les conditions générales de Société Générale restreignent l’accès automatisé à l’espace client. Vous choisissez librement de connecter ce compte ; la banque peut bloquer votre accès en ligne.",
+      "termsWarning": "Les conditions générales de Société Générale restreignent l’accès automatisé à l’espace client. Vous choisissez librement de connecter ce compte\u00a0; la banque peut bloquer votre accès en ligne.",
       "termsConfirm": "Je comprends ces conditions et je choisis de connecter mon compte Société Générale",
       "termsRequired": "Confirmez que vous acceptez ces conditions avant de vous connecter."
     }

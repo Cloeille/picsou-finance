@@ -1427,9 +1427,7 @@ impl SidecarSources for ConnectorSidecars {
             Some(Bank::PremiereBrique) => {
                 connectors::premiere_brique::resync_reporting(state, member_id).await
             }
-            Some(Bank::SocieteGenerale) => {
-                connectors::sg::resync_reporting(state, member_id).await
-            }
+            Some(Bank::SocieteGenerale) => connectors::sg::resync_reporting(state, member_id).await,
             Some(Bank::Sofidy) => connectors::sofidy::resync_reporting(state, member_id).await,
             Some(Bank::TradeRepublic) => {
                 connectors::trade_republic::resync_reporting(state, member_id).await

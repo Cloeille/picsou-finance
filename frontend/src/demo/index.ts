@@ -1992,6 +1992,13 @@ handlers.set(key('DELETE', '/premiere-brique/session'), () => {
   demoPremiereBriqueStatus = demoIdleSidecar
   return null
 })
+handlers.set(key('GET', '/sg/status'), () => demoIdleSidecar)
+handlers.set(key('POST', '/sg/auth/initiate'), () => ({
+  processId: null, mfaRequired: false, mfaType: null,
+}))
+handlers.set(key('POST', '/sg/auth/complete'), () => demoIdleSidecar)
+handlers.set(key('POST', '/sg/sync'), () => demoIdleSidecar)
+handlers.set(key('DELETE', '/sg/session'), () => null)
 handlers.set(key('GET', '/louve/status'), () => ({ connected: false, status: null, lastSyncedAt: null }))
 handlers.set(key('GET', '/degiro/status'), () => ({ isActive: false, status: null, lastSyncedAt: null }))
 handlers.set(key('GET', '/finary/status'), () => ({

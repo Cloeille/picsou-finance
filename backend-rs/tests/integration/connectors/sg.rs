@@ -9,7 +9,9 @@ use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use wiremock::MockServer;
 
-use super::support::{admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle};
+use super::support::{
+    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle,
+};
 
 const URL: &str = "SG_AUTH_URL";
 const BANK: SidecarBank = SidecarBank::SocieteGenerale;
@@ -112,15 +114,17 @@ async fn an_attempt_belongs_to_its_member_and_nothing_typed_is_stored() {
         .json(&json!({ "processId": pid }))
         .send()
         .await;
-    assert_eq!(hijack.status, 410);
+    assert_eq!(hijack.status, 422);
+    assert_eq!(hijack.json()["code"], "AUTH_ATTEMPT_EXPIRED");
 
-    // Timeout surfaces as 408 and consumes the attempt; no session is created.
+    // Timeout surfaces as 422 with APP_VALIDATION_TIMEOUT and consumes the attempt; no session is created.
     let timed_out = alice
         .post("/api/sg/auth/complete")
         .json(&json!({ "processId": pid }))
         .send()
         .await;
-    assert_eq!(timed_out.status, 408);
+    assert_eq!(timed_out.status, 422);
+    assert_eq!(timed_out.json()["code"], "APP_VALIDATION_TIMEOUT");
     assert_eq!(count(&app, "SELECT COUNT(*) FROM sidecar_session").await, 0);
 }
 
@@ -177,7 +181,12 @@ async fn imports_checking_livret_a_ldds_and_closes_unlisted() {
         &sidecar,
         "/accounts",
         snapshot(vec![
-            acct("sg_00050123456", "CHECKING", "1300.00", Some(SYNTHETIC_SG_IBAN)),
+            acct(
+                "sg_00050123456",
+                "CHECKING",
+                "1300.00",
+                Some(SYNTHETIC_SG_IBAN),
+            ),
             acct("sg_00050222222", "LIVRET_A", "5000.00", None),
         ]),
     )
@@ -261,7 +270,14 @@ async fn adopts_enable_banking_checking_account_by_fr_account_number_and_preserv
     assert_eq!(s.sync_status, SidecarSyncStatus::Success);
 
     // No new checking account created; lowest_id adopted with sg_ external_id and kept its logo_url.
-    assert_eq!(count(&app, "SELECT COUNT(*) FROM account WHERE deleted_at IS NULL").await, 3);
+    assert_eq!(
+        count(
+            &app,
+            "SELECT COUNT(*) FROM account WHERE deleted_at IS NULL"
+        )
+        .await,
+        3
+    );
     let adopted: (Option<String>, Option<String>, Option<String>, Decimal) = picsou::db::query_as(
         "SELECT external_account_id, provider, logo_url, current_balance FROM account WHERE id = $1",
     )
@@ -275,13 +291,12 @@ async fn adopts_enable_banking_checking_account_by_fr_account_number_and_preserv
     assert_eq!(adopted.3, d("2400.00"));
 
     // Other bank untouched.
-    let other_ext: Option<String> = picsou::db::query_scalar(
-        "SELECT external_account_id FROM account WHERE id = $1",
-    )
-    .bind(other_bank_id)
-    .fetch_one(&app.state.db)
-    .await
-    .unwrap();
+    let other_ext: Option<String> =
+        picsou::db::query_scalar("SELECT external_account_id FROM account WHERE id = $1")
+            .bind(other_bank_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
     assert_eq!(other_ext.as_deref(), Some("eb_other"));
 
     // Simulate Enable Banking rewriting external_account_id between syncs; SG adopts the same row again.
@@ -308,7 +323,14 @@ async fn adopts_enable_banking_checking_account_by_fr_account_number_and_preserv
     let s = session_of(&app, BANK, mid).await.unwrap();
     assert_eq!(s.sync_status, SidecarSyncStatus::Success);
 
-    assert_eq!(count(&app, "SELECT COUNT(*) FROM account WHERE deleted_at IS NULL").await, 3);
+    assert_eq!(
+        count(
+            &app,
+            "SELECT COUNT(*) FROM account WHERE deleted_at IS NULL"
+        )
+        .await,
+        3
+    );
     let re_adopted: (Option<String>, Decimal) = picsou::db::query_as(
         "SELECT external_account_id, current_balance FROM account WHERE id = $1",
     )
@@ -329,8 +351,18 @@ async fn never_resurrects_soft_deleted_enable_banking_sg_account() {
         &sidecar,
         "/accounts",
         snapshot(vec![
-            acct(&format!("sg_{SYNTHETIC_SG_ACCOUNT_NUM}"), "CHECKING", "900.00", None),
-            acct("sg_00050999999", "CHECKING", "400.00", Some(SYNTHETIC_SG_IBAN_2)),
+            acct(
+                &format!("sg_{SYNTHETIC_SG_ACCOUNT_NUM}"),
+                "CHECKING",
+                "900.00",
+                None,
+            ),
+            acct(
+                "sg_00050999999",
+                "CHECKING",
+                "400.00",
+                Some(SYNTHETIC_SG_IBAN_2),
+            ),
         ]),
     )
     .await;
@@ -339,24 +371,37 @@ async fn never_resurrects_soft_deleted_enable_banking_sg_account() {
 
     // Seed two soft-deleted Enable Banking SG checking accounts (one matched by 11-char number,
     // one matched by exact IBAN).
-    picsou::db::query(
-        "INSERT INTO account (member_id, name, type, provider, currency, current_balance, is_manual, \
-         external_account_id, iban, color, created_at, deleted_at) \
-         VALUES ($1, 'Deleted 1', 'CHECKING', 'SG', 'EUR', 0, false, 'eb_del_1', $2, '#0284c7', now(), now()), \
-                ($1, 'Deleted 2', 'CHECKING', 'Société Générale', 'EUR', 0, false, 'eb_del_2', $3, '#0284c7', now(), now())",
-    )
-    .bind(mid)
-    .bind(SYNTHETIC_SG_IBAN)
-    .bind(SYNTHETIC_SG_IBAN_2)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+    for (name, provider, ext_id, iban) in [
+        ("Deleted 1", "SG", "eb_del_1", SYNTHETIC_SG_IBAN),
+        ("Deleted 2", "Société Générale", "eb_del_2", SYNTHETIC_SG_IBAN_2),
+    ] {
+        picsou::db::query(
+            "INSERT INTO account (member_id, name, type, provider, currency, current_balance, \
+             is_manual, external_account_id, iban, color, created_at, deleted_at) \
+             VALUES ($1, $2, 'CHECKING', $3, 'EUR', 0, false, $4, $5, '#0284c7', now(), now())",
+        )
+        .bind(mid)
+        .bind(name)
+        .bind(provider)
+        .bind(ext_id)
+        .bind(iban)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
 
     assert_eq!(sign_in(&client).await, 200);
     settle(&app).await;
     let s = session_of(&app, BANK, mid).await.unwrap();
     assert_eq!(s.sync_status, SidecarSyncStatus::Success);
-    assert_eq!(count(&app, "SELECT COUNT(*) FROM account WHERE deleted_at IS NULL").await, 0);
+    assert_eq!(
+        count(
+            &app,
+            "SELECT COUNT(*) FROM account WHERE deleted_at IS NULL"
+        )
+        .await,
+        0
+    );
 }
 
 #[tokio::test]

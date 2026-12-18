@@ -58,6 +58,8 @@ import type {
   CmesAuthInitResponse,
   NatixisSessionStatus,
   PremiereBriqueSessionStatus,
+  SidecarAuthInitResponse,
+  SidecarSessionStatus,
   NatixisAuthInitResponse,
   CicSessionStatus,
   CicAuthInitResponse,
