@@ -905,6 +905,87 @@ async fn two_old_subscription_accounts_of_one_project_add_up() {
 }
 
 #[tokio::test]
+async fn without_a_loans_account_the_old_accounts_are_left_alone() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "1000")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    // The member deletes the loans account, then an old account comes back from the bin.
+    picsou::db::query(
+        "UPDATE account SET deleted_at = CURRENT_TIMESTAMP WHERE external_account_id = $1",
+    )
+    .bind(LOANS)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L1",
+        false,
+        &[("2026-12-14", "700")],
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        account(&app, "premiere_brique_loan_L1").await.unwrap().3,
+        d("700")
+    );
+}
+
+#[tokio::test]
+async fn a_subscription_account_restored_after_the_migration_is_only_removed() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "1000")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    old_account(
+        &app,
+        member_id,
+        "premiere_brique_pending_projet-zeta",
+        false,
+        &[("2026-12-14", "300")],
+    )
+    .await;
+    sidecar.reset().await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(vec![loan("L1", "Projet Alpha", "1000", "1000")], "0", None),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert!(
+        account(&app, "premiere_brique_pending_projet-zeta")
+            .await
+            .is_none()
+    );
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("1000"));
+}
+
+#[tokio::test]
 async fn what_the_member_typed_on_an_old_account_moves_to_the_loans_account() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;

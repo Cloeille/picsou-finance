@@ -548,9 +548,7 @@ async fn write_loans(
         None => Vec::new(),
     };
     // Keyed by the external id, which a rename leaves alone: `le-sapin` is `le sapin`. Two old
-    // accounts of one key both go in (`lines` adds them up); one the loans account already holds
-    // a line for is left out.
-    let held: HashSet<String> = stored.iter().map(|h| h.ticker.clone()).collect();
+    // accounts of one key both go in: `lines` adds them up.
     let first_import = existing.is_none();
     for a in retired
         .iter()
@@ -567,9 +565,7 @@ async fn write_loans(
         // Not confirmed by this read: it keeps the time it was last seen.
         let mut line = portfolio::subscription_line(&key, &a.name, a.current_balance, synced_at);
         line.last_synced_at = a.last_synced_at;
-        if !held.contains(&line.ticker) {
-            stored.push(line);
-        }
+        stored.push(line);
     }
     let drafts = portfolio::lines(
         &snapshot.loans,
