@@ -8,7 +8,7 @@
 fastapi==0.166.0
 uvicorn==0.56.0
 pydantic==2.14.4
-# Production dependency for the browserless sidecars (BoursoBank, Sofidy,
+# Production dependency for the browserless sidecars (BoursoBank,
 # DEGIRO, Caisse d'Epargne replay); fastapi.testclient needs it for the
 # contract tests of the others.
 httpx==0.29.0
