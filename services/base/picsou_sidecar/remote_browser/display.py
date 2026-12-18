@@ -1,12 +1,12 @@
 """One Xvnc display and one Firefox on it: what a remote login attempt runs.
 
 Firefox is started as a plain process: no Marionette, no remote debugging, no
-Playwright. Akamai refuses the login of an automated browser (#604), and a
-person typing into this one, through VNC, passes.
+Playwright. The banks served from here refuse the login of an automated browser
+(AMEX's Akamai, #604; Revolut's hCaptcha, #241), and a person typing into this
+one, through VNC, passes.
 """
 
 import asyncio
-import logging
 import os
 import shutil
 import signal
@@ -14,16 +14,9 @@ import stat
 import tempfile
 import time
 from asyncio.subprocess import Process
-from urllib.parse import urlsplit
 
-import firefox_profile
+from . import firefox_profile
 
-log = logging.getLogger("amex-auth")
-
-LOGIN_URL = "https://www.americanexpress.com/fr-fr/account/login/"
-# Test seam: a local page standing in for AMEX. Only a file: URL is accepted, so a stray
-# variable can never send a member's typed credentials to another site.
-LOGIN_URL_ENV = "AMEX_LOGIN_URL"
 XVNC_BINARY = "Xvnc"
 FIREFOX_BINARY = "firefox"
 # Maximises Firefox on the display, and again after a client resizes it (SetDesktopSize):
@@ -31,7 +24,6 @@ FIREFOX_BINARY = "firefox"
 WINDOW_MANAGER_BINARY = "matchbox-window-manager"
 # Each attempt's VNC socket lives in its own mkdtemp directory (0700) under this one.
 SOCKET_DIR = tempfile.gettempdir()
-SOCKET_DIR_PREFIX = "amex-vnc-"
 X_LOCK_PATTERN = "/tmp/.X{n}-lock"
 X_SOCKET_PATTERN = "/tmp/.X11-unix/X{n}"
 FIRST_DISPLAY = 20
@@ -58,21 +50,6 @@ def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     }
     env.update(extra or {})
     return env
-
-
-def login_url() -> str:
-    override = os.environ.get(LOGIN_URL_ENV)
-    if not override:
-        return LOGIN_URL
-    # urlsplit drops tabs and newlines before parsing, while Firefox gets the raw value: refuse them.
-    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in override):
-        return LOGIN_URL
-    try:
-        parts = urlsplit(override)
-    except ValueError:
-        return LOGIN_URL
-    local_file = parts.scheme == "file" and parts.netloc in ("", "localhost") and parts.path.startswith("/")
-    return override if local_file else LOGIN_URL
 
 
 def _claim_display_number() -> int:
@@ -218,11 +195,13 @@ async def _start_accessibility(number: int, socket_dir: str, helpers: list[Proce
 
 
 async def launch_display(
-    profile_dir: str, width: int, height: int, attempt_id: str, accessible: bool = False,
+    profile_dir: str, width: int, height: int, attempt_id: str, *,
+    start_url: str, socket_prefix: str, accessible: bool = False,
 ) -> Display:
-    """Starts Xvnc, then Firefox in kiosk mode on it with the persistent profile.
+    """Starts Xvnc, then Firefox in kiosk mode on `start_url` with the persistent profile.
 
-    `accessible` (relogin attempts only) also starts a private dbus session and AT-SPI bus
+    The VNC socket lives in a `socket_prefix + attempt_id` directory under SOCKET_DIR.
+    `accessible` (AMEX relogin attempts only) also starts a private dbus session and AT-SPI bus
     and starts Firefox with its accessibility tree on, for the field-position reader.
     """
     number = _claim_display_number()
@@ -236,7 +215,7 @@ async def launch_display(
     try:
         # mkdtemp creates the directory 0700: no other user of the container can reach the socket.
         # Inside the try: a full or read-only temp dir must not keep the display number claimed.
-        socket_dir = tempfile.mkdtemp(prefix=f"{SOCKET_DIR_PREFIX}{attempt_id}-", dir=SOCKET_DIR)
+        socket_dir = tempfile.mkdtemp(prefix=f"{socket_prefix}{attempt_id}-", dir=SOCKET_DIR)
         socket_path = os.path.join(socket_dir, "vnc.sock")
         xvnc = await asyncio.create_subprocess_exec(
             XVNC_BINARY, f":{number}",
@@ -261,7 +240,7 @@ async def launch_display(
         firefox = await asyncio.create_subprocess_exec(
             FIREFOX_BINARY, "--kiosk", "--no-remote", "--new-instance",
             "--width", str(width), "--height", str(height),
-            "--profile", profile_dir, login_url(),
+            "--profile", profile_dir, start_url,
             env=child_env({
                 "DISPLAY": f":{number}",
                 # No crash-report or safe-mode prompt on a screen nobody can dismiss it from but the member.
