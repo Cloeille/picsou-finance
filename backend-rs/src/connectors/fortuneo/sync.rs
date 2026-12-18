@@ -693,7 +693,21 @@ async fn upsert_account(
         holdings::replace_all(&mut *conn, saved.id, &drafts, now).await?;
     }
     sync_transactions(conn, &saved, &data.transactions, today, now).await?;
-    match data.invested_amount_eur {
+    let invested = if let Some(invested) = data.invested_amount_eur {
+        Some(invested)
+    } else if data.positions.is_none()
+        && !holdings::find_by_account(&mut *conn, saved.id)
+            .await?
+            .is_empty()
+    {
+        snapshots::find_by_account(&mut *conn, saved.id)
+            .await?
+            .last()
+            .map(|s| s.invested_amount)
+    } else {
+        None
+    };
+    match invested {
         Some(invested) => {
             snapshots::upsert(&mut *conn, saved.id, data.balance_eur, invested, today, now).await?;
         }
