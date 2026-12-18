@@ -10,6 +10,7 @@ import {
   cmesApi,
   natixisApi,
   premiereBriqueApi,
+  sgApi,
   corumApi,
   fortuneoApi,
   lbpApi,
@@ -313,6 +314,15 @@ export const sidecarProviders = {
     clear: () => premiereBriqueApi.clearSession(),
     noSecondFactor: true,
   },
+  sg: {
+    queryKey: syncKeys.sg(),
+    refreshOnSuccess: ACCOUNT_VIEWS,
+    getStatus: () => sgApi.getStatus(),
+    initiate: ({ login, password }: LoginCredentials) => sgApi.initiate(login, password),
+    complete: ({ processId }: SecondFactor) => sgApi.complete(processId),
+    sync: () => sgApi.sync(),
+    clear: () => sgApi.clearSession(),
+  },
 } as const satisfies Record<string, SidecarProviderEntry>
 
 type Providers = typeof sidecarProviders
@@ -338,6 +348,7 @@ export const panelFields = {
   amex: {},
   corum: {},
   premiereBrique: {},
+  sg: { loginDigits: 8 },
 } satisfies Record<PanelProviderId, { otp?: [number, number]; loginDigits?: number }>
 
 /** What `SidecarSessionPanel` reads from an entry: a login answer, then session statuses. */

@@ -63,6 +63,12 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/bricks/sync"),
     ("GET", "/api/bricks/status"),
     ("DELETE", "/api/bricks/session"),
+    // The Société Générale connector (#1141), written after the Java backend.
+    ("POST", "/api/sg/auth/initiate"),
+    ("POST", "/api/sg/auth/complete"),
+    ("POST", "/api/sg/sync"),
+    ("GET", "/api/sg/status"),
+    ("DELETE", "/api/sg/session"),
 ];
 
 /// Spring and axum share the {name} syntax; a regex constraint ({id:\d+}) and the variable name

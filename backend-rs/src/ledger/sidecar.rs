@@ -223,6 +223,9 @@ pub enum SidecarBank {
     /// session is the browser's cookies, rewritten on every read; nothing re-signs in on its own,
     /// so an expired session waits for the member and a refused reCAPTCHA is never retried.
     PremiereBrique,
+    /// Société Générale retail. The code is typed once on the bank's keypad and the sign-in is
+    /// approved in the SG app; nothing typed is stored.
+    SocieteGenerale,
     Sofidy,
     /// The sidecar logs in with the phone number and PIN, then waits for an in-app confirmation (or
     /// a 4-digit code when TR falls back to the v1 login). It stores no password: the session state
@@ -249,6 +252,7 @@ impl SidecarBank {
         SidecarBank::Fortuneo,
         SidecarBank::Natixis,
         SidecarBank::PremiereBrique,
+        SidecarBank::SocieteGenerale,
         SidecarBank::Sofidy,
         SidecarBank::TradeRepublic,
     ];
@@ -271,6 +275,7 @@ impl SidecarBank {
             Self::Fortuneo => "fortuneo",
             Self::Natixis => "natixis",
             Self::PremiereBrique => "premiere-brique",
+            Self::SocieteGenerale => "sg",
             Self::Sofidy => "sofidy",
             Self::TradeRepublic => "trade-republic",
         }
@@ -293,6 +298,7 @@ impl SidecarBank {
             | SidecarBank::Bricks
             | SidecarBank::Lbp
             | SidecarBank::PremiereBrique
+            | SidecarBank::SocieteGenerale
             | SidecarBank::TradeRepublic => matches!(error, SessionExpired | InvalidSessionState),
             SidecarBank::Natixis | SidecarBank::Cic | SidecarBank::Cmes | SidecarBank::Corum => {
                 matches!(error, SessionExpired | InvalidCredentials)
@@ -310,7 +316,10 @@ impl SidecarBank {
     pub fn needs_reauth(self, error: SidecarErrorCode) -> bool {
         self.ends_session(error)
             || (error == SidecarErrorCode::InvalidCredentials
-                && matches!(self, Self::Bourso | Self::Lbp | Self::Bnp | Self::Bricks))
+                && matches!(
+                    self,
+                    Self::Bourso | Self::Lbp | Self::Bnp | Self::Bricks | Self::SocieteGenerale
+                ))
     }
 
     /// The Java constant name.
@@ -331,6 +340,7 @@ impl SidecarBank {
             SidecarBank::Fortuneo => "FORTUNEO",
             SidecarBank::Natixis => "NATIXIS",
             SidecarBank::PremiereBrique => "PREMIERE_BRIQUE",
+            SidecarBank::SocieteGenerale => "SOCIETE_GENERALE",
             SidecarBank::Sofidy => "SOFIDY",
             SidecarBank::TradeRepublic => "TRADE_REPUBLIC",
         }
@@ -354,6 +364,7 @@ impl SidecarBank {
             SidecarBank::Fortuneo => "Fortuneo",
             SidecarBank::Natixis => "Natixis Interépargne",
             SidecarBank::PremiereBrique => "La Première Brique",
+            SidecarBank::SocieteGenerale => "Société Générale",
             SidecarBank::Sofidy => "Sofidy",
             SidecarBank::TradeRepublic => "Trade Republic",
         }
@@ -377,6 +388,7 @@ impl SidecarBank {
             SidecarBank::Fortuneo => "fortuneo-auth",
             SidecarBank::Natixis => "natixis-auth",
             SidecarBank::PremiereBrique => "premiere-brique-auth",
+            SidecarBank::SocieteGenerale => "sg-auth",
             SidecarBank::Sofidy => "sofidy-auth",
             SidecarBank::TradeRepublic => "tr-auth",
         }
@@ -601,6 +613,65 @@ impl SidecarBank {
                 (InvalidData, "Bricks returned invalid portfolio data"),
                 (UpstreamUnavailable, "Bricks is temporarily unavailable"),
                 (InternalError, "Bricks is temporarily unavailable"),
+            ],
+            SidecarBank::SocieteGenerale => &[
+                (
+                    SessionExpired,
+                    "The Société Générale session expired, reconnect to resume syncing",
+                ),
+                (
+                    InvalidSessionState,
+                    "The stored Société Générale session is unusable",
+                ),
+                (
+                    InvalidCredentials,
+                    "Société Générale refused the client number or the code",
+                ),
+                (
+                    KeypadChanged,
+                    "Société Générale changed its keypad. Nothing was sent.",
+                ),
+                (
+                    MfaTypeUnsupported,
+                    "Société Générale did not offer the validation in its app",
+                ),
+                (
+                    AppValidationTimeout,
+                    "The sign-in was not approved in the SG app in time",
+                ),
+                (
+                    AppValidationCancelled,
+                    "The sign-in was not approved in the SG app",
+                ),
+                (
+                    AuthAttemptExpired,
+                    "This Société Générale sign-in attempt expired. Start again.",
+                ),
+                (
+                    RateLimited,
+                    "Société Générale blocked further attempts, try again tomorrow",
+                ),
+                (
+                    ActionRequired,
+                    "Société Générale asks for an action on its website before Picsou can sign in",
+                ),
+                (
+                    PortfolioIncomplete,
+                    "Société Générale returned an incomplete portfolio",
+                ),
+                (
+                    UpstreamFormatChanged,
+                    "The Société Générale data format changed",
+                ),
+                (
+                    InvalidData,
+                    "Société Générale returned invalid account data",
+                ),
+                (
+                    UpstreamUnavailable,
+                    "Société Générale is temporarily unavailable",
+                ),
+                (InternalError, "Société Générale is temporarily unavailable"),
             ],
             SidecarBank::BourseDirect => &[
                 (InvalidCredentials, "Bourse Direct rejected the credentials"),
