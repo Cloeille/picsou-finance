@@ -534,10 +534,10 @@ async def regional_banks() -> list[dict]:
     config = parse_json(resp.content)
     raw = config.get("regionalBanks") if isinstance(config, dict) else None
     if not isinstance(raw, list):
-        raise fail(502, "UPSTREAM_FORMAT_CHANGED", "app_config", http_status=resp.status_code)
+        raise fail(502, "UPSTREAM_FORMAT_CHANGED", "app_config_regional_banks", http_status=resp.status_code)
     banks = [
         {"identifier": b["identifier"], "structureId": b["structureId"], "name": b["name"]}
-        for b in raw or []
+        for b in raw
         if isinstance(b, dict) and all(isinstance(b.get(k), str) for k in ("identifier", "structureId", "name"))
         and re.fullmatch(r"[0-9]{3,6}", b["structureId"])
         # Banque Chalus has its own customer space (client.banque-chalus.fr), which this sidecar does not speak.

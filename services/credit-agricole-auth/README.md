@@ -67,8 +67,10 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   when none is or the sequence could not be read. The balances are still returned; the sidecar never
   acknowledges an interstitial.
 
-Errors are `{detail: "<CODE>"}` with the codes of `SidecarErrorCode`. A `/keypad` or `/complete` out of order
-(repeated, or too early) answers 409 `INVALID_DATA` and leaves the attempt as it was. A locked access answers
+Errors are `{detail: "<CODE>"}` with the codes of `SidecarErrorCode`. A `/keypad` or `/complete` that finds the
+attempt at another stage (a `/keypad` repeated after it answered, a `/complete` before `/keypad`) answers 409
+`INVALID_DATA` and leaves the attempt as it was. A repeat while the first call is still running, or a `/complete`
+after a successful one, finds no attempt and answers 410 `AUTH_ATTEMPT_EXPIRED`. A locked access answers
 `INVALID_CREDENTIALS`. Logs hold step names, error keys, statuses and counts only: never the identifier,
 positions, codes, cookies, account numbers, labels or amounts.
 

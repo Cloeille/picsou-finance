@@ -96,17 +96,24 @@ class InitiateTest(BankTestCase):
 
     def test_digits_other_than_ascii_are_refused_before_the_bank(self):
         # Full-width digits match \d but cannot be sent in the X-Auth-Login header.
+        # The structureId is the valid one in full-width digits: refused by its pattern, before /banks is read.
         for body in ({"customerId": "１２３４５６７８９０１", "structureId": STRUCTURE_ID},
-                     {"customerId": IDENTIFIER, "structureId": "９９９０１"}):
+                     {"customerId": IDENTIFIER, "structureId": STRUCTURE_ID.translate({ord("0") + d: 0xFF10 + d
+                                                                                       for d in range(10)})}):
             with self.subTest(body=body):
                 self.assert_error(self.post("/initiate", body), 400, "INVALID_DATA")
-        self.assertEqual(self.bank.paths("/authorize"), [])
+                self.assertEqual(self.bank.calls, [])
 
     def test_regional_banks_that_are_not_a_list_are_a_format_change(self):
-        for banks in (1, "ca-test-nord", {"name": "x"}):
+        valid = fixtures.APP_CONFIG["regionalBanks"][0]
+        for banks in (1, "ca-test-nord", {"0": valid}, {"regionalBanks": [valid]}):
             with self.subTest(banks=banks), patch.dict(fixtures.APP_CONFIG, {"regionalBanks": banks}):
                 bank._banks_cache = None
-                self.assert_error(self.client.get("/banks", headers=HEADERS), 502, "UPSTREAM_FORMAT_CHANGED")
+                with self.assertLogs("credit-agricole-auth", level="WARNING") as logs:
+                    response = self.client.get("/banks", headers=HEADERS)
+                self.assert_error(response, 502, "UPSTREAM_FORMAT_CHANGED")
+                # Refused for its shape, not because no bank was left after filtering.
+                self.assertIn("app_config_regional_banks", "\n".join(logs.output))
 
     def test_a_non_ascii_xsrf_token_from_the_bank_is_a_format_change(self):
         self.bank.cac_xsrf = "tök"
@@ -652,7 +659,6 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((response.status_code, response.json()), (504, {"detail": "UPSTREAM_UNAVAILABLE"}))
         self.assertLess(asyncio.get_running_loop().time() - started, 5)
 
-
     async def session(self):
         self.bank.scenario = "plain"
         process_id = (await self.initiate()).json()["processId"]
@@ -689,7 +695,6 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(len(response.json()["accounts"]), 2)
         self.assertLess(asyncio.get_running_loop().time() - started, 5)
-
 
     async def test_a_securipass_poll_that_hangs_ends_at_the_approval_deadline(self):
         self.bank.scenario = "securipass"
