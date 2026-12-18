@@ -18,7 +18,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 from typing import Literal
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from fastapi import HTTPException
 from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, upstream_unavailable
@@ -36,7 +36,6 @@ from playwright.async_api import (
 from fortuneo_parser import (
     PortfolioFormatError,
     BALANCE_ONLY_TYPES,
-    LIFE_INSURANCE_SEGMENT,
     PRODUCT_TYPE_TO_PORTFOLIO_SEGMENT,
     decimal_value,
     extract_accounts_from_equipment,
@@ -1659,22 +1658,37 @@ def _portfolio_snapshot(html: str) -> dict[str, Any] | None:
 # Matches the backend's own check, so positions it would reject are never sent.
 LIFE_INSURANCE_RECONCILE_TOLERANCE_EUR = Decimal("0.05")
 LIFE_INSURANCE_URL_TEMPLATE = (
-    f"{BASE_URL}/fr/prive/mes-comptes/assurance-vie/situation-contrat/?ca={{ca}}&iframe=true"
+    f"{BASE_URL}/mon-espace/patrimoine/assurance-vie/{{web_id}}/valorisation"
 )
 
 
 async def _fetch_life_insurance_positions(
-    page: Page, legacy_ca: str, balance: Decimal
+    context: BrowserContext, web_id: str, balance: Decimal
 ) -> list[dict[str, Any]]:
-    """Read a life insurance's funds from its contract page.
+    """Read a life insurance's funds from its valuation page on mabanque.fortuneo.fr.
 
     The balance already comes from Equipment, so this is best effort: any
     failure, or funds that do not add up to that balance, yields no positions
     and the account stays a balance-only one rather than showing a partial
     portfolio.
     """
+    if not web_id or any(ch in web_id for ch in "/\\?#") or ".." in web_id:
+        return []
+    url = LIFE_INSURANCE_URL_TEMPLATE.format(web_id=quote(web_id, safe=""))
+    av_page = await context.new_page()
     try:
-        html = await _fetch_via_iframe(page, LIFE_INSURANCE_URL_TEMPLATE.format(ca=legacy_ca))
+        await av_page.goto(url, wait_until="domcontentloaded", timeout=LEGACY_PAGE_TIMEOUT_MS)
+        try:
+            await av_page.locator("table").first.wait_for(
+                state="attached", timeout=PORTFOLIO_RENDER_TIMEOUT_MS
+            )
+        except PlaywrightError:
+            pass
+        try:
+            await av_page.wait_for_load_state("networkidle", timeout=10_000)
+        except PlaywrightError:
+            pass
+        html = await av_page.content()
         if _is_login_page(html):
             log.warning("Fortuneo life insurance page was bounced to the login form")
             return []
@@ -1682,6 +1696,8 @@ async def _fetch_life_insurance_positions(
     except (PlaywrightError, PortfolioFormatError, HTTPException):
         log.warning("Fortuneo life insurance positions unavailable", exc_info=True)
         return []
+    finally:
+        await av_page.close()
     total = sum((p["currentValueEur"] for p in positions), start=Decimal("0"))
     if not positions or abs(total - balance) > LIFE_INSURANCE_RECONCILE_TOLERANCE_EUR:
         log.warning(
@@ -1853,15 +1869,9 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
                     )
 
             if account["type"] == "ASSURANCE_VIE":
-                if legacy_page is None:
-                    legacy_page, legacy_ids = await _open_legacy_frontend(context)
-                legacy_ca = legacy_ids.get(LIFE_INSURANCE_SEGMENT)
-                if legacy_ca is None:
-                    log.warning("Fortuneo legacy home page has no life insurance link")
-                else:
-                    positions = await _fetch_life_insurance_positions(
-                        legacy_page, legacy_ca, account["balanceEur"]
-                    )
+                positions = await _fetch_life_insurance_positions(
+                    context, account["webId"], account["balanceEur"]
+                )
 
             if account["cashBalance"] is None and account["type"] not in BALANCE_ONLY_TYPES:
                 raise HTTPException(status_code=502, detail="PORTFOLIO_INCOMPLETE")

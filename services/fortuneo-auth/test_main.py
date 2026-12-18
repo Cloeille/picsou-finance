@@ -1472,32 +1472,51 @@ class LifeInsurancePositionsTest(unittest.TestCase):
         with self.assertRaises(PortfolioFormatError):
             parse_life_insurance_positions(broken)
 
-    def test_life_insurance_link_is_mapped_to_its_own_segment(self):
-        ids = parse_legacy_account_ids('<a href="/fr/prive/mes-comptes/assurance-vie/situation-contrat/?ca=' + "a1" * 16 + '">x</a>')
-        self.assertEqual({"assurance-vie": "a1" * 16}, ids)
-
 
 class LifeInsuranceFetchTest(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def _context_with(html: str):
+        page = MagicMock()
+        page.goto = AsyncMock()
+        page.locator.return_value.first.wait_for = AsyncMock()
+        page.wait_for_load_state = AsyncMock()
+        page.content = AsyncMock(return_value=html)
+        page.close = AsyncMock()
+        context = MagicMock()
+        context.new_page = AsyncMock(return_value=page)
+        return context, page
+
     async def test_funds_matching_the_balance_are_kept(self):
         from main import _fetch_life_insurance_positions
 
-        with patch("main._fetch_via_iframe", new=AsyncMock(return_value=LIFE_INSURANCE_HTML.format(cost="-"))):
-            positions = await _fetch_life_insurance_positions(object(), "ca", Decimal("2100.04"))
+        ctx, page = self._context_with(LIFE_INSURANCE_HTML.format(cost="-"))
+        positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("2100.04"))
         self.assertEqual(2, len(positions))
+        page.close.assert_awaited_once()
 
     async def test_funds_that_do_not_add_up_leave_a_balance_only_account(self):
         from main import _fetch_life_insurance_positions
 
-        with patch("main._fetch_via_iframe", new=AsyncMock(return_value=LIFE_INSURANCE_HTML.format(cost="-"))):
-            positions = await _fetch_life_insurance_positions(object(), "ca", Decimal("5000"))
+        ctx, page = self._context_with(LIFE_INSURANCE_HTML.format(cost="-"))
+        positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("5000"))
         self.assertEqual([], positions)
+        page.close.assert_awaited_once()
 
     async def test_login_bounce_leaves_a_balance_only_account(self):
         from main import _fetch_life_insurance_positions
 
-        with patch("main._fetch_via_iframe", new=AsyncMock(return_value='<input name="LOGIN">')):
-            positions = await _fetch_life_insurance_positions(object(), "ca", Decimal("2100"))
+        ctx, page = self._context_with('<input name="LOGIN">')
+        positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("2100"))
         self.assertEqual([], positions)
+        page.close.assert_awaited_once()
+
+    async def test_unsafe_web_id_is_rejected_without_opening_a_page(self):
+        from main import _fetch_life_insurance_positions
+
+        ctx, _ = self._context_with("")
+        positions = await _fetch_life_insurance_positions(ctx, "../evil", Decimal("2100"))
+        self.assertEqual([], positions)
+        ctx.new_page.assert_not_awaited()
 
 
 if __name__ == "__main__":

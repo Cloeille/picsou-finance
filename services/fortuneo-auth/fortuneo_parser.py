@@ -447,11 +447,6 @@ _LEGACY_ACCOUNT_LINK = re.compile(
 )
 
 
-LIFE_INSURANCE_SEGMENT = "assurance-vie"
-_LEGACY_LIFE_INSURANCE_LINK = re.compile(
-    r"/fr/prive/mes-comptes/assurance-vie/situation-contrat/\?ca=(?P<ca>[0-9A-Za-z]{16,64})"
-)
-
 _TAGS = re.compile(r"<[^>]+>")
 _WHITESPACE = re.compile(r"\s+")
 
@@ -734,11 +729,6 @@ def parse_legacy_account_ids(html: str) -> dict[str, str]:
     ids: dict[str, str] = {}
     for match in _LEGACY_ACCOUNT_LINK.finditer(html):
         ids.setdefault(match.group("segment"), match.group("ca"))
-    # A life insurance uses its own route (`situation-contrat`), keyed by the
-    # same kind of `ca` identifier. With several contracts the first link wins.
-    life_insurance = _LEGACY_LIFE_INSURANCE_LINK.search(html)
-    if life_insurance:
-        ids.setdefault(LIFE_INSURANCE_SEGMENT, life_insurance.group("ca"))
     return ids
 
 
@@ -795,8 +785,8 @@ def parse_portfolio_summary(html: str) -> dict[str, Any]:
 
 # --- Life insurance valuation -------------------------------------------------
 #
-# The contract page (`assurance-vie/situation-contrat/`) renders one table with
-# these headers, in this order (matched by name, not by position):
+# The contract valuation page (`/mon-espace/patrimoine/assurance-vie/<webId>/valorisation`)
+# renders one table with these headers, matched by name rather than by position:
 #
 #     Code ISIN Libelle | Performance | +/- Value financiere | Montant | Poids |
 #     Prix de revient | Nombre de parts | Valeur Liquidative | Date de valeur
