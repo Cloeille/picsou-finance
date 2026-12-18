@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
 use std::sync::LazyLock;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
 use chrono::NaiveDate;
 use regex::Regex;
 use rust_decimal::prelude::ToPrimitive;
@@ -582,6 +584,20 @@ fn extract_li_attributes(attrs: &str) -> HashMap<String, String> {
     map
 }
 
+/// Whether a movement identifier is the token of a card purchase that is authorised but not
+/// posted yet: base64 of a JSON object, `{"id":…,"d":…,"ac":…,"m":false}`, of which only `m` is
+/// read. When the purchase posts, BoursoBank replaces the row with one that has its own
+/// identifier, date and label, so importing both counts the purchase twice.
+fn is_card_authorisation(external_id: &str) -> bool {
+    let Ok(token) = STANDARD_NO_PAD.decode(external_id.trim_end_matches('=')) else {
+        return false;
+    };
+    matches!(
+        serde_json::from_slice::<Value>(&token),
+        Ok(Value::Object(fields)) if fields.get("m") == Some(&Value::Bool(false))
+    )
+}
+
 /// Parse a BoursoBank `/mouvements` HTML page. Returns `(transactions, next_pagination_token)`.
 pub fn parse_operations(
     html: &str,
@@ -641,6 +657,10 @@ pub fn parse_operations(
             }
             continue;
         };
+        // Left out like a deferred row: the purchase is imported once, when it posts.
+        if is_card_authorisation(&external_id) {
+            continue;
+        }
 
         let amount = AMOUNT_RE
             .captures(body)

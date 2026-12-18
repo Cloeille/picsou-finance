@@ -18,7 +18,9 @@ is ever skipped to "recover": a card that looks like an account but does not
 parse fails the whole sync, so the last known-good data survives.
 """
 
+import base64
 import hashlib
+import json
 import re
 import unicodedata
 from datetime import date
@@ -410,6 +412,21 @@ def _movement_kind(description: str) -> str:
     return "OTHER"
 
 
+def _is_card_authorisation(external_id: str) -> bool:
+    """Whether a movement identifier is the token of a card purchase authorised but not posted yet.
+
+    The token is base64 of a JSON object, {"id":…,"d":…,"ac":…,"m":false}, of which only "m" is
+    read. When the purchase posts, BoursoBank replaces the row with one that has its own
+    identifier, date and label, so importing both counts the purchase twice.
+    """
+    unpadded = external_id.rstrip("=")
+    try:
+        token = json.loads(base64.b64decode(unpadded + "=" * (-len(unpadded) % 4), validate=True).decode())
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(token, dict) and token.get("m") is False
+
+
 def parse_operations(html: str, from_date: date, to_date: date) -> tuple[list[dict[str, Any]], str | None]:
     """Parse a BoursoBank movements page, following woob's published selectors."""
     if from_date > to_date:
@@ -440,6 +457,9 @@ def parse_operations(html: str, from_date: date, to_date: date) -> tuple[list[di
         if not external_id:
             if "list__movement__line" in attrs or "list-operation-item__amount" in body:
                 raise ValueError("Movement row omitted its upstream identifier")
+            continue
+        # Left out like a deferred row: the purchase is imported once, when it posts.
+        if _is_card_authorisation(external_id):
             continue
         amount_match = _AMOUNT_RE.search(body)
         description_match = _DESCRIPTION_RE.search(body)
