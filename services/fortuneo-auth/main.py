@@ -1675,8 +1675,9 @@ async def _fetch_life_insurance_positions(
     if not web_id or any(ch in web_id for ch in "/\\?#") or ".." in web_id:
         return []
     url = LIFE_INSURANCE_URL_TEMPLATE.format(web_id=quote(web_id, safe=""))
-    av_page = await context.new_page()
+    av_page: Page | None = None
     try:
+        av_page = await context.new_page()
         await av_page.goto(url, wait_until="domcontentloaded", timeout=LEGACY_PAGE_TIMEOUT_MS)
         try:
             await av_page.locator("table").first.wait_for(
@@ -1697,7 +1698,11 @@ async def _fetch_life_insurance_positions(
         log.warning("Fortuneo life insurance positions unavailable", exc_info=True)
         return []
     finally:
-        await av_page.close()
+        if av_page is not None:
+            try:
+                await asyncio.wait_for(av_page.close(), timeout=5.0)
+            except (PlaywrightError, TimeoutError):
+                log.warning("Fortuneo life insurance page close failed", exc_info=True)
     total = sum((p["currentValueEur"] for p in positions), start=Decimal("0"))
     if not positions or abs(total - balance) > LIFE_INSURANCE_RECONCILE_TOLERANCE_EUR:
         log.warning(

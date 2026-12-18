@@ -323,7 +323,7 @@ async fn prepare_accounts(
                 (None, None)
             } else {
                 let position_value: Decimal = positions.iter().map(|p| p.current_value_eur).sum();
-                if !money_close(position_value, balance_eur) {
+                if (position_value - balance_eur).abs() > Decimal::new(5, 2) {
                     return Err(incomplete("Fortuneo returned an incomplete portfolio"));
                 }
                 (
