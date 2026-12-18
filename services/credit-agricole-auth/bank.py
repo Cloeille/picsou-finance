@@ -58,6 +58,9 @@ INITIATE_SECONDS = 60
 KEYPAD_SECONDS = 75
 COMPLETE_SECONDS = 175
 ACCOUNTS_SECONDS = 90
+# A read /accounts can do without (interstitials, families only listed): at most this long, so the reads that
+# carry the balances keep their time.
+OPTIONAL_READ_SECONDS = 10
 # Kept after the last SécuriPass poll for the steps that open the session.
 POLL_RESERVE_SECONDS = 20
 
@@ -407,7 +410,12 @@ class Login:
                     raise fail(408, "APP_VALIDATION_TIMEOUT", "securipass", step=name)
                 await asyncio.sleep(pause)
                 polls += 1
-                data = await self.cac("af_securipass_validate", "GET", "af/securipass/validate")
+                try:
+                    # The poll ends with the approval time: what is left of the route opens the session.
+                    async with asyncio.timeout(deadline - time.monotonic()):
+                        data = await self.cac("af_securipass_validate", "GET", "af/securipass/validate")
+                except TimeoutError:
+                    raise fail(408, "APP_VALIDATION_TIMEOUT", "securipass_poll", step=name) from None
                 continue
             if name == "NEW_DEVICE_STRONG_AUTHENTICATION_FINALIZED":
                 data = await self.cac("af_device_validate", "GET", "af/device/validate")
@@ -650,21 +658,38 @@ async def complete(process_id: str, code: str | None) -> dict:
 # ─── /accounts ──────────────────────────────────────────────────────────────
 
 
-async def _ec_get(client: httpx.AsyncClient, stage: str, path: str, until: float, *,
-                  tolerant: bool = False) -> httpx.Response:
-    """A customer-space read; 401/403 means the session is over. `tolerant` leaves every status to the caller."""
+async def _ec_get(client: httpx.AsyncClient, stage: str, path: str, until: float) -> httpx.Response:
+    """A customer-space read; 401/403 means the session is over."""
     remaining = until - time.monotonic()
     if remaining < 1:
         raise fail(504, "UPSTREAM_UNAVAILABLE", "route_budget")
     seconds = min(REQUEST_TIMEOUT_SECONDS, remaining)
     resp = await bounded(stage, seconds, client.get(f"{EC}/{path}", timeout=seconds,
                                                     headers={"Accept": "application/json", **ec_headers(client)}))
-    if tolerant:
-        return resp
     if resp.status_code in (401, 403):
         raise fail(401, "SESSION_EXPIRED", stage, http_status=resp.status_code)
     if resp.status_code >= 500 or resp.status_code == 429:
         raise unavailable(resp, stage)
+    return resp
+
+
+async def _optional_get(client: httpx.AsyncClient, stage: str, path: str, until: float) -> httpx.Response | None:
+    """A read whose failure only loses what it adds: another status than 200, a transport error or its own
+    time limit gives None, logged by type."""
+    seconds = min(OPTIONAL_READ_SECONDS, until - time.monotonic() - 1)
+    if seconds <= 0:
+        log.warning("Crédit Agricole %s skipped: no time left", stage)
+        return None
+    try:
+        async with asyncio.timeout(seconds):
+            resp = await client.get(f"{EC}/{path}", timeout=seconds,
+                                    headers={"Accept": "application/json", **ec_headers(client)})
+    except (httpx.HTTPError, TimeoutError) as exc:
+        log.warning("Crédit Agricole %s skipped: %s", stage, type(exc).__name__)
+        return None
+    if resp.status_code != 200:
+        log.warning("Crédit Agricole %s answered %s", stage, resp.status_code)
+        return None
     return resp
 
 
@@ -681,19 +706,19 @@ async def read_accounts(session_state: str) -> dict:
             raise fail(401, "SESSION_EXPIRED", "security_user_anonymous")
 
         # Read only: the interstitials are the member's to finish (never POST */done).
-        resp = await _ec_get(client, "interstitials", "interstitials/post_authentication_journey_sequence", until,
-                             tolerant=True)
-        if resp.status_code != 200:
-            log.warning("Crédit Agricole interstitials answered %s", resp.status_code)
-        action = accounts.action_required(parse_json(resp.content) if resp.status_code == 200 else None)
+        resp = await _optional_get(client, "interstitials", "interstitials/post_authentication_journey_sequence", until)
+        action = accounts.action_required(parse_json(resp.content) if resp is not None else None)
 
         families: dict[str, list[dict]] = {}
         # Only a family that listed every account lets the backend close its missing ones.
         listed: set[str] = set()
         for family in accounts.SYNTHESIS_FAMILIES:
             required = family in accounts.IMPORTED_FAMILIES
-            resp = await _ec_get(client, "synthesis", f"synthesis/contract/data?code_grande_famille={family}",
-                                 until, tolerant=not required)
+            path = f"synthesis/contract/data?code_grande_famille={family}"
+            resp = await (_ec_get(client, "synthesis", path, until) if required
+                          else _optional_get(client, f"family {family}", path, until))
+            if resp is None:
+                continue
             try:
                 if resp.status_code != 200:
                     raise accounts.FormatError("synthesis_status")

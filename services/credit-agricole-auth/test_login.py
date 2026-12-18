@@ -498,14 +498,20 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.bank = FakeBank("sms")
         self.held: dict[str, tuple[asyncio.Event, asyncio.Event]] = {}
         self.slow: dict[str, float] = {}
+        self.errors: dict[str, Exception] = {}
 
         async def handler(request):
+            # A path, or a path and its synthesis family: "/bff/api/synthesis/contract/data#CREDITS".
+            keys = [request.url.path, f"{request.url.path}#{request.url.params.get('code_grande_famille')}"]
             if request.url.path in self.held:
                 entered, release = self.held[request.url.path]
                 entered.set()
                 await release.wait()
-            if request.url.path in self.slow:
-                await asyncio.sleep(self.slow[request.url.path])
+            for key in keys:
+                if key in self.slow:
+                    await asyncio.sleep(self.slow[key])
+                if key in self.errors:
+                    raise self.errors[key]
             return self.bank(request)
 
         for patcher in (
@@ -578,6 +584,56 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(bank, "ACCOUNTS_SECONDS", 1.5):
             response = await self.client.post("/accounts", json={"sessionState": session})
         self.assertEqual((response.status_code, response.json()), (504, {"detail": "UPSTREAM_UNAVAILABLE"}))
+        self.assertLess(asyncio.get_running_loop().time() - started, 5)
+
+
+    async def session(self):
+        self.bank.scenario = "plain"
+        process_id = (await self.initiate()).json()["processId"]
+        await self.client.post("/keypad", json={"processId": process_id, "positions": POSITIONS})
+        return (await self.client.post("/complete", json={"processId": process_id})).json()["sessionState"]
+
+    async def test_a_transport_error_on_an_optional_read_keeps_the_balances(self):
+        for key in ("/bff/api/interstitials/post_authentication_journey_sequence",
+                    "/bff/api/synthesis/contract/data#CREDITS", "/bff/api/synthesis/contract/data#ASSURANCES"):
+            with self.subTest(key=key):
+                self.bank = FakeBank()
+                session = await self.session()
+                self.errors = {key: httpx.ReadError("connection reset")}
+                response = await self.client.post("/accounts", json={"sessionState": session})
+                self.assertEqual(response.status_code, 200, response.text)
+                body = response.json()
+                self.assertEqual([a["kind"] for a in body["accounts"]], ["CURRENT_ACCOUNT", "LIVRET_A"])
+                self.assertIs(body["listingComplete"], True)
+                self.assertIsNone(body["actionRequired"])
+
+    async def test_a_transport_error_on_an_imported_family_fails_the_read(self):
+        session = await self.session()
+        self.errors = {"/bff/api/synthesis/contract/data#EPARGNE": httpx.ReadError("connection reset")}
+        response = await self.client.post("/accounts", json={"sessionState": session})
+        self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}))
+
+    async def test_a_slow_optional_read_is_skipped_within_its_own_limit(self):
+        session = await self.session()
+        self.slow = {"/bff/api/interstitials/post_authentication_journey_sequence": 30,
+                     "/bff/api/synthesis/contract/data#PLACEMENTS": 30}
+        started = asyncio.get_running_loop().time()
+        with patch.object(bank, "OPTIONAL_READ_SECONDS", 1):
+            response = await self.client.post("/accounts", json={"sessionState": session})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(response.json()["accounts"]), 2)
+        self.assertLess(asyncio.get_running_loop().time() - started, 5)
+
+
+    async def test_a_securipass_poll_that_hangs_ends_at_the_approval_deadline(self):
+        self.bank.scenario = "securipass"
+        process_id = (await self.initiate()).json()["processId"]
+        await self.client.post("/keypad", json={"processId": process_id, "positions": POSITIONS})
+        self.slow["/bff/api/af/securipass/validate"] = 60
+        started = asyncio.get_running_loop().time()
+        with patch.object(bank, "APPROVAL_SECONDS", 1.5), patch.object(bank, "SECURIPASS_FIRST_POLL_SECONDS", 0):
+            response = await self.client.post("/complete", json={"processId": process_id})
+        self.assertEqual((response.status_code, response.json()), (408, {"detail": "APP_VALIDATION_TIMEOUT"}))
         self.assertLess(asyncio.get_running_loop().time() - started, 5)
 
 
