@@ -15,7 +15,6 @@ from fastapi.testclient import TestClient
 from picsou_sidecar import KEY_HEADER
 
 import a11y
-import display
 import main
 import relogin
 import remote
@@ -307,7 +306,7 @@ class AttemptReloginTest(AttemptTestCase):
     async def test_a_plain_start_is_not_accessible_and_has_no_typist(self):
         attempt = await self.attempts.start("member-1", 412, 860)
         self.assertFalse(self.launcher.accessible)
-        self.assertIsNone(attempt.filler)
+        self.assertIsNone(attempt.companion)
 
     async def test_the_dashboard_ends_done_and_stops_the_typist(self):
         from test_remote import write_amex_cookie
@@ -317,7 +316,7 @@ class AttemptReloginTest(AttemptTestCase):
         body = await self.until(attempt.process_id, {"DONE"})
         self.assertIn("sessionState", body)
         self.assertEqual(self.launcher.displays[0].stopped, 1)
-        self.assertTrue(attempt.filler.done())
+        self.assertTrue(attempt.companion.done())
 
     async def test_a_rejection_fails_the_attempt_with_invalid_credentials(self):
         self.scan.snapshots = [FORM, snapshot(*FORM["elements"], ALERT)]
@@ -330,7 +329,7 @@ class AttemptReloginTest(AttemptTestCase):
         attempt = await self.attempts.start("member-1", 1280, 900, (LOGIN, PASSWORD))
         await self.attempts.cancel(attempt.process_id)
         await asyncio.sleep(0.05)
-        self.assertTrue(attempt.filler.done())
+        self.assertTrue(attempt.companion.done())
 
     async def test_logs_never_carry_the_credentials(self):
         records = []
@@ -365,20 +364,20 @@ class ReloginRouteTest(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.TemporaryDirectory()
         self.addCleanup(self.root.cleanup)
-        for target in (
-            patch.dict(os.environ, {"APP_SIDECAR_API_KEY": KEY, "AMEX_PROFILES_DIR": self.root.name}),
-            patch.object(remote, "attempts", remote.Attempts()),
-        ):
-            target.start()
-            self.addCleanup(target.stop)
         self.launcher = FakeLauncher()
-        remote.attempts.launcher = self.launcher
-        self.headers = {KEY_HEADER: KEY}
 
         async def refuse(path):
             raise ConnectionRefusedError
 
-        remote.attempts.connect = refuse
+        for target in (
+            patch.dict(os.environ, {"APP_SIDECAR_API_KEY": KEY, "AMEX_PROFILES_DIR": self.root.name}),
+            patch.object(remote.attempts, "items", {}),
+            patch.object(remote.attempts, "launcher", self.launcher),
+            patch.object(remote.attempts, "connect", refuse),
+        ):
+            target.start()
+            self.addCleanup(target.stop)
+        self.headers = {KEY_HEADER: KEY}
 
     def test_relogin_answers_like_start_and_uses_the_default_desktop_viewport(self):
         with TestClient(main.app) as client:
@@ -477,14 +476,14 @@ class LoginUrlTest(unittest.TestCase):
     def test_default_is_the_real_login_page(self):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("AMEX_LOGIN_URL", None)
-            self.assertEqual(display.login_url(), display.LOGIN_URL)
+            self.assertEqual(remote.login_url(), remote.LOGIN_URL)
 
     def test_only_a_file_url_overrides_it(self):
         with patch.dict(os.environ, {"AMEX_LOGIN_URL": "file:///spike/page.html"}):
-            self.assertEqual(display.login_url(), "file:///spike/page.html")
+            self.assertEqual(remote.login_url(), "file:///spike/page.html")
         for value in ("https://evil.example/login", "http://x", "", "javascript:alert(1)"):
             with self.subTest(value=value), patch.dict(os.environ, {"AMEX_LOGIN_URL": value}):
-                self.assertEqual(display.login_url(), display.LOGIN_URL)
+                self.assertEqual(remote.login_url(), remote.LOGIN_URL)
 
 
 if __name__ == "__main__":

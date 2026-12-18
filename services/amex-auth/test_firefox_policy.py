@@ -8,8 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlparse
 
-from display import LOGIN_URL, LOGIN_URL_ENV, login_url
-from firefox_profile import DASHBOARD_HOST
+from remote import DASHBOARD_HOST, LOGIN_URL, LOGIN_URL_ENV, login_url
 
 HERE = Path(__file__).parent
 TARGET = "/etc/firefox/policies/policies.json"
