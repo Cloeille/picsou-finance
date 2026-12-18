@@ -98,7 +98,7 @@ impl Site {
         }
     }
 
-    /// The `bank` of a sidecar body and of the stored credentials; None for Crédit Mutuel.
+    /// The `bank` of a sidecar body; None for Crédit Mutuel.
     fn code(self) -> Option<&'static str> {
         match self {
             Self::CreditMutuel => None,

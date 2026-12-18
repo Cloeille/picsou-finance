@@ -105,7 +105,7 @@ never values.
 
 ### Backend
 
-The site is stored with the credentials, as the CIC connector does for Crédit Mutuel: a Crédit
+The site is stored with the credentials: a Crédit
 Mutuel login stores and sends `{login, password}` as before (so a session stored by an earlier
 version reads as Crédit Mutuel), a CIC login stores `{"cic": {login, password}}`, where a
 version without CIC support, which reads the top-level pair only, finds no credentials. A re-login
