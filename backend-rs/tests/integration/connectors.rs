@@ -21,6 +21,7 @@ mod lbp;
 mod natixis;
 mod premiere_brique;
 mod revolut;
+mod revolut_remote;
 mod sidecar;
 mod sofidy;
 mod trade_republic;
