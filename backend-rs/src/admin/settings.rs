@@ -623,7 +623,8 @@ pub async fn update_sync_schedule(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Debug, Deserialize)]
+// No Debug: the URL may carry proxy credentials.
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoursoProxyRequest {
     proxy_url: Option<String>,
