@@ -11,12 +11,12 @@ typing. Nothing in this module logs them, a field's value or a page's text.
 
 import asyncio
 import logging
+import os
 import time
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
 import rfb
-from display import login_url
 
 log = logging.getLogger("amex-auth")
 
@@ -24,6 +24,10 @@ USER_FIELD_ID = "eliloUserID"
 PASSWORD_FIELD_ID = "eliloPassword"
 # The profile asks for French pages (firefox_profile.py), an English one can still show up.
 CONTINUE_BUTTONS = frozenset({"Continue", "Continuer"})
+LOGIN_URL = "https://www.americanexpress.com/fr-fr/account/login/"
+# Test seam: a local page standing in for AMEX. Only a file: URL is accepted, so a stray
+# variable can never send a member's typed credentials to another site.
+LOGIN_URL_ENV = "AMEX_LOGIN_URL"
 AMEX_DOMAIN = "americanexpress.com"
 CODE_CHANNEL_PREFIX = "channel_"
 CODE_AUTOCOMPLETE = "one-time-code"
@@ -71,8 +75,23 @@ def find_continue(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def login_url() -> str:
+    override = os.environ.get(LOGIN_URL_ENV)
+    if not override:
+        return LOGIN_URL
+    # urlsplit drops tabs and newlines before parsing, while Firefox gets the raw value: refuse them.
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in override):
+        return LOGIN_URL
+    try:
+        parts = urlsplit(override)
+    except ValueError:
+        return LOGIN_URL
+    local_file = parts.scheme == "file" and parts.netloc in ("", "localhost") and parts.path.startswith("/")
+    return override if local_file else LOGIN_URL
+
+
 def is_amex_page(snapshot: dict[str, Any]) -> bool:
-    """The page is AMEX's own over https, or the file: fixture `display.login_url()` points at.
+    """The page is AMEX's own over https, or the file: fixture `login_url()` points at.
 
     Fields carrying AMEX's ids on any other page never get the credentials.
     """
