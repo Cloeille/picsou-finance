@@ -709,7 +709,9 @@ async def _optional_get(client: httpx.AsyncClient, stage: str, path: str, until:
     if seconds <= 0:
         log.warning("Crédit Agricole %s skipped: no time left", stage)
         return None
-    before = {id(c) for c in client.cookies.jar}  # a cookie set or sent again is a new object in the jar
+    # A cookie set or sent again is a new object in the jar. The old objects are held until the check is done: a
+    # cookie the answer deletes would be freed, and a new one could take its id().
+    before = {id(c): c for c in client.cookies.jar}
     resp = await _optional_request(client, stage, path, seconds)
     unsafe = [c for c in client.cookies.jar if id(c) not in before and not header_safe(c.name, c.value or "")]
     if unsafe:

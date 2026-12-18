@@ -769,5 +769,19 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("XSRF-TOKEN", "ec-xsrf-0001"), self.cookies(response.json()["sessionState"]))
 
 
+    async def test_an_unsendable_cookie_set_after_a_deleted_one_is_still_dropped(self):
+        # The deleted cookie is freed at once; the next one created can take its address (its id()).
+        session = await self.session()
+        self.assertIn("SESSION_REFRESH", [name for name, _ in self.cookies(session)])
+        self.answers = {"/bff/api/synthesis/contract/data#CREDITS": httpx.Response(503, headers=[
+            ("set-cookie", "SESSION_REFRESH=; Path=/; Max-Age=0"), ("set-cookie", "BROKEN=tök; Path=/".encode())])}
+        response = await self.client.post("/accounts", json={"sessionState": session})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(response.json()["accounts"]), 2)
+        names = [name for name, _ in self.cookies(response.json()["sessionState"])]
+        self.assertNotIn("BROKEN", names)
+        self.assertNotIn("SESSION_REFRESH", names)
+
+
 if __name__ == "__main__":
     unittest.main()
