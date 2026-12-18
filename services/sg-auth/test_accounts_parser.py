@@ -64,6 +64,8 @@ class Accounts(unittest.TestCase):
 
     def test_refusals(self):
         null_number = dict(item("1"), numeroCompteFormate=None)
+        str_ferme = dict(item("1"), ferme="false")
+        str_life = dict(item("1"), assuranceVie="false")
         malformed_group = ok({
             "syntheseParGroupeProduit": [
                 {"prestations": [item("1")]},
@@ -75,6 +77,8 @@ class Accounts(unittest.TestCase):
             listing(),
             listing({"ferme": False}),
             listing(null_number),
+            listing(str_ferme),
+            listing(str_life),
             malformed_group,
             None,
         ):

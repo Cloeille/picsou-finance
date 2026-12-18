@@ -79,6 +79,13 @@ def _required_str(item: dict, key: str) -> str:
     return value
 
 
+def _required_bool(item: dict, key: str) -> bool:
+    value = item[key]
+    if not isinstance(value, bool):
+        raise FormatChanged(f"invalid {key}")
+    return value
+
+
 def parse_accounts(document) -> list[Account]:
     data = answer(document)
     accounts: dict[str, Account] = {}
@@ -95,10 +102,10 @@ def parse_accounts(document) -> list[Account]:
             for item in prestations:
                 if not isinstance(item, dict):
                     raise FormatChanged("account entry is not an object")
-                if item["ferme"]:
+                if _required_bool(item, "ferme"):
                     continue
                 product = _required_str(item, "produit")
-                kind = None if item["assuranceVie"] else PRODUCTS.get(product)
+                kind = None if _required_bool(item, "assuranceVie") else PRODUCTS.get(product)
                 account = Account(
                     number="".join(_required_str(item, "numeroCompteFormate").split()),
                     label=_required_str(item, "labelToDisplay").strip(),

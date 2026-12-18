@@ -638,14 +638,20 @@ async fn is_soft_deleted(
     Ok(false)
 }
 
-async fn lock_live_account(conn: &mut DbHandle<'_>, account_id: i64) -> sqlx::Result<bool> {
+async fn lock_live_account(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+) -> sqlx::Result<Option<Account>> {
     let live: Option<i64> = crate::db::query_scalar(
         "SELECT id FROM account WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
     )
     .bind(account_id)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(live.is_some())
+    if live.is_none() {
+        return Ok(None);
+    }
+    accounts::find_by_id(&mut *conn, account_id).await
 }
 
 async fn upsert_account(
@@ -658,14 +664,14 @@ async fn upsert_account(
     let existing = find_existing_account(conn, data, member_id).await?;
     let mut account = match existing {
         Some(account) => {
-            // Respect a member who took over the account manually.
-            if account.is_manual {
-                return Ok(Some(account.id));
-            }
-            if !lock_live_account(conn, account.id).await? {
+            let Some(fresh) = lock_live_account(conn, account.id).await? else {
                 return Ok(None);
+            };
+            // Respect a member who took over the account manually, even concurrently.
+            if fresh.is_manual {
+                return Ok(Some(fresh.id));
             }
-            account
+            fresh
         }
         None => {
             // An account the member deleted, such as one held for someone else, stays deleted.
@@ -724,17 +730,20 @@ async fn close_unlisted_accounts(
         .chain(prepared.unsupported.iter().map(String::as_str))
         .collect();
     let ctx: SnapshotContext<'_> = snapshot_context(state);
-    for mut account in imported {
+    for account in imported {
         if account.is_manual || touched_ids.contains(&account.id) {
+            continue;
+        }
+        let Some(mut account) = lock_live_account(conn, account.id).await? else {
+            continue;
+        };
+        if account.is_manual {
             continue;
         }
         let Some(external_id) = account.external_account_id.as_deref() else {
             continue;
         };
         if !external_id.starts_with(EXTERNAL_ID_PREFIX) || present.contains(external_id) {
-            continue;
-        }
-        if !lock_live_account(conn, account.id).await? {
             continue;
         }
         account.current_balance = Decimal::ZERO;

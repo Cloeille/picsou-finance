@@ -24,6 +24,7 @@ POLL_SECONDS = 3
 # A snapshot read in the browser that signed in is handed to the /accounts call that follows.
 CACHE_SECONDS = 120
 MAX_BROWSERS = 3
+ACQUIRE_TIMEOUT = 15.0
 COOKIE_DOMAIN = "sg.fr"
 REFUSALS = {
     "echec_authent": (401, "INVALID_CREDENTIALS"),
@@ -112,7 +113,10 @@ class Bank:
         self._cache: dict[str, tuple[float, dict]] = {}
 
     async def _acquire_launch(self, cookies: list | None = None) -> dict:
-        await self._slots.acquire()
+        try:
+            await asyncio.wait_for(self._slots.acquire(), timeout=ACQUIRE_TIMEOUT)
+        except TimeoutError:
+            raise HTTPException(status_code=503, detail="UPSTREAM_UNAVAILABLE") from None
         try:
             state = await (self._launch(cookies) if cookies is not None else self._launch())
         except BaseException:
