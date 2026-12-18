@@ -225,6 +225,18 @@ class NoSecondFactorTest(BankTestCase):
             self.assert_error(self.keypad(answer["processId"]), 410, "AUTH_ATTEMPT_EXPIRED")
         self.assertEqual(self.bank.paths("/bff/api/authentication/login"), [])
 
+    def test_an_early_complete_leaves_the_keypad_parked(self):
+        process_id = self.initiate()["processId"]
+        self.assert_error(self.post("/complete", {"processId": process_id}), 409, "INVALID_DATA")
+        self.assertEqual(self.keypad(process_id).json()["status"], "AUTHENTICATED")
+        self.assertIn("sessionState", self.post("/complete", {"processId": process_id}).json())
+
+    def test_an_expired_process_out_of_order_is_still_expired(self):
+        process_id = self.initiate()["processId"]
+        with patch.object(bank.pending, "ttl_seconds", -1):
+            self.assert_error(self.post("/complete", {"processId": process_id}), 410, "AUTH_ATTEMPT_EXPIRED")
+        self.assertEqual(bank._slots, 0)
+
     def test_positions_must_be_six_digits_between_0_and_9(self):
         process_id = self.initiate()["processId"]
         for positions in ([1, 2, 3], [1, 2, 3, 4, 5, 10], [1, 2, 3, 4, 5, "6"], [1, 2, 3, 4, 5, True]):
@@ -444,6 +456,14 @@ class SmsTest(BankTestCase):
             self.accounts(response.json()["sessionState"])
         self.assertEqual(response.status_code, 200, response.text)
         self.assertNotIn("999999", self.assert_no_secrets(logs))
+
+    def test_a_repeated_keypad_leaves_the_code_step_parked(self):
+        process_id = self.initiate()["processId"]
+        self.assertEqual(self.keypad(process_id).json()["status"], "CODE_REQUIRED")
+        self.assert_error(self.keypad(process_id), 409, "INVALID_DATA")
+        self.assertEqual(len(self.bank.paths("/bff/api/authentication/login")), 1)
+        response = self.post("/complete", {"processId": process_id, "code": SMS_CODE})
+        self.assertEqual(response.status_code, 200, response.text)
 
     def test_a_missing_code_keeps_the_attempt(self):
         process_id = self.initiate()["processId"]

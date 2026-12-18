@@ -540,8 +540,27 @@ async def _dispose(state: dict) -> None:
         await login.aclose()
 
 
+class _Pending(PendingStore):
+    async def take_at(self, process_id: str, stages: tuple[str, ...]) -> dict | None:
+        """The attempt, taken only at one of `stages` in the same locked step; None when missing or expired.
+
+        A call out of order (a repeated /keypad, an early /complete) answers 409 and leaves the attempt parked
+        for the right call: the siblings' 410 would end a login the bank may already have accepted."""
+        async with self._lock:
+            state = self._states.get(process_id)
+            if state is None:
+                return None
+            if state["created_at"] >= time.time() - self.ttl_seconds and state.get("stage") not in stages:
+                raise fail(409, "INVALID_DATA", "out_of_order", step=state.get("stage"))
+            del self._states[process_id]
+        if state["created_at"] < time.time() - self.ttl_seconds:
+            await self._dispose(state)
+            return None
+        return state
+
+
 # Unbounded: the slots above bound it, and a store with room of its own could refuse a repark.
-pending = PendingStore(dispose=_dispose, log=log, ttl_seconds=PENDING_TTL_SECONDS)
+pending = _Pending(dispose=_dispose, log=log, ttl_seconds=PENDING_TTL_SECONDS)
 
 
 def _expired() -> HTTPException:
@@ -572,10 +591,8 @@ async def initiate(customer_id: str, structure_id: str) -> dict:
 
 
 async def keypad(process_id: str, positions: list[int]) -> str:
-    state = await pending.take(process_id)
-    if state is None or state.get("stage") != "keypad":
-        if state is not None:
-            await _dispose(state)
+    state = await pending.take_at(process_id, ("keypad",))
+    if state is None:
         raise _expired()
     login: Login = state["login"]
     keep = False
@@ -598,15 +615,12 @@ async def keypad(process_id: str, positions: list[int]) -> str:
 
 async def complete(process_id: str, code: str | None) -> dict:
     """{sessionState}, or {processId, status} when the bank asks for another factor (as /keypad answers)."""
-    state = await pending.take(process_id)
+    state = await pending.take_at(process_id, ("authenticated", "mfa"))
     if state is None:
         raise _expired()
-    if state.get("stage") == "authenticated":
+    if state["stage"] == "authenticated":
         await _dispose(state)
         return {"sessionState": state["session"]}
-    if state.get("stage") != "mfa":
-        await _dispose(state)
-        raise _expired()
     login: Login = state["login"]
     keep = False
     try:
