@@ -22,10 +22,10 @@ error codes and time limits are in the sidecar's [README](../../services/credit-
 |---|---|
 | A real account (shape-only probe, #794) | Login steps up to `AUTHENTICATED` with no second factor; `keys_layout` (10 digit strings, shown 4 x 3); `code` and `state` in the JSON `redirect_url`; `security/user`; cookie names; the one-hour session; the interstitial sequence; synthesis item keys, family-keyed answers, empty-body families; product codes `00001` and `00371` |
 | A live browser login (REA, #794: URLs and order, no bodies) | `af/securipass/request`, `af/securipass/validate`, then `af/device/validate` |
-| The bank's public JavaScript only | `af/*` bodies; the `captcha` flag; error keys; `STRUCTURE_CHOICE`, `STRONG_AUTHENTICATION_INITIATED`, `NEW_DEVICE_STRONG_AUTHENTICATION_FINALIZED` |
+| The bank's public JavaScript only | `af/*` bodies; error keys; `STRUCTURE_CHOICE`, `STRONG_AUTHENTICATION_INITIATED`, `NEW_DEVICE_STRONG_AUTHENTICATION_FINALIZED` |
 | Guessed | The other second-factor step names (matched by pattern only), the wrong-code error body and status |
 
-The website shows a Friendly Captcha widget on its login page, but no live API login was ever asked for one.
+The website shows a Friendly Captcha widget on its login page. Live, the username step answered without a `captcha` key on every login of 2026-12-16 and 2026-12-17, then with a truthy `captcha` flag on 2026-12-18, after several logins from the same datacenter IP in two days: the sidecar stopped with `CAPTCHA_BLOCKED` before the keypad, no code sent. What triggers it is not known (IP reputation and login frequency are the likely causes); a self-hosted instance at home is less exposed than one at a hosting provider. The connector never solves the captcha: the member logs in once on the bank's website.
 
 ## Technical choices
 

@@ -5,7 +5,7 @@ Shapes come from the shape-only reports in #794. Each body or field is marked:
                     security/user, the interstitial sequence, synthesis item keys, family-keyed answers,
                     empty-body families, product codes 00001 and 00371, cookie names;
   # POSTED          posted in #794 from a live run but not re-checked for this pull request (00913);
-  # PUBLIC JS ONLY  read from the bank's public JavaScript, never seen live: af/* bodies, the captcha flag,
+  # PUBLIC JS ONLY  read from the bank's public JavaScript, never seen live: af/* bodies,
                     error keys, STRUCTURE_CHOICE, STRONG_AUTHENTICATION_INITIATED,
                     NEW_DEVICE_STRONG_AUTHENTICATION_FINALIZED. The af/* URLs and their order were also seen
                     in a live browser login (REA, #794), without bodies;
@@ -195,7 +195,7 @@ class FakeBank:
         if endpoint == "authentication/username":
             assert body == {"username": IDENTIFIER}
             if sc == "captcha":
-                return self.json({"step": "LOGIN_INITIATED", "captcha": True})  # PUBLIC JS ONLY
+                return self.json({"step": "LOGIN_INITIATED", "captcha": True})  # LIVE: a truthy flag (exact value not recorded)
             return self.json({"step": "LOGIN_INITIATED"})  # LIVE: no captcha key
         if endpoint == "authentication/keypad":
             layout = LAYOUT[:9] + ["3"] if sc == "bad_layout" else self.layout
