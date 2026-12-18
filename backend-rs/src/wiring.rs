@@ -562,10 +562,9 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 kind,
                 state.connectors.natixis_logins.write_lock_owned().await,
             ),
-            K::SocieteGenerale => RemovalLock::new(
-                kind,
-                state.connectors.sg_logins.write_lock_owned().await,
-            ),
+            K::SocieteGenerale => {
+                RemovalLock::new(kind, state.connectors.sg_logins.write_lock_owned().await)
+            }
             K::TradeRepublic => RemovalLock::new(
                 kind,
                 state
