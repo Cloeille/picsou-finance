@@ -703,11 +703,29 @@ async def _ec_get(client: httpx.AsyncClient, stage: str, path: str, until: float
 
 async def _optional_get(client: httpx.AsyncClient, stage: str, path: str, until: float) -> httpx.Response | None:
     """A read whose failure only loses what it adds: another status than 200, a transport error or its own
-    time limit gives None, logged by type."""
+    time limit gives None, logged by type. The cookie jar is put back as it was when the read fails, or when it
+    leaves a cookie that could not be sent again, so the reads after it and the session it returns never
+    depend on it."""
     seconds = min(OPTIONAL_READ_SECONDS, until - time.monotonic() - 1)
     if seconds <= 0:
         log.warning("Crédit Agricole %s skipped: no time left", stage)
         return None
+    jar = list(client.cookies.jar)
+    resp = await _optional_request(client, stage, path, seconds)
+    kept = {id(c) for c in jar}  # the jar replaces a cookie it is sent again, so a new object is a new value
+    unsafe = sorted({_enum(c.name) for c in client.cookies.jar
+                     if id(c) not in kept and not header_safe(c.name, c.value or "")})
+    if resp is None or unsafe:
+        if unsafe:
+            log.warning("Crédit Agricole %s set cookies that cannot be sent again (%s), dropped", stage,
+                        ",".join(unsafe))
+        client.cookies.jar.clear()
+        for cookie in jar:
+            client.cookies.jar.set_cookie(cookie)
+    return None if unsafe else resp
+
+
+async def _optional_request(client: httpx.AsyncClient, stage: str, path: str, seconds: float) -> httpx.Response | None:
     try:
         async with asyncio.timeout(seconds):
             resp = await client.get(f"{EC}/{path}", timeout=seconds,

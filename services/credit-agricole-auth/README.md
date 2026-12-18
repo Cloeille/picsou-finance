@@ -40,7 +40,8 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
 - Worst-case durations, for the backend's timeouts: `/initiate` 70 s (10 s for a cold `/banks` cache), `/keypad`
   75 s, `/complete` 175 s, `/accounts` 90 s. Each is a hard limit: every bank request, its body included, is cut
   at what is left of the route's budget. A SécuriPass poll ends with the approval time. A read `/accounts` can do
-  without (the interstitials, the families only listed) gets at most 10 s, and its failure is logged and skipped.
+  without (the interstitials, the families only listed) gets at most 10 s; its failure is logged and skipped,
+  and a failed read, or one that set a cookie that cannot be sent again, leaves the session's cookies as they were.
 - `sessionState`: the customer space's cookies as compact JSON. CA-Connect's session cookie is left out: it could
   open other journeys without the keypad. It lasts about one hour; the bank's keep-alive does not extend it.
 - `accounts[]`: `{externalId, kind, name, balance, currency}`, `balance` a decimal string. Two products, keyed

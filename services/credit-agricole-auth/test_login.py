@@ -572,6 +572,7 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.held: dict[str, tuple[asyncio.Event, asyncio.Event]] = {}
         self.slow: dict[str, float] = {}
         self.errors: dict[str, Exception] = {}
+        self.answers: dict[str, httpx.Response] = {}  # an answer that replaces the fake bank's
 
         async def handler(request):
             # A path, or a path and its synthesis family: "/bff/api/synthesis/contract/data#CREDITS".
@@ -585,6 +586,8 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(self.slow[key])
                 if key in self.errors:
                     raise self.errors[key]
+                if key in self.answers:
+                    return self.answers[key]
             return self.bank(request)
 
         for patcher in (
@@ -706,6 +709,39 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
             response = await self.client.post("/complete", json={"processId": process_id})
         self.assertEqual((response.status_code, response.json()), (408, {"detail": "APP_VALIDATION_TIMEOUT"}))
         self.assertLess(asyncio.get_running_loop().time() - started, 5)
+
+
+    @staticmethod
+    def cookies(session):
+        return sorted((c["name"], c["value"]) for c in json.loads(session)["cookies"])
+
+    async def test_a_cookie_left_by_a_failed_optional_read_never_reaches_the_session(self):
+        session = await self.session()
+        self.answers = {"/bff/api/synthesis/contract/data#CREDITS": httpx.Response(
+            503, headers=[("set-cookie", "BROKEN=tök; Path=/".encode())])}
+        with self.assertLogs("credit-agricole-auth", level="WARNING") as logs:
+            response = await self.client.post("/accounts", json={"sessionState": session})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([a["kind"] for a in response.json()["accounts"]], ["CURRENT_ACCOUNT", "LIVRET_A"])
+        returned = response.json()["sessionState"]
+        bank.load_session(returned)  # restorable
+        self.assertEqual(self.cookies(returned), self.cookies(session))
+        self.assertNotIn("tök", "\n".join(logs.output))
+
+    async def test_an_optional_read_that_times_out_leaves_the_session_as_it_was(self):
+        session = await self.session()
+        self.slow = {"/bff/api/interstitials/post_authentication_journey_sequence": 30}
+        with patch.object(bank, "OPTIONAL_READ_SECONDS", 1):
+            response = await self.client.post("/accounts", json={"sessionState": session})
+        self.assertEqual(self.cookies(response.json()["sessionState"]), self.cookies(session))
+
+    async def test_a_successful_optional_read_keeps_its_cookies(self):
+        session = await self.session()
+        body = json.dumps(fixtures.NO_INTERSTITIAL).encode()
+        self.answers = {"/bff/api/interstitials/post_authentication_journey_sequence": httpx.Response(
+            200, headers=[("set-cookie", f"SESSION_ID=renewed-0001; Domain={fixtures.EC}; Path=/")], content=body)}
+        response = await self.client.post("/accounts", json={"sessionState": session})
+        self.assertIn(("SESSION_ID", "renewed-0001"), self.cookies(response.json()["sessionState"]))
 
 
 if __name__ == "__main__":
