@@ -87,10 +87,7 @@ the rest of the import (`migrate_accounts_per_loan`):
    without it); one that counted only some loses La Première Brique, logged as a warning, rather
    than count all of it, possibly many times what it counted. With every old account at 0, every goal linked to
    one counts the loans account, unless the loans account holds money (a loan made since): then
-   none does. Each viewer's display preferences
-   follow on that import (`account_display_pref`: the first old account's position and collapsing,
-   pinned if an old account was); a later import leaves the loans account's to the member. A debt
-   linked to an old account is linked to it (`debt.linked_account_id`), and their
+   none does. Their
    transactions (typed or imported by the member: the connector writes none there) move to it,
    keeping their ids: a crowdfunding account's balance is its lines', so they stay recorded and
    move nothing, as before. Those from a hidden old account arrive budget-neutral: they counted in
@@ -99,15 +96,15 @@ the rest of the import (`migrate_accounts_per_loan`):
 4. the loans account is hidden when they all were (a crowdfunding account takes no ownership
    shares, so there are none to carry over);
 5. they are deleted for good (`DELETE`, only while still the connector's: not manual, same
-   external id; they are read locked until the import ends; every foreign key to `account`
-   cascades or is set to null):
+   external id, else the import fails and rolls back; every foreign key to `account` cascades or
+   is set to null):
    none is left in the bin, so none can be restored to count next to the loans account.
 
-A loan whose account the member had deleted comes back as a line. A subscription account still alive (on the first import, or restored since) is
-carried over as a line when the read cannot be trusted with the subscriptions, unless the loans
-account already holds its line; two of one project add up. When the member deleted the loans account, or made it manual (it is then never
-overwritten), the old accounts are kept, at 0, like accounts an import no longer lists: no stale
-value counts on. When some old accounts were hidden and others not, the (visible) loans account
+A loan whose account the member had deleted comes back as a line. On the first import, a
+subscription account is carried over as a line when the read cannot be trusted with the
+subscriptions; two of one project add up. When the member deleted the loans account, or made it
+manual (it is then never overwritten), the old accounts are left as they are. Not carried over: a
+debt's link to an old account, each viewer's list position and dashboard pin. When some old accounts were hidden and others not, the (visible) loans account
 holds the hidden loans' lines too, from the migration on: net worth rises that day by their value,
 since a line cannot be hidden on its own. Loans are not imported as transactions.
 

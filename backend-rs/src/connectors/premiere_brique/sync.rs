@@ -536,9 +536,8 @@ async fn write_loans(
         return Ok(None);
     }
     let retired = retired_accounts(conn, member_id).await?;
-    // The subscriptions known before this read: the loans account's lines, then the subscription
-    // accounts per loan still alive (the first import, or one restored since), unless the loans
-    // account already holds their line.
+    // The subscriptions known before this read: the loans account's lines, or on the first import,
+    // the subscription accounts per loan.
     let mut stored: Vec<HoldingDraft> = match &existing {
         Some(account) => holdings::find_by_account(&mut *conn, account.id)
             .await?
@@ -552,7 +551,11 @@ async fn write_loans(
     // accounts of one key both go in (`lines` adds them up); one the loans account already holds
     // a line for is left out.
     let held: HashSet<String> = stored.iter().map(|h| h.ticker.clone()).collect();
-    for a in retired.iter().filter(|a| a.current_balance > Decimal::ZERO) {
+    let first_import = existing.is_none();
+    for a in retired
+        .iter()
+        .filter(|a| first_import && a.current_balance > Decimal::ZERO)
+    {
         let Some(key) = a
             .external_account_id
             .as_deref()
@@ -619,25 +622,21 @@ async fn inherit_settings(
 /// relative's settlement account, a liability). Its loan may then count next to the loans
 /// account's line: the member made it so.
 async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<Vec<Account>> {
-    // Locked until the import ends: a member who turns one manual meanwhile waits for it, or the
-    // import sees the change.
-    Ok(
-        accounts::find_all_by_member_and_external_id_prefix_for_update(
-            &mut *conn,
-            member_id,
-            EXTERNAL_ID_PREFIX,
-        )
-        .await?
-        .into_iter()
-        .filter(|a| {
-            !a.is_manual
-                && a.account_type == AccountType::Crowdfunding
-                && a.external_account_id
-                    .as_deref()
-                    .is_some_and(|id| RETIRED_PREFIXES.iter().any(|p| id.starts_with(p)))
-        })
-        .collect(),
+    Ok(accounts::find_all_by_member_and_external_id_prefix(
+        &mut *conn,
+        member_id,
+        EXTERNAL_ID_PREFIX,
     )
+    .await?
+    .into_iter()
+    .filter(|a| {
+        !a.is_manual
+            && a.account_type == AccountType::Crowdfunding
+            && a.external_account_id
+                .as_deref()
+                .is_some_and(|id| RETIRED_PREFIXES.iter().any(|p| id.starts_with(p)))
+    })
+    .collect())
 }
 
 /// The accounts per loan and per subscription earlier imports wrote, migrated into the loans
@@ -665,21 +664,9 @@ async fn migrate_accounts_per_loan(
         .filter(|a| !a.is_manual)
     else {
         // The member deleted the loans account, or took it over (manual): nothing to migrate
-        // into. The old ones stay, at 0, as accounts an import no longer lists: no stale value
-        // counts on.
-        let now = state.clock.now();
-        for account in retired
-            .iter()
-            .filter(|a| a.current_balance != Decimal::ZERO)
-        {
-            let mut account = account.clone();
-            account.current_balance = Decimal::ZERO;
-            account.last_synced_at = Some(now);
-            let account = accounts::update(&mut *conn, &account, now).await?;
-            snapshot(state, conn, &account, Decimal::ZERO, now).await?;
-        }
+        // into; the old ones stay as they are.
         tracing::info!(
-            "La Première Brique kept {} accounts per loan at 0: no loans account (member={member_id})",
+            "La Première Brique left {} accounts per loan: no loans account (member={member_id})",
             retired.len()
         );
         return Ok(());
@@ -780,40 +767,6 @@ async fn migrate_accounts_per_loan(
     // stays, and goes with the old account.
     let mut moved = 0;
     for account in retired {
-        // Each viewer's display preferences (dashboard pin, list position, collapsed) follow, on
-        // the import that creates the loans account only (later, the member's own settings on it
-        // stand): the first old account's row moves for a viewer who has none on it yet, and a
-        // pinned old account leaves it pinned.
-        if first {
-            crate::db::query(
-                "UPDATE account_display_pref SET dashboard_pinned = TRUE WHERE account_id = $1 \
-                 AND member_id IN (SELECT member_id FROM account_display_pref \
-                 WHERE account_id = $2 AND dashboard_pinned = TRUE)",
-            )
-            .bind(loans.id)
-            .bind(account.id)
-            .execute(&mut *conn)
-            .await?;
-            crate::db::query(
-                "UPDATE account_display_pref SET account_id = $1 WHERE account_id = $2 \
-                 AND member_id NOT IN (SELECT member_id FROM account_display_pref \
-                 WHERE account_id = $1)",
-            )
-            .bind(loans.id)
-            .bind(account.id)
-            .execute(&mut *conn)
-            .await?;
-        }
-        // A debt the member linked to an old account (any owned account may be linked) is
-        // linked to the loans account: the delete would otherwise clear the link silently.
-        crate::db::query(
-            "UPDATE debt SET linked_account_id = $1 WHERE linked_account_id = $2 AND member_id = $3",
-        )
-        .bind(loans.id)
-        .bind(account.id)
-        .bind(member_id)
-        .execute(&mut *conn)
-        .await?;
         // From a hidden account, they counted in no budget: they arrive budget-neutral, so they
         // stay out of it whether the loans account is hidden now or later shown.
         moved += crate::db::query(
@@ -829,8 +782,8 @@ async fn migrate_accounts_per_loan(
         .await?
         .rows_affected();
         // Only while still the connector's: an account turned manual (or given another external
-        // id) since it was read is the member's. Read locked, so this holds; if it ever did not,
-        // the import fails and rolls back rather than leave the account counted twice.
+        // id) since it was read is the member's; the import then fails and rolls back rather than
+        // leave the account counted twice.
         let deleted = crate::db::query(
             "DELETE FROM account WHERE id = $1 AND member_id = $2 AND is_manual = FALSE \
              AND external_account_id = $3",
