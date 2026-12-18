@@ -1,0 +1,65 @@
+# Feature: Crédit Agricole connector (`credit-agricole-auth`)
+
+> Last updated: 2026-12-18
+
+## Context
+
+Enable Banking returns only current accounts for Crédit Agricole (issue #794). The agreed design follows
+the Caisse d'Epargne model: a browserless Python sidecar logs in through CA-Connect, the member clicks the
+keypad in Picsou, and sync runs on demand only. This first step is the sidecar alone: login and the synthesis
+balances of the current account (`00001`) and the Livret A (`00371`). Nothing in the app calls it yet.
+
+## How it works
+
+The sidecar (`services/credit-agricole-auth`, on the `sidecar-python` base) speaks plain JSON to CA-Connect for
+the login and to the customer space for the data. `/initiate` reaches the keypad, `/keypad` sends the positions
+once, `/complete` handles SécuriPass or SMS, `/accounts` reads the interstitials and the synthesis. The contract,
+error codes and time limits are in the sidecar's [README](../../services/credit-agricole-auth/README.md).
+
+### What was seen live and what was not
+
+| Source | What |
+|---|---|
+| A real account (shape-only probe, #794) | Login steps up to `AUTHENTICATED` with no second factor; `keys_layout` (10 digit strings, shown 4 x 3); `code` and `state` in the JSON `redirect_url`; `security/user`; cookie names; the one-hour session; the interstitial sequence; synthesis item keys, family-keyed answers, empty-body families; product codes `00001` and `00371` |
+| A live browser login (REA, #794: URLs and order, no bodies) | `af/securipass/request`, `af/securipass/validate`, then `af/device/validate` |
+| The bank's public JavaScript only | `af/*` bodies; the `captcha` flag; error keys; `STRUCTURE_CHOICE`, `STRONG_AUTHENTICATION_INITIATED`, `NEW_DEVICE_STRONG_AUTHENTICATION_FINALIZED` |
+| Guessed | The other second-factor step names (matched by pattern only), the wrong-code error body and status |
+
+The website shows a Friendly Captcha widget on its login page, but no live API login was ever asked for one.
+
+## Technical choices
+
+| Choice | Why | Rejected alternative |
+|--------|-----|----------------------|
+| `externalId` = SHA-256 digest of `numero_compte` | An account number is stable between logins | `id_element_contrat`, whose stability was never shown |
+| Per-family completeness (`completeFamilies`) | A missing account is closed only when its family listed every account | One flag for the whole synthesis |
+| Customer-space login finished inside `/keypad` | The `code` in `redirect_url` is short-lived | Waiting for `/complete` |
+| `sessionState` without CA-Connect's session cookie | That cookie opens other journeys without the keypad; balances do not need it | Keeping the whole jar (transactions will need it, and will justify it) |
+| Interstitials reported as `actionRequired`, never acknowledged | Finishing a bank step for the member is not the connector's call | POSTing `*/done` |
+
+## Gotchas / Pitfalls
+
+- A pending interstitial (first visit, KYC) still lets the synthesis answer: balances come back with
+  `actionRequired` set.
+- An empty family can answer 200 with an empty body: it lists nothing, so it never makes its family complete.
+- The bank's keep-alive does not extend the session; there is no unattended login.
+
+## Tests
+
+- `services/credit-agricole-auth/test_login.py`: every login path against the fake bank, one login attempt,
+  captcha fail-closed, slots and time limits under concurrent routes, nothing secret in the logs.
+- `services/credit-agricole-auth/test_accounts.py`: `/accounts`, the synthesis parsers, mangled answers.
+
+## Next steps
+
+The next pull requests of #794:
+1. right after this one, the balance-only products: parts sociales (`00913`, which the issue listed for the first
+   version), CEL, PEL and the others the synthesis lists, reported as unsupported until then;
+2. the current account's transactions through `detail-dav`;
+3. the backend connector and the sync screen.
+
+PEA-PME and the securities account wait for a shape-only run on their journeys.
+
+## Links
+
+- Issue: #794
