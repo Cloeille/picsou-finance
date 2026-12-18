@@ -270,7 +270,9 @@ the checklist below.
    feature-flag framework). If it cannot be split, say why in the description.
 3. **Discuss first** what is not a bug fix: open an issue for a feature, a new bank connector or a
    schema change, and agree on the approach before writing it. Check
-   [`docs/decisions/`](docs/decisions/) for a choice that was already evaluated.
+   [`docs/decisions/`](docs/decisions/) for a choice that was already evaluated. Proposals from
+   contributors get the `awaiting-go` label automatically, and a maintainer removes it when the
+   approach is agreed, which is the go.
 4. **Sync with `main` and get CI green before asking for review.** Merge `origin/main` (or
    `upstream/main` from a fork) into your branch (a merge, not a rebase, so commits others fetched
    stay valid) right before you open the pull request and again before you ask for another round;
