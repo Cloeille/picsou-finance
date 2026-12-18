@@ -686,7 +686,6 @@ pub const NATIVE_SIDECAR_SERVICES: &[&str] = &[
     "cmes-auth",
     "degiro-auth",
     "natixis-auth",
-    "sofidy-auth",
 ];
 
 /// Sidecar compose service name, its URL variable, the production default and the dev default:
@@ -1180,7 +1179,7 @@ mod tests {
     }
 
     #[test]
-    fn native_sidecars_flag_defaults_off_and_opts_in_the_six_http_banks() {
+    fn native_sidecars_flag_defaults_off_and_opts_in_the_five_http_banks() {
         let off = Config::load(&base_env()).unwrap();
         assert!(!off.native_sidecars);
         assert_eq!(
@@ -1218,6 +1217,22 @@ mod tests {
         assert_eq!(
             overridden.sidecar_url("cic-auth"),
             Some("native://cic-auth")
+        );
+    }
+
+    #[test]
+    fn sofidy_runs_natively_unless_a_url_is_set() {
+        let default = Config::load(&base_env()).unwrap();
+        assert_eq!(
+            default.sidecar_url("sofidy-auth"),
+            Some("native://sofidy-auth")
+        );
+
+        let mut env = base_env();
+        env.set("SOFIDY_AUTH_URL", "http://sofidy-auth:8001");
+        assert_eq!(
+            Config::load(&env).unwrap().sidecar_url("sofidy-auth"),
+            Some("http://sofidy-auth:8001")
         );
     }
 

@@ -42,7 +42,7 @@ services:
       APP_TELEMETRY_DSN: ${APP_TELEMETRY_DSN:-}
       APP_TELEMETRY_ENVIRONMENT: ${APP_TELEMETRY_ENVIRONMENT:-production}
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
-      # Run the 6 pure-HTTP bank connectors (bourso, cic, cmes, degiro, natixis, sofidy)
+      # Run the 5 pure-HTTP bank connectors (bourso, cic, cmes, degiro, natixis)
       # natively in-process with zero extra containers. Browser-based connectors
       # (Chromium and Camoufox, including Trade Republic) are opt-in via Compose profiles below.
       APP_NATIVE_SIDECARS: ${APP_NATIVE_SIDECARS:-true}
@@ -61,7 +61,7 @@ services:
   # published sidecars. `--build` builds them before the sidecars (Compose v2.33+).
   sidecar-python:
     image: ghcr.io/cloeille/picsou-finance/sidecar-python:latest
-    profiles: ["amex", "bourso", "cic", "cmes", "degiro", "natixis", "sofidy", "all-connectors"]
+    profiles: ["amex", "bourso", "cic", "cmes", "degiro", "natixis", "all-connectors"]
     build:
       context: ../services/base
       target: python
