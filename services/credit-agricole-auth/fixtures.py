@@ -215,7 +215,7 @@ class FakeBank:
             # PUBLIC JS ONLY: STRONG_AUTHENTICATION_INITIATED and its `af` methods.
             if sc in ("securipass", "new_device", "securipass_timeout", "securipass_restart", "securipass_then_sms",
                       "securipass_then_device"):
-                return self.json({"step": "STRONG_AUTHENTICATION_INITIATED", "af": self.af or ["securipass", "sms"]})
+                return self.json({"step": "STRONG_AUTHENTICATION_INITIATED", "af": ["securipass", "sms"] if self.af is None else self.af})
             if sc in ("sms", "sms_locked", "sms_then_securipass"):
                 return self.json({"step": "STRONG_AUTHENTICATION_INITIATED", "af": ["sms"]})
             if sc == "unknown_method":

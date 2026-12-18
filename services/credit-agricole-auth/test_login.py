@@ -94,6 +94,20 @@ class InitiateTest(BankTestCase):
         response = self.post("/initiate", {"customerId": "12ab5", "structureId": STRUCTURE_ID})
         self.assert_error(response, 400, "INVALID_DATA")
 
+    def test_digits_other_than_ascii_are_refused_before_the_bank(self):
+        # Full-width digits match \d but cannot be sent in the X-Auth-Login header.
+        for body in ({"customerId": "１２３４５６７８９０１", "structureId": STRUCTURE_ID},
+                     {"customerId": IDENTIFIER, "structureId": "９９９０１"}):
+            with self.subTest(body=body):
+                self.assert_error(self.post("/initiate", body), 400, "INVALID_DATA")
+        self.assertEqual(self.bank.paths("/authorize"), [])
+
+    def test_regional_banks_that_are_not_a_list_are_a_format_change(self):
+        for banks in (1, "ca-test-nord", {"name": "x"}):
+            with self.subTest(banks=banks), patch.dict(fixtures.APP_CONFIG, {"regionalBanks": banks}):
+                bank._banks_cache = None
+                self.assert_error(self.client.get("/banks", headers=HEADERS), 502, "UPSTREAM_FORMAT_CHANGED")
+
 
 class StructureChoiceTest(BankTestCase):
     scenario = "structure_choice"
@@ -425,6 +439,25 @@ class SecuriPassThenDeviceTest(BankTestCase):
         self.assertEqual(len(self.bank.paths("/bff/api/af/securipass/request")), 2)
         self.assertEqual(len(self.bank.paths("/bff/api/af/device/validate")), 1)
 
+    def test_methods_of_another_shape_are_a_format_change(self):
+        for af in (1, {"securipass": True}, ["securipass", 2], True):
+            with self.subTest(af=af):
+                self.bank = FakeBank("securipass")
+                self.bank.af = af
+                bank.TRANSPORT = httpx.MockTransport(self.bank)
+                process_id = self.initiate()["processId"]
+                self.assert_error(self.keypad(process_id), 502, "UPSTREAM_FORMAT_CHANGED")
+                self.assertEqual(self.bank.paths("/bff/api/af/securipass/request"), [])
+
+    def test_known_shapes_with_no_usable_method_are_unsupported(self):
+        for af in (["carte"], "carte", []):
+            with self.subTest(af=af):
+                self.bank = FakeBank("securipass")
+                self.bank.af = af
+                bank.TRANSPORT = httpx.MockTransport(self.bank)
+                process_id = self.initiate()["processId"]
+                self.assert_error(self.keypad(process_id), 501, "MFA_TYPE_UNSUPPORTED")
+
     def test_methods_sent_as_one_string_are_read(self):
         self.bank.scenario, self.bank.af = "securipass", "securipass"  # GUESSED form
         process_id = self.initiate()["processId"]
@@ -456,6 +489,13 @@ class SmsTest(BankTestCase):
             self.accounts(response.json()["sessionState"])
         self.assertEqual(response.status_code, 200, response.text)
         self.assertNotIn("999999", self.assert_no_secrets(logs))
+
+    def test_an_sms_code_in_other_digits_is_refused_and_keeps_the_attempt(self):
+        process_id = self.initiate()["processId"]
+        self.keypad(process_id)
+        self.assert_error(self.post("/complete", {"processId": process_id, "code": "２４６８０１"}), 400, "INVALID_OTP")
+        self.assertEqual(self.bank.paths("/bff/api/af/validate"), [])
+        self.assertEqual(self.post("/complete", {"processId": process_id, "code": SMS_CODE}).status_code, 200)
 
     def test_a_repeated_keypad_leaves_the_code_step_parked(self):
         process_id = self.initiate()["processId"]

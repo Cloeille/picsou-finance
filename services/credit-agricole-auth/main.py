@@ -47,8 +47,8 @@ class InitiateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", repr=False)
 
     # CA identifiers are 11 digits; the bank's own form allows up to 16 (app-config `identifiantMaxLength`).
-    customerId: str = Field(pattern=r"^\d{6,16}$")
-    structureId: str = Field(pattern=r"^\d{3,6}$")
+    customerId: str = Field(pattern=r"^[0-9]{6,16}$")
+    structureId: str = Field(pattern=r"^[0-9]{3,6}$")
 
 
 class KeypadRequest(BaseModel):
@@ -62,7 +62,7 @@ class CompleteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", repr=False)
 
     processId: str = Field(min_length=1, max_length=200)
-    code: str | None = Field(default=None, pattern=r"^\d{4,8}$")
+    code: str | None = Field(default=None, pattern=r"^[0-9]{4,8}$")
 
 
 class AccountsRequest(BaseModel):

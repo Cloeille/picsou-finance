@@ -178,6 +178,10 @@ def load_session(raw: str) -> httpx.AsyncClient:
             expires = c.get("expires")
             if not all(isinstance(v, str) for v in (name, value, domain, path)):
                 raise ValueError
+            # Cookies go back in the Cookie header, and XSRF-TOKEN in X-XSRF-TOKEN: printable ASCII, no `;`.
+            if (not re.fullmatch(r"[\x21-\x3a\x3c\x3e-\x7e]+", name)
+                    or not re.fullmatch(r"[\x20-\x3a\x3c-\x7e]*", value)):
+                raise ValueError
             if not is_bank_url(f"https://{domain.lstrip('.')}/"):
                 raise ValueError
             if expires is not None and (not isinstance(expires, int) or isinstance(expires, bool)):
@@ -391,15 +395,16 @@ class Login:
                     # unattended. Another step (a device validation after SécuriPass, seen live) goes on.
                     raise fail(401, "APP_VALIDATION_CANCELLED", "steps", step=name)
                 self.initiated.add(name)
-                methods = data.get("af") or []
-                methods = [methods] if isinstance(methods, str) else methods
+                methods = data.get("af")
+                methods = [] if methods is None else [methods] if isinstance(methods, str) else methods
+                if not isinstance(methods, list) or not all(isinstance(m, str) for m in methods):
+                    raise fail(502, "UPSTREAM_FORMAT_CHANGED", "steps_af", step=name)
                 if "securipass" in methods:  # preferred: nothing to type
                     data = await self.cac("af_securipass_request", "GET", "af/securipass/request")
                 elif "sms" in methods:
                     data = await self.cac("af_confirmation", "POST", "af/confirmation")
                 else:
-                    raise fail(501, "MFA_TYPE_UNSUPPORTED", "steps", step=name,
-                               errors=[m for m in methods if isinstance(m, str)])
+                    raise fail(501, "MFA_TYPE_UNSUPPORTED", "steps", step=name, errors=methods)
                 continue
             if name.endswith("SECURIPASS_NOTIFICATION_REQUESTED"):
                 if not wait:
@@ -508,11 +513,13 @@ async def regional_banks() -> list[dict]:
         raise unavailable(resp, "app_config")
     config = parse_json(resp.content)
     raw = config.get("regionalBanks") if isinstance(config, dict) else None
+    if not isinstance(raw, list):
+        raise fail(502, "UPSTREAM_FORMAT_CHANGED", "app_config", http_status=resp.status_code)
     banks = [
         {"identifier": b["identifier"], "structureId": b["structureId"], "name": b["name"]}
         for b in raw or []
         if isinstance(b, dict) and all(isinstance(b.get(k), str) for k in ("identifier", "structureId", "name"))
-        and re.fullmatch(r"\d{3,6}", b["structureId"])
+        and re.fullmatch(r"[0-9]{3,6}", b["structureId"])
         # Banque Chalus has its own customer space (client.banque-chalus.fr), which this sidecar does not speak.
         and b["identifier"].startswith("ca-")
     ]

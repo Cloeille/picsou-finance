@@ -191,6 +191,16 @@ class AccountsRouteTest(BankTestCase):
         self.bank.synthesis["COMPTES"] = b"[]"
         self.assert_error(self.accounts(), 502, "UPSTREAM_FORMAT_CHANGED")
 
+    def test_a_cookie_that_cannot_be_sent_as_a_header_is_refused(self):
+        for name, value in (("XSRF-TOKEN", "é"), ("SESSION_ID", "fake\r\nX-Evil: 1"), ("PSSID", "a\x00b")):
+            with self.subTest(name=name):
+                state = json.loads(session_state())
+                for cookie in state["cookies"]:
+                    if cookie["name"] == name:
+                        cookie["value"] = value
+                self.assert_error(self.accounts(json.dumps(state)), 400, "INVALID_SESSION_STATE")
+        self.assertEqual(self.bank.calls, [])
+
     def test_a_session_state_that_is_not_ours_is_refused(self):
         for state in ("{}", '{"v":1,"cookies":[]}', json.dumps({"v": 1, "cookies": [
                 {"name": "a", "value": "b", "domain": "evil.example", "path": "/", "expires": None}]})):
