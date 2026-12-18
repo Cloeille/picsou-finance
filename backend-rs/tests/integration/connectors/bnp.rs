@@ -120,6 +120,40 @@ async fn strict_validation_refuses_malformed_bodies_before_calling_sidecar() {
 }
 
 #[tokio::test]
+async fn a_keypad_that_is_not_five_columns_wide_or_not_ten_distinct_digits_is_refused() {
+    let sidecar = MockServer::start().await;
+    let bad_cases = [
+        keypad_body(
+            "p1",
+            &["5", "5", "9", "8", "6", "1", "0", "7", "2", "4"],
+            5,
+            300,
+        ),
+        keypad_body(
+            "p1",
+            &["5", "3", "9", "8", "6", "1", "0", "7", "2", "x"],
+            5,
+            300,
+        ),
+        keypad_body("p1", &["5", "3", "9", "8", "6", "1", "0", "7", "2"], 5, 300),
+        keypad_body("p1", &KEYS, 4, 300),
+    ];
+    for body in bad_cases {
+        sidecar.reset().await;
+        answer(&sidecar, "/initiate", body).await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, _) = admin(&app).await;
+        let res = client
+            .post("/api/bnp/auth/initiate")
+            .json(&json!({ "customerId": "1234567890" }))
+            .send()
+            .await;
+        assert_eq!(res.status, 422);
+        assert_eq!(res.json()["code"], "KEYPAD_CHANGED");
+    }
+}
+
+#[tokio::test]
 async fn sms_login_allows_retrying_a_mistyped_code_and_app_approval_takes_no_code() {
     let sidecar = MockServer::start().await;
     answer(&sidecar, "/initiate", keypad_body("sms-1", &KEYS, 5, 300)).await;
