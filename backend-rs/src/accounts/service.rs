@@ -10,6 +10,7 @@ use chrono::{DateTime, Months, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+use super::connection::provider_names_the_bank;
 use super::dto::{AccountResponse, responses_for_viewer, to_response};
 use super::jdecimal;
 use super::query::Params;
@@ -525,7 +526,12 @@ pub async fn update(
     }
     account.name = req.name().to_owned();
     account.account_type = kind;
-    account.provider = req.provider.clone();
+    // An account converted to a type kept by hand leaves its sync, and takes any provider.
+    if !provider_names_the_bank(&account)
+        || matches!(kind, AccountType::Scpi | AccountType::PeerLoan)
+    {
+        account.provider = req.provider.clone();
+    }
     account.currency = req.currency.clone().unwrap_or_default();
     // refreshBankLogo: manual accounts only, and only when the bank changed or never resolved.
     if account.is_manual {
@@ -809,7 +815,16 @@ pub async fn set_collapsed(
     let account = super::scale::fixed(
         access::require_readable(&mut tx.as_handle(), id, auth.member_id).await?,
     );
-    display_prefs::upsert(&mut tx, id, auth.member_id, None, Some(req.collapsed), None).await?;
+    display_prefs::upsert(
+        &mut tx,
+        id,
+        auth.member_id,
+        None,
+        Some(req.collapsed),
+        None,
+        state.clock.now(),
+    )
+    .await?;
     tx.commit().await?;
     let response = viewer_response(
         &state,
@@ -831,7 +846,16 @@ pub async fn set_pinned(
     let account = super::scale::fixed(
         access::require_readable(&mut tx.as_handle(), id, auth.member_id).await?,
     );
-    display_prefs::upsert(&mut tx, id, auth.member_id, None, None, Some(req.pinned)).await?;
+    display_prefs::upsert(
+        &mut tx,
+        id,
+        auth.member_id,
+        None,
+        None,
+        Some(req.pinned),
+        state.clock.now(),
+    )
+    .await?;
     tx.commit().await?;
     let response = viewer_response(
         &state,
@@ -858,7 +882,7 @@ pub async fn set_display_order(
     }
     let mut tx = state.db.begin().await?;
     if ids.is_empty() {
-        display_prefs::clear_positions(&mut tx, auth.member_id).await?;
+        display_prefs::clear_positions(&mut tx, auth.member_id, state.clock.now()).await?;
         tx.commit().await?;
         return Ok(axum::Json(Vec::new()));
     }
@@ -880,6 +904,7 @@ pub async fn set_display_order(
             Some(position),
             None,
             None,
+            state.clock.now(),
         )
         .await?;
     }

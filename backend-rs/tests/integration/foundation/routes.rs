@@ -40,6 +40,7 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/amex/webview/start"),
     ("GET", "/api/amex/webview/status/{}"),
     ("POST", "/api/amex/webview/cancel/{}"),
+    ("GET", "/api/amex/webview/view/{}"),
     ("POST", "/api/revolut/webview/start"),
     ("GET", "/api/revolut/webview/status/{}"),
     ("POST", "/api/revolut/webview/cancel/{}"),
@@ -51,10 +52,18 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("PUT", "/api/admin/settings/sync-schedule"),
     ("PUT", "/api/admin/settings/bourso/proxy"),
     ("PUT", "/api/accounts/{}/pinned"),
+    ("POST", "/api/setup/import-archive"),
+    ("POST", "/api/admin/archive"),
     ("POST", "/api/yomoni/connect"),
     ("POST", "/api/yomoni/sync"),
     ("GET", "/api/yomoni/status"),
     ("DELETE", "/api/yomoni/connection"),
+    // The Bricks.co connector (#902), written after the Java backend.
+    ("POST", "/api/bricks/auth/initiate"),
+    ("POST", "/api/bricks/auth/complete"),
+    ("POST", "/api/bricks/sync"),
+    ("GET", "/api/bricks/status"),
+    ("DELETE", "/api/bricks/session"),
 ];
 
 /// Spring and axum share the {name} syntax; a regex constraint ({id:\d+}) and the variable name

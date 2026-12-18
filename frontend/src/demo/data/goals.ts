@@ -119,7 +119,7 @@ export const mockGoals: GoalProgress[] = [
   {
     id: 4,
     type: 'RECURRING_INVESTMENT',
-    name: 'DCA mensuel PEA',
+    name: 'Versement mensuel PEA',
     targetAmount: null,
     deadline: null,
     createdAt: `${monthStartFromToday(-20)}T09:00:00Z`,

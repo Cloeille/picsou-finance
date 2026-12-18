@@ -4,7 +4,11 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import de from '@/i18n/locales/de.json'
 import en from '@/i18n/locales/en.json'
+import es from '@/i18n/locales/es.json'
+import fr from '@/i18n/locales/fr.json'
+import { SUPPORTED_LOCALES } from '@/i18n/locales'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -152,6 +156,32 @@ describe('HelloGreeting', () => {
     expect(onFinish).toHaveBeenCalledTimes(1)
   })
 
+  it('says every greeting before the watchdog would cut the cycle short, at the default cadence', () => {
+    // Twelve greetings outlasted the 5 s watchdog, which ended the cycle halfway through.
+    stubReducedMotion(false)
+    const onFinish = vi.fn()
+    render(<HelloGreeting onFinish={onFinish} />)
+
+    const said: string[] = []
+    let elapsed = 0
+    while (!onFinish.mock.calls.length && elapsed < 5000) {
+      const word = screen.queryByRole('status')?.textContent
+      if (word && said.at(-1) !== word) said.push(word)
+      act(() => {
+        vi.advanceTimersByTime(50)
+      })
+      elapsed += 50
+    }
+    expect(said).toEqual(en.setup.greetings)
+    expect(elapsed).toBeLessThan(5000)
+  })
+
+  it('sets the greeting in the heading face, as the title that follows it', () => {
+    stubReducedMotion(true)
+    render(<HelloGreeting onFinish={vi.fn()} />)
+    expect(screen.getByText(en.setup.greetings[0])).toHaveClass('font-heading')
+  })
+
   it('falls back to normal greeting flow when window.matchMedia is unavailable', () => {
     vi.stubGlobal('matchMedia', undefined)
     const onFinish = vi.fn()
@@ -161,5 +191,22 @@ describe('HelloGreeting', () => {
     expect(screen.getByText(en.setup.greetings[0])).toBeInTheDocument()
     fireEvent.click(window)
     expect(onFinish).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('setup.greetings', () => {
+  const greetings: Record<string, string[]> = {
+    fr: fr.setup.greetings,
+    en: en.setup.greetings,
+    de: de.setup.greetings,
+    es: es.setup.greetings,
+  }
+
+  it('greets in the languages the app speaks, the reader\'s own first, then in the switcher\'s order', () => {
+    const own = SUPPORTED_LOCALES.map(({ code }) => greetings[code]?.[0])
+    expect(own).toEqual(['Bonjour', 'Hello', 'Hallo', 'Hola'])
+    SUPPORTED_LOCALES.forEach(({ code }, i) => {
+      expect(greetings[code]).toEqual([own[i], ...own.filter((_, j) => j !== i)])
+    })
   })
 })

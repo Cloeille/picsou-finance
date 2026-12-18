@@ -9,7 +9,8 @@ Safety rules, same as the BoursoBank sidecar:
   * every request but /health needs the shared key (`APP_SIDECAR_API_KEY`);
     the service refuses to start without one;
   * cookies, SAML payloads, authorization codes, tokens and authorize
-    parameters are never logged and never returned; the token stays in memory.
+    parameters are never logged. Only /complete and /accounts may return
+    sessionState to the backend for encryption. Bearers stay in memory.
 
 Error codes (JSON `{"detail": CODE}`):
   400 INVALID_SESSION_STATE   unusable request body or session state
@@ -25,13 +26,13 @@ Login (`/initiate`, `/complete`): 400 INVALID_REQUEST, 401 INVALID_CREDENTIALS,
                               the observed format
   Any other account that cannot be read is absent from `accounts` and listed in
   `unavailable` (`{externalId, kind, code}`). The deadline below still drops the whole
-  import (502 UPSTREAM_UNAVAILABLE).
+  import (502 UPSTREAM_UNAVAILABLE). After a verified cookie change, a collection
+  failure returns HTTP 200 with only sessionState and collectionError.
 """
 
-import asyncio
-
 import httpx
-from bpce import fetcher, login, per_client, replay
+from bpce import login, replay
+from bpce.accounts import AccountRead
 from bpce.site import ChainProfile, HomeLoanApp, PerApp, Site
 from fastapi import HTTPException, Request
 from picsou_sidecar import configure_logging, create_app
@@ -233,87 +234,10 @@ async def token_check(req: TokenCheckRequest) -> dict:
     return {"ok": True, "expiresIn": int(result.expires_in)}
 
 
-async def _fetch_once(session_state: str) -> dict:
-    token = await _token_cache.get(session_state, transport=_TRANSPORT)
-
-    async def loan_token() -> str:
-        # Second OAuth chain, minted only when the synthesis holds a loan.
-        result = await _token_cache.get(session_state, transport=_TRANSPORT, chain=LOAN_CHAIN)
-        return result.access_token
-
-    async def home_loan_token() -> str:
-        # Home-loan app chain on the BPCE authorization server, minted only for a home loan.
-        result = await _token_cache.get(
-            session_state,
-            transport=_TRANSPORT,
-            authorize_url=SITE.home_loan.authorize_url,
-            token_url=SITE.home_loan.token_url,
-            chain=HOME_LOAN_CHAIN,
-        )
-        return result.access_token
-
-    async def per_detail(contract_id: str, entity_code: str) -> dict:
-        # Third OAuth chain (insurer app), minted only when the synthesis holds a PER.
-        # The main token already proved the session alive, so a refusal here is
-        # PER-specific: one fresh PER token is tried, then only this PER is left out.
-        for attempt in (1, 2):
-            try:
-                per_token = await _token_cache.get(session_state, transport=_TRANSPORT, chain=PER_CHAIN)
-                return await per_client.fetch_per_detail(
-                    SITE,
-                    per_token.access_token,
-                    contract_id,
-                    entity_code=entity_code,
-                    routing_token=token.access_token,
-                    transport=_TRANSPORT,
-                )
-            except replay.SessionExpired:
-                _token_cache.evict(session_state, chain=PER_CHAIN)
-                if attempt == 2:
-                    raise replay.UpstreamError("PER token refused twice") from None
-        raise AssertionError("unreachable")
-
-    return await fetcher.fetch_import(
-        SITE,
-        token.access_token,
-        transport=_TRANSPORT,
-        loan_token=loan_token,
-        per_detail=per_detail,
-        home_loan_token=home_loan_token,
-    )
-
-
-async def _fetch_accounts(session_state: str) -> dict:
-    try:
-        return await _fetch_once(session_state)
-    except replay.SessionExpired:
-        # A cached token can be revoked before its expiry: drop both and replay once more.
-        # A second rejection (or a failed replay) means the session itself is dead.
-        _token_cache.evict(session_state)
-        _token_cache.evict(session_state, chain=LOAN_CHAIN)
-        _token_cache.evict(session_state, chain=HOME_LOAN_CHAIN)
-        _token_cache.evict(session_state, chain=PER_CHAIN)
-        return await _fetch_once(session_state)
+def _account_read(state: str) -> AccountRead:
+    return AccountRead(SITE, _token_cache, _TRANSPORT, state, ACCOUNTS_DEADLINE_SECONDS)
 
 
 @app.post("/accounts")
 async def accounts(req: AccountsRequest) -> dict:
-    try:
-        async with asyncio.timeout(ACCOUNTS_DEADLINE_SECONDS):
-            return await _fetch_accounts(req.sessionState)
-    except TimeoutError:
-        # Nothing partial is ever returned: the whole import is dropped.
-        log.warning("accounts deadline exceeded")
-        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from None
-    except replay.InvalidSessionState as exc:
-        raise HTTPException(status_code=400, detail=exc.code) from None
-    except replay.SessionExpired as exc:
-        raise HTTPException(status_code=401, detail=exc.code) from None
-    except fetcher.FetchError as exc:
-        raise HTTPException(status_code=502, detail=exc.code) from None
-    except replay.ReplayError:
-        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from None
-    except Exception:
-        # Type only: the message may embed session data or balances.
-        log.error("accounts failed unexpectedly")
-        raise HTTPException(status_code=500, detail="INTERNAL_ERROR") from None
+    return await _account_read(req.sessionState).run()

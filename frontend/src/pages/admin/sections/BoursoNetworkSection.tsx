@@ -1,16 +1,12 @@
 import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { CardHeader } from '@/components/shared/CardHeader'
 import { extractErrorMessage, getErrorStatus } from '@/lib/errors'
 import { useUpdateBoursoProxy } from '@/features/admin/hooks'
 import type { AdminBoursoNetworkSettings } from '@/features/admin/api'
@@ -41,11 +37,8 @@ export function BoursoNetworkSection({ settings }: { settings: AdminBoursoNetwor
   const trimmed = url.trim()
   const invalid = trimmed.length > 0 && proxyUrlError(trimmed)
   const serverInvalid = getErrorStatus(update.error) === 422
-  const serverError = update.error
-    ? serverInvalid
-      ? t('admin.boursoNetwork.invalid')
-      : extractErrorMessage(update.error)
-    : null
+  const fieldInvalid = invalid || serverInvalid
+  const serverError = update.error && !serverInvalid ? extractErrorMessage(update.error) : null
 
   function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -73,64 +66,54 @@ export function BoursoNetworkSection({ settings }: { settings: AdminBoursoNetwor
   }
 
   return (
-    <Card className="rounded-xl bg-card">
-      <CardHeader>
-        <CardTitle className="text-base font-semibold">{t('admin.boursoNetwork.title')}</CardTitle>
-        <CardDescription>{t('admin.boursoNetwork.description')}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={onSubmit} className="space-y-4" noValidate>
+    <Card padding={5}>
+      <CardHeader title={t('admin.boursoNetwork.title')} hint={t('admin.boursoNetwork.description')} />
+      <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
+        {settings.proxyConfigured && (
+          <Text type="supporting" color="secondary">
+            {t('admin.boursoNetwork.configured', { host: settings.proxyHost ?? '—' })}
+          </Text>
+        )}
+
+        <div className="sm:max-w-md">
+          <TextInput
+            label={t('admin.boursoNetwork.urlLabel')}
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            hasAutoCorrect={false}
+            hasSpellCheck={false}
+            value={url}
+            onChange={onChange}
+            placeholder={t('admin.boursoNetwork.urlPlaceholder')}
+            status={fieldInvalid ? { type: 'error', message: t('admin.boursoNetwork.invalid') } : undefined}
+            width="100%"
+          />
+        </div>
+
+        {serverError && (
+          <Banner status="error" title={t('common.error')} description={serverError} role="alert" />
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="submit"
+            variant="primary"
+            label={t('admin.boursoNetwork.save')}
+            isDisabled={update.isPending || !trimmed || invalid}
+            isLoading={update.isPending}
+          />
           {settings.proxyConfigured && (
-            <p className="text-sm text-muted-foreground">
-              {t('admin.boursoNetwork.configured', { host: settings.proxyHost ?? '—' })}
-            </p>
-          )}
-
-          <div className="space-y-2">
-            <Label htmlFor="bourso-proxy-url">{t('admin.boursoNetwork.urlLabel')}</Label>
-            <Input
-              id="bourso-proxy-url"
-              type="url"
-              inputMode="url"
-              autoComplete="off"
-              spellCheck={false}
-              value={url}
-              onChange={event => onChange(event.target.value)}
-              placeholder={t('admin.boursoNetwork.urlPlaceholder')}
-              maxLength={512}
-              aria-invalid={invalid || serverInvalid}
-              aria-describedby={invalid || serverInvalid ? 'bourso-proxy-url-error' : undefined}
+            <Button
+              type="button"
+              variant="secondary"
+              label={t('admin.boursoNetwork.clear')}
+              isDisabled={update.isPending}
+              onClick={onClear}
             />
-          </div>
-
-          {(invalid || serverInvalid) && (
-            <p id="bourso-proxy-url-error" role="alert" className="text-sm text-destructive">
-              {t('admin.boursoNetwork.invalid')}
-            </p>
           )}
-          {serverError && !serverInvalid && (
-            <p role="alert" className="text-sm text-destructive">
-              {serverError}
-            </p>
-          )}
-
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={update.isPending || !trimmed || invalid}>
-              {t('admin.boursoNetwork.save')}
-            </Button>
-            {settings.proxyConfigured && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={update.isPending}
-                onClick={onClear}
-              >
-                {t('admin.boursoNetwork.clear')}
-              </Button>
-            )}
-          </div>
-        </form>
-      </CardContent>
+        </div>
+      </form>
     </Card>
   )
 }

@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState } from "react"
-import { Warning, Lock, SignOut, ArrowsClockwise, ShieldCheck, User } from '@phosphor-icons/react'
+import { User } from '@phosphor-icons/react'
 import { useTranslation } from "react-i18next"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { Text } from "@astryxdesign/core/Text"
+import { ConnectorField, ConnectorNote, ConnectorSessionActions, ConnectorStatus, ConnectorSubmit } from "./ConnectorControls"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
-import { ReportConnectorIssueButton } from "@/components/sync/ReportConnectorIssueButton"
+import { ConnectorErrorCard } from "./ConnectorDiagnostic"
 import {
   useClearDegiroSession,
   useCompleteDegiroAuth,
@@ -79,79 +76,50 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
   }, [onConnected, connected])
 
   if (status.isLoading) {
-    return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+    return <Text type="supporting" color="secondary">{t("common.loading")}</Text>
   }
 
   return (
-    <div className="space-y-6">
-      <Card size="sm">
-        <CardContent>
-          <div className="flex flex-wrap items-center gap-3">
-            {connected ? (
-              <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                {t("sync.degiro.sessionActive")}
-              </Badge>
-            ) : needsReauth ? (
-              <Badge variant="secondary">
-                {t("sync.degiro.reauthRequired")}
-              </Badge>
-            ) : (
-              <Badge variant="outline">{t("sync.degiro.noSession")}</Badge>
-            )}
-            {status.data?.lastSyncedAt && (
-              <span className="text-sm text-muted-foreground">
-                {t("sync.degiro.lastSyncedAt")} {formatDate(status.data.lastSyncedAt)}
-              </span>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus
+        connected={connected}
+        activeLabel={t("sync.degiro.sessionActive")}
+        attention={!connected && needsReauth ? { label: t("sync.degiro.reauthRequired"), severity: "warning" } : undefined}
+        scope={t("sync.degiro.scope")}
+      >
+        {status.data?.lastSyncedAt && (
+          <ConnectorNote>{t("sync.degiro.lastSyncedAt")} {formatDate(status.data.lastSyncedAt)}</ConnectorNote>
+        )}
+      </ConnectorStatus>
 
       {visibleError && (
-        <Card size="sm" className="border-destructive/30">
-          <CardContent className="flex flex-wrap items-center gap-3">
-            <Warning className="size-5 shrink-0 text-destructive" />
-            <p className="min-w-0 flex-1 text-sm text-destructive">{visibleError}</p>
-            <ReportConnectorIssueButton connectorId="degiro" errorCode={visibleErrorCode} />
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setError(null)
-                setAuthState("IDLE")
-                setProcessId(null)
-                setTotpCode("")
-                if (statusError) void status.refetch()
-              }}
-            >
-              {t("common.retry")}
-            </Button>
-          </CardContent>
-        </Card>
+        <ConnectorErrorCard
+          message={visibleError}
+          code={visibleErrorCode}
+          connectorId="degiro"
+          onRetry={() => {
+            setError(null)
+            setAuthState("IDLE")
+            setProcessId(null)
+            setTotpCode("")
+            if (statusError) void status.refetch()
+          }}
+        />
       )}
 
       {connected && !needsReauth && (
-        <div className="flex flex-wrap gap-3">
-          <Button
-            onClick={() => {
-              setError(null)
-              sync.mutate(undefined, { onError: value => setError(formatError(value), extractTypedErrorCode(value)) })
-            }}
-            disabled={sync.isPending}
-          >
-            <ArrowsClockwise className={sync.isPending ? "animate-spin" : undefined} />
-            {t("sync.degiro.sync")}
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => setConfirmingDisconnect(true)}
-            disabled={logout.isPending}
-          >
-            <SignOut aria-hidden="true" />
-            {t("sync.degiro.clearSession")}
-          </Button>
-        </div>
+        <ConnectorSessionActions
+          translationPrefix="sync.degiro"
+          syncing={sync.isPending}
+          disconnecting={logout.isPending}
+          onSync={() => {
+            setError(null)
+            sync.mutate(undefined, {
+              onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
+            })
+          }}
+          onDisconnect={() => setConfirmingDisconnect(true)}
+        />
       )}
 
       <ConfirmDialog
@@ -183,7 +151,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
 
       {(!connected || needsReauth) && authState !== "AWAITING_TOTP" && (
         <form
-          className="space-y-4"
+          className="flex flex-col gap-4"
           onSubmit={event => {
             event.preventDefault()
             setError(null)
@@ -219,46 +187,21 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
             )
           }}
         >
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="degiro-panel-username">
-                  <User className="mr-1 inline-block size-4" />
-                  {t("sync.degiro.username")}
-                </Label>
-                <Input
-                  id="degiro-panel-username"
-                  autoComplete="username"
-                  value={username}
-                  onChange={event => setUsername(event.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="degiro-panel-password">
-                  <Lock className="mr-1 inline-block size-4" />
-                  {t("sync.degiro.password")}
-                </Label>
-                <Input
-                  id="degiro-panel-password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={event => setPassword(event.target.value)}
-                  required
-                />
-              </div>
-              <Button type="submit" disabled={initiate.isPending}>
-                {initiate.isPending && <ArrowsClockwise className="animate-spin" />}
-                {t("sync.degiro.connect")}
-              </Button>
-            </CardContent>
-          </Card>
+          <ConnectorField
+            id="degiro-panel-username" kind="login" icon={User} label={t("sync.degiro.username")}
+            value={username} onChange={setUsername}
+          />
+          <ConnectorField
+            id="degiro-panel-password" kind="password" label={t("sync.degiro.password")}
+            value={password} onChange={setPassword}
+          />
+          <ConnectorSubmit busy={initiate.isPending} label={t("sync.degiro.connect")} />
         </form>
       )}
 
       {authState === "AWAITING_TOTP" && (
         <form
+          className="flex flex-col gap-4"
           onSubmit={event => {
             event.preventDefault()
             if (!processId) return
@@ -284,30 +227,12 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
             )
           }}
         >
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <p className="text-sm text-muted-foreground">{t("sync.degiro.totpPrompt")}</p>
-              <div className="space-y-2">
-                <Label htmlFor="degiro-panel-totp">
-                  <ShieldCheck className="mr-1 inline-block size-4" />
-                  {t("sync.degiro.totpCode")}
-                </Label>
-                <Input
-                  id="degiro-panel-totp"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  value={totpCode}
-                  onChange={event => setTotpCode(event.target.value)}
-                  required
-                />
-              </div>
-              <Button type="submit" disabled={complete.isPending}>
-                {complete.isPending && <ArrowsClockwise className="animate-spin" />}
-                {t("sync.degiro.connect")}
-              </Button>
-            </CardContent>
-          </Card>
+          <Text type="supporting" color="secondary">{t("sync.degiro.totpPrompt")}</Text>
+          <ConnectorField
+            id="degiro-panel-totp" kind="otp" label={t("sync.degiro.totpCode")}
+            minLength={6} maxLength={6} value={totpCode} onChange={setTotpCode}
+          />
+          <ConnectorSubmit busy={complete.isPending} label={t("sync.degiro.connect")} />
         </form>
       )}
     </div>

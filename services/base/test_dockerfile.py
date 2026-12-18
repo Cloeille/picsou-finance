@@ -27,6 +27,24 @@ class SharedBaseRuntimeTest(unittest.TestCase):
         )
         self.assertIn(("python", "chromium"), stages)
 
+    def test_downloader_runs_on_the_builder_and_only_its_browsers_cross_stages(self):
+        dockerfile = Path(__file__).with_name("Dockerfile").read_text()
+        runtime = next(line.split()[1] for line in dockerfile.splitlines() if line.endswith(" AS python"))
+        start = "FROM --platform=${BUILDPLATFORM:-linux} " + runtime + " AS chromium-download"
+        self.assertIn(start, dockerfile)
+        stage = dockerfile.split(start)[1].split("\nFROM ")[0]
+        self.assertIn("ARG TARGETARCH", stage)
+        self.assertIn("requirements-chromium.txt", stage)
+        self.assertIn("libatomic1", stage)
+        self.assertIn('arch="${TARGETARCH:-$(dpkg --print-architecture)}"', stage)
+        self.assertIn('chromium_target.py platform "$arch"', stage)
+        command = 'PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="$platform" playwright install chromium'
+        self.assertIn(command, stage)
+        self.assertIn('chromium_target.py verify "$arch"', stage.split(command)[1])
+        target = dockerfile.split("FROM python AS chromium")[1].split("\nFROM ")[0]
+        self.assertIn("COPY --from=chromium-download /opt/playwright-browsers /opt/playwright-browsers", target)
+        self.assertNotIn("playwright install", target)
+
     def test_chromium_target_installs_the_driver_node_runtime(self):
         # The Node.js binary in the Playwright driver (1.65.1 and later) links
         # libatomic.so.1, which the slim image lacks: without it the

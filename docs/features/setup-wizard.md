@@ -1,6 +1,6 @@
 # Feature: First-launch Setup Wizard
 
-> Last updated: 2026-11-30 (keep `/setup/done` mounted in `SetupOnly` until leaving; fix `HelloGreeting` under `prefers-reduced-motion`)
+> Last updated: 2026-12-17 (screens redesigned in Astryx)
 
 ## Context
 
@@ -26,6 +26,24 @@ The bootstrap runs on two levels.
 `SetupFilter` short-circuits every non-setup request with `503 setup_required` before
 setup is complete, and with `410 Gone` after — so a stale browser tab can never re-POST
 admin creation.
+
+### Restoring an archive from the first screen
+
+On a fresh instance (setup not complete, no account), the welcome screen can restore an encrypted
+archive made by `picsou export-archive` or by Settings instead of creating an account:
+`POST /api/setup/import-archive` stages it and the server restarts to apply it. While that is
+pending, `GET /api/setup/status` returns `archiveImport: {"state": "pending"}`, then, once the
+server is back, `done` (with counts) or `failed` (with a `code`). A failed import keeps the
+existing data and the setup state as they were. Usually that is the first screen. If another
+request created an account after the archive was staged, the start rejects the import
+(`TARGET_NOT_EMPTY`), keeps that account, and setup stays where it had advanced to. Details:
+[docker-desktop-archive.md](./docker-desktop-archive.md). On PostgreSQL it needs `PICSOU_SECRETS_DIR`, and a `CRYPTO_ENCRYPTION_KEY` in the environment blocks it.
+
+In the UI, the entry point is a ghost button, "J'ai déjà des données Picsou", under the primary action
+of the first screen: `DesktopWelcomeStep` on desktop and `SetupStepIntro` on Docker. Both render
+`ImportArchiveEntry`, which opens the shared `ImportArchiveDialog` (file, passphrase, upload
+progress, restart wait, then a message for `done` or `failed`). It is shown only while
+`state === PENDING_ADMIN` and hidden in demo mode; `done` sends the user to `/login`.
 
 ### SSO admin step
 
@@ -53,6 +71,32 @@ password form:
 
 The Done screen has no stashed password for an SSO admin, so it probes the session the callback
 opened (`POST /api/auth/refresh`) instead of logging in. See [sso-login.md](./sso-login.md).
+
+### Screens
+
+Every step opens with `SetupHeader` (a centred title, one or two sentences under it) and is built
+from Astryx components: `TextInput`, `Switch`, `CheckboxInput`, `Banner`, `Button`, and a full-width
+stack of buttons, primary first. Forms say nothing until the first press of their button, then
+say under each field what blocks, put the focus on the first such field, and send nothing; the
+button is never disabled for a missing value, only held (`isLoading`) while a request runs.
+
+- **Security.** One field per allowed address, prefilled with the page's own origin, with a
+  button to add one and one to remove each. Addresses are normalised and deduplicated before
+  they are sent (`toOrigin`, shared with Administration). Secure cookies are a switch, on by
+  default only over HTTPS, with the same warning as Administration for plain HTTP.
+- **Integrations.** A search field and a scrolling `TabList` of service types filter one grid of
+  `SelectableCard`s; a search that matches nothing offers to show every service again. The line
+  under the grid counts the ticked services, and the primary button reads "Passer cette étape"
+  while none is ticked.
+- **Services that need no setup now** (BNP Paribas, Trade Republic, Revolut, Finary, Bourse
+  Direct, Fortuneo, La Banque Postale) share `AcknowledgeStep`: the service's logo and name, what
+  happens after setup, and two buttons. The acknowledgement is best effort except for Fortuneo
+  and La Banque Postale, whose step stays put and says why when it fails.
+- **BoursoBank** checks its connector on arrival and says in a banner whether it answers; a
+  connector down without a hint from the server still gets ours. **Crypto** prepares the
+  encryption key on arrival and names where it comes from.
+- **Done.** A failed `POST /api/setup/complete` is a screen of its own with the server's reason
+  and a retry, without confetti and without probing the session.
 
 ### Key files
 
@@ -86,15 +130,19 @@ Backend:
 
 Frontend:
 - `frontend/src/pages/setup/SetupLayout.tsx` — the centered hero layout, top progress
-  bar, language switcher, step pill, font preload.
-- `frontend/src/pages/setup/HelloGreeting.tsx` — 12-greeting multilingual opener in
-  Homemade Apple font, `prefers-reduced-motion` aware.
+  bar, language switcher, step pill.
+- `frontend/src/pages/setup/HelloGreeting.tsx` — the opener: "Bonjour", "Hello", "Hallo" and
+  "Hola", one per language the app speaks, the reader's own first, in the heading face (Libre
+  Franklin, as the title after it); `prefers-reduced-motion` aware.
 - `frontend/src/pages/setup/SetupStep{Intro,Admin,Security,Integrations,Complete}.tsx`
   — the main-line steps; `SetupAdminSso.tsx` is the admin step's SSO mode.
 - `frontend/src/pages/setup/integrations/SetupStepEnableBanking.tsx` + 5 substep
   components under `enablebanking/` — the guided EB flow.
-- `frontend/src/pages/setup/integrations/SetupStep{BoursoBank,BourseDirect,TradeRepublic,Finary,Crypto}.tsx`
-  — the other integration substeps.
+- `frontend/src/pages/setup/integrations/SetupStep{BoursoBank,Crypto}.tsx` — the steps that check
+  something on arrival; `AcknowledgeStep.tsx` and its one-line wrappers
+  (`SetupStep{Bnp,BourseDirect,TradeRepublic,Revolut,Finary,Fortuneo,Lbp}.tsx`) — the others.
+- `frontend/src/pages/setup/components/Import{ArchiveEntry,ArchiveDialog}.tsx` — the archive import
+  from the first screen.
 - `frontend/src/features/setup/{api,hooks,schemas,guards}.tsx` — dedicated axios
   client (no 401 interceptor), react-query hooks, zod schemas, route guards.
 - `frontend/src/stores/setup-flow-store.ts` — Zustand (persisted to sessionStorage) for
@@ -135,8 +183,16 @@ Done → POST /api/setup/complete → auto-login (or session probe after SSO) �
 
 ### Enable Banking registration and key import
 
-The wizard keeps five substeps. Registration guidance appears before the Application ID
-and key import forms:
+Upgrading the RSA library leaves the stored PKCS#8 key in place. The wizard derives the
+public key from that file when it exists. Both the connection test and the sync connector
+sign with the same validated RSA key, including older two-prime keys whose factors
+differ in bit length. New server-generated keys use the operating
+system's random number generator and retain the RSA-2048 format.
+
+The wizard keeps five substeps, framed by `EBSubstepShell`: the step count, a bar that fills
+with it, and "Passer Enable Banking", which changes nothing on the server. Each step replaces the
+page in place, so moving on scrolls back to the top and puts the focus on the new title.
+Registration guidance appears before the Application ID and key forms:
 
 1. Explain Enable Banking. The sign-in page accepts an email address and sends a one-time
    link. It creates the account on first sign-in.
@@ -149,19 +205,22 @@ and key import forms:
    is the commercial path. Restricted mode permits only accounts linked in the Control Panel.
    Link another bank's accounts there before adding it in Picsou later.
 3. Enter the Application ID. The downloaded filename without `.pem` contains the same ID.
-4. Import the downloaded private key. Import is the default mode. Server key generation
-   remains an advanced option and requires an explicit action. Entering the step or changing
-   modes never generates a key. A server public key is not a certificate. If registration
-   asks for a certificate, use Enable Banking's default browser generation and import its PEM.
+4. The application's key, worded and laid out as in Administration. Choosing the downloaded
+   file imports it at once. "Advanced" holds pasting its content and having the server make a
+   key whose public part (`EnableBankingPublicKey`, shared with Administration) is registered at
+   Enable Banking. Entering the step never makes a key. A server public key is not a
+   certificate. If registration asks for a certificate, use Enable Banking's default browser
+   generation and import its PEM.
 5. Test the configuration. Success names Enable Banking and waits for **Continue** before
    opening the next selected integration. The confirmation explains that connecting accounts
    in Picsou happens after setup. The configuration test does not import bank accounts.
 
-The draft stores a `keyPair` containing its mode and public PEM together. Returning to the
-key step restores the matching mode. Older drafts without this metadata require key setup
-again. Switching modes clears the draft result, so a generated key cannot appear as an
-import success. The private PEM stays in component memory and is cleared after import.
-Transport failures use the shared translated error formatter.
+The draft stores a `keyPair` containing how the key came (`import` or `generate`) and its public
+PEM. Returning to the key step shows an imported key as imported, and reopens "Advanced" on a
+key made here with its public part. Older drafts without this metadata ask for the key again:
+Continue without a key says so under the file field. A key made here is never shown as an
+imported one. The private PEM stays in component memory and is cleared after import. Transport
+failures use the shared translated error formatter.
 
 This change retains the existing step order. A separate activation substep or a combined
 Application ID and PEM form remains possible follow-up work.
@@ -177,7 +236,7 @@ Application ID and PEM form remains possible follow-up work.
 | Pure-CSS confetti | Zero new dep, gzip-free celebration, trivial `prefers-reduced-motion` guard. | `canvas-confetti` (~7kB, yet another supply-chain concern). |
 | Dedicated axios client for `/api/setup/*` | The main `api` instance has a 401 → refresh → `/login` interceptor that would bounce unauthenticated wizard calls. | Sharing the main client and special-casing 401 (fragile). |
 | Idempotent EB keypair | Re-generating the public PEM from an existing private key never invalidates what the user already uploaded to Enable Banking. | Overwriting on every call (silent data loss). |
-| Self-hosted Homemade Apple font | Picsou never phones home to fonts.googleapis.com. | Google Fonts CDN link (exfils user IP + user-agent on every fresh install). |
+| Greeting in the heading face, in the app's four languages | One type family everywhere (DESIGN.md's Two-Family Rule), no extra font to ship, and only languages the app can then be used in. | A handwritten face (Homemade Apple, never committed: browsers drew a system cursive instead) and twelve greetings, eight in languages Picsou does not offer. |
 | Spring-level CSP + security headers | Spring serves `index.html` too, so one header customizer covers the SPA, the API and the authorization server ([ADR](../decisions/2026-11-03-spring-serves-the-spa.md)). | nginx-level headers (a second copy to keep in sync, and missing on direct backend access). |
 
 ## Gotchas / Pitfalls
@@ -228,11 +287,10 @@ Application ID and PEM form remains possible follow-up work.
   and then a centred spinner. Step fallbacks inside the wizard frame stay `null`. The
   dashboard `LoadingSkeleton` must not be used there; it flashes dashboard-shaped grey
   placeholders before the wizard appears.
-- **Setup form scale is intentionally consistent.** Wizard steps use `max-w-2xl`,
-  `h-10` inputs / primary CTAs, rounded field controls, and no decorative uppercase
-  surtitles. Multiple primary choices in a wizard step should stack vertically instead
-  of sitting side-by-side. New wizard form steps should keep that scale unless the page
-  has a distinct reason.
+- **Setup form scale is intentionally consistent.** Single-column steps are `max-w-md`
+  (Enable Banking `max-w-xl`, for its checklist), open with `SetupHeader`, and stack their
+  buttons full width, primary first, with no decorative uppercase surtitles. New wizard steps
+  should keep that frame unless the page has a distinct reason.
 - **`SetupFilter` must anchor its `addFilterBefore(...)` to a Spring-Security-registered
   filter class (e.g. `UsernamePasswordAuthenticationFilter`), not to a custom one like
   `JwtAuthenticationFilter`.** Passing a custom class as the anchor throws
@@ -251,10 +309,11 @@ future work):
 - Full keyboard traversal works on every step (Tab / Shift+Tab / Enter / Space / Esc).
 - The admin password field includes a keyboard-focusable visibility toggle with a
   translated `aria-label`; toggling it only changes the input type (`password`/`text`).
-- `role="switch"` on the `IntegrationCard` with `aria-checked`; the whole card is the
-  hit target.
-- `aria-live="polite"` on the greeting announcer, the integrations-selected counter,
-  and the EB test result card.
+- Each `IntegrationCard` is an Astryx `SelectableCard`: a checkbox named after the service,
+  the whole card being the hit target.
+- `aria-live="polite"` on the greeting announcer and the integrations-selected counter;
+  outcomes (BoursoBank, crypto key, Enable Banking test) are banners with `role="status"`
+  or `role="alert"`.
 - `prefers-reduced-motion` honored by: HelloGreeting (collapses to a static render),
   step transitions (`animate-setup-slide-in` → no-op), confetti (pieces hidden).
 - Focus styling uses the global `:focus-visible` ring from `index.css`.
@@ -316,7 +375,7 @@ It stays `picsou`, which matches the PostgreSQL container in
 
 The wizard makes zero outbound requests on first load:
 
-- Homemade Apple is bundled under `frontend/public/fonts/` — no Google Fonts CDN hit.
+- Its only faces are the app's own bundled fonts — no Google Fonts CDN hit.
 - No analytics, no telemetry, no Sentry-style error reporter. Opt-in telemetry
   ([telemetry.md](./telemetry.md)) is never active before an admin consents, and the
   wizard runs before any admin exists.
@@ -347,8 +406,12 @@ The wizard makes zero outbound requests on first load:
 failure modes are better exercised at the controller boundary.
 
 `frontend/src/pages/setup/integrations/enablebanking/EnableBankingSetup.test.tsx` covers
-registration guidance, email-link sign-in, import by default, explicit generation, mode
-changes, pending imports, credential transport errors, and the success-to-Revolut transition.
+registration guidance, email-link sign-in, the move to the next step's title, the per-field
+errors of the ID step, importing a chosen or pasted key, explicit generation, old drafts,
+pending imports, transport errors, and the success-to-Revolut transition.
+`SetupStepSecurity.test.tsx`, `SetupStepIntegrations.test.tsx` and
+`integrations/SetupStepServiceChecks.test.tsx` cover the address list, the service filters and
+count, and the BoursoBank and crypto checks.
 It renders the components with real setup hooks and synthetic responses from the setup API.
 `SetupStepAdmin.test.tsx` and `SetupStepComplete.test.tsx` cover the SSO mode, the
 misconfiguration notice, the session-probe fallback, and `/setup/done` completion

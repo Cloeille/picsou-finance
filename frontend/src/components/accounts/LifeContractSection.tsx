@@ -1,7 +1,9 @@
-import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@astryxdesign/core/Card'
+import { Heading } from '@astryxdesign/core/Heading'
+import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { useWidthTier } from '@/hooks/use-width-tier'
 import { formatLocalDate, localeFromLanguage } from '@/lib/utils'
 import type { Account, RecurringCadence } from '@/types/api'
 
@@ -30,16 +32,6 @@ function anniversary(date: string, years: number): string | null {
   return `${year}-${m[2]}-${day}`
 }
 
-/** One label/value pair of the contract's definition list. */
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="font-medium tabular-nums text-foreground">{children}</dd>
-    </div>
-  )
-}
-
 /**
  * The contract-level figures an insurer reports for an assurance-vie. The gain is not repeated
  * here: the page's portfolio performance already shows it against the same net invested amount
@@ -49,6 +41,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 export function LifeContractSection({ account }: { account: Account }) {
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
+  const [measure, tier] = useWidthTier<HTMLDivElement>()
   const contract = account.contract
   if (!contract) return null
 
@@ -60,32 +53,30 @@ export function LifeContractSection({ account }: { account: Account }) {
     : null
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">{t('accounts.lifeContract.title')}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <dl className="grid grid-cols-2 gap-4 text-sm">
-          {openedAt && (
-            <Row label={t('accounts.lifeContract.openedAt')}>{formatLocalDate(openedAt, locale)}</Row>
-          )}
-          {taxDate && (
-            <Row label={t('accounts.lifeContract.taxAdvantageFrom')}>{formatLocalDate(taxDate, locale)}</Row>
-          )}
-          {contract.paidInEur != null && (
-            <Row label={t('accounts.lifeContract.paidIn')}><CurrencyDisplay value={contract.paidInEur} /></Row>
-          )}
-          {net != null && (
-            <Row label={t('accounts.lifeContract.netInvested')}><CurrencyDisplay value={net} /></Row>
-          )}
-          {schedule && (
-            <Row label={t('accounts.lifeContract.scheduledPayment')}>
-              <CurrencyDisplay value={schedule.amount} />
-              {t(CADENCE_SUFFIX_KEY[schedule.cadence])}
-            </Row>
-          )}
-        </dl>
-      </CardContent>
+    // Laid out as the other facts of an account page (a loan, an SCPI): two columns on a phone,
+    // three from a tablet, each label above its value.
+    <Card padding={5}>
+      <Heading level={2}>{t('accounts.lifeContract.title')}</Heading>
+      <MetadataList ref={measure} columns={tier === 'narrow' ? 2 : 3} className="mt-4">
+        {openedAt && (
+          <MetadataListItem label={t('accounts.lifeContract.openedAt')}>{formatLocalDate(openedAt, locale)}</MetadataListItem>
+        )}
+        {taxDate && (
+          <MetadataListItem label={t('accounts.lifeContract.taxAdvantageFrom')}>{formatLocalDate(taxDate, locale)}</MetadataListItem>
+        )}
+        {contract.paidInEur != null && (
+          <MetadataListItem label={t('accounts.lifeContract.paidIn')}><CurrencyDisplay value={contract.paidInEur} /></MetadataListItem>
+        )}
+        {net != null && (
+          <MetadataListItem label={t('accounts.lifeContract.netInvested')}><CurrencyDisplay value={net} /></MetadataListItem>
+        )}
+        {schedule && (
+          <MetadataListItem label={t('accounts.lifeContract.scheduledPayment')}>
+            <CurrencyDisplay value={schedule.amount} />
+            {t(CADENCE_SUFFIX_KEY[schedule.cadence])}
+          </MetadataListItem>
+        )}
+      </MetadataList>
     </Card>
   )
 }

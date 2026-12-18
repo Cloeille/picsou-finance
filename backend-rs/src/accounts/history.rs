@@ -77,6 +77,9 @@ pub struct PnlResponse {
     pub range_pnl: Option<Decimal>,
     #[serde(with = "jdecimal::option")]
     pub range_pnl_percent: Option<Decimal>,
+    /// Insurer contracts left out of `invested` and `pnl` because their cost basis is unknown.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub excluded_account_ids: Vec<i64>,
 }
 
 const HUNDRED: Decimal = Decimal::from_parts(100, 0, 0, false, 0);
@@ -129,57 +132,28 @@ fn has_complete_cost_basis(account: &Account, lines: &[AccountHolding]) -> bool 
         })
 }
 
-struct ForwardFill {
-    dates: BTreeSet<NaiveDate>,
-    balance: HashMap<i64, BTreeMap<NaiveDate, Decimal>>,
-    invested: HashMap<i64, BTreeMap<NaiveDate, Decimal>>,
-}
-
-async fn forward_fill(
+/// Each snapshot changes the balance and cost basis together. Walk the changes by date so
+/// sparse accounts carry both values forward without a pair of tree lookups for every point.
+async fn history_changes(
     conn: &mut DbHandle<'_>,
     from: NaiveDate,
     list: &[Account],
-) -> sqlx::Result<ForwardFill> {
+) -> sqlx::Result<BTreeMap<NaiveDate, Vec<snapshots::SnapshotPoint>>> {
     let ids: Vec<i64> = list.iter().map(|a| a.id).collect();
-    let mut fill = ForwardFill {
-        dates: BTreeSet::new(),
-        balance: HashMap::new(),
-        invested: HashMap::new(),
-    };
+    let mut changes = BTreeMap::new();
     for row in snapshots::forward_fill_data(&mut *conn, from, Some(&ids)).await? {
-        fill.balance
-            .entry(row.account_id)
-            .or_default()
-            .insert(row.date, column(row.balance, 8));
-        fill.invested
-            .entry(row.account_id)
-            .or_default()
-            .insert(row.date, column(row.invested_amount, 8));
-        fill.dates.insert(row.date);
+        changes.entry(row.date).or_insert_with(Vec::new).push(row);
     }
-    // An insurer contract is observed rarely: its last statement before the window carries in.
-    for account in list.iter().filter(|a| providers::is_insurer_contract(a)) {
-        let Some(day_before) = from.pred_opt() else {
-            continue;
-        };
-        if let Some(s) =
-            snapshots::find_latest_on_or_before(&mut *conn, account.id, day_before, None).await?
-        {
-            fill.balance
-                .entry(account.id)
-                .or_default()
-                .insert(s.date, column(s.balance, 8));
-            fill.invested
-                .entry(account.id)
-                .or_default()
-                .insert(s.date, column(s.invested_amount, 8));
-        }
+    // Only an insurer's last statement can seed the window. It adds no date to the chart.
+    let insurer_ids: Vec<_> = list
+        .iter()
+        .filter(|a| providers::is_insurer_contract(a))
+        .map(|a| a.id)
+        .collect();
+    for row in snapshots::latest_before(&mut *conn, &insurer_ids, from).await? {
+        changes.entry(row.date).or_default().push(row);
     }
-    Ok(fill)
-}
-
-fn floor<K: Ord + Copy, V: Copy>(map: Option<&BTreeMap<K, V>>, key: K) -> Option<V> {
-    map.and_then(|m| m.range(..=key).next_back().map(|(_, v)| *v))
+    Ok(changes)
 }
 
 /// buildHistory.
@@ -238,7 +212,7 @@ pub(crate) async fn build_history_preloaded(
     }
     let today = state.clock.today();
     let from = minus_months(today, months);
-    let fill = forward_fill(&mut *conn, from, list).await?;
+    let changes = history_changes(&mut *conn, from, list).await?;
     let per_ids: HashSet<i64> = list
         .iter()
         .filter(|a| providers::is_insurer_contract(a) && share_of(shares, a.id) > Decimal::ZERO)
@@ -256,8 +230,18 @@ pub(crate) async fn build_history_preloaded(
         }
     }
 
-    let mut result = Vec::new();
-    for &date in &fill.dates {
+    let mut latest = HashMap::with_capacity(list.len());
+    let mut result = Vec::with_capacity(changes.len() + 1);
+    for (date, rows) in changes {
+        for row in rows {
+            let share = share_of(shares, row.account_id);
+            let balance = access::weigh(column(row.balance, 8), share);
+            let invested = access::weigh(column(row.invested_amount, 8), share);
+            latest.insert(row.account_id, (balance, invested));
+        }
+        if date < from {
+            continue;
+        }
         let mut agg_total = Decimal::ZERO;
         let mut agg_invested = Decimal::ZERO;
         let mut agg_pnl = Decimal::ZERO;
@@ -268,23 +252,20 @@ pub(crate) async fn build_history_preloaded(
             let is_loan = account.account_type == AccountType::Loan;
             let flat = account.account_type.is_liability()
                 || account.account_type == AccountType::PeerLoan;
-            let bal = floor(fill.balance.get(&id), date);
-            let inv = floor(fill.invested.get(&id), date);
-            if per_ids.contains(&id) && bal.is_none() {
+            let amounts = latest.get(&id);
+            if amounts.is_none() && per_ids.contains(&id) {
                 unknown = true;
                 continue;
             }
-            let raw = weigh(bal.unwrap_or(Decimal::ZERO), shares, id);
+            let (raw, basis) = amounts.copied().unwrap_or_default();
             let total = if is_loan { -raw } else { raw };
             agg_total = add(agg_total, total);
-            let unknown_account =
-                unknown_basis.contains(&id) || (per_ids.contains(&id) && inv.is_none());
             let invested = if flat {
                 Some(Decimal::ZERO)
-            } else if unknown_account {
+            } else if unknown_basis.contains(&id) {
                 None
             } else {
-                Some(inv.map_or(raw, |v| weigh(v, shares, id)))
+                Some(basis)
             };
             match invested {
                 None => unknown = true,
@@ -726,6 +707,7 @@ pub async fn get_pnl(
         value_at_from: None,
         range_pnl: None,
         range_pnl_percent: None,
+        excluded_account_ids: Vec::new(),
     };
     if list.is_empty() {
         return Ok(axum::Json(empty(Decimal::ZERO)));
@@ -739,7 +721,10 @@ pub async fn get_pnl(
     let mut live_invested = Decimal::ZERO;
     let mut live_value = Decimal::ZERO;
     let mut range_holdings: Vec<(&Account, &AccountHolding)> = Vec::new();
-    let mut unknown_basis = false;
+    // An insurer contract without a cost basis leaves value and cost alike, so the rest of the
+    // selection keeps its P&L; there is none only when no holding is left to measure.
+    let mut excluded_account_ids = Vec::new();
+    let mut measured_holdings = false;
     for account in &list {
         let lines = batch
             .holdings
@@ -761,8 +746,10 @@ pub async fn get_pnl(
                 && share_of(&shares, account.id) > Decimal::ZERO
                 && !has_complete_cost_basis(account, lines)
             {
-                unknown_basis = true;
+                excluded_account_ids.push(account.id);
             } else {
+                measured_holdings |=
+                    !lines.is_empty() && share_of(&shares, account.id) > Decimal::ZERO;
                 live_value = add(live_value, live);
                 live_invested = add(live_invested, weigh(v.invested_eur, &shares, account.id));
             }
@@ -791,8 +778,10 @@ pub async fn get_pnl(
         value_at_from: None,
         range_pnl: None,
         range_pnl_percent: None,
+        excluded_account_ids,
     };
-    if unknown_basis {
+    let unmeasured = !response.excluded_account_ids.is_empty() && !measured_holdings;
+    if unmeasured {
         response.invested = None;
         response.pnl = None;
         response.pnl_percent = None;
@@ -800,7 +789,7 @@ pub async fn get_pnl(
     let Some(from_date) = from_date else {
         return Ok(axum::Json(response));
     };
-    if range_holdings.is_empty() || unknown_basis {
+    if range_holdings.is_empty() {
         return Ok(axum::Json(response));
     }
 

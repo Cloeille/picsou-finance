@@ -2524,6 +2524,53 @@ async fn identity_selector_and_profile_notice_flows() {
 }
 
 #[tokio::test]
+async fn home_outages_keep_the_session_and_only_flag_repeatable_reads() {
+    use picsou::connectors::sidecar::SidecarHttp;
+
+    let server = MockServer::start().await;
+    let client = SidecarHttp::with_native(Arc::new(bourso_for_server(&server)), "BoursoBank");
+    let body = json!({ "sessionState": valid_session_state("127.0.0.1") });
+    for (response, retry) in [
+        (ResponseTemplate::new(503), true),
+        (ResponseTemplate::new(502), true),
+        (ResponseTemplate::new(504), true),
+        (
+            ResponseTemplate::new(503).insert_header("Retry-After", "90"),
+            false,
+        ),
+        (ResponseTemplate::new(408), false),
+        (ResponseTemplate::new(429), false),
+        (ResponseTemplate::new(500), false),
+    ] {
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/"))
+            .respond_with(response.set_body_string("<html>Unavailable</html>"))
+            .mount(&server)
+            .await;
+        let result = client
+            .send(
+                Method::POST,
+                "/accounts",
+                Some(&body),
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.status, StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            result.json::<Value>().unwrap()["detail"],
+            "UPSTREAM_UNAVAILABLE"
+        );
+        assert_eq!(
+            result.headers.contains_key("X-Picsou-Upstream-Transient"),
+            retry
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn history_deadline_pagination_cap_and_session_expiry() {
     let state = valid_session_state("127.0.0.1");
 

@@ -53,6 +53,19 @@ describe('NatixisPanel', () => {
     apiGet.mockResolvedValue({ data: NO_SESSION })
   })
 
+  it('submits the full twelve-digit code, including leading zeroes', async () => {
+    apiPost.mockResolvedValueOnce({ data: { processId: 'p1', mfaRequired: true, mfaType: 'SMS' } })
+      .mockResolvedValueOnce({ data: { ...NO_SESSION, isActive: true, syncStatus: 'QUEUED' } })
+    renderPanel()
+    const code = await reachSmsCode()
+    expect(code).toHaveAttribute('maxlength', '12')
+    fireEvent.change(code, { target: { value: '001234567890' } })
+    fireEvent.click(screen.getByRole('button', { name: 'sync.natixis.validate' }))
+    await waitFor(() => expect(apiPost).toHaveBeenLastCalledWith('/natixis/auth/complete', {
+      processId: 'p1', code: '001234567890',
+    }))
+  })
+
   /** The sidecar keeps the attempt after a wrong SMS code: the saver types it again. */
   it('stays on the code form with the same attempt after a wrong SMS code', async () => {
     apiPost.mockImplementation((url: string, body: { code?: string }) => {
@@ -93,7 +106,7 @@ describe('NatixisPanel', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'sync.natixis.sync' }))
 
     const running = await screen.findByRole('button', { name: 'sync.natixis.syncing' })
-    expect(running).toBeDisabled()
+    expect(running).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('drops the attempt on any other second-factor error', async () => {
@@ -125,8 +138,9 @@ describe('NatixisPanel', () => {
 
     fireEvent.change(await screen.findByLabelText('sync.natixis.login'), { target: { value: 'saver' } })
     fireEvent.change(screen.getByLabelText('sync.natixis.password'), { target: { value: 'pw' } })
-    fireEvent.change(screen.getByLabelText('sync.natixis.companyNumber'), { target: { value: '42 0001abc' } })
-    expect(screen.getByLabelText('sync.natixis.companyNumber')).toHaveValue('420001')
+    // An optional field says so after its label, hence the pattern.
+    fireEvent.change(screen.getByLabelText(/^sync\.natixis\.companyNumber/), { target: { value: '42 0001abc' } })
+    expect(screen.getByLabelText(/^sync\.natixis\.companyNumber/)).toHaveValue('420001')
     fireEvent.click(screen.getByRole('button', { name: 'sync.natixis.connect' }))
 
     await screen.findByLabelText('sync.natixis.otpCode')

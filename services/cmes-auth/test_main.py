@@ -398,13 +398,14 @@ class FlowTest(unittest.TestCase):
 
     def test_an_unavailable_dashboard_fails_the_read_rather_than_renaming_the_accounts(self):
         self.session = self.confirm()
-        for status in (408, 503):
+        for status in (408, 429, 503):
             with self.subTest(status=status):
                 self.site.dashboard = status
 
                 response = self.client.post("/positions", json={"sessionState": self.session}, headers=HEADERS)
 
                 self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}))
+                self.assertEqual("X-Picsou-Upstream-Transient" in response.headers, status == 503)
 
     def test_labels_that_slug_alike_keep_distinct_ids(self):
         self.session = self.confirm()

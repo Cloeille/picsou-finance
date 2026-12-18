@@ -1,6 +1,6 @@
 # Feature: Logos on Account Cards
 
-> Last updated: 2026-11-06
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -43,7 +43,8 @@ The backfill is bounded to a single attempt per requisition via `Requisition.log
 A hand-entered account has no connector behind it, so the only thing that can identify its bank
 is the name in its form. `BankPicker` (`frontend/src/components/shared/BankPicker.tsx`) turns that
 field into free text that also searches the institution catalog as you type, reusing the same
-`useSearchInstitutions` hook and `BankCountrySelect` as the bank wizard.
+`useSearchInstitutions` hook as the bank wizard and the countries of `useBankCountryOptions`, the
+hook behind its `BankCountrySelect`.
 
 1. Picking a bank from the list sets the form's `provider` to the institution's **name** and
    remembers its **id** (`"BankName::FR::personal"`). Typing after a pick clears that id — the
@@ -99,7 +100,7 @@ Nothing is written to the database and no backend change was needed: an existing
 `account.logo_key` (V75, `VARCHAR(32)`, nullable) holds the key of a bundled asset, resolved by `logoKeyUrl()` against `LOGO_KEYS` in the same frontend module. Two keys exist: `blockchain` (a generic on-chain wallet mark) and `ledger`.
 
 - **Seeded, not derived.** `WalletSyncService.DEFAULT_LOGO_KEY` (`"blockchain"`) is written when a wallet's account is *created*, and never again — `resolveAccount()` only refreshes balance, `lastSyncedAt` and ticker on an account it finds, so a user's later choice survives every scheduled sync. V75 backfills the wallets that predate the column by joining `wallet_address` on the `wallet_<chain>_<id>` external id, guarded on `logo_key IS NULL` so a replayed migration can't reset a Ledger.
-- **Changed from the account form.** `LogoPicker` (`frontend/src/components/shared/LogoPicker.tsx`) sits under `ColorPicker` in `AccountForm` and offers the keys in `WALLET_LOGO_CHOICES`. It renders only when the account being edited already has a key — which is exactly the on-chain wallets, since nothing else is created with one and the picker only ever swaps one key for another. That is also why no "no logo" option is offered: a wallet always shows one of the two, and there is nothing to undo.
+- **Changed from the account form.** `LogoPicker` (`frontend/src/components/shared/LogoPicker.tsx`) sits at the end of `AccountForm` and offers the keys in `WALLET_LOGO_CHOICES`. It renders only when the account being edited already has a key — which is exactly the on-chain wallets, since nothing else is created with one and the picker only ever swaps one key for another. That is also why no "no logo" option is offered: a wallet always shows one of the two, and there is nothing to undo.
 - **Opaque to the backend.** `AccountRequest.logoKey` is validated as a lowercase slug (`^[a-z0-9-]{1,32}$`), not against a list of known keys — the assets live in the frontend, so a fixed list here would mean a backend release for every new one. An unknown key resolves to `null` client-side and the account falls through to its provider logo, then its color.
 - **Kept when absent.** `AccountService.update()` writes `req.logoKey()` only when it is non-null, the way it treats `color` rather than `ticker`. A client that doesn't know about logos — the `update_account` MCP tool, an older frontend — would otherwise clear a wallet's Ledger mark as a side effect of renaming the account.
 - **Only swappable, never attachable.** `AccountService.normalizeLogoKey()` keeps a key only on a `CRYPTO` account that already stores one, which is the same test the picker uses — the stored key answers "is this a wallet?" without an `isWallet` flag having to reach the backend. So `create()` always drops a key a request carries (only `WalletSyncService` seeds one, and it builds the row itself), and `update()` ignores one sent for an account that has none. `CRYPTO` alone would not be enough: it also covers exchange accounts, and a hand-crafted `PUT` could then bury Meria's brand mark under a Ledger.
@@ -107,7 +108,7 @@ Nothing is written to the database and no backend change was needed: an existing
 
 ### Rendering
 
-`AccountAvatar` resolves `logoKeyUrl(logoKey) ?? logoUrl ?? providerLogoUrl(provider)` — the three sources of the Scope section, in that order. `AccountCard.tsx`'s `AccountAvatar` and `AddAccountModal.tsx`'s `InstitutionLogo` are built on the shared `Avatar`/`AvatarImage`/`AvatarFallback` primitives (`frontend/src/components/ui/avatar.tsx`, Radix-based) rather than a hand-rolled `<img onError>` + `useState`. Radix re-attempts loading whenever `src` changes (e.g. a null logo becoming valid after backfill) and falls back to the color circle / `Landmark` icon automatically on load failure, with no risk of a stale `failed` flag latching across re-renders. The account detail page (`AccountDetailPage.tsx`) and the PnL chart legend (`AccountsStackedChart.tsx`) were intentionally left untouched — they use `account.color` as a small decorative dot/line color, not as the account's primary identity, and are out of scope for this change.
+`AccountAvatar` resolves `logoKeyUrl(logoKey) ?? logoUrl ?? providerLogoUrl(provider)` — the three sources of the Scope section, in that order. `AccountCard.tsx`'s `AccountAvatar` and `AddAccountModal.tsx`'s `InstitutionLogo` are built on the shared `Avatar`/`AvatarImage`/`AvatarFallback` primitives (`frontend/src/components/ui/avatar.tsx`, Radix-based) rather than a hand-rolled `<img onError>` + `useState`. Radix re-attempts loading whenever `src` changes (e.g. a null logo becoming valid after backfill) and falls back to the color circle / `Landmark` icon automatically on load failure, with no risk of a stale `failed` flag latching across re-renders. The account detail page (`AccountDetailPage.tsx`) was intentionally left untouched — it uses `account.color` as a small decorative dot, not as the account's primary identity. (The accounts page's PnL chart, which coloured its lines the same way, has since been replaced by one green curve.)
 
 ### Key files
 
@@ -121,6 +122,7 @@ Nothing is written to the database and no backend change was needed: an existing
 - `frontend/src/components/shared/BankPicker.tsx` — the bank field: free text that also searches the catalog
 - `backend-rs/migrations/V50__account_bank_logo.sql`
 - `frontend/src/components/shared/AccountCard.tsx` — `AccountAvatar` and `PropertyAvatar` sub-components
+- `frontend/src/pages/accounts/AccountRow.tsx` — `AccountMark`, the same order on the accounts list, with a neutral group glyph as the last resort
 - `frontend/src/components/shared/AddAccountModal.tsx` — `InstitutionLogo` (bank search list preview)
 - `frontend/src/components/ui/avatar.tsx` — shared Radix Avatar primitives
 - `backend-rs/migrations/V75__account_logo_key.sql` — `account.logo_key` + wallet backfill
@@ -154,7 +156,7 @@ Nothing is written to the database and no backend change was needed: an existing
 | A key stored on the account, not a logo derived from `provider` | A wallet's `provider` is its native ticker, so a provider map can't reach it — and no connector can know whether an address is a Ledger. Storing the choice is also what makes it follow the user across devices and family members, like `color` | Extending `PROVIDER_LOGOS` with every ticker (wrong mark for a Ledger, and unbounded); remembering the choice in `localStorage` (per-browser, invisible to the rest of the family) |
 | An opaque slug column, validated by regex | Mirrors how `color` is stored: the backend persists a value it doesn't interpret, the frontend owns what it means. Adding a wallet asset stays a frontend-only change | A Postgres enum or a backend whitelist of keys (a migration + release per asset); writing the asset path itself into `logoUrl` (the backend would be storing a frontend URL, and a member-editable one at that — exactly the injection the capture step avoids) |
 | A key swappable only where one already exists, in the picker *and* in `AccountService` | An on-chain wallet is the only account with a genuine choice to make; every other account's logo is determined by its connector or its provider name. Gating on the stored key means no new field has to be plumbed through just to answer "is this a wallet?" — and applying the same test server-side keeps that contract true for a client that isn't the picker | A picker on every `CRYPTO` account, or a backend that accepts a key on any of them (would let an exchange account override its own brand mark); an `isWallet` flag added to `AccountResponse` |
-| `color` kept as-is on every account | Still used by `AccountsStackedChart` line colors and the detail page dot; removing it would require a chart color strategy | Drop `color` once a logo exists |
+| `color` kept as-is on every account | Still used by the detail page dot; removing it means deciding what replaces it there | Drop `color` once a logo exists |
 | Best-effort backfill via re-search, not a migration | A migration can't make network calls safely; re-searching on the next scheduled/manual sync is free and self-healing | One-off backfill script at deploy time |
 | Backfill only overwrites `logoUrl` when it was `null` | Never clobbers a logo the user already got from a real connection | Always refresh from the latest search result |
 
@@ -183,7 +185,7 @@ Nothing is written to the database and no backend change was needed: an existing
   matching the typed name in the default country. An exact name still resolves; an abbreviation
   ("CA" for Crédit Agricole) resolves nothing and the account keeps whatever logo it had, since
   the provider *did* change and the lookup simply missed.
-- **`update_account` over MCP doesn't send a logo key.** `AccountService.update()` keeps the stored one when the request omits it, which is what makes that safe. Note the same tool *does* clear `provider` (it hardcodes `null`), so it is not a general-purpose account editor — and on a manual account that now also clears `logoUrl`, since a card must not show a bank mark for a bank it no longer names.
+- **`update_account` over MCP doesn't send a logo key.** `AccountService.update()` keeps the stored one when the request omits it, which is what makes that safe. Note the same tool *does* clear `provider` (it hardcodes `null`), except on an account synced from BNP Paribas, Hello bank!, CIC or Crédit Mutuel, so it is not a general-purpose account editor — and on a manual account that now also clears `logoUrl`, since a card must not show a bank mark for a bank it no longer names.
 - **Rendering fallback is render-only.** A broken logo URL is not written back to the database — the same broken URL is retried on every mount (Radix re-attempts whenever `src` changes). This is intentional (the URL may become valid again, e.g. a CDN blip) but means a permanently-dead logo shows the color fallback every time rather than healing itself in storage.
 
 ## Tests

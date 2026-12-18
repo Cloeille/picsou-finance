@@ -4,9 +4,10 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { PropertyValuationCard } from './PropertyValuationCard'
 import type { PropertyValuation, RealEstateMetadata } from '@/types/api'
 
+// A date passed to a translation is printed after its key, so the tests can read it.
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, opts?: { date?: string }) => (opts?.date ? `${key} ${opts.date}` : key),
     i18n: { language: 'fr', resolvedLanguage: 'fr' },
   }),
 }))
@@ -53,7 +54,7 @@ async function refreshWith(outcome: PropertyValuation) {
   mutate.mockImplementation((_id: number, opts: { onSuccess: (r: PropertyValuation) => void }) => {
     opts.onSuccess(outcome)
   })
-  fireEvent.click(screen.getByRole('button', { name: /property.valuation.refresh/ }))
+  fireEvent.click(screen.getByRole('button', { name: /property\.valuation\.(refresh|estimateNow)/ }))
 }
 
 describe('PropertyValuationCard', () => {
@@ -61,19 +62,51 @@ describe('PropertyValuationCard', () => {
     mutate.mockReset()
   })
 
-  it('shows the estimate and its confidence once refreshed', async () => {
-    render(<PropertyValuationCard accountId={8} metadata={metadata()} currentValue={412000} />)
+  it('says a property just added has no estimate yet, and offers the first one', () => {
+    render(<PropertyValuationCard accountId={8} metadata={metadata()} confidence={null} />)
+
+    expect(screen.getByText('property.valuation.never')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'property.valuation.estimateNow' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'property.valuation.refresh' })).not.toBeInTheDocument()
+  })
+
+  it('says when the value was last estimated and how reliably, without repeating it', () => {
+    render(<PropertyValuationCard accountId={8} metadata={metadata({ lastValuedAt: '2026-12-01' })} confidence="MEDIUM" />)
+
+    // The value is the page's figure, above this card: here only how it was obtained.
+    // Two facts, one a line.
+    expect(screen.getByText(/^property\.valuation\.lastValued \S+$/)).toBeInTheDocument()
+    expect(screen.getByText('property.valuation.confidence.MEDIUM')).toBeInTheDocument()
+    expect(screen.queryByText(/412/)).not.toBeInTheDocument()
+  })
+
+  it('announces an applied estimate instead of showing the new value a second time', async () => {
+    render(<PropertyValuationCard accountId={8} metadata={metadata()} confidence={null} />)
 
     await refreshWith(result())
 
+    // Applied, the estimate is now the value at the head of the page.
     await waitFor(() => {
-      expect(screen.getByText('property.valuation.confidence.HIGH')).toBeInTheDocument()
+      expect(screen.getByText('property.valuation.applied')).toBeInTheDocument()
     })
-    expect(screen.getByText('property.valuation.estimate')).toBeInTheDocument()
+    expect(screen.queryByText('property.valuation.estimate')).not.toBeInTheDocument()
+    expect(screen.getByText(/^property\.valuation\.range /)).toBeInTheDocument()
+    expect(screen.getByText('property.valuation.confidence.HIGH')).toBeInTheDocument()
+  })
+
+  it('shows an estimate it did not apply, to compare with the value', async () => {
+    render(<PropertyValuationCard accountId={8} metadata={metadata()} confidence={null} />)
+
+    await refreshWith(result({ appliedToBalance: false }))
+
+    await waitFor(() => {
+      expect(screen.getByText('property.valuation.estimate')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('property.valuation.applied')).not.toBeInTheDocument()
   })
 
   it('explains an uncovered area instead of showing a number', async () => {
-    render(<PropertyValuationCard accountId={8} metadata={metadata()} currentValue={412000} />)
+    render(<PropertyValuationCard accountId={8} metadata={metadata()} confidence={null} />)
 
     await refreshWith(result({ status: 'UNSUPPORTED_AREA', estimatedValue: null }))
 
@@ -87,7 +120,7 @@ describe('PropertyValuationCard', () => {
   })
 
   it('reports a missing living area rather than failing silently', async () => {
-    render(<PropertyValuationCard accountId={8} metadata={metadata({ surfaceArea: null })} currentValue={0} />)
+    render(<PropertyValuationCard accountId={8} metadata={metadata({ surfaceArea: null })} confidence={null} />)
 
     await refreshWith(result({ status: 'INCOMPLETE_DATA', estimatedValue: null }))
 
@@ -101,7 +134,7 @@ describe('PropertyValuationCard', () => {
       <PropertyValuationCard
         accountId={8}
         metadata={metadata({ valuationMode: 'MANUAL' })}
-        currentValue={412000}
+        confidence={null}
       />,
     )
 
@@ -114,10 +147,11 @@ describe('PropertyValuationCard', () => {
     await waitFor(() => {
       expect(screen.getByText('property.valuation.manualNotApplied')).toBeInTheDocument()
     })
+    expect(screen.getByText('property.valuation.estimate')).toBeInTheDocument()
   })
 
   it('discloses the applied coefficients on demand', async () => {
-    render(<PropertyValuationCard accountId={8} metadata={metadata()} currentValue={412000} />)
+    render(<PropertyValuationCard accountId={8} metadata={metadata()} confidence={null} />)
 
     await refreshWith(result({
       adjustments: [

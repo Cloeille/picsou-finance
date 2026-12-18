@@ -48,6 +48,7 @@ describe('ContributorsPage', () => {
     expect(within(places[0]).getByText('Alice Martin')).toBeInTheDocument()
     expect(within(places[1]).getByText('bob')).toBeInTheDocument()
     expect(within(places[0]).getByText('settings.contributors.rank {"rank":1}')).toBeInTheDocument()
+    expect(places[0].querySelector('img[src="/contributors/alice.png"]')).not.toBeNull()
   })
 
   it('lists the contributors after the podium with commits, merged pull requests, lines and a named profile link', () => {
@@ -66,8 +67,11 @@ describe('ContributorsPage', () => {
     const removed = within(dave).getByText(/^−34$/)
     expect(added).toBeVisible()
     expect(added.className).toContain('emerald')
-    expect(removed.className).toContain('text-destructive')
-    expect(within(dave).getByText('DA')).toBeInTheDocument()
+    // Removing code is no failure: red is kept for those, so removed lines stay grey.
+    expect(removed.className).toContain('text-muted-foreground')
+    expect(removed.className).not.toContain('destructive')
+    // Without a picture, the avatar draws the name's initial (in CSS) instead of an image.
+    expect(dave.querySelector('img')).toBeNull()
   })
 
   it('keeps uniform top spacing below the desktop column header on the first ranking row', () => {

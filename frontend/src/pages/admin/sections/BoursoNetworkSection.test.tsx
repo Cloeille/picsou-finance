@@ -29,7 +29,7 @@ function renderSection(settings: { proxyConfigured: boolean; proxyHost: string |
 
 const save = () => screen.getByRole('button', { name: 'admin.boursoNetwork.save' })
 const clear = () => screen.getByRole('button', { name: 'admin.boursoNetwork.clear' })
-const urlInput = () => screen.getByLabelText('admin.boursoNetwork.urlLabel')
+const urlInput = () => screen.getByRole('textbox', { name: 'admin.boursoNetwork.urlLabel' })
 
 describe('BoursoNetworkSection', () => {
   beforeEach(() => {
@@ -43,7 +43,7 @@ describe('BoursoNetworkSection', () => {
     expect(urlInput()).toHaveValue('')
     expect(screen.queryByText(/admin\.boursoNetwork\.configured/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'admin.boursoNetwork.clear' })).toBeNull()
-    expect(save()).toBeDisabled()
+    expect(save()).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('shows the configured host, never the full stored URL', () => {
@@ -85,8 +85,8 @@ describe('BoursoNetworkSection', () => {
 
     fireEvent.change(urlInput(), { target: { value: 'ftp://proxy.example.com' } })
 
-    expect(screen.getByRole('alert')).toHaveTextContent('admin.boursoNetwork.invalid')
-    expect(save()).toBeDisabled()
+    expect(screen.getByText('admin.boursoNetwork.invalid')).toBeInTheDocument()
+    expect(save()).toHaveAttribute('aria-disabled', 'true')
     expect(api.updateBoursoProxy).not.toHaveBeenCalled()
   })
 
@@ -95,8 +95,8 @@ describe('BoursoNetworkSection', () => {
 
     fireEvent.change(urlInput(), { target: { value: 'https://proxy.example.com/path' } })
 
-    expect(screen.getByRole('alert')).toHaveTextContent('admin.boursoNetwork.invalid')
-    expect(save()).toBeDisabled()
+    expect(screen.getByText('admin.boursoNetwork.invalid')).toBeInTheDocument()
+    expect(save()).toHaveAttribute('aria-disabled', 'true')
     expect(api.updateBoursoProxy).not.toHaveBeenCalled()
   })
 
@@ -110,7 +110,7 @@ describe('BoursoNetworkSection', () => {
     fireEvent.click(save())
 
     await waitFor(() =>
-      expect(screen.getByRole('alert')).toHaveTextContent('admin.boursoNetwork.invalid'),
+      expect(screen.getByText('admin.boursoNetwork.invalid')).toBeInTheDocument(),
     )
   })
 })

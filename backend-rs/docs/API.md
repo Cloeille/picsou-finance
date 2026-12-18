@@ -51,7 +51,7 @@ by the role they play in a portfolio.
 
 ### ExchangeType
 
-`BINANCE` · `KRAKEN` · `MERIA`
+`BINANCE` · `KRAKEN` · `MERIA` · `OKX`
 
 ### FinaryMappingAction
 
@@ -494,7 +494,10 @@ a decade between the two, and the five-year tax clock runs from the former.
 #### `PUT /api/accounts/{id}`
 
 - **Auth:** Required
-- **Body:** same `AccountRequest` as POST
+- **Body:** same `AccountRequest` as POST. `provider` is ignored on an account synced from BNP Paribas,
+  Hello bank!, CIC or Crédit Mutuel, where it names the bank the sync reads, unless `type` becomes
+  `SCPI` or `PEER_LOAN`. A request that makes such an account manual still ignores it; the next one
+  does not
 
 **Response `200` — `AccountResponse`.**
 
@@ -1522,6 +1525,14 @@ Called by the SPA's `/sync/callback` page after the bank redirects the browser t
 }
 ```
 
+Trade Republic and the other direct connectors with `syncStatus` report two
+different timestamps. `lastSyncCompletedAt` describes the latest finished
+attempt, including a failure. It clears when a new job is queued.
+`lastSuccessfulSyncAt` records the latest committed import on this session
+and survives a failed attempt, a token refresh or a restart. The server
+omits it until a success is known. A newly authenticated session starts
+without a success timestamp.
+
 ---
 
 #### `POST /api/tr/import`
@@ -1605,6 +1616,7 @@ job is not duplicated; its current status is returned.
   "syncStatus": "SUCCESS",
   "lastSyncStartedAt": "2026-07-20T09:59:40Z",
   "lastSyncCompletedAt": "2026-07-20T10:00:00Z",
+  "lastSuccessfulSyncAt": "2026-07-20T10:00:00Z",
   "lastSyncError": null
 }
 ```
@@ -1690,6 +1702,7 @@ submission failure transitions the persisted job to `FAILED`.
   "syncStatus": "SUCCESS",
   "lastSyncStartedAt": "2026-08-24T09:59:40Z",
   "lastSyncCompletedAt": "2026-08-24T10:00:00Z",
+  "lastSuccessfulSyncAt": "2026-08-24T10:00:00Z",
   "lastSyncError": null
 }
 ```
@@ -1778,7 +1791,7 @@ rate limiting returns `429`.
 |-------|------|-------------|
 | `type` | `ExchangeType` | `BINANCE` · `KRAKEN` · `MERIA` · `OKX` |
 | `apiKey` | `string` | Exchange API key (required, max 200 chars) |
-| `apiSecret` | `string?` | Exchange API secret (max 300 chars). **Required** for `BINANCE` and `OKX`. Omit for `MERIA`, which authenticates with a single read-only API key. |
+| `apiSecret` | `string?` | Exchange API secret (max 300 chars). **Required** for `BINANCE`, `KRAKEN` and `OKX`. Omit for `MERIA`, which authenticates with a single read-only API key. |
 | `apiPassphrase` | `string?` | Exchange API passphrase (max 200 characters and 347 UTF-8 bytes). **Required** for `OKX`. Omit for other exchanges. |
 | `region` | `string?` | Region code (max 20 characters), trimmed and upper-cased. **Required** for `OKX`: `GLOBAL`, `EEA` or `US`, the entity where the API key was created. Omit for other exchanges. |
 
@@ -1789,7 +1802,7 @@ rate limiting returns `429`.
 | Status | When |
 |--------|------|
 | `400` | Blank API key, missing required secret or passphrase, unexpected secret or passphrase, a passphrase beyond the UTF-8 byte limit, or a missing, unknown or unexpected region. When the adapter declares regions, region errors list the allowed codes. |
-| `422` | Request validation failure (`errors` map), an unsupported exchange (`KRAKEN`), a failed connection test, or a failed immediate sync. For OKX, the response `code` is `OKX_REGION_MISMATCH` for error `50119`, `OKX_NEGATIVE_BALANCE` for a negative trading balance (a liability), or `OKX_STAKING_RECEIPT_IN_EARN` for BETH or OKSOL held in Earn. |
+| `422` | Request validation failure (`errors` map), a failed connection test, or a failed immediate sync. For OKX, the response `code` is `OKX_REGION_MISMATCH` for error `50119`, `OKX_NEGATIVE_BALANCE` for a negative trading balance (a liability), or `OKX_STAKING_RECEIPT_IN_EARN` for BETH or OKSOL held in Earn. |
 
 ---
 
@@ -2197,6 +2210,7 @@ not duplicated; its current status is returned.
   "syncStatus": "SUCCESS",
   "lastSyncStartedAt": "2026-08-09T09:59:40Z",
   "lastSyncCompletedAt": "2026-08-09T10:00:00Z",
+  "lastSuccessfulSyncAt": "2026-08-09T10:00:00Z",
   "lastSyncError": null
 }
 ```
@@ -2488,6 +2502,133 @@ Wise failures), 429
 - **Auth:** Required
 
 **Response `204`.** The token is removed; imported jars and their history are kept.
+
+---
+
+### 16e. La Première Brique — `/api/premiere-brique`
+
+One session per member, kept by the `premiere-brique-auth` sidecar (Camoufox) as the browser's
+cookies, encrypted. Signing in is one call with the LPB e-mail and password; no password is
+stored, and nothing signs in again on its own (LPB's form carries a reCAPTCHA). An import writes
+one `CROWDFUNDING` account per loan still owing capital, one per subscription to a project still
+collecting, and the wallet as a `CHECKING` account. See
+[`docs/features/la-premiere-brique.md`](../../docs/features/la-premiere-brique.md).
+
+#### `POST /api/premiere-brique/auth`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — 3 / 15 min
+
+**Request body:**
+```json
+{ "email": "LPB e-mail (required, 3 to 254 characters)", "password": "LPB password (required, at most 200 characters)" }
+```
+
+**Response `200` — `SessionStatusResponse`:** the new session, its first import queued
+(`syncStatus: "QUEUED"`).
+
+**Errors:** 422 (blank or oversized field; also `INVALID_CREDENTIALS`, and `CAPTCHA_BLOCKED`:
+LPB's reCAPTCHA refused the sign-in; try again later), 429, 502
+
+---
+
+#### `POST /api/premiere-brique/sync`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — the shared sync budget
+
+**Response `202` — `SessionStatusResponse`:** the import queued. The scheduled sync queues the
+same import with the stored session.
+
+---
+
+#### `GET /api/premiere-brique/status`
+
+- **Auth:** Required
+
+**Response `200` — `SessionStatusResponse`:** `isActive`, `syncStatus`, `lastSyncStartedAt`,
+`lastSyncCompletedAt` and `lastSyncError` (one of `INVALID_CREDENTIALS`, `SESSION_EXPIRED`,
+`CAPTCHA_BLOCKED`, `RATE_LIMITED`, `INVALID_SESSION_STATE`, `PORTFOLIO_INCOMPLETE`,
+`UPSTREAM_FORMAT_CHANGED`, `UPSTREAM_UNAVAILABLE`, `INVALID_DATA`, `INTERNAL_ERROR`).
+`SESSION_EXPIRED` and `INVALID_SESSION_STATE` end the session: sign in again.
+
+---
+
+#### `DELETE /api/premiere-brique/session`
+
+- **Auth:** Required
+
+**Response `204`:** the session is forgotten in Picsou; LPB's own session is not signed out.
+
+---
+
+### 16f. Bricks.co — `/api/bricks`
+
+One session per member, kept by the `bricks-auth` sidecar (Camoufox) as the browser's cookies,
+encrypted. Bricks e-mails a code at every sign-in, so no password is stored and nothing signs in
+again on its own. An import writes one `CROWDFUNDING` account per contract and the wallet as a
+`CHECKING` account. See [`docs/features/bricks.md`](../../docs/features/bricks.md).
+
+#### `POST /api/bricks/auth/initiate`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — 5 / 15 min
+
+**Request body:**
+```json
+{ "email": "Bricks e-mail (required, 3 to 254 characters)", "password": "Bricks password (required, at most 200 characters)" }
+```
+
+**Response `200` — `AuthInitResponse`:** `processId`, `mfaRequired` and `mfaType: "OTP"` once
+Bricks has e-mailed the code. An account without a second factor answers `mfaRequired: false` and
+its first import is queued.
+
+**Errors:** 422 (blank or oversized field; also `INVALID_CREDENTIALS`, `CAPTCHA_BLOCKED`, and
+`MFA_TYPE_UNSUPPORTED` for an authenticator-app account), 429
+
+---
+
+#### `POST /api/bricks/auth/complete`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — 10 / 15 min, apart from the sign-ins
+
+**Request body:**
+```json
+{ "processId": "from initiate (required, at most 100 characters)", "code": "the e-mailed code (required, 4 to 10 digits)" }
+```
+
+**Response `200` — `SessionStatusResponse`:** the new session, its first import queued.
+
+**Errors:** 422 (blank or malformed field; also `INVALID_OTP`, where the code can be typed again,
+and `AUTH_ATTEMPT_EXPIRED`, where the sign-in starts over), 429
+
+---
+
+#### `POST /api/bricks/sync`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — the shared sync budget
+
+**Response `202` — `SessionStatusResponse`:** the import queued. The scheduled sync queues the
+same import with the stored session.
+
+---
+
+#### `GET /api/bricks/status`
+
+- **Auth:** Required
+
+**Response `200` — `SessionStatusResponse`:** `SESSION_EXPIRED` and `INVALID_SESSION_STATE` in
+`lastSyncError` end the session: sign in again.
+
+---
+
+#### `DELETE /api/bricks/session`
+
+- **Auth:** Required
+
+**Response `204`:** the session is forgotten in Picsou; Bricks' own session is not signed out.
 
 ---
 

@@ -46,17 +46,20 @@ const api = vi.hoisted(() => ({
   unlinkIdentity: vi.fn(),
   refresh: vi.fn(),
   submitSsoStart: vi.fn(),
-  download: vi.fn(),
   getMfaStatus: vi.fn(),
+  enrollInit: vi.fn(),
+  enrollVerify: vi.fn(),
+  regenerateRecoveryCodes: vi.fn(),
 }))
 vi.mock('@/features/sso/api', () => ({ ssoApi: api }))
 vi.mock('@/features/auth/api', () => ({ authApi: { refresh: api.refresh } }))
 vi.mock('@/features/sso/start', () => ({ submitSsoStart: api.submitSsoStart }))
-vi.mock('@/features/export/api', () => ({ exportApi: { download: api.download } }))
-vi.mock('@/lib/download', () => ({ triggerBlobDownload: vi.fn() }))
 vi.mock('@/features/mfa/api', () => ({
   mfaApi: {
     getStatus: api.getMfaStatus,
+    enrollInit: api.enrollInit,
+    enrollVerify: api.enrollVerify,
+    regenerateRecoveryCodes: api.regenerateRecoveryCodes,
     listSessions: () => Promise.resolve([]),
   },
 }))
@@ -88,18 +91,18 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname + location.search}</div>
 }
 
-function renderSection(entry: string, methods = PASSWORDLESS, exportOnly = false) {
+function renderSection(entry: string, methods = PASSWORDLESS) {
   api.getSignInMethods.mockResolvedValue(methods)
-  mountSection(entry, exportOnly)
+  mountSection(entry)
 }
 
-function mountSection(entry: string, exportOnly = false) {
+function mountSection(entry: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={[entry]}>
-          <SecuritySection exportOnly={exportOnly} />
+          <SecuritySection />
           <LocationProbe />
         </MemoryRouter>
       </QueryClientProvider>
@@ -125,46 +128,8 @@ function deferred() {
 describe('SecuritySection', () => {
   beforeEach(() => {
     Object.values(api).forEach(fn => fn.mockReset())
-    api.download.mockResolvedValue({ blob: new Blob(['zip']), filename: 'picsou-export.zip' })
     api.getMfaStatus.mockResolvedValue({ enabled: false, enrolledAt: null, remainingRecoveryCodes: 0 })
     useAppStore.setState({ desktopMode: false, desktopLockEnabled: false })
-  })
-
-  it('offers the export alone on a desktop app without its lock, and asks for no password', async () => {
-    useAppStore.setState({ desktopMode: true, desktopLockEnabled: false })
-    renderSection('/settings', WITH_PASSWORD, true)
-
-    fireEvent.click(await screen.findByRole('button', { name: en.settings.exportButton }))
-    const dialog = await screen.findByRole('dialog')
-    const download = await within(dialog).findByRole('button', { name: en.settings.exportDownload })
-    expect(within(dialog).queryByLabelText(en.settings.currentPassword)).not.toBeInTheDocument()
-    fireEvent.click(download)
-
-    await waitFor(() => expect(api.download).toHaveBeenCalledWith({ includeBalanceSnapshots: false }))
-    expect(screen.queryByText(en.settings.mfaStatus)).not.toBeInTheDocument()
-    expect(screen.queryByText(en.settings.sessions)).not.toBeInTheDocument()
-  })
-
-  it('asks for the password after all when the unlocked desktop app refuses the account', async () => {
-    useAppStore.setState({ desktopMode: true, desktopLockEnabled: false })
-    api.download.mockRejectedValueOnce(apiError(401))
-    renderSection('/settings', WITH_PASSWORD, true)
-
-    fireEvent.click(await screen.findByRole('button', { name: en.settings.exportButton }))
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(await within(dialog).findByRole('button', { name: en.settings.exportDownload }))
-
-    const password = await within(dialog).findByLabelText(en.settings.currentPassword)
-    expect(within(dialog).queryByText(en.settings.exportInvalidCredentials)).not.toBeInTheDocument()
-    fireEvent.change(password, { target: { value: 'my-own-password' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: en.settings.exportDownload }))
-
-    await waitFor(() =>
-      expect(api.download).toHaveBeenLastCalledWith({
-        reAuth: { password: 'my-own-password' },
-        includeBalanceSnapshots: false,
-      }),
-    )
   })
 
   it.each([
@@ -177,74 +142,83 @@ describe('SecuritySection', () => {
     expect(screen.queryByText(en.settings.mfaStatus) !== null).toBe(shown)
   })
 
-  it('reopens the export confirmed after the IdP round trip and downloads with the proof alone', async () => {
-    renderSection('/settings?resume=export')
-
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(await within(dialog).findByRole('button', { name: en.settings.exportDownload }))
-
-    await waitFor(() => expect(api.download).toHaveBeenCalledTimes(1))
-    expect(api.download.mock.calls[0][0]).toStrictEqual({ includeBalanceSnapshots: false })
-    expect(within(dialog).queryByLabelText(en.settings.currentPassword)).not.toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    await expectCleanUrl()
-  })
-
-  it('brings the confirmation back when the export refuses an expired proof', async () => {
-    api.download.mockRejectedValue(apiError(401))
-    renderSection('/settings?resume=export')
-
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(await within(dialog).findByRole('button', { name: en.settings.exportDownload }))
-
-    expect(await within(dialog).findByText(en.reauth.expired)).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Confirm with Zitadel' })).toBeInTheDocument()
-  })
-
-  it('asks a password-less user to confirm with the IdP before an export', async () => {
-    api.refresh.mockResolvedValue({ username: 'alice' })
-    renderSection('/settings')
-
-    fireEvent.click(await screen.findByRole('button', { name: en.settings.exportButton }))
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(await within(dialog).findByRole('button', { name: 'Confirm with Zitadel' }))
-
-    await waitFor(() => expect(api.submitSsoStart).toHaveBeenCalledWith({
-      intent: 'reauth',
-      redirect: '/settings?resume=export',
-    }))
-    expect(api.download).not.toHaveBeenCalled()
-  })
-
-  it('keeps the inline password for an export by a password user', async () => {
+  it.each([
+    [en.settings.mfaEnable, false],
+    [en.settings.mfaDisable, true],
+    [en.settings.mfaRegenerate, true],
+  ] as const)('clears the password when reopening %s immediately', async (name, enabled) => {
+    api.getMfaStatus.mockResolvedValue({ enabled, remainingRecoveryCodes: 0 })
     renderSection('/settings', WITH_PASSWORD)
-
-    fireEvent.click(await screen.findByRole('button', { name: en.settings.exportButton }))
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.change(await within(dialog).findByLabelText(en.settings.currentPassword), { target: { value: 's3cret' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: en.settings.exportDownload }))
-
-    await waitFor(() => expect(api.download).toHaveBeenCalledTimes(1))
-    expect(api.download.mock.calls[0][0]).toStrictEqual({
-      reAuth: { password: 's3cret' },
-      includeBalanceSnapshots: false,
-    })
+    const open = await screen.findByRole('button', { name })
+    fireEvent.click(open)
+    const password = await screen.findByLabelText(en.settings.currentPassword)
+    fireEvent.change(password, { target: { value: 'sample' } })
+    expect(password).toHaveValue('sample')
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(open)
+    expect(await screen.findByLabelText(en.settings.currentPassword)).toHaveValue('')
   })
 
-  it('shows why the export cannot be confirmed instead of asking for a password', async () => {
-    api.getSignInMethods.mockRejectedValue(apiError(409, 'SSO_DISABLED'))
-    mountSection('/settings')
+  it.each(['enroll', 'regenerate'])('keeps one-time codes visible until acknowledged (%s)', async flow => {
+    const enroll = flow === 'enroll'
+    const pending = deferred()
+    const issue = enroll ? api.enrollVerify : api.regenerateRecoveryCodes
+    issue.mockReturnValue(pending.promise)
+    api.getMfaStatus.mockResolvedValue({ enabled: !enroll, remainingRecoveryCodes: 0 })
+    api.enrollInit.mockResolvedValue({ qrCodeDataUri: 'data:,test', secret: 'example' })
+    renderSection('/settings', WITH_PASSWORD)
+    const open = await screen.findByRole('button', { name: enroll ? en.settings.mfaEnable : en.settings.mfaRegenerate })
+    fireEvent.click(open)
+    const dialog = screen.getByRole('dialog')
+    const button = (name: string) => within(dialog).getByRole('button', { name })
+    fireEvent.change(within(dialog).getByLabelText(en.settings.currentPassword), { target: { value: 'sample' } })
+    if (enroll) {
+      fireEvent.click(button(en.settings.mfaContinue))
+      fireEvent.click(await within(dialog).findByRole('button', { name: en.settings.mfaNext }))
+    }
+    fireEvent.change(within(dialog).getByLabelText(en.auth.mfaCodeLabel), { target: { value: '123456' } })
+    fireEvent.click(button(enroll ? en.settings.mfaConfirm : en.settings.mfaRegenerateConfirm))
+    await waitFor(() => expect(issue).toHaveBeenCalledOnce())
 
-    fireEvent.click(await screen.findByRole('button', { name: en.settings.exportButton }))
-    const dialog = await screen.findByRole('dialog')
+    expect(button(enroll ? en.settings.mfaPrevious : en.common.cancel)).toHaveAttribute('aria-disabled', 'true')
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    fireEvent.pointerDown(document.body, { button: 0 })
+    expect(dialog).toHaveAttribute('open')
+    pending.resolve({ recoveryCodes: ['example-code'] })
+    expect(await within(dialog).findByText('example-code')).toBeInTheDocument()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(dialog).toHaveAttribute('open')
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+    // Done is never greyed out: pressed before the box is ticked, it says so and the codes stay.
+    fireEvent.click(button(en.settings.mfaDone))
+    expect(within(dialog).getAllByText(en.settings.mfaAcknowledgeMissing).length).toBeGreaterThan(0)
+    expect(dialog).toHaveAttribute('open')
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    fireEvent.click(button(en.settings.mfaDone))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(open)
+    expect(screen.queryByText('example-code')).not.toBeInTheDocument()
+    expect(await screen.findByLabelText(en.settings.currentPassword)).toHaveValue('')
+  })
 
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(en.ssoErrors.SSO_DISABLED)
-    expect(within(dialog).queryByLabelText(en.settings.currentPassword)).not.toBeInTheDocument()
-    expect(within(dialog).queryByRole('button', { name: en.settings.exportDownload })).not.toBeInTheDocument()
+  it('lets the user cancel again if recovery code generation fails', async () => {
+    api.getMfaStatus.mockResolvedValue({ enabled: true, remainingRecoveryCodes: 0 })
+    api.regenerateRecoveryCodes.mockRejectedValue(apiError(400))
+    renderSection('/settings', WITH_PASSWORD)
+    fireEvent.click(await screen.findByRole('button', { name: en.settings.mfaRegenerate }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText(en.settings.currentPassword), { target: { value: 'sample' } })
+    fireEvent.change(within(dialog).getByLabelText(en.auth.mfaCodeLabel), { target: { value: '123456' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: en.settings.mfaRegenerateConfirm }))
+    expect(await within(dialog).findByText(en.auth.mfaInvalidCode)).toBeInTheDocument()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it('shows the IdP refusal and resumes nothing', async () => {
-    renderSection('/settings?resume=export&ssoError=REAUTH_TOO_OLD')
+    renderSection('/settings?resume=set-password&ssoError=REAUTH_TOO_OLD')
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(en.ssoErrors.REAUTH_TOO_OLD)
@@ -252,7 +226,7 @@ describe('SecuritySection', () => {
     await expectCleanUrl()
     await screen.findByText(en.settings.signInMethods.title)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(api.download).not.toHaveBeenCalled()
+    expect(api.setPassword).not.toHaveBeenCalled()
   })
 
   it('confirms a freshly linked identity', async () => {
@@ -262,7 +236,8 @@ describe('SecuritySection', () => {
     await expectCleanUrl()
   })
 
-  it.each(['bogus', 'unlink-abc', 'unlink-999'])('ignores the resume value %s', async (resume) => {
+  // The exports resume in Space and system, never here.
+  it.each(['bogus', 'unlink-abc', 'unlink-999', 'export', 'archive'])('ignores the resume value %s', async (resume) => {
     renderSection(`/settings?resume=${resume}`)
 
     await expectCleanUrl()

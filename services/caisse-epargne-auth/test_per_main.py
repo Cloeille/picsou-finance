@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 import main
 from bpce import per_client
-from bpce import replay
+from bpce import fetcher, replay
 import test_fetcher
 from test_fetcher import FIXTURES, FakeCE
 from test_per_client import API_HOST, INSURER_HOST, JWT, routing_body
@@ -28,8 +28,8 @@ class PerMainWiringTest(unittest.IsolatedAsyncioTestCase):
         state = "synthetic-session-state"
         result = {"accounts": [], "unsupported": []}
 
-        async def tokens(_state, *, transport, chain=replay.MAIN_CHAIN):
-            return SimpleNamespace(access_token=f"synthetic-{chain.name}-token")
+        async def tokens(_state, *, transport, chain=replay.MAIN_CHAIN, minimum_ttl=0):
+            return replay.TokenResult(f"synthetic-{chain.name}-token", 267)
 
         async def fetch(site, access_token, **kwargs):
             self.assertIs(site, main.SITE)
@@ -38,9 +38,9 @@ class PerMainWiringTest(unittest.IsolatedAsyncioTestCase):
             return result
 
         with patch.object(main._token_cache, "get", AsyncMock(side_effect=tokens)) as get, \
-             patch.object(main.fetcher, "fetch_import", AsyncMock(side_effect=fetch)), \
+             patch.object(fetcher, "fetch_import", AsyncMock(side_effect=fetch)), \
              patch.object(per_client, "fetch_per_detail", AsyncMock(return_value=DETAIL)) as insurer:
-            self.assertIs(await main._fetch_once(state), result)
+            self.assertIs(await main._account_read(state).fetch_once(), result)
         insurer.assert_awaited_once_with(
             main.SITE, "synthetic-per-token", CONTRACT, entity_code="00000",
             routing_token="synthetic-main-token", transport=main._TRANSPORT,
@@ -48,11 +48,11 @@ class PerMainWiringTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(call(state, transport=main._TRANSPORT, chain=main.PER_CHAIN), get.await_args_list)
 
     async def test_no_per_account_does_not_mint_a_per_token_or_contact_the_insurer(self):
-        get = AsyncMock(return_value=SimpleNamespace(access_token="synthetic"))
+        get = AsyncMock(return_value=replay.TokenResult("synthetic", 267))
         with patch.object(main._token_cache, "get", get), \
-             patch.object(main.fetcher, "fetch_import", AsyncMock(return_value={"accounts": []})), \
+             patch.object(fetcher, "fetch_import", AsyncMock(return_value={"accounts": []})), \
              patch.object(per_client, "fetch_per_detail", AsyncMock()) as insurer:
-            await main._fetch_once("synthetic-state")
+            await main._account_read("synthetic-state").fetch_once()
         insurer.assert_not_awaited()
         self.assertTrue(all(c.kwargs.get("chain") is not main.PER_CHAIN for c in get.await_args_list))
 
@@ -64,14 +64,14 @@ class PerMainWiringTest(unittest.IsolatedAsyncioTestCase):
             return {"accounts": []}
 
         cache = SimpleNamespace(
-            get=AsyncMock(return_value=SimpleNamespace(access_token="synthetic-token")),
+            get=AsyncMock(return_value=replay.TokenResult("synthetic-token", 267)),
             evict=Mock(),
         )
         insurer = AsyncMock(side_effect=insurer_side_effect)
         with patch.object(main, "_token_cache", cache), \
-             patch.object(main.fetcher, "fetch_import", AsyncMock(side_effect=fetch)), \
+             patch.object(fetcher, "fetch_import", AsyncMock(side_effect=fetch)), \
              patch.object(per_client, "fetch_per_detail", insurer):
-            await main._fetch_once("synthetic-state")
+            await main._account_read("synthetic-state").fetch_once()
             try:
                 return await captured["per_detail"](CONTRACT, "00000"), insurer, cache
             except replay.ReplayError as exc:

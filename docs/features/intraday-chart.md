@@ -1,6 +1,11 @@
 # Feature: 24H Intraday Net Worth Chart
 
-> Last updated: 2026-10-31
+> Last updated: 2026-12-17
+
+> **No page shows the 24-hour curve any more.** The 2026-12 redesign dropped the period
+> selector from the account pages, and `NetWorthChart`, which drew this view, was removed on
+> 2026-12-17. The intraday endpoint and `useNetWorthIntraday` remain; whether to bring the view
+> back or remove them is open.
 
 ## Context
 

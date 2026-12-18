@@ -7,18 +7,19 @@ REMOTE   ?= origin
 PYTHON   ?= $(if $(shell command -v python3 2>/dev/null),python3,python)
 
 .PHONY: help changelog dev db dev-backend dev-frontend format deps test test-backend lint-backend unit-backend integration-backend \
-        test-frontend lint-frontend unit-frontend test-e2e test-sidecars test-sidecar-base test-sidecar build desktop release \
-        new-migration
+        test-frontend lint-frontend unit-frontend test-e2e test-sidecars test-sidecar-base test-sidecar test-repo build desktop release \
+        new-migration new-connector
 
 help:
 	@echo "make dev                       PostgreSQL in Docker, backend on :8080, Vite on :5173"
 	@echo "make format                    Prettier on the frontend sources"
-	@echo "make new-migration NAME=x      scaffold the next PostgreSQL + SQLite migration (REMOTE=origin, DRY_RUN=1, NO_FETCH=1)"
+	@echo "make new-connector NAME=x      generate an offline savings connector starter in connector-starters/"
+	@echo "make new-migration NAME=x      scaffold the next PostgreSQL + SQLite migration (REMOTE=origin, or REMOTE=upstream from a fork; DRY_RUN=1, NO_FETCH=1)"
 	@echo "make test                      backend, frontend (unit and e2e), every sidecar"
 	@echo "make test-backend [TEST=name]  backend: fmt, clippy, tests (PostgreSQL 16 on 127.0.0.1:55432, trust), then on SQLite"
 	@echo "make lint-backend              cargo fmt --check and clippy"
 	@echo "make unit-backend [TEST=name]  the backend's unit and doc tests"
-	@echo "make integration-backend [DB=sqlite] [SHARD=i/n]  the integration tests, optionally one shard"
+	@echo "make integration-backend [DB=sqlite] [TEST=name] [SHARD=i/n]  the integration tests, filtered or one shard"
 	@echo "make desktop                   the desktop app bundle (Rust, Tauri CLI, bun)"
 	@echo "make test-frontend             lint, typecheck, Vitest"
 	@echo "make lint-frontend             ESLint (zero warnings) and TypeScript"
@@ -26,6 +27,7 @@ help:
 	@echo "make test-e2e                  Playwright in demo mode"
 	@echo "make test-sidecar SIDECAR=x    one sidecar image and its tests (x: $(firstword $(SIDECARS)), ...)"
 	@echo "make test-sidecars             the shared base, then every sidecar"
+	@echo "make test-repo [TEST=pattern]  the repository checks in .github/tests (docs, workflows, conventions; needs PyYAML)"
 	@echo "make build [SERVICES=...]      the app and sidecar images, through Compose"
 	@echo "make changelog VERSION=x.y.z   move changelog.d/ and [Unreleased] into a [x.y.z] section"
 	@echo "make release VERSION=x.y.z     check CHANGELOG.md, tag, push the tag (CI publishes)"
@@ -83,6 +85,10 @@ format: | frontend/node_modules
 deps frontend/node_modules:
 	cd frontend && bun install --frozen-lockfile
 
+# Make exports command-line variables. Read NAME in Python so it never becomes shell code.
+new-connector:
+	$(PYTHON) docs/templates/connector/new.py
+
 # --- migrations --------------------------------------------------------------
 
 # Scaffolds the next free PostgreSQL V<n>__<name>.sql and SQLite V<m>__<name>.sql (counting
@@ -90,7 +96,7 @@ deps frontend/node_modules:
 # SQLite migration in backend-rs/src/db/sqlite/migrate.rs. Pass DRY_RUN=1 to preview or NO_FETCH=1
 # to skip git fetch.
 new-migration:
-	@test -n "$(NAME)" || { echo "usage: make new-migration NAME=<snake_case> [REMOTE=origin] [DRY_RUN=1] [NO_FETCH=1]"; exit 1; }
+	@test -n "$(NAME)" || { echo "usage: make new-migration NAME=<snake_case> [REMOTE=origin|upstream] [DRY_RUN=1] [NO_FETCH=1]"; exit 1; }
 	$(PYTHON) backend-rs/scripts/migrations.py new --remote "$(REMOTE)" $(if $(filter 1 true yes,$(DRY_RUN)),--dry-run) $(if $(filter 1 true yes,$(NO_FETCH)),--no-fetch) -- "$(NAME)"
 
 # --- test --------------------------------------------------------------------
@@ -121,17 +127,25 @@ integration-backend:
 
 test-frontend: lint-frontend unit-frontend
 
+# theme:check fails when the compiled Astryx theme (src/astryx/picsou.*) is older than its source.
 lint-frontend: | frontend/node_modules
-	cd frontend && bun run lint --max-warnings=0 && bun run typecheck
+	cd frontend && bun run lint --max-warnings=0 && bun run typecheck && bun run theme:check
 
 # CI runs one shard per job and checks the JSON reports together cover every test file.
 unit-frontend: | frontend/node_modules
 	cd frontend && bun run test $(if $(SHARD),--shard=$(SHARD)) $(if $(VITEST_JSON),--reporter=default --reporter=json --outputFile.json=$(abspath $(VITEST_JSON)))
 
-# PLAYWRIGHT_DEPS=--with-deps also installs Chromium's system libraries through apt. CI no
-# longer sets it: it installs them only when a headless launch probe fails.
+# The .github folder is not an importable package, so these tests run through discovery.
+test-repo:
+	$(PYTHON) -m unittest discover -s .github/tests $(if $(TEST),-k $(TEST))
+
+# PLAYWRIGHT_DEPS=--with-deps also installs Chromium's system libraries through apt.
+# CI already installed and probed the headless shell. A second install pulls full Chromium.
 test-e2e: | frontend/node_modules
-	cd frontend && bunx playwright install $(PLAYWRIGHT_DEPS) chromium && VITE_DEMO_MODE=true bun run test:e2e
+ifneq ($(PLAYWRIGHT_READY),1)
+	cd frontend && bunx playwright install $(PLAYWRIGHT_DEPS) chromium
+endif
+	cd frontend && VITE_DEMO_MODE=true bun run test:e2e
 
 test-sidecars: test-sidecar-base
 	for sidecar in $(SIDECARS); do $(MAKE) --no-print-directory test-sidecar SIDECAR=$$sidecar || exit 1; done

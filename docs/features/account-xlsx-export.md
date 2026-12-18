@@ -1,6 +1,6 @@
 # Feature: Account spreadsheet export (xlsx)
 
-> Last updated: 2026-11-24
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -18,13 +18,14 @@ a sheet per account.
 ### Flow
 
 ```
-/accounts toolbar → "Exporter des données"
+/accounts page menu → "Exporter des données" (hidden in the demo, which has no export route)
    │
    ▼
-ExportAccountsModal
-   ├─ every account listed, all ticked by default
-   ├─ select all / clear, live counter
-   └─ submit
+ExportAccountsModal (an Astryx Dialog)
+   ├─ every account listed under its group, as on the Accounts page, all ticked by default
+   ├─ one "All accounts" box (mixed while partial; a click completes, then clears), live counter
+   ├─ each row: name, type, balance (never coloured, a debt included)
+   └─ submit; a failure is said in the dialog, which keeps the selection
    │
    │  POST /api/accounts/export
    │     { accountIds: [1,4,7], labels: { quantity: "Quantité", … } }
@@ -223,8 +224,8 @@ trade-offs that come with it.
 - **Balances are the account's full value, not the viewer's share.** `sharePercent` is written
   beside them so a reader can weight a co-owned account themselves; nothing in the workbook
   pre-multiplies. Consistent with the account list (see
-  [account-ownership-shares.md](account-ownership-shares.md)), and different from the dashboard's
-  `RealEstateSummaryCard`, which is weighted server-side.
+  [account-ownership-shares.md](account-ownership-shares.md)), and different from the Accounts
+  page's Real estate figures (`GET /api/real-estate/summary`), which are weighted server-side.
 - **Every sheet reads through the readable check, never the owner-only one.** A co-owner exports
   an account shared with them, holdings included; an owner-only lookup behind
   `access::require_readable` answered 500 for every co-owner. The same rule holds for the accounts
@@ -269,9 +270,10 @@ Backend:
   propagating out of `writeTo`.
 
 Frontend:
-- `ExportAccountsModal.test.tsx` — accounts listed and sorted with all ticked, unticking one, the
-  submitted payload's ids and labels, clear/restore, error toast, success closing the dialog, and
-  the empty state.
+- `ExportAccountsModal.test.tsx` — accounts filed by group in the Accounts page's order with all
+  ticked, unticking one, the submitted payload's ids and labels, clear/restore from one box, the
+  mixed state completed first, a failure said in the dialog with the selection kept, success
+  closing the dialog, and the empty state.
 
 ## Links
 

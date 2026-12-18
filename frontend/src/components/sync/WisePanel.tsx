@@ -1,13 +1,11 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent } from '@/components/ui/card'
+import { Link } from '@astryxdesign/core/Link'
+import { Text } from '@astryxdesign/core/Text'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { ArrowsClockwise, SignOut, Key, Warning, CircleNotch } from '@phosphor-icons/react'
+import { ConnectorField, ConnectorNote, ConnectorSessionActions, ConnectorStatus, ConnectorSubmit } from './ConnectorControls'
+import { ConnectorErrorCard } from './ConnectorDiagnostic'
 import {
   useWiseStatus,
   useConnectWise,
@@ -69,128 +67,69 @@ export function WisePanel({ onConnected }: WisePanelProps = {}) {
   }
 
   if (statusLoading) {
-    return <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+    return <Text type="supporting" color="secondary">{t('common.loading')}</Text>
   }
 
   const tokenForm = (
-    <form onSubmit={handleConnect} className="mx-auto max-w-lg space-y-4">
-      <p className="text-sm text-muted-foreground">
+    <form onSubmit={handleConnect} className="flex flex-col gap-4">
+      <Text type="supporting" color="secondary">
         {t(tokenRefused ? 'sync.wise.replaceTokenHint' : 'sync.wise.setupHint')}{' '}
-        <a href={CREATE_TOKEN_URL} target="_blank" rel="noreferrer" className="underline">
-          {t('sync.wise.createToken')}
-        </a>
-      </p>
-      <Card size="sm">
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="wise-token">
-              <Key className="mr-1 inline-block size-4" />
-              {t('sync.wise.token')}
-            </Label>
-            <Input
-              id="wise-token"
-              type="password"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder={t('sync.wise.tokenPlaceholder')}
-              autoComplete="off"
-              required
-            />
-          </div>
-          <Button type="submit" disabled={connectMutation.isPending || !token.trim()} className="w-full">
-            {connectMutation.isPending && <CircleNotch className="size-4 animate-spin" />}
-            {t(tokenRefused ? 'sync.wise.replaceToken' : 'sync.wise.connect')}
-          </Button>
-        </CardContent>
-      </Card>
+        <Link href={CREATE_TOKEN_URL} isExternalLink>{t('sync.wise.createToken')}</Link>
+      </Text>
+      <ConnectorField
+        id="wise-token" kind="token" label={t('sync.wise.token')}
+        placeholder={t('sync.wise.tokenPlaceholder')} value={token} onChange={setToken}
+      />
+      <ConnectorSubmit
+        busy={connectMutation.isPending}
+        label={t(tokenRefused ? 'sync.wise.replaceToken' : 'sync.wise.connect')}
+      />
     </form>
   )
 
-  const disconnectButton = (
-    <Button
-      variant="destructive"
-      onClick={() => setShowDisconnectConfirm(true)}
-      disabled={disconnectMutation.isPending}
-    >
-      <SignOut className="size-4" />
-      {t('sync.wise.disconnect')}
-    </Button>
-  )
-
   return (
-    <div className="space-y-6">
-      <p className="mx-auto max-w-lg text-sm text-muted-foreground">{t('sync.wise.intro')}</p>
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus
+        connected={isConnected}
+        activeLabel={t('sync.wise.connected')}
+        attention={!isConnected ? undefined
+          : tokenRefused ? { label: t('sync.wise.statusTokenRefused'), severity: 'error' }
+            : lastSyncFailed ? { label: t('sync.wise.statusError'), severity: 'error' } : undefined}
+        scope={t('sync.wise.intro')}
+      >
+        {isConnected && status?.maskedToken && <ConnectorNote>{status.maskedToken}</ConnectorNote>}
+        {isConnected && status && (
+          <ConnectorNote>
+            {status.lastSyncedAt
+              ? `${t('common.labelColon', { label: t('sync.wise.lastSync') })} ${formatDateTime(status.lastSyncedAt)}`
+              : t('sync.wise.neverSynced')}
+          </ConnectorNote>
+        )}
+      </ConnectorStatus>
 
-      {isConnected && status && (
-        <Card size="sm">
-          <CardContent className="flex items-center justify-between">
-            <div className="flex flex-wrap items-center gap-3">
-              {tokenRefused ? (
-                <Badge className="bg-destructive/10 text-destructive">{t('sync.wise.statusTokenRefused')}</Badge>
-              ) : lastSyncFailed ? (
-                <Badge className="bg-destructive/10 text-destructive">{t('sync.wise.statusError')}</Badge>
-              ) : (
-                <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                  {t('sync.wise.connected')}
-                </Badge>
-              )}
-              {status.maskedToken && (
-                <span className="text-sm text-muted-foreground">{status.maskedToken}</span>
-              )}
-              {status.lastSyncedAt ? (
-                <span className="text-xs text-muted-foreground">
-                  {t('common.labelColon', { label: t('sync.wise.lastSync') })} {formatDateTime(status.lastSyncedAt)}
-                </span>
-              ) : (
-                <span className="text-xs text-muted-foreground">{t('sync.wise.neverSynced')}</span>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {error && (
-        <Card size="sm" className="border-destructive/30">
-          <CardContent className="flex items-center gap-3">
-            <Warning className="size-5 shrink-0 text-destructive" />
-            <p className="flex-1 text-sm text-destructive">{error}</p>
-          </CardContent>
-        </Card>
-      )}
-
-      {isConnected && !tokenRefused && (
-        <div className="flex flex-wrap gap-3">
-          <Button
-            onClick={() => syncMutation.mutate(undefined, {
-              onSuccess: (jars) => {
-                setError(null)
-                toast.success(t('sync.wise.syncedToast', { count: jars.length }))
-              },
-              onError: (err: unknown) => setError(errorMessage(err, 'sync.wise.errors.syncFailed')),
-            })}
-            disabled={syncMutation.isPending}
-          >
-            {syncMutation.isPending ? (
-              <>
-                <CircleNotch className="size-4 animate-spin" />
-                {t('sync.wise.syncing')}
-              </>
-            ) : (
-              <>
-                <ArrowsClockwise className="size-4" />
-                {t('sync.wise.sync')}
-              </>
-            )}
-          </Button>
-          {disconnectButton}
-        </div>
-      )}
+      {error && <ConnectorErrorCard message={error} />}
 
       {(!isConnected || tokenRefused) && tokenForm}
 
-      {isConnected && tokenRefused && <div className="mx-auto flex max-w-lg">{disconnectButton}</div>}
+      {isConnected && (
+        // A refused token keeps its connection: replacing it is the form's job, removing it this one.
+        <ConnectorSessionActions
+          translationPrefix="sync.wise"
+          syncing={syncMutation.isPending}
+          disconnecting={disconnectMutation.isPending}
+          disconnectLabel={t('sync.wise.disconnect')}
+          onSync={tokenRefused ? undefined : () => syncMutation.mutate(undefined, {
+            onSuccess: (jars) => {
+              setError(null)
+              toast.success(t('sync.wise.syncedToast', { count: jars.length }))
+            },
+            onError: (err: unknown) => setError(errorMessage(err, 'sync.wise.errors.syncFailed')),
+          })}
+          onDisconnect={() => setShowDisconnectConfirm(true)}
+        />
+      )}
 
-      <p className="mx-auto max-w-lg text-sm text-muted-foreground">{t('sync.wise.scopeNote')}</p>
+      <Text type="supporting" color="secondary">{t('sync.wise.scopeNote')}</Text>
 
       <ConfirmDialog
         open={showDisconnectConfirm}

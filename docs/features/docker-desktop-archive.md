@@ -1,17 +1,15 @@
 # Feature: Encrypted archive to move between Docker and desktop
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-17 (import dialog in Astryx)
 
 ## Context
 
 A Docker install (PostgreSQL or SQLite) and the desktop app (SQLite) each keep their data and
 their encryption key in places the other does not read. `picsou export-archive` packs one instance
 into a single passphrase-protected file, and `picsou import-archive` restores it on a SQLite
-install or into a Docker PostgreSQL database. Slice 1 of #865 (the format, `db::archive`)
-shipped first, then the commands for a SQLite target; this slice adds the PostgreSQL target.
-
-Not done yet: any in-app button. A Docker install on SQLite (`compose.sqlite.yml`) and one on
-PostgreSQL both work in both directions through export and import.
+install or into a Docker PostgreSQL database. Slices 1 to 4 of #865: the format, the commands
+for a SQLite and for a PostgreSQL target, and the HTTP API the setup screen (import) and Settings
+(export) call. The buttons that drive them are described under [UI](#ui).
 
 ## How it works
 
@@ -132,9 +130,181 @@ lands on the current schema. `crypto_key` goes to `PICSOU_SECRETS_DIR/crypto_key
 old key moves to `backups/<unix-seconds>-before-import/` beside `PICSOU_SECRETS_DIR`.
 `CRYPTO_ENCRYPTION_KEY`, when set and different, is refused, as for SQLite.
 
+### HTTP API
+
+Both routes take the passphrase in the request, never from `PICSOU_ARCHIVE_PASSPHRASE` (only the
+commands read that variable). It follows the same rule (at least 12 characters), is never logged,
+never echoed in an error and never written to disk. Errors carry a stable `code`.
+
+**`POST /api/setup/import-archive`** (anonymous, `multipart/form-data`: file part `archive`, text
+part `passphrase`). Allowed on the first screen only: setup not complete and no account yet
+(otherwise `409 SETUP_ALREADY_STARTED`, or `410` once setup is complete). In Desktop Mode it
+needs the gate of the app's own window like every `POST /api/setup/**`. Rate-limited like the
+other setup routes (10 per minute per IP). The body is not capped by the 1 MiB anonymous cap but
+by `PICSOU_ARCHIVE_MAX_UPLOAD_BYTES` (default 192 MiB); one upload at a time. The whole body must
+arrive within 10 minutes (`408 UPLOAD_TIMEOUT`), so a client that stalls cannot hold the upload
+slot. The file is held in memory while it is opened: it is decrypted in place, then the database
+inside is read beside it and refused above the same limit once decompressed
+(`413 ARCHIVE_TOO_LARGE`). The peak is about twice the limit, 384 MiB at the default, plus the
+rest of the process. The upload buffer is sized once when the request announces its length, and
+grows by 8 MiB steps, never past the limit, when it does not: a chunked request needs no more
+than an announced one. The default stays under the 512 MiB `mem_limit` of the `app` service in
+`docker/docker-compose.yml`. An instance with a bigger database and more memory raises the limit.
+The plain zip stays in memory until it is written to the staging folder: it is the copy that gets
+staged, so it is not dropped before the database is read.
+The commands (`import-archive`) read the file from disk and keep the 1 GiB entry cap.
+
+Requirements of the route (the commands have the same ones):
+
+- On PostgreSQL, `PICSOU_SECRETS_DIR` must be set. It gives the data folder to stage in (its
+  parent) and the place of `crypto_key`. Without it the route answers `409 IMPORT_UNAVAILABLE`
+  (`StagingUnavailable`).
+- `CRYPTO_ENCRYPTION_KEY` must not be set in the environment, unless it is the archived key. The
+  server uses that variable over any key file, so an archive with another key would not decrypt;
+  the route answers `409 KEY_OVERRIDDEN`. Unset it (and move the key into
+  `PICSOU_SECRETS_DIR/crypto_key`) before importing.
+
+The route runs every check that needs no access to the target, then **stages** the archive and
+asks the server to restart. It never changes the live database or key:
+
+| Status | `code` | Meaning |
+|--------|--------|---------|
+| 202 | — | `{"restarting": true, "tables": n, "rows": n}`; poll `/api/setup/status` |
+| 400 | `PASSPHRASE_REQUIRED`, `PASSPHRASE_TOO_SHORT`, `WRONG_PASSPHRASE`, `NOT_AN_ARCHIVE` | nothing staged |
+| 400 | `UPLOAD_MALFORMED`, `ARCHIVE_PART_MISSING`, `PASSPHRASE_INVALID` | not multipart, no `archive` part, passphrase not UTF-8 |
+| 409 | `KEY_OVERRIDDEN` | `CRYPTO_ENCRYPTION_KEY` is set and differs from the archived key |
+| 409 | `IMPORT_UNAVAILABLE`, `IMPORT_ALREADY_STAGED`, `IMPORT_IN_PROGRESS`, `SETUP_ALREADY_STARTED` | no data folder (PostgreSQL without `PICSOU_SECRETS_DIR`) or no key destination, already staged, busy, not a fresh instance (checked before the upload is read and again before the restart: an account created meanwhile discards the staging) |
+| 408 | `UPLOAD_TIMEOUT` | the body took more than 10 minutes to arrive |
+| 413 | `ARCHIVE_TOO_LARGE` | over the limit, announced or not, or a database inside that is over it once decompressed; every part counts, and the passphrase is capped at 1024 bytes |
+| 422 | `CORRUPT_ARCHIVE`, `ARCHIVE_TOO_NEW`, `VERIFICATION_FAILED` | damaged file, or a newer Picsou is needed |
+
+**Staging.** The decrypted archive goes to `<data dir>/import-pending/archive.zip` (folder 0700,
+file 0600), built in a scratch folder and renamed into place so a crash never leaves a half-staged
+import. `<data dir>` is the folder of the SQLite file, or the parent of `PICSOU_SECRETS_DIR` on
+PostgreSQL (the `/data` volume in Docker); with neither, the route answers
+`409 IMPORT_UNAVAILABLE`. Why decrypted and not the sealed file: the passphrase must not be kept
+anywhere, and the next start has nobody to ask for it. The staged file holds what `picsou.db`
+and `crypto_key` already hold in the same folder, with the same permissions; it is removed once
+applied, or moved to `backups/`.
+
+**Restart.** `AppState.restart` (a `RestartSignal`) is set after staging, once the instance has been
+found fresh a second time (an account created while the archive was uploaded and checked deletes
+the staging and answers `409 SETUP_ALREADY_STARTED`). `run` stops serving
+gracefully (requests in flight finish, the database closes) and returns `Exit::Restart` instead
+of `Exit::Stopped`.
+
+- Docker and bare metal: `main.rs` loops in-process: it loads the configuration again, binds the
+  same address again and calls `serve`. It does not rely on a restart policy of the container.
+- Desktop: `Ready::serve` returns `Exit::Restart`, the supervisor stops the sidecars and the
+  backend, and the app relaunches itself (`AppHandle::restart`, as the updater does), so the new
+  process gets a new gate token and the window reloads from the first screen.
+
+**Applying.** `picsou::start` calls `db::archive::apply_pending` before it opens the database.
+It checks the target again, so an account created since the staging makes the import fail
+instead of overwriting it, then places the archive as `import-archive` does. One outcome per
+staged import, held by the process that applied it:
+
+- done: the staging folder is renamed out of `import-pending` (to `.picsou-applied-<unix-seconds>`)
+  and then deleted, so a folder that cannot be deleted is never applied a second time. If the
+  rename and the delete both fail (a data folder that cannot be written), a `.applied` file is
+  written inside `import-pending`: the next start applies nothing, reports nothing, and tries to
+  delete the folder again. Only when that file cannot be written either does the next start find
+  an import to apply, fail with `TARGET_NOT_EMPTY` and set it aside; the log then names the
+  folder to remove by hand. The
+  archived key is loaded (a `CRYPTO_ENCRYPTION_KEY` in the environment always wins and was already
+  checked). Outcome `done` with the table and row counts.
+- failed, for an import whose rollback completed: the data and keys stay as they were, the staging
+  folder moves to `backups/<unix-seconds>-failed-import/` (deleted if it cannot move: it is never
+  applied twice), outcome `failed` with the error `code`. The server still starts.
+- PostgreSQL unreachable: neither; the start fails and the staging is kept for the next start.
+- Unknown state: the start fails with the error, the staging folder and any key already placed are
+  kept, and no `failed` outcome is reported. This covers `CommitUnknown` (the `COMMIT` reply was
+  lost, so the rows may be stored and only the archived key decrypts them) and
+  `RollbackIncomplete` (a step of the rollback failed, so the previous data is not guaranteed).
+  Check which rows the database holds and which key matches them, as the error says. If the rows
+  are the imported ones, delete `import-pending` and keep the archived key. If they are the old
+  ones, delete `import-pending` and put the old key back from `backups/`. Without that, the next
+  start applies the staging again: on stored rows it reports `TARGET_NOT_EMPTY` and sets the
+  staging aside, with the archived key in place.
+
+**`GET /api/setup/status`** gains `archiveImport`, absent when there is nothing to say:
+`{"state": "pending"}` (staged, restarting), `{"state": "done", "tables": n, "rows": n}` or
+`{"state": "failed", "code": "..."}`. While setup is not complete every read returns it. Once
+setup is complete (the usual case: an archive comes from a working instance) the first read
+returns it and clears it. It is memory only: a later restart reports nothing.
+
+**`POST /api/admin/archive`** (admin session, JSON `{"passphrase", "reAuth"}`). Same proof as
+`POST /api/me/export`: `reAuth` (`totpCode` when 2FA is on, `password` otherwise) or the
+`reauth_proof` cookie; `401 REAUTH_FAILED` otherwise. Limited like the other exports (5 per hour
+per user). The sealed file is built in a scratch folder under the data folder and streamed as
+`picsou-<date>.picsou-archive` (`application/octet-stream`, `Cache-Control: no-store`); the folder
+is deleted when the stream ends or the client drops. Works on a PostgreSQL and a SQLite source.
+In Desktop Mode the quick-start account has a random password nobody knows, so the window's gate
+can stand in for the proof (`reauth::verify`, the same path as `/api/me/export`). It does so only
+for the account autologin signs in (`desktop::autologin_admits`): the desktop password lock is
+off, the user is the primary active account, and 2FA is off. With the lock on, or for any other
+account, a request from the window needs the normal `reAuth` like any other client. A browser on
+the same machine without the gate also needs it: the UI asks the user to set a password in
+Settings first.
+
+### UI
+
+Both screens reuse the same pieces; nothing here adds a design language.
+
+**Import (first screen only).** `ImportArchiveEntry` renders a secondary ghost button, "J'ai déjà
+des données Picsou" / "I already use Picsou", under the primary action of the desktop welcome
+(`DesktopWelcomeStep`) and of the Docker wizard intro (`SetupStepIntro`). It shows only while
+`GET /api/setup/status` says `state: PENDING_ADMIN` and `needsSetup`, and never in demo mode.
+`ImportArchiveDialog` (`pages/setup/components/`) is the single dialog behind it:
+
+1. **Form.** An Astryx `FileInput` (`accept=".picsou-archive"`, the chosen name shown), the
+   passphrase in the shared `PasswordField` with its show toggle, at least 12 characters (counted
+   like the server, in characters), and a short list: data, settings and bank connections are
+   restored, you sign in again with your previous account, and the server (Docker) or the whole
+   app window (desktop) restarts. The import button is never disabled: a first press with a field
+   missing says under that field what is missing, puts the focus on it and sends nothing. While
+   the import runs the dialog is `purpose="required"`, so Escape and the backdrop cannot close it.
+2. **Upload.** `POST /api/setup/import-archive` as multipart with `onUploadProgress`; the dialog
+   cannot be closed meanwhile. A refusal keeps the form open with the file and an error mapped from
+   its `code` (`setup.archive.errors.<CODE>`, one message per code of the table above, plus
+   rate limit, 410, 403 and a dropped connection); the passphrase is never displayed back.
+3. **Restart.** "Import en cours" while `waitForArchiveImport` polls `GET /api/setup/status` every
+   1.5 s for up to 5 minutes. Network errors are expected (Docker restarts in-process, the desktop
+   relaunches its window, which may simply reload the page) and only switch the line to "waiting for
+   the server". `pending` keeps waiting; a reload during the restart reopens the dialog on it.
+4. **Outcome.** `done`: tables and rows restored, button to `/login` (the imported accounts; the
+   wizard's cached status is invalidated only then, as it would unmount the dialog earlier).
+   `failed`: the message for its `code`, "none of your current data was changed", retry. Timeout:
+   check again. A `done` already read by another request (complete setup, no report) is still
+   shown as done, using the counts of the 202.
+
+**Export (Settings, Space and system, administrators, not in demo).** The exports card
+(`DataExportCard`) lists it under the member's own export and opens `ExportArchiveDialog`: archive passphrase and its confirmation
+(at least 12 characters, must match), a note that the file holds the key protecting the bank
+credentials and that the passphrase cannot be recovered, then the proof of `ExportDataDialog`:
+password (or TOTP when 2FA is on), or `ReauthPanel` for a password-less account (the IdP round
+trip returns with `/settings?resume=archive`, which reopens the dialog confirmed). Desktop without
+the password lock asks for nothing: the window stands for the proof. If the server refuses it
+anyway (401 on an account that is not the one autologin signs in), the password field appears and
+the dialog points to the app lock, in Settings, Security, to set one first. The file is downloaded as a
+blob under the name of `Content-Disposition` (`picsou-<date>.picsou-archive`); a refusal arrives as
+a blob too, so `exportApi.downloadArchive` reads its JSON back to expose the `code`.
+
+Each opening gets a fresh form, even when it interrupts the previous close animation. The
+passphrase, confirmation, password and TOTP belong to that form. Only the opening on return
+from the identity provider starts confirmed. A previous download can finish in the background
+without closing the new form.
+
 ### Key files
 
-- `backend-rs/src/db/archive.rs`: format, seal/open, export and import
+- `backend-rs/src/db/archive.rs`: format, seal/open, export and import, staging and applying
+- `backend-rs/src/setup_auth/archive.rs`: the import route and the status it adds
+- `backend-rs/src/admin/archive.rs`: the export route
+- `frontend/src/features/setup/{api,archive-import,hooks}.ts`: the upload, the status polling and its outcome
+- `frontend/src/pages/setup/components/Import{ArchiveEntry,ArchiveDialog}.tsx`: the entry point and the dialog
+- `frontend/src/pages/settings/sections/DataExportCard.tsx`, `frontend/src/pages/settings/security/ExportArchiveDialog.tsx`: the export
+- `backend-rs/src/lib.rs`: `RestartSignal`, `Exit`, `start` applying a staged import
+- `backend-rs/src/main.rs`, `desktop/src-tauri/src/{supervisor,main}.rs`: the restart
 - `backend-rs/src/db/archive_pg.rs`: the load into PostgreSQL (SQLite value to bind, FK order,
   sequences, counts)
 - `backend-rs/src/db/release_cli.rs`: the two subcommands, messages and exit codes
@@ -230,6 +400,9 @@ row counts and `created_at`.
 | Stage and verify the database before touching the target | A failure leaves the target (including any uncheckpointed WAL) untouched, and the code never deletes a file it did not create | Place, verify, then roll back |
 | Shared `<db>.lock` interlock plus SQLite exclusive probe | Keeps `SqliteDb::open` and concurrent imports out through placement and rollback (even before the target file exists), and still detects external SQLite clients | Short-lived SQLite probe alone |
 | Hard link to publish the export, with `create_new` fallback | Never replaces an output created in the meantime, and still works on filesystems without hard links (e.g. exFAT) | `exists()` then `rename` |
+| Stage the decrypted zip, apply at the next start | The running server holds the database and the key; the passphrase is never stored | Keep the sealed file and the passphrase until the restart; swap the database live |
+| Restart in-process on Docker | Works without a restart policy | `exit(0)` and rely on `restart: unless-stopped` |
+| Re-check the target when applying | An account created between staging and start is never overwritten | `--replace` semantics |
 
 ## Gotchas / Pitfalls
 
@@ -241,7 +414,8 @@ row counts and `created_at`.
 - Importing into PostgreSQL gives no backup copy of the old rows: `--replace` empties every
   application table first. Take a `pg_dump` before if you may want them back.
 - A PostgreSQL import is all or nothing for the data (one transaction), but a running app keeps
-  its old caches and key until restarted: stop it before the import and start it afterwards.
+  its old caches and key until restarted: stop it before the import and start it afterwards (the
+  HTTP import restarts the server itself).
 - If the connection fails while PostgreSQL commits (a closed connection or an I/O failure; an
   error the server reports for `COMMIT`, such as a deferred constraint, is a confirmed rollback and
   puts the old keys back), the import cannot tell whether the rows are
@@ -284,6 +458,8 @@ row counts and `created_at`.
   files. If the previous rows remain, move the imported `crypto_key` and the imported
   `keys/enablebanking-private.pem` aside, then restore both previous copies from `backups/`. Skip
   the PEM step when the target had no PEM before the import (`backups/` holds none).
+- A staged import is applied by the next start, wherever it comes from: removing
+  `<data dir>/import-pending/` cancels it.
 - The archive contains the encryption key: keep the file and the passphrase apart.
 - When `ENABLEBANKING_PRIVATE_KEY_PATH` is unset, the default is `.local/keys/enablebanking-private.pem`
   under `SPRING_PROFILES_ACTIVE=dev` and `/data/keys/enablebanking-private.pem` otherwise; on the
@@ -301,6 +477,9 @@ row counts and `created_at`.
 
 ## Tests
 
+- Unit (`setup_auth/archive.rs`): the upload buffer grows in steps within the cap, and a stalled
+  upload times out. Unit (`db/archive.rs`): an applied staging that can be neither moved nor
+  deleted gets the `.applied` marker (Unix).
 - Unit (`config.rs`, `db/archive.rs`, `db/sqlite/mod.rs`, `db/release_cli.rs`): the format tests of
   slice 1, plus
   `empty_enablebanking_private_key_path_disables_default_file_lookup`,
@@ -348,6 +527,15 @@ row counts and `created_at`.
   `a_commit_the_server_rejects_is_a_known_rollback_that_restores_the_keys`,
   `a_table_outside_the_archive_that_inherits_from_one_keeps_its_rows`,
   `a_postgres_import_waits_for_the_import_lock_and_releases_it` (always on PostgreSQL).
+- Integration (`tests/integration/archive_api.rs`): staging and restart request without touching
+  the data; wrong, short or missing passphrase, not an archive, overridden key, missing file
+  (nothing staged, no restart); refusal once an account exists or setup is complete; the upload
+  limit versus the 1 MiB anonymous cap; rate limit; Desktop Mode gate; the next start applying a
+  staged import into SQLite and PostgreSQL; a failed apply keeping the data, moving the staging
+  aside and reporting `failed` once; a corrupt staging; a staging marked `.applied` ignored by the next start; an account created
+  while the archive uploads discarding the staging; `run` returning `Exit::Restart`; the
+  export (admin only, re-authentication, file read back by `import_archive`, no scratch left, the
+  desktop quick-start account).
 
 ## Links
 

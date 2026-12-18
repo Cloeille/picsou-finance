@@ -234,12 +234,15 @@ impl SyncStrategy for Strategy {
     type Prepared = Snapshot;
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Snapshot> {
-        let fetched = match fetch_accounts(state, &job.plain_state).await {
+        let fetched = match job
+            .read_snapshot(state, || fetch_accounts(state, &job.plain_state))
+            .await
+        {
             Ok(fetched) => fetched,
-            Err(e) if code_of(&e) == SidecarErrorCode::SessionExpired => {
+            Err(JobError::Sync(e)) if code_of(&e) == SidecarErrorCode::SessionExpired => {
                 reauthenticate_and_fetch(state, job).await?
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(e),
         };
         Ok(prepare_accounts(state, fetched).await?)
     }
@@ -488,15 +491,6 @@ async fn store_session_and_queue(
     Ok(SessionStatusResponse::of(&session))
 }
 
-pub async fn get_status(state: &AppState, member_id: i64) -> AppResult<SessionStatusResponse> {
-    Ok(template()
-        .find(state, member_id)
-        .await?
-        .map_or_else(SessionStatusResponse::inactive, |s| {
-            SessionStatusResponse::of(&s)
-        }))
-}
-
 /// One skipped account as the Sync tab shows it: a PER is named from the member's own account,
 /// never by its BoursoBank id.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -568,14 +562,7 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {
 
 /// The daily scheduler's entry (track T8).
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(
-            member_id,
-            "bourso",
-            get_status(state, member_id),
-            || async { queue_sync(state, member_id).await.map(|_| ()) },
-        )
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 fn serialize_credentials(customer_id: &str, password: &str) -> String {
@@ -651,24 +638,7 @@ async fn reauthenticate_and_fetch(state: &AppState, job: &SyncJob) -> JobResult<
                 "BoursoBank returned no session",
             )
         })?;
-    let encrypted_state = state.crypto.encrypt(&new_state)?;
-    let mut tx = state.db.begin().await?;
-    let updated = match session::find_by_id_for_update(&mut tx, job.session_id, job.member_id)
-        .await?
-        .filter(|s| s.active && s.sync_status == SidecarSyncStatus::Running)
-    {
-        Some(mut current) => {
-            let now = state.clock.now();
-            current.update_session_state(encrypted_state, now);
-            session::save(&mut tx, &current, now).await?;
-            true
-        }
-        None => false,
-    };
-    tx.commit().await?;
-    if !updated {
-        return Err(expired("BoursoBank session changed").into());
-    }
+    template().save_renewal(state, job, &new_state).await?;
     Ok(fetch_accounts(state, &new_state).await?)
 }
 

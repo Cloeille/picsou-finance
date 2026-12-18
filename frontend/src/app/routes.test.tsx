@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { isValidElement, type ReactElement } from 'react'
 import { Outlet, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -31,8 +32,17 @@ vi.mock('@/components/layout/AppLayout', () => ({
 }))
 
 const { router } = await import('./routes')
+const { KeepHashRedirect } = await import('./KeepHashRedirect')
 const { useAuthStore } = await import('@/stores/auth-store')
 const { useAppStore } = await import('@/stores/app-store')
+// The error pages are lazy: the first case to reach one would also wait for its module to be
+// transformed and loaded, which on a slow host outlasts findBy's one second. Loading them here
+// leaves each case timing the render alone.
+await Promise.all([
+  import('@/pages/error/NotFoundPage'),
+  import('@/pages/error/ForbiddenPage'),
+  import('@/pages/error/ServerErrorPage'),
+])
 
 const USER = { username: 'alice', role: 'ADMIN' as const, memberId: 1, displayName: 'Alice' }
 
@@ -56,22 +66,22 @@ describe('error routes', () => {
   afterEach(cleanup)
 
   it.each([
-    ['/does-not-exist', '404'],
-    ['/error/403', '403'],
-    ['/error/500', '500'],
-  ])('renders %s inside the app shell for a signed-in user', async (path, code) => {
+    ['/does-not-exist', 'error.notFoundTitle'],
+    ['/error/403', 'error.forbiddenTitle'],
+    ['/error/500', 'error.serverErrorTitle'],
+  ])('renders %s inside the app shell for a signed-in user', async (path, title) => {
     useAuthStore.setState({ user: USER, isAuthenticated: true })
 
     await renderAt(path)
 
-    const heading = await screen.findByRole('heading', { name: code })
-    expect(within(screen.getByTestId('app-shell')).getByRole('heading', { name: code })).toBe(heading)
+    const heading = await screen.findByRole('heading', { name: title })
+    expect(within(screen.getByTestId('app-shell')).getByRole('heading', { name: title })).toBe(heading)
   })
 
   it('renders the 404 without the app shell for a signed-out visitor', async () => {
     await renderAt('/does-not-exist')
 
-    expect(await screen.findByRole('heading', { name: '404' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'error.notFoundTitle' })).toBeInTheDocument()
     expect(screen.queryByTestId('app-shell')).not.toBeInTheDocument()
     expect(refresh).toHaveBeenCalledTimes(1)
   })
@@ -81,8 +91,8 @@ describe('error routes', () => {
 
     await renderAt('/does-not-exist')
 
-    const heading = await screen.findByRole('heading', { name: '404' })
-    expect(within(screen.getByTestId('app-shell')).getByRole('heading', { name: '404' })).toBe(heading)
+    const heading = await screen.findByRole('heading', { name: 'error.notFoundTitle' })
+    expect(within(screen.getByTestId('app-shell')).getByRole('heading', { name: 'error.notFoundTitle' })).toBe(heading)
     expect(useAuthStore.getState().user).toEqual(USER)
   })
 
@@ -95,4 +105,25 @@ describe('error routes', () => {
       expect(screen.getByRole('button', { name: 'common.back' })).toBeInTheDocument()
     },
   )
+})
+
+describe('Budget routes', () => {
+  // The seven tabs became four: the cash flow joined the month's page, the queue to classify is
+  // a filter of the operations, and the budget's settings moved to Settings. Their old
+  // addresses stay reachable from bookmarks and from links in older release notes.
+  it('sends the former tab addresses to where their content now lives', () => {
+    const app = router.routes.find((route) => route.path === '/')
+    const budget = app?.children?.find((child) => child.path === 'budget')
+    const redirects = Object.fromEntries(
+      (budget?.children ?? [])
+        .filter((child) => isValidElement(child.element) && child.element.type === KeepHashRedirect)
+        .map((child) => [child.path, (child.element as ReactElement<{ to: string }>).props.to]),
+    )
+
+    expect(redirects).toEqual({
+      spending: '/budget',
+      review: '/budget/transactions?show=toReview',
+      settings: '/settings?tab=budget',
+    })
+  })
 })

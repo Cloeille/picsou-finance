@@ -20,7 +20,6 @@ export function NatixisPanel({ onConnected }: NatixisPanelProps = {}) {
         id: "companyNumber",
         label: t("sync.natixis.companyNumber"),
         hint: t("sync.natixis.companyNumberHint"),
-        inputMode: "numeric",
         maxLength: 15,
         digitsOnly: true,
       }}

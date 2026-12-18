@@ -13,7 +13,7 @@ vi.mock('@/features/analysis/hooks', () => ({
   useDiversification: () => ({ data: undefined }),
   useProjection: () => ({ data: undefined }),
   // Stubbed identity: the chart is mocked out below, so only the hook's presence matters here.
-  useProjectionDateLabel: () => (date: string) => date,
+  useProjectionDateLabel: () => (date: string) => ({ date, age: null }),
   useEssentialExpenseEstimate: () => ({ data: undefined }),
   useSaveAllocationTargets: () => ({ mutate: vi.fn(), isPending: false }),
 }))
@@ -47,7 +47,7 @@ describe('AnalysisPage', () => {
 
   it('shows a skeleton while the pyramid loads', () => {
     const { container } = render(<AnalysisPage />)
-    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0)
+    expect(container.querySelector('[aria-busy="true"]')).toBeInTheDocument()
   })
 
   it('offers a retry when the pyramid fails to load', () => {
@@ -85,7 +85,7 @@ describe('AnalysisPage', () => {
   it('disables the targets button until the targets have loaded', () => {
     useWealthPyramid.mockReturnValue({ isLoading: false, isError: false, data: emptyPyramid })
     render(<AnalysisPage />)
-    expect(screen.getByRole('button', { name: /analysis.editTargets/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /analysis.editTargets/ })).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('renders the pyramid once there is wealth to place', () => {
@@ -107,8 +107,9 @@ describe('AnalysisPage', () => {
 
     render(<AnalysisPage />)
 
-    expect(screen.getByText('analysis.score.title')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /analysis.editTargets/ })).toBeEnabled()
+    expect(screen.getByRole('tab', { name: 'analysis.tabs.pyramid' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('analysis.balance.conclusion.onTarget')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /analysis.editTargets/ })).not.toHaveAttribute('aria-disabled')
   })
 
   it('opens the targets modal and focuses the expenses field when clicking the safety-net CTA', async () => {
@@ -132,7 +133,7 @@ describe('AnalysisPage', () => {
 
     expect(screen.queryByRole('link', { name: /analysis\.safetyNet\.configureCta/ })).not.toBeInTheDocument()
     const cta = screen.getByRole('button', { name: /analysis\.safetyNet\.configureCta/ })
-    expect(cta).toBeEnabled()
+    expect(cta).not.toHaveAttribute('aria-disabled')
 
     fireEvent.click(cta)
 
@@ -157,6 +158,6 @@ describe('AnalysisPage', () => {
 
     render(<AnalysisPage />)
 
-    expect(screen.getByRole('button', { name: /analysis\.safetyNet\.configureCta/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /analysis\.safetyNet\.configureCta/ })).toHaveAttribute('aria-disabled', 'true')
   })
 })

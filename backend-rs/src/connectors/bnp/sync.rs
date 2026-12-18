@@ -20,8 +20,7 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::connectors::sidecar::keypad::{Keypad, RawKeypad, safe_keypad};
-use crate::connectors::sidecar::session::{self, SidecarSession, SidecarSyncStatus};
-use crate::connectors::sidecar::template::SessionView;
+use crate::connectors::sidecar::session::{SidecarSession, SidecarSyncStatus};
 use crate::connectors::sidecar::{
     JobResult, SidecarClient, SidecarHttp, SidecarSessionState, SyncError, SyncJob, SyncStrategy,
     SyncTemplate,
@@ -41,7 +40,6 @@ use crate::ledger::{holdings, members, sidecar_import, snapshots};
 const BANK: SidecarBank = SidecarBank::Bnp;
 /// The names an Enable Banking link of the same bank may carry; matched by IBAN, never by name.
 const PROVIDER_FAMILY: &[&str] = &[PROVIDER, HELLO_BANK_PROVIDER, "Hello bank", "Hello Bank"];
-const SOURCE: &str = "bnp";
 const EXTERNAL_ID_PREFIX: &str = "bnp_";
 const MAX_EXTERNAL_ID_LENGTH: usize = 100;
 const MAX_TICKER_LENGTH: usize = 30;
@@ -212,6 +210,7 @@ pub struct SessionStatusResponse {
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     pub unsupported: Vec<UnsupportedProduct>,
     pub unsupported_count: usize,
@@ -226,21 +225,12 @@ impl SessionStatusResponse {
             sync_status: SidecarSyncStatus::Idle,
             last_sync_started_at: None,
             last_sync_completed_at: None,
+            last_successful_sync_at: None,
             last_sync_error: None,
             unsupported: Vec::new(),
             unsupported_count: 0,
             webview_login_supported,
         }
-    }
-}
-
-impl SessionView for SessionStatusResponse {
-    fn is_active(&self) -> bool {
-        self.is_active
-    }
-
-    fn last_sync_error(&self) -> Option<SidecarErrorCode> {
-        self.last_sync_error
     }
 }
 
@@ -255,6 +245,7 @@ fn to_status(state: &AppState, session: &SidecarSession) -> SessionStatusRespons
         sync_status: session.sync_status,
         last_sync_started_at: session.last_sync_started_at,
         last_sync_completed_at: session.last_sync_completed_at,
+        last_successful_sync_at: session.last_successful_sync_at,
         last_sync_error: session.last_sync_error,
         unsupported_count: unsupported.len(),
         unsupported,
@@ -341,7 +332,6 @@ struct AccountsSnapshot {
     brand: Option<String>,
     accounts: Option<Vec<AccountData>>,
     unsupported: Option<Vec<Unsupported>>,
-    session_state: Option<String>,
 }
 
 fn error(code: SidecarErrorCode, message: &str) -> SyncError {
@@ -905,21 +895,34 @@ struct PreparedPosition {
 impl SyncStrategy for Strategy {
     type Prepared = Prepared;
 
+    fn renewal_only_error(
+        &self,
+        original: &str,
+        replacement: &str,
+        code: &str,
+    ) -> Option<SidecarErrorCode> {
+        crate::connectors::sidecar::cookie_renewal::verified_renewal(
+            BANK,
+            original,
+            replacement,
+            code,
+        )
+    }
+
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Prepared> {
-        let snapshot: AccountsSnapshot =
-            SidecarClient::new(state, BANK, SidecarErrorCode::SessionExpired)
-                .post(
-                    "/accounts",
-                    &json!({ "sessionState": job.plain_state }),
-                    ACCOUNTS_TIMEOUT,
-                    "Could not fetch BNP Paribas accounts",
-                    Some(SidecarErrorCode::SessionExpired),
-                )
-                .await?;
-        let session_state = snapshot.session_state.clone();
-        let prepared = prepare(state, snapshot).await?;
-        store_refreshed_state(state, job, session_state).await?;
-        Ok(prepared)
+        let message = "Could not fetch BNP Paribas accounts";
+        let snapshot = template()
+            .read_rotating_snapshot(
+                state,
+                job,
+                SidecarClient::new(state, BANK, SidecarErrorCode::SessionExpired),
+                "/accounts",
+                ACCOUNTS_TIMEOUT,
+                message,
+            )
+            .await?
+            .ok_or_else(|| error(SidecarErrorCode::UpstreamUnavailable, message))?;
+        Ok(prepare(state, snapshot).await?)
     }
 
     async fn commit(
@@ -990,30 +993,6 @@ impl SyncStrategy for Strategy {
     fn redacts_unexpected_failures(&self) -> bool {
         true
     }
-}
-
-/// The sidecar rotates the cookie jar on every read: the new one replaces the stored one while
-/// the job still owns the session.
-async fn store_refreshed_state(
-    state: &AppState,
-    job: &SyncJob,
-    plain_state: Option<String>,
-) -> JobResult<()> {
-    let Some(plain_state) = plain_state.filter(|s| clean(Some(s)).is_some()) else {
-        return Ok(());
-    };
-    let mut tx = state.db.begin().await?;
-    if let Some(mut current) =
-        session::find_by_id_for_update(&mut tx, job.session_id, job.member_id).await?
-        && current.active
-        && current.sync_status == SidecarSyncStatus::Running
-    {
-        let now = state.clock.now();
-        current.update_session_state(state.crypto.encrypt(&plain_state)?, now);
-        session::save(&mut tx, &current, now).await?;
-    }
-    tx.commit().await?;
-    Ok(())
 }
 
 fn invalid(message: &str) -> SyncError {
@@ -1438,7 +1417,7 @@ async fn close_unlisted_accounts(
             .external_account_id
             .as_deref()
             .is_some_and(|id| id.starts_with(EXTERNAL_ID_PREFIX) && !kept.contains(id));
-        if !in_scope || account.current_balance.is_zero() {
+        if !in_scope || account.is_manual || account.current_balance.is_zero() {
             continue;
         }
         tracing::info!(
@@ -1536,11 +1515,7 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {
 
 /// The daily scheduler's entry (track T8).
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(member_id, SOURCE, get_status(state, member_id), || async {
-            queue_sync(state, member_id).await.map(|_| ())
-        })
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 #[cfg(test)]

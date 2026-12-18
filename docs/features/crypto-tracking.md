@@ -4,7 +4,7 @@
 
 ## Context
 
-Picsou tracks cryptocurrency holdings from two sources: centralized exchanges (Binance, Meria, OKX) and on-chain wallets (Bitcoin, EVM, Solana). The `EVM` chain is a **multichain fan-out**: a single `0x` address is tracked across every enabled EVM network (Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base, Avalanche C-Chain) — see the [EVM multichain wallets ADR](../decisions/2026-07-17-evm-multichain-wallets.md). Exchange credentials are encrypted at rest with AES-256-GCM. On-chain wallets query public blockchain RPCs (no API key). All crypto balances are converted to EUR via the `PriceService`.
+Picsou tracks cryptocurrency holdings from two sources: centralized exchanges (Binance, Kraken, Meria, OKX) and on-chain wallets (Bitcoin, EVM, Solana). The `EVM` chain is a **multichain fan-out**: a single `0x` address is tracked across every enabled EVM network (Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base, Avalanche C-Chain) — see the [EVM multichain wallets ADR](../decisions/2026-07-17-evm-multichain-wallets.md). Exchange credentials are encrypted at rest with AES-256-GCM. On-chain wallets query public blockchain RPCs (no API key). All crypto balances are converted to EUR via the `PriceService`.
 
 ## How it works
 
@@ -27,11 +27,40 @@ normalises blank fields to null, and preserves nonblank passphrases verbatim. It
 required fields, unexpected fields or unknown regions before any network call. Both adapter methods
 receive an `ExchangeCredentials` record with a redacted string representation.
 
+The form picks the exchange from a list (four names do not fit side by side on a phone) and shows
+exchanges and networks by their names (`features/sync/crypto-names.ts`), never the API codes. The
+region list is not a native field: Connect pressed without a region says so under the list, and
+Enter in a text field submits nothing until one is chosen. An empty key or secret says so under
+itself, never in the browser's bubble. The secret has an eye beside it to check what was pasted. On the Sync
+page the connections and wallets are one list each: a row names a connection that is not working,
+never one that is, and a wallet without a label is named by its network. The add form opens in
+place of its button and takes the focus; closing it gives the focus back to the button. A wallet
+address is sent without the spaces or line break a paste brings.
+
 `CryptoEncryption` encrypts each supplied key, secret and passphrase separately with AES-256-GCM. V73 made `api_secret` nullable, and V155 adds the nullable `api_passphrase` and `region` columns. The region is stored in plaintext per connection and appears in the exchange status. Unused fields are stored as `NULL`. See [encryption at rest](./encryption-at-rest.md).
 
 ### Binance adapter
 
 `BinanceAdapter` implements `CryptoExchangePort`. It calls the Binance REST API (`GET /api/v3/account`) with HMAC-SHA256 signed requests. Returns one `SPOT` `ExchangePosition` per asset with a non-zero balance (free + locked) — it reads `/api/v3/account`, which does not cover Binance Earn. The `testConnection()` method validates credentials before saving.
+
+### Kraken adapter
+
+`Kraken` (`backend-rs/src/sync/exchanges/kraken.rs`) calls `POST /0/private/Balance` with a form
+body `nonce=<epoch ms>` and the headers `API-Key` and `API-Sign`: base64 of HMAC-SHA512, keyed by
+the base64-decoded secret, over the URI path followed by the SHA-256 of nonce + body. The key needs
+the **Query Funds** permission only. A secret that is not base64 is refused before any call.
+
+Kraken answers HTTP 200 with an `error` array. `EAPI:Invalid key`, `EAPI:Invalid signature` and
+`EGeneral:Permission denied` read as a rejected key, shown to the user with the permission to
+check; any other error, a missing `result` or an amount that is not a number fails the sync.
+
+`Balance` lists spot and earn balances under one map. Legacy codes are renamed (`XXBT` and `XBT`
+to `BTC`, `XETH` and `ETH2` to `ETH`, `XXDG` to `DOGE`, `ZEUR` to `EUR`...). A suffixed key (`DOT.S`,
+`KSM.P`, `XBT.M`, `SOL.B`, `USDC.F`) is a `STAKING` position of its base asset, summed per asset;
+`.HOLD` stays `SPOT`. Any other suffix (`.T`, Kraken's tokenized assets) is skipped with a warning
+in the log: it is not a crypto position, and failing the sync for it would hide the rest. Tests point `KRAKEN_BASE_URL` at a stub, like `BINANCE_BASE_URL`.
+[Kraken REST authentication](https://docs.kraken.com/api/docs/guides/spot-rest-auth),
+[Get Account Balance](https://docs.kraken.com/api/docs/rest-api/get-account-balance)
 
 ### Meria adapter
 
@@ -206,6 +235,9 @@ The on-chain adapters (EVM, Solana) validate the JSON-RPC envelope through `Json
 - `backend-rs/src/sync/exchanges/meria.rs` -- Meria REST API, single `API-KEY` header, wallets + stakings + lendings
 - `backend-rs/src/sync/exchanges/okx.rs` -- OKX v5 signed reads and position aggregation
 - `frontend/src/components/sync/CryptoExchangeForm.tsx` -- shared credential form with OKX region guidance
+- `frontend/src/components/sync/CryptoWalletForm.tsx` -- shared wallet form: network, address, optional label
+- `frontend/src/features/sync/crypto-names.ts` -- the names shown for exchange and network codes
+- `frontend/src/hooks/use-inline-form-focus.ts` -- focus into a form opened in place of its button, and back
 - `CryptoExchangePosition.java` -- per-product breakdown behind an exchange account's holdings
 - `frontend/src/components/shared/PositionsByProduct.tsx` -- Spot / Staking / Lending sections on the account page
 - `backend-rs/src/sync/wallets/bitcoin.rs` -- Blockstream Esplora, BIP32 key derivation
@@ -338,7 +370,10 @@ Upsert Account (type=CRYPTO, no ticker)
   OKX codes on both add and sync and verify that a refused probe writes neither an account nor a session.
 - `CryptoExchangeTab.test.tsx` and `SyncAllModal.test.tsx` -- OKX region help, passphrase masking,
   submission with an explicit region, display of the stored region and translation of the three OKX
-  error codes during connection, and of region mismatches during manual sync.
+  error codes during connection, and of region mismatches during manual sync; the exchanges listed
+  by name, a connection that is not working said on its row, the focus moved into the form and back.
+- `CryptoWalletTab.test.tsx` -- wallets named by label or network, the address sent trimmed, a sync
+  error scoped to its row, every sync button off while one runs, the focus moved into the form and back.
 - `PositionsByProduct.test.tsx` -- positions grouped per product, the same asset kept in both its spot and staking sections, principal/interest columns only where the exchange reports yield, no subtotal at all when a product is fully *or partly* unvalued (an EUR 0 there reads as "worth nothing"), and the recorded-price marker naming its own day under a time zone behind UTC
 - `WalletSyncServiceTest` -- unit tests for wallet sync
 - `JsonRpcResponseTest` -- envelope validation: valid/zero/empty-array results returned; null/error/missing/explicit-null throw
