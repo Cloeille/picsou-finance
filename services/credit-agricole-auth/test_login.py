@@ -742,7 +742,6 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post("/accounts", json={"sessionState": session})
         self.assertIn(("SESSION_ID", "renewed-0001"), self.cookies(response.json()["sessionState"]))
 
-
     async def test_an_unsendable_cookie_from_a_successful_optional_read_is_dropped(self):
         session = await self.session()
         body = json.dumps(fixtures.NO_INTERSTITIAL).encode()
@@ -767,8 +766,24 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         credits = [c for c in self.bank.paths("/bff/api/synthesis/contract/data")
                    if c[3]["code_grande_famille"] == ["CREDITS"]][-1]
         self.assertEqual(credits[4]["x-xsrf-token"], "ec-xsrf-0001")
-        self.assertIn(("XSRF-TOKEN", "ec-xsrf-0001"), self.cookies(response.json()["sessionState"]))
+        returned = response.json()["sessionState"]
+        self.assertIn(("XSRF-TOKEN", "ec-xsrf-0001"), self.cookies(returned))
+        self.assertNotIn(("XSRF-TOKEN", "ec-xsrf-0002"), self.cookies(returned))
+        # Handed to the next sync, the session sends the new token from its first read.
+        self.answers = {}
+        calls = len(self.bank.calls)
+        again = await self.client.post("/accounts", json={"sessionState": returned})
+        self.assertEqual(again.status_code, 200, again.text)
+        self.assertEqual(self.bank.calls[calls][2], "/bff/api/security/user")
+        self.assertEqual({c[4]["x-xsrf-token"] for c in self.bank.calls[calls:]}, {"ec-xsrf-0001"})
 
+    async def test_the_session_one_sync_returns_opens_the_next(self):
+        session = await self.session()
+        first = await self.client.post("/accounts", json={"sessionState": session})
+        second = await self.client.post("/accounts", json={"sessionState": first.json()["sessionState"]})
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(second.json()["accounts"], first.json()["accounts"])
+        self.assertEqual(self.cookies(second.json()["sessionState"]), self.cookies(first.json()["sessionState"]))
 
     async def test_an_unsendable_cookie_set_after_a_deleted_one_is_still_dropped(self):
         # The deleted cookie is freed at once; the next one created can take its address (its id()).
@@ -783,12 +798,13 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("BROKEN", names)
         self.assertNotIn("SESSION_REFRESH", names)
 
-
     async def test_a_slow_interstitials_read_never_costs_the_balances(self):
         session = await self.session()
-        self.slow = {"/bff/api/synthesis/contract/data#COMPTES": 1.5, "/bff/api/synthesis/contract/data#EPARGNE": 1.5,
-                     "/bff/api/interstitials/post_authentication_journey_sequence": 30}
-        with patch.object(bank, "ACCOUNTS_SECONDS", 4):
+        # Balance reads of 1 s each leave about 4 s of slack in a 6 s budget. Read first, the hanging interstitials
+        # took up to 5 s (budget minus one) and left the balance reads under a second: 504.
+        self.slow = {"/bff/api/synthesis/contract/data#COMPTES": 1, "/bff/api/synthesis/contract/data#EPARGNE": 1,
+                     "/bff/api/interstitials/post_authentication_journey_sequence": 60}
+        with patch.object(bank, "ACCOUNTS_SECONDS", 6):
             response = await self.client.post("/accounts", json={"sessionState": session})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual([a["kind"] for a in response.json()["accounts"]], ["CURRENT_ACCOUNT", "LIVRET_A"])
