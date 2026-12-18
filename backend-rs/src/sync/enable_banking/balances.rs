@@ -527,7 +527,7 @@ fn select_balance<'a>(
     ownership_complete: bool,
 ) -> Result<&'a BalanceItem, EbError> {
     if c.selection != Selection::Fallback {
-        return preferred(&c.items);
+        return preferred_account(uid, &c.items);
     }
     let label = balance_label(&c.items)?;
     // A shared list can have one generic label, so response shape cannot prove ownership.
@@ -544,7 +544,33 @@ fn select_balance<'a>(
             "Enable Banking returned ambiguous account balances; cannot establish fallback ownership",
         ));
     }
-    preferred(&c.items)
+    preferred_account(uid, &c.items)
+}
+
+fn preferred_account<'a>(uid: &str, items: &'a [BalanceItem]) -> Result<&'a BalanceItem, EbError> {
+    let selected = preferred(items)?;
+    let is_zero_clbd = selected.balance_type.as_deref() == Some("CLBD")
+        && amount_of(uid, selected)? == Decimal::ZERO;
+    if !is_zero_clbd {
+        return Ok(selected);
+    }
+
+    // Some ASPSPs report a placeholder zero closing balance while the single
+    // available balance carries the real amount. Only substitute an unambiguous
+    // non-zero ITAV; a genuine zero account and conflicting alternatives keep CLBD.
+    let mut alternatives = items.iter().filter(|item| {
+        item.balance_type.as_deref() == Some("ITAV")
+            && match amount_of(uid, item) {
+                Ok(amount) => amount != Decimal::ZERO,
+                Err(_) => false,
+            }
+    });
+    if let Some(alternative) = alternatives.next()
+        && alternatives.next().is_none()
+    {
+        return Ok(alternative);
+    }
+    Ok(selected)
 }
 
 fn balance_label(items: &[BalanceItem]) -> Result<&str, EbError> {
@@ -696,6 +722,42 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(amounts(&result), [("a".into(), "2.00".into())]);
+    }
+
+    #[tokio::test]
+    async fn a_zero_clbd_uses_the_single_nonzero_itav() {
+        let result = run(
+            vec![("a", json!({"details": "Compte"}))],
+            vec![(
+                "a",
+                json!([
+                    balance(Some("x"), "0.00", "CLBD"),
+                    balance(Some("x"), "123.45", "ITAV")
+                ]),
+            )],
+            Scope::AccountScoped,
+        )
+        .await
+        .unwrap();
+        assert_eq!(amounts(&result), [("a".into(), "123.45".into())]);
+    }
+
+    #[tokio::test]
+    async fn a_zero_clbd_stays_without_a_nonzero_itav() {
+        let result = run(
+            vec![("a", json!({"details": "Compte"}))],
+            vec![(
+                "a",
+                json!([
+                    balance(Some("x"), "0.00", "CLBD"),
+                    balance(Some("x"), "0.00", "ITAV")
+                ]),
+            )],
+            Scope::AccountScoped,
+        )
+        .await
+        .unwrap();
+        assert_eq!(amounts(&result), [("a".into(), "0.00".into())]);
     }
 
     #[tokio::test]
