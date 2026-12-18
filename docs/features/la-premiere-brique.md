@@ -8,7 +8,8 @@ La Première Brique (LPB) is a French real-estate crowdlending platform: members
 operations (and a few rental products) through many small loans, each repaid on its own schedule.
 It has no API for members, so a browser sidecar signs in as the member and downloads the two exports
 the web app offers: the portfolio (loans and instalments) and the wallet's operations. The backend
-connector turns that read into `CROWDFUNDING` and `CHECKING` accounts (issue #1045).
+connector turns that read into one `CROWDFUNDING` account with a line per loan, and a `CHECKING`
+account for the wallet (issue #1045).
 
 ## How it works
 
@@ -34,22 +35,81 @@ The following accounts use the provider "La Première Brique".
 
 | Account | External id | Type | Balance |
 |---------|-------------|------|---------|
-| A loan still owing capital | `premiere_brique_loan_<loanId>` | `CROWDFUNDING` | capital still owed; the amount invested in `provider_invested_eur` |
-| A subscription to a project still collecting | `premiere_brique_pending_<project key>` | `CROWDFUNDING` | amount subscribed, net of cancellations |
+| The loans | `premiere_brique_loans` | `CROWDFUNDING` | the sum of its lines' values |
 | The wallet | `premiere_brique_wallet` | `CHECKING` | LPB's wallet balance (net of the CSG / CRDS and income tax LPB withholds) |
 
-A loan repaid before its first import gets no account; one already imported is kept, at 0. When a
-project's collection closes, its subscription account takes the loan's external id, so the account
-and its history carry on. An account the snapshot no longer lists (a cancelled subscription) is
-kept at 0, whatever provider label the member gave it, unless they converted it to a manual one.
-That holds only while the snapshot no longer lists it: a listed account is synced again and stops
-being manual.
-When the sidecar could not read the wallet export, or the wallet's operations do not add
-up to its balance (`walletReconciled: false`), the subscription accounts with no loan yet are left
-as they were; a subscription whose project now has a loan is still adopted by it. The project key is
-the name lower-cased, letters, digits and single spaces only (the wallet's labels carry emoji the
-loans' names do not); its external id replaces the spaces with hyphens (`Le Sapin` →
-`premiere_brique_pending_le-sapin`). Loans are not imported as transactions.
+The loans account holds one line (`account_holding`, quantity 1) per project still owing capital
+and per subscription to a project still collecting, replaced wholesale at each import through
+`sidecar::portfolio::write`, as CORUM does. The first import writes it as soon as the export lists
+a loan, even one repaid: a member whose loans are all repaid has it at 0, with no line. A member who
+never lent gets only the wallet. In privacy mode its lines' buy-in and price are masked: they are
+the member's own amounts, not public quotes.
+
+| Line | Ticker | Value and cost (`average_buy_in`) | Gain (`provider_pnl_eur`) |
+|------|--------|-----------------------------------|---------------------------|
+| A loan | `LPB-<OPERATION or RENTAL>-<hash of the project key>` | capital still owed | 0 |
+| A subscription | `LPB-SUB-<hash of the project key>` | amount subscribed, net of cancellations | 0 |
+
+A line costs what it is worth, so capital already repaid is never read as a loss: a loan of 1,000
+with 400 repaid shows 600 of value, 600 of cost and no gain, and the account's cost basis (and the
+day's snapshot's invested amount) is its value. The interest, bonus and penalties the loans pay
+are in the wallet's transactions (`revenus-capital`, gross, the withholdings on lines of their
+own); the later parts of #1303 add views of each loan's amount invested, capital returned and
+interest. A line is a product and a project, never the sidecar's `loanId`: a new subscription to a
+funded project adds to its loan (LPB never holds two loans on one project), and the `loanId`
+carries the collection date, which then moves. Loans the sidecar lists under one project are
+added up into its line, named by `display_name` (no emoji; the provider's name when nothing is
+left) while its ticker keeps the project key. A repaid project leaves the account. The `LPB-` prefix keeps every line
+away from market quotes (`providers::is_fund_code`) and from the weekly security-profile sweep
+(`providers::has_security_profile`), and the provider is in `NEVER_MARKET_PRICED`.
+
+A subscription whose project already has a loan is that loan: the collection closed. When the
+sidecar could not read the wallet export, or the wallet's operations do not add up to its balance
+(`walletReconciled: false`), the subscription lines already stored are kept as they were, unless
+their project has a loan by now. The project key is the name lower-cased, letters, digits and
+single spaces only (the wallet's labels carry emoji the loans' names do not).
+
+Imports before the single account wrote one account per loan (`premiere_brique_loan_<loanId>`) and
+per subscription (`premiere_brique_pending_<project key>`), found by external id whatever their
+provider label. One the member turned manual, or retyped (no longer
+`CROWDFUNDING`), is theirs: it is neither migrated nor deleted, with what its type carries (loan
+terms, a loan to a relative's settlement account, a liability); its loan may then count next to the
+loans account's line, as the member made it. The next import migrates them into the loans account, in the same transaction as
+the rest of the import (`migrate_accounts_per_loan`):
+
+1. their history, by the import that creates the loans account only, and only that of the old
+   accounts hidden as the loans account is (a hidden one counts in no net worth; one restored
+   after the migration is only deleted): one `DERIVED` point a day (`insert_if_absent`, a day already written is kept), from
+   their first point to yesterday, each the sum of every old account's latest value on or before
+   that day (as `/history` carries values forward), the amount invested equal to the value. One
+   point a day because `/history` reads an account only from its first point inside the window it
+   shows (#1300). The net-worth curve is the same on every past day, and no day counts LPB twice;
+2. all of it runs in the import's transaction: an error leaves the old accounts as they were;
+3. on the import that creates the loans account, a goal that counted every old account holding
+   money (one at 0, a repaid loan, adds nothing) counts the loans account instead (one statement, so a goal the member took LPB out of meanwhile stays
+   without it); one that counted only some loses La Première Brique, logged as a warning, rather
+   than count all of it, possibly many times what it counted. With every old account at 0, every goal linked to
+   one counts the loans account, unless the loans account holds money (a loan made since): then
+   none does. Their
+   transactions (typed or imported by the member: the connector writes none there) move to it,
+   keeping their ids: a crowdfunding account's balance is its lines', so they stay recorded and
+   move nothing, as before. Those from a hidden old account arrive budget-neutral: they counted in
+   no budget, and stay out of it whatever the loans account's hiding. One whose external id the
+   loans account already holds is the same line twice and goes with the old account;
+4. the loans account is hidden when they all were (a crowdfunding account takes no ownership
+   shares, so there are none to carry over);
+5. they are deleted for good (`DELETE`, only while still the connector's: not manual, same
+   external id, else the import fails and rolls back; every foreign key to `account` cascades or
+   is set to null):
+   none is left in the bin, so none can be restored to count next to the loans account.
+
+A loan whose account the member had deleted comes back as a line. On the first import, a
+subscription account is carried over as a line when the read cannot be trusted with the
+subscriptions; two of one project add up. When the member deleted the loans account, or made it
+manual (it is then never overwritten), the old accounts are left as they are. Not carried over: a
+debt's link to an old account, each viewer's list position and dashboard pin. When some old accounts were hidden and others not, the (visible) loans account
+holds the hidden loans' lines too, from the migration on: net worth rises that day by their value,
+since a line cannot be hidden on its own. Loans are not imported as transactions.
 
 Names are shown without LPB's emoji (`display_name`, public in the module for the next LPB
 changes): emoji, pictographs and what only shapes them (variation selectors, joiners, skin tones,
@@ -220,6 +280,8 @@ loan. One browser runs at a time.
 | Export URL read from the socket | Does not depend on how the page triggers the download | Waiting for a browser download |
 | Standard-library `.xlsx` reader | No new dependency in the shared base image | `openpyxl` |
 | Capital owed, checked against the schedule | The figure the member gets back; two of LPB's sheets must agree | Invested amount, or capital plus accrued interest |
+| One account, a line per project ([ADR](../decisions/2026-12-14-premiere-brique-one-account.md)) | A member holds dozens of loans; lines keep the detail without crowding the account list. Reverses decision 3 of #1045 | One account per loan (the first version) |
+| A line costs its value, no gain | Value minus invested reads every repaid euro as a loss; the interest is already in the wallet's transactions | `provider_pnl_eur` = value − invested, as CORUM; the schedule's interest as the gain (a negative cost once it passes the capital still owed) |
 
 ## Gotchas / Pitfalls
 
@@ -253,9 +315,13 @@ loan. One browser runs at a time.
 
 ## Tests
 
-- `backend-rs/tests/integration/connectors/premiere_brique.rs` — sign-in, account mapping, subscription
-  becoming a loan, cancelled and unknown subscriptions, totals, expired session, refused reCAPTCHA,
+- `backend-rs/tests/integration/connectors/premiere_brique.rs` — sign-in, the loans account and its
+  lines and their cost, removal of the accounts per loan, a new subscription to a funded
+  project, subscription becoming a loan,
+  cancelled and unknown subscriptions, totals, expired session, refused reCAPTCHA,
   wallet transactions written gross and once, withholdings as taxes
+- `backend-rs/src/connectors/premiere_brique/portfolio.rs` (unit) — one line per project and product,
+  its cost, tickers
 - `backend-rs/src/connectors/premiere_brique/wallet.rs` (unit tests) — pairing withholdings with
   repayments, withholdings present or not, unsettled operations, the capital split
 - `frontend/src/demo/premiere-brique.test.ts` — demo-mode endpoints
