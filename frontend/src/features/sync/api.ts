@@ -546,6 +546,25 @@ export const premiereBriqueApi = {
   clearSession: () => api.delete('/premiere-brique/session'),
 }
 
+// --- Société Générale (client number + secret code on the bank's keypad, then app approval) ---
+
+export const sgApi = {
+  initiate: (identifier: string, code: string) =>
+    api.post<SidecarAuthInitResponse>('/sg/auth/initiate', { identifier, code }).then(r => r.data),
+
+  complete: (processId: string) =>
+    api.post<SidecarSessionStatus>('/sg/auth/complete', { processId }).then(r => r.data),
+
+  sync: () => api.post<SidecarSessionStatus>('/sg/sync').then(r => r.data),
+
+  getStatus: () =>
+    api
+      .get<SidecarSessionStatus>('/sg/status', { skipGlobalErrorRedirect: true })
+      .then(r => r.data),
+
+  clearSession: () => api.delete('/sg/session'),
+}
+
 // --- CIC and Crédit Mutuel online banking (livrets the PSD2 connection does not expose) ---
 
 export const cicApi = {

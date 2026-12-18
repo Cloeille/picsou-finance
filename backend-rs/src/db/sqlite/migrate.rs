@@ -49,6 +49,7 @@ const V17_PREMIERE_BRIQUE_SIDECAR_SESSION: &str =
 const V18_LAST_SUCCESSFUL_SIDECAR_SYNC: &str =
     include_str!("migrations/V18__last_successful_sidecar_sync.sql");
 const V19_BRICKS_SIDECAR_SESSION: &str = include_str!("migrations/V19__bricks_sidecar_session.sql");
+const V20_SG_SIDECAR_SESSION: &str = include_str!("migrations/V20__sg_sidecar_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -246,6 +247,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "bricks sidecar session",
             sql: V19_BRICKS_SIDECAR_SESSION,
             checksum: sha256_checksum(V19_BRICKS_SIDECAR_SESSION),
+            mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "20",
+            description: "sg sidecar session",
+            sql: V20_SG_SIDECAR_SESSION,
+            checksum: sha256_checksum(V20_SG_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -1304,5 +1312,49 @@ mod tests {
             Ok(())
         })
         .expect("v19");
+    }
+
+    #[test]
+    fn v20_accepts_sg_and_keeps_existing_rows() {
+        let db = super::super::SqliteDb::open_in_memory().expect("open");
+        let all = embedded_migrations();
+        let read = |conn: &Connection| -> rusqlite::Result<
+            Vec<(String, String, Option<String>, Option<String>, Option<String>)>,
+        > {
+            conn.prepare(
+                "SELECT bank, session_state, region, skipped_accounts, last_successful_sync_at
+                   FROM sidecar_session ORDER BY id",
+            )?
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect()
+        };
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..19])?, 19);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
+                     VALUES ('BOURSO', 1, 'a', '1', '2026-01-02T03:04:05.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, last_successful_sync_at)
+                     VALUES ('BRICKS', 1, 'b', '2026-01-03T03:04:05.000000Z');",
+            )?;
+            let sg =
+                "INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('SOCIETE_GENERALE', 1, 'c')";
+            assert!(
+                conn.execute(sg, []).is_err(),
+                "the old CHECK refuses the new bank"
+            );
+            let before = read(conn)?;
+            assert_eq!(before.len(), 2);
+
+            assert_eq!(migrate_with(conn, &all[..20])?, 1);
+
+            assert_eq!(read(conn)?, before);
+            conn.execute(sg, [])?;
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            Ok(())
+        })
+        .expect("v20");
     }
 }

@@ -80,7 +80,7 @@ async fn scpi_links(db: impl DbExec<'_>, member_id: i64) -> sqlx::Result<ScpiLin
 }
 
 /// The external-id prefixes of the syncs that own one connection per member.
-const SINGLETON_PREFIXES: [(&str, ConnectionKind); 16] = [
+const SINGLETON_PREFIXES: [(&str, ConnectionKind); 17] = [
     ("amundi_", ConnectionKind::Amundi),
     ("cmes_", ConnectionKind::Cmes),
     ("cic_", ConnectionKind::Cic),
@@ -97,6 +97,7 @@ const SINGLETON_PREFIXES: [(&str, ConnectionKind); 16] = [
     ("bnp_", ConnectionKind::Bnp),
     ("bricks_", ConnectionKind::Bricks),
     ("premiere_brique_", ConnectionKind::PremiereBrique),
+    ("sg_", ConnectionKind::SocieteGenerale),
 ];
 
 fn singleton(kind: ConnectionKind) -> Option<ConnectionRef> {
@@ -229,6 +230,7 @@ async fn label(
         K::Bnp => "BNP Paribas".to_owned(),
         K::Bricks => "Bricks".to_owned(),
         K::PremiereBrique => "La Première Brique".to_owned(),
+        K::SocieteGenerale => "Société Générale".to_owned(),
         K::Ibkr => "Interactive Brokers".to_owned(),
         K::Simplefin => "SimpleFIN".to_owned(),
         K::Yomoni => "Yomoni".to_owned(),
