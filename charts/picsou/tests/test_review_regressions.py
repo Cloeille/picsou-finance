@@ -293,7 +293,17 @@ class ReviewRegressionsTest(unittest.TestCase):
         self.assertEqual(mounts["data"], "/data")
         self.assertEqual({v["name"] for v in spec["volumes"]}, {"data", "dev-shm"})
 
-        for sidecar in ("bourso-auth", "revolut-auth"):
+        revolut = next(
+            r for r in self.resources()
+            if r["kind"] == "Deployment" and r["metadata"]["name"] == "picsou-revolut-auth"
+        )["spec"]["template"]["spec"]
+        shm = next(v for v in revolut["volumes"] if v["name"] == "dev-shm")
+        self.assertEqual(shm["emptyDir"], {"medium": "Memory", "sizeLimit": "512Mi"})
+        self.assertEqual(
+            {m["name"]: m["mountPath"] for m in revolut["containers"][0]["volumeMounts"]}["dev-shm"], "/dev/shm"
+        )
+
+        for sidecar in ("bourso-auth",):
             with self.subTest(sidecar=sidecar):
                 other = next(
                     r for r in self.resources()
