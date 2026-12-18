@@ -131,6 +131,9 @@ async def bounded(stage: str, seconds: float, request) -> httpx.Response:
             return await request
     except TimeoutError:
         raise fail(504, "UPSTREAM_UNAVAILABLE", f"{stage}_budget") from None
+    except UnicodeEncodeError:
+        # A cookie the bank set that cannot go back in the Cookie header.
+        raise fail(502, "UPSTREAM_FORMAT_CHANGED", f"{stage}_cookie_header") from None
 
 
 def is_bank_url(url: str) -> bool:
@@ -152,6 +155,16 @@ def new_client() -> httpx.AsyncClient:
 # ─── session state ──────────────────────────────────────────────────────────
 
 
+# Printable ASCII with no `;` (a cookie name also no space or `=`), and no space at either end: what can go back in
+# the Cookie header, and XSRF-TOKEN in X-XSRF-TOKEN (h11 refuses a header value with a space at an end).
+_COOKIE_NAME = re.compile(r"[\x21-\x3a\x3c\x3e-\x7e]+")
+_HEADER_VALUE = re.compile(r"(?:[\x21-\x3a\x3c-\x7e](?:[\x20-\x3a\x3c-\x7e]*[\x21-\x3a\x3c-\x7e])?)?")
+
+
+def header_safe(name: str, value: str) -> bool:
+    return bool(_COOKIE_NAME.fullmatch(name) and _HEADER_VALUE.fullmatch(value))
+
+
 def dump_session(client: httpx.AsyncClient) -> str:
     """The cookies the customer space reads. CA-Connect's session (`MAUI_J_SESSION_ID`) is left out: it would
     open other journeys without the keypad, and nothing after the login needs it."""
@@ -161,7 +174,8 @@ def dump_session(client: httpx.AsyncClient) -> str:
         if is_bank_url(f"https://{c.domain.lstrip('.')}/") and c.name not in CA_CONNECT_COOKIES
         and (HOST_EC == c.domain.lstrip(".") or HOST_EC.endswith("." + c.domain.lstrip(".")))
     ]
-    if not cookies or len(cookies) > MAX_COOKIES:
+    if not cookies or len(cookies) > MAX_COOKIES or not all(header_safe(c["name"], c["value"]) for c in cookies):
+        # Never a session the next /accounts would refuse as INVALID_SESSION_STATE: the bank sent it.
         raise fail(502, "UPSTREAM_FORMAT_CHANGED", "session_cookies")
     return json.dumps({"v": 1, "cookies": cookies}, separators=(",", ":"))
 
@@ -178,9 +192,7 @@ def load_session(raw: str) -> httpx.AsyncClient:
             expires = c.get("expires")
             if not all(isinstance(v, str) for v in (name, value, domain, path)):
                 raise ValueError
-            # Cookies go back in the Cookie header, and XSRF-TOKEN in X-XSRF-TOKEN: printable ASCII, no `;`.
-            if (not re.fullmatch(r"[\x21-\x3a\x3c\x3e-\x7e]+", name)
-                    or not re.fullmatch(r"[\x20-\x3a\x3c-\x7e]*", value)):
+            if not header_safe(name, value):
                 raise ValueError
             if not is_bank_url(f"https://{domain.lstrip('.')}/"):
                 raise ValueError
@@ -238,7 +250,7 @@ class Login:
         h = {"corr_id": str(uuid.uuid4()), "Origin": CAC, "Referer": f"{CAC}/fe/"}
         xsrf = self.cookie("XSRF-TOKEN", HOST_CAC)
         if xsrf:
-            h["X-XSRF-TOKEN"] = xsrf
+            h["X-XSRF-TOKEN"] = xsrf_header(xsrf)
         if self.identifier_sent:
             h["X-Auth-Login"] = self.identifier
         return h
@@ -473,8 +485,15 @@ def ec_headers(client: httpx.AsyncClient) -> dict:
     h = {"correlationId": str(uuid.uuid4()), "Origin": f"https://{HOST_EC}", "Referer": REDIRECT_URI}
     xsrf = cookie_for(client, "XSRF-TOKEN", HOST_EC)
     if xsrf:
-        h["X-XSRF-TOKEN"] = xsrf
+        h["X-XSRF-TOKEN"] = xsrf_header(xsrf)
     return h
+
+
+def xsrf_header(token: str) -> str:
+    """The token as a header value; one the bank set that cannot be sent is a format change, never a crash."""
+    if not header_safe("XSRF-TOKEN", token):
+        raise fail(502, "UPSTREAM_FORMAT_CHANGED", "xsrf_token")
+    return token
 
 
 def b64_json(value: dict) -> str:
@@ -694,6 +713,8 @@ async def _optional_get(client: httpx.AsyncClient, stage: str, path: str, until:
     except (httpx.HTTPError, TimeoutError) as exc:
         log.warning("Crédit Agricole %s skipped: %s", stage, type(exc).__name__)
         return None
+    except UnicodeEncodeError:
+        raise fail(502, "UPSTREAM_FORMAT_CHANGED", f"{stage}_cookie_header") from None
     if resp.status_code != 200:
         log.warning("Crédit Agricole %s answered %s", stage, resp.status_code)
         return None

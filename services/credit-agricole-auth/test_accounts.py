@@ -193,7 +193,8 @@ class AccountsRouteTest(BankTestCase):
         self.assert_error(self.accounts(), 502, "UPSTREAM_FORMAT_CHANGED")
 
     def test_a_cookie_that_cannot_be_sent_as_a_header_is_refused(self):
-        for name, value in (("XSRF-TOKEN", "é"), ("SESSION_ID", "fake\r\nX-Evil: 1"), ("PSSID", "a\x00b")):
+        for name, value in (("XSRF-TOKEN", "é"), ("SESSION_ID", "fake\r\nX-Evil: 1"), ("PSSID", "a\x00b"),
+                            ("XSRF-TOKEN", " ec-xsrf-0002"), ("XSRF-TOKEN", "ec-xsrf-0002 "), ("PSSID", "a\tb")):
             with self.subTest(name=name):
                 state = json.loads(session_state())
                 for cookie in state["cookies"]:

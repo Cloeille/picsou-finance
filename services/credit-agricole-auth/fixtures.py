@@ -131,13 +131,16 @@ class FakeBank:
         self.af: object = None  # the `af` methods offered, when a scenario does not set them
         # CA-Connect BFF endpoint -> an HTTP status or an exception to answer with instead.
         self.broken: dict[str, object] = {}
+        self.cac_xsrf = "cac-xsrf-0001"  # the XSRF tokens the bank sets at authorize and at security/login
+        self.ec_xsrf = "ec-xsrf-0002"
 
     def paths(self, path: str) -> list[tuple]:
         return [c for c in self.calls if c[2] == path]
 
     @staticmethod
     def json(body, status: int = 200, cookies: tuple[str, ...] = ()) -> httpx.Response:
-        headers = [("content-type", "application/json")] + [("set-cookie", c) for c in cookies]
+        # Encoded here, so a test can have the bank set a non-ASCII cookie.
+        headers = [("content-type", "application/json")] + [("set-cookie", c.encode()) for c in cookies]
         return httpx.Response(status, headers=headers, content=json.dumps(body).encode())
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -166,7 +169,7 @@ class FakeBank:
             self.fe_query = query
             return httpx.Response(302, headers=[
                 ("location", f"/fe/?{request.url.query.decode()}"),
-                ("set-cookie", "XSRF-TOKEN=cac-xsrf-0001; Path=/; Secure"),
+                ("set-cookie", f"XSRF-TOKEN={self.cac_xsrf}; Path=/; Secure".encode()),
                 ("set-cookie", "MAUI_J_SESSION_ID=fake-maui-0001; Domain=.credit-agricole.fr; Path=/; Secure"),
                 ("set-cookie", "browserId=fake-browser; Path=/; Secure; Expires=Fri, 01 Jan 2100 00:00:00 GMT"),
             ])
@@ -294,7 +297,7 @@ class FakeBank:
                 "SESSION_EXPIRES_AT=4102444800000; Path=/; Secure; Expires=Fri, 01 Jan 2100 00:00:00 GMT",
                 "SESSION_REFRESH=fake-refresh; Path=/; Secure; Max-Age=3600",
                 "LEFTOVER=gone; Path=/; Max-Age=0",
-                "XSRF-TOKEN=ec-xsrf-0002; Path=/; Secure"))
+                f"XSRF-TOKEN={self.ec_xsrf}; Path=/; Secure"))
         if not live:
             return httpx.Response(401)
         if path == "/bff/api/interstitials/post_authentication_journey_sequence":

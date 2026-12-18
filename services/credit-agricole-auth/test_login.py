@@ -108,6 +108,17 @@ class InitiateTest(BankTestCase):
                 bank._banks_cache = None
                 self.assert_error(self.client.get("/banks", headers=HEADERS), 502, "UPSTREAM_FORMAT_CHANGED")
 
+    def test_a_non_ascii_xsrf_token_from_the_bank_is_a_format_change(self):
+        self.bank.cac_xsrf = "tök"
+        response = self.post("/initiate", {"customerId": IDENTIFIER, "structureId": STRUCTURE_ID})
+        self.assert_error(response, 502, "UPSTREAM_FORMAT_CHANGED")
+        self.assertEqual(self.bank.paths("/bff/api/authentication/username"), [])
+
+    def test_a_session_cookie_from_the_bank_that_could_not_be_restored_is_a_format_change(self):
+        # Caught when the session is written, not at the next /accounts as INVALID_SESSION_STATE.
+        self.bank.ec_xsrf = "tök"
+        self.assert_error(self.login(), 502, "UPSTREAM_FORMAT_CHANGED")
+
 
 class StructureChoiceTest(BankTestCase):
     scenario = "structure_choice"
