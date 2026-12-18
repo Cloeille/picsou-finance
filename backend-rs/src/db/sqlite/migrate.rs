@@ -1317,16 +1317,15 @@ mod tests {
     #[test]
     fn v20_accepts_sg_and_keeps_existing_rows() {
         let db = super::super::SqliteDb::open_in_memory().expect("open");
-        let all = embedded_migrations();
-        let read = |conn: &Connection| -> rusqlite::Result<
-            Vec<(
-                String,
-                String,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-            )>,
-        > {
+        let all = migrations();
+        type Stored = (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
+        let read = |conn: &Connection| -> rusqlite::Result<Vec<Stored>> {
             conn.prepare(
                 "SELECT bank, session_state, region, skipped_accounts, last_successful_sync_at
                    FROM sidecar_session ORDER BY id",

@@ -373,7 +373,12 @@ async fn never_resurrects_soft_deleted_enable_banking_sg_account() {
     // one matched by exact IBAN).
     for (name, provider, ext_id, iban) in [
         ("Deleted 1", "SG", "eb_del_1", SYNTHETIC_SG_IBAN),
-        ("Deleted 2", "Société Générale", "eb_del_2", SYNTHETIC_SG_IBAN_2),
+        (
+            "Deleted 2",
+            "Société Générale",
+            "eb_del_2",
+            SYNTHETIC_SG_IBAN_2,
+        ),
     ] {
         picsou::db::query(
             "INSERT INTO account (member_id, name, type, provider, currency, current_balance, \
