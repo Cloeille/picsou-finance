@@ -74,9 +74,21 @@ updates:
         update-types:
           - minor
           - patch
-  # amex-auth pins the websocket package uvicorn needs for its VNC view; no other sidecar does.
+  # amex-auth and revolut-auth pin the websocket package uvicorn needs for their VNC view; no other sidecar does.
   - package-ecosystem: pip
     directory: /services/amex-auth
+    schedule:
+      interval: weekly
+    groups:
+      pip-minor-and-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: pip
+    directory: /services/revolut-auth
     schedule:
       interval: weekly
     groups:
@@ -106,7 +118,7 @@ updates:
       # Camoufox 0.5.x requires Playwright <1.63 (this target pins 1.64.1) and
       # changes the installer that pin_camoufox.py subclasses. It is one
       # hand-written migration (Playwright pin, pin_camoufox.py, smoke_camoufox.py
-      # in amex-auth, bnp-auth and revolut-auth), not a version bump (#383, #490).
+      # in amex-auth and bnp-auth), not a version bump (#383, #490).
       - dependency-name: camoufox
         versions: [">=0.5"]
       # Playwright 1.65 sends a Juggler field (downloadOptions.legacyInterceptor)

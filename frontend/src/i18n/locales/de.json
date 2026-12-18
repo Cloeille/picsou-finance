@@ -2298,12 +2298,13 @@
     "remoteView": {
       "screen": "Remote-Browser",
       "input": "Tastatureingabe",
-      "placeholder": "Hier tippen",
-      "scrollUp": "Nach oben scrollen",
-      "scrollDown": "Nach unten scrollen",
+      "placeholder": "Hier tippen, um zu schreiben",
       "backspace": "Rücktaste",
       "tab": "Tabulator",
       "enter": "Eingabe",
+      "keyboardOpen": "Tastatur anzeigen",
+      "keyboardClose": "Tastatur ausblenden",
+      "hintDismiss": "Hinweis schließen",
       "hint": "Du holst deinen Code in einer anderen App? Komm hierher zurück, die Anmeldung wartet.",
       "connecting": "Verbindung zum Remote-Bildschirm wird hergestellt…",
       "reconnecting": "Verbindung unterbrochen. Neuer Versuch gleich…"
@@ -2337,6 +2338,15 @@
         "serverError": "American Express ist nicht erreichbar. Bitte versuchen Sie es erneut."
       },
       "historyLimit": "AMEX begrenzt den Verlauf auf die von der Transaktions-API bereitgestellten Daten; ältere Transaktionen sind möglicherweise nicht verfügbar.",
+      "autoReconnect": {
+        "label": "Automatische Wiederverbindung",
+        "login": "American-Express-Benutzerkennung",
+        "password": "American-Express-Passwort",
+        "notice": "Auf diesem Server verschlüsselt. Picsou gibt es auf der American-Express-Seite ein, wenn die Sitzung abgelaufen ist. Gelöscht, wenn American Express es ablehnt. Einen Einmalcode müssen weiterhin Sie selbst eingeben.",
+        "save": "Speichern",
+        "saving": "Wird gespeichert…",
+        "error": "Die automatische Wiederverbindung konnte nicht geändert werden. Bitte erneut versuchen."
+      },
       "recoverHistory": "Verfügbaren Verlauf abrufen",
       "recoveringHistory": "Verlauf wird abgerufen…",
       "webview": {
@@ -2386,6 +2396,7 @@
         "noneSelected": "Wähle mindestens ein Konto zum Importieren."
       },
       "webview": {
+        "remoteWaiting": "Melde dich im Browser unten an.",
         "hint": "Melde dich direkt im offiziellen Revolut Webportal in einem eigenen Fenster an. Picsou sieht deine Zugangsdaten nie.",
         "connect": "Bei Revolut anmelden",
         "reconnect": "Revolut erneut verbinden",

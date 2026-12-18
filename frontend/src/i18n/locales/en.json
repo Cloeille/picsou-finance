@@ -1919,6 +1919,7 @@
         "noneSelected": "Tick at least one account to import."
       },
       "webview": {
+        "remoteWaiting": "Sign in in the browser below.",
         "hint": "Sign in directly on the official Revolut web app in a dedicated window. Picsou never sees your credentials.",
         "connect": "Sign in to Revolut",
         "reconnect": "Reconnect Revolut",
@@ -2865,12 +2866,13 @@
     "remoteView": {
       "screen": "Remote browser",
       "input": "Keyboard input",
-      "placeholder": "Type here",
-      "scrollUp": "Scroll up",
-      "scrollDown": "Scroll down",
+      "placeholder": "Tap here to type",
       "backspace": "Backspace",
       "tab": "Tab",
       "enter": "Enter",
+      "keyboardOpen": "Show the keyboard",
+      "keyboardClose": "Hide the keyboard",
+      "hintDismiss": "Dismiss the hint",
       "hint": "Fetching your code in another app? Come back here, the login waits.",
       "connecting": "Connecting to the remote screen…",
       "reconnecting": "Connection lost. Retrying shortly…"
@@ -2885,6 +2887,15 @@
       "recoverHistory": "Recover available history",
       "recoveringHistory": "Recovering history…",
       "historyLimit": "AMEX limits history to what its transaction API exposes; older transactions may not be available.",
+      "autoReconnect": {
+        "label": "Automatic reconnection",
+        "login": "American Express user ID",
+        "password": "American Express password",
+        "notice": "Encrypted on this server. Picsou types it into the American Express page when the session has expired. Erased if American Express rejects it. A one-time code will always be asked of you.",
+        "save": "Save",
+        "saving": "Saving…",
+        "error": "Could not change automatic reconnection. Please try again."
+      },
       "connecting": "Connecting…",
       "validate": "Submit code",
       "validating": "Validating…",

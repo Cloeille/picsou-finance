@@ -28,6 +28,18 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
 
+vi.mock('@novnc/novnc', () => ({
+  default: class {
+    scaleViewport = false
+    resizeSession = true
+    focusOnClick = true
+    sendKey = vi.fn()
+    _sendMouse = vi.fn()
+    disconnect = vi.fn()
+    addEventListener = vi.fn()
+  },
+}))
+
 const { RevolutTab } = await import('./RevolutTab')
 
 const DISCONNECTED = {
@@ -66,6 +78,33 @@ describe('RevolutTab', () => {
     expect(screen.queryByText('sync.revolut.webview.connect')).toBeNull()
   })
 
+  it('shows the remote browser instead of the spinner and no credentials form when start answers remoteView', async () => {
+    apiGet.mockResolvedValue({ data: { ...DISCONNECTED, webviewLoginSupported: true } })
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/revolut/webview/start') {
+        return Promise.resolve({ data: { processId: 'rv-revo-1', status: 'WAITING_LOGIN', remoteView: true } })
+      }
+      if (url === '/revolut/webview/cancel/rv-revo-1') return Promise.resolve({ data: { cancelled: true } })
+      return Promise.reject(new Error(`unexpected ${url}`))
+    })
+    renderTab()
+
+    expect(await screen.findByText('sync.revolut.webview.connect')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/sync\.revolut\.phone/)).toBeNull()
+    fireEvent.click(screen.getByText('sync.revolut.webview.connect'))
+
+    await waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/revolut/webview/start', { viewport: { width: 1024, height: 712 } }),
+    )
+    expect(await screen.findByLabelText('sync.remoteView.screen')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'sync.revolut.webview.remoteWaiting' })).toHaveClass('fixed', 'inset-0')
+    expect(screen.queryByText('sync.revolut.webview.waiting')).toBeNull()
+
+    fireEvent.click(screen.getByText('common.cancel'))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/webview/cancel/rv-revo-1'))
+    await waitFor(() => expect(screen.queryByLabelText('sync.remoteView.screen')).toBeNull())
+  })
+
   it('uses the 1-click native WebView flow on Desktop and cancels cleanly', async () => {
     apiGet.mockResolvedValue({ data: { ...DISCONNECTED, webviewLoginSupported: true } })
     apiPost.mockImplementation((url: string) => {
@@ -81,7 +120,7 @@ describe('RevolutTab', () => {
 
     fireEvent.click(connectBtn)
 
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/webview/start'))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/webview/start', { viewport: { width: 1024, height: 712 } }))
     expect(await screen.findByText('sync.revolut.webview.waiting')).toBeInTheDocument()
 
     fireEvent.click(screen.getByText('common.cancel'))

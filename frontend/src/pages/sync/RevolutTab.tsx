@@ -12,6 +12,7 @@ import {
 } from '@/features/sync/hooks'
 import { isRevolutReady, revolutPhaseLabel } from '@/features/sync/revolut-phase'
 import { useRevolutDiscovery, useRevolutWebview } from '@/features/sync/use-revolut-discovery'
+import { RemoteLoginDialog } from '@/components/sync/RemoteLoginDialog'
 import { RevolutCredentialsForm, type RevolutCredentials } from '@/components/sync/RevolutCredentialsForm'
 import { ConnectorErrorCard } from '@/components/sync/ConnectorDiagnostic'
 import {
@@ -65,7 +66,15 @@ export function RevolutTab() {
       },
     })
 
-  const { webviewState, webviewInProgress, webviewStarting, startWebview, cancelWebview } =
+  const {
+    webviewState,
+    webviewInProgress,
+    webviewStarting,
+    webviewProcessId,
+    webviewRemoteView,
+    startWebview,
+    cancelWebview,
+  } =
     useRevolutWebview({
       onStart: () => {
         setErrorMsg(null)
@@ -74,6 +83,8 @@ export function RevolutTab() {
       onSyncing: () => attachDiscovery(),
       onError: (msg, code) => setErrorMsg(msg, code),
     })
+
+  const showRemoteView = webviewInProgress && webviewRemoteView && webviewProcessId !== null
 
   // Covers the brief round-trip before the 202 response flips isSyncing to true, plus
   // the auto-confirm that follows discovery.
@@ -119,8 +130,17 @@ export function RevolutTab() {
         <ConnectorErrorCard message={errorMsg} code={errorCode} connectorId="revolut" onRetry={() => setErrorMsg(null)} />
       )}
 
+      {showRemoteView && (
+        <RemoteLoginDialog
+          processId={webviewProcessId}
+          wsPath="/api/revolut/webview/view"
+          title={t('sync.revolut.webview.remoteWaiting')}
+          onCancel={cancelWebview}
+        />
+      )}
+
       {/* The desktop sign-in window is open: Revolut waits on the member, Picsou on Revolut. */}
-      {webviewInProgress && (
+      {webviewInProgress && !showRemoteView && (
         <ConnectorWaiting
           title={webviewState === 'FETCHING' ? t('sync.revolut.webview.fetching') : t('sync.revolut.webview.waiting')}
           hint={webviewState === 'WAITING' ? t('sync.revolut.webview.waitingHint') : undefined}

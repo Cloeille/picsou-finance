@@ -1217,13 +1217,15 @@ export interface RevolutSessionStatus {
   connected: boolean
   remembered: boolean
   lastSyncedAt: string | null
-  /** Present and true on Picsou Desktop where native OS WebView login is available. */
+  /** Present and true when an interactive login is available: the Desktop WebView or the remote browser. */
   webviewLoginSupported?: boolean
 }
 
 export interface RevolutWebviewStartResponse {
   processId: string
   status: 'WAITING_LOGIN'
+  /** True when the login runs in a remote browser to show in the tab (Docker), absent on Desktop. */
+  remoteView?: boolean
 }
 
 export interface RevolutWebviewStatusResponse {
@@ -1670,7 +1672,12 @@ export type AmundiAuthInitResponse = SidecarAuthInitResponse<'APP_PUSH' | 'SMS'>
 
 // --- American Express ---
 
-export type AmexSessionStatus = SidecarSessionStatusOf<AmexErrorCode>
+/**
+ * `autoReconnect` is present only where the remote browser exists (server/Docker, never the
+ * desktop app): `true` once the member stored credentials so an expired session logs in again.
+ * The login and password are never returned.
+ */
+export type AmexSessionStatus = SidecarSessionStatusOf<AmexErrorCode, { autoReconnect?: boolean }>
 
 export type AmexErrorCode =
   | 'INVALID_CREDENTIALS'

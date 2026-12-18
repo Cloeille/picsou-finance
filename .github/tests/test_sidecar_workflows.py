@@ -411,7 +411,7 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                 self.assertEqual(runner, {"x86_64": "ubuntu-latest", "aarch64": "ubuntu-24.04-arm"}[arch])
 
     def test_camoufox_starts_headful_offline_in_each_built_sidecar_on_both_architectures(self):
-        for service in ("bnp-auth", "bricks-auth", "premiere-brique-auth", "revolut-auth"):
+        for service in ("bnp-auth", "bricks-auth", "premiere-brique-auth"):
             for arch in ("x86_64", "aarch64"):
                 with self.subTest(service=service, arch=arch):
                     commands = _sidecar_steps(service, arch)
@@ -895,7 +895,7 @@ class CiJobSelectionTest(unittest.TestCase):
     def test_runs_without_a_file_list_select_every_sidecar(self):
         everything = _select_sidecars([], every=True, changes=())
         self.assertEqual(json.loads(everything["matrix"]), _batches())
-        self.assertEqual(len(_legs(_batches())), len(_inventory()) + 4)
+        self.assertEqual(len(_legs(_batches())), len(_inventory()) + 3)
         self.assertEqual(_select_sidecars([], changes=["frontend"]), {"jobs": '["frontend"]', "matrix": "[]"})
         removed = _select_sidecars(["services/gone-auth/main.py"], changes=["workflow-inventory", "sidecar"])
         self.assertEqual(removed, {"jobs": '["workflow-inventory"]', "matrix": "[]"})
@@ -904,7 +904,7 @@ class CiJobSelectionTest(unittest.TestCase):
         jobs = _load(CI_WORKFLOW)["jobs"]
         sidecars = {f"sidecar:{entry['service']}" for entry in _inventory()} | {
             "sidecar:bnp-auth:arm64", "sidecar:bricks-auth:arm64",
-            "sidecar:premiere-brique-auth:arm64", "sidecar:revolut-auth:arm64",
+            "sidecar:premiere-brique-auth:arm64",
         }
         everything = (_selectable(jobs) - {"sidecar"}) | sidecars
         services = {"compose-sidecar-build", "workflow-inventory"}
@@ -951,10 +951,9 @@ class CiJobSelectionTest(unittest.TestCase):
             "services/tr-auth/main.py": {"sidecar:tr-auth"} | services,
             # On the python base, but the desktop serves AMEX natively: no macOS or Windows run.
             "services/amex-auth/main.py": {"sidecar:amex-auth"} | services,
-            "services/revolut-auth/main.py": {"sidecar:revolut-auth", "sidecar:revolut-auth:arm64"}
-            | services,
-            "services/revolut-auth/Dockerfile": {"sidecar:revolut-auth", "sidecar:revolut-auth:arm64", "sidecar-base"}
-            | services,
+            # Python base like AMEX: no ARM Firefox runtime to prove, no macOS or Windows run.
+            "services/revolut-auth/main.py": {"sidecar:revolut-auth"} | services,
+            "services/revolut-auth/Dockerfile": {"sidecar:revolut-auth", "sidecar-base"} | services,
             "services/new-bank-auth/main.py": services,
             "services/base/requirements.txt": sidecars
             | {"sidecar-base", "desktop-windows", "desktop-macos"}
@@ -1450,11 +1449,11 @@ class SharedSidecarBaseTest(unittest.TestCase):
                 self.assertIsNotNone(_sidecar_base(service))
                 self.assertRegex(text, r"(?m)^FROM \$\{SIDECAR_BASE\}$")
                 self.assertNotIn("playwright install", text)
-                if service == "amex-auth":
-                    # The one sidecar with its own pin: uvicorn needs `websockets` for the
+                if service in {"amex-auth", "revolut-auth"}:
+                    # The two sidecars with their own pin: uvicorn needs `websockets` for the
                     # VNC view, and the shared base ships none (docs/decisions/2026-11-26-amex-remote-browser-login.md).
                     self.assertIn("pip install --no-cache-dir -r /tmp/requirements.txt", text)
-                    self.assertRegex((ROOT / "services/amex-auth/requirements.txt").read_text(encoding="utf-8"),
+                    self.assertRegex((ROOT / "services" / service / "requirements.txt").read_text(encoding="utf-8"),
                                      r"(?m)^websockets==\d+\.\d+(\.\d+)?$")
                 else:
                     self.assertNotIn("pip install", text)
@@ -1473,7 +1472,7 @@ class SharedSidecarBaseTest(unittest.TestCase):
         }
         for service in _shared_base_services():
             with self.subTest(service=service):
-                if service in {"bnp-auth", "bricks-auth", "premiere-brique-auth", "revolut-auth"}:
+                if service in {"bnp-auth", "bricks-auth", "premiere-brique-auth"}:
                     expected = "camoufox"
                 else:
                     expected = "chromium" if service in uses_playwright else "python"
@@ -1502,10 +1501,10 @@ class SharedSidecarBaseTest(unittest.TestCase):
         }
         self.assertEqual(workflow["jobs"]["base"]["outputs"]["matrix"], "${{ steps.matrix.outputs.matrix }}")
         self.assertEqual(
-            {matrix[service]["base"] for service in ("bnp-auth", "bricks-auth", "premiere-brique-auth", "revolut-auth")},
+            {matrix[service]["base"] for service in ("bnp-auth", "bricks-auth", "premiere-brique-auth")},
             {"camoufox"},
         )
-        self.assertEqual(matrix["amex-auth"]["base"], "python")
+        self.assertEqual({matrix[service]["base"] for service in ("amex-auth", "revolut-auth")}, {"python"})
         for service in _shared_base_services():
             with self.subTest(service=service):
                 self.assertEqual(matrix[service].get("base"), _sidecar_base(service))
@@ -1587,7 +1586,7 @@ class DesktopManifestTest(unittest.TestCase):
                          [(s["service"], s["base"]) for s in _inventory()])
         for sidecar in manifest["sidecars"]:
             with self.subTest(sidecar=sidecar["service"]):
-                self.assertEqual(sidecar["desktop"], sidecar["base"] != "camoufox" and sidecar["service"] != "amex-auth")
+                self.assertEqual(sidecar["desktop"], sidecar["base"] != "camoufox" and sidecar["service"] not in {"amex-auth", "revolut-auth"})
 
     def test_a_moved_pin_fails_loudly_instead_of_shipping_a_stale_version(self):
         good = {
