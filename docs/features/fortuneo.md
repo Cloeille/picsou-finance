@@ -140,11 +140,12 @@ amount minus the gain and as a per-unit price when units times it does; otherwis
 it is ignored rather than guessed.
 
 The sidecar sends the funds only when their sum matches the contract balance
-(5 cents). Any failure, bounce to the login page or mismatch leaves a
-balance-only account. The backend re-checks the same sum and rejects the
-snapshot with `PORTFOLIO_INCOMPLETE` when it fails. With funds, the invested
-amount is their cost basis; without them it is derived from the ledger, as
-other balance-only connectors do.
+(5 cents). Any failure, bounce to the login page or mismatch sends `positions: null`
+so previously imported holdings and their cost basis stay intact (or the account
+stays balance-only on first import). The backend re-checks the same 5-cent sum and
+rejects the snapshot with `PORTFOLIO_INCOMPLETE` when it fails. With funds, the
+invested amount is their cost basis; without them it is derived from the ledger
+(and any preserved holdings), as other balance-only connectors do.
 
 **PER.** No page is known for its funds or history: it stays a balance.
 

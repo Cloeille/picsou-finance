@@ -106,7 +106,8 @@ pub struct PreparedAccount {
     cash_balance: Option<Decimal>,
     /// None when the account has no cost basis of its own (a balance with no funds).
     invested_amount_eur: Option<Decimal>,
-    positions: Vec<PreparedPosition>,
+    /// None when holdings were not observed (PER, or life-insurance fallback): keeps stored lines.
+    positions: Option<Vec<PreparedPosition>>,
     transactions: Vec<PreparedTransaction>,
 }
 
@@ -306,8 +307,7 @@ async fn prepare_accounts(
             return Err(invalid("Fortuneo returned an unsupported account type"));
         };
         let balance_only = matches!(account_type, AccountType::AssuranceVie | AccountType::Per);
-        let (Some(balance_eur), Some(raw_positions)) = (account.balance_eur, account.positions)
-        else {
+        let Some(balance_eur) = account.balance_eur else {
             return Err(invalid("Fortuneo returned incomplete account values"));
         };
         let cash_balance = match (account.cash_balance, balance_only) {
@@ -315,44 +315,51 @@ async fn prepare_accounts(
             (None, true) => None,
             (None, false) => return Err(invalid("Fortuneo returned incomplete account values")),
         };
-        let positions = prepare_positions(state, raw_positions).await?;
-        let (cash_balance, invested_amount_eur) = if balance_only {
+        let (positions, cash_balance, invested_amount_eur) = if balance_only {
             // A life insurance or a PER has one number: no cash is invented for it. Funds are
-            // optional; when present they must add up to the balance.
-            if positions.is_empty() {
-                (None, None)
+            // optional; None means they were not read, so stored holdings stay untouched.
+            match account.positions {
+                None => (None, None, None),
+                Some(raw) => {
+                    let positions = prepare_positions(state, raw).await?;
+                    if positions.is_empty() {
+                        (Some(positions), None, None)
+                    } else {
+                        let position_value: Decimal =
+                            positions.iter().map(|p| p.current_value_eur).sum();
+                        if (position_value - balance_eur).abs() > Decimal::new(5, 2) {
+                            return Err(incomplete("Fortuneo returned an incomplete portfolio"));
+                        }
+                        let invested = invested_amount(balance_eur, Decimal::ZERO, &positions);
+                        (Some(positions), None, Some(invested))
+                    }
+                }
+            }
+        } else {
+            let Some(raw_positions) = account.positions else {
+                return Err(invalid("Fortuneo returned incomplete account values"));
+            };
+            let positions = prepare_positions(state, raw_positions).await?;
+            let cash_balance = cash_balance.unwrap_or_default();
+            if matches!(account_type, AccountType::Checking | AccountType::Savings) {
+                // The whole balance is cash: nothing to reconcile against positions.
+                if !positions.is_empty() {
+                    return Err(invalid("Fortuneo returned positions for a cash account"));
+                }
+                if !money_close(cash_balance, balance_eur) {
+                    return Err(invalid(
+                        "Fortuneo returned a cash account whose balance does not match its cash",
+                    ));
+                }
+                (Some(positions), Some(cash_balance), Some(balance_eur))
             } else {
                 let position_value: Decimal = positions.iter().map(|p| p.current_value_eur).sum();
-                if (position_value - balance_eur).abs() > Decimal::new(5, 2) {
+                if !money_close(position_value, balance_eur - cash_balance) {
                     return Err(incomplete("Fortuneo returned an incomplete portfolio"));
                 }
-                (
-                    None,
-                    Some(invested_amount(balance_eur, Decimal::ZERO, &positions)),
-                )
+                let invested = invested_amount(balance_eur, cash_balance, &positions);
+                (Some(positions), Some(cash_balance), Some(invested))
             }
-        } else if matches!(account_type, AccountType::Checking | AccountType::Savings) {
-            let cash_balance = cash_balance.unwrap_or_default();
-            // The whole balance is cash: nothing to reconcile against positions.
-            if !positions.is_empty() {
-                return Err(invalid("Fortuneo returned positions for a cash account"));
-            }
-            if !money_close(cash_balance, balance_eur) {
-                return Err(invalid(
-                    "Fortuneo returned a cash account whose balance does not match its cash",
-                ));
-            }
-            (Some(cash_balance), Some(balance_eur))
-        } else {
-            let cash_balance = cash_balance.unwrap_or_default();
-            let position_value: Decimal = positions.iter().map(|p| p.current_value_eur).sum();
-            if !money_close(position_value, balance_eur - cash_balance) {
-                return Err(incomplete("Fortuneo returned an incomplete portfolio"));
-            }
-            (
-                Some(cash_balance),
-                Some(invested_amount(balance_eur, cash_balance, &positions)),
-            )
         };
         let transactions = prepare_transactions(state, account.transactions).await?;
         prepared.push(PreparedAccount {
@@ -590,7 +597,7 @@ async fn backfill_prices(state: &AppState, prepared: &[PreparedAccount], member_
         }
     };
     for account in prepared {
-        for position in &account.positions {
+        for position in account.positions.iter().flatten() {
             add(Some(&position.ticker));
         }
         for tx in &account.transactions {
@@ -666,24 +673,25 @@ async fn upsert_account(
     };
     let now = state.clock.now();
     let today = state.clock.today();
-    let drafts: Vec<HoldingDraft> = data
-        .positions
-        .iter()
-        .map(|p| HoldingDraft {
-            ticker: p.ticker.clone(),
-            isin: p.isin.clone(),
-            name: Some(p.name.clone()),
-            quantity: p.quantity,
-            average_buy_in: p.average_buy_in_eur,
-            current_price: p.current_price,
-            quote_currency: p.quote_currency.clone(),
-            provider_value_eur: Some(p.current_value_eur),
-            provider_pnl_eur: p.pnl_eur,
-            last_synced_at: Some(synced_at),
-            ..HoldingDraft::default()
-        })
-        .collect();
-    holdings::replace_all(&mut *conn, saved.id, &drafts, now).await?;
+    if let Some(positions) = &data.positions {
+        let drafts: Vec<HoldingDraft> = positions
+            .iter()
+            .map(|p| HoldingDraft {
+                ticker: p.ticker.clone(),
+                isin: p.isin.clone(),
+                name: Some(p.name.clone()),
+                quantity: p.quantity,
+                average_buy_in: p.average_buy_in_eur,
+                current_price: p.current_price,
+                quote_currency: p.quote_currency.clone(),
+                provider_value_eur: Some(p.current_value_eur),
+                provider_pnl_eur: p.pnl_eur,
+                last_synced_at: Some(synced_at),
+                ..HoldingDraft::default()
+            })
+            .collect();
+        holdings::replace_all(&mut *conn, saved.id, &drafts, now).await?;
+    }
     sync_transactions(conn, &saved, &data.transactions, today, now).await?;
     match data.invested_amount_eur {
         Some(invested) => {

@@ -366,11 +366,12 @@ class AccountPayloadContractTest(unittest.TestCase):
         for account_type in ("ASSURANCE_VIE", "PER"):
             payload = AccountPayload.model_validate({
                 "externalId": "acc-1", "name": "Account", "type": account_type,
-                "balanceEur": "100.00", "cashBalance": None, "positions": [],
+                "balanceEur": "100.00", "cashBalance": None, "positions": None,
                 "transactions": [], "snapshotComplete": True,
             })
             self.assertEqual(payload.type, account_type)
             self.assertIsNone(payload.cashBalance)
+            self.assertIsNone(payload.positions)
 
     def test_account_payload_accepts_all_four_supported_types(self):
         from main import AccountPayload
@@ -1499,7 +1500,7 @@ class LifeInsuranceFetchTest(unittest.IsolatedAsyncioTestCase):
 
         ctx, page = self._context_with(LIFE_INSURANCE_HTML.format(cost="-"))
         positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("5000"))
-        self.assertEqual([], positions)
+        self.assertIsNone(positions)
         page.close.assert_awaited_once()
 
     async def test_login_bounce_leaves_a_balance_only_account(self):
@@ -1507,7 +1508,7 @@ class LifeInsuranceFetchTest(unittest.IsolatedAsyncioTestCase):
 
         ctx, page = self._context_with('<input name="LOGIN">')
         positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("2100"))
-        self.assertEqual([], positions)
+        self.assertIsNone(positions)
         page.close.assert_awaited_once()
 
     async def test_unsafe_web_id_is_rejected_without_opening_a_page(self):
@@ -1515,7 +1516,7 @@ class LifeInsuranceFetchTest(unittest.IsolatedAsyncioTestCase):
 
         ctx, _ = self._context_with("")
         positions = await _fetch_life_insurance_positions(ctx, "../evil", Decimal("2100"))
-        self.assertEqual([], positions)
+        self.assertIsNone(positions)
         ctx.new_page.assert_not_awaited()
 
 

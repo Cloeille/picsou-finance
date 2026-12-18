@@ -420,7 +420,8 @@ class AccountPayload(BaseModel):
     balanceEur: Decimal
     # None only for the balance-only products (life insurance, PER): they have no cash leg.
     cashBalance: Decimal | None
-    positions: list[PositionPayload]
+    # None when holdings were not read (PER, or life-insurance fallback): preserves stored lines.
+    positions: list[PositionPayload] | None
     transactions: list[TransactionPayload] = Field(default_factory=list)
     snapshotComplete: Literal[True]
 
@@ -1664,16 +1665,14 @@ LIFE_INSURANCE_URL_TEMPLATE = (
 
 async def _fetch_life_insurance_positions(
     context: BrowserContext, web_id: str, balance: Decimal
-) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]] | None:
     """Read a life insurance's funds from its valuation page on mabanque.fortuneo.fr.
 
-    The balance already comes from Equipment, so this is best effort: any
-    failure, or funds that do not add up to that balance, yields no positions
-    and the account stays a balance-only one rather than showing a partial
-    portfolio.
+    Returns None when funds cannot be read or reconciled, so the backend keeps
+    any previously imported holdings intact instead of clearing them.
     """
     if not web_id or any(ch in web_id for ch in "/\\?#") or ".." in web_id:
-        return []
+        return None
     url = LIFE_INSURANCE_URL_TEMPLATE.format(web_id=quote(web_id, safe=""))
     av_page: Page | None = None
     try:
@@ -1692,11 +1691,11 @@ async def _fetch_life_insurance_positions(
         html = await av_page.content()
         if _is_login_page(html):
             log.warning("Fortuneo life insurance page was bounced to the login form")
-            return []
+            return None
         positions = parse_life_insurance_positions(html)
     except (PlaywrightError, PortfolioFormatError, HTTPException):
         log.warning("Fortuneo life insurance positions unavailable", exc_info=True)
-        return []
+        return None
     finally:
         if av_page is not None:
             try:
@@ -1710,7 +1709,7 @@ async def _fetch_life_insurance_positions(
             "(positions=%s); keeping a balance-only account",
             len(positions),
         )
-        return []
+        return None
     return positions
 
 
@@ -1829,7 +1828,7 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
             if not account["webId"]:
                 raise HTTPException(status_code=502, detail="INVALID_DATA")
 
-            positions: list[dict[str, Any]] = []
+            positions: list[dict[str, Any]] | None = []
             securities_ledger: list[dict[str, Any]] = []
             if account["type"] in ("PEA", "COMPTE_TITRES"):
                 segment = PRODUCT_TYPE_TO_PORTFOLIO_SEGMENT.get(account["productType"])
@@ -1877,6 +1876,8 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
                 positions = await _fetch_life_insurance_positions(
                     context, account["webId"], account["balanceEur"]
                 )
+            elif account["type"] in BALANCE_ONLY_TYPES:
+                positions = None
 
             if account["cashBalance"] is None and account["type"] not in BALANCE_ONLY_TYPES:
                 raise HTTPException(status_code=502, detail="PORTFOLIO_INCOMPLETE")

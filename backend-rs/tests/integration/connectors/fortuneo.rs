@@ -49,7 +49,7 @@ fn checking(balance: &str, transactions: Vec<Value>) -> Value {
     })
 }
 
-fn balance_only(kind: &str, balance: &str, positions: Vec<Value>) -> Value {
+fn balance_only(kind: &str, balance: &str, positions: Option<Vec<Value>>) -> Value {
     json!({
         "externalId": format!("{kind}-1"), "name": kind, "type": kind, "balanceEur": n(balance),
         "cashBalance": null, "positions": positions, "transactions": [], "snapshotComplete": true
@@ -338,8 +338,8 @@ async fn a_life_insurance_and_a_per_are_stored_with_their_balance_only() {
 
     let after = s
         .sync(json!([
-            balance_only("ASSURANCE_VIE", "2500.50", vec![]),
-            balance_only("PER", "800", vec![]),
+            balance_only("ASSURANCE_VIE", "2500.50", None),
+            balance_only("PER", "800", None),
         ]))
         .await;
 
@@ -385,7 +385,7 @@ async fn a_life_insurance_with_funds_keeps_them_and_derives_its_invested_amount(
         .sync(json!([balance_only(
             "ASSURANCE_VIE",
             "2100",
-            vec![euro, unit]
+            Some(vec![euro, unit])
         )]))
         .await;
 
@@ -400,6 +400,22 @@ async fn a_life_insurance_with_funds_keeps_them_and_derives_its_invested_amount(
             .await
             .unwrap();
     assert_eq!(snapshot, (d("2100"), d("2000")));
+
+    // A later balance-only fallback (positions: null) keeps the stored holdings and cost basis.
+    let fallback = s
+        .sync(json!([balance_only("ASSURANCE_VIE", "2150", None)]))
+        .await;
+    assert_eq!(fallback["syncStatus"], "SUCCESS");
+    assert_eq!(
+        count(&s.app, "SELECT count(*) FROM account_holding").await,
+        2
+    );
+    let after_fallback: (Decimal, Decimal) =
+        picsou::db::query_as("SELECT balance, invested_amount FROM balance_snapshot")
+            .fetch_one(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(after_fallback, (d("2150"), d("2000")));
 }
 
 #[tokio::test]
@@ -409,7 +425,7 @@ async fn funds_that_do_not_add_up_to_the_balance_refuse_the_whole_snapshot() {
         .sync(json!([balance_only(
             "ASSURANCE_VIE",
             "500",
-            vec![position(None, "A", "1", "100")]
+            Some(vec![position(None, "A", "1", "100")])
         )]))
         .await;
 
