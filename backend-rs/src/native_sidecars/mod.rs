@@ -194,8 +194,9 @@ impl NativeSidecars {
         );
         registry.register(
             "cmes-auth",
-            Arc::new(cmes::NativeCmes::with_base_url(
+            Arc::new(cmes::NativeCmes::with_base_urls(
                 config.native_sidecar_url("cmes"),
+                config.native_sidecar_url("cic-ere"),
             )),
         );
         registry.register(

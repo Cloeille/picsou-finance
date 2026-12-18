@@ -2224,6 +2224,7 @@
       "title": "Crédit Mutuel / CIC Ahorro salarial",
       "login": "Usuario",
       "password": "Contraseña",
+      "site": "Sitio de ahorro salarial",
       "otpCode": "Código recibido por SMS",
       "otpPrompt": "Introduce el código de confirmación que recibiste por SMS.",
       "appValidationPrompt": "Abre la app de tu banco y confirma el inicio de sesión (confirmación móvil).",

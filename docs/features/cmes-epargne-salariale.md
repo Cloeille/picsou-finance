@@ -1,12 +1,14 @@
 # Feature: Crédit Mutuel / CIC Épargne Salariale sync
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-18
 
 ## Context
 
-Crédit Mutuel Épargne Salariale runs the saver's space for Crédit Mutuel and CIC employee
-savings (`www.creditmutuel-ere.fr`; CIC savers are sent there too). It has no public API and is
-not covered by PSD2. The `cmes-auth` sidecar reads it the way a saver's browser does, and Picsou
+Crédit Mutuel Épargne Salariale runs the saver's spaces for Crédit Mutuel and CIC employee
+savings, one platform on two hosts: `www.creditmutuel-ere.fr` for Crédit Mutuel savers and
+`www.cic-ere.fr` for CIC savers. Their accounts are separate (a cic-ere.fr access code is
+"inconnu" on creditmutuel-ere.fr), so the login says which site it is for. Neither has a public API
+or is covered by PSD2. The `cmes-auth` sidecar reads it the way a saver's browser does, and Picsou
 imports one `EMPLOYEE_SAVINGS` account per plan (PEE, PEG, PERCOL…), with each fund as a holding.
 
 Since November 2026 the site is "Crédit Mutuel Épargne et Retraite Entreprises": the login is
@@ -16,12 +18,26 @@ and retirement savings (`/fr/epargnants/espace-client/tableau-de-bord/`); the lo
 tells a logged-in page is the one with class `ei_tpl_ident_logout`. The page header no longer
 shows the employer and the saver number.
 
+`www.cic-ere.fr` has the same login (`/fr/identification/authentification.html`, the same
+`bloc_ident` form, the same logout class), but as of December 2026 its saver's space is still
+under the old prefix: `/epargne-salariale/fr/epargnants/mon-epargne/situation-financiere-detaillee/`
+and `/epargne-salariale/fr/epargnants/tableau-de-bord/`, read with the same parsers. The new
+prefix there answers with the dashboard, which has no plan table. A live login and read of one
+plan confirmed this; whether its dashboard title carries the employer was not checked, and the
+plans are imported without one if it does not.
+
 ## How it works
 
 ### Sidecar (`services/cmes-auth`, browserless)
 
 The pages are server-rendered and the login is a plain form with no captcha, so the sidecar
 speaks HTTPS with `httpx`, on the shared `sidecar-python` base.
+
+Every body (`/initiate`, `/complete`, `/positions`) takes an optional `bank`: `CREDIT_MUTUEL`, the
+default, or `CIC`. Each site has its own host, saver-space prefix and store of pending second
+factors, so a confirmation started at one cannot be completed at the other; any other value is
+refused before the site is called. The in-process connector (`backend-rs/src/native_sidecars/cmes.rs`)
+takes the same field. `CMES_BASE_URL` and `CIC_ERE_BASE_URL` override the hosts, for tests.
 
 1. **Login**: `POST /fr/identification/authentification.html`, form `bloc_ident` (`_cm_user`,
    `_cm_pwd`, `flag`, `_charset_`). The landing page tells a wrong password, a notice that only
@@ -88,6 +104,27 @@ sync and keeps the last good snapshot. Unexpected pages are logged by path and f
 never values.
 
 ### Backend
+
+The site is stored with the credentials: a Crédit
+Mutuel login stores and sends `{login, password}` as before (so a session stored by an earlier
+version reads as Crédit Mutuel), a CIC login stores `{"cic": {login, password}}`, where a
+version without CIC support, which reads the top-level pair only, finds no credentials. A re-login
+and every read go to the site of the stored credentials; credentials naming a site this version
+does not know are never sent anywhere, and the sync ends as `SESSION_EXPIRED`. A login does not
+replay the stored session of the other site: its cookies mean nothing there. No schema change.
+Both sites' plans keep the `cmes_` ids and the `Crédit Mutuel Épargne Salariale` provider: the
+platform and its operator are the same, and a member still has one CMES login. A member who moves
+that login to the other site keeps the account of a plan whose label is the same on both (the id
+comes from the label alone); the first site's other plans close at zero on the next sync, as
+unlisted plans. A plan deleted by hand stays deleted for both sites: the other site's plan with
+the same label has the same id and is skipped too, until the deleted account is restored from
+**Deleted accounts** in the settings. A rejected stored password clears the credentials, and with
+them the stored site: the saved session is then replayed by no later login, at either site, and
+the next login asks for the second factor again.
+
+A version without CIC support finds no credentials in a CIC session, so it never sends them to
+Crédit Mutuel; it reads the session at Crédit Mutuel, though, where it expires. Disconnect CIC
+Épargne Salariale savers before downgrading to such a version.
 
 `CmesSyncService` follows `AmundiSyncService` for the import and `BoursoSyncService` for the
 session: credentials are stored encrypted (`sidecar_session.encrypted_credentials`, added to `cmes_session` by V117 and moved by V142), and a
@@ -167,7 +204,8 @@ nor a code keeps its label slug as ticker and can still be asked.
 
 ### Frontend
 
-`CmesPanel` is a `SidecarSessionPanel` with `appPush`: login form, then either a waiting state
+`CmesPanel` is a `SidecarSessionPanel` with `appPush`: login form with a site select (Crédit
+Mutuel by default, or CIC; brand names and hosts, not translated), then either a waiting state
 while the saver confirms on the phone or a field for the SMS code, depending on `mfaType`. Tab `cmes` on `/sync`.
 With `otpRetryable`, a wrong SMS code keeps the attempt and the panel stays on the code form.
 

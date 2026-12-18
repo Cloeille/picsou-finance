@@ -669,6 +669,7 @@ pub const SYNC_URLS: &[(&str, &str, &str)] = &[
 pub const NATIVE_SIDECAR_URLS: &[(&str, &str, &str)] = &[
     ("degiro", "DEGIRO_BASE_URL", "https://trader.degiro.nl"),
     ("cmes", "CMES_BASE_URL", "https://www.creditmutuel-ere.fr"),
+    ("cic-ere", "CIC_ERE_BASE_URL", "https://www.cic-ere.fr"),
     ("sofidy", "SOFIDY_BASE_URL", "https://moncompte.sofidy.com"),
     ("cic", "CIC_BASE_URL", "https://www.cic.fr"),
     (

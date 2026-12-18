@@ -2647,6 +2647,7 @@
       "title": "Crédit Mutuel / CIC Épargne Salariale",
       "login": "Identifiant",
       "password": "Mot de passe",
+      "site": "Site d'épargne salariale",
       "otpCode": "Code reçu par SMS",
       "otpPrompt": "Saisissez le code de confirmation reçu par SMS.",
       "appValidationPrompt": "Ouvrez l'application de votre banque et confirmez la connexion (confirmation mobile).",

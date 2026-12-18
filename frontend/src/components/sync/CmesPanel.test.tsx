@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
+import { chooseSelectOption } from '@/test/radix-select'
 
 const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -46,6 +47,35 @@ async function reachSmsCode() {
   fireEvent.click(screen.getByRole('button', { name: 'sync.cmes.connect' }))
   return screen.findByLabelText('sync.cmes.otpCode')
 }
+
+describe('CmesPanel site choice', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    apiGet.mockResolvedValue({ data: NO_SESSION })
+    apiPost.mockResolvedValue({ data: { processId: 'p1', mfaRequired: true, mfaType: 'APP_PUSH' } })
+  })
+
+  async function connect(bank?: string) {
+    renderPanel()
+    fireEvent.change(await screen.findByLabelText('sync.cmes.login'), { target: { value: 'saver' } })
+    fireEvent.change(screen.getByLabelText('sync.cmes.password'), { target: { value: 'pw' } })
+    if (bank) chooseSelectOption(screen.getByLabelText('sync.cmes.site'), bank)
+    fireEvent.click(screen.getByRole('button', { name: 'sync.cmes.connect' }))
+    await waitFor(() => expect(apiPost).toHaveBeenCalled())
+  }
+
+  it('logs in at Crédit Mutuel unless another site is chosen', async () => {
+    await connect()
+
+    expect(apiPost).toHaveBeenCalledWith('/cmes/auth/initiate', { login: 'saver', password: 'pw', bank: 'CREDIT_MUTUEL' })
+  })
+
+  it('logs in at CIC Épargne Salariale when it is chosen', async () => {
+    await connect('CIC')
+
+    expect(apiPost).toHaveBeenCalledWith('/cmes/auth/initiate', { login: 'saver', password: 'pw', bank: 'CIC' })
+  })
+})
 
 describe('CmesPanel', () => {
   beforeEach(() => {

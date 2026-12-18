@@ -1,8 +1,8 @@
 """Read-only Crédit Mutuel Épargne Salariale authentication and positions sidecar.
 
-The saver's space (www.creditmutuel-ere.fr, also used by CIC savers) has no
-public API. Its pages are server-rendered and its login is a plain HTML form
-with no captcha, so this service speaks plain HTTPS -- no browser.
+The saver's space (www.creditmutuel-ere.fr) has no public API. Its pages are
+server-rendered and its login is a plain HTML form with no captcha, so this
+service speaks plain HTTPS -- no browser.
 
 Auth flow:
   POST /initiate {login, password, sessionState?}
@@ -14,6 +14,13 @@ Auth flow:
     → SMS: submits the code → {sessionState}
   POST /positions {sessionState}
     → [{externalId, name, planKind, employer, balanceEur, positions[], snapshotComplete}]
+
+Every body takes an optional `bank`, "CREDIT_MUTUEL" (the default) or "CIC":
+CIC Épargne Salariale (www.cic-ere.fr) is the same platform on another host,
+with its own accounts, and still keeps the saver's pages under the paths
+www.creditmutuel-ere.fr left in November 2026. Each site keeps its own pending
+second factors, so a confirmation started at one cannot be completed at the
+other.
 
 Once the second factor is passed, the site sets a remembered-device cookie
 (`auth_client_state`) that spares the second factor for a while (90 days on the
@@ -29,9 +36,11 @@ before storage. Credentials are held in memory for one request and are never
 logged; neither are cookies, field values or financial responses.
 """
 
+import asyncio
 import hashlib
 import os
 import re
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Annotated, Literal
 from urllib.parse import urljoin
@@ -39,17 +48,22 @@ from urllib.parse import urljoin
 import httpx
 from euro_information.client import (
     TRUST_COOKIE,
+    CompleteRequest,
+    InitiateRequest,
+    InitiateResponse,
+    SessionResponse,
     Site,
     UpstreamError,
-    auth_router,
     diagnose,
     fetch_page,
+    finish_login,
     follow,
     http_errors,
     is_mfa_page,
     path_of,
     pending_store,
     same_origin,
+    start_login,
     with_session,
 )
 from euro_information.forms import find_form
@@ -73,6 +87,12 @@ SAVER_SPACE = "/fr/epargnants/espace-client/epargne-salariale"
 SITUATION_PATH = f"{SAVER_SPACE}/mon-epargne/situation-financiere-detaillee/index.html"
 DASHBOARD_PATH = f"{SAVER_SPACE}/tableau-de-bord/index.html"
 
+CIC_BASE_URL = os.environ.get("CIC_ERE_BASE_URL", "https://www.cic-ere.fr").rstrip("/")
+# Where www.creditmutuel-ere.fr kept the saver's space before November 2026.
+CIC_SAVER_SPACE = "/epargne-salariale/fr/epargnants"
+CIC_SITUATION_PATH = f"{CIC_SAVER_SPACE}/mon-epargne/situation-financiere-detaillee/index.html"
+CIC_DASHBOARD_PATH = f"{CIC_SAVER_SPACE}/tableau-de-bord/index.html"
+
 SITE = Site(
     name="CMES",
     base_url=BASE_URL,
@@ -89,15 +109,68 @@ SITE = Site(
     replayed_cookies=frozenset({TRUST_COOKIE}),
     unreadable_poll_expires=True,
 )
+# CIC Épargne Salariale: the same login and pages under its own host.
+CIC_SITE = replace(SITE, name="CIC Épargne Salariale", base_url=CIC_BASE_URL)
+
+
+@dataclass(frozen=True)
+class SaverPages:
+    """Where a site keeps the saver's pages."""
+
+    situation: str
+    dashboard: str
+
+
+Bank = Literal["CREDIT_MUTUEL", "CIC"]
+SITES: dict[str, Site] = {"CREDIT_MUTUEL": SITE, "CIC": CIC_SITE}
+PAGES: dict[str, SaverPages] = {
+    "CREDIT_MUTUEL": SaverPages(SITUATION_PATH, DASHBOARD_PATH),
+    "CIC": SaverPages(CIC_SITUATION_PATH, CIC_DASHBOARD_PATH),
+}
 
 _pending = pending_store(log)
+_pending_cic = pending_store(log)
+_STORES = {"CREDIT_MUTUEL": _pending, "CIC": _pending_cic}
+
+
+class _Stores:
+    """Both sites' pending second factors, swept and closed with the app."""
+
+    async def sweeper(self) -> None:
+        await asyncio.gather(*(store.sweeper() for store in _STORES.values()))
+
+    async def close_all(self) -> None:
+        for store in _STORES.values():
+            await store.close_all()
+
+
 app = create_app(
     request_log=(log, "CMES"),
-    background=_pending,
+    background=_Stores(),
     validation_detail=otp_field_detail("INVALID_OTP"),
 )
 
-app.include_router(auth_router(SITE, _pending))
+
+class BankInitiateRequest(InitiateRequest):
+    bank: Bank = "CREDIT_MUTUEL"
+
+
+class BankCompleteRequest(CompleteRequest):
+    bank: Bank = "CREDIT_MUTUEL"
+
+
+@app.post("/initiate", response_model=InitiateResponse)
+async def initiate(req: BankInitiateRequest) -> dict:
+    site = SITES[req.bank]
+    with http_errors(site, "login"):
+        return await start_login(site, _STORES[req.bank], req)
+
+
+@app.post("/complete", response_model=SessionResponse)
+async def complete(req: BankCompleteRequest) -> dict:
+    site = SITES[req.bank]
+    with http_errors(site, "second factor"):
+        return await finish_login(site, _STORES[req.bank], req)
 
 
 # ─── Contract ───────────────────────────────────────────────────────────────
@@ -107,6 +180,7 @@ class PositionsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     sessionState: str = Field(min_length=2, max_length=2_000_000)
+    bank: Bank = "CREDIT_MUTUEL"
 
 
 class PositionPayload(BaseModel):
@@ -163,32 +237,32 @@ def legacy_external_ids(plan: dict) -> list[str]:
     return [f"cmes_{slug}"[:100] for slug in slugs]
 
 
-async def _situation(client: httpx.AsyncClient) -> str:
-    return await fetch_page(SITE, client, SITUATION_PATH, "Situation")
+async def _situation(bank: str, client: httpx.AsyncClient) -> str:
+    return await fetch_page(SITES[bank], client, PAGES[bank].situation, "Situation")
 
 
-async def _employer(client: httpx.AsyncClient) -> str | None:
+async def _employer(bank: str, client: httpx.AsyncClient) -> str | None:
     """The employer only labels the accounts: a dashboard the site does not
     serve gives none. An expired session or an unavailable site fails the read
     like any other page, rather than renaming every account until the next
     sync."""
     try:
-        return parse_employer(await fetch_page(SITE, client, DASHBOARD_PATH, "Dashboard"))
+        return parse_employer(await fetch_page(SITES[bank], client, PAGES[bank].dashboard, "Dashboard"))
     except UpstreamError as exc:
         if exc.code != "UPSTREAM_FORMAT_CHANGED":
             raise
         return None
 
 
-async def _collect_plans(client: httpx.AsyncClient) -> list[PlanPayload]:
-    employer = await _employer(client)
-    plans = parse_situation(await _situation(client))
+async def _collect_plans(bank: str, client: httpx.AsyncClient) -> list[PlanPayload]:
+    employer = await _employer(bank, client)
+    plans = parse_situation(await _situation(bank, client))
     external_ids = [plan_external_id(plan["name"]) for plan in plans]
     if len(set(external_ids)) != len(external_ids):
         raise UpstreamError("UPSTREAM_FORMAT_CHANGED", "Two plans share an external id")
     payloads = []
     for plan, external_id in zip(plans, external_ids):
-        positions = [await fetch_fund(client, fund) for fund in plan["funds"]]
+        positions = [await fetch_fund(client, fund, bank) for fund in plan["funds"]]
         payloads.append({
             "externalId": external_id,
             "legacyExternalIds": legacy_external_ids(plan),
@@ -210,7 +284,7 @@ def _require_session(response: httpx.Response) -> httpx.Response:
     return response
 
 
-async def fetch_fund(client: httpx.AsyncClient, fund: dict) -> dict:
+async def fetch_fund(client: httpx.AsyncClient, fund: dict, bank: str = "CREDIT_MUTUEL") -> dict:
     """Read one fund's units, unit value and code from its own pages.
 
     The fund button posts the situation page's form, which lands on the fund's
@@ -218,15 +292,16 @@ async def fetch_fund(client: httpx.AsyncClient, fund: dict) -> dict:
     from a fresh situation page: the form carries the page state, and one
     posted from a page the server has since moved away from is refused.
     """
-    page = await _situation(client)
+    site, situation_path = SITES[bank], PAGES[bank].situation
+    page = await _situation(bank, client)
     form = find_form(page, button=fund["button"])
     if form is None:
         raise UpstreamError("UPSTREAM_FORMAT_CHANGED", "No form holds the fund button")
     # The pressed button is replayed with the value it was served with.
     fields = {**form.fields, fund["button"]: form.buttons[fund["button"]]}
-    target = same_origin(SITE, urljoin(BASE_URL + SITUATION_PATH, form.action or SITUATION_PATH))
+    target = same_origin(site, urljoin(site.base_url + situation_path, form.action or situation_path))
     summary = _require_session(
-        await follow(SITE, client, await client.post(target, data=fields, headers={"Origin": BASE_URL}))
+        await follow(site, client, await client.post(target, data=fields, headers={"Origin": site.base_url}))
     )
     isin, fund_code = parse_fund_identity(summary.text)
 
@@ -234,10 +309,10 @@ async def fetch_fund(client: httpx.AsyncClient, fund: dict) -> dict:
     if MY_SAVINGS_PATH_MARKER not in path_of(summary.url):
         tab = my_savings_tab(summary.text)
         if tab is None:
-            diagnose(SITE, "fund summary", summary)
+            diagnose(site, "fund summary", summary)
             raise UpstreamError("UPSTREAM_FORMAT_CHANGED", "No 'Mon épargne' tab on the fund page")
         savings = _require_session(
-            await follow(SITE, client, await client.get(same_origin(SITE, urljoin(str(summary.url), tab))))
+            await follow(site, client, await client.get(same_origin(site, urljoin(str(summary.url), tab))))
         )
     details = parse_my_savings(savings.text)
     if not money_close(details["valueEur"], fund["valueEur"]):
@@ -260,5 +335,6 @@ async def fetch_fund(client: httpx.AsyncClient, fund: dict) -> dict:
 
 @app.post("/positions", response_model=list[PlanPayload])
 async def positions(req: PositionsRequest) -> list[PlanPayload]:
-    with http_errors(SITE, "positions", SituationFormatError, validated=True):
-        return await with_session(SITE, req.sessionState, _collect_plans)
+    site = SITES[req.bank]
+    with http_errors(site, "positions", SituationFormatError, validated=True):
+        return await with_session(site, req.sessionState, lambda client: _collect_plans(req.bank, client))
