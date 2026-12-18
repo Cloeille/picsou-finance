@@ -44,9 +44,12 @@ async fn sign_in(client: &picsou::testing::Client) -> u16 {
         .send()
         .await;
     assert_eq!(started.status, 200, "{}", started.text());
+    let started_json = started.json();
+    assert_eq!(started_json["mfaRequired"], true);
+    assert_eq!(started_json["mfaType"], "APP_PUSH");
     client
         .post("/api/sg/auth/complete")
-        .json(&json!({ "processId": started.json()["processId"] }))
+        .json(&json!({ "processId": started_json["processId"] }))
         .send()
         .await
         .status

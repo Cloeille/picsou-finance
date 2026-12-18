@@ -58,8 +58,9 @@ static IBAN_SHAPE: LazyLock<Regex> =
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InitiateResponse {
-    pub process_id: String,
+    pub process_id: Option<String>,
     pub mfa_required: bool,
+    pub mfa_type: Option<&'static str>,
 }
 
 fn to_status(session: &SidecarSession) -> SessionStatusResponse {
@@ -213,6 +214,14 @@ pub async fn initiate_auth(
     let Some(process_id) = result.process_id.filter(|p| clean(Some(p)).is_some()) else {
         return Err(invalid("Société Générale returned no sign-in attempt").into());
     };
+    if !result.mfa_required {
+        finish_sign_in(state, &process_id, member_id, generation).await?;
+        return Ok(InitiateResponse {
+            process_id: None,
+            mfa_required: false,
+            mfa_type: None,
+        });
+    }
     let logins = logins(state);
     let _write = logins.write_lock().await;
     if generation != logins.generation(member_id) {
@@ -233,8 +242,9 @@ pub async fn initiate_auth(
         },
     );
     Ok(InitiateResponse {
-        process_id,
-        mfa_required: result.mfa_required,
+        process_id: Some(process_id),
+        mfa_required: true,
+        mfa_type: Some("APP_PUSH"),
     })
 }
 
@@ -250,6 +260,15 @@ pub async fn complete_auth(
         .ok_or_else(expired)?;
     // The sidecar consumes the attempt whatever the outcome.
     logins.remove(process_id);
+    finish_sign_in(state, process_id, member_id, attempt.generation).await
+}
+
+async fn finish_sign_in(
+    state: &AppState,
+    process_id: &str,
+    member_id: i64,
+    generation: u64,
+) -> AppResult<SessionStatusResponse> {
     let response: SidecarSessionState = auth_post(
         state,
         "/complete",
@@ -261,10 +280,11 @@ pub async fn complete_auth(
     let Some(plain_state) = response.session_state.filter(|s| clean(Some(s)).is_some()) else {
         return Err(invalid("Société Générale did not return a session").into());
     };
+    let logins = logins(state);
     let template = template();
     let job = {
         let _write = logins.write_lock().await;
-        if attempt.generation != logins.generation(member_id) {
+        if generation != logins.generation(member_id) {
             return Err(expired());
         }
         let mut tx = state.db.begin().await?;

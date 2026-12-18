@@ -43,10 +43,15 @@ describe('SgPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     apiGet.mockResolvedValue({ data: NO_SESSION })
-    apiPost.mockResolvedValue({ data: { processId: 'p1', mfaRequired: true } })
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/sg/auth/initiate') {
+        return Promise.resolve({ data: { processId: 'p1', mfaRequired: true, mfaType: 'APP_PUSH' } })
+      }
+      return new Promise(() => {})
+    })
   })
 
-  it('requires terms confirmation before initiating sign-in', async () => {
+  it('requires terms confirmation and waits for SG app approval instead of asking for an OTP code', async () => {
     renderPanel()
     expect(await screen.findByText('sync.sg.termsWarning')).toBeInTheDocument()
 
@@ -65,6 +70,11 @@ describe('SgPanel', () => {
         identifier: '12345678',
         code: '123456',
       }),
+    )
+    expect(await screen.findByText('sync.sg.appValidationPrompt')).toBeInTheDocument()
+    expect(screen.queryByLabelText('sync.sg.otpCode')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/sg/auth/complete', { processId: 'p1' }),
     )
   })
 })
