@@ -41,12 +41,21 @@ async fn explicit_forget_resets_only_the_callers_python_profile() {
         .expect(1)
         .mount(&sidecar)
         .await;
+    Mock::given(method("POST"))
+        .and(path("/remote/forget"))
+        .and(body_partial_json(
+            json!({ "profileKey": format!("member-{owner}") }),
+        ))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
     assert_eq!(
         client.delete("/api/revolut/session").send().await.status,
         204
     );
     sidecar.verify().await;
-    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -57,7 +66,7 @@ async fn status_and_progress_without_a_session_are_disconnected_and_idle() {
 
     assert_eq!(
         client.get("/api/revolut/status").send().await.json(),
-        json!({ "connected": false, "remembered": false })
+        json!({ "connected": false, "remembered": false, "webviewLoginSupported": true })
     );
     assert_eq!(
         client.get("/api/revolut/sync/progress").send().await.json(),
@@ -571,10 +580,15 @@ async fn rate_limit_stops_the_sixth_sync_and_members_are_isolated() {
 }
 
 #[tokio::test]
-async fn webview_endpoints_are_desktop_only_and_drive_full_sync_on_desktop() {
-    // Web/Docker mode (PICSOU_DESKTOP unset): status omits webviewLoginSupported and routes 404.
+async fn webview_endpoints_need_a_sidecar_and_drive_full_sync_on_desktop() {
+    // A native (in-process) sidecar and not Desktop: no interactive login, so status omits
+    // webviewLoginSupported and the routes 404.
     let sidecar = MockServer::start().await;
-    let web_app = app_with_sidecar(URL, &sidecar).await;
+    let web_app = picsou::testing::TestApp::builder()
+        .with_admin()
+        .env(URL, "native")
+        .spawn()
+        .await;
     let (web_client, _) = admin(&web_app).await;
     let web_st = web_client.get("/api/revolut/status").send().await.json();
     assert!(web_st.get("webviewLoginSupported").is_none());

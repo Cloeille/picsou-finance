@@ -73,6 +73,8 @@ pub mod policies {
         BANQUE_POPULAIRE_KEYPAD = "banquePopulaireKeypadBuckets": [5 / 15];
         REVOLUT_AUTH = "revolutAuthBuckets": [5 / 15];
         REVOLUT_WEBVIEW = "revolutWebviewBuckets": [10 / 15];
+        // The view socket reconnects by itself (5 s, doubling): a login needs a handful, a flood is refused.
+        REVOLUT_WEBVIEW_VIEW = "revolutWebviewViewBuckets": [30 / 15];
         BOURSE_DIRECT_AUTH = "bourseDirectAuthBuckets": [5 / 15];
         DEGIRO_AUTH = "degiroAuthBuckets": [5 / 15];
         AMUNDI_AUTH = "amundiAuthBuckets": [5 / 15];
