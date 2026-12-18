@@ -573,9 +573,10 @@ async fn write_loans(
         &stored,
         synced_at,
     );
-    // The accounts per loan still to migrate need a loans account to take their history over.
-    if drafts.is_empty() && existing.is_none() && retired.is_empty() {
-        // Nothing lent and nothing collecting: no account at 0 in the member's list.
+    // The accounts per loan still to migrate need a loans account to take their history over, and
+    // repaid loans one to be shown from, at 0.
+    if drafts.is_empty() && existing.is_none() && retired.is_empty() && snapshot.loans.is_empty() {
+        // Never lent and nothing collecting: no account at 0 in the member's list.
         return Ok(None);
     }
     let value: Decimal = drafts.iter().filter_map(|d| d.provider_value_eur).sum();

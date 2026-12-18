@@ -1147,7 +1147,22 @@ async fn a_project_name_that_loses_its_emoji_keeps_its_line() {
 }
 
 #[tokio::test]
-async fn nothing_lent_and_nothing_collecting_writes_no_loans_account() {
+async fn never_lent_and_nothing_collecting_writes_no_loans_account() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", snapshot(vec![], "5", Some(vec![]))).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert!(account(&app, LOANS).await.is_none());
+    assert_eq!(
+        account(&app, "premiere_brique_wallet").await.unwrap().3,
+        d("5")
+    );
+}
+
+#[tokio::test]
+async fn only_repaid_loans_on_the_first_import_write_a_loans_account_at_zero() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, member_id) = admin(&app).await;
@@ -1163,11 +1178,9 @@ async fn nothing_lent_and_nothing_collecting_writes_no_loans_account() {
     )
     .await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
-    assert!(account(&app, LOANS).await.is_none());
-    assert_eq!(
-        account(&app, "premiere_brique_wallet").await.unwrap().3,
-        d("5")
-    );
+    // The repaid loans need an account to be shown from: it holds no line and is worth 0.
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("0"));
+    assert!(lines(&app).await.is_empty());
 }
 
 #[tokio::test]
