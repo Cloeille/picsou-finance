@@ -24,14 +24,15 @@ use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::categorize;
-use crate::ledger::crowdfunding_loans;
+use crate::ledger::crowdfunding_loans::{self, LoanRecord};
 use crate::ledger::model::{Account, AccountType, HoldingDraft};
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sidecar_import::{self, SidecarProvider};
 use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
-use crate::ledger::{holdings, members, providers, snapshots};
+use crate::ledger::{holdings, members, providers, reconstruct, snapshots};
 
+use super::history;
 use super::loans::{self, LoanData};
 use super::portfolio;
 
@@ -419,15 +420,9 @@ impl SyncStrategy for Strategy {
         {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
+        let today = state.clock.today();
         let created = write_loans(state, conn, snapshot, job.member_id, synced_at).await?;
-        write_loan_data(
-            conn,
-            snapshot,
-            job.member_id,
-            state.clock.today(),
-            synced_at,
-        )
-        .await?;
+        let loans_stored = write_loan_data(conn, snapshot, job.member_id, today, synced_at).await?;
         upsert(
             state,
             conn,
@@ -442,7 +437,19 @@ impl SyncStrategy for Strategy {
             inherit_settings(state, conn, account, &retired).await?;
         }
         migrate_accounts_per_loan(state, conn, job.member_id, &retired, first).await?;
-        import_wallet_operations(state, conn, snapshot, job.member_id).await
+        import_wallet_operations(state, conn, snapshot, job.member_id, today).await?;
+        if loans_stored {
+            rebuild_loans_history(
+                conn,
+                snapshot,
+                job.member_id,
+                today,
+                state.clock.zone(),
+                synced_at,
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     fn describe(&self, snapshot: &Snapshot) -> String {
@@ -462,6 +469,7 @@ async fn import_wallet_operations(
     conn: &mut DbHandle<'_>,
     snapshot: &Snapshot,
     member_id: i64,
+    today: NaiveDate,
 ) -> JobResult<()> {
     let Some(operations) = known_operations(snapshot) else {
         if snapshot.wallet_operations.is_some() {
@@ -524,6 +532,91 @@ async fn import_wallet_operations(
             account.id
         );
     }
+    // The days before today's point, walked back from today's balance over the stored
+    // transactions: checked first, so that nothing is written when they do not add up.
+    let ledger = transactions::find_synced_by_account(&mut *conn, account.id, None).await?;
+    let days = history::walk_back(
+        ledger.iter().map(|t| (t.date, t.amount)),
+        snapshot.wallet_eur.unwrap_or_default(),
+        today,
+    );
+    if let Some(reason) = history::wallet_refusal(&days) {
+        tracing::warn!(
+            "La Première Brique wallet history not rebuilt, {reason} (account={})",
+            account.id
+        );
+        return Ok(());
+    }
+    // The import wrote today's point; the reconstruction writes the days the wallet moved, and
+    // every other day gets the balance it ended with.
+    reconstruct::reconstruct(
+        conn,
+        &account,
+        &*state.ledger.prices,
+        snapshot.wallet_eur.unwrap_or_default(),
+        today,
+        now,
+        state.clock.zone(),
+    )
+    .await?;
+    history::fill(
+        conn,
+        account.id,
+        "wallet",
+        &days,
+        today,
+        state.clock.zone(),
+        now,
+    )
+    .await?;
+    Ok(())
+}
+
+/// The loans account's past days (see [`history`]), from the wallet's operations and the stored
+/// loans' schedules, those this read omits included (they keep their paid instalments): only
+/// when this import stored the loans and the wallet reconciled.
+async fn rebuild_loans_history(
+    conn: &mut DbHandle<'_>,
+    snapshot: &Snapshot,
+    member_id: i64,
+    today: NaiveDate,
+    zone: chrono_tz::Tz,
+    synced_at: DateTime<Utc>,
+) -> JobResult<()> {
+    let Some(operations) = known_operations(snapshot) else {
+        return Ok(());
+    };
+    let Some(account) =
+        accounts::find_by_external_id_and_member(&mut *conn, PORTFOLIO_ID, member_id).await?
+    else {
+        return Ok(());
+    };
+    let mut instalments: HashMap<i64, Vec<_>> = HashMap::new();
+    for line in crowdfunding_loans::instalments(&mut *conn, account.id, None).await? {
+        instalments
+            .entry(line.loan_id)
+            .or_default()
+            .push(line.instalment);
+    }
+    let records: Vec<LoanRecord> = crowdfunding_loans::find_by_account(&mut *conn, account.id)
+        .await?
+        .into_iter()
+        .map(|loan| LoanRecord {
+            instalments: instalments.remove(&loan.id).unwrap_or_default(),
+            product: loan.product,
+            project_key: loan.project_key,
+            name: loan.name,
+            status: loan.status,
+            rate_percent: loan.rate_percent,
+            collected_on: loan.collected_on,
+            maturity_on: loan.maturity_on,
+            invested_eur: loan.invested_eur,
+            capital_repaid_eur: loan.capital_repaid_eur,
+            repaid: loan.repaid,
+            late: loan.late,
+        })
+        .collect();
+    history::rebuild(conn, &account, operations, &records, today, zone, synced_at).await?;
     Ok(())
 }
 
@@ -633,33 +726,33 @@ async fn inherit_settings(
 }
 
 /// Each loan's figures and schedule, on the loans account; none when there is no such account
-/// (nothing lent yet, or the member deleted it).
+/// (nothing lent yet, or the member deleted it). Returns whether they were stored.
 async fn write_loan_data(
     conn: &mut DbHandle<'_>,
     snapshot: &Snapshot,
     member_id: i64,
     today: NaiveDate,
     synced_at: DateTime<Utc>,
-) -> JobResult<()> {
+) -> JobResult<bool> {
     let Some(data) = &snapshot.loan_data else {
-        return Ok(());
+        return Ok(false);
     };
     let Some(account) =
         accounts::find_by_external_id_and_member(&mut *conn, PORTFOLIO_ID, member_id).await?
     else {
-        return Ok(());
+        return Ok(false);
     };
     // An account the member made manual, or retyped, is theirs: the import writes nothing on it,
     // as `write_loans` leaves its lines alone.
     if account.is_manual || account.account_type != AccountType::Crowdfunding {
-        return Ok(());
+        return Ok(false);
     }
     let records = loans::records(data, today);
     if !loans::fits(&records) {
         tracing::warn!(
             "La Première Brique returned a loan figure out of range: loans not stored (member={member_id})"
         );
-        return Ok(());
+        return Ok(false);
     }
     crowdfunding_loans::write(
         conn,
@@ -669,7 +762,7 @@ async fn write_loan_data(
         synced_at,
     )
     .await?;
-    Ok(())
+    Ok(true)
 }
 
 /// The member's live accounts per loan and per subscription, found by their external id: the
