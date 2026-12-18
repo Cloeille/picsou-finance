@@ -920,6 +920,57 @@ async fn a_goal_on_repaid_loans_only_keeps_its_link() {
 }
 
 #[tokio::test]
+async fn a_goal_on_repaid_loans_only_does_not_count_a_new_loan() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let repaid = old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L1",
+        false,
+        &[("2026-01-10", "0")],
+    )
+    .await;
+    let goal = client
+        .post("/api/goals")
+        .json(&json!({
+            "name": "Apport", "type": "SAVINGS_TARGET", "targetAmount": 1000,
+            "deadline": "2027-01-31", "accountIds": [repaid]
+        }))
+        .send()
+        .await;
+    assert_eq!(goal.status, 201, "{}", goal.text());
+    let goal_id = goal.json()["id"].as_i64().unwrap();
+    // A loan made since the old connector's last import: the loans account holds 5,000 €.
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![
+                loan("L1", "Projet Alpha", "1000", "0"),
+                loan("L2", "Projet Beta", "5000", "5000"),
+            ],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let links: i64 =
+        picsou::db::query_scalar("SELECT COUNT(*) FROM goal_account WHERE goal_id = $1")
+            .bind(goal_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        links, 0,
+        "a goal that counted 0 € does not start counting 5,000 €"
+    );
+}
+
+#[tokio::test]
 async fn two_old_subscription_accounts_of_one_project_add_up() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;

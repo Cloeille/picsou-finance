@@ -738,9 +738,11 @@ async fn migrate_accounts_per_loan(
     .fetch_one(&mut *conn)
     .await?;
     let mut goals = 0;
-    if first {
+    // With no old account holding money, every goal counted the same 0: all carry over, while the
+    // loans account holds 0 too; holding money (a loan made since), none does, as with "some".
+    let carry = first && (!funded.is_empty() || loans.current_balance.is_zero());
+    if carry {
         for account in retired {
-            // With no old account holding money, every goal counted the same 0: all carry over.
             let all = if funded.is_empty() {
                 ""
             } else {

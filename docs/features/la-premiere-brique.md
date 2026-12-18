@@ -85,7 +85,9 @@ the rest of the import (`migrate_accounts_per_loan`):
 3. on the import that creates the loans account, a goal that counted every old account holding
    money (one at 0, a repaid loan, adds nothing) counts the loans account instead (one statement, so a goal the member took LPB out of meanwhile stays
    without it); one that counted only some loses La Première Brique, logged as a warning, rather
-   than count all of it, possibly many times what it counted. Each viewer's display preferences
+   than count all of it, possibly many times what it counted. With every old account at 0, every goal linked to
+   one counts the loans account, unless the loans account holds money (a loan made since): then
+   none does. Each viewer's display preferences
    follow on that import (`account_display_pref`: the first old account's position and collapsing,
    pinned if an old account was); a later import leaves the loans account's to the member. A debt
    linked to an old account is linked to it (`debt.linked_account_id`), and their
