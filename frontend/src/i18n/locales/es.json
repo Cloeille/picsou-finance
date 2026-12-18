@@ -2407,6 +2407,7 @@
         "noneSelected": "Marca al menos una cuenta para importar."
       },
       "webview": {
+        "remoteWaiting": "Inicia sesión en el navegador de abajo.",
         "hint": "Inicia sesión directamente en el portal oficial de Revolut en una ventana dedicada. Picsou nunca ve tus credenciales.",
         "connect": "Conectar con Revolut",
         "reconnect": "Reconectar Revolut",
