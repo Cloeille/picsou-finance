@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { EBStep1Explain } from './enablebanking/EBStep1Explain'
 import { EBStep2Credentials } from './enablebanking/EBStep2Credentials'
@@ -21,6 +21,17 @@ export function SetupStepEnableBanking() {
   const selected = useSetupFlowStore((s) => s.selectedIntegrations)
 
   const [substep, setSubstep] = useState<SubstepIdx>(1)
+  const container = useRef<HTMLDivElement>(null)
+  const shownSubstep = useRef(substep)
+
+  // A new step replaces the page in place, with no route change to reset it: back to the top, and
+  // the focus on its title, where the button that moved on was.
+  useEffect(() => {
+    if (substep === shownSubstep.current) return
+    shownSubstep.current = substep
+    window.scrollTo({ top: 0 })
+    container.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true })
+  }, [substep])
 
   const goNext = () => {
     if (substep < 5) {
@@ -35,7 +46,7 @@ export function SetupStepEnableBanking() {
   }
 
   return (
-    <div className="space-y-8">
+    <div ref={container}>
       {substep === 1 && <EBStep1Explain onNext={goNext} />}
       {substep === 2 && <EBStep4Redirect onNext={goNext} onBack={goBack} />}
       {substep === 3 && <EBStep2Credentials onNext={goNext} onBack={goBack} />}

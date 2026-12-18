@@ -58,6 +58,7 @@ export function AccountGroupList({ groups, showHeadings, peerLoans, arrange }: A
           return (
             <Card key={group} padding={5}>
               <List
+                className="picsou-list-ends-card"
                 density="compact"
                 edge="outset"
                 hasDividers

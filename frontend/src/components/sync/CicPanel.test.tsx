@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
-import { chooseSelectOption } from '@/test/radix-select'
 
 const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -54,7 +53,8 @@ describe('CicPanel bank choice', () => {
     renderPanel()
     fireEvent.change(await screen.findByLabelText('sync.cic.login'), { target: { value: '12345678' } })
     fireEvent.change(screen.getByLabelText('sync.cic.password'), { target: { value: 'secret' } })
-    if (bank) chooseSelectOption(screen.getByLabelText('sync.cic.bank'), bank)
+    // The two brands are a segmented choice, named as the member reads them.
+    if (bank) fireEvent.click(screen.getByRole('radio', { name: bank }))
     fireEvent.click(screen.getByRole('button', { name: 'sync.cic.connect' }))
     await waitFor(() => expect(apiPost).toHaveBeenCalled())
   }
@@ -66,7 +66,7 @@ describe('CicPanel bank choice', () => {
   })
 
   it('logs in at Crédit Mutuel when it is chosen', async () => {
-    await connect('CREDIT_MUTUEL')
+    await connect('Crédit Mutuel')
 
     expect(apiPost).toHaveBeenCalledWith('/cic/auth/initiate', {
       login: '12345678',

@@ -1,6 +1,6 @@
 # Feature: Accounts Overview (type tabs, summary card, grouped list)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -39,15 +39,16 @@ column, it left the second one empty.
 |---|---|---|
 | Mark | wallet logo key, connector logo, bundled brand asset, then the bank behind a bridge — see [bank-logos.md](./bank-logos.md); else a neutral disc with the group's glyph | the property-kind glyph on the same neutral disc |
 | Name | `name`, wrapping instead of being cut, then a "Your share: 50 %" badge below 100 % and a "Closed" badge for a settled peer loan | same |
-| Subtitle | type (only in a group that mixes several), bank (left out when the name already contains it), "via provider" behind a bridge | property kind and city, joined by ` · ` |
+| Subtitle | type (only in a group that mixes several), bank (left out when the name already contains it): two words at most, so the bridge behind a bank is left to the account's page | property kind and city, joined by ` · ` |
 | Amount | `listedAmount`: the member's share, a debt read positive under "Debts" | same |
 | Warning | only when the sync is `stale` or `old`, and only on a connected account | only when the valuation is `stale` or `old` |
 
 A `LOAN` row adds what was borrowed under its subtitle, in whole euros, so how far along the
-loan is reads beside what is left. A `PEER_LOAN` row adds how much is repaid and, until it
-closes, the day it is expected back ("43 % repaid · due back 1 February 2027"), from the
-peer-loans overview the page already fetches. A loan behind its plan carries a red "5 instalments
-behind" badge; one on time says nothing, one settled says "Closed". Pockets stay under their parent account, indented, in their
+loan is reads beside what is left. A `PEER_LOAN` row adds how much is repaid ("43 % repaid"),
+from the peer-loans overview the page already fetches; the day it is due back is on the loan's
+page, since joined to the share by « · » the two read as one run. A loan behind its plan says "5 instalments behind"
+in red on a line of its own above that (a badge cut it to "5 échéances de ret…" at 360px); one on
+time says nothing, one settled says "Closed". Pockets stay under their parent account, indented, in their
 own currency, and count nowhere in the group's total, since the parent's balance already holds them.
 
 **Colour is not the signal.** The cards used to print every sync date in green, which said
@@ -110,7 +111,7 @@ line adding up the current and savings accounts the list above already shows.
 |---|---|---|
 | Mark | the issuer's or the coin's logo; else the account family's glyph on a neutral disc, as an account's, never two initials ("AI" was Amazon and Apple) | a piggy bank: no issuer, no logo looked up |
 | Name | wrapping, never cut | its translated label |
-| Line under | `NVDA · 10 shares · PEA BoursoBank`; a coin in its own unit, `0.032 BTC · Wallet` | the account |
+| Line under | two words: `NVDA · PEA BoursoBank`; a coin by its count in its own unit, `0.032 BTC · Wallet`. A share's count is in its sheet: a third word made a run | the account |
 | Figures | the value, then the unrealised gain coloured by sign | the value |
 | Warning | "Last known price: 12/12/2026" when the price is not today's (`priceStale`) | none |
 
@@ -221,7 +222,9 @@ curves of the same estimate and listed an empty ledger and monthly statements un
   (`formatQuantity`): `money.quantity` only masks, and the tables printed "0.5" in French.
 - **Dividends.** A short list (`AccountDividendsSection`): the next four payments, when each is
   paid, by whom, how much and whether that amount is announced or estimated, then "Show the next
-  2". A PEA says once that they stay in the envelope. It replaces a carousel of cards with four
+  2". A PEA says once, on a line under the total, that they stay in the envelope; a row that
+  stays in it says so on a line under its date. "Detached on" is not followed by "payment date
+  unknown", which is said only when there is no date at all. It replaces a carousel of cards with four
   badges, two dates and a per-share amount each.
 - **Ledger.** `TransactionsList` with `singleAccount`: it opens on the latest month that has a
   transaction, named above its first day, and "Show November 2026" adds the month before that has
@@ -238,8 +241,24 @@ carry the account it will be paid from.
 Every column of the three tables on the account detail page — `HoldingsTable`,
 `PositionsByProduct` and `RealizedPnlSection` — is a sort key. `useTableSort`
 (`frontend/src/hooks/use-table-sort.ts`) holds the state locally, per the
-[UI-filter ADR](../decisions/2026-04-05-component-local-state-for-ui-filters.md), and
-`SortableTableHead` wraps the shadcn `TableHead` rather than editing it.
+[UI-filter ADR](../decisions/2026-04-05-component-local-state-for-ui-filters.md).
+
+The three are Astryx Tables. A column's label is a `SortHeader` (`components/shared/SortHeader.tsx`),
+a button over the whole label whose arrow is bound to the last word, so a long label ("Prix moyen
+d'achat") wraps under itself without a word being cut for the arrow. It is not the Astryx sortable
+plugin: that plugin's first press always sorts ascending, and its hidden description says so, where
+a figure column here starts with its largest line. `useAriaSort` (in `use-table-sort.ts`) puts
+`aria-sort` on every sortable header cell, `none` on those not in use.
+
+Column widths are shares with low floors. An Astryx Table's minimum width is its largest floor
+scaled up to the whole row of shares, so one generous floor widens every column with it and the
+table scrolls sideways well above the width it was planned for. A figure column keeps the 60px
+floor; on a phone the value, alone beside the name, takes a fixed 120px, enough for a six-figure
+amount on one line in the phone's larger type. Amounts never wrap inside themselves.
+
+In `HoldingsTable` the position's name is a button that opens its detail, the way in for a
+keyboard and a screen reader; the rest of the row is a wider target for a pointer. A press on the
+actions menu, or on anything it draws in a portal (its phone sheet included), never reaches the row.
 
 Three rules the comparator carries, each of which was a way to get this wrong:
 
@@ -540,7 +559,8 @@ AccountsPage
   array is never mutated.
 - `HoldingsTable.test.tsx` — opens on the largest position, a column flips, the position sorts
   by name while P&L sorts numerically, an unpriced line stays at the bottom either way, and
-  `aria-sort` follows the active column; the columns at each width, the gain once under the value
+  `aria-sort` follows the active column; the name is a button and the row opens the position, an
+  inert row and a text name when nothing opens; the columns at each width, the gain once under the value
   on a phone, a quantity in French, a coin in its unit. `use-width-tier.test.ts` checks the tiers'
   edges. `PositionsByProduct.test.tsx` adds the one-sort-three-
   sections case.

@@ -1,119 +1,55 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, type InitialEntry } from 'react-router'
+import { render, screen } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation, type InitialEntry } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAppStore } from '@/stores/app-store'
 
-const hooks = vi.hoisted(() => ({
-  useAdminSettings: vi.fn(),
-}))
-
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string) => key,
-    i18n: { resolvedLanguage: 'fr', language: 'fr' },
-  }),
-}))
-
-vi.mock('@/features/admin/hooks', () => ({
-  useAdminSettings: hooks.useAdminSettings,
-}))
-
-vi.mock('./sections/SecuritySection', () => ({ SecuritySection: () => null }))
-vi.mock('./sections/EnableBankingSection', () => ({ EnableBankingSection: () => null }))
-vi.mock('./sections/AiCategorizationSection', () => ({ AiCategorizationSection: () => null }))
-vi.mock('./sections/MembersSection', () => ({ MembersSection: () => null }))
-vi.mock('./sections/AiActivitySection', () => ({ AiActivitySection: () => null }))
-vi.mock('./sections/TelemetrySection', () => ({ TelemetrySection: () => null }))
-vi.mock('./sections/EnableBankingDebugSection', () => ({ EnableBankingDebugSection: () => null }))
-vi.mock('./sections/SyncScheduleSection', () => ({ SyncScheduleSection: () => null }))
+vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined })
 
 const { AdminPage } = await import('./AdminPage')
 
-function renderPage(entry: InitialEntry = '/admin') {
+function Landing() {
+  const location = useLocation()
+  return <p data-testid="landing">{`${location.pathname}${location.search} from ${(location.state as { from?: string } | null)?.from ?? '-'}`}</p>
+}
+
+function renderAt(entry: InitialEntry) {
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
         <Route path="/admin" element={<AdminPage />} />
+        <Route path="/settings" element={<Landing />} />
       </Routes>
     </MemoryRouter>,
   )
 }
 
-describe('AdminPage back control', () => {
+describe('AdminPage, now an address of Settings', () => {
   beforeEach(() => {
-    hooks.useAdminSettings.mockReturnValue({
-      data: {
-        security: {},
-        enableBanking: {},
-        ai: {},
-        telemetry: {},
-        syncSchedule: {},
-      },
-      isLoading: false,
-      isError: false,
-      refetch: vi.fn(),
-    })
+    useAppStore.setState({ desktopMode: false, advancedMode: false })
   })
 
-  it('links back to /settings?tab=system by default', () => {
-    renderPage()
-
-    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute(
-      'href',
-      '/settings?tab=system',
-    )
+  it('sends each former tab to the Settings section it became', () => {
+    renderAt('/admin?tab=system')
+    expect(screen.getByTestId('landing')).toHaveTextContent('/settings?tab=diagnostics from -')
   })
 
-  it('returns to the caller when location.state.from is provided', () => {
-    renderPage({ pathname: '/admin', search: '?tab=ai', state: { from: '/budget/transactions?show=toReview' } })
-
-    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute(
-      'href',
-      '/budget/transactions?show=toReview',
-    )
+  it('opens Members and access when the address names no tab', () => {
+    renderAt('/admin')
+    expect(screen.getByTestId('landing')).toHaveTextContent('/settings?tab=members')
   })
 
-  it('keeps the back link visible while loading', () => {
-    hooks.useAdminSettings.mockReturnValue({
-      data: undefined,
-      isLoading: true,
-      isError: false,
-      refetch: vi.fn(),
-    })
-
-    renderPage()
-
-    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute(
-      'href',
-      '/settings?tab=system',
-    )
+  it('keeps where Back returns to, from the page that linked here', () => {
+    renderAt({ pathname: '/admin', search: '?tab=ai', state: { from: '/budget/categorize' } })
+    expect(screen.getByTestId('landing')).toHaveTextContent('/settings?tab=ai from /budget/categorize')
   })
 
-  it('keeps the back link visible on error', () => {
-    hooks.useAdminSettings.mockReturnValue({
-      data: undefined,
-      isLoading: false,
-      isError: true,
-      refetch: vi.fn(),
-    })
+  // Administration's sections wait for advanced mode in the desktop app: a link here asked for them.
+  it('turns advanced mode on in the desktop app before it redirects', () => {
+    useAppStore.setState({ desktopMode: true, advancedMode: false })
+    renderAt('/admin?tab=integrations')
 
-    renderPage()
-
-    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute(
-      'href',
-      '/settings?tab=system',
-    )
-    expect(screen.getByText('common.error')).toBeInTheDocument()
-  })
-
-  it('supports arrow-key tab navigation and wires tabpanel semantics', () => {
-    renderPage()
-    const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((el) => el.tabIndex)).toEqual([0, -1, -1, -1])
-    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs[0].id)
-
-    fireEvent.keyDown(tabs[0], { key: 'ArrowRight' })
-    expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
-    expect(tabs[1]).toHaveFocus()
+    expect(useAppStore.getState().advancedMode).toBe(true)
+    expect(screen.getByTestId('landing')).toHaveTextContent('/settings?tab=integrations')
   })
 })

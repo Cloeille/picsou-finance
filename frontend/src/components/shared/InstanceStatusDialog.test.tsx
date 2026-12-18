@@ -109,6 +109,7 @@ describe('InstanceStatusDialog', () => {
     useAuthStore.setState({ user: ADMIN, isAuthenticated: true })
     useAppStore.setState({
       demoMode: false,
+      demoEverything: false,
       desktopMode: false,
       advancedMode: false,
       dismissedInstanceStatusFingerprint: null,
@@ -143,6 +144,13 @@ describe('InstanceStatusDialog', () => {
     await new Promise((r) => setTimeout(r, 20))
     expect(api.getInstanceStatus).not.toHaveBeenCalled()
     expect(screen.queryByText('admin.instanceStatus.title')).not.toBeInTheDocument()
+  })
+
+  it('opens in the everything-on demo, which serves the alerts for review', async () => {
+    useAppStore.setState({ demoMode: true, demoEverything: true })
+    instanceStatus({ update: null, issues: [ISSUE] })
+    renderDialog()
+    expect(await screen.findByText('admin.instanceStatus.title')).toBeInTheDocument()
   })
 
   it('never fetches or opens in desktop mode even when advanced mode is enabled', async () => {

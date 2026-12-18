@@ -29,7 +29,7 @@ vi.mock('@/lib/utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/utils')>()),
   // Whatever the test runner's locale, a share and a date read the same.
   formatPercent: (points: number) => `${Math.round(points)} %`,
-  formatTimeAgo: () => 'some days ago',
+  formatSince: () => 'some days ago',
   formatDate: (date: string) => `date(${date})`,
 }))
 
@@ -127,6 +127,15 @@ describe('AccountGroupList', () => {
     expect(within(row('Account 3')).getByText('accountTypes.lep · Example Bank')).toBeInTheDocument()
   })
 
+  it('names the bank a bridge reaches, never the bridge as a third word', () => {
+    renderList([
+      entry(account(1, 'LEP', { provider: 'Bridge', institution: { name: 'Example Bank' } as Account['institution'] })),
+      entry(account(2, 'LIVRET_A')),
+    ])
+    expect(within(row('Account 1')).getByText('accountTypes.lep · Example Bank')).toBeInTheDocument()
+    expect(within(row('Account 1')).queryByText(/viaProvider/)).not.toBeInTheDocument()
+  })
+
   it('shows the member\'s part of a co-owned account, and says it is a part', () => {
     renderList([entry(account(1, 'REAL_ESTATE', { currentBalanceEur: 400000, sharePercent: 50 }))])
 
@@ -190,10 +199,13 @@ describe('AccountGroupList', () => {
     ])
     renderList([1, 2, 3].map((id) => entry(account(id, 'PEER_LOAN'))), { peerLoans })
 
-    expect(within(row('Account 1')).getByText('peerLoan.overview.status.behind(count=5)')).toBeInTheDocument()
-    expect(
-      within(row('Account 1')).getByText(/^peerLoan\.row\.repaid\(pct=43\s?%\) · peerLoan\.row\.expectedBack\(date=/),
-    ).toBeInTheDocument()
+    // The delay leads the line under the name, as text that wraps: a badge cut it at 360px.
+    const late = within(row('Account 1')).getByText('peerLoan.overview.status.behind(count=5)')
+    expect(late).toHaveClass('text-destructive')
+    expect(late.closest('.astryx-badge')).toBeNull()
+    // The share alone: the date it is due back is on the loan's page.
+    expect(within(row('Account 1')).getByText(/^peerLoan\.row\.repaid\(pct=43\s?%\)$/)).toBeInTheDocument()
+    expect(within(row('Account 1')).queryByText(/expectedBack/)).not.toBeInTheDocument()
     // On time: no state to report, and no date it was never given.
     expect(within(row('Account 2')).queryByText(/status\.behind/)).not.toBeInTheDocument()
     expect(within(row('Account 2')).getByText(/^peerLoan\.row\.repaid\(pct=43\s?%\)$/)).toBeInTheDocument()

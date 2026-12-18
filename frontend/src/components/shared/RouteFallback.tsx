@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CircleNotch } from '@phosphor-icons/react'
-import { Skeleton } from '@/components/ui/skeleton'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Spinner } from '@astryxdesign/core/Spinner'
 
 // Most chunks and session checks settle well under this, so fast loads paint nothing at all
 // instead of flashing a placeholder that the real page immediately replaces.
@@ -23,9 +23,9 @@ export function RouteFallback() {
   return (
     <div role="status" aria-label={t('common.loading')}>
       <div className="mb-[var(--page-header-gap)] md:min-h-[var(--page-header-height)]">
-        <Skeleton className="h-[34px] w-56" />
+        <Skeleton width={224} height={34} />
       </div>
-      <Skeleton className="h-64 w-full rounded-xl" />
+      <Skeleton height={256} />
     </div>
   )
 }
@@ -35,8 +35,8 @@ export function RouteSpinner() {
   const { t } = useTranslation()
   if (!useRevealAfterDelay()) return null
   return (
-    <div role="status" aria-label={t('common.loading')} className="flex min-h-dvh items-center justify-center bg-background">
-      <CircleNotch className="size-6 animate-spin text-muted-foreground" />
+    <div role="status" aria-label={t('common.loading')} className="flex min-h-dvh items-center justify-center">
+      <Spinner size="lg" aria-hidden="true" />
     </div>
   )
 }

@@ -54,8 +54,10 @@ export function categoryIdOf(tx: Transaction, categories: readonly Category[] | 
   return categories?.find((c) => c.name === tx.category)?.id ?? null
 }
 
-const KIND_ORDER: readonly CategoryKind[] = ['EXPENSE', 'INCOME', 'TRANSFER']
-const KIND_TITLE: Record<CategoryKind, string> = {
+/** The kinds in the order the Budget lists them: spending first, as it is what most rows are. */
+export const KIND_ORDER: readonly CategoryKind[] = ['EXPENSE', 'INCOME', 'TRANSFER']
+/** The heading of each kind's group, in category choices and in the Budget settings. */
+export const KIND_TITLE: Record<CategoryKind, string> = {
   EXPENSE: 'budget.categorize.expenseGroup',
   INCOME: 'budget.categorize.incomeGroup',
   TRANSFER: 'budget.categorize.transferGroup',

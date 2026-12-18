@@ -119,19 +119,24 @@
     --chart-5: oklch(0.596 0.145 163.225);
     --chart-area-opacity: 0.18;
 
-    /* Categorical slice colours. Distinct hues, unlike --chart-1..5 which is a single-hue ramp
-       for ordered series. Declared here so Tailwind emits them and one definition serves the
-       proportional bar, the donut and the treemap alike. */
-    --slice-1: var(--color-sky-500);
-    --slice-2: var(--color-violet-500);
-    --slice-3: var(--color-emerald-500);
-    --slice-4: var(--color-amber-500);
-    --slice-5: var(--color-rose-500);
-    --slice-6: var(--color-teal-500);
-    --slice-7: var(--color-indigo-500);
-    --slice-8: var(--color-fuchsia-500);
-    --slice-9: var(--color-lime-500);
-    --slice-10: var(--color-orange-500);
+    /* Slice colours: the app's one green, from the largest slice to the smallest, so a breakdown
+       reads as data rather than as ten unrelated hues; each slice's name carries its identity.
+       The steps jump between 4 and 5 so a label drawn on a slice keeps 4.5:1: white on the four
+       deepest (--slice-ink-strong, up to L 0.54), Forest ink on the six palest
+       (--slice-ink-soft, from L 0.64). One definition serves the proportional bar, the donut
+       and the treemap alike. */
+    --slice-1: oklch(0.37 0.075 167);
+    --slice-2: oklch(0.425 0.09 166.5);
+    --slice-3: oklch(0.48 0.106 166);
+    --slice-4: oklch(0.54 0.122 165);
+    --slice-5: oklch(0.64 0.14 164);
+    --slice-6: oklch(0.69 0.134 164);
+    --slice-7: oklch(0.74 0.12 164);
+    --slice-8: oklch(0.79 0.1 164);
+    --slice-9: oklch(0.835 0.08 164);
+    --slice-10: oklch(0.875 0.06 164);
+    --slice-ink-strong: oklch(1 0 0);
+    --slice-ink-soft: oklch(0.256 0.046 168.5);
     --radius: 0.625rem;
     /* Shared page header geometry: every header reserves the same height, one line of title or
        of buttons beside it, so the first card starts at the same place on every page. */
@@ -182,19 +187,21 @@
        so it stays faint enough for the dashed invested line to keep 3:1. */
     --chart-area-opacity: 0.08;
 
-    /* Categorical slice colours. Distinct hues, unlike --chart-1..5 which is a single-hue ramp
-       for ordered series. Declared here so Tailwind emits them and one definition serves the
-       proportional bar, the donut and the treemap alike. */
-    --slice-1: var(--color-sky-500);
-    --slice-2: var(--color-violet-500);
-    --slice-3: var(--color-emerald-500);
-    --slice-4: var(--color-amber-500);
-    --slice-5: var(--color-rose-500);
-    --slice-6: var(--color-teal-500);
-    --slice-7: var(--color-indigo-500);
-    --slice-8: var(--color-fuchsia-500);
-    --slice-9: var(--color-lime-500);
-    --slice-10: var(--color-orange-500);
+    /* The same ramp lightest first, as --chart-1..5 does on dark, so the largest slice is the
+       brightest: Forest ink on the four lightest (from L 0.69), white on the six deepest (up to
+       L 0.535). */
+    --slice-1: oklch(0.87 0.13 165);
+    --slice-2: oklch(0.81 0.152 164);
+    --slice-3: oklch(0.75 0.168 163);
+    --slice-4: oklch(0.69 0.165 162.5);
+    --slice-5: oklch(0.535 0.128 164);
+    --slice-6: oklch(0.495 0.116 165.6);
+    --slice-7: oklch(0.455 0.102 166);
+    --slice-8: oklch(0.415 0.09 166.5);
+    --slice-9: oklch(0.375 0.078 167);
+    --slice-10: oklch(0.34 0.066 167);
+    --slice-ink-strong: oklch(0.256 0.046 168.5);
+    --slice-ink-soft: oklch(1 0 0);
     --sidebar: oklch(0.16 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-primary: oklch(0.75 0.13 166);
@@ -228,6 +235,12 @@
     outline: 2px solid var(--ring);
     outline-offset: 2px;
     box-shadow: 0 0 0 4px color-mix(in oklab, var(--ring) 20%, transparent);
+  }
+  /* A heading with tabIndex -1 is where the focus lands when a step replaces what held it (a
+     bank's keypad in place of its form): a landing point for a screen reader, not a control, so
+     the browser's own ring stays off it, as Astryx keeps it off a dialog's title. */
+  :where(h1, h2, h3, h4, h5, h6)[tabindex="-1"]:focus {
+    outline: none;
   }
   /* An Astryx text field shows its focus on the box around the input (an inset ring, or the search
      row of a Selector) and drops the outline above from its own layer; the halo would still draw a
@@ -308,6 +321,21 @@
   }
 }
 
+/* The notices' own node (Toaster.tsx), a manual popover in the top layer: it draws no box and
+   catches no click, against the popover's default bordered panel in the middle of the screen.
+   Sonner places the notices itself, fixed to the viewport. */
+.picsou-toast-host {
+  position: fixed;
+  inset: auto;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
 /* Small Astryx controls keep their drawn size but take a 44 px hit area under a coarse pointer,
    the touch minimum: Astryx does it for its segmented controls and info tips, not for its small
    buttons. The element must be positioned (Astryx buttons are) with the room around it free. */
@@ -318,6 +346,20 @@
       position: absolute;
       inset: min(0px, calc((100% - 44px) / 2));
     }
+  }
+}
+
+/* An Astryx "outset" list reaches into its card's padding on the sides, up to the row's own inset
+   from the card's edge, but its first and last rows keep the whole padding above and below them:
+   hovered, a row at the card's top or bottom left more room there than beside it. A list that
+   starts or ends its card says so with these classes, and that row keeps the same margin on every
+   side. A list followed by anything else in its card must not take the end class. */
+@layer components {
+  .picsou-list-starts-card > li:first-child {
+    margin-block-start: calc(var(--_item-inset-inline, 0.5rem) * -1);
+  }
+  .picsou-list-ends-card > li:last-child {
+    margin-block-end: calc(var(--_item-inset-inline, 0.5rem) * -1);
   }
 }
 

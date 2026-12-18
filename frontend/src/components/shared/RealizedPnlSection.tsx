@@ -1,21 +1,17 @@
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Card } from '@astryxdesign/core/Card'
 import { Heading } from '@astryxdesign/core/Heading'
+import { Table, pixel, proportional, type TableColumn } from '@astryxdesign/core/Table'
+import { Text } from '@astryxdesign/core/Text'
 import { useMoney } from '@/hooks/use-money'
 import { useWidthTier } from '@/hooks/use-width-tier'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { SortableTableHead } from '@/components/shared/SortableTableHead'
-import { useTableSort, type SortColumns } from '@/hooks/use-table-sort'
+import { SortHeader } from '@/components/shared/SortHeader'
+import { useAriaSort, useTableSort, type SortColumns } from '@/hooks/use-table-sort'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatQuantity, localeFromLanguage, toDate } from '@/lib/utils'
 import { TrendDown, TrendUp } from '@phosphor-icons/react'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { useRealizedPnl } from '@/features/accounts/hooks'
 import type { RealizedLot } from '@/types/api'
 
@@ -32,6 +28,11 @@ const REALIZED_COLUMNS: SortColumns<RealizedLot, RealizedSortKey> = {
   proceeds: { kind: 'number', value: l => l.proceeds },
   realized: { kind: 'number', value: l => l.realized },
 }
+
+const REALIZED_SORT_KEYS = Object.keys(REALIZED_COLUMNS) as RealizedSortKey[]
+
+/** A table row: the Astryx Table wants a record and a key, and a ticker can sell twice a day. */
+type Row = { key: string; lot: RealizedLot }
 
 /** A stable reference for the loading pass, so the sort memo does not see a new array each render. */
 const EMPTY_LOTS: RealizedLot[] = []
@@ -65,6 +66,9 @@ export function RealizedPnlSection({ accountId, enabled = true }: RealizedPnlSec
     key: 'realized',
     direction: 'desc',
   })
+  const tableRows = useMemo(() => rows.map((lot, i) => ({ key: `${lot.ticker}-${lot.date}-${i}`, lot })), [rows])
+  const ariaSort = useAriaSort<Row, RealizedSortKey>(sort, REALIZED_SORT_KEYS)
+  const plugins = useMemo(() => ({ ariaSort }), [ariaSort])
 
   // Defensive: demo mode returns {} for unhandled endpoints, so guard `lots` too.
   if (!data || !data.lots || data.lots.length === 0) return null
@@ -76,6 +80,66 @@ export function RealizedPnlSection({ accountId, enabled = true }: RealizedPnlSec
     return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(locale)
   }
 
+  const header = (key: RealizedSortKey, label: string) => (
+    <SortHeader sortKey={key} sort={sort} onSort={toggle}>{label}</SortHeader>
+  )
+  const columns: TableColumn<Row>[] = [
+    {
+      key: 'name',
+      header: header('name', t('holdings.position')),
+      width: proportional(2, { minWidth: 140 }),
+      renderCell: ({ lot }) => {
+        // The ticker under the name, unless the name is the ticker; the date joins it on a phone.
+        const sub = [lot.name != null ? lot.ticker : null, narrow ? formatDate(lot.date) : null].filter(Boolean)
+        return (
+          <>
+            <Text weight="medium" className="block break-words">{lot.name ?? lot.ticker}</Text>
+            {sub.length > 0 && <Text type="supporting" color="secondary" className="block">{sub.join(' · ')}</Text>}
+          </>
+        )
+      },
+    },
+    ...(!narrow ? [{
+      key: 'date',
+      header: header('date', t('accounts.transactionDate')),
+      renderCell: ({ lot }: Row) => <Text hasTabularNumbers className="whitespace-nowrap">{formatDate(lot.date)}</Text>,
+    }] : []),
+    ...(wide ? [{
+      key: 'quantity',
+      header: header('quantity', t('realized.qtySold')),
+      align: 'end' as const,
+      renderCell: ({ lot }: Row) => <Text hasTabularNumbers>{money.quantity(formatQuantity(lot.quantity, locale))}</Text>,
+    }, {
+      key: 'avgCost',
+      header: header('avgCost', t('realized.avgCost')),
+      align: 'end' as const,
+      renderCell: ({ lot }: Row) => (
+        <span className="whitespace-nowrap"><CurrencyDisplay value={lot.avgCost} currency={currency} publicQuote /></span>
+      ),
+    }] : []),
+    ...(!narrow ? [{
+      key: 'proceeds',
+      header: header('proceeds', t('realized.proceeds')),
+      align: 'end' as const,
+      renderCell: ({ lot }: Row) => (
+        <span className="whitespace-nowrap"><CurrencyDisplay value={lot.proceeds} currency={currency} /></span>
+      ),
+    }] : []),
+    {
+      key: 'realized',
+      header: header('realized', t('realized.realizedGains')),
+      // Alone beside the name on a phone: a fixed width holds a four-figure gain on one line in the
+      // phone's larger type. Elsewhere it shares the row like the other figures.
+      width: narrow ? pixel(120) : undefined,
+      align: 'end',
+      renderCell: ({ lot }) => (
+        <span className={cn('whitespace-nowrap', signedAmountClass(lot.realized))}>
+          <CurrencyDisplay value={lot.realized} currency={currency} showSign />
+        </span>
+      ),
+    },
+  ]
+
   return (
     <Card padding={5}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -85,48 +149,18 @@ export function RealizedPnlSection({ accountId, enabled = true }: RealizedPnlSec
           <CurrencyDisplay value={realizedTotal} currency={currency} showSign />
         </div>
       </div>
+      {/* The Table reaches the card's edges by itself and pads its first and last cells by the
+          card's padding, so the names line up with the heading above. */}
       <div ref={measure} className="mt-3">
-        <Table>
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <SortableTableHead sortKey="name" sort={sort} onSort={toggle}>{t('holdings.position')}</SortableTableHead>
-              {!narrow && <SortableTableHead sortKey="date" sort={sort} onSort={toggle}>{t('accounts.transactionDate')}</SortableTableHead>}
-              {wide && <SortableTableHead sortKey="quantity" sort={sort} onSort={toggle} align="right">{t('realized.qtySold')}</SortableTableHead>}
-              {wide && <SortableTableHead sortKey="avgCost" sort={sort} onSort={toggle} align="right">{t('realized.avgCost')}</SortableTableHead>}
-              {!narrow && <SortableTableHead sortKey="proceeds" sort={sort} onSort={toggle} align="right">{t('realized.proceeds')}</SortableTableHead>}
-              <SortableTableHead sortKey="realized" sort={sort} onSort={toggle} align="right">{t('realized.realizedGains')}</SortableTableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((lot, i) => (
-              <TableRow key={`${lot.ticker}-${lot.date}-${i}`}>
-                <TableCell className="whitespace-normal py-3">
-                  <p className={cn('break-words font-medium', lot.name == null && 'font-mono')}>{lot.name ?? lot.ticker}</p>
-                  {(lot.name != null || narrow) && (
-                    <p className="text-xs text-muted-foreground">
-                      {[lot.name != null ? lot.ticker : null, narrow ? formatDate(lot.date) : null].filter(Boolean).join(' · ')}
-                    </p>
-                  )}
-                </TableCell>
-                {!narrow && <TableCell className="tabular-nums">{formatDate(lot.date)}</TableCell>}
-                {wide && <TableCell className="text-right tabular-nums">{money.quantity(formatQuantity(lot.quantity, locale))}</TableCell>}
-                {wide && (
-                  <TableCell className="text-right">
-                    <CurrencyDisplay value={lot.avgCost} currency={currency} publicQuote className="text-sm" />
-                  </TableCell>
-                )}
-                {!narrow && (
-                  <TableCell className="text-right">
-                    <CurrencyDisplay value={lot.proceeds} currency={currency} className="text-sm" />
-                  </TableCell>
-                )}
-                <TableCell className={cn('text-right', signedAmountClass(lot.realized))}>
-                  <CurrencyDisplay value={lot.realized} currency={currency} showSign className="text-sm" />
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <Table<Row>
+          data={tableRows}
+          columns={columns}
+          idKey="key"
+          dividers="rows"
+          verticalAlign="middle"
+          textOverflow="wrap"
+          plugins={plugins}
+        />
       </div>
     </Card>
   )

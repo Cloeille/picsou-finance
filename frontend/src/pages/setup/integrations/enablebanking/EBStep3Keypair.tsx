@@ -1,300 +1,199 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Copy, DownloadSimple, CircleNotch, UploadSimple } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
+import { FileInput } from '@astryxdesign/core/FileInput'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Text } from '@astryxdesign/core/Text'
+import { TextArea } from '@astryxdesign/core/TextArea'
+import { Key } from '@phosphor-icons/react'
+import { EnableBankingPublicKey } from '@/components/shared/EnableBankingPublicKey'
 import { formatApiError } from '@/lib/errors'
-import { EBSubstepShell } from './EBSubstepShell'
 import { useSetupFlowStore } from '@/stores/setup-flow-store'
-import type { EnableBankingKeyMode } from '@/stores/setup-flow-store'
 import {
   useGenerateEnableBankingKeyPair,
   useImportEnableBankingPrivateKey,
 } from '@/features/setup/hooks'
+import { SetupHeader } from '../../components/SetupHeader'
+import { EBStepActions, EBSubstepShell } from './EBSubstepShell'
 
 interface Props {
   onNext: () => void
   onBack: () => void
 }
 
+/**
+ * The application's key, worded as in Administration. The usual path is the file Enable Banking
+ * downloaded when the application was made: choosing it imports it at once. Pasting it, or having
+ * the server make a key whose public part goes to Enable Banking, is behind "Advanced".
+ *
+ * The draft keeps only the public part and how it came (imported or made here), never the private
+ * key: a draft from before that distinction has no `keyPair` and asks for the key again.
+ */
 export function EBStep3Keypair({ onNext, onBack }: Props) {
   const { t } = useTranslation()
-  const draft = useSetupFlowStore((s) => s.ebDraft)
+  const keyPair = useSetupFlowStore((s) => s.ebDraft.keyPair)
   const updateEbDraft = useSetupFlowStore((s) => s.updateEbDraft)
   const generate = useGenerateEnableBankingKeyPair()
   const importKey = useImportEnableBankingPrivateKey()
 
-  const [mode, setMode] = useState<EnableBankingKeyMode>(draft.keyPair?.mode ?? 'import')
-  const [copied, setCopied] = useState(false)
-  const [privatePem, setPrivatePem] = useState('')
-  const [importError, setImportError] = useState<string | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [file, setFile] = useState<File | null>(null)
+  const [fileError, setFileError] = useState<string | null>(null)
+  const [pasted, setPasted] = useState('')
+  const [pasteError, setPasteError] = useState<string | null>(null)
+  const [importing, setImporting] = useState<'file' | 'paste' | null>(null)
+  const [triedWithoutKey, setTriedWithoutKey] = useState(false)
+  const pending = generate.isPending || importKey.isPending
 
-  const handleGenerate = () => {
+  async function importPem(privatePem: string, source: 'file' | 'paste') {
+    setImporting(source)
+    setTriedWithoutKey(false)
+    try {
+      const data = await importKey.mutateAsync({ privatePem })
+      updateEbDraft({ keyPair: { mode: 'import', publicKeyPem: data.publicKeyPem } })
+      return null
+    } catch (err) {
+      // The server's reason is about PKCS#8 parsing; what to do next is the useful part.
+      return err
+    } finally {
+      setImporting(null)
+    }
+  }
+
+  async function chooseFile(chosen: File | File[] | null) {
+    const next = Array.isArray(chosen) ? (chosen[0] ?? null) : chosen
+    setFile(next)
+    setFileError(null)
+    if (!next) return
+    const err = await importPem((await next.text()).trim(), 'file')
+    if (err === null) setFile(null)
+    else setFileError(formatApiError(err, t, 'admin.enableBanking.key.importError'))
+  }
+
+  async function importPasted() {
+    setPasteError(null)
+    if (pasted.trim().length === 0) {
+      setPasteError(t('admin.enableBanking.key.pasteError'))
+      return
+    }
+    const err = await importPem(pasted.trim(), 'paste')
+    if (err === null) setPasted('')
+    else setPasteError(formatApiError(err, t, 'admin.enableBanking.key.pasteError'))
+  }
+
+  function makeKey() {
+    setTriedWithoutKey(false)
     generate.mutate(undefined, {
       onSuccess: (data) => updateEbDraft({ keyPair: { mode: 'generate', publicKeyPem: data.publicKeyPem } }),
     })
   }
 
-  const pem = draft.keyPair?.mode === mode ? draft.keyPair.publicKeyPem : null
-  const pending = generate.isPending || importKey.isPending
-
-  const handleCopy = async () => {
-    if (!pem) return
-    try {
-      await navigator.clipboard.writeText(pem)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
-    } catch {
-      const pre = document.getElementById('eb-public-pem')
-      if (pre) {
-        const range = document.createRange()
-        range.selectNode(pre)
-        const sel = window.getSelection()
-        sel?.removeAllRanges()
-        sel?.addRange(range)
-      }
+  function proceed() {
+    if (!keyPair) {
+      setTriedWithoutKey(true)
+      return
     }
+    onNext()
   }
 
-  const handleDownload = () => {
-    if (!pem) return
-    const blob = new Blob([pem], { type: 'application/x-pem-file' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'picsou-enablebanking-public.pem'
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
-  }
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>): void => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setPrivatePem(reader.result)
-    }
-    reader.onerror = () => setImportError(t('setup.enablebanking.keypair.importError'))
-    reader.readAsText(file)
-  }
-
-  const handleImport = () => {
-    if (!privatePem.trim()) return
-    setImportError(null)
-    importKey.mutate(
-      { privatePem: privatePem.trim() },
-      {
-        onSuccess: (data) => {
-          setPrivatePem('')
-          if (fileInputRef.current) fileInputRef.current.value = ''
-          updateEbDraft({ keyPair: { mode: 'import', publicKeyPem: data.publicKeyPem } })
-        },
-        onError: (err) => {
-          setImportError(formatApiError(err, t, 'setup.enablebanking.keypair.importError'))
-        },
-      }
-    )
-  }
-
-  const handleSwitchMode = (next: EnableBankingKeyMode) => {
-    if (next === mode || pending) return
-    setMode(next)
-    setPrivatePem('')
-    setImportError(null)
-    generate.reset()
-    importKey.reset()
-    updateEbDraft({ keyPair: null })
-  }
+  const fileStatus = fileError ?? (triedWithoutKey ? t('setup.enablebanking.keypair.required') : null)
 
   return (
     <EBSubstepShell current={4} total={5}>
-      <div className="space-y-6">
-        <div className="flex flex-col rounded-lg border border-border/60 p-1 gap-1">
-          <button
-            type="button"
-            onClick={() => handleSwitchMode('import')}
-            disabled={pending}
-            aria-pressed={mode === 'import'}
-            className={`flex-1 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
-              mode === 'import'
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {t('setup.enablebanking.keypair.modeImport')}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSwitchMode('generate')}
-            disabled={pending}
-            aria-pressed={mode === 'generate'}
-            className={`flex-1 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
-              mode === 'generate'
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {t('setup.enablebanking.keypair.modeGenerate')}
-          </button>
-        </div>
+      <SetupHeader title={t('admin.enableBanking.key.title')}>{t('admin.enableBanking.key.description')}</SetupHeader>
 
-        {mode === 'generate' && (
-          <>
-            <div className="text-center space-y-2">
-              <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight">
-                {t('setup.enablebanking.keypair.title')}
-              </h2>
-              <p className="mx-auto max-w-md text-sm text-muted-foreground">
-                {t('setup.enablebanking.keypair.body')}
-              </p>
+      {keyPair?.mode === 'import' && (
+        <Banner
+          status="success"
+          role="status"
+          title={t('admin.enableBanking.key.imported')}
+          description={t('setup.enablebanking.keypair.importedDetail')}
+        />
+      )}
+
+      <FileInput
+        label={t('admin.enableBanking.key.file')}
+        isLabelHidden
+        mode="dropzone"
+        accept=".pem,application/x-pem-file,text/plain"
+        value={file}
+        onChange={(chosen) => void chooseFile(chosen)}
+        placeholder={t('admin.enableBanking.key.choose')}
+        isLoading={importing === 'file'}
+        status={fileStatus ? { type: 'error', message: fileStatus } : undefined}
+      />
+
+      {/* Open on the way back to a key made here, so its public part is still on screen. */}
+      <Collapsible
+        trigger={<Text weight="medium">{t('admin.enableBanking.key.advanced')}</Text>}
+        defaultIsOpen={keyPair?.mode === 'generate'}
+      >
+        <div className="flex flex-col gap-5 pt-2">
+          <div className="flex flex-col items-start gap-3">
+            <div className="w-full">
+              <TextArea
+                label={t('admin.enableBanking.key.pasteLabel')}
+                description={t('admin.enableBanking.key.pasteHint')}
+                value={pasted}
+                onChange={(value) => {
+                  setPasted(value)
+                  setPasteError(null)
+                }}
+                placeholder={'-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----'}
+                rows={5}
+                hasSpellCheck={false}
+                status={pasteError ? { type: 'error', message: pasteError } : undefined}
+                width="100%"
+              />
             </div>
+            <Button
+              label={t('admin.enableBanking.key.pasteImport')}
+              variant="secondary"
+              size="sm"
+              isLoading={importing === 'paste'}
+              onClick={() => void importPasted()}
+            />
+          </div>
 
-            {generate.isPending && !pem && (
-              <div className="flex flex-col items-center gap-2 py-8 text-muted-foreground">
-                <CircleNotch className="h-5 w-5 animate-spin" />
-                <p className="text-sm">{t('setup.enablebanking.keypair.generating')}</p>
-              </div>
-            )}
-
-            {!pem && !generate.isPending && (
-              <Button className="rounded-lg w-full" onClick={handleGenerate}>
-                {t('setup.enablebanking.keypair.generateCta')}
-              </Button>
-            )}
-
-            {generate.isError && !pem && (
-              <div className="space-y-3 rounded-xl border border-destructive/40 bg-destructive/5 p-4 text-center">
-                <p role="alert" className="text-sm text-destructive">
-                  {formatApiError(generate.error, t, 'setup.enablebanking.keypair.error')}
-                </p>
-              </div>
-            )}
-
-            {pem && (
-              <>
-                <pre
-                  id="eb-public-pem"
-                  className="max-h-64 overflow-auto rounded-xl border border-border/60 bg-muted/40 p-4 text-xs leading-relaxed whitespace-pre-wrap break-all"
-                >
-                  {pem}
-                </pre>
-                <div className="flex flex-col gap-2 sm:flex-row sm:justify-center">
-                  <Button type="button" variant="outline" size="sm" onClick={handleCopy} className="rounded-lg w-full sm:w-auto">
-                    {copied ? (
-                      <><Check className="h-4 w-4" />{t('setup.enablebanking.keypair.copied')}</>
-                    ) : (
-                      <><Copy className="h-4 w-4" />{t('setup.enablebanking.keypair.copy')}</>
-                    )}
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" onClick={handleDownload} className="rounded-lg w-full sm:w-auto">
-                    <DownloadSimple className="h-4 w-4" />
-                    {t('setup.enablebanking.keypair.download')}
-                  </Button>
-                </div>
-                <p className="text-center text-sm text-muted-foreground">
-                  {t('setup.enablebanking.keypair.uploadInstruction')}
-                </p>
-              </>
-            )}
-          </>
-        )}
-
-        {mode === 'import' && (
-          <>
-            <div className="text-center space-y-2">
-              <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight">
-                {t('setup.enablebanking.keypair.importTitle')}
-              </h2>
-              <p className="mx-auto max-w-md text-sm text-muted-foreground">
-                {t('setup.enablebanking.keypair.importBody')}
-              </p>
+          <div className="flex flex-col items-start gap-3 border-t border-border pt-5">
+            <div className="flex flex-col gap-1">
+              <Text weight="medium">{t('admin.enableBanking.key.serverTitle')}</Text>
+              <Text type="supporting" color="secondary">{t('admin.enableBanking.key.serverBody')}</Text>
             </div>
-
-            {!pem && (
-              <div className="space-y-3">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pem,application/x-pem-file,text/plain"
-                  aria-label={t('setup.enablebanking.keypair.chooseFile')}
-                  disabled={pending}
-                  className="hidden"
-                  onChange={handleFileChange}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="rounded-lg w-full"
-                  disabled={pending}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <UploadSimple className="h-4 w-4" />
-                  {t('setup.enablebanking.keypair.chooseFile')}
-                </Button>
-
-                <p className="text-center text-sm text-muted-foreground">
-                  {t('setup.enablebanking.keypair.orPaste')}
-                </p>
-                <Label htmlFor="eb-private-pem">{t('setup.enablebanking.keypair.privateKeyLabel')}</Label>
-                <textarea
-                  id="eb-private-pem"
-                  value={privatePem}
-                  disabled={pending}
-                  onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setPrivatePem(e.target.value)}
-                  placeholder={"-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"}
-                  className="w-full rounded-xl border border-border/60 bg-muted/40 p-3 text-xs leading-relaxed min-h-[140px] resize-none"
-                />
-
-                {importError && (
-                  <p role="alert" className="text-sm text-destructive">{importError}</p>
-                )}
-
-                <Button
-                  className="w-full rounded-lg"
-                  disabled={!privatePem.trim() || importKey.isPending}
-                  onClick={handleImport}
-                >
-                  {importKey.isPending ? (
-                    <><CircleNotch className="h-4 w-4 animate-spin" />{t('setup.enablebanking.keypair.importing')}</>
-                  ) : (
-                    t('setup.enablebanking.keypair.importCta')
-                  )}
-                </Button>
-              </div>
+            {keyPair?.mode === 'generate' ? (
+              <EnableBankingPublicKey pem={keyPair.publicKeyPem} />
+            ) : (
+              <Button
+                label={t('admin.enableBanking.key.generate')}
+                variant="secondary"
+                size="sm"
+                icon={<Icon icon={Key} />}
+                isLoading={generate.isPending}
+                onClick={makeKey}
+              />
             )}
-
-            {pem && (
-              <>
-                <p className="text-center text-sm text-muted-foreground">
-                  {t('setup.enablebanking.keypair.importSuccess')}
-                </p>
-                <pre
-                  id="eb-public-pem"
-                  className="max-h-64 overflow-auto rounded-xl border border-border/60 bg-muted/40 p-4 text-xs leading-relaxed whitespace-pre-wrap break-all"
-                >
-                  {pem}
-                </pre>
-              </>
+            {generate.isError && (
+              <Banner
+                status="error"
+                role="alert"
+                title={t('setup.enablebanking.keypair.error')}
+                description={formatApiError(generate.error, t)}
+              />
             )}
-          </>
-        )}
-
-        <div className="flex flex-col gap-2 sm:flex-row sm:justify-between">
-          <Button type="button" variant="ghost" disabled={pending} onClick={onBack} className="rounded-lg w-full sm:w-auto">
-            {t('setup.enablebanking.back')}
-          </Button>
-          <Button
-            onClick={onNext}
-            disabled={!pem || pending}
-            className="w-full rounded-lg sm:w-auto"
-          >
-            {t(mode === 'import' ? 'setup.enablebanking.continue' : 'setup.enablebanking.keypair.uploadedCta')}
-          </Button>
+          </div>
         </div>
-      </div>
+      </Collapsible>
+
+      <EBStepActions>
+        <Button label={t('setup.enablebanking.back')} variant="secondary" isDisabled={pending} onClick={onBack} />
+        <Button
+          label={t(keyPair?.mode === 'generate' ? 'setup.enablebanking.keypair.uploadedCta' : 'setup.enablebanking.continue')}
+          variant="primary"
+          isLoading={pending}
+          onClick={proceed}
+        />
+      </EBStepActions>
     </EBSubstepShell>
   )
 }

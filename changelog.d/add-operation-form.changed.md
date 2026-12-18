@@ -1,1 +1,0 @@
-- **Adding an operation checks each field.** Saving with something missing or wrong says what under that field and moves to it, instead of a greyed-out button; a server refusal stays in the window, which stays open. Buy and sell, deposit and withdrawal are one switch, the category list can be searched, and on a phone it opens from the bottom of the screen.

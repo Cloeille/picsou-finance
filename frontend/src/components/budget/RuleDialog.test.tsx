@@ -5,6 +5,7 @@ import { render as rtlRender, screen, fireEvent, act } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RuleDialog } from './RuleDialog'
 import type { RulePreviewRequest, RulePreviewResponse, RulePreviewTransaction } from '@/types/api'
+import { SHOWN } from '@/test/visible-text'
 
 const previewRuleMock = vi.fn<
   (data: RulePreviewRequest, signal?: AbortSignal) => Promise<RulePreviewResponse>
@@ -177,14 +178,18 @@ describe('RuleDialog', () => {
     })
   })
 
-  it('does not call onConfirm with empty pattern', () => {
+  it('says a word is needed rather than greying Confirm out, and confirms nothing', () => {
     const onConfirm = vi.fn()
     render(<RuleWordPicker label="Netflix" onConfirm={onConfirm} onClose={noop} />)
     // Deselect all
     fireEvent.click(word('Netflix'))
-    expect(isDisabled(confirmBtn())).toBe(true)
+    expect(isDisabled(confirmBtn())).toBe(false)
     fireEvent.click(confirmBtn())
     expect(onConfirm).not.toHaveBeenCalled()
+    expect(screen.getAllByText('budget.rule.noWord').length).toBeGreaterThan(0)
+
+    fireEvent.click(word('Netflix'))
+    expect(screen.queryByText('budget.rule.noWord', SHOWN)).not.toBeInTheDocument()
   })
 
   it('lists the other operations with their date and the category they leave, all kept by default', async () => {
@@ -347,7 +352,8 @@ describe('RuleDialog', () => {
     // Deselect all words -> clears preview; re-select "Netflix" -> must wait for fresh preview
     fireEvent.click(word('Netflix'))
     fireEvent.click(word('France'))
-    expect(isDisabled(confirmBtn())).toBe(true)
+    fireEvent.click(confirmBtn())
+    expect(onConfirm).not.toHaveBeenCalled()
     expect(screen.queryByText('Netflix A')).not.toBeInTheDocument()
 
     fireEvent.click(word('Netflix'))

@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { Account, AccountType } from '@/types/api'
+import { SHOWN } from '@/test/visible-text'
 
 const mutate = vi.fn()
 const isPending = { value: false }
@@ -105,11 +106,15 @@ describe('ExportAccountsModal', () => {
 
     fireEvent.click(all)
     expect(screen.getByText('accounts.export.selected:0')).toBeInTheDocument()
-    // Astryx keeps a disabled button focusable: aria-disabled, and the click is withheld.
-    expect(submitButton()).toHaveAttribute('aria-disabled', 'true')
+    // Never greyed out: pressed with nothing ticked, it says why and exports nothing.
+    expect(submitButton()).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(submitButton())
+    expect(screen.getByText('accounts.export.noneSelected')).toBeInTheDocument()
+    expect(mutate).not.toHaveBeenCalled()
 
     fireEvent.click(all)
     expect(screen.getByText('accounts.export.selected:2')).toBeInTheDocument()
+    expect(screen.queryByText('accounts.export.noneSelected', SHOWN)).not.toBeInTheDocument()
   })
 
   it('shows a partial selection as such and completes it first', () => {

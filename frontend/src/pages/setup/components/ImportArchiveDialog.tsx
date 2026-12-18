@@ -1,21 +1,17 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { CheckCircle, CircleNotch, File as FileIcon, UploadSimple } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Label } from '@/components/ui/label'
-import { Progress } from '@/components/ui/progress'
-import { AlertBanner } from '@/components/shared/AlertBanner'
-import { SecretInput } from '@/components/shared/SecretInput'
+import { Button } from '@astryxdesign/core/Button'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { FileInput } from '@astryxdesign/core/FileInput'
+import { Icon } from '@astryxdesign/core/Icon'
+import { ProgressBar } from '@astryxdesign/core/ProgressBar'
+import { Spinner } from '@astryxdesign/core/Spinner'
+import { Text } from '@astryxdesign/core/Text'
+import { UploadSimple } from '@phosphor-icons/react'
+import { FieldToggle, PasswordField } from '@/components/shared/AuthFields'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import type { ArchiveImportStatus } from '@/features/setup/api'
 import {
   ARCHIVE_EXTENSION,
@@ -25,7 +21,6 @@ import {
   passphraseLength,
 } from '@/features/setup/archive-import'
 import { SETUP_STATUS_KEY, useArchiveImport } from '@/features/setup/hooks'
-import { formatFileSize } from '@/lib/file-size'
 
 interface ImportArchiveDialogProps {
   open: boolean
@@ -49,16 +44,16 @@ export function ImportArchiveDialog({ open, onOpenChange, desktop, reported }: I
   const queryClient = useQueryClient()
   const { phase, start, resume, adopt, reset } = useArchiveImport()
   const fileInput = useRef<HTMLInputElement>(null)
-  const fileId = useId()
-  const passphraseId = useId()
-  const hintId = useId()
   const [file, setFile] = useState<File | null>(null)
   const [passphrase, setPassphrase] = useState('')
+  const [revealed, setRevealed] = useState(false)
+  // Set by a press of Import: the file and the passphrase then say under themselves what is missing.
+  const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const length = passphraseLength(passphrase)
-  const tooShort = length > 0 && length < ARCHIVE_MIN_PASSPHRASE_CHARS
-  const canSubmit = file !== null && length >= ARCHIVE_MIN_PASSPHRASE_CHARS
+  const tooShort = passphraseLength(passphrase) < ARCHIVE_MIN_PASSPHRASE_CHARS
+  const fileError = submitted && file === null ? t('setup.archive.fileRequired') : undefined
+  const passphraseError = submitted && tooShort ? t('setup.archive.passphraseTooShort') : undefined
   const outcome = phase.name === 'finished' ? phase.outcome : null
   // Closing mid-upload or mid-restart would leave the user without the outcome; a finished
   // import only leaves through its own button, since the first screen is stale once imported.
@@ -76,6 +71,8 @@ export function ImportArchiveDialog({ open, onOpenChange, desktop, reported }: I
   const clearForm = () => {
     setFile(null)
     setPassphrase('')
+    setRevealed(false)
+    setSubmitted(false)
     setError(null)
     if (fileInput.current) fileInput.current.value = ''
   }
@@ -88,10 +85,17 @@ export function ImportArchiveDialog({ open, onOpenChange, desktop, reported }: I
     }
     onOpenChange(next)
   }
+  const close = () => handleOpenChange(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!file || !canSubmit) return
+    setSubmitted(true)
+    if (!file || tooShort) {
+      // The focus goes to the first field that says what is missing, once it has rendered.
+      const form = e.currentTarget
+      requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+      return
+    }
     setError(null)
     try {
       await start(file, passphrase)
@@ -112,187 +116,156 @@ export function ImportArchiveDialog({ open, onOpenChange, desktop, reported }: I
     void queryClient.invalidateQueries({ queryKey: SETUP_STATUS_KEY })
   }
 
-  return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-md" showCloseButton={!locked}>
-        {phase.name === 'idle' && (
-          <form onSubmit={handleSubmit} className="grid gap-5">
-            <DialogHeader>
-              <DialogTitle>{t('setup.archive.title')}</DialogTitle>
-              <DialogDescription>{t('setup.archive.description')}</DialogDescription>
-            </DialogHeader>
+  // The focus goes back to the title each time the dialog moves to another stage.
+  const step = outcome ? outcome.state : phase.name
 
-            <ul className="list-disc space-y-1.5 rounded-xl bg-muted/50 py-3 pl-8 pr-4 text-sm leading-relaxed text-muted-foreground ring-1 ring-foreground/10">
+  return (
+    // `required` while locked: neither Escape nor a click beside the dialog closes it then.
+    <Dialog isOpen={open} onOpenChange={handleOpenChange} width={480} padding={6} purpose={locked ? 'required' : 'form'}>
+      {open && phase.name === 'idle' && (
+        // `contents`: the form draws no box, so the layout keeps its header and footer in place.
+        <form className="contents" noValidate onSubmit={handleSubmit}>
+          <DialogLayout
+            title={t('setup.archive.title')}
+            subtitle={t('setup.archive.description')}
+            onClose={close}
+            step={step}
+            error={error}
+            footer={
+              <DialogActions>
+                <Button label={t('common.cancel')} variant="secondary" onClick={close} />
+                <Button
+                  type="submit"
+                  label={t('setup.archive.submit')}
+                  icon={<Icon icon={UploadSimple} />}
+                  variant="primary"
+                  isLoading={phase.name !== 'idle'}
+                />
+              </DialogActions>
+            }
+          >
+            <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm leading-relaxed text-muted-foreground">
               <li>{t('setup.archive.willRestore')}</li>
               <li>{t('setup.archive.willSignIn')}</li>
               <li>{desktop ? t('setup.archive.willRestartDesktop') : t('setup.archive.willRestart')}</li>
             </ul>
 
-            <div className="space-y-2">
-              <Label htmlFor={fileId} className="text-sm font-semibold">
-                {t('setup.archive.fileLabel')}
-              </Label>
-              <input
-                ref={fileInput}
-                id={fileId}
-                type="file"
-                accept={ARCHIVE_EXTENSION}
-                className="sr-only"
-                onChange={e => {
-                  setFile(e.target.files?.[0] ?? null)
-                  setError(null)
-                }}
-              />
-              <div className="flex items-center gap-3 rounded-lg border border-border/60 px-3 py-2">
-                <FileIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <div className="min-w-0 flex-1">
-                  {file ? (
-                    <>
-                      <p className="truncate text-sm font-medium text-foreground">{file.name}</p>
-                      <p className="text-sm text-muted-foreground">
-                        {formatFileSize(file.size, t, i18n.language)}
-                      </p>
-                    </>
-                  ) : (
-                    <p className="truncate text-sm text-muted-foreground">{t('setup.archive.noFile')}</p>
-                  )}
-                </div>
-                <Button type="button" variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
-                  {file ? t('setup.archive.changeFile') : t('setup.archive.chooseFile')}
-                </Button>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor={passphraseId} className="text-sm font-semibold">
-                {t('setup.archive.passphraseLabel')}
-              </Label>
-              <SecretInput
-                id={passphraseId}
-                value={passphrase}
-                onChange={e => setPassphrase(e.target.value)}
-                autoComplete="off"
-                aria-invalid={tooShort}
-                aria-describedby={hintId}
-              />
-              <p id={hintId} className={tooShort ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>
-                {tooShort ? t('setup.archive.passphraseTooShort') : t('setup.archive.passphraseHint')}
-              </p>
-            </div>
-
-            {error && (
-              <AlertBanner variant="prominent" role="alert">
-                {error}
-              </AlertBanner>
-            )}
-
-            <DialogFooter className="flex-col-reverse gap-2 sm:flex-row">
-              <Button type="button" variant="ghost" onClick={() => handleOpenChange(false)}>
-                {t('common.cancel')}
-              </Button>
-              <Button type="submit" disabled={!canSubmit}>
-                <UploadSimple className="size-4" aria-hidden="true" />
-                {t('setup.archive.submit')}
-              </Button>
-            </DialogFooter>
-          </form>
-        )}
-
-        {phase.name === 'uploading' && (
-          <div className="grid gap-5" role="status">
-            <DialogHeader>
-              <DialogTitle>{t('setup.archive.uploading.title')}</DialogTitle>
-              <DialogDescription>
-                {phase.progress >= 1
-                  ? t('setup.archive.uploading.verifying')
-                  : t('setup.archive.uploading.progress', { percent: Math.round(phase.progress * 100) })}
-              </DialogDescription>
-            </DialogHeader>
-            <Progress
-              value={Math.round(phase.progress * 100)}
-              aria-label={t('setup.archive.uploading.title')}
+            <FileInput
+              ref={fileInput}
+              label={t('setup.archive.fileLabel')}
+              accept={ARCHIVE_EXTENSION}
+              placeholder={t('setup.archive.chooseFile')}
+              value={file}
+              onChange={(chosen) => {
+                setFile(Array.isArray(chosen) ? (chosen[0] ?? null) : chosen)
+                setError(null)
+              }}
+              status={fileError ? { type: 'error', message: fileError } : undefined}
+              width="100%"
             />
-          </div>
-        )}
 
-        {phase.name === 'restarting' && (
-          <div className="grid gap-5" role="status">
-            <DialogHeader>
-              <DialogTitle>{t('setup.archive.restarting.title')}</DialogTitle>
-              <DialogDescription>
-                {desktop ? t('setup.archive.restarting.bodyDesktop') : t('setup.archive.restarting.body')}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="flex items-center gap-3 rounded-xl bg-muted/50 px-4 py-3 ring-1 ring-foreground/10">
-              <CircleNotch className="size-5 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
-              <p className="text-sm text-muted-foreground">
-                {phase.reachable ? t('setup.archive.restarting.applying') : t('setup.archive.restarting.waiting')}
-              </p>
+            <div className="flex flex-col gap-3">
+              <PasswordField
+                label={t('setup.archive.passphraseLabel')}
+                description={t('setup.archive.passphraseHint')}
+                value={passphrase}
+                onChange={setPassphrase}
+                autoComplete="off"
+                revealed={revealed}
+                error={passphraseError}
+              />
+              <FieldToggle
+                label={revealed ? t('settings.archive.hidePassphrase') : t('settings.archive.showPassphrase')}
+                onClick={() => setRevealed((shown) => !shown)}
+              />
             </div>
-          </div>
-        )}
+          </DialogLayout>
+        </form>
+      )}
 
-        {outcome?.state === 'done' && (
-          <div className="grid gap-5">
-            <DialogHeader>
-              <div className="mb-1 inline-flex size-10 items-center justify-center rounded-lg bg-muted text-foreground">
-                <CheckCircle className="size-5" aria-hidden="true" />
-              </div>
-              <DialogTitle>{t('setup.archive.done.title')}</DialogTitle>
-              <DialogDescription>
-                {outcome.tables > 0
-                  ? t('setup.archive.done.summary', {
-                      tables: outcome.tables.toLocaleString(i18n.language),
-                      rows: outcome.rows.toLocaleString(i18n.language),
-                    })
-                  : t('setup.archive.done.restored')}{' '}
-                {t('setup.archive.done.next')}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button type="button" onClick={goToLogin}>
-                {t('setup.archive.done.cta')}
-              </Button>
-            </DialogFooter>
-          </div>
-        )}
+      {open && phase.name === 'uploading' && (
+        <DialogLayout
+          title={t('setup.archive.uploading.title')}
+          subtitle={
+            phase.progress >= 1
+              ? t('setup.archive.uploading.verifying')
+              : t('setup.archive.uploading.progress', { percent: Math.round(phase.progress * 100) })
+          }
+          step={step}
+        >
+          <ProgressBar
+            label={t('setup.archive.uploading.title')}
+            isLabelHidden
+            value={Math.round(phase.progress * 100)}
+            isIndeterminate={phase.progress >= 1}
+          />
+        </DialogLayout>
+      )}
 
-        {outcome?.state === 'failed' && (
-          <div className="grid gap-5">
-            <DialogHeader>
-              <DialogTitle>{t('setup.archive.failed.title')}</DialogTitle>
-              <DialogDescription>{t('setup.archive.failed.untouched')}</DialogDescription>
-            </DialogHeader>
-            <AlertBanner variant="prominent" role="alert">
-              {t(archiveCodeKey(outcome.code))}
-            </AlertBanner>
-            <DialogFooter className="flex-col-reverse gap-2 sm:flex-row">
-              <Button type="button" variant="ghost" onClick={() => handleOpenChange(false)}>
-                {t('common.close')}
-              </Button>
-              <Button type="button" onClick={retry}>
-                {t('common.retry')}
-              </Button>
-            </DialogFooter>
+      {open && phase.name === 'restarting' && (
+        <DialogLayout
+          title={t('setup.archive.restarting.title')}
+          subtitle={desktop ? t('setup.archive.restarting.bodyDesktop') : t('setup.archive.restarting.body')}
+          step={step}
+        >
+          <div role="status" className="flex items-center gap-3">
+            <Spinner size="sm" />
+            <Text color="secondary">
+              {phase.reachable ? t('setup.archive.restarting.applying') : t('setup.archive.restarting.waiting')}
+            </Text>
           </div>
-        )}
+        </DialogLayout>
+      )}
 
-        {outcome?.state === 'timeout' && (
-          <div className="grid gap-5">
-            <DialogHeader>
-              <DialogTitle>{t('setup.archive.timeout.title')}</DialogTitle>
-              <DialogDescription>
-                {desktop ? t('setup.archive.timeout.bodyDesktop') : t('setup.archive.timeout.body')}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button type="button" onClick={() => void resume()}>
-                {t('setup.archive.timeout.cta')}
-              </Button>
-            </DialogFooter>
-          </div>
-        )}
-      </DialogContent>
+      {open && outcome?.state === 'done' && (
+        <DialogLayout
+          title={t('setup.archive.done.title')}
+          subtitle={`${
+            outcome.tables > 0
+              ? t('setup.archive.done.summary', {
+                  tables: outcome.tables.toLocaleString(i18n.language),
+                  rows: outcome.rows.toLocaleString(i18n.language),
+                })
+              : t('setup.archive.done.restored')
+          } ${t('setup.archive.done.next')}`}
+          step={step}
+          footer={
+            <DialogActions>
+              <Button label={t('setup.archive.done.cta')} variant="primary" onClick={goToLogin} />
+            </DialogActions>
+          }
+        />
+      )}
+
+      {open && outcome?.state === 'failed' && (
+        <DialogLayout
+          title={t('setup.archive.failed.title')}
+          subtitle={t('setup.archive.failed.untouched')}
+          onClose={close}
+          step={step}
+          error={t(archiveCodeKey(outcome.code))}
+          footer={
+            <DialogActions>
+              <Button label={t('common.close')} variant="secondary" onClick={close} />
+              <Button label={t('common.retry')} variant="primary" onClick={retry} />
+            </DialogActions>
+          }
+        />
+      )}
+
+      {open && outcome?.state === 'timeout' && (
+        <DialogLayout
+          title={t('setup.archive.timeout.title')}
+          subtitle={desktop ? t('setup.archive.timeout.bodyDesktop') : t('setup.archive.timeout.body')}
+          onClose={close}
+          step={step}
+          footer={
+            <DialogActions>
+              <Button label={t('setup.archive.timeout.cta')} variant="primary" onClick={() => void resume()} />
+            </DialogActions>
+          }
+        />
+      )}
     </Dialog>
   )
 }

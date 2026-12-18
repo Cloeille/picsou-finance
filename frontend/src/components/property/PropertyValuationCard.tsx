@@ -42,15 +42,16 @@ export function PropertyValuationCard({ accountId, metadata, confidence }: Prope
 
   const isManual = metadata.valuationMode === 'MANUAL'
   const valued = metadata.lastValuedAt != null
-  // A property just added has no estimate yet: the card says so, rather than a title alone.
+  // A property just added has no estimate yet: the card says so, rather than a title alone. The
+  // date and the confidence are two facts, one a line: joined by « · », they read as one run.
   const status = isManual
-    ? t('property.valuation.manualMode')
+    ? [t('property.valuation.manualMode')]
     : valued
       ? [
           t('property.valuation.lastValued', { date: formatDate(metadata.lastValuedAt!, locale) }),
           confidence ? t(`property.valuation.confidence.${confidence}`) : null,
-        ].filter(Boolean).join(' · ')
-      : t('property.valuation.never')
+        ].filter((line): line is string => line != null)
+      : [t('property.valuation.never')]
 
   const onRefresh = () => {
     refresh.mutate(accountId, { onSuccess: setResult })
@@ -61,7 +62,7 @@ export function PropertyValuationCard({ accountId, metadata, confidence }: Prope
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <Heading level={2}>{t('property.valuation.title')}</Heading>
-          {status && <Text type="supporting" color="secondary">{status}</Text>}
+          {status.map((line) => <Text key={line} type="supporting" color="secondary">{line}</Text>)}
         </div>
         <Button
           label={valued ? t('property.valuation.refresh') : t('property.valuation.estimateNow')}
@@ -104,14 +105,16 @@ export function PropertyValuationCard({ accountId, metadata, confidence }: Prope
 
           {/* Said in words, without a colour: a low confidence is a caveat, not a failure. */}
           {(result.confidence || (result.lowValue != null && result.highValue != null)) && (
-            <Text type="supporting" color="secondary">
-              {[
-                result.confidence ? t(`property.valuation.confidence.${result.confidence}`) : null,
-                result.lowValue != null && result.highValue != null
-                  ? `${t('property.valuation.range')} ${money.amount(result.lowValue)} – ${money.amount(result.highValue)}`
-                  : null,
-              ].filter(Boolean).join(' · ')}
-            </Text>
+            <div className="flex flex-col gap-0.5">
+              {result.lowValue != null && result.highValue != null && (
+                <Text type="supporting" color="secondary">
+                  {`${t('property.valuation.range')} ${money.amount(result.lowValue)} – ${money.amount(result.highValue)}`}
+                </Text>
+              )}
+              {result.confidence && (
+                <Text type="supporting" color="secondary">{t(`property.valuation.confidence.${result.confidence}`)}</Text>
+              )}
+            </div>
           )}
 
           <MetadataList ref={measure} columns={tier === 'narrow' ? 2 : 4}>

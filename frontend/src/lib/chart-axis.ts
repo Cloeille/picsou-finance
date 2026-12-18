@@ -178,7 +178,9 @@ function calendarBoundaries(t0: number, t1: number, unit: CalendarUnit): number[
  *
  * A label is centred on its tick, so a boundary closer than half a label to either end of the
  * plot is dropped: it would spill out of the card or into the Y labels. What is left is thinned
- * to what the width holds, keeping the latest boundary, which matters most.
+ * to what the width holds, keeping the latest boundary, which matters most; months keep January
+ * instead when there is one, so they fall on the quarters or every other month from it and the
+ * year its label names (« 2027 ») stays on the axis.
  */
 export function calendarTicks(
   t0: number,
@@ -197,13 +199,32 @@ export function calendarTicks(
   const ticks = calendarBoundaries(t0, t1, unit).filter(fits)
   const max = plotWidth > 0 ? Math.max(2, Math.floor(plotWidth / slot)) : ticks.length
   const every = Math.ceil(ticks.length / max)
-  return every <= 1 ? ticks : ticks.filter((_, i) => (ticks.length - 1 - i) % every === 0)
+  if (every <= 1) return ticks
+  const january = unit === 'month' ? ticks.map((t) => new Date(t).getMonth()).lastIndexOf(0) : -1
+  const anchor = january >= 0 ? january : ticks.length - 1
+  return ticks.filter((_, i) => Math.abs(anchor - i) % every === 0)
 }
 
-/** Label of a tick from {@link calendarTicks}, in `locale`. */
+/**
+ * The unit and ticks of a time axis `plotWidth` pixels wide: {@link calendarUnit}'s, unless a span
+ * just past eighteen months leaves its year labels at one or two. A goal's nineteen months were
+ * labelled « 2027 » alone; months, thinned to the width, label them every other month, January
+ * reading its year ({@link calendarTickLabel}).
+ */
+export function calendarAxis(t0: number, t1: number, plotWidth: number): { unit: CalendarUnit; ticks: number[] } {
+  const unit = calendarUnit(t0, t1)
+  const ticks = calendarTicks(t0, t1, plotWidth, unit)
+  if (unit !== 'year' || ticks.length >= 3) return { unit, ticks }
+  return { unit: 'month', ticks: calendarTicks(t0, t1, plotWidth, 'month') }
+}
+
+/**
+ * Label of a tick from {@link calendarTicks}, in `locale`. A month tick on January reads its year,
+ * so an axis that crosses one says which year each side is in.
+ */
 export function calendarTickLabel(t: number, unit: CalendarUnit, locale: string): string {
   const d = new Date(t)
-  if (unit === 'year') return String(d.getFullYear())
+  if (unit === 'year' || (unit === 'month' && d.getMonth() === 0)) return String(d.getFullYear())
   const opts: Intl.DateTimeFormatOptions =
     unit === 'hour' ? { hour: '2-digit', minute: '2-digit' }
       : unit === 'month' ? { month: 'short' }

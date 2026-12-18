@@ -8,6 +8,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
+const { toast } = await import('sonner')
 
 const api = vi.hoisted(() => ({ updateTelemetry: vi.fn() }))
 vi.mock('@/features/admin/api', () => ({ adminApi: api }))
@@ -31,16 +32,21 @@ describe('TelemetrySection', () => {
     api.updateTelemetry.mockResolvedValue(undefined)
   })
 
-  it('is disabled with an "unavailable" notice when no DSN is configured', () => {
+  it('cannot be switched on, and says why, when no report server is configured', () => {
     renderSection({ available: false, consent: 'UNSET' })
-    expect(screen.getByRole('switch')).toBeDisabled()
-    expect(screen.getByText('telemetry.section.unavailable')).toBeInTheDocument()
+    const toggle = screen.getByRole('switch', { name: 'telemetry.section.toggle' })
+    expect(toggle).toHaveAttribute('aria-disabled', 'true')
+    expect(toggle).toHaveAccessibleDescription('telemetry.section.unavailable')
+    fireEvent.click(toggle)
+    expect(api.updateTelemetry).not.toHaveBeenCalled()
     expect(screen.getByText('telemetry.section.privacy')).toBeInTheDocument()
   })
 
   it('reflects the consent state', () => {
     renderSection({ available: true, consent: 'ENABLED' })
-    expect(screen.getByRole('switch')).toBeChecked()
+    const toggle = screen.getByRole('switch')
+    expect(toggle).toBeChecked()
+    expect(toggle).toHaveAccessibleDescription('telemetry.section.toggleHint')
     expect(screen.queryByText('telemetry.section.unavailable')).not.toBeInTheDocument()
   })
 
@@ -56,5 +62,15 @@ describe('TelemetrySection', () => {
     fireEvent.click(screen.getByRole('switch'))
     await waitFor(() => expect(api.updateTelemetry).toHaveBeenCalledWith(false))
     await waitFor(() => expect(telemetry.shutdownTelemetry).toHaveBeenCalledTimes(1))
+  })
+
+  it('says so and goes back to the saved position when the change is refused', async () => {
+    api.updateTelemetry.mockRejectedValue(new Error('409'))
+    renderSection({ available: true, consent: 'DISABLED' })
+    const toggle = screen.getByRole('switch')
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('telemetry.section.error'))
+    await waitFor(() => expect(toggle).not.toBeChecked())
+    expect(telemetry.shutdownTelemetry).not.toHaveBeenCalled()
   })
 })

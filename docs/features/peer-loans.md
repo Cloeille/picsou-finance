@@ -1,6 +1,6 @@
 # Feature: Peer loans (receivables between individuals)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 > Status: ✅ v1 implemented. See
 > [the ADR](../decisions/2026-11-05-peer-loans-receivable.md).
 
@@ -87,7 +87,8 @@ with its own summary and ledger.
 
 A payment is **one amount**. The split is derived, not entered: the calculator returns
 `interestPart` and `capitalPart` for each row, so the ledger can show "dont X € d'intérêts"
-while the dialog asks for a single amount. `kind` now only distinguishes a write-off (and
+under the row's amount while the dialog asks for a single amount. The row's kind, the member's
+note and "No cash movement" each take a line of their own under the date. `kind` now only distinguishes a write-off (and
 an explicit interest-only entry remains possible through the API).
 
 Because the cash leg is one movement with one budget category, the interest part is tracked
@@ -356,8 +357,9 @@ not a side effect of a payment.
 - **Accounts → Créances** is the member-wide view, read from the overview: the summary card
   sums what relatives still owe ("Owed to you") with its curve, the interest accrued is a
   figure under it, and each borrower is a row with the remaining capital, the share repaid
-  and the expected return; a row opens the loan. A loan behind its plan carries a red badge
-  counting the missing instalments: facts only, it does not score the borrower. Closed
+  and the expected return; a row opens the loan. A loan behind its plan counts the missing
+  instalments in red, on a line of its own under the borrower's name: facts only, it does not
+  score the borrower. Closed
   loans are listed, with a "Closed" badge, once "Show closed loans" is chosen; when every
   loan is closed the tab offers that action, so their ledger and their deletion remain
   reachable. See [accounts-overview.md](./accounts-overview.md#receivables-tab) for why the

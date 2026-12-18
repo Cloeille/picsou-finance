@@ -16,9 +16,10 @@ test.describe('Accounts page', () => {
     const main = page.getByRole('main')
     await main.getByRole('tab', { name: 'Actions et fonds' }).click()
     await expect(main.getByRole('tab', { name: 'Actions et fonds' })).toHaveAttribute('aria-selected', 'true')
-    // One type: its total, and no family headings over a single list.
+    // One type: its total, and no family headings over a single list. Other level-2 headings
+    // stay (the positions card of an investment type loads in after the list).
     await expect(main.getByRole('tabpanel').getByText('Total', { exact: true })).toBeVisible()
-    await expect(main.getByRole('heading', { level: 2 })).toHaveCount(0)
+    await expect(main.getByRole('heading', { level: 2, name: /^(Actions et fonds|Comptes courants)$/ })).toHaveCount(0)
 
     // The period control also offers "Tout": the type tab is the one with the tab role.
     await main.getByRole('tab', { name: 'Tout', exact: true }).click()
@@ -30,7 +31,7 @@ test.describe('Accounts page', () => {
     // Dialog should appear with the source choices
     await expect(page.getByRole('dialog')).toBeVisible()
     // Close via the dialog's close (X) button
-    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Fermer' }).click()
     await expect(page.getByRole('dialog')).not.toBeVisible()
   })
 

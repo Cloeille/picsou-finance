@@ -321,30 +321,35 @@ function RepaymentsCard({ loan, accountId }: { loan: PeerLoanDetail; accountId: 
           const noteText = repayment.kind === 'WRITE_OFF' && repayment.note === 'Closure write-off'
             ? t('peerLoan.ledger.closureWriteOffNote')
             : repayment.note
-          const description = [
+          // What the row is, the member's note and a missing cash movement, one a line: joined by
+          // « · » with the interest, a row read as a run of four. The interest part qualifies the
+          // amount, so it sits under it.
+          const lines = [
             t(`peerLoan.kinds.${repayment.kind}`),
             noteText,
-            repayment.interestPart != null && repayment.interestPart > 0
-              ? t('peerLoan.ledger.interestPart', { amount: money.amount(repayment.interestPart) })
-              : null,
             repayment.hasCashLeg === false ? t('peerLoan.ledger.noCashLeg') : null,
-          ].filter(Boolean).join(' · ')
+          ].filter((line): line is string => line != null && line !== '')
+          const interest = repayment.interestPart != null && repayment.interestPart > 0
+            ? t('peerLoan.ledger.interestPart', { amount: money.amount(repayment.interestPart) })
+            : null
           return (
             <ListItem
               key={repayment.id}
               label={formatLocalDate(repayment.paidOn, locale)}
-              // A node, not a string: Astryx cuts a string to one line, and a note with the
-              // interest part runs past a phone's width.
-              description={<span>{description}</span>}
+              // A node, not a string: Astryx cuts a string to one line.
+              description={<span className="flex flex-col">{lines.map((line) => <span key={line}>{line}</span>)}</span>}
               endContent={
                 <div className="flex items-center gap-2">
-                  {/* A write-off is money that will not come back: the one amount of the list that lowers the loan without paying it. */}
-                  <CurrencyDisplay
-                    value={repayment.kind === 'WRITE_OFF' ? -Math.abs(repayment.amount) : repayment.amount}
-                    showSign
-                    colorBySign
-                    className="font-medium tabular-nums"
-                  />
+                  <span className="flex flex-col items-end gap-0.5">
+                    {/* A write-off is money that will not come back: the one amount of the list that lowers the loan without paying it. */}
+                    <CurrencyDisplay
+                      value={repayment.kind === 'WRITE_OFF' ? -Math.abs(repayment.amount) : repayment.amount}
+                      showSign
+                      colorBySign
+                      className="font-medium tabular-nums"
+                    />
+                    {interest && <Text type="supporting" color="secondary">{interest}</Text>}
+                  </span>
                   <MoreMenu
                     label={t('common.actions')}
                     size="sm"

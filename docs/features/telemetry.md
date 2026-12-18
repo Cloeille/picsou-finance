@@ -1,6 +1,6 @@
 # Feature: Opt-in anonymous telemetry & privacy
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 > Status: ✅ Implemented (issue #200)
 
 ## Context
@@ -40,9 +40,13 @@ disabled. No Flyway migration is involved.
   instance-status alert, follow its real visibility. In demo mode it never shows. It is an Astryx
   dialog: only the chosen button spins while the choice saves, and a failed save is said inside
   the dialog, which stays open for another try.
-- **Settings.** *Administration → Anonymous telemetry* has a switch, disabled with an explanation
-  when no DSN is configured. Turning it off takes effect immediately: the backend closes its SDK
-  in-process and the browser closes its SDK on the spot.
+- **Settings.** *Settings → Diagnostics → « Aider à améliorer Picsou »* has an Astryx switch that
+  saves as it moves. It cannot move when no DSN is configured, and its hint then says why (read
+  aloud with it); otherwise the hint says the choice applies to the whole installation. While the
+  change saves, the switch shows the new position and stays busy until the settings come back; a
+  refused change is said in a notification and the switch returns to the saved position. Turning
+  it off takes effect immediately: the backend closes its SDK in-process and the browser closes
+  its SDK on the spot. The consent prompt's text points to this place.
 - **Enabling without a DSN** is refused (`409`): consent given to a collector that does not exist
   yet must not silently activate once one is configured.
 
@@ -188,6 +192,8 @@ API, max 200 KB → `413`):
 - Tags are closed lists server-side: `TelemetryScrubberTest#scrubEvent_tagsAreClosedListsServerSide`.
 - The consent prompt: shown only to an admin with a DSN and no answer, each answer saved, a failed
   save said in the dialog: `TelemetryConsentDialog.test.tsx`.
+- The settings switch: unmovable and explained without a DSN, each position saved, the SDK shut
+  down on turning off, a refused change said and undone: `TelemetrySection.test.tsx`.
 
 ## GlitchTip server-side hardening (recommended)
 

@@ -1,1 +1,0 @@
-- **Correcting a position or month-end balances in a clearer window.** The fields scroll while the buttons stay in view, a comma works in every amount, a tiny crypto price keeps all its digits, and saving points at the field that needs fixing with what is wrong. A quantity that comes from the bank or the platform shows on a tinted field you cannot type in.

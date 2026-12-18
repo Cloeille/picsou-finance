@@ -109,7 +109,7 @@ describe('ReportConnectorIssueButton', () => {
     apiGet.mockReset()
     apiPost.mockReset()
     apiDelete.mockReset()
-    useAppStore.setState({ demoMode: false, desktopMode: false })
+    useAppStore.setState({ demoMode: false, demoEverything: false, desktopMode: false })
   })
 
   it('previews the exact prefilled text and keeps the dialog open on link click', () => {
@@ -146,6 +146,12 @@ describe('ReportConnectorIssueButton', () => {
     useAppStore.setState({ demoMode: true })
     render(<ReportConnectorIssueButton connectorId="amundi" errorCode="INTERNAL_ERROR" />)
     expect(screen.queryByRole('button', { name: 'sync.reportProblem.action' })).not.toBeInTheDocument()
+  })
+
+  it('offers the report action in the everything-on demo, next to its failing connection', () => {
+    useAppStore.setState({ demoMode: true, demoEverything: true })
+    render(<ReportConnectorIssueButton connectorId="amundi" errorCode="INTERNAL_ERROR" />)
+    expect(screen.getByRole('button', { name: 'sync.reportProblem.action' })).toBeInTheDocument()
   })
 
   it('surfaces the typed code from a failed SidecarSessionPanel sync without leaking bank details', async () => {
@@ -239,7 +245,7 @@ describe('ReportConnectorIssueButton', () => {
 
     renderWithQuery(<BankSyncTab />)
     const bankLabel = await screen.findByText('Compte Courant Joint')
-    const row = bankLabel.closest('[data-slot="card"]') as HTMLElement
+    const row = bankLabel.closest('li') as HTMLElement
 
     fireEvent.click(within(row).getByRole('button', { name: 'sync.reportProblem.action' }))
     const href = screen.getByRole('link', { name: 'sync.reportProblem.openGithub' }).getAttribute('href') ?? ''

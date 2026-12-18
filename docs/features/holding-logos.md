@@ -24,7 +24,7 @@ shared `HoldingLogo` renders them in:
 - `PositionsCard` (the Accounts page's positions, under the account list since the 2026-12
   redesign; a `HoldingsCard` on the dashboard before): each portfolio line is one holding in one
   account and carries the holding's `logoUrl` / `logoUrlDark`. The ticker always starts the line
-  under the name (`AI.PA · 2 shares · PEA`), so it stays readable when the image fails. Without a
+  under the name (`AI.PA · PEA`), so it stays readable when the image fails. Without a
   mark the disc shows the account family's glyph through `HoldingLogo`'s `fallback`, as an
   account without a logo does: two initials told Amazon from Apple ("AI") badly. A euro fund has
   no issuer, so no mark is looked up and its disc holds a piggy bank.

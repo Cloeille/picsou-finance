@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
@@ -12,7 +12,16 @@ interface ConfirmDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   title: string
-  description: string
+  /**
+   * One sentence as a string; several parts (a warning, a summary, a note) as nodes, laid out
+   * one under the other, so a long explanation does not become one block of text.
+   */
+  description: ReactNode
+  /**
+   * What may be read but need not be to answer: drawn after the phrase field, so on a phone,
+   * where a long dialog scrolls, the field follows what it confirms instead of sitting below.
+   */
+  details?: ReactNode
   confirmLabel?: string
   cancelLabel?: string
   onConfirm: () => void
@@ -42,6 +51,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
+  details,
   confirmLabel,
   cancelLabel,
   onConfirm,
@@ -54,14 +64,25 @@ export function ConfirmDialog({
   const titleId = useId()
   const descriptionId = useId()
   const [typed, setTyped] = useState('')
+  // The action stays pressable before the phrase is typed: pressed, it says so under the field.
+  const [attempted, setAttempted] = useState(false)
   const [wasOpen, setWasOpen] = useState(open)
 
   // Clear any previous input each time the dialog (re)opens — adjusting state
   // during render rather than in an effect avoids a cascading-render lint error.
   if (open !== wasOpen) {
     setWasOpen(open)
-    if (open) setTyped('')
+    if (open) {
+      setTyped('')
+      setAttempted(false)
+    }
   }
+
+  // Where a keyboard is at hand the phrase field takes the focus. On a touch screen that focus would
+  // open the on-screen keyboard and scroll a long dialog to the field before its title and warning
+  // are read, so there the field waits for a tap, as the add-account search does.
+  const [coarsePointer] = useState(() => typeof window.matchMedia === 'function'
+    && window.matchMedia('(pointer: coarse)').matches)
 
   const phraseRequired = !!confirmPhrase
   const phraseMissing = phraseRequired && typed !== confirmPhrase
@@ -90,7 +111,9 @@ export function ConfirmDialog({
               <div className="flex min-w-0 flex-col gap-4">
                 <div className="flex flex-col gap-2">
                   <Heading level={2} id={titleId}>{title}</Heading>
-                  <Text color="secondary" id={descriptionId}>{description}</Text>
+                  {typeof description === 'string'
+                    ? <Text color="secondary" id={descriptionId}>{description}</Text>
+                    : <div id={descriptionId} className="flex flex-col gap-3">{description}</div>}
                 </div>
                 {phraseRequired && (
                   <TextInput
@@ -100,9 +123,13 @@ export function ConfirmDialog({
                     placeholder={confirmPhrase}
                     autoComplete="off"
                     // On the input itself: a data-autofocus passed through lands on the field's frame.
-                    hasAutoFocus
+                    hasAutoFocus={!coarsePointer}
+                    status={attempted && phraseMissing
+                      ? { type: 'error', message: t('common.confirmPhraseMismatch', { phrase: confirmPhrase }) }
+                      : undefined}
                   />
                 )}
+                {details && <div className="flex flex-col gap-3">{details}</div>}
                 {/* Announced at once: the member pressed the action and waits for its outcome. */}
                 {error && <Banner status="error" title={error} role="alert" />}
               </div>
@@ -125,9 +152,14 @@ export function ConfirmDialog({
                 <Button
                   label={confirmLabel ?? t('common.delete')}
                   variant={variant === 'destructive' ? 'destructive' : 'primary'}
-                  onClick={onConfirm}
+                  onClick={() => {
+                    if (phraseMissing) {
+                      setAttempted(true)
+                      return
+                    }
+                    onConfirm()
+                  }}
                   isLoading={loading}
-                  isDisabled={phraseMissing}
                   className="picsou-touch-hit"
                 />
               </div>

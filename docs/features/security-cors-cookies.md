@@ -26,7 +26,9 @@ preserves explicit cache policies and the stricter CSP on logos.
 the setup wizard's Security step takes effect without a container restart:
 
 1. Look up `cors.allowed-origins` in the `app_setting` table (key
-   `SetupService.KEY_CORS_ALLOWED_ORIGINS`). The wizard / admin page writes a CSV here.
+   `SetupService.KEY_CORS_ALLOWED_ORIGINS`). The wizard / admin page writes a CSV here. The
+   admin « Accès au site » card saves each address as the exact origin a browser sends (no
+   path, no trailing slash) and refuses `*` before the request; see [admin-page.md](./admin-page.md).
 2. If absent/empty, fall back to the `ALLOWED_ORIGINS` env var (`app.cors.allowed-origins`).
 3. If still empty → return `null` ⇒ **fail closed** (no cross-origin allowed).
 

@@ -21,7 +21,7 @@ Those statements add no dates to the chart. Live valuations replace any point fo
 
 - In the default **net worth** mode for `1M`, `3M` and `1Y`, `WealthCard` filters `data.netWorthHistory` client-side (`pointsInRange`) and disables the separate `useHistory` query — eliminating a redundant `/api/history` round-trip on initial load and making range switches instant without unmounting the page.
 - `useHistory` is only enabled when the chart needs data outside that 12-month net-worth window: `ALL` (1200 months), or a filtered wealth mode (`gross` / `financial`). Both `useHistory` and `usePnl` preserve previous data across range changes for the same account set (`placeholderData`) so switching ranges never flashes a skeleton or bleeds another account's values.
-- The home page no longer offers 24 hours, 7 days or the year to date: on a household's wealth they show noise. `NetWorthChart` and its `TimeRangeSelector`, intraday included, stay on an account's own page.
+- The home page no longer offers 24 hours, 7 days or the year to date: on a household's wealth they show noise. `NetWorthChart` and its `TimeRangeSelector` kept them for an account's own page until the 2026-12 redesign, which drew every curve with `ValueChart` and removed both on 2026-12-17.
 - The property card left the home page in the 2026-12 redesign: its figures sit under the Accounts page's Real estate total, asked for only when the member holds a property. `usePortfolio` reuses the shared `['accounts']` TanStack Query cache via `fetchQuery` instead of firing a duplicate `GET /api/accounts`.
 
 ### Key files
@@ -76,8 +76,8 @@ fewer than two readings in the period, no change is shown and no curve is drawn.
 ## Optional invested data
 
 `DashboardData.netWorthHistory` items have an optional `invested` field. The home curve plots
-`total` only; `NetWorthChart`, used on account pages, still draws the dashed invested line and the
-signed performance row in its tooltip when `invested` is present.
+`total` only. `NetWorthChart`, which drew the dashed invested line and the signed performance row
+on account pages, was removed on 2026-12-17.
 
 ## Technical choices
 

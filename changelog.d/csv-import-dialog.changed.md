@@ -1,1 +1,0 @@
-- **Importing a CSV file shows what it will read.** A sample of the file in a table, the reading options and the columns side by side, then the lines it skipped with their reason. A file that cannot be read says why on the drop zone.

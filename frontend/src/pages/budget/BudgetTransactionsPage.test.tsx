@@ -24,7 +24,6 @@ vi.mock('./CategorizeTab', () => ({
   CategorizeTab: ({ leading }: { leading?: ReactNode }) => <div>{leading}operations to classify</div>,
 }))
 
-vi.mock('@/hooks/use-touch-device', () => ({ useIsTouchDevice: () => false }))
 
 vi.mock('@/features/accounts/hooks', () => ({
   useAccounts: () => ({ data: [] }),

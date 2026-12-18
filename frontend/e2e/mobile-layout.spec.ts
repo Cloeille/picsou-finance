@@ -44,9 +44,21 @@ async function open(page: Page, path: string) {
 
 // Each page with the label that used to be cut, waited for since demo data arrives late.
 const PAGES = [
-  ['/settings', 'Système'],
-  ['/settings/family', 'Sélectionner'],
-  ['/analysis', 'Score de composition'],
+  // On a phone Settings is its list of sections, then each section on a page of its own.
+  ['/settings', 'Diagnostics'],
+  ['/settings?tab=appearance', 'Système'],
+  ['/settings?tab=system', 'Comptes supprimés'],
+  // Two-factor and the devices, whose buttons go under their text one to a row.
+  ['/settings?tab=security', 'Appareils connectés'],
+  // The situation's fields one to a row, and the sync times beside their remove buttons.
+  ['/settings?tab=profile', 'Épargne et investissement'],
+  ['/settings?tab=sync', 'Synchronisation bancaire quotidienne'],
+  // The keys' revoke buttons under their text, and the assistant commands that scroll sideways
+  // inside their block rather than widening the page.
+  ['/settings?tab=api', 'Applications connectées'],
+  // The sharing choices, three to a row, kept inside their card.
+  ['/settings/family', 'Choisir'],
+  ['/analysis', 'Comment la note est calculée'],
   ['/accounts/2', 'Ajouter'],
   // A property's characteristics, two to a row, and its address on one of its own.
   ['/accounts/11', 'Caractéristiques'],
@@ -57,7 +69,8 @@ const PAGES = [
   // A loan to a relative: its facts, its curve's legend, and repayment rows with their menus.
   ['/accounts/16', 'Capital restant'],
   ['/goals', 'Apport immobilier'],
-  ['/goals/1/calendar', 'Voyage au Japon'],
+  // A goal's page, its months scrolling sideways inside their card.
+  ['/goals/1', 'Mois par mois'],
 ] as const
 
 test.describe('Phone layout (360px)', () => {
@@ -71,6 +84,31 @@ test.describe('Phone layout (360px)', () => {
     })
   }
 
+  // A label ended with an ellipsis is as lost as one past the edge: a filter read « Tous les
+  // comp… », an operation's account « Compte Cou… ». The ellipsis on a control or a list row is
+  // the shape that took (text-overflow, not overflow), so this looks for it in main.
+  for (const [path, label] of [
+    ['/budget/transactions', 'Filtres'],
+    ['/budget/subscriptions', 'Récurrents'],
+    ['/budget/envelopes', 'Loisirs'],
+    ['/accounts', 'Comptes courants'],
+    ['/goals', 'Apport immobilier'],
+  ] as const) {
+    test(`no label ends in an ellipsis on ${path}`, async ({ page }) => {
+      await open(page, path)
+      await expect(page.getByRole('main').getByText(label).first()).toBeVisible()
+      const cut = await page.getByRole('main').evaluate((main) =>
+        [...main.querySelectorAll<HTMLElement>('*')]
+          .filter((el) => {
+            const box = el.getBoundingClientRect()
+            return box.width > 1 && getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1
+          })
+          .map((el) => el.innerText.trim().slice(0, 40)),
+      )
+      expect(cut).toEqual([])
+    })
+  }
+
   test('goal names are shown in full, not cut with an ellipsis', async ({ page }) => {
     const isCut = (el: HTMLElement) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1
     await open(page, '/goals')
@@ -79,16 +117,16 @@ test.describe('Phone layout (360px)', () => {
       await expect(title).toBeVisible()
       expect(await title.evaluate(isCut)).toBe(false)
     }
-    await open(page, '/goals/1/calendar')
+    await open(page, '/goals/1')
     const heading = page.getByRole('heading', { level: 1 })
     await expect(heading).toHaveText(/Voyage au Japon/)
     expect(await heading.evaluate(isCut)).toBe(false)
   })
 
   test('every language of the settings switch is on screen', async ({ page }) => {
-    await open(page, '/settings')
+    await open(page, '/settings?tab=appearance')
     for (const code of ['FR', 'EN', 'DE', 'ES']) {
-      await expect(page.getByRole('main').getByRole('button', { name: code, exact: true })).toBeInViewport({ ratio: 1 })
+      await expect(page.getByRole('main').getByRole('radio', { name: code, exact: true })).toBeInViewport({ ratio: 1 })
     }
   })
 
@@ -171,7 +209,17 @@ test.describe('Phone layout (360px)', () => {
     })
   }
 
-  test('keyboard-focused Button, Switch, NativeSelect, and Input render the global focus outline', async ({ page }) => {
+  test('keyboard-focused Button, Switch, Selector, and date range show a focus ring', async ({ page }) => {
+    // The width of the ring a field's frame draws around its focused control, 0 while none shows.
+    // The ring is an inset shadow that eases in over 125 ms, hence the polling callers.
+    const insetRing = (locator: Locator, frame: string) =>
+      locator.evaluate((el, frameSelector) => {
+        const style = getComputedStyle(el.closest(frameSelector)!)
+        const spread = /0px 0px 0px (\d+(?:\.\d+)?)px inset/.exec(style.boxShadow)
+        const visible = spread != null && !style.boxShadow.startsWith('rgba(0, 0, 0, 0)')
+        return el.matches(':focus-visible') && visible ? parseFloat(spread[1]!) : 0
+      }, frame)
+
     const readOutline = async (locator: ReturnType<Page['locator']>) => {
       await expect(locator).toBeVisible()
       await locator.focus()
@@ -185,22 +233,38 @@ test.describe('Phone layout (360px)', () => {
       })
     }
 
+    // The Budget settings' Switch and Selector are Astryx's: the focus lands on a control that is
+    // invisible (the Switch's checkbox) or unringed (the Selector's button), and Astryx draws the
+    // ring on the element around it. That ring is what must show, held to the same 2px.
     await open(page, '/settings?tab=budget')
-    for (const slot of ['switch', 'select-trigger'] as const) {
-      const state = await readOutline(page.getByRole('main').locator(`[data-slot="${slot}"]:not([disabled])`).first())
-      expect(state.focusVisible, `${slot} should match :focus-visible`).toBe(true)
-      expect(state.outlineStyle, `${slot} outlineStyle`).not.toBe('none')
-      expect(state.outlineWidth, `${slot} outlineWidth`).toBeGreaterThanOrEqual(2)
-    }
+    const main = page.getByRole('main')
+    const toggle = main.getByRole('switch').first()
+    await toggle.focus()
+    const switchRing = await toggle.evaluate((el) => {
+      const track = getComputedStyle(el.parentElement!.querySelector('.astryx-switch')!)
+      return {
+        focusVisible: el.matches(':focus-visible'),
+        outlineStyle: track.outlineStyle,
+        outlineWidth: parseFloat(track.outlineWidth),
+      }
+    })
+    expect(switchRing.focusVisible, 'switch should match :focus-visible').toBe(true)
+    expect(switchRing.outlineStyle, 'switch track outlineStyle').not.toBe('none')
+    expect(switchRing.outlineWidth, 'switch track outlineWidth').toBeGreaterThanOrEqual(2)
 
-    // The page's own inputs are the bounds of a chosen range; the search is an Astryx field, which
-    // draws its focus on its frame (see design-guardrails.test.ts).
+    const selector = main.getByRole('combobox').first()
+    await selector.focus()
+    await expect.poll(() => insetRing(selector, '.astryx-selector')).toBeGreaterThanOrEqual(2)
+
+    // A chosen range of dates is an Astryx DateRangeInput: its button takes the focus and the frame
+    // around it draws the ring, the same inset shadow as the Selector's. Tab from the period choice
+    // reaches it the way a keyboard user does.
     await open(page, '/budget/transactions')
     await page.getByRole('main').getByRole('radio', { name: 'Dates' }).click()
-    const inputState = await readOutline(page.getByRole('main').locator('[data-slot="input"]:not([disabled])').first())
-    expect(inputState.focusVisible, 'input should match :focus-visible').toBe(true)
-    expect(inputState.outlineStyle, 'input outlineStyle').not.toBe('none')
-    expect(inputState.outlineWidth, 'input outlineWidth').toBeGreaterThanOrEqual(2)
+    await page.keyboard.press('Tab')
+    const range = page.getByRole('main').getByRole('button', { name: /^Dates des opérations/ })
+    await expect(range).toBeFocused()
+    await expect.poll(() => insetRing(range, '.astryx-date-range-input')).toBeGreaterThanOrEqual(2)
 
     // The page's main action, an Astryx Button: Astryx draws its own ring, held to the same 2px.
     await open(page, '/accounts')

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
-import { DateInput } from '@astryxdesign/core/DateInput'
+import { DateField } from '@/components/shared/DateField'
 import { Field } from '@astryxdesign/core/Field'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
@@ -262,7 +262,7 @@ export function PropertyCostFields({ draft, onChange, errors, withRent = false }
     <div className="flex flex-col gap-2">
       <div className="grid gap-4 sm:grid-cols-2">
         {amount('purchasePrice', t('property.form.purchasePrice'), false)}
-        <DateInput
+        <DateField
           label={t('property.form.purchaseDate')}
           value={(draft.purchaseDate || undefined) as ISODateString | undefined}
           onChange={(value) => onChange({ purchaseDate: value ?? '' })}

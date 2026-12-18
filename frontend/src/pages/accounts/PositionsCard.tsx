@@ -91,6 +91,7 @@ export function PositionsCard({ accountIds }: PositionsCardProps) {
   return (
     <Card padding={5}>
       <List
+        className="picsou-list-ends-card"
         density="compact"
         edge="outset"
         hasDividers
@@ -164,8 +165,10 @@ function PositionMark({ line, name }: { line: PortfolioLine; name: string }) {
 }
 
 /**
- * One line: its mark, its name, what and where it is ("NVDA · 10 shares · PEA", "0.032 BTC · Wallet"), its
- * value and, under it, its gain. A euro fund has no ticker, quantity or detail sheet.
+ * One line: its mark, its name, what and where it is in two words ("NVDA · PEA", "0.032 BTC ·
+ * Wallet"), its value and, under it, its gain. A share's count made a third word, and a run of
+ * three read as a chain: it is in the position's sheet. A coin's count is its name in its own
+ * unit, so it stays. A euro fund has no ticker, quantity or detail sheet.
  */
 function PositionRow({ line, onOpen }: { line: PortfolioLine; onOpen?: (line: PortfolioLine) => void }) {
   const { t } = useTranslation()
@@ -175,8 +178,7 @@ function PositionRow({ line, onOpen }: { line: PortfolioLine; onOpen?: (line: Po
   // A coin is counted in its own unit ("0,032 BTC"); "0,032 shares" of Bitcoin meant nothing.
   const inCoins = ASSET_GROUP_OF[line.accountType] === 'CRYPTO' && line.ticker != null
   const what = [
-    inCoins || line.isCash ? null : line.ticker,
-    quantity && (inCoins ? `${quantity} ${line.ticker}` : `${quantity} ${t('dashboard.shares')}`),
+    line.isCash ? null : inCoins ? quantity && `${quantity} ${line.ticker}` : line.ticker,
     line.accountName,
   ]
     .filter(Boolean)

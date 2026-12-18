@@ -1,1 +1,0 @@
-- **A property's description no longer fails on a room count with decimals.** The rooms, bedrooms, floors, garages and parking spaces now ask for a whole number before saving, as the server does. Picking a suggested address no longer writes the postcode and town twice, and editing a property whose type Picsou could not read keeps that type until another one is chosen.

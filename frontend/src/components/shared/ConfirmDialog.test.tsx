@@ -54,16 +54,45 @@ describe('ConfirmDialog', () => {
     const action = screen.getByRole('button', { name: 'common.delete' })
     await waitFor(() => expect(field).toHaveFocus())
 
-    expect(action).toHaveAttribute('aria-disabled', 'true')
-    fireEvent.click(action)
-    expect(onConfirm).not.toHaveBeenCalled()
-
-    fireEvent.change(field, { target: { value: 'savings' } })
-    expect(action).toHaveAttribute('aria-disabled', 'true')
-    fireEvent.change(field, { target: { value: 'Savings' } })
+    // Never greyed out: pressed early, it says what is missing under the field.
     expect(action).not.toHaveAttribute('aria-disabled')
     fireEvent.click(action)
+    expect(onConfirm).not.toHaveBeenCalled()
+    expect(screen.getAllByText(/^common\.confirmPhraseMismatch/).length).toBeGreaterThan(0)
+
+    fireEvent.change(field, { target: { value: 'savings' } })
+    fireEvent.click(action)
+    expect(onConfirm).not.toHaveBeenCalled()
+    fireEvent.change(field, { target: { value: 'Savings' } })
+    // Astryx keeps a status it announced in its live region, so the field itself is asked.
+    expect(field).not.toHaveAttribute('aria-invalid', 'true')
+    fireEvent.click(action)
     expect(onConfirm).toHaveBeenCalledOnce()
+  })
+
+  it('leaves the phrase field for a tap on a touch screen, so the dialog is read first', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(pointer: coarse)', media: query,
+      addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {},
+    }))
+    try {
+      renderDialog({ confirmPhrase: 'Savings' })
+      const field = screen.getByRole('textbox', { name: 'common.confirmTypePrompt Savings' })
+      // Give a focus move the time to happen, then check it did not land on the field.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(field).not.toHaveFocus()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('draws the details after the phrase field, outside the description', () => {
+    renderDialog({ confirmPhrase: 'Savings', details: <p>Rows kept aside stay as they are.</p> })
+    const dialog = screen.getByRole('alertdialog')
+    const field = screen.getByRole('textbox', { name: 'common.confirmTypePrompt Savings' })
+    const details = within(dialog).getByText('Rows kept aside stay as they are.')
+    expect(field.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(dialog).toHaveAccessibleDescription('Its history goes for good.')
   })
 
   it('starts the phrase over each time it opens', () => {

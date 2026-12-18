@@ -32,6 +32,17 @@ export const HOUSEHOLD_NAV_ITEMS = [
 /** The phone's tab bar: the four daily destinations. The rest is one tap away in its menu. */
 export const TAB_BAR_ITEMS = NAV_ITEMS.slice(0, 4)
 
+/**
+ * The pages the phone's More menu leads to: the destinations past the tab bar, the household
+ * group, and Administration from the account menu. An address none of them holds, such as an
+ * error page, lights neither a tab nor More.
+ */
+export const MORE_MENU_ITEMS: readonly Pick<NavEntry, 'path'>[] = [
+  ...NAV_ITEMS.slice(4),
+  ...HOUSEHOLD_NAV_ITEMS,
+  { path: '/admin' },
+]
+
 /** Whether `pathname` is inside `entry`, nested pages included. The home page matches itself only. */
 export function isNavActive(entry: Pick<NavEntry, 'path' | 'nested'>, pathname: string): boolean {
   if (entry.path === '/') return pathname === '/'

@@ -1,6 +1,6 @@
 # Feature: Member profile (personal and fiscal context)
 
-> Last updated: 2026-08-19
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -104,8 +104,8 @@ tooltip therefore quotes the definition rather than presenting the comparison as
 | Target retirement age | `target_retirement_age` | `SMALLINT`, 40–90 |
 | Risk profile | `risk_profile` | `PRUDENT` / `BALANCED` / `DYNAMIC` / `AGGRESSIVE` — stated, never inferred |
 
-The tax rate is offered as the five French brackets rather than a free field, but the column is
-numeric and permissive: the list is the shortcut for the members it fits, not the schema.
+The tax rate is a free numeric field, as is the column: brackets differ from one country to the
+next, and a list of the French ones would have fitted only some members.
 
 The risk profile is deliberately *stated*. What someone actually holds is already measurable from
 their accounts; the gap between that and what they say they want is the interesting figure, and it
@@ -123,8 +123,10 @@ only exists if the two are recorded apart.
 
 **Frontend**
 - `features/profile/{api,hooks}.ts` — `useMemberProfile`, `useSaveMemberProfile`, key `['me','profile']`
-- `pages/settings/sections/ProfileSection.tsx` — the form
-- `pages/settings/SettingsPage.tsx` — the `SectionCard` it sits in
+- `pages/settings/sections/ProfileSection.tsx` — the form, in Astryx fields two to a row once the
+  card has the room; household and risk profile are selectors that can be cleared back to "Not
+  set", and its one Save wakes only when a figure, read back as a number, differs from the stored one
+- `pages/settings/SettingsPage.tsx` — the card it sits in, in Settings → Profile, titled "Your situation" with what each figure feeds ([settings-page.md](./settings-page.md))
 - `demo/data/profile.ts`, `demo/index.ts` — the mock and its `GET`/`PUT` handlers
 
 ## Technical choices
@@ -159,7 +161,7 @@ only exists if the two are recorded apart.
 - **The savings rate divides by net, never gross.** If a future caller reaches for
   `annualGrossIncome / 12` because it is the field that is filled in, it will report a rate about
   a quarter too low against a benchmark that is measured on net.
-- **Income and savings capacity are amounts.** They appear only inside `NumericInput`, which
+- **Income and savings capacity are amounts.** They appear only inside `NumericField`, which
   privacy mode exempts. Anything rendering them outside a form must go through `CurrencyDisplay`
   or `money-guard.test.ts` fails the build — see [`privacy-mode.md`](./privacy-mode.md).
 - **The demo handler derives `age` and `monthlyNetIncome` itself.** The real backend computes them;
@@ -178,6 +180,9 @@ only exists if the two are recorded apart.
   carried through without ever feeding it
 - `MeProfileControllerTest` — both verbs take the member id from `UserContext`
 - `SchemaMappingValidationTest` — the entity matches what V90 creates, against real PostgreSQL
+- `ProfileSection.test.tsx` — in four notations, the seed reads back as the stored figures (Save
+  stays asleep), a change saves with every other figure as it was, an unstated field saves as null,
+  and a failed save says so under the form
 - `locales-parity.test.ts` — `settings.profile.*` present in all four locales
 
 ## Links

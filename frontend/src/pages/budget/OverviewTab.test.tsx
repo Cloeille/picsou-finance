@@ -121,7 +121,8 @@ describe('OverviewTab amount left', () => {
     expect(fact('expense')).toHaveTextContent('-2176')
     expect(fact('saved')).toHaveTextContent('-850')
     expect(fact('upcoming')).toHaveTextContent('+1950')
-    expect(fact('upcoming')).toHaveTextContent(`budget.outlook.upcomingCount 2 ${formatLocalDate(END)}`)
+    // Each part is a label and its amount: the dues themselves are listed in their own card.
+    expect(fact('upcoming')).toHaveTextContent(/^budget\.outlook\.upcoming\+1950/)
     // Nothing went to accounts Picsou does not see: no line says so.
     expect(fact('sentOut')).toBeNull()
     // 3200 − 2176 − 850 + 1950.
@@ -223,8 +224,8 @@ describe('OverviewTab envelopes', () => {
     expect(text.indexOf('Logement')).toBeLessThan(text.indexOf('Courses'))
     // Past the limit, the bar is full rather than drawn beyond its track.
     expect(screen.getByRole('progressbar', { name: 'Loisirs' })).toHaveAttribute('aria-valuenow', '100')
-    expect(screen.getByText(/^budget\.overview\.envelopeOver 25/)).toBeInTheDocument()
-    expect(screen.getByText(/^budget\.overview\.envelopeLeft 50/)).toBeInTheDocument()
+    expect(screen.getByText(/^budget\.envelope\.over 25/)).toBeInTheDocument()
+    expect(screen.getByText(/^budget\.envelope\.left 50/)).toBeInTheDocument()
   })
 
   it('says when there is no envelope yet', () => {

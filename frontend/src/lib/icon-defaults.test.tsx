@@ -14,6 +14,17 @@ describe('ICON_DEFAULTS', () => {
     expect(container.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
   })
 
+  it('draws a glyph given no size of its own at the size of its text', () => {
+    // Without a width the svg filled its box: the home's to-do icons drew at 32 px in their circle.
+    const { container } = render(
+      <IconContext.Provider value={ICON_DEFAULTS}>
+        <TrendUp />
+      </IconContext.Provider>,
+    )
+    expect(container.querySelector('svg')).toHaveAttribute('width', '1em')
+    expect(container.querySelector('svg')).toHaveAttribute('height', '1em')
+  })
+
   it('lets an icon that must be announced opt back in', () => {
     const { container } = render(
       <IconContext.Provider value={ICON_DEFAULTS}>

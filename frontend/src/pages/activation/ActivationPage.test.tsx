@@ -68,6 +68,9 @@ function untranslatedCopy(root: HTMLElement): string[] {
   const found: string[] = []
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    // Astryx's page-wide live region repeats field messages the page already shows (and checks
+    // here), and it keeps those of earlier tests, since it lives on document.body.
+    if (node.parentElement?.closest('[data-astryx-live-region]')) continue
     const text = node.textContent?.trim() ?? ''
     if (text && !translated.test(text)) found.push(text)
   }
@@ -110,14 +113,16 @@ describe('ActivationPage', () => {
     expect(getInfo).toHaveBeenCalledTimes(2)
   })
 
-  it('keeps Activate with the provider disabled until the acknowledgement is ticked', async () => {
+  it('asks for the acknowledgement under its box when Activate with the provider is pressed without it', async () => {
     getInfo.mockResolvedValue(SSO_ON)
     renderPage()
 
     const ssoButton = await screen.findByRole('button', { name: 'Activate with Zitadel' })
     fireEvent.click(ssoButton)
 
-    expect(ssoButton).toBeDisabled()
+    expect(screen.getByLabelText(en.activation.acknowledge)).toHaveAccessibleDescription(
+      expect.stringContaining(en.activation.errors.acknowledgeRequired),
+    )
     expect(submitSsoStart).not.toHaveBeenCalled()
   })
 
@@ -133,17 +138,36 @@ describe('ActivationPage', () => {
     expect(submitSsoStart).toHaveBeenCalledWith({ intent: 'activate', token: 'tok-123', ack: true })
   })
 
-  it('disables Activate with the provider again when the acknowledgement is unticked', async () => {
+  it('stops the SSO activation again when the acknowledgement is unticked', async () => {
     getInfo.mockResolvedValue(SSO_ON)
     renderPage()
     const ssoButton = await screen.findByRole('button', { name: 'Activate with Zitadel' })
     const acknowledgement = screen.getByLabelText(en.activation.acknowledge)
     fireEvent.click(acknowledgement)
-    expect(ssoButton).toBeEnabled()
-
     fireEvent.click(acknowledgement)
 
-    expect(ssoButton).toBeDisabled()
+    fireEvent.click(ssoButton)
+
+    expect(submitSsoStart).not.toHaveBeenCalled()
+    expect(acknowledgement).toHaveAccessibleDescription(expect.stringContaining(en.activation.errors.acknowledgeRequired))
+  })
+
+  it('says under each field what keeps the password activation from starting', async () => {
+    getInfo.mockResolvedValue({ enabled: false, providerName: 'SSO' })
+    renderPage()
+    fireEvent.click(screen.getByLabelText(en.activation.acknowledge))
+    const password = screen.getByLabelText(en.activation.password)
+    const confirm = screen.getByLabelText(en.activation.confirmPassword)
+
+    fireEvent.change(password, { target: { value: 'short' } })
+    fireEvent.click(screen.getByRole('button', { name: en.activation.submit }))
+    expect(password).toHaveAccessibleDescription(expect.stringContaining(en.activation.errors.passwordTooShort))
+
+    fireEvent.change(password, { target: { value: 'correct-horse-1' } })
+    fireEvent.change(confirm, { target: { value: 'correct-horse-2' } })
+    fireEvent.click(screen.getByRole('button', { name: en.activation.submit }))
+    expect(confirm).toHaveAccessibleDescription(expect.stringContaining(en.activation.errors.passwordMismatch))
+    expect(activate).not.toHaveBeenCalled()
   })
 
   it('offers only the password when SSO is off on the instance', async () => {
@@ -162,8 +186,9 @@ describe('ActivationPage', () => {
     getInfo.mockResolvedValue(SSO_ON)
     renderPage(`/activate/tok-123?ssoError=${code}`)
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(message)
+    // Found by its text: Astryx keeps an empty live region with the alert role in the page.
+    const alert = (await screen.findByText(message)).closest('[role="alert"]')
+    expect(alert).not.toBeNull()
     expect(alert).not.toHaveTextContent(code)
   })
 
@@ -181,7 +206,7 @@ describe('ActivationPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: en.activation.submit }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(en.activation.errors.failed)
+    expect((await screen.findByText(en.activation.errors.failed)).closest('[role="alert"]')).not.toBeNull()
     expect(activate).toHaveBeenCalledWith('tok-123', 'correct-horse-1', true)
   })
 
