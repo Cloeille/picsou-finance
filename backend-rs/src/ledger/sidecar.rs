@@ -749,11 +749,11 @@ impl SidecarBank {
             SidecarBank::Cic => &[
                 (
                     InvalidCredentials,
-                    "CIC rejected the customer number or password",
+                    "CIC rejected the customer number or password, or locked the access",
                 ),
                 (
                     ActionRequired,
-                    "CIC needs you to log in on their website once and complete the pending step, then retry",
+                    "CIC refused the login without a reason Picsou can read, or needs a step on their website (terms to accept, contact details). Log in there once to see why, then retry",
                 ),
                 (
                     MfaTypeUnsupported,
@@ -782,11 +782,11 @@ impl SidecarBank {
             SidecarBank::Cmes => &[
                 (
                     InvalidCredentials,
-                    "Crédit Mutuel Épargne Salariale rejected the login or password",
+                    "Crédit Mutuel Épargne Salariale rejected the login or password, or locked the access",
                 ),
                 (
                     ActionRequired,
-                    "Crédit Mutuel Épargne Salariale needs you to log in on their website once and complete the pending step, then retry",
+                    "Crédit Mutuel Épargne Salariale refused the login without a reason Picsou can read, or needs a step on their website (terms to accept, contact details). Log in there once to see why, then retry",
                 ),
                 (
                     MfaTypeUnsupported,
