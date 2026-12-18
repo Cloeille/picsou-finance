@@ -18,7 +18,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 from typing import Literal
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from fastapi import HTTPException
 from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, upstream_unavailable
@@ -35,6 +35,7 @@ from playwright.async_api import (
 
 from fortuneo_parser import (
     PortfolioFormatError,
+    BALANCE_ONLY_TYPES,
     PRODUCT_TYPE_TO_PORTFOLIO_SEGMENT,
     decimal_value,
     extract_accounts_from_equipment,
@@ -47,6 +48,7 @@ from fortuneo_parser import (
     parse_securities_history,
     parse_securities_referential,
     parse_legacy_account_ids,
+    parse_life_insurance_positions,
     parse_portfolio_positions,
     parse_portfolio_summary,
 )
@@ -414,10 +416,12 @@ class AccountPayload(BaseModel):
 
     externalId: str = Field(min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=200)
-    type: Literal["PEA", "COMPTE_TITRES", "CHECKING", "SAVINGS"]
+    type: Literal["PEA", "COMPTE_TITRES", "CHECKING", "SAVINGS", "ASSURANCE_VIE", "PER"]
     balanceEur: Decimal
-    cashBalance: Decimal
-    positions: list[PositionPayload]
+    # None only for the balance-only products (life insurance, PER): they have no cash leg.
+    cashBalance: Decimal | None
+    # None when holdings were not read (PER, or life-insurance fallback): preserves stored lines.
+    positions: list[PositionPayload] | None
     transactions: list[TransactionPayload] = Field(default_factory=list)
     snapshotComplete: Literal[True]
 
@@ -1603,6 +1607,10 @@ async def _transactions_for_account(
     securities_ledger: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Select the only transaction source that can answer for this product."""
+    if account["type"] in BALANCE_ONLY_TYPES:
+        # No ledger source is established for a life insurance or a PER, and an
+        # empty list leaves existing rows alone on the backend side.
+        return []
     if account["type"] in ("PEA", "COMPTE_TITRES"):
         return securities_ledger
     return await _fetch_transactions(page, api_key, account["webId"], account["type"])
@@ -1646,6 +1654,63 @@ def _portfolio_snapshot(html: str) -> dict[str, Any] | None:
         "securitiesEur": securities,
         "totalEur": account_total,
     }
+
+
+# Matches the backend's own check, so positions it would reject are never sent.
+LIFE_INSURANCE_RECONCILE_TOLERANCE_EUR = Decimal("0.05")
+LIFE_INSURANCE_URL_TEMPLATE = (
+    f"{BASE_URL}/mon-espace/patrimoine/assurance-vie/{{web_id}}/valorisation"
+)
+
+
+async def _fetch_life_insurance_positions(
+    context: BrowserContext, web_id: str, balance: Decimal
+) -> list[dict[str, Any]] | None:
+    """Read a life insurance's funds from its valuation page on mabanque.fortuneo.fr.
+
+    Returns None when funds cannot be read or reconciled, so the backend keeps
+    any previously imported holdings intact instead of clearing them.
+    """
+    if not web_id or any(ch in web_id for ch in "/\\?#") or ".." in web_id:
+        return None
+    url = LIFE_INSURANCE_URL_TEMPLATE.format(web_id=quote(web_id, safe=""))
+    av_page: Page | None = None
+    try:
+        av_page = await context.new_page()
+        await av_page.goto(url, wait_until="domcontentloaded", timeout=LEGACY_PAGE_TIMEOUT_MS)
+        try:
+            await av_page.locator("table").first.wait_for(
+                state="attached", timeout=PORTFOLIO_RENDER_TIMEOUT_MS
+            )
+        except PlaywrightError:
+            pass
+        try:
+            await av_page.wait_for_load_state("networkidle", timeout=10_000)
+        except PlaywrightError:
+            pass
+        html = await av_page.content()
+        if _is_login_page(html):
+            log.warning("Fortuneo life insurance page was bounced to the login form")
+            return None
+        positions = parse_life_insurance_positions(html)
+    except (PlaywrightError, PortfolioFormatError, HTTPException):
+        log.warning("Fortuneo life insurance positions unavailable", exc_info=True)
+        return None
+    finally:
+        if av_page is not None:
+            try:
+                await asyncio.wait_for(av_page.close(), timeout=5.0)
+            except (PlaywrightError, TimeoutError):
+                log.warning("Fortuneo life insurance page close failed", exc_info=True)
+    total = sum((p["currentValueEur"] for p in positions), start=Decimal("0"))
+    if not positions or abs(total - balance) > LIFE_INSURANCE_RECONCILE_TOLERANCE_EUR:
+        log.warning(
+            "Fortuneo life insurance funds do not match the contract balance "
+            "(positions=%s); keeping a balance-only account",
+            len(positions),
+        )
+        return None
+    return positions
 
 
 async def _fetch_positions(page: Page, segment: str, legacy_ca: str) -> dict[str, Any]:
@@ -1763,7 +1828,7 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
             if not account["webId"]:
                 raise HTTPException(status_code=502, detail="INVALID_DATA")
 
-            positions: list[dict[str, Any]] = []
+            positions: list[dict[str, Any]] | None = []
             securities_ledger: list[dict[str, Any]] = []
             if account["type"] in ("PEA", "COMPTE_TITRES"):
                 segment = PRODUCT_TYPE_TO_PORTFOLIO_SEGMENT.get(account["productType"])
@@ -1807,7 +1872,14 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
                         "portfolio page; using the portfolio page"
                     )
 
-            if account["cashBalance"] is None:
+            if account["type"] == "ASSURANCE_VIE":
+                positions = await _fetch_life_insurance_positions(
+                    context, account["webId"], account["balanceEur"]
+                )
+            elif account["type"] in BALANCE_ONLY_TYPES:
+                positions = None
+
+            if account["cashBalance"] is None and account["type"] not in BALANCE_ONLY_TYPES:
                 raise HTTPException(status_code=502, detail="PORTFOLIO_INCOMPLETE")
 
             # Securities accounts use the legacy ledger because the transaction
