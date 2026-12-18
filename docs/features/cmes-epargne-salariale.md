@@ -1,6 +1,6 @@
 # Feature: Crédit Mutuel / CIC Épargne Salariale sync
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-18
 
 ## Context
 
@@ -115,9 +115,12 @@ Both sites' plans keep the `cmes_` ids and the `Crédit Mutuel Épargne Salarial
 platform and its operator are the same, and a member still has one CMES login. A member who moves
 that login to the other site keeps the account of a plan whose label is the same on both (the id
 comes from the label alone); the first site's other plans close at zero on the next sync, as
-unlisted plans. A rejected password clears the credentials, and with them the stored site: a new
-login at CIC after that does not replay the old session's remembered-device cookie, and asks for
-the second factor again. The CIC connector behaves the same.
+unlisted plans. A rejected stored password clears the credentials, and with them the stored site:
+the saved session is then replayed by no later login, at either site, and the next login asks for
+the second factor again.
+
+Disconnect CIC Épargne Salariale savers before downgrading to a version without CIC support: it
+would renew their sessions at Crédit Mutuel with their CIC credentials.
 
 `CmesSyncService` follows `AmundiSyncService` for the import and `BoursoSyncService` for the
 session: credentials are stored encrypted (`sidecar_session.encrypted_credentials`, added to `cmes_session` by V117 and moved by V142), and a

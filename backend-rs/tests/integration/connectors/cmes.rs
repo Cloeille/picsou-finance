@@ -1267,3 +1267,65 @@ async fn an_unknown_site_is_refused_before_the_login_budget_and_the_sidecar() {
     assert_ne!(valid.status, 429, "{}", valid.text());
     assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
 }
+
+/// What a Crédit Mutuel login sends as `sessionState` after the unattended renewal of a session
+/// stored with `credentials` was refused for a wrong password.
+async fn replayed_after_rejected_renewal(credentials: Value) -> Option<Value> {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/positions"))
+        .respond_with(
+            ResponseTemplate::new(401).set_body_json(json!({ "detail": "SESSION_EXPIRED" })),
+        )
+        .mount(&sidecar)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/initiate"))
+        .and(body_partial_json(json!({ "unattended": true })))
+        .respond_with(
+            ResponseTemplate::new(401).set_body_json(json!({ "detail": "INVALID_CREDENTIALS" })),
+        )
+        .with_priority(1)
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({ "processId": "p-1", "mfaRequired": true, "mfaType": "APP_PUSH" }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_credentials(&app, member_id, "state-1", credentials).await;
+
+    assert_eq!(client.post("/api/cmes/sync").send().await.status, 202);
+    settle(&app).await;
+    let status = client.get("/api/cmes/status").send().await.json();
+    assert_eq!(status["lastSyncError"], "INVALID_CREDENTIALS");
+
+    let initiated = client
+        .post("/api/cmes/auth/initiate")
+        .json(&json!({ "login": "jdoe", "password": "secret", "bank": "CREDIT_MUTUEL" }))
+        .send()
+        .await;
+    assert_eq!(initiated.status, 200, "{}", initiated.text());
+    let requests = sidecar.received_requests().await.expect("recorded");
+    let body: Value = serde_json::from_slice(&requests.last().unwrap().body).unwrap();
+    assert!(body.get("unattended").is_none());
+    body.get("sessionState").cloned()
+}
+
+/// A rejected password takes the stored site with it, so the session left behind belongs to no
+/// site any more and is never replayed, neither at Crédit Mutuel nor after a CIC login.
+#[tokio::test]
+async fn a_session_whose_stored_password_was_rejected_is_not_replayed() {
+    let cic = json!({ "login": "jdoe", "password": "secret", "bank": CIC });
+    assert_eq!(replayed_after_rejected_renewal(cic).await, None, "CIC");
+    let credit_mutuel = json!({ "login": "jdoe", "password": "secret" });
+    assert_eq!(
+        replayed_after_rejected_renewal(credit_mutuel).await,
+        None,
+        "Crédit Mutuel"
+    );
+}

@@ -393,12 +393,14 @@ fn require_generation(state: &AppState, member_id: i64, generation: u64) -> Resu
 }
 
 /// The stored session, even an expired one: only its remembered-device cookie is reused. A
-/// session of the other site is not replayed: its cookies mean nothing there.
+/// session of the other site is not replayed: its cookies mean nothing there. Nor is one whose
+/// rejected password was cleared, since its site went with it.
 async fn previous_plain_state(state: &AppState, member_id: i64, site: Site) -> Option<String> {
     let stored = session::find(&state.db, BANK, member_id)
         .await
         .ok()
         .flatten()
+        .filter(|stored| stored.encrypted_credentials.is_some())
         .filter(|stored| Site::of_session(state, stored) == Some(site))?;
     match state.crypto.decrypt(&stored.session_state) {
         Ok(plain) => Some(plain),
