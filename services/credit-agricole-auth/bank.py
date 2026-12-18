@@ -750,20 +750,16 @@ async def read_accounts(session_state: str) -> dict:
             # The anonymous answer (a fresh OAuth state): the session is over.
             raise fail(401, "SESSION_EXPIRED", "security_user_anonymous")
 
-        # Read only: the interstitials are the member's to finish (never POST */done).
-        resp = await _optional_get(client, "interstitials", "interstitials/post_authentication_journey_sequence", until)
-        action = accounts.action_required(parse_json(resp.content) if resp is not None else None)
-
         families: dict[str, list[dict]] = {}
         # Only a family that listed every account lets the backend close its missing ones.
         listed: set[str] = set()
-        for family in accounts.SYNTHESIS_FAMILIES:
-            required = family in accounts.IMPORTED_FAMILIES
+
+        async def read_family(family: str, required: bool) -> None:
             path = f"synthesis/contract/data?code_grande_famille={family}"
             resp = await (_ec_get(client, "synthesis", path, until) if required
                           else _optional_get(client, f"family {family}", path, until))
             if resp is None:
-                continue
+                return
             try:
                 if resp.status_code != 200:
                     raise accounts.FormatError("synthesis_status")
@@ -776,6 +772,16 @@ async def read_accounts(session_state: str) -> dict:
                                step=family, http_status=resp.status_code) from None
                 # A family read only to list its products: the balances are never lost for it.
                 log.warning("Crédit Agricole family %s unreadable (%s, status=%s)", family, exc.field, resp.status_code)
+
+        # The balances first: the optional reads (the interstitials, then the families only listed) get what is
+        # left, so a slow one never costs them.
+        for family in accounts.IMPORTED_FAMILIES:
+            await read_family(family, required=True)
+        # Read only: the interstitials are the member's to finish (never POST */done).
+        resp = await _optional_get(client, "interstitials", "interstitials/post_authentication_journey_sequence", until)
+        action = accounts.action_required(parse_json(resp.content) if resp is not None else None)
+        for family in accounts.LISTED_FAMILIES:
+            await read_family(family, required=False)
         found, unsupported = accounts.rows(families)
         complete_families = accounts.complete_families(listed, unsupported)
         listing_complete = len(complete_families) == len(accounts.IMPORTED_FAMILIES)

@@ -763,9 +763,10 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
             503, headers=[("set-cookie", "XSRF-TOKEN=ec-xsrf-0001; Path=/")])}
         response = await self.client.post("/accounts", json={"sessionState": session})
         self.assertEqual(response.status_code, 200, response.text)
-        comptes = [c for c in self.bank.paths("/bff/api/synthesis/contract/data")
-                   if c[3]["code_grande_famille"] == ["COMPTES"]][-1]
-        self.assertEqual(comptes[4]["x-xsrf-token"], "ec-xsrf-0001")
+        # The interstitials come after the balances: the reads after them are the families only listed.
+        credits = [c for c in self.bank.paths("/bff/api/synthesis/contract/data")
+                   if c[3]["code_grande_famille"] == ["CREDITS"]][-1]
+        self.assertEqual(credits[4]["x-xsrf-token"], "ec-xsrf-0001")
         self.assertIn(("XSRF-TOKEN", "ec-xsrf-0001"), self.cookies(response.json()["sessionState"]))
 
 
@@ -781,6 +782,17 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         names = [name for name, _ in self.cookies(response.json()["sessionState"])]
         self.assertNotIn("BROKEN", names)
         self.assertNotIn("SESSION_REFRESH", names)
+
+
+    async def test_a_slow_interstitials_read_never_costs_the_balances(self):
+        session = await self.session()
+        self.slow = {"/bff/api/synthesis/contract/data#COMPTES": 1.5, "/bff/api/synthesis/contract/data#EPARGNE": 1.5,
+                     "/bff/api/interstitials/post_authentication_journey_sequence": 30}
+        with patch.object(bank, "ACCOUNTS_SECONDS", 4):
+            response = await self.client.post("/accounts", json={"sessionState": session})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([a["kind"] for a in response.json()["accounts"]], ["CURRENT_ACCOUNT", "LIVRET_A"])
+        self.assertIsNone(response.json()["actionRequired"])
 
 
 if __name__ == "__main__":

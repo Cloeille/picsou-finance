@@ -13,8 +13,8 @@ balances of the current account (`00001`) and the Livret A (`00371`). Nothing in
 
 The sidecar (`services/credit-agricole-auth`, on the `sidecar-python` base) speaks plain JSON to CA-Connect for
 the login and to the customer space for the data. `/initiate` reaches the keypad, `/keypad` sends the positions
-once, `/complete` handles SécuriPass or SMS, `/accounts` reads the interstitials and the synthesis. The contract,
-error codes and time limits are in the sidecar's [README](../../services/credit-agricole-auth/README.md).
+once, `/complete` handles SécuriPass or SMS, `/accounts` reads the imported families, then the interstitials.
+The contract, error codes and time limits are in the sidecar's [README](../../services/credit-agricole-auth/README.md).
 
 ### What was seen live and what was not
 

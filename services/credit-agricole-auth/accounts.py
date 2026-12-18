@@ -20,8 +20,6 @@ from typing import Any
 # list their products as unsupported, so an unreadable one never fails the sync nor blocks closing.
 IMPORTED_FAMILIES = ("COMPTES", "EPARGNE")
 LISTED_FAMILIES = ("CREDITS", "PLACEMENTS", "ASSURANCES")
-# The order the synthesis is read in, as the live run read it.
-SYNTHESIS_FAMILIES = IMPORTED_FAMILIES + LISTED_FAMILIES
 # (family, product code) seen live (#794), kinds named as the BNP sidecar names them. Everything else, parts
 # sociales (00913) included, is listed as unsupported until a later pull request maps it.
 PRODUCT_KINDS = {
