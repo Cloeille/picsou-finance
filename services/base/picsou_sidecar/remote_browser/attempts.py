@@ -30,6 +30,9 @@ FINISHED_RETENTION_SECONDS = 600
 POLL_SECONDS = 1.0
 # Between two `complete` calls while the signed-in page is open but the bank is not convinced yet.
 FETCH_RETRY_SECONDS = 3.0
+# The longest one `complete` call may run. The TTL waits for the hook, so a hook that never returns
+# would keep the attempt live for good and, with MAX_LIVE_ATTEMPTS = 1, refuse every login until a restart.
+COMPLETE_TIMEOUT_SECONDS = 900
 SWEEP_SECONDS = 30
 # One at a time: an Xvnc plus a Firefox is about 500 MB and the containers are limited to 1g (Compose) / 1Gi (Helm).
 MAX_LIVE_ATTEMPTS = 1
@@ -47,9 +50,10 @@ class Retry:
 
 @dataclass(frozen=True)
 class Done:
-    """The session is proven. `result` is merged into the status body, once, then the attempt is forgotten.
+    """The session is proven. `result` is merged into the status body once, then the attempt is forgotten.
 
-    No result (None or empty): the status stays `{"status": "DONE"}`, the bank keeps what it harvested itself.
+    No result (None or empty): the bank keeps what it harvested itself. The attempt answers
+    `{"status": "DONE"}` to every read until FINISHED_RETENTION_SECONDS, like a cancelled or failed one.
     """
 
     result: dict[str, Any] | None = None
@@ -380,7 +384,11 @@ class Attempts:
                     attempt.completing = True
                     try:
                         cookies = await asyncio.to_thread(self.bank.cookies, profile_dir)
-                        outcome = await self.bank.complete(attempt, cookies)
+                        async with asyncio.timeout(COMPLETE_TIMEOUT_SECONDS):
+                            outcome = await self.bank.complete(attempt, cookies)
+                    except TimeoutError:
+                        self.log.warning("%s remote login hook timed out attempt=%s", self.bank.label, attempt.process_id[:8])
+                        outcome = Failed("AUTH_ATTEMPT_EXPIRED")
                     finally:
                         attempt.completing = False
                     if isinstance(outcome, Failed):
