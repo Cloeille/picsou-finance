@@ -371,7 +371,7 @@ async fn auth_post<T: DeserializeOwned>(
         });
     }
     client
-        .decode(message, &response)?
+        .decode(message, response)?
         .ok_or_else(|| client.coded(SidecarErrorCode::UpstreamUnavailable, message))
 }
 
@@ -742,7 +742,7 @@ pub async fn poll_webview_status(
         return Err(mapped.into());
     }
     let bridge: BridgeWebviewStatus = client
-        .decode("Could not decode BNP Paribas WebView status", &raw)?
+        .decode("Could not decode BNP Paribas WebView status", raw)?
         .ok_or_else(|| {
             client.coded(
                 SidecarErrorCode::UpstreamUnavailable,

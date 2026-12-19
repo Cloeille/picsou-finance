@@ -316,7 +316,7 @@ async fn fetch_accounts(state: &AppState, session_state: &str) -> Result<Fetched
     if !response.is_success() {
         return Err(client.map_status(message, &response, None));
     }
-    Ok(match client.decode::<AccountsAnswer>(message, &response)? {
+    Ok(match client.decode::<AccountsAnswer>(message, response)? {
         Some(AccountsAnswer::Listed { accounts, skipped }) => Fetched {
             accounts,
             skipped: skipped.unwrap_or_default(),

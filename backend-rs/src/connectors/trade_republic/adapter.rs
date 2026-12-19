@@ -200,10 +200,10 @@ pub async fn fetch_transactions_csv(
     if !response.is_success() {
         return Err(sidecar.map_status(MESSAGE, &response, Some(SidecarErrorCode::SessionExpired)));
     }
-    if response.body.is_empty() {
+    let Some(csv) = response.http_bytes().filter(|bytes| !bytes.is_empty()) else {
         return Err(sidecar.coded(SidecarErrorCode::UpstreamUnavailable, MESSAGE));
-    }
-    Ok(String::from_utf8_lossy(&response.body).into_owned())
+    };
+    Ok(String::from_utf8_lossy(csv).into_owned())
 }
 
 #[derive(Debug, Clone)]

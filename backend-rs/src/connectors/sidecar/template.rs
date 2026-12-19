@@ -263,7 +263,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                 .map_status(message, &response, Some(SidecarErrorCode::SessionExpired))
                 .into());
         }
-        let Some(mut payload) = client.decode_json(message, &response)? else {
+        let Some(mut payload) = client.decode_json(message, response)? else {
             return Ok(None);
         };
         // A sidecar error envelope is never a renewal, even on a misreported HTTP 200.

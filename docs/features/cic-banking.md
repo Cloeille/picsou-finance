@@ -14,6 +14,12 @@ Crédit Mutuel customer site. This connector imports balances only.
 Helm and Desktop use the same Rust connector, even with `APP_NATIVE_SIDECARS=false`.
 No separate service, Compose profile or sidecar key is needed for either bank.
 
+The shared sidecar client resolves the transport at construction. Native URLs accept
+mixed-case schemes. An unknown native target or the name of another bank fails locally
+without a network retry.
+Native responses retain their JSON values through decoding. The 16 MiB response limit
+still counts the encoded bytes, including escaped characters.
+
 Remove the `cic` profile and any URL pointing at the removed service. An explicit
 `CIC_AUTH_URL` still takes precedence if you run a compatible sidecar yourself. The
 session format is unchanged. The native connector reads the existing encrypted cookie

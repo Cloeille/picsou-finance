@@ -70,6 +70,53 @@ fn base_url_accepts_native_schemes_and_rejects_malformed_ones() {
     }
 }
 
+#[tokio::test]
+async fn mixed_case_native_urls_resolve_the_same_handler_and_unknown_targets_stay_local() {
+    use picsou::connectors::sidecar::{CallError, SidecarHttp};
+
+    let app = TestApp::builder()
+        .env("CIC_AUTH_URL", "NaTiVe://CIC-AUTH/")
+        .env("CMES_AUTH_URL", "NaTiVe://missing")
+        .spawn()
+        .await;
+    let cic = SidecarHttp::new(&app.state, "cic-auth", "CIC");
+    let health = cic
+        .send::<Value>(Method::GET, "/health", None, Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(health.json::<Value>().unwrap(), json!({"status": "ok"}));
+    let registry = &app.state.connectors.native;
+    assert!(registry.resolve("cic-auth", "native://CIC").is_some());
+    assert!(registry.resolve("cic-auth", "native").is_some());
+    assert!(registry.resolve("cic-auth", "NaTiVe://CMES-AUTH").is_none());
+    let missing = SidecarHttp::new(&app.state, "cmes-auth", "CMES");
+    assert!(matches!(
+        missing
+            .send::<Value>(Method::GET, "/health", None, Duration::from_secs(2))
+            .await,
+        Err(CallError::Unreachable)
+    ));
+}
+
+#[tokio::test]
+async fn a_cic_login_cannot_be_routed_to_the_installed_cmes_handler() {
+    let bank = MockServer::start().await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("CIC_AUTH_URL", "NaTiVe://CMES-AUTH")
+        .env("CMES_BASE_URL", bank.uri())
+        .spawn()
+        .await;
+    let client = app.login_admin().await;
+    let response = client
+        .post("/api/cic/auth/initiate")
+        .json(&json!({"login": "12345678", "password": "secret"}))
+        .send()
+        .await;
+    assert_eq!(response.json()["code"], "UPSTREAM_UNAVAILABLE");
+    assert!(bank.received_requests().await.unwrap().is_empty());
+}
+
 // ============================================================================
 // 1. DEGIRO
 // ============================================================================

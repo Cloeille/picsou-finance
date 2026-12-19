@@ -650,7 +650,7 @@ async fn fetch_accounts(state: &AppState, plain_state: &str, site: Site) -> JobR
         return Err(client.map_status(FETCH_MESSAGE, &response, None).into());
     }
     let value: Value = client
-        .decode(FETCH_MESSAGE, &response)?
+        .decode(FETCH_MESSAGE, response)?
         .ok_or_else(|| client.coded(SidecarErrorCode::UpstreamUnavailable, FETCH_MESSAGE))?;
     let (accounts, categories_read) = match value {
         Value::Array(_) => (value, None),

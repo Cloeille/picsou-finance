@@ -314,7 +314,7 @@ async fn auth_post<T: DeserializeOwned>(
         });
     }
     client
-        .decode(message, &response)?
+        .decode(message, response)?
         .ok_or_else(|| client.coded(SidecarErrorCode::UpstreamUnavailable, message))
 }
 

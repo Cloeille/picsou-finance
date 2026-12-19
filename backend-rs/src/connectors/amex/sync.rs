@@ -646,7 +646,7 @@ pub async fn poll_webview_status(
         return Err(mapped.into());
     }
     let bridge: BridgeWebviewStatus = c
-        .decode("Could not decode American Express WebView status", &raw)?
+        .decode("Could not decode American Express WebView status", raw)?
         .ok_or_else(|| {
             c.coded(
                 SidecarErrorCode::UpstreamUnavailable,

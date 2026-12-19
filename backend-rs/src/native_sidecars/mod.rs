@@ -224,21 +224,36 @@ impl NativeSidecars {
     }
 
     pub fn get(&self, service: &str) -> Option<Arc<dyn NativeSidecar>> {
-        let canonical = canonical_service_name(service);
+        let service = service.to_ascii_lowercase();
+        let canonical = canonical_service_name(&service);
         self.handlers.get(canonical).cloned()
     }
 
     /// Resolves a `"native"` or `"native://<target>"` sidecar URL to its registered handler.
     pub fn resolve(&self, service: &str, configured_url: &str) -> Option<Arc<dyn NativeSidecar>> {
         let target = native_target(service, configured_url)?;
-        self.get(target)
+        self.resolve_target(service, target)
+    }
+
+    /// Two adapters may accept the same login payload. A typo must never dispatch it
+    /// to another bank, even when both handlers are installed and healthy.
+    pub(crate) fn resolve_target(
+        &self,
+        service: &str,
+        target: &str,
+    ) -> Option<Arc<dyn NativeSidecar>> {
+        let target = target.to_ascii_lowercase();
+        let requested = canonical_service_name(&target);
+        if requested != canonical_service_name(&service.to_ascii_lowercase()) {
+            return None;
+        }
+        self.handlers.get(requested).cloned()
     }
 }
 
 /// Returns `true` if `url` asks for in-process native dispatch (`"native"` or `"native://..."`).
 pub fn is_native_url(url: &str) -> bool {
-    let trimmed = url.trim();
-    trimmed.eq_ignore_ascii_case("native") || trimmed.to_ascii_lowercase().starts_with("native://")
+    native_target("", url).is_some()
 }
 
 /// Extracts the target service name from `"native"` or `"native://<target>"`.
@@ -247,9 +262,10 @@ pub fn native_target<'a>(default_service: &'a str, url: &'a str) -> Option<&'a s
     if trimmed.eq_ignore_ascii_case("native") {
         return Some(default_service);
     }
-    let rest = trimmed
-        .strip_prefix("native://")
-        .or_else(|| trimmed.strip_prefix("NATIVE://"))?;
+    let (scheme, rest) = trimmed.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("native") {
+        return None;
+    }
     let target = rest.trim_end_matches('/');
     if target.is_empty() {
         Some(default_service)
