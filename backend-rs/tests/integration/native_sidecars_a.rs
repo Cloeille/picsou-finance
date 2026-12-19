@@ -1958,6 +1958,10 @@ fn cic_only_reports_savings_as_read_after_parsing_a_complete_table() {
     assert_eq!(listing("").unwrap().categories_read, [Category::Checking]);
     let empty = cic_accounts_table(savings, "");
     assert_eq!(
+        parser::categories_read(&format!("{checking}{empty}")),
+        [Category::Checking, Category::Savings]
+    );
+    assert_eq!(
         listing(&empty).unwrap().categories_read,
         [Category::Checking, Category::Savings]
     );
@@ -1984,6 +1988,86 @@ fn cic_only_reports_savings_as_read_after_parsing_a_complete_table() {
     ] {
         assert_eq!(listing(&broken).unwrap_err(), expected);
     }
+}
+
+fn cic_other_products() -> String {
+    let contract = |label, title, amount| {
+        cic_accounts_table(
+            label,
+            &format!(
+                r#"<tr><td><span class="ei_sdsf_title">{title}</span></td>
+<td class="ei_sdsf_solde"><span class="ei_sdsf_montant">{amount}</span></td></tr>"#
+            ),
+        )
+    };
+    contract("Cr&#233;dits", "PRÊT", "-800,00 EUR")
+        + &contract("Épargne&nbsp;financi&egrave;re", "TITRES", "+250,00 EUR")
+}
+
+#[test]
+fn cic_loans_and_investments_are_neither_accounts_nor_evidence_of_a_savings_table() {
+    let extra = cic_other_products();
+    let page = format!("<html>{extra}</html>");
+    let listing = parser::parse_accounts_listing(&page).unwrap();
+    assert!(listing.accounts.is_empty());
+    assert!(listing.categories_read.is_empty());
+    assert_eq!(
+        listing.skipped_categories,
+        ["crédits", "épargne financière"]
+    );
+    assert!(parser::categories_read(&page).is_empty());
+
+    // A changed caption or a lost table boundary must not hide an account.
+    for broken in [
+        extra.replace("financi&egrave;re", "disponible"),
+        extra.replace("Cr&#233;dits", "Crédits et comptes"),
+        extra.replacen("</table>", "", 1),
+        extra.replacen("</tr>", "", 1),
+    ] {
+        let page = cic_accounts_page().replace("</form>", &format!("{broken}</form>"));
+        assert!(parser::parse_accounts_listing(&page).is_err());
+    }
+}
+
+#[test]
+fn cic_a_missing_boundary_cannot_turn_a_loan_into_savings_or_hide_a_livret() {
+    let loan = cic_accounts_table(
+        "Crédits",
+        &cic_account_row(8, "PRÊT", "10000 000123456 08", "-800,00 EUR"),
+    );
+    let savings = cic_accounts_table(
+        "Livrets et comptes d'épargne",
+        &cic_account_row(1, "LIVRET A", "10000 000123456 02", "+500,00 EUR"),
+    );
+    for (first, second) in [(&loan, &savings), (&savings, &loan)] {
+        let open = first.replace("</table>", "");
+        let page = format!("<html>{open}{second}</html>");
+        assert!(parser::categories_read(&page).is_empty());
+        assert_eq!(
+            parser::parse_accounts_listing(&page).unwrap_err(),
+            AccountsFormatError::AmbiguousTable
+        );
+    }
+}
+
+#[test]
+fn cic_a_caption_must_be_unique_and_precede_account_rows() {
+    let table = cic_accounts_table("Crédits", "<tr><td>12 EUR</td></tr>");
+    for extra in ["<CAPTION>Épargne", "<table>", "<caption>Autre</caption>"] {
+        let page = format!("<html>{}</html>", table.replace("</tbody>", extra));
+        assert_eq!(
+            parser::parse_accounts_listing(&page).unwrap_err(),
+            AccountsFormatError::AmbiguousTable
+        );
+    }
+    let quoted = table.replace("<td>", r#"<td title="<table> <caption>">"#);
+    assert!(parser::parse_accounts_listing(&format!("<html>{quoted}</html>")).is_ok());
+    let fake = r#"<html><table class="ei_comptescontrats">
+<tr><td title="<caption>Catégorie : Crédits</caption>">12 EUR</td></tr></table></html>"#;
+    assert!(matches!(
+        parser::parse_accounts_listing(fake),
+        Err(AccountsFormatError::UnknownCategory(_))
+    ));
 }
 
 struct CicFakeBank {
@@ -2474,6 +2558,54 @@ async fn a_second_factor_started_at_one_site_cannot_be_completed_at_the_other() 
 }
 
 #[tokio::test]
+async fn credit_mutuel_imports_a_current_account_beside_loans_without_closing_missing_savings() {
+    let bank = cic_bank("").await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("CREDIT_MUTUEL_BASE_URL", bank.uri())
+        .spawn()
+        .await;
+    let (client, member_id) = admin_client(&app).await;
+    let init = client
+        .post("/api/cic/auth/initiate")
+        .json(&json!({"login": "12345678", "password": "secret", "bank": "CREDIT_MUTUEL"}))
+        .send()
+        .await;
+    assert_eq!(init.status, 200);
+    settle(&app).await;
+    let balances = || async {
+        picsou::db::query_as::<(i64, Decimal)>(
+            "SELECT id, current_balance FROM account WHERE member_id = $1 ORDER BY external_account_id",
+        )
+        .bind(member_id)
+        .fetch_all(&app.state.db)
+        .await
+        .unwrap()
+    };
+    let mut expected = balances().await;
+    assert_eq!(expected.len(), 4);
+    let checking = cic_accounts_table(
+        "Comptes courants",
+        &cic_account_row(0, "COMPTE COURANT", "10000 000123456 01", "+99,00 EUR"),
+    );
+    let extra = cic_other_products();
+    bank.reset().await;
+    Mock::given(method("GET"))
+        .and(path(cic::ACCOUNTS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+            "<html><body>{CIC_LOGOUT}{checking}{extra}</body></html>"
+        )))
+        .mount(&bank)
+        .await;
+    assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+    settle(&app).await;
+    let status = client.get("/api/cic/status").send().await.json();
+    assert_eq!(status["syncStatus"], "SUCCESS");
+    expected[0].1 = d("99");
+    assert_eq!(balances().await, expected);
+}
+
+#[tokio::test]
 async fn credit_mutuel_runs_natively_by_default_through_test_app() {
     let cic_site = cic_bank("").await;
     let credit_mutuel = cic_bank("").await;
@@ -2585,6 +2717,7 @@ pub(crate) fn assert_never_panics(
 fn cic_parsers_never_panic_on_a_mangled_page() {
     let pages = [
         cic_accounts_page(),
+        format!("<html>{}</html>", cic_other_products()),
         CIC_LOGIN_PAGE.to_owned(),
         CIC_MOBILE_MFA.to_owned(),
         CIC_SMS_MFA.to_owned(),

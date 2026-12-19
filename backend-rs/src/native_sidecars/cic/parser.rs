@@ -47,6 +47,8 @@ pub enum AccountsFormatError {
     MissingTables,
     #[error("Unterminated contract table on the accounts page")]
     UnterminatedTable,
+    #[error("Ambiguous contract table structure")]
+    AmbiguousTable,
     #[error("Account data outside the contract tables")]
     OutsideTables,
     #[error("Account data outside a recognized account row")]
@@ -83,9 +85,8 @@ static CLOSE_TABLE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)</table>").expect("static regex"));
 static CLOSE_TR_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)</tr>").expect("static regex"));
-static CAPTION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?s)<caption\b[^>]*>(?P<text>.*?)</caption>").expect("static regex")
-});
+static CLOSE_CAPTION_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)</caption\s*>").expect("static regex"));
 static CATEGORY_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)cat[ée]gorie\s*:\s*(?P<name>.+)$").expect("static regex"));
 static ROW_RE: LazyLock<Regex> =
@@ -810,15 +811,40 @@ pub fn account_type(category: Category, label: &str) -> &'static str {
     "SAVINGS"
 }
 
-fn category_of_table(table: &str) -> String {
-    let Some(caption) = CAPTION_RE.captures(table) else {
-        return String::new();
-    };
-    let text = text_of(&caption["text"]);
-    match CATEGORY_RE.captures(&text) {
-        Some(cap) => cap["name"].trim().to_lowercase().replace('\u{2019}', "'"),
-        None => String::new(),
+/// A lost </table> can put a different product's rows under this caption.
+/// Check the boundaries in either order before certifying or skipping a table.
+fn category_of_table(mut body: &str) -> Result<String, AccountsFormatError> {
+    let mut label = String::new();
+    let mut can_have_caption = true;
+    while let Some((_, tag)) = body.split_once('<') {
+        if !tag.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
+            body = tag;
+            continue;
+        }
+        let end = tag
+            .find([' ', '\t', '\r', '\n', '\x0c', '/', '>'])
+            .unwrap_or(tag.len());
+        let name = &tag[..end];
+        // A quoted attribute can itself contain text such as "<table>".
+        body = &tag[scan_tag_end(tag.as_bytes(), end)..];
+        let caption = name.eq_ignore_ascii_case("caption");
+        if name.eq_ignore_ascii_case("table") || (caption && !can_have_caption) {
+            return Err(AccountsFormatError::AmbiguousTable);
+        }
+        if caption {
+            let close = CLOSE_CAPTION_RE
+                .find(body)
+                .ok_or(AccountsFormatError::AmbiguousTable)?;
+            let text = text_of(&body[..close.start()]);
+            if let Some(cap) = CATEGORY_RE.captures(&text) {
+                label = cap["name"].trim().to_lowercase().replace('\u{2019}', "'");
+            }
+        }
+        if caption || name.eq_ignore_ascii_case("tr") {
+            can_have_caption = false;
+        }
     }
+    Ok(label)
 }
 
 fn title_case(s: &str) -> String {
@@ -844,14 +870,20 @@ fn title_case(s: &str) -> String {
     out
 }
 
+/// Discover categories in isolated HTML fragments as well as complete pages.
+/// Only `parse_accounts_listing` can certify a snapshot for an import.
 pub fn categories_read(page: &str) -> Vec<Category> {
     let visible = visible_html(page);
-    TABLE_RE
-        .captures_iter(&visible)
-        .filter_map(|cap| Category::from_label(&category_of_table(&cap["body"])))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
+    let mut found = BTreeSet::new();
+    for table in TABLE_RE.captures_iter(&visible) {
+        let Ok(label) = category_of_table(&table["body"]) else {
+            return Vec::new();
+        };
+        if let Some(category) = Category::from_label(&label) {
+            found.insert(category);
+        }
+    }
+    found.into_iter().collect()
 }
 
 fn unparsed_container_has_account_data(remainder: &str) -> bool {
@@ -908,7 +940,7 @@ pub fn parse_accounts_listing(page: &str) -> Result<AccountsListing, AccountsFor
 
     for table in tables {
         let body = &table["body"];
-        let label = category_of_table(body);
+        let label = category_of_table(body)?;
         let category = Category::from_label(&label);
         if let Some(category) = category {
             found.insert(category);
@@ -916,6 +948,13 @@ pub fn parse_accounts_listing(page: &str) -> Result<AccountsListing, AccountsFor
         let outside_rows = ROW_RE.replace_all(body, "");
         if has_account_data(&outside_rows, category.is_some()) {
             return Err(AccountsFormatError::OutsideRows);
+        }
+
+        // These products have balances of their own. Neither table proves that
+        // the bank returned the member's current accounts or savings accounts.
+        if matches!(label.as_str(), "crédits" | "épargne financière") {
+            skipped.push(label);
+            continue;
         }
 
         for row_cap in ROW_RE.captures_iter(body) {

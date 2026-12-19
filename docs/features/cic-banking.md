@@ -44,8 +44,13 @@ confirmation. Employee savings (`cmes-auth`) has a separate session and still us
   "Livrets et comptes d'épargne" rows are typed from their label (Livret A, LDDS, LEP, Livret Jeune,
   PEL, CEL, else `SAVINGS`). Product labels ignore accents and typographic apostrophes. Category
   names accept straight and typographic apostrophes, including `&rsquor;`. Grouped balances
-  accept named spaces such as `&numsp;`, `&NonBreakingSpace;` and `&hairsp;`. Tables
-  outside these categories are skipped only when their rows contain no account-number markers
+  accept named spaces such as `&numsp;`, `&NonBreakingSpace;` and `&hairsp;`.
+  The connector recognizes the exact normalized captions "Crédits" and "Épargne financière"
+  and skips those tables even when their rows carry balances. Loans and investments stay
+  outside the import. Neither caption counts as a current or savings table, so its presence
+  alone cannot close an existing account. A missing table boundary, a second caption or
+  account data outside rows still invalidates the page.
+  Other unknown tables are skipped only when their rows contain no account-number markers
   or balance data. A product title alone, such as "Vos contrats et nos offres", can be a
   contract or offer link without a balance, including when accompanied by an empty `ei_sdsf_solde` cell.
   An actual `doux` account-number
