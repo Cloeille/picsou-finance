@@ -182,6 +182,17 @@ describe('CrowdfundingLoansSection', () => {
     expect(screen.getByTestId('finished-total')).not.toHaveTextContent(/120\.00/)
   })
 
+  it('shows a total that adds up to 0 as 0, never as a loss from a float residue', () => {
+    render(<CrowdfundingLoansSection accountId={3} loans={[
+      repaid({ id: 2, name: 'Projet Un', realizedEur: 0.3 }),
+      repaid({ id: 3, name: 'Projet Deux', realizedEur: -0.1 }),
+      repaid({ id: 4, name: 'Projet Trois', realizedEur: -0.2 }),
+    ]} />)
+    const total = screen.getByTestId('finished-total')
+    expect(total).not.toHaveTextContent('-')
+    expect(total.className).not.toContain(NEGATIVE_AMOUNT_CLASS.split(' ')[0])
+  })
+
   it('renders nothing without loans', () => {
     const { container } = render(<CrowdfundingLoansSection accountId={3} loans={[]} />)
     expect(container).toBeEmptyDOMElement()

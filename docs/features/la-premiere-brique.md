@@ -221,7 +221,9 @@ schedule lists what is to come. A loan with nothing paid yet (an in-fine loan, o
 first instalment) owes what was invested: a flat line from its collection to today. Then come its rate, state, dates and figures, and the whole schedule, each instalment
 "Paid", "Upcoming", late or capitalised interest, extensions marked. A past instalment left unpaid
 at 0 € reads "capitalised interest", on a late loan as on any other: LPB keeps an in-fine loan's
-interest "Programmée" at 0 € past its date. It is neither overdue nor to come, and stays out of the
+interest "Programmée" at 0 € past its date. A line neither paid nor "Programmée" (a cancelled one)
+keeps LPB's own word. The finished loans' total is rounded to the cent before its sign: a sum of 0
+reads 0, with no arrow. It is neither overdue nor to come, and stays out of the
 12-month total.
 
 The wallet's successful operations become transactions on the wallet account, gross: the

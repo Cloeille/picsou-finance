@@ -174,6 +174,20 @@ describe('LoanSheet', () => {
     expect(result).not.toHaveTextContent(/55\.00/)
   })
 
+  it('keeps the platform\'s word for a line neither paid nor scheduled', () => {
+    loan = { ...DETAIL, instalments: [{ number: 1, status: 'Programmation annulée', paid: false, overdue: false, dueOn: '2027-01-01', extended: false, amountEur: 10 }] }
+    render(<LoanSheet accountId={3} loanId={12} open onClose={vi.fn()} />)
+    expect(screen.getByText('Programmation annulée')).toBeInTheDocument()
+    expect(screen.queryByText('crowdfunding.instalment.scheduled')).not.toBeInTheDocument()
+  })
+
+  it('never calls a cancelled line capitalised interest, even past due at 0', () => {
+    loan = { ...DETAIL, instalments: [{ number: 1, status: 'Programmation annulée', paid: false, overdue: false, dueOn: '2020-01-01', extended: false, amountEur: 0 }] }
+    render(<LoanSheet accountId={3} loanId={12} open onClose={vi.fn()} />)
+    expect(screen.getByText('Programmation annulée')).toBeInTheDocument()
+    expect(screen.queryByText('crowdfunding.sheet.capitalized')).not.toBeInTheDocument()
+  })
+
   it('shows an instalment the platform gave no amount for as unknown, never as 0', () => {
     loan = { ...DETAIL, instalments: [{ number: 1, status: 'Programmée', paid: false, overdue: false, dueOn: '2027-01-01', extended: false }] }
     render(<LoanSheet accountId={3} loanId={12} open onClose={vi.fn()} />)
