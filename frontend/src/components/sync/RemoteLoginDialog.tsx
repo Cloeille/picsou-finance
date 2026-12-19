@@ -17,12 +17,14 @@ interface RemoteLoginDialogProps {
 }
 
 /**
- * Resets a page zoom while the remote screen is open. iOS keeps the zoom it applied on a focused
- * small input, which pushes the floating controls off screen; changing the viewport meta to
- * `maximum-scale=1` brings the page back to scale 1 and stops further auto-zoom. Restored on close.
+ * Resets a page zoom while the remote screen is open on a touch device. iOS keeps the zoom it
+ * applied on a focused small input, which pushes the floating controls off screen; changing the
+ * viewport meta to `maximum-scale=1` brings the page back to scale 1 and stops further auto-zoom.
+ * Restored on close. A PC has no such auto-zoom, so it keeps its zoom (WCAG 1.4.4).
  */
-function useNoPageZoom() {
+function useNoPageZoom(coarse: boolean) {
   useEffect(() => {
+    if (!coarse) return
     const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
     if (!meta) return
     const previous = meta.content
@@ -30,7 +32,7 @@ function useNoPageZoom() {
     return () => {
       meta.content = previous
     }
-  }, [])
+  }, [coarse])
 }
 
 /**
@@ -43,7 +45,7 @@ export function RemoteLoginDialog({ processId, wsPath, title, onCancel }: Remote
   const { t } = useTranslation()
   const coarse = useIsTouchDevice()
   const portalContainer = usePortalContainer()
-  useNoPageZoom()
+  useNoPageZoom(coarse)
   return (
     <DialogPrimitive.Root open>
       <DialogPrimitive.Portal container={portalContainer}>

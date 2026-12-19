@@ -66,6 +66,20 @@ describe('RemoteLoginDialog', () => {
     meta.remove()
   })
 
+  it('leaves the page zoom alone on a PC', () => {
+    pointer(false)
+    const meta = document.createElement('meta')
+    meta.name = 'viewport'
+    meta.content = 'width=device-width, initial-scale=1.0'
+    document.head.appendChild(meta)
+    const { unmount } = render(
+      <RemoteLoginDialog processId="p1" wsPath="/ws" title="Sign in below" onCancel={vi.fn()} />,
+    )
+    expect(meta.content).toBe('width=device-width, initial-scale=1.0')
+    unmount()
+    meta.remove()
+  })
+
   it('gives a phone the whole height: no visible band, a floating cancel button', () => {
     pointer(true)
     const onCancel = renderDialog()
