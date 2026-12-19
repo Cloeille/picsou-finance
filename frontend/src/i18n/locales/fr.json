@@ -2908,7 +2908,7 @@
         "label": "Reconnexion automatique",
         "login": "Identifiant American Express",
         "password": "Mot de passe American Express",
-        "notice": "Chiffré sur ce serveur. Picsou le tape dans la page American Express quand la session a expiré. Effacé si American Express le refuse. Un code SMS vous sera toujours demandé à vous.",
+        "notice": "Chiffré sur ce serveur. Picsou le tape dans la page American Express quand la session a expiré. Effacé si American Express le refuse. Si American Express demande un code à usage unique, la tentative automatique s'arrête et vous vous reconnectez vous-même.",
         "save": "Enregistrer",
         "saving": "Enregistrement…",
         "error": "Impossible de modifier la reconnexion automatique. Réessayez."

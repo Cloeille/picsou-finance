@@ -2889,7 +2889,7 @@
         "label": "Automatic reconnection",
         "login": "American Express user ID",
         "password": "American Express password",
-        "notice": "Encrypted on this server. Picsou types it into the American Express page when the session has expired. Erased if American Express rejects it. A one-time code will always be asked of you.",
+        "notice": "Encrypted on this server. Picsou types it into the American Express page when the session has expired. Erased if American Express rejects it. If American Express asks for a one-time code, the automatic attempt stops and you log in again yourself.",
         "save": "Save",
         "saving": "Saving…",
         "error": "Could not change automatic reconnection. Please try again."
