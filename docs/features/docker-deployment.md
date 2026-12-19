@@ -236,6 +236,12 @@ key in `docker/.env`. An explicit URL takes precedence over native dispatch.
 [Employee savings](cmes-epargne-salariale.md) still uses the separate `cmes` profile
 unless native sidecars are enabled. See [CIC and Crédit Mutuel](cic-banking.md).
 
+Leave the upstream bank overrides `CIC_BASE_URL`, `CREDIT_MUTUEL_BASE_URL`, `CMES_BASE_URL`,
+`DEGIRO_BASE_URL` and `SOFIDY_BASE_URL` unset for normal deployments. Startup validates
+them even if a separate sidecar is selected. An override must be an HTTPS origin without
+credentials, path, query or fragment. Local tests can use HTTP on loopback.
+This check is separate from the `*_AUTH_URL` settings for sidecar services.
+
 ### Opt-in connectors — Compose profiles
 
 With no profiles selected, the PostgreSQL stack starts the app, its data permissions

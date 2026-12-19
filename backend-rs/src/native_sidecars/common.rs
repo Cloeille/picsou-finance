@@ -517,10 +517,6 @@ impl CookieStore for MemoryCookieJar {
 
 // ─── URL origin & redirect safety ───────────────────────────────────────────
 
-pub fn normalize_base_url(url: &str) -> String {
-    url.trim().trim_end_matches('/').to_owned()
-}
-
 /// Resolves `target` relative to `current` and verifies it stays on the exact same
 /// scheme, host, and port as `base` with no embedded credentials.
 pub fn same_origin_url(base: &Url, current: &Url, target: &str) -> Option<Url> {

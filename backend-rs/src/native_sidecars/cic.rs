@@ -22,6 +22,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
+use url::Url;
 
 use super::common::unescape_html;
 use super::euro_info::{
@@ -51,10 +52,10 @@ const ACTION_NEEDED_MARKERS: &[&str] = &[
 ];
 const CIC_SKIP_PHRASES: &[&str] = &["passer cette etape", "passer cette étape", "plus tard"];
 
-pub fn default_site(base_url: &str) -> Site {
+pub fn default_site(base_url: Url) -> Site {
     Site {
         name: "CIC",
-        base_url: base_url.to_owned(),
+        base_url,
         login_path: LOGIN_PATH,
         logged_in_marker: "deconnexion/deconnexion.cgi",
         action_needed_path_markers: ACTION_NEEDED_MARKERS,
@@ -70,7 +71,7 @@ pub fn default_site(base_url: &str) -> Site {
 }
 
 /// Crédit Mutuel's site: CIC's pages and paths under its own host.
-pub fn credit_mutuel_site(base_url: &str) -> Site {
+pub fn credit_mutuel_site(base_url: Url) -> Site {
     Site {
         name: "Crédit Mutuel",
         ..default_site(base_url)
@@ -85,21 +86,28 @@ pub struct NativeCic {
 
 impl Default for NativeCic {
     fn default() -> Self {
-        Self::with_base_url(DEFAULT_BASE_URL)
+        Self::with_base_url(DEFAULT_BASE_URL.parse().expect("static bank URL"))
     }
 }
 
 impl NativeCic {
-    pub fn with_base_url(base_url: &str) -> Self {
+    pub fn with_base_url(base_url: Url) -> Self {
         Self::with_site(default_site(base_url))
     }
 
-    pub fn with_base_urls(cic: &str, credit_mutuel: &str) -> Self {
+    pub fn with_base_urls(cic: Url, credit_mutuel: Url) -> Self {
         Self::with_sites(default_site(cic), credit_mutuel_site(credit_mutuel))
     }
 
     pub fn with_site(site: Site) -> Self {
-        Self::with_sites(site, credit_mutuel_site(CREDIT_MUTUEL_BASE_URL))
+        Self::with_sites(
+            site,
+            credit_mutuel_site(
+                CREDIT_MUTUEL_BASE_URL
+                    .parse()
+                    .expect("static Crédit Mutuel URL"),
+            ),
+        )
     }
 
     pub fn with_sites(cic: Site, credit_mutuel: Site) -> Self {

@@ -186,29 +186,24 @@ pub struct NativeSidecars {
 impl NativeSidecars {
     pub fn from_config(config: &Config) -> Self {
         let mut registry = Self::default();
+        let urls = &config.native_sidecar_urls;
         registry.register(
             "degiro-auth",
-            Arc::new(degiro::NativeDegiro::with_base_url(
-                config.native_sidecar_url("degiro"),
-            )),
+            Arc::new(degiro::NativeDegiro::with_base_url(urls.degiro.clone())),
         );
         registry.register(
             "cmes-auth",
-            Arc::new(cmes::NativeCmes::with_base_url(
-                config.native_sidecar_url("cmes"),
-            )),
+            Arc::new(cmes::NativeCmes::with_base_url(urls.cmes.clone())),
         );
         registry.register(
             "sofidy-auth",
-            Arc::new(sofidy::NativeSofidy::with_base_url(
-                config.native_sidecar_url("sofidy"),
-            )),
+            Arc::new(sofidy::NativeSofidy::with_base_url(urls.sofidy.clone())),
         );
         registry.register(
             "cic-auth",
             Arc::new(cic::NativeCic::with_base_urls(
-                config.native_sidecar_url("cic"),
-                config.native_sidecar_url("credit-mutuel"),
+                urls.cic.clone(),
+                urls.credit_mutuel.clone(),
             )),
         );
         registry.register("natixis-auth", Arc::new(natixis::NativeNatixis::new()));

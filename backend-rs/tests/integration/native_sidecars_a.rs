@@ -203,7 +203,7 @@ fn degiro_portfolio_parser_handles_live_quirks_and_enrichment() {
 #[tokio::test]
 async fn degiro_portfolio_url_rejects_malicious_session_blobs() {
     let bank = MockServer::start().await;
-    let degiro = NativeDegiro::with_base_url(&bank.uri());
+    let degiro = NativeDegiro::with_base_url(bank.uri().parse().unwrap());
     let valid_sid = "8F1A2B3C4D5E6F708192A3B4C5D6E7F8.prod_b_112_1";
 
     for bad_acct in [
@@ -1079,7 +1079,7 @@ async fn cmes_mobile_confirmation_remembered_device_and_unattended_withdrawal() 
         .mount(&bank)
         .await;
 
-    let mut site = cmes::default_site(&bank.uri());
+    let mut site = cmes::default_site(bank.uri().parse().unwrap());
     site.app_validation_poll = Duration::ZERO;
     let cmes_sidecar = NativeCmes::with_site(site);
 
@@ -1403,7 +1403,7 @@ fn sofidy_positions_parser_covers_all_validation_rules() {
 #[tokio::test]
 async fn sofidy_contract_outcomes_retry_and_redirect_security() {
     let bank = MockServer::start().await;
-    let sofidy_sidecar = NativeSofidy::with_base_url(&bank.uri());
+    let sofidy_sidecar = NativeSofidy::with_base_url(bank.uri().parse().unwrap());
 
     // Validation errors -> 400 INVALID_REQUEST
     let bad_code = sofidy_sidecar
@@ -2033,7 +2033,7 @@ async fn cic_mobile_confirmation_authority_notice_poll_errors_and_remembered_dev
         .mount(&bank)
         .await;
 
-    let mut site = cic::default_site(&bank.uri());
+    let mut site = cic::default_site(bank.uri().parse().unwrap());
     site.app_validation_poll = Duration::ZERO;
     let cic_sidecar = NativeCic::with_site(site);
 
@@ -2264,7 +2264,8 @@ async fn cic_renews_a_python_session_on_its_original_site_and_reuses_it_the_next
 #[tokio::test]
 async fn cic_accepts_the_python_limit_of_100_characters_per_login_field() {
     let bank = cic_bank("").await;
-    let sidecar = NativeCic::with_base_urls(&bank.uri(), &bank.uri());
+    let sidecar =
+        NativeCic::with_base_urls(bank.uri().parse().unwrap(), bank.uri().parse().unwrap());
     let credentials = json!({
         "bank": cic::BANK_CREDIT_MUTUEL,
         "login": "é".repeat(100),
@@ -2293,7 +2294,10 @@ async fn cic_accepts_the_python_limit_of_100_characters_per_login_field() {
 async fn a_credit_mutuel_login_and_its_accounts_only_reach_the_credit_mutuel_host() {
     let cic_site = cic_bank("").await;
     let credit_mutuel = cic_bank("").await;
-    let sidecar = NativeCic::with_base_urls(&cic_site.uri(), &credit_mutuel.uri());
+    let sidecar = NativeCic::with_base_urls(
+        cic_site.uri().parse().unwrap(),
+        credit_mutuel.uri().parse().unwrap(),
+    );
 
     let init = sidecar
         .call(
@@ -2322,7 +2326,10 @@ async fn a_credit_mutuel_login_and_its_accounts_only_reach_the_credit_mutuel_hos
 async fn an_unknown_bank_is_refused_before_any_request_to_a_site() {
     let cic_site = cic_bank("").await;
     let credit_mutuel = cic_bank("").await;
-    let sidecar = NativeCic::with_base_urls(&cic_site.uri(), &credit_mutuel.uri());
+    let sidecar = NativeCic::with_base_urls(
+        cic_site.uri().parse().unwrap(),
+        credit_mutuel.uri().parse().unwrap(),
+    );
 
     for bank in ["credit_mutuel", "BECM", ""] {
         let err = sidecar
@@ -2346,7 +2353,8 @@ async fn an_unknown_bank_is_refused_before_any_request_to_a_site() {
 #[tokio::test]
 async fn a_second_factor_started_at_one_site_cannot_be_completed_at_the_other() {
     let bank = cic_bank("sms").await;
-    let sidecar = NativeCic::with_base_urls(&bank.uri(), &bank.uri());
+    let sidecar =
+        NativeCic::with_base_urls(bank.uri().parse().unwrap(), bank.uri().parse().unwrap());
 
     let init = sidecar
         .call(
@@ -2625,7 +2633,7 @@ async fn sofidy_wrong_otp_does_not_extend_pending_ttl() {
         .await;
 
     let clock = Arc::new(picsou::clock::FixedClock::new(picsou::testing::epoch()));
-    let sidecar = NativeSofidy::with_base_url_and_clock(&bank.uri(), clock.clone());
+    let sidecar = NativeSofidy::with_base_url_and_clock(bank.uri().parse().unwrap(), clock.clone());
     let init = sidecar
         .call(
             Method::POST,
@@ -2683,7 +2691,7 @@ async fn cmes_positions_with_dashboard(
         .respond_with(CmesResponder(fake))
         .mount(&bank)
         .await;
-    let cmes_sidecar = NativeCmes::with_site(cmes::default_site(&bank.uri()));
+    let cmes_sidecar = NativeCmes::with_site(cmes::default_site(bank.uri().parse().unwrap()));
     let init = cmes_sidecar
         .call(
             Method::POST,

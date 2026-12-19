@@ -163,7 +163,8 @@ login says which site it is for.
   Requests for Crédit Mutuel include `bank: "CREDIT_MUTUEL"`. CIC requests omit `bank`.
   Each site has a separate client and pending second factors. A confirmation started at one site
   cannot be completed at the other. Tests override the hosts with `CIC_BASE_URL` and
-  `CREDIT_MUTUEL_BASE_URL`.
+  `CREDIT_MUTUEL_BASE_URL`. Configuration validates both bank origins before the native
+  clients start. A bad override identifies the variable without printing its value.
 - **Accounts**: a `LIVRET BLEU`, the name Crédit Mutuel gives its Livret A, is typed `LIVRET_A`.
   `account.provider` is `Crédit Mutuel`, which also names the connection (`connectionLabel`).
   Stored external ids use `cic_cic_<number>` and `cic_credit_mutuel_<number>`. Each site has
