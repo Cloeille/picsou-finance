@@ -163,8 +163,8 @@ now "European banks", so it no longer repeats its group's heading.
 ### Account page
 
 `/accounts/:id` is laid out by what the account is, `accountTemplate(type)` in
-`account-template.ts`: cash (current accounts, livrets, crowdfunding, other), investment (every
-`HOLDING_ACCOUNT_TYPES` type), SCPI, card, property, loan and loan to a relative. One page for all
+`account-template.ts`: cash (current accounts, livrets, other), investment (every
+`HOLDING_ACCOUNT_TYPES` type, crowdfunding included: its money moves in the platform's wallet), SCPI, card, property, loan and loan to a relative. One page for all
 of them called a house's value a "current balance", repeated it under three more labels, drew two
 curves of the same estimate and listed an empty ledger and monthly statements under it.
 
@@ -372,7 +372,8 @@ label's last word when the label wraps.
 The gain's test is `hasPnl`, and it covers two different sources of a basis:
 
 - **an investment account** — `HOLDING_ACCOUNT_TYPES` (PEA, COMPTE_TITRES, CRYPTO,
-  EMPLOYEE_SAVINGS, ASSURANCE_VIE, PER), whose basis is the sum of its holdings' cost
+  EMPLOYEE_SAVINGS, ASSURANCE_VIE, PER, CROWDFUNDING), whose basis is the sum of its holdings'
+  cost (a crowdfunding account without lines falls back to its balance, so its gain is 0)
 - **a property** — `hasMeasurableGain(account)`, i.e. a `REAL_ESTATE` account whose
   `realEstate.costBasis` is positive
 
@@ -441,11 +442,14 @@ tab list sets it itself (1rem, the smallest gutter: the move stops at a tab's ow
 | CHECKING | CHECKING |
 | CRYPTO | CRYPTO |
 | REAL_ESTATE | REAL_ESTATE, SCPI |
+| CROWDFUNDING | CROWDFUNDING |
 | RECEIVABLES | PEER_LOAN |
 | DEBTS | LOAN, CREDIT_CARD |
-| OTHER | OTHER, CROWDFUNDING |
+| OTHER | OTHER |
 
-The types come from `features/accounts/asset-groups.ts`.
+The types come from `features/accounts/asset-groups.ts`. Crowdfunding has a tab of its own rather
+than sitting under OTHER: a platform account such as La Première Brique carries dozens of loans, no
+longer a marginal "other"; its accounts take the group's mark (`GROUP_ICON`) like any other.
 
 ### History fetching
 

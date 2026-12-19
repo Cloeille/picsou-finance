@@ -99,7 +99,8 @@ export function matchInsurerProviders(query: string): readonly ManualProviderOpt
  * `NatixisSyncService.PROVIDER`; Trade Republic writes
  * its name inline in `TradeRepublicSyncService.upsertAccount`; both CORUM connectors (SCPI and
  * CORUM Life) write `ScpiProvider.CORUM.displayName()`, and Louve Invest writes
- * `ScpiProvider.LOUVE.displayName()`. `provider-logos.test.ts` pins
+ * `ScpiProvider.LOUVE.displayName()`, and La Première Brique writes `providers::PREMIERE_BRIQUE`
+ * (its symbol, from lapremierebrique.fr's header, in its brick red). `provider-logos.test.ts` pins
  * every literal so a rename on either side fails loudly instead of silently dropping the logo.
  */
 export const PROVIDER_LOGOS: Record<string, string> = {
@@ -111,6 +112,7 @@ export const PROVIDER_LOGOS: Record<string, string> = {
   'NATIXIS INTERÉPARGNE': '/providers/natixis-interepargne.svg',
   CORUM: '/providers/corum.svg',
   'LOUVE INVEST': '/providers/louve-invest.png',
+  'LA PREMIÈRE BRIQUE': '/providers/la-premiere-brique.svg',
 }
 
 /**
@@ -125,6 +127,8 @@ export const PROVIDER_LOGOS: Record<string, string> = {
 export const HOLDING_PREFIX_LOGOS: Record<string, string> = {
   'CORUM-LIFE-': '/providers/corum.svg',
   'NATIXIS-': '/providers/natixis-interepargne.svg',
+  // `providers::PREMIERE_BRIQUE_LINE_PREFIX`: a loan's line (LPB-OPERATION-, LPB-RENTAL-, LPB-SUB-).
+  'LPB-': '/providers/la-premiere-brique.svg',
 }
 
 /**

@@ -83,9 +83,9 @@ describe('INVESTMENT_ACCOUNT_TYPES', () => {
 })
 
 describe('crowdfunding account type', () => {
-  it('is a valued balance: no ledger, no holdings, no debt', () => {
+  it('is a valued balance that shows its loan lines: no ledger, no debt', () => {
     expect(NON_LEDGER_ACCOUNT_TYPES).toContain('CROWDFUNDING')
-    expect(HOLDING_ACCOUNT_TYPES).not.toContain('CROWDFUNDING')
+    expect(HOLDING_ACCOUNT_TYPES).toContain('CROWDFUNDING')
     expect(LIABILITY_ACCOUNT_TYPES).not.toContain('CROWDFUNDING')
   })
 })

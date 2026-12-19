@@ -361,6 +361,7 @@
       "CHECKING": "Girokonten",
       "CRYPTO": "Krypto",
       "REAL_ESTATE": "Immobilien",
+      "CROWDFUNDING": "Crowdfunding",
       "RECEIVABLES": "Forderungen",
       "DEBTS": "Schulden",
       "OTHER": "Sonstiges"
@@ -2490,7 +2491,7 @@
       "clearSession": "Trennen",
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Sitzung aktiv",
-      "scope": "Synchronisiert Ihre Darlehen bei La Première Brique (ausstehendes Kapital, ein Konto pro Darlehen), Ihre Zeichnungen für Projekte in der Finanzierungsphase und das Guthaben Ihrer Geldbörse. Ein mit Google, Apple oder LinkedIn eröffnetes Konto braucht zuerst ein Passwort: Legen Sie es über „Mot de passe oublié“ auf der Website von La Première Brique fest.",
+      "scope": "Synchronisiert Ihre Darlehen bei La Première Brique (ausstehendes Kapital, eine Position pro Projekt in einem einzigen Konto), Ihre Zeichnungen für Projekte in der Finanzierungsphase und das Guthaben Ihrer Geldbörse. Ein mit Google, Apple oder LinkedIn eröffnetes Konto braucht zuerst ein Passwort: Legen Sie es über „Mot de passe oublié“ auf der Website von La Première Brique fest.",
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warten.",
         "invalidCredentials": "Falsche E-Mail-Adresse oder falsches Passwort für La Première Brique.",
@@ -3812,6 +3813,99 @@
     "proceeds": "Verkaufserlös",
     "avgCost": "Ø Kaufkurs",
     "qtySold": "Verkaufte Anzahl"
+  },
+  "crowdfunding": {
+    "grossNote": "Vor Steuern und Sozialabgaben",
+    "project": "Projekt",
+    "status": "Status",
+    "rate": "Zinssatz",
+    "invested": "Investiert",
+    "capitalRepaid": "Getilgtes Kapital",
+    "remaining": "Restschuld",
+    "interest": "Erhaltene Zinsen",
+    "gain": "Gewinn",
+    "gainPercent": "Gewinn %",
+    "late": "Im Verzug",
+    "lateCount_one": "{{count}} Darlehen im Verzug",
+    "lateCount_other": "{{count}} Darlehen im Verzug",
+    "positions": {
+      "title": "Positionen"
+    },
+    "finished": {
+      "title": "Beendete Darlehen",
+      "realized": "Realisiert",
+      "total": "Realisiert gesamt"
+    },
+    "upcoming": {
+      "title": "Anstehende Raten",
+      "error": "Die Raten konnten nicht gelesen werden.",
+      "interest": "Zinsen",
+      "capital": "Kapital",
+      "showAll": "Alle anzeigen ({{total}})",
+      "showLess": "Weniger anzeigen",
+      "showMore_one": "Die nächste anzeigen",
+      "showMore_other": "Die nächsten {{count}} anzeigen",
+      "lateLoans_one": "{{count}} Darlehen im Verzug",
+      "lateLoans_other": "{{count}} Darlehen im Verzug",
+      "unpaidSince_one": "{{count}} Rate unbezahlt seit {{since}}",
+      "unpaidSince_other": "{{count}} Raten unbezahlt seit {{since}}",
+      "lateSince": "Im Verzug seit {{since}}",
+      "late": "Im Verzug",
+      "overMonths_one": "in {{count}} Monat",
+      "overMonths_other": "in {{count}} Monaten",
+      "ofWhich": "davon",
+      "interestUnit": "Zinsen",
+      "capitalUnit": "Kapital",
+      "period": "Zeitraum",
+      "months_one": "{{count}} Monat",
+      "months_other": "{{count}} Monate",
+      "emptyMonths_one": "Keine Rate im nächsten Monat",
+      "emptyMonths_other": "Keine Rate in den nächsten {{count}} Monaten",
+      "widen_one": "{{count}} Monat anzeigen",
+      "widen_other": "{{count}} Monate anzeigen",
+      "extended": "Verlängert",
+      "dueOn": "Fällig"
+    },
+    "sheet": {
+      "title": "Darlehen",
+      "collectedOn": "Finanziert",
+      "maturityOn": "Endfälligkeit",
+      "capitalCurve": "Restschuld",
+      "schedule": "Tilgungsplan",
+      "noSchedule": "Kein Tilgungsplan veröffentlicht.",
+      "number": "Nr. {{number}}",
+      "extended": "Verlängerung",
+      "ofWhichBonus": "davon Bonus",
+      "ofWhichPenalty": "davon Verzugszinsen",
+      "capitalized": "Kapitalisierte Zinsen",
+      "charts": "Diagramme des Darlehens"
+    },
+    "product": {
+      "OPERATION": "Projekt",
+      "RENTAL": "Vermietung"
+    },
+    "state": {
+      "COLLECTING": "In Finanzierung",
+      "ONGOING": "Laufend",
+      "LATE": "Im Verzug",
+      "FINISHED": "Beendet"
+    },
+    "instalment": {
+      "paid": "Bezahlt",
+      "scheduled": "Anstehend"
+    },
+    "otherLines": "Weitere Positionen",
+    "staleSince": "Stand {{date}}",
+    "history": {
+      "repayments": "Rückzahlungen",
+      "capital": "Getilgtes Kapital",
+      "gain": "Bruttoerträge",
+      "total": "gesamt",
+      "none": "Noch keine Rückzahlung",
+      "emptySince": "Keine Rückzahlung im Zeitraum · zuletzt im {{month}}",
+      "error": "Die Rückzahlungen konnten nicht gelesen werden.",
+      "interestSince": "Zinsen seit {{month}}"
+    }
   },
   "property": {
     "kind": {
