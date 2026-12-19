@@ -182,6 +182,8 @@ describe('OperationsTab categories', () => {
     state.rows = [
       row({ id: 1, merchantLabel: 'Carrefour', category: null, categoryId: 4, categoryName: 'Food' }),
       row({ id: 2, merchantLabel: 'Netflix', category: 'LOISIRS', categoryId: null }),
+      // No `categoryId`, as the API sends an uncategorized row, and bank text equal to a category name.
+      row({ id: 3, merchantLabel: 'Picard', category: 'Food', categoryId: undefined }),
     ]
     renderTab()
     const carrefour = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Carrefour')) as HTMLElement
@@ -190,6 +192,8 @@ describe('OperationsTab categories', () => {
     expect(carrefour).not.toHaveTextContent('budget.transactions.toReview')
     expect(netflix).toHaveTextContent('budget.transactions.toReview')
     expect(netflix).not.toHaveTextContent('LOISIRS')
+    const picard = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Picard')) as HTMLElement
+    expect(picard).toHaveTextContent('budget.transactions.toReview')
   })
 
   it('files a row from its own cell and puts it back with Undo', async () => {

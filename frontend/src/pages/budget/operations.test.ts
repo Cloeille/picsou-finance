@@ -99,7 +99,8 @@ describe('categoryNameOf', () => {
 
   it('keeps a row without a Budget category among the ones to categorize, whatever the bank text', () => {
     expect(categoryNameOf(tx({ category: 'CARTE', categoryId: null }), categories)).toBeNull()
-    expect(categoryNameOf(tx({ category: 'Food', categoryId: undefined }), categories)).toBe('Food')
+    // The API leaves `categoryId` out when there is none; bank text that reads like a category stays bank text.
+    expect(categoryNameOf(tx({ category: 'Food', categoryId: undefined }), categories)).toBeNull()
   })
 })
 

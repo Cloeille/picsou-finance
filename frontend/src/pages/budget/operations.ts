@@ -56,13 +56,12 @@ export function categoryIdOf(tx: Transaction, categories: readonly Category[] | 
 
 /**
  * The name of the row's Budget category, or null when it has none. The server sends it as
- * `categoryName`; `category` is the bank's own text from the import, a name only on a row read
- * before `categoryId` was sent.
+ * `categoryName` with `categoryId`; `category` is the bank's own text from the import and never
+ * names the Budget category, even when it reads like one.
  */
 export function categoryNameOf(tx: Transaction, categories: readonly Category[] | undefined): string | null {
-  const id = categoryIdOf(tx, categories)
-  if (id == null) return null
-  return tx.categoryName ?? categories?.find((c) => c.id === id)?.name ?? tx.category ?? null
+  if (tx.categoryId == null) return null
+  return tx.categoryName ?? categories?.find((c) => c.id === tx.categoryId)?.name ?? null
 }
 
 /** The kinds in the order the Budget lists them: spending first, as it is what most rows are. */
