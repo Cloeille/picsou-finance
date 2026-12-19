@@ -197,6 +197,42 @@ class AccountCardsTest(unittest.TestCase):
         with self.assertRaises(parsers.FormatError):
             parsers.parse_account_cards(page)
 
+    def test_savings_markers_only_inside_scripts_or_styles_are_not_a_valid_empty_page(self):
+        page = (
+            "<html><head><script type='text/plain'>"
+            "<title>Vos comptes épargne</title>"
+            "<h2>Mes comptes et contrats : Épargne</h2>"
+            "</script><style>"
+            "<title>Vos comptes épargne</title>"
+            "<h2>Mes comptes et contrats : Épargne</h2>"
+            "</style></head><body></body></html>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_an_empty_savings_page_with_an_unavailability_message_is_a_format_error(self):
+        page = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats : Épargne</h2>"
+            "<p>Service momentanément indisponible</p></body></html>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_an_empty_savings_page_with_unparsed_account_markers_is_a_format_error(self):
+        for content in (
+            '<p class="amount-euro"> + 1 000,00 €</p>',
+            '<a href="/releve?compte.numero=11111111-1111-1111-1111-111111111111">Relevé</a>',
+        ):
+            with self.subTest(content=content):
+                page = (
+                    "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+                    "<body><h2>Mes comptes et contrats : Épargne</h2>"
+                    f"{content}</body></html>"
+                )
+                with self.assertRaises(parsers.FormatError):
+                    parsers.parse_account_cards(page)
+
     def test_a_cardless_page_with_a_container_but_no_empty_message_is_a_format_error(self):
         # The list marker survived but no card parsed (stripped links): without
         # an explicit empty-state message this is a partial page, not "no accounts".

@@ -190,6 +190,20 @@ _EMPTY_SAVINGS_HEADING = re.compile(
     r"(?:\s|<[^>]*>)*:\s*(?:[ée]|&eacute;)pargne\b.*?</h\1\s*>",
     re.I | re.S,
 )
+_UNPARSED_ACCOUNT_MARKER = re.compile(
+    r"\baccount-resume2020\b|\bamount-euro\b|compte\.numero=", re.I
+)
+_UNAVAILABLE_PAGE = re.compile(
+    r"(?:service|site)\s+(?:(?:momentan[ée]ment|temporairement)\s+)?indisponible",
+    re.I,
+)
+
+
+def _without_inert_markup(source: str) -> str:
+    """Drop comments, scripts and styles; only active page markup remains."""
+    source = re.sub(r"<!--.*?-->", "", source, flags=re.S)
+    source = re.sub(r"<script\b[^>]*>.*?(?:</script\s*>|\Z)", "", source, flags=re.S | re.I)
+    return re.sub(r"<style\b[^>]*>.*?(?:</style\s*>|\Z)", "", source, flags=re.S | re.I)
 
 
 def parse_account_cards(source: str) -> list[dict]:
@@ -199,9 +213,9 @@ def parse_account_cards(source: str) -> list[dict]:
     recognised account-list container, or with both observed savings-page
     identity markers for the no-savings-products case.
     """
-    # Comments are not active page markup. Do not decode escaped markup in the
-    # source as that could turn text into synthetic tags for the empty-page test.
-    source = re.sub(r"<!--.*?-->", "", source, flags=re.S)
+    # Comments, scripts and styles are not active page markup. Escaped markup is
+    # not decoded either: text must not turn into synthetic tags for this test.
+    source = _without_inert_markup(source)
     starts = [
         m.start()
         for m in re.finditer(
@@ -291,11 +305,14 @@ def parse_account_cards(source: str) -> list[dict]:
     # (maintenance text, error page, truncated page, stripped cards, a lone
     # card whose statement link is missing) fails closed so the backend never
     # closes real accounts at zero.
-    if _SYNTHESIS_CONTAINER.search(source) and _EMPTY_SYNTHESIS.search(text(source)):
+    visible_text = text(source)
+    if _SYNTHESIS_CONTAINER.search(source) and _EMPTY_SYNTHESIS.search(visible_text):
         return []
     if saw_linkless_card:
         raise FormatError()
     if _EMPTY_SAVINGS_TITLE.search(source) and _EMPTY_SAVINGS_HEADING.search(source):
+        if _UNPARSED_ACCOUNT_MARKER.search(source) or _UNAVAILABLE_PAGE.search(visible_text):
+            raise FormatError()
         return []
     raise FormatError()
 
