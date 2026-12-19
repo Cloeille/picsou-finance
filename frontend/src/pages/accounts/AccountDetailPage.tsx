@@ -3,7 +3,7 @@ import { toast } from 'sonner'
 import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import {
-  useAccount, useAccounts, useAccountDeletionImpact, useAccountHistory, useHoldingsWithLivePrices, useAccountPositions,
+  useAccount, useAccounts, useAccountDeletionImpact, useCrowdfundingLoans, useAccountHistory, useHoldingsWithLivePrices, useAccountPositions,
   useAccountTransactions, useAddTransaction, useDeleteTransaction,
   useUpdateTransaction, useUpdateHolding, useDeleteHolding, useImportTRTransactions,
   useUpdateAccount, useDeleteAccount, useUpdateDebtMetadata, useRealEstateSummary, useLoanSummary, holdingToPortfolioLine,
@@ -16,6 +16,8 @@ import { HoldingDetailSheet } from '@/components/shared/HoldingDetailSheet'
 import { HoldingClassificationModal } from '@/pages/analysis/HoldingClassificationModal'
 import { PositionsByProduct } from '@/components/shared/PositionsByProduct'
 import { RealizedPnlSection } from '@/components/shared/RealizedPnlSection'
+import { CrowdfundingLoansSection } from '@/components/crowdfunding/CrowdfundingLoansSection'
+import { isCollectingLine, loanForLine } from '@/components/crowdfunding/platform-line'
 import { TransactionsList } from '@/components/shared/TransactionsList'
 import { AddTransactionModal } from '@/components/shared/AddTransactionModal'
 import { AccountForm, type AccountFormData } from '@/components/shared/AccountForm'
@@ -97,8 +99,28 @@ export function AccountDetailPage() {
   const updateDebt = useUpdateDebtMetadata()
   const deleteAccount = useDeleteAccount()
   const { data: history } = useAccountHistory(accountId)
+  // A crowdfunding account whose platform reports its loans shows them instead of the generic
+  // lines. One without any (entered by hand, or a failed read) keeps the holdings table.
+  const isCrowdfunding = account?.type === 'CROWDFUNDING'
+  const loansQuery = useCrowdfundingLoans(accountId, isCrowdfunding)
+  // Demo mode answers `{}` to an endpoint it does not know.
+  const loans = Array.isArray(loansQuery.data) ? loansQuery.data : []
+  const showLoans = isCrowdfunding && (loansQuery.isLoading || loans.length > 0)
+  const showGenericHoldings = showHoldings && !showLoans
   const { data: holdings } = useHoldingsWithLivePrices(accountId, showHoldings)
-  const { data: positions } = useAccountPositions(accountId, showHoldings)
+  const { data: positions } = useAccountPositions(accountId, showGenericHoldings)
+  // Lines no running loan stands for still count in the account's value: a subscription still in
+  // collection joins the positions, any other line stays under "Other lines", a repaid loan's
+  // leftover line (a default whose capital LPB still lists) included.
+  const runningLoans = loans.filter(loan => !loan.repaid)
+  const unmatched = showLoans && loans.length > 0 && holdings ? holdings.filter(h => !loanForLine(runningLoans, h)) : []
+  const collecting = unmatched.filter(isCollectingLine)
+    .map(h => ({ ticker: h.ticker, name: h.name ?? h.ticker, valueEur: h.currentValueEur ?? 0 }))
+  const otherHoldings = unmatched.filter(h => !isCollectingLine(h))
+  const lineTickers = useMemo(
+    () => (holdings ? new Set(holdings.map(h => h.ticker.trim().toUpperCase())) : undefined),
+    [holdings],
+  )
   const { data: transactions } = useAccountTransactions(accountId)
   const addTxMutation = useAddTransaction(accountId)
   const deleteTxMutation = useDeleteTransaction(accountId)
@@ -345,7 +367,8 @@ export function AccountDetailPage() {
   // basis apart from its value: anything else, an SCPI included, is its own basis, and a gain of
   // zero would be a figure that says nothing.
   const pnlLatest = pnlData && pnlData.length > 0 ? pnlData[pnlData.length - 1] : null
-  const position = showHoldings && pnlLatest && pnlLatest.invested != null && pnlLatest.invested > 0 && pnlLatest.pnl != null
+  // A loan's cost equals its value, so its gain reads zero: the loans' own gain is in their card.
+  const position = showGenericHoldings && pnlLatest && pnlLatest.invested != null && pnlLatest.invested > 0 && pnlLatest.pnl != null
     ? { invested: pnlLatest.invested, gain: pnlLatest.pnl }
     : null
 
@@ -549,6 +572,9 @@ export function AccountDetailPage() {
           footnote={'footnote' in summary ? summary.footnote : undefined}
           showsCurve={summary.showsCurve}
           now={now}
+          // Its value moves with the money lent, not with a gain: no "since the start" change.
+          // Decided on the type, not on the loans read: never shown while they load nor when it fails.
+          renderChange={isCrowdfunding ? () => null : undefined}
         />
       ) : null}
 
@@ -582,7 +608,32 @@ export function AccountDetailPage() {
           another account. This route keeps the same component across a change of :id, so without
           the key a sort chosen on one portfolio would silently carry over to the next. The prefix
           keeps it distinct from the realized P&L section's key: both are siblings here. */}
-      {showHoldings && (
+      {showLoans && (loans.length > 0 ? (
+        <CrowdfundingLoansSection key={`loans-${accountId}`} accountId={accountId} loans={loans} collecting={collecting} lineTickers={lineTickers} />
+      ) : (
+        <Card padding={5}>
+          <Skeleton height={128} />
+        </Card>
+      ))}
+
+      {showLoans && otherHoldings.length > 0 && (
+        <HoldingsTable
+          key={`other-holdings-${accountId}`}
+          title={t('crowdfunding.otherLines')}
+          holdings={otherHoldings}
+          // A crowdfunding account's lines: their buy-in and price are the member's own amounts.
+          privatePrices
+          onSelect={(h) => setSelectedTicker(h.ticker)}
+          onEdit={canManageHoldings ? setEditingHolding : undefined}
+          onClassify={canManageHoldings ? setClassifyingHolding : undefined}
+          onDelete={canManageHoldings ? (h) => {
+            setDeleteHoldingError(null)
+            setDeletingHolding(h)
+          } : undefined}
+        />
+      )}
+
+      {showGenericHoldings && (
         holdings ? (
           positions && positions.length > 0 ? (
             <PositionsByProduct key={`holdings-${accountId}`} positions={positions} />
@@ -591,6 +642,7 @@ export function AccountDetailPage() {
               key={`holdings-${accountId}`}
               holdings={holdings}
               countsInCoins={account != null && ASSET_GROUP_OF[account.type] === 'CRYPTO'}
+              privatePrices={account?.type === 'CROWDFUNDING'}
               onSelect={(h) => setSelectedTicker(h.ticker)}
               onEdit={canManageHoldings ? setEditingHolding : undefined}
               onClassify={canManageHoldings ? setClassifyingHolding : undefined}
@@ -620,7 +672,7 @@ export function AccountDetailPage() {
       )}
 
       {/* Realized P&L on closed positions (investment accounts only) */}
-      {showHoldings && <RealizedPnlSection key={`realized-${accountId}`} accountId={accountId} enabled={showHoldings} />}
+      {showGenericHoldings && <RealizedPnlSection key={`realized-${accountId}`} accountId={accountId} enabled={showGenericHoldings} />}
 
       {/* A livret's rate and interest are set once: they wait in a tab of their own, beside the
           ledger, instead of a form in the middle of the page. */}
