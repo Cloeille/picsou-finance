@@ -69,6 +69,11 @@ class BankTestCase(unittest.TestCase):
         return response.json()
 
 
+class ParseJsonTest(unittest.TestCase):
+    def test_a_body_nested_too_deep_reads_as_no_json(self):
+        self.assertIsNone(bank.parse_json(b"[" * 200_000))
+
+
 class InitiateTest(BankTestCase):
     def test_banks_lists_the_public_regional_banks_of_the_customer_space(self):
         response = self.client.get("/banks", headers=HEADERS)

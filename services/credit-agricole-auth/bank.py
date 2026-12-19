@@ -108,7 +108,7 @@ def parse_json(content: bytes) -> Any:
         return None
     try:
         return json.loads(content, parse_float=Decimal)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
