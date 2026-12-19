@@ -442,11 +442,14 @@ tab list sets it itself (1rem, the smallest gutter: the move stops at a tab's ow
 | CHECKING | CHECKING |
 | CRYPTO | CRYPTO |
 | REAL_ESTATE | REAL_ESTATE, SCPI |
+| CROWDFUNDING | CROWDFUNDING |
 | RECEIVABLES | PEER_LOAN |
 | DEBTS | LOAN, CREDIT_CARD |
-| OTHER | OTHER, CROWDFUNDING |
+| OTHER | OTHER |
 
-The types come from `features/accounts/asset-groups.ts`.
+The types come from `features/accounts/asset-groups.ts`. Crowdfunding has a tab of its own rather
+than sitting under OTHER: a platform account such as La Première Brique carries dozens of loans, no
+longer a marginal "other"; its accounts take the group's mark (`GROUP_ICON`) like any other.
 
 ### History fetching
 

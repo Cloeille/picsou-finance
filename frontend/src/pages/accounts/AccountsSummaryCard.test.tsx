@@ -62,6 +62,28 @@ describe('AccountsSummaryCard', () => {
     expect(screen.getByText('dashboard.periodChange.3M')).toBeInTheDocument()
   })
 
+  it('shows what it is given in place of the period\'s change, or nothing, and the change otherwise', () => {
+    const { rerender } = render(<AccountsSummaryCard label="Total" value={2500} history={history} now={now} />)
+    expect(screen.getByText('dashboard.periodChange.1Y')).toBeInTheDocument()
+
+    rerender(<AccountsSummaryCard label="Total" value={2500} history={history} now={now} renderChange={() => null} />)
+    expect(screen.queryByText('dashboard.periodChange.1Y')).not.toBeInTheDocument()
+    expect(screen.getByTestId('value-chart')).toBeInTheDocument()
+
+    rerender(
+      <AccountsSummaryCard
+        label="Total"
+        value={2500}
+        history={history}
+        now={now}
+        renderChange={(period) => <span data-testid="own-change">{period}</span>}
+      />,
+    )
+    expect(screen.getByTestId('own-change')).toHaveTextContent('1Y')
+    fireEvent.click(screen.getByRole('radio', { name: 'dashboard.periods.3M' }))
+    expect(screen.getByTestId('own-change')).toHaveTextContent('3M')
+  })
+
   it('does not colour a debt that went up as a loss, nor one that went down as a gain', () => {
     const owed = [
       { date: '2026-03-01', total: 95000 },

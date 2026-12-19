@@ -16,7 +16,11 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en', resolvedLanguage: 'en' },
   }),
 }))
-vi.mock('@/features/accounts/hooks', () => ({ usePortfolio: vi.fn() }))
+vi.mock('@/features/accounts/hooks', () => ({
+  usePortfolio: vi.fn(),
+  useCrowdfundingLoansByAccount: (ids: number[]) => new Map(ids.includes(20)
+    ? [[20, [{ id: 501, ticker: 'LPB-OPERATION-3F9A2C', repaid: false, gainPercent: 8.3 }]]] : []),
+}))
 vi.mock('@/hooks/use-money', () => ({
   useMoney: () => ({ amount: (value: number) => `amount(${value})`, quantity: (value: string) => value }),
 }))
@@ -225,6 +229,25 @@ describe('PositionsCard', () => {
     }
   })
 
+  it("shows a crowdfunding platform's loan by its account and its loan's gain, not its ticker or a 0 % gain", () => {
+    const loanLine: PortfolioLine = {
+      ...holding, id: '20-LPB', name: 'Résidence des Tilleuls', ticker: 'LPB-OPERATION-3F9A2C', quantity: 1,
+      accountId: 20, accountName: 'La Première Brique (prêts)', accountType: 'CROWDFUNDING', valueEur: 2000, pnlPercent: 0,
+    }
+    // A line entered by hand on the same account stays an ordinary holding.
+    const handLine: PortfolioLine = { ...loanLine, id: '20-HAND', name: 'Saisie', ticker: 'HAND1', valueEur: 100, pnlPercent: 5 }
+    setPortfolio([loanLine, handLine])
+
+    render(<PositionsCard accountIds={ids(20)} />)
+    const [loanRow, handRow] = screen.getAllByRole('listitem')
+    expect(loanRow.querySelector('[data-position-what]')?.textContent).toBe('La Première Brique (prêts)')
+    // The loan's own gain, interest over invested, not the line's 0 %.
+    expect(loanRow).toHaveTextContent(/\+8[.,]3\s?%/)
+    expect(loanRow).not.toHaveTextContent(/\+0[.,]0\s?%/)
+    expect(handRow.querySelector('[data-position-what]')?.textContent).toBe('HAND1 · La Première Brique (prêts)')
+    expect(handRow).toHaveTextContent('%')
+  })
+
   it('colours a gain or a loss by its sign and leaves zero plain', () => {
     setPortfolio([
       { ...holding, id: 'gain', name: 'GainCo', valueEur: 300, pnlPercent: 12.5 },
@@ -257,6 +280,20 @@ describe('PositionsCard', () => {
     } finally {
       document.documentElement.classList.remove('dark')
     }
+  })
+
+  it("shows a crowdfunding platform's mark on its loan's line, read as the platform's name", async () => {
+    vi.stubGlobal('Image', StubImage)
+    setPortfolio([{
+      ...holding, id: '20-LPB', name: 'Résidence des Tilleuls', ticker: 'LPB-OPERATION-3F9A2C', logoUrl: null,
+      accountId: 20, accountName: 'La Première Brique (prêts)', accountType: 'CROWDFUNDING',
+    }])
+
+    const { container } = render(<PositionsCard accountIds={ids(20)} />)
+    await waitFor(() => {
+      expect(container.querySelector('img')).toHaveAttribute('src', '/providers/la-premiere-brique.svg')
+    })
+    expect(container.querySelector('img')).toHaveAttribute('alt', 'La Première Brique')
   })
 
   it('draws the kind of asset where no mark is known, never initials', async () => {
