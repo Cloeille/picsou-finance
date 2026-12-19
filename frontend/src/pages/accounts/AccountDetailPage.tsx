@@ -591,6 +591,7 @@ export function AccountDetailPage() {
               key={`holdings-${accountId}`}
               holdings={holdings}
               countsInCoins={account != null && ASSET_GROUP_OF[account.type] === 'CRYPTO'}
+              privatePrices={account?.type === 'CROWDFUNDING'}
               onSelect={(h) => setSelectedTicker(h.ticker)}
               onEdit={canManageHoldings ? setEditingHolding : undefined}
               onClassify={canManageHoldings ? setClassifyingHolding : undefined}
