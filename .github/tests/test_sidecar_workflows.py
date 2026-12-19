@@ -953,6 +953,8 @@ class CiJobSelectionTest(unittest.TestCase):
             "services/amex-auth/main.py": {"sidecar:amex-auth"} | services,
             "services/revolut-auth/main.py": {"sidecar:revolut-auth", "sidecar:revolut-auth:arm64"}
             | services,
+            "services/revolut-auth/harvest.py": {"sidecar:revolut-auth", "sidecar:revolut-auth:arm64"}
+            | services,
             "services/revolut-auth/Dockerfile": {"sidecar:revolut-auth", "sidecar:revolut-auth:arm64", "sidecar-base"}
             | services,
             "services/new-bank-auth/main.py": services,
