@@ -117,7 +117,7 @@ confirmation. Employee savings (`cmes-auth`) has a separate session and still us
   after parsing succeeds. Both account endpoints collect categories during account validation,
   preprocessing the full page once instead of parsing it again for category discovery.
   `/accounts` keeps its existing bare-list response for older backends.
-  External id `cic_<account number digits>`.
+  The wire id stays `cic_<account number digits>` for both transports.
 - **Backend** (`backend-rs/src/connectors/cic/mod.rs`) serves `/api/cic/*`, stores
   encrypted credentials and imports balance snapshots under the daily source `cic`.
   Migration V121 created `cic_session` and V142 folded it into `sidecar_session`.
@@ -164,15 +164,24 @@ login says which site it is for.
   cannot be completed at the other. Tests override the hosts with `CIC_BASE_URL` and
   `CREDIT_MUTUEL_BASE_URL`.
 - **Accounts**: a `LIVRET BLEU`, the name Crédit Mutuel gives its Livret A, is typed `LIVRET_A`.
-  `account.provider` is `Crédit Mutuel`, which also names the connection
-  (`connectionLabel`); the external id keeps the connector's `cic_` prefix. A sync only closes unlisted accounts of its own site: accounts imported from the
-  other site by an earlier connection are left as they were. The provider is the only record
-  of an account's site, so editing a synced `cic_` account keeps it, unless the edit converts the
-  account to an SCPI or a peer loan. An unlisted account relabelled before that rule is closed once
-  its provider is set back to the site's name; one labelled with the other site's name cannot be set
-  back, and is deleted by hand. A manual account is never closed, but only while the site no
-  longer lists it: one the site still lists is synced again and stops being manual.
-- **Going back to an older version**: a version that predates this ignores the stored `bank` and
+  `account.provider` is `Crédit Mutuel`, which also names the connection (`connectionLabel`).
+  Stored external ids use `cic_cic_<number>` and `cic_credit_mutuel_<number>`. Each site has
+  its own balances, closure rules and deletion history for the same member and number.
+  Manual accounts keep their balances even when the bank lists the same number again.
+- **Existing history**. The first successful listing upgrades a matching legacy `cic_<number>`
+  in place using its stored provider. The internal account id, transactions, ownership,
+  preferences and historical snapshots stay attached. Other members, the other bank and
+  deleted rows keep their keys. A deletion under either key prevents reimport at that site.
+  Restore checks both key formats under the same lock as sync. A live duplicate at that
+  bank returns `ACCOUNT_RESTORE_DUPLICATE`. A number already in use at the other bank
+  does not prevent restoration.
+  A matching legacy account with an unknown bank or two live histories for the same bank
+  and number stop the whole import with `INVALID_DATA`. Check the original bank and restore
+  a custom provider label to `CIC` or `Crédit Mutuel` before retrying. Do not delete a row
+  to resolve a conflict. See the [account identity decision](../decisions/2026-12-19-cic-account-identity.md).
+- **Going back to an older version**: older versions cannot match the new account keys.
+  Keep a pre-upgrade backup and restore it with the matching version if rolling back.
+  A version that predates Crédit Mutuel support ignores the stored `bank` and
   would replay Crédit Mutuel credentials at `www.cic.fr` on its next unattended re-login. A member
   connected to Crédit Mutuel disconnects before the downgrade.
 - **One connection per member**: a member is connected to CIC or to Crédit Mutuel, not both, as a

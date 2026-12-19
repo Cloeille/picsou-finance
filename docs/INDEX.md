@@ -111,6 +111,7 @@
 | 2026-12-14 | [Share the scheduled import path for bank connectors](./decisions/2026-12-14-scheduled-sidecars.md) | Active |
 | 2026-12-14 | [Keep a Natixis renewal when plan collection fails](./decisions/2026-12-14-natixis-renewal.md) | Active |
 | 2026-12-16 | [Redesign the interface on Astryx, with Hubot Sans and Libre Franklin](./decisions/2026-12-16-astryx-redesign.md) | Active |
+| 2026-12-19 | [Preserve CIC and Crédit Mutuel history by site](./decisions/2026-12-19-cic-account-identity.md) | Proposed |
 
 ## Feature notes
 
@@ -190,7 +191,7 @@
 | BNP Paribas / Hello bank! sync (sidecar, unverified) | 2026-12-15 | [bnp-paribas.md](./features/bnp-paribas.md) |
 | Add Account modal (unified sync + manual) | 2026-11-28 | [add-account-modal.md](./features/add-account-modal.md) |
 | Account visibility (hidden accounts, `/sync` “All current accounts” tab) | 2026-07-15 | [account-visibility.md](./features/account-visibility.md) |
-| Restore soft-deleted accounts | 2026-12-16 | [account-restore.md](./features/account-restore.md) |
+| Restore soft-deleted accounts | 2026-12-19 | [account-restore.md](./features/account-restore.md) |
 | Docker deployment and migration-safe releases | 2026-12-17 | [docker-deployment.md](./features/docker-deployment.md) |
 | Production release backup, preflight, migration and rollback | 2026-10-08 | [release-deployment.md](./features/release-deployment.md) |
 | Kubernetes deployment (Helm chart) | 2026-12-17 | [helm-chart.md](./features/helm-chart.md) |

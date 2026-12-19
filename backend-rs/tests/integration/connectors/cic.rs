@@ -153,7 +153,7 @@ async fn a_confirmed_login_stores_the_credentials_and_imports_each_account_with_
         rows,
         vec![
             (
-                "cic_1001".into(),
+                "cic_cic_1001".into(),
                 "CHECKING".into(),
                 "#ec4899".into(),
                 d("1234.56"),
@@ -161,7 +161,7 @@ async fn a_confirmed_login_stores_the_credentials_and_imports_each_account_with_
                 false
             ),
             (
-                "cic_2002".into(),
+                "cic_cic_2002".into(),
                 "LIVRET_A".into(),
                 "#f59e0b".into(),
                 d("5000.00"),
@@ -306,8 +306,8 @@ async fn an_older_sidecar_without_the_listing_route_is_read_from_its_bare_list()
     assert_eq!(
         balances(&app).await,
         vec![
-            ("cic_1".into(), d("10")),
             ("cic_checking".into(), d("30")),
+            ("cic_cic_1".into(), d("10")),
             ("cic_gone".into(), d("0")),
         ]
     );
@@ -357,7 +357,7 @@ async fn an_unlisted_account_closes_at_zero_only_when_its_table_was_read() {
     assert_eq!(
         balances(&app).await,
         vec![
-            ("cic_1".into(), d("10")),
+            ("cic_cic_1".into(), d("10")),
             ("cic_livret".into(), d("0")),
             ("cic_other_checking".into(), d("70")),
             ("cic_zero".into(), d("0")),
@@ -1080,8 +1080,8 @@ async fn a_credit_mutuel_login_names_its_site_to_the_sidecar_and_its_accounts_af
     assert_eq!(
         providers(&app).await,
         vec![
-            ("cic_1001".into(), "Crédit Mutuel".into()),
-            ("cic_2002".into(), "Crédit Mutuel".into()),
+            ("cic_credit_mutuel_1001".into(), "Crédit Mutuel".into()),
+            ("cic_credit_mutuel_2002".into(), "Crédit Mutuel".into()),
         ]
     );
     assert_eq!(
@@ -1295,6 +1295,49 @@ async fn credentials_stored_for_an_unknown_site_are_never_sent_to_a_bank() {
 }
 
 #[tokio::test]
+async fn unreadable_credentials_cannot_assign_a_session_or_its_accounts_to_cic() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_with_credentials(&app, member_id, "unknown-site").await;
+    picsou::db::query(
+        "UPDATE sidecar_session SET encrypted_credentials = 'broken' WHERE member_id = $1",
+    )
+    .bind(member_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+    settle(&app).await;
+    assert_eq!(status(&client).await["lastSyncError"], "SESSION_EXPIRED");
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
+
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({"processId": "p", "mfaRequired": true, "mfaType": "APP_PUSH"}),
+    )
+    .await;
+    let body = json!({"login": LOGIN, "password": "secret"});
+    assert_eq!(
+        client
+            .post("/api/cic/auth/initiate")
+            .json(&body)
+            .send()
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        sidecar.received_requests().await.unwrap()[0]
+            .body_json::<Value>()
+            .unwrap(),
+        body
+    );
+}
+
+#[tokio::test]
 async fn a_credit_mutuel_connection_is_named_after_its_bank() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
@@ -1373,8 +1416,227 @@ async fn a_credit_mutuel_sync_leaves_the_accounts_imported_from_cic_alone() {
     assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
     assert_eq!(
         balances(&app).await,
-        vec![("cic_1".into(), d("50")), ("cic_2".into(), d("10"))]
+        vec![
+            ("cic_1".into(), d("50")),
+            ("cic_credit_mutuel_2".into(), d("10"))
+        ]
     );
+}
+
+#[tokio::test]
+async fn switching_banks_with_the_same_number_preserves_the_original_account_and_history() {
+    for (original, other) in [("CIC", "Crédit Mutuel"), ("Crédit Mutuel", "CIC")] {
+        let sidecar = MockServer::start().await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, member_id) = admin(&app).await;
+        seed_account(
+            &app, member_id, "cic_1", "Livret", "LIVRET_A", original, false,
+        )
+        .await;
+        let id: i64 = picsou::db::query_scalar("SELECT id FROM account WHERE member_id = $1")
+            .bind(member_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+        let yesterday = app.state.clock.today() - chrono::Days::new(1);
+        picsou::db::query(
+            "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source, created_at) \
+             VALUES ($1, $2, 45, 0, 'DERIVED', now())",
+        )
+        .bind(id).bind(yesterday).execute(&app.state.db).await.unwrap();
+        picsou::db::query(
+            "INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, is_manual, created_at) \
+             VALUES ($1, $2, 'Manual entry', 5, 'EUR', true, now())",
+        )
+        .bind(id).bind(yesterday).execute(&app.state.db).await.unwrap();
+        let (_, second) = member(&app, "another-member").await;
+        seed_account(&app, second, "cic_1", "Other", "LIVRET_A", original, false).await;
+
+        let (original_key, other_key) = match original {
+            "CIC" => ("cic_cic_1", "cic_credit_mutuel_1"),
+            _ => ("cic_credit_mutuel_1", "cic_cic_1"),
+        };
+        let mut other_id = None;
+        // Only a listing from the original site may upgrade its legacy key.
+        for (site, amount, expected_key, expected_balances) in [
+            (other, "10", "cic_1", ("50", "10")),
+            (original, "60", original_key, ("60", "10")),
+            (other, "20", original_key, ("60", "20")),
+            (original, "70", original_key, ("70", "20")),
+        ] {
+            sidecar.reset().await;
+            answer(
+                &sidecar,
+                "/initiate",
+                json!({"sessionState": "valid", "mfaRequired": false}),
+            )
+            .await;
+            answer(
+                &sidecar,
+                "/accounts/listing",
+                listing(vec![account("cic_1", "LIVRET_A", amount)], &["SAVINGS"]),
+            )
+            .await;
+            let bank = if site == "CIC" { "CIC" } else { CREDIT_MUTUEL };
+            let response = client
+                .post("/api/cic/auth/initiate")
+                .json(&json!({"login": LOGIN, "password": "secret", "bank": bank}))
+                .send()
+                .await;
+            assert_eq!(response.status, 200, "{}", response.text());
+            settle(&app).await;
+            assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+            let rows: Vec<(i64, String, Decimal, String)> = picsou::db::query_as(
+                "SELECT id, provider, current_balance, external_account_id FROM account WHERE member_id = $1 ORDER BY id",
+            )
+            .bind(member_id).fetch_all(&app.state.db).await.unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!((rows[0].0, rows[0].1.as_str()), (id, original));
+            assert_eq!(rows[1].1, other);
+            assert_eq!(rows[1].0, *other_id.get_or_insert(rows[1].0));
+            assert_eq!(rows[0].3, expected_key);
+            assert_eq!(rows[1].3, other_key);
+            assert_eq!(
+                (rows[0].2, rows[1].2),
+                (d(expected_balances.0), d(expected_balances.1))
+            );
+        }
+        let history: Vec<(i64, Decimal, Decimal)> = picsou::db::query_as(
+            "SELECT a.id, s.balance, t.amount FROM account a \
+             JOIN balance_snapshot s ON s.account_id = a.id JOIN \"transaction\" t ON t.account_id = a.id \
+             WHERE a.member_id = $1 AND s.date = $2 AND t.date = $2",
+        )
+        .bind(member_id).bind(yesterday).fetch_all(&app.state.db).await.unwrap();
+        assert_eq!(history, vec![(id, d("45"), d("5"))]);
+        let untouched: (String, Decimal) = picsou::db::query_as(
+            "SELECT external_account_id, current_balance FROM account WHERE member_id = $1",
+        )
+        .bind(second)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+        assert_eq!(untouched, ("cic_1".into(), d("50")));
+    }
+}
+
+#[tokio::test]
+async fn a_deletion_blocks_only_its_bank_for_both_old_and_new_keys() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    for (key, bank) in [
+        ("cic_1", "Crédit Mutuel"),
+        ("cic_2", "CIC"),
+        ("cic_cic_3", "CIC"),
+    ] {
+        seed_account(&app, member_id, key, "Livret", "LIVRET_A", bank, false).await;
+    }
+    picsou::db::query("UPDATE account SET deleted_at = now() WHERE member_id = $1")
+        .bind(member_id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    answer(
+        &sidecar,
+        "/accounts/listing",
+        listing(
+            vec![
+                account("1", "LIVRET_A", "10"),
+                account("2", "LIVRET_A", "20"),
+                account("3", "LIVRET_A", "30"),
+            ],
+            &["SAVINGS"],
+        ),
+    )
+    .await;
+    login(&sidecar, &app, &client).await;
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+    let live: Vec<String> = picsou::db::query_scalar(
+        "SELECT external_account_id FROM account WHERE deleted_at IS NULL AND member_id = $1",
+    )
+    .bind(member_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(live, ["cic_cic_1"]);
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM account WHERE deleted_at IS NOT NULL"
+        )
+        .await,
+        3
+    );
+}
+
+#[tokio::test]
+async fn restoring_an_account_checks_the_bank_and_both_key_formats() {
+    for (deleted_key, live_key, provider, expected) in [
+        ("cic_1", "cic_cic_1", "CIC", 409),
+        ("cic_cic_1", "cic_1", "CIC", 409),
+        ("cic_cic_1", "cic_1", "Old custom label", 409),
+        ("cic_1", "cic_credit_mutuel_1", "Crédit Mutuel", 200),
+        ("cic_1", "cic_1", "Crédit Mutuel", 200),
+    ] {
+        let app = TestApp::with_admin().await;
+        let (client, member_id) = admin(&app).await;
+        insert_account(&app, member_id, deleted_key, "LIVRET_A", "23").await;
+        let id: i64 = picsou::db::query_scalar(
+            "UPDATE account SET deleted_at = now() WHERE member_id = $1 RETURNING id",
+        )
+        .bind(member_id)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+        seed_account(
+            &app, member_id, live_key, "Livret", "LIVRET_A", provider, false,
+        )
+        .await;
+        let restored = client
+            .post(&format!("/api/accounts/{id}/restore"))
+            .send()
+            .await;
+        assert_eq!(restored.status, expected, "{}", restored.text());
+        if expected == 409 {
+            assert_eq!(restored.json()["code"], "ACCOUNT_RESTORE_DUPLICATE");
+        } else {
+            assert_eq!(restored.json()["id"], id);
+        }
+    }
+}
+
+#[tokio::test]
+async fn ambiguous_legacy_owners_and_duplicate_histories_stop_the_entire_import() {
+    for duplicate in [false, true] {
+        let sidecar = MockServer::start().await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, member_id) = admin(&app).await;
+        let label = if duplicate { "CIC" } else { "Old custom label" };
+        seed_account(&app, member_id, "cic_1", "Livret", "LIVRET_A", label, false).await;
+        if duplicate {
+            insert_account(&app, member_id, "cic_cic_1", "LIVRET_A", "75").await;
+        }
+        let before = balances(&app).await;
+        answer(
+            &sidecar,
+            "/accounts/listing",
+            listing(
+                vec![
+                    account("2", "LIVRET_A", "20"),
+                    account("1", "LIVRET_A", "10"),
+                ],
+                &["SAVINGS"],
+            ),
+        )
+        .await;
+        login(&sidecar, &app, &client).await;
+        assert_eq!(status(&client).await["lastSyncError"], "INVALID_DATA");
+        assert_eq!(balances(&app).await, before);
+        assert_eq!(
+            count(&app, "SELECT count(*) FROM balance_snapshot").await,
+            0
+        );
+    }
 }
 
 #[tokio::test]
@@ -1388,6 +1650,7 @@ async fn editing_the_provider_does_not_hide_an_account_from_its_sites_sync() {
             vec![
                 account("1", "CHECKING", "10"),
                 account("gone", "LIVRET_A", "80"),
+                account("kept_by_hand", "SAVINGS", "999"),
             ],
             both,
         ),
@@ -1406,7 +1669,11 @@ async fn editing_the_provider_does_not_hide_an_account_from_its_sites_sync() {
     )
     .await;
     login(&sidecar, &app, &client).await;
-    let provider = edit_account(&app, &client, "cic_gone", "LIVRET_A", Some("My label")).await;
+    let manual: (bool, Decimal) = picsou::db::query_as(
+        "SELECT is_manual, current_balance FROM account WHERE member_id = $1 AND external_account_id = 'cic_kept_by_hand'",
+    ).bind(member_id).fetch_one(&app.state.db).await.unwrap();
+    assert_eq!(manual, (true, d("50")));
+    let provider = edit_account(&app, &client, "cic_cic_gone", "LIVRET_A", Some("My label")).await;
     assert_eq!(provider, "CIC");
 
     sidecar.reset().await;
@@ -1423,13 +1690,13 @@ async fn editing_the_provider_does_not_hide_an_account_from_its_sites_sync() {
     assert_eq!(
         balances(&app).await,
         vec![
-            ("cic_1".into(), d("10")),
-            ("cic_gone".into(), d("0")),
+            ("cic_cic_1".into(), d("10")),
+            ("cic_cic_gone".into(), d("0")),
             ("cic_kept_by_hand".into(), d("50")),
         ]
     );
 
     // Converted to a type kept by hand, the account leaves its sync and takes any provider.
-    let lender = edit_account(&app, &client, "cic_gone", "PEER_LOAN", Some("Paul")).await;
+    let lender = edit_account(&app, &client, "cic_cic_gone", "PEER_LOAN", Some("Paul")).await;
     assert_eq!(lender, "Paul");
 }

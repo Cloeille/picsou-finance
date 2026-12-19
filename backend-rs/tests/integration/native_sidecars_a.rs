@@ -2135,17 +2135,25 @@ async fn cic_runs_natively_by_default_through_test_app() {
         rows,
         vec![
             (
-                "cic_1000000012345601".into(),
+                "cic_cic_1000000012345601".into(),
                 "CHECKING".into(),
                 d("1234.56")
             ),
             (
-                "cic_1000000012345602".into(),
+                "cic_cic_1000000012345602".into(),
                 "LIVRET_A".into(),
                 d("5000.00")
             ),
-            ("cic_1000000012345603".into(), "LDDS".into(), d("800.00")),
-            ("cic_1000000012345604".into(), "PEL".into(), d("3100.50")),
+            (
+                "cic_cic_1000000012345603".into(),
+                "LDDS".into(),
+                d("800.00")
+            ),
+            (
+                "cic_cic_1000000012345604".into(),
+                "PEL".into(),
+                d("3100.50")
+            ),
         ]
     );
 }

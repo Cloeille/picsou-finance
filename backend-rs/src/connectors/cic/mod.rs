@@ -6,6 +6,8 @@
 //! Crédit Mutuel runs the same platform on its own host, so the login also says which of the two
 //! sites it is for ([`Site`]). The site is stored with the credentials and names the accounts.
 
+mod identity;
+
 use std::collections::HashSet;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -39,16 +41,16 @@ use crate::http::client_ip::ClientIp;
 use crate::http::json::{Errors, Json, Validate};
 use crate::http::rate_limit::policies;
 use crate::ledger::accounts::{self, NewAccount};
+use crate::ledger::cic::{PREFIX as EXTERNAL_ID_PREFIX, Site};
 use crate::ledger::members;
 use crate::ledger::model::{Account, AccountType};
-use crate::ledger::providers;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values::{clean, limit};
 use crate::ledger::valuation::{self, SnapshotContext};
 use crate::routes::Routes;
+use identity::SiteAccounts;
 
 const BANK: SidecarBank = SidecarBank::Cic;
-const EXTERNAL_ID_PREFIX: &str = "cic_";
 /// What the sidecar may return; anything else is refused, not stored.
 const SUPPORTED_TYPES: &[AccountType] = &[
     AccountType::Checking,
@@ -85,14 +87,6 @@ pub fn register(routes: &mut Routes) {
         .delete("/api/cic/session", clear);
 }
 
-/// The site a login is for. CIC is the default, and is never written out: the stored credentials
-/// and the sidecar bodies of a CIC login stay what they were before Crédit Mutuel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Site {
-    Cic,
-    CreditMutuel,
-}
-
 impl Site {
     const CREDIT_MUTUEL: &'static str = "CREDIT_MUTUEL";
 
@@ -110,27 +104,6 @@ impl Site {
         match self {
             Self::Cic => None,
             Self::CreditMutuel => Some(Self::CREDIT_MUTUEL),
-        }
-    }
-
-    /// Stamped on account.provider.
-    fn provider(self) -> &'static str {
-        match self {
-            Self::Cic => providers::CIC,
-            Self::CreditMutuel => providers::CREDIT_MUTUEL,
-        }
-    }
-
-    /// The site of a stored session, read from its credentials: CIC without any, as before
-    /// Crédit Mutuel. None when they name a site this version does not know.
-    fn of_session(state: &AppState, session: &SidecarSession) -> Option<Self> {
-        let plain = session
-            .encrypted_credentials
-            .as_deref()
-            .and_then(|encrypted| state.crypto.decrypt(encrypted).ok());
-        match plain.and_then(|plain| serde_json::from_str::<Value>(&plain).ok()) {
-            Some(node) => Self::parse(stored_bank(&node).as_deref()),
-            None => Some(Self::Cic),
         }
     }
 
@@ -305,6 +278,10 @@ struct Credentials {
 }
 
 impl Credentials {
+    fn decrypt(state: &AppState, encrypted: &str) -> Option<Self> {
+        Self::parse(&state.crypto.decrypt(encrypted).ok()?)
+    }
+
     /// What `sidecar_session.encrypted_credentials` holds, before encryption.
     fn to_json(&self) -> String {
         let mut stored = Map::new();
@@ -407,11 +384,7 @@ pub async fn reconnect(state: &AppState, member_id: i64) -> AppResult<AuthInitRe
         .await?
         .and_then(|s| s.encrypted_credentials)
         .ok_or_else(|| expired("No stored CIC credentials"))?;
-    let credentials = state
-        .crypto
-        .decrypt(&encrypted)
-        .ok()
-        .and_then(|plain| Credentials::parse(&plain))
+    let credentials = Credentials::decrypt(state, &encrypted)
         .ok_or_else(|| expired("Stored CIC credentials are unreadable"))?;
     let result = initiate_with(state, &credentials, member_id, generation).await;
     if let Err(AppError::Coded { code, .. }) = &result
@@ -543,12 +516,10 @@ fn require_generation(state: &AppState, member_id: i64, generation: u64) -> Resu
 /// An expired session can still identify a remembered device. After a password rejection
 /// the credentials are gone, so the session's site is unknown and its cookies stay unused.
 async fn previous_plain_state(state: &AppState, member_id: i64, site: Site) -> Option<String> {
-    let stored = session::find(&state.db, BANK, member_id)
-        .await
-        .ok()
-        .flatten()
-        .filter(|stored| stored.encrypted_credentials.is_some())
-        .filter(|stored| Site::of_session(state, stored) == Some(site))?;
+    let stored = session::find(&state.db, BANK, member_id).await.ok()??;
+    if Credentials::decrypt(state, stored.encrypted_credentials.as_deref()?)?.site != site {
+        return None;
+    }
     match state.crypto.decrypt(&stored.session_state) {
         Ok(plain) => Some(plain),
         Err(_) => {
@@ -773,17 +744,17 @@ async fn login_of(state: &AppState, job: &SyncJob) -> JobResult<(Site, Option<Cr
         .filter(|s| s.id == job.session_id)
         .filter(|s| s.active && s.sync_status == SidecarSyncStatus::Running)
         .ok_or_else(|| expired("CIC session changed"))?;
-    let site = Site::of_session(state, &current)
+    let Some(encrypted) = current.encrypted_credentials else {
+        // A legacy active session without a saved login can only use its original CIC session.
+        return Ok((Site::Cic, None));
+    };
+    let credentials = Credentials::decrypt(state, &encrypted)
         .ok_or_else(|| expired("Stored CIC credentials are unreadable"))?;
-    let credentials = current
-        .encrypted_credentials
-        .and_then(|encrypted| state.crypto.decrypt(&encrypted).ok())
-        .and_then(|plain| Credentials::parse(&plain));
-    Ok((site, credentials))
+    Ok((credentials.site, Some(credentials)))
 }
 
 pub struct PreparedAccount {
-    external_id: String,
+    number: String,
     name: String,
     account_type: AccountType,
     balance_eur: Decimal,
@@ -792,11 +763,11 @@ pub struct PreparedAccount {
 pub struct Fetched {
     accounts: Vec<PreparedAccount>,
     categories_read: Option<HashSet<String>>,
-    /// The site's name, stamped on account.provider.
-    provider: &'static str,
+    site: Site,
 }
 
-fn stable_external_id(raw: Option<&str>) -> Result<String, SyncError> {
+/// Both HTTP and native adapters use the original wire format, with an optional cic_ prefix.
+fn account_number(raw: Option<&str>) -> Result<String, SyncError> {
     let invalid = || {
         error(
             SidecarErrorCode::InvalidData,
@@ -804,15 +775,11 @@ fn stable_external_id(raw: Option<&str>) -> Result<String, SyncError> {
         )
     };
     let cleaned = clean(raw).ok_or_else(invalid)?;
-    let external_id = if cleaned.starts_with(EXTERNAL_ID_PREFIX) {
-        cleaned
-    } else {
-        format!("{EXTERNAL_ID_PREFIX}{cleaned}")
-    };
-    if external_id.encode_utf16().count() > 100 {
+    let number = cleaned.strip_prefix(EXTERNAL_ID_PREFIX).unwrap_or(&cleaned);
+    if number.trim().is_empty() || number.encode_utf16().count() + EXTERNAL_ID_PREFIX.len() > 100 {
         return Err(invalid());
     }
-    Ok(external_id)
+    Ok(number.to_owned())
 }
 
 /// A partial read is refused whole rather than merged.
@@ -820,7 +787,7 @@ fn prepare_accounts(fetched: Vec<AccountData>) -> Result<Vec<PreparedAccount>, S
     if fetched.is_empty() {
         return Err(error(SidecarErrorCode::PortfolioIncomplete, NO_ACCOUNT));
     }
-    let mut external_ids = HashSet::new();
+    let mut numbers = HashSet::new();
     let mut prepared = Vec::with_capacity(fetched.len());
     for account in fetched {
         if account.snapshot_complete != Some(true) {
@@ -829,8 +796,8 @@ fn prepare_accounts(fetched: Vec<AccountData>) -> Result<Vec<PreparedAccount>, S
                 "CIC returned an incomplete account list",
             ));
         }
-        let external_id = stable_external_id(account.external_id.as_deref())?;
-        if !external_ids.insert(external_id.clone()) {
+        let number = account_number(account.external_id.as_deref())?;
+        if !numbers.insert(number.clone()) {
             return Err(error(
                 SidecarErrorCode::InvalidData,
                 "CIC returned duplicate accounts",
@@ -850,7 +817,7 @@ fn prepare_accounts(fetched: Vec<AccountData>) -> Result<Vec<PreparedAccount>, S
             ));
         };
         prepared.push(PreparedAccount {
-            external_id,
+            number,
             name: limit(account.name.as_deref(), 100, "CIC"),
             account_type,
             balance_eur,
@@ -891,7 +858,7 @@ impl SyncStrategy for Strategy {
         Ok(Fetched {
             accounts: prepare_accounts(listing.accounts)?,
             categories_read: listing.categories_read,
-            provider: site.provider(),
+            site,
         })
     }
 
@@ -910,18 +877,38 @@ impl SyncStrategy for Strategy {
         {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
-        let imported =
-            accounts::find_all_by_member_and_provider(&mut *conn, job.member_id, fetched.provider)
-                .await?;
+        let rows = accounts::lock_cic_accounts(&mut *conn, job.member_id).await?;
+        let mut imported = SiteAccounts::resolve(rows, fetched)?;
         let ctx = SnapshotContext {
             prices: &*state.ledger.prices,
             today: state.clock.today(),
             now: state.clock.now(),
         };
         for data in &fetched.accounts {
-            upsert_account(conn, &ctx, data, fetched.provider, job.member_id, synced_at).await?;
+            let existing = imported.live.remove(&data.number);
+            if existing.is_none() && imported.excluded.contains(&data.number) {
+                continue;
+            }
+            upsert_account(
+                conn,
+                &ctx,
+                data,
+                existing,
+                fetched.site,
+                job.member_id,
+                synced_at,
+            )
+            .await?;
         }
-        close_unlisted_accounts(conn, &ctx, fetched, &imported, job.member_id, synced_at).await
+        close_unlisted_accounts(
+            conn,
+            &ctx,
+            fetched,
+            imported.live.into_values(),
+            job.member_id,
+            synced_at,
+        )
+        .await
     }
 
     fn describe(&self, fetched: &Fetched) -> String {
@@ -946,14 +933,17 @@ async fn upsert_account(
     conn: &mut DbHandle<'_>,
     ctx: &SnapshotContext<'_>,
     data: &PreparedAccount,
-    provider: &str,
+    existing: Option<Account>,
+    site: Site,
     member_id: i64,
     synced_at: DateTime<Utc>,
 ) -> JobResult<()> {
-    let existing =
-        accounts::find_by_external_id_and_member(&mut *conn, &data.external_id, member_id).await?;
+    let provider = site.provider();
+    let external_id = site.account_id(&data.number);
     let saved = match existing {
         Some(mut account) => {
+            // Upgrade the key on the same row. Its id owns the entire ledger and snapshot history.
+            account.external_account_id = Some(external_id);
             account.name = data.name.clone();
             account.account_type = data.account_type;
             account.provider = Some(provider.to_owned());
@@ -966,18 +956,8 @@ async fn upsert_account(
             accounts::update(&mut *conn, &account, ctx.now).await?
         }
         None => {
-            if accounts::exists_soft_deleted_by_external_id(
-                &mut *conn,
-                &data.external_id,
-                member_id,
-            )
-            .await?
-            {
-                tracing::info!("CIC skipped a soft-deleted account (member={member_id})");
-                return Ok(());
-            }
             let mut draft = NewAccount::new(member_id, data.name.clone(), data.account_type);
-            draft.external_account_id = Some(data.external_id.clone());
+            draft.external_account_id = Some(external_id);
             draft.provider = Some(provider.to_owned());
             draft.is_manual = false;
             draft.color = if data.account_type == AccountType::Checking {
@@ -1003,31 +983,17 @@ async fn close_unlisted_accounts(
     conn: &mut DbHandle<'_>,
     ctx: &SnapshotContext<'_>,
     fetched: &Fetched,
-    imported: &[Account],
+    unlisted: impl Iterator<Item = Account>,
     member_id: i64,
     synced_at: DateTime<Utc>,
 ) -> JobResult<()> {
-    let listed: HashSet<&str> = fetched
-        .accounts
-        .iter()
-        .map(|a| a.external_id.as_str())
-        .collect();
     let returned: HashSet<String> = fetched
         .accounts
         .iter()
         .map(|a| category_of(a.account_type).to_owned())
         .collect();
     let categories_read = fetched.categories_read.as_ref().unwrap_or(&returned);
-    for account in imported {
-        let Some(external_id) = account.external_account_id.as_deref() else {
-            continue;
-        };
-        if !external_id.starts_with(EXTERNAL_ID_PREFIX)
-            || listed.contains(external_id)
-            || account.is_manual
-        {
-            continue;
-        }
+    for account in unlisted {
         if !categories_read.contains(category_of(account.account_type)) {
             tracing::info!(
                 "CIC returned no account of an imported account's category, keeping it (member={member_id}; account={})",
@@ -1042,7 +1008,7 @@ async fn close_unlisted_accounts(
             "CIC no longer lists an imported account, closing it at zero (member={member_id}; account={})",
             account.id
         );
-        let mut closed = account.clone();
+        let mut closed = account;
         closed.current_balance = Decimal::ZERO;
         closed.cash_balance = None;
         closed.last_synced_at = Some(synced_at);
