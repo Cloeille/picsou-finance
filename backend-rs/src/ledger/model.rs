@@ -227,6 +227,21 @@ string_enum!(RuleSource {
     Auto = "AUTO",
 });
 
+string_enum!(
+    /// The platform a crowdfunding loan comes from (`crowdfunding_loan.provider`, no CHECK).
+    LoanProvider {
+        PremiereBrique = "PREMIERE_BRIQUE",
+    }
+);
+
+string_enum!(
+    /// A crowdfunding loan's product (`crowdfunding_loan.product`, no CHECK).
+    LoanProduct {
+        Operation = "OPERATION",
+        Rental = "RENTAL",
+    }
+);
+
 string_enum!(RuleMatchType {
     Counterparty = "COUNTERPARTY",
     Keyword = "KEYWORD",

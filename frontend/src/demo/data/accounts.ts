@@ -1,5 +1,6 @@
 import type { Account } from '@/types/api'
 import { daysFromToday, hoursAgo, monthStartFromToday } from './dates'
+import { DEMO_CROWDFUNDING_ACCOUNT_ID, DEMO_CROWDFUNDING_WALLET_ID, demoCrowdfundingBalance } from './crowdfunding'
 import { holdingsValue } from './holdings'
 import { demoPeerLoan, demoPeerLoans } from './peer-loans'
 
@@ -436,6 +437,46 @@ export const mockAccounts: Account[] = [
     hidden: false,
     listPosition: null,
     listCollapsed: false,
+  },
+  {
+    // An invented La Première Brique loans account: its lines are its loans (`./crowdfunding`).
+    id: DEMO_CROWDFUNDING_ACCOUNT_ID,
+    hidden: false,
+    listPosition: null,
+    listCollapsed: false,
+    name: 'La Première Brique (prêts)',
+    type: 'CROWDFUNDING',
+    provider: 'La Première Brique',
+    currency: 'EUR',
+    currentBalance: demoCrowdfundingBalance(),
+    currentBalanceEur: demoCrowdfundingBalance(),
+    lastSyncedAt: hoursAgo(3),
+    isManual: false,
+    color: '#ec4899',
+    ticker: null,
+    logoUrl: null,
+    logoKey: null,
+    createdAt: '2024-09-01T08:00:00Z',
+  },
+  {
+    // The platform's wallet, where repayments land before they are reinvested or withdrawn.
+    id: DEMO_CROWDFUNDING_WALLET_ID,
+    hidden: false,
+    listPosition: null,
+    listCollapsed: false,
+    name: 'La Première Brique (porte-monnaie)',
+    type: 'CHECKING',
+    provider: 'La Première Brique',
+    currency: 'EUR',
+    currentBalance: 240,
+    currentBalanceEur: 240,
+    lastSyncedAt: hoursAgo(3),
+    isManual: false,
+    color: '#f43f5e',
+    ticker: null,
+    logoUrl: null,
+    logoKey: null,
+    createdAt: '2024-09-01T08:00:00Z',
   },
 ]
 
