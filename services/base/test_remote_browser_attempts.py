@@ -398,6 +398,19 @@ class CompletionTtlTest(AttemptTestCase):
         self.assertFalse(attempt.completing)
 
 
+    async def test_a_hook_that_never_returns_fails_the_attempt_and_frees_the_slot(self):
+        self.fake_bank.gate = asyncio.Event()
+        with patch.object(attempts_module, "COMPLETE_TIMEOUT_SECONDS", 0.05):
+            attempt = await self.attempts.start("member-1", 412, 860)
+            write_bank_cookie(self.attempts.profile_dir("member-1"))
+            body = await self.until(attempt.process_id, {"DONE", "FAILED"})
+        self.assertEqual(body, {"status": "FAILED", "errorCode": "AUTH_ATTEMPT_EXPIRED"})
+        self.assertFalse(attempt.completing)
+        await attempt.stopping
+        self.assertEqual(self.launcher.displays[0].stopped, 1)
+        await self.attempts.start("member-2", 412, 860)
+
+
 class LifecycleTest(AttemptTestCase):
     async def test_status_of_an_unknown_id_is_none(self):
         self.assertIsNone(await self.attempts.status("0" * 32))
