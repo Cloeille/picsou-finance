@@ -9,6 +9,7 @@ describe('accountTemplate', () => {
     ['PEA', 'investment'],
     ['COMPTE_TITRES', 'investment'],
     ['CRYPTO', 'investment'],
+    ['CROWDFUNDING', 'investment'],
     ['REAL_ESTATE', 'property'],
     ['SCPI', 'scpi'],
     ['LOAN', 'loan'],

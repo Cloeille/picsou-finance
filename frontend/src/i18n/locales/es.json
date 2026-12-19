@@ -361,6 +361,7 @@
       "CHECKING": "Cuentas corrientes",
       "CRYPTO": "Cripto",
       "REAL_ESTATE": "Inmobiliario",
+      "CROWDFUNDING": "Financiación participativa",
       "RECEIVABLES": "Créditos",
       "DEBTS": "Deudas",
       "OTHER": "Otros"
@@ -2490,7 +2491,7 @@
       "clearSession": "Desconectar",
       "noSession": "Ninguna sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza sus préstamos de La Première Brique (capital pendiente, una cuenta por préstamo), sus suscripciones a proyectos aún en financiación y el saldo de su monedero. Una cuenta abierta con Google, Apple o LinkedIn necesita antes una contraseña: créela con «Mot de passe oublié» en el sitio de La Première Brique.",
+      "scope": "Sincroniza sus préstamos de La Première Brique (capital pendiente, una línea por proyecto en una sola cuenta), sus suscripciones a proyectos aún en financiación y el saldo de su monedero. Una cuenta abierta con Google, Apple o LinkedIn necesita antes una contraseña: créela con «Mot de passe oublié» en el sitio de La Première Brique.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espere un momento.",
         "invalidCredentials": "Correo o contraseña de La Première Brique incorrectos.",
@@ -3812,6 +3813,37 @@
     "proceeds": "Importe de la venta",
     "avgCost": "Precio medio de compra",
     "qtySold": "Cantidad vendida"
+  },
+  "crowdfunding": {
+    "grossNote": "Antes de impuestos y cotizaciones sociales",
+    "project": "Proyecto",
+    "status": "Estado",
+    "rate": "Tipo",
+    "invested": "Invertido",
+    "capitalRepaid": "Capital devuelto",
+    "remaining": "Pendiente",
+    "interest": "Intereses recibidos",
+    "gain": "Ganancia",
+    "gainPercent": "Ganancia %",
+    "late": "Con retraso",
+    "lateCount_one": "{{count}} préstamo con retraso",
+    "lateCount_other": "{{count}} préstamos con retraso",
+    "positions": {
+      "title": "Posiciones"
+    },
+    "finished": {
+      "title": "Préstamos terminados",
+      "realized": "Realizado",
+      "total": "Total realizado"
+    },
+    "state": {
+      "COLLECTING": "En financiación",
+      "ONGOING": "En curso",
+      "LATE": "Con retraso",
+      "FINISHED": "Terminado"
+    },
+    "otherLines": "Otras líneas",
+    "staleSince": "datos del {{date}}"
   },
   "property": {
     "kind": {

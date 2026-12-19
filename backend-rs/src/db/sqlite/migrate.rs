@@ -50,6 +50,8 @@ const V18_LAST_SUCCESSFUL_SIDECAR_SYNC: &str =
     include_str!("migrations/V18__last_successful_sidecar_sync.sql");
 const V19_BRICKS_SIDECAR_SESSION: &str = include_str!("migrations/V19__bricks_sidecar_session.sql");
 
+const V20_CROWDFUNDING_LOAN: &str = include_str!("migrations/V20__crowdfunding_loan.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -247,6 +249,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V19_BRICKS_SIDECAR_SESSION,
             checksum: sha256_checksum(V19_BRICKS_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "20",
+            description: "crowdfunding loan",
+            sql: V20_CROWDFUNDING_LOAN,
+            checksum: sha256_checksum(V20_CROWDFUNDING_LOAN),
+            mode: MigrationMode::Transactional,
         },
     ]
 }

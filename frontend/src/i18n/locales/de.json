@@ -361,6 +361,7 @@
       "CHECKING": "Girokonten",
       "CRYPTO": "Krypto",
       "REAL_ESTATE": "Immobilien",
+      "CROWDFUNDING": "Crowdfunding",
       "RECEIVABLES": "Forderungen",
       "DEBTS": "Schulden",
       "OTHER": "Sonstiges"
@@ -2490,7 +2491,7 @@
       "clearSession": "Trennen",
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Sitzung aktiv",
-      "scope": "Synchronisiert Ihre Darlehen bei La Première Brique (ausstehendes Kapital, ein Konto pro Darlehen), Ihre Zeichnungen für Projekte in der Finanzierungsphase und das Guthaben Ihrer Geldbörse. Ein mit Google, Apple oder LinkedIn eröffnetes Konto braucht zuerst ein Passwort: Legen Sie es über „Mot de passe oublié“ auf der Website von La Première Brique fest.",
+      "scope": "Synchronisiert Ihre Darlehen bei La Première Brique (ausstehendes Kapital, eine Position pro Projekt in einem einzigen Konto), Ihre Zeichnungen für Projekte in der Finanzierungsphase und das Guthaben Ihrer Geldbörse. Ein mit Google, Apple oder LinkedIn eröffnetes Konto braucht zuerst ein Passwort: Legen Sie es über „Mot de passe oublié“ auf der Website von La Première Brique fest.",
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warten.",
         "invalidCredentials": "Falsche E-Mail-Adresse oder falsches Passwort für La Première Brique.",
@@ -3812,6 +3813,37 @@
     "proceeds": "Verkaufserlös",
     "avgCost": "Ø Kaufkurs",
     "qtySold": "Verkaufte Anzahl"
+  },
+  "crowdfunding": {
+    "grossNote": "Vor Steuern und Sozialabgaben",
+    "project": "Projekt",
+    "status": "Status",
+    "rate": "Zinssatz",
+    "invested": "Investiert",
+    "capitalRepaid": "Getilgtes Kapital",
+    "remaining": "Restschuld",
+    "interest": "Erhaltene Zinsen",
+    "gain": "Gewinn",
+    "gainPercent": "Gewinn %",
+    "late": "Im Verzug",
+    "lateCount_one": "{{count}} Darlehen im Verzug",
+    "lateCount_other": "{{count}} Darlehen im Verzug",
+    "positions": {
+      "title": "Positionen"
+    },
+    "finished": {
+      "title": "Beendete Darlehen",
+      "realized": "Realisiert",
+      "total": "Realisiert gesamt"
+    },
+    "state": {
+      "COLLECTING": "In Finanzierung",
+      "ONGOING": "Laufend",
+      "LATE": "Im Verzug",
+      "FINISHED": "Beendet"
+    },
+    "otherLines": "Weitere Positionen",
+    "staleSince": "Stand {{date}}"
   },
   "property": {
     "kind": {

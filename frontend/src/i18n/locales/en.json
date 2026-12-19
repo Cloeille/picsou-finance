@@ -378,6 +378,7 @@
       "CHECKING": "Current accounts",
       "CRYPTO": "Crypto",
       "REAL_ESTATE": "Real estate",
+      "CROWDFUNDING": "Crowdfunding",
       "RECEIVABLES": "Receivables",
       "DEBTS": "Debts",
       "OTHER": "Other"
@@ -2814,7 +2815,7 @@
       "clearSession": "Disconnect",
       "noSession": "No active session",
       "sessionActive": "Session active",
-      "scope": "Syncs your La Première Brique loans (capital still owed, one account per loan), your subscriptions to projects still raising money, and your wallet balance. An account opened with Google, Apple or LinkedIn needs a password first: set one with \"Mot de passe oublié\" on the La Première Brique website.",
+      "scope": "Syncs your La Première Brique loans (capital still owed, one line per project in a single account), your subscriptions to projects still raising money, and your wallet balance. An account opened with Google, Apple or LinkedIn needs a password first: set one with \"Mot de passe oublié\" on the La Première Brique website.",
       "errors": {
         "tooManyAttempts": "Too many attempts. Please wait.",
         "invalidCredentials": "Wrong La Première Brique e-mail or password.",
@@ -4263,6 +4264,37 @@
     "proceeds": "Sale amount",
     "avgCost": "Avg buy-in",
     "qtySold": "Quantity sold"
+  },
+  "crowdfunding": {
+    "grossNote": "Before income tax and social levies",
+    "project": "Project",
+    "status": "Status",
+    "rate": "Rate",
+    "invested": "Invested",
+    "capitalRepaid": "Capital repaid",
+    "remaining": "Outstanding",
+    "interest": "Interest received",
+    "gain": "Gain",
+    "gainPercent": "Gain %",
+    "late": "Late",
+    "lateCount_one": "{{count}} loan late",
+    "lateCount_other": "{{count}} loans late",
+    "positions": {
+      "title": "Positions"
+    },
+    "finished": {
+      "title": "Finished loans",
+      "realized": "Realized",
+      "total": "Total realized"
+    },
+    "state": {
+      "COLLECTING": "Collecting",
+      "ONGOING": "Running",
+      "LATE": "Late",
+      "FINISHED": "Finished"
+    },
+    "otherLines": "Other lines",
+    "staleSince": "data of {{date}}"
   },
   "property": {
     "kind": {

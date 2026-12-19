@@ -2417,6 +2417,66 @@ export interface TransactionImportResultResponse {
   duplicates: number
 }
 
+// --- Crowdfunding loans (La Première Brique) ---
+
+/** One loan of a crowdfunding account. Every figure is gross of tax. */
+export interface CrowdfundingLoan {
+  id: number
+  provider: string
+  product: string
+  name: string
+  /** The platform's own wording, shown as it is; absent for a platform without statuses. */
+  status?: string
+  /** The ticker of the account line this loan is (`LPB-OPERATION-…`), to tie the two together. */
+  ticker?: string
+  ratePercent?: number
+  collectedOn?: string
+  maturityOn?: string
+  investedEur: number
+  capitalRepaidEur: number
+  remainingEur: number
+  /** Interest received, bonus and penalty included: the total, never to be added to. */
+  interestEur: number
+  /** Parts of `interestEur`, for detail only. */
+  bonusEur: number
+  penaltyEur: number
+  /** Equals `interestEur`. */
+  gainEur: number
+  /** Gain over the invested amount; absent when nothing was invested. */
+  gainPercent?: number
+  /** On a repaid loan only: repaid capital + interest − invested. */
+  realizedEur?: number
+  repaid: boolean
+  late: boolean
+  /** Our state of the loan, from the platform's: running, late or finished. */
+  state?: 'ONGOING' | 'LATE' | 'FINISHED'
+  /** The loan's details are older than the account's last import (read on `lastSyncedAt`). */
+  stale?: boolean
+  nextDueOn?: string
+  lastSyncedAt: string
+}
+
+/** One instalment of a loan's schedule, paid or scheduled. Amounts are gross. */
+export interface CrowdfundingInstalment {
+  number?: number
+  /** The platform's own wording, shown as it is. */
+  status: string
+  paid: boolean
+  /** Scheduled and past its due date. */
+  overdue: boolean
+  dueOn?: string
+  paidOn?: string
+  amountEur?: number
+  capitalOwedBeforeEur?: number
+  capitalEur?: number
+  /** Bonus and penalty included, as on a loan. */
+  interestEur?: number
+  bonusEur?: number
+  penaltyEur?: number
+  /** Falls in an extension of the loan. */
+  extended: boolean
+}
+
 // --- Realized P&L (closed positions) ---
 
 export interface RealizedLot {
