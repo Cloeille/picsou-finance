@@ -980,7 +980,7 @@ impl SecurityProfileRefresher for MarketSecurityProfiles {
         };
         let upper: BTreeSet<String> = tickers
             .iter()
-            .filter(|t| !java_is_blank(t))
+            .filter(|t| !java_is_blank(t) && crate::ledger::providers::has_security_profile(t))
             .map(|t| t.to_uppercase())
             .collect();
         if upper.is_empty() {

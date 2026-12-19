@@ -2490,7 +2490,7 @@
       "clearSession": "Desconectar",
       "noSession": "Ninguna sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza sus préstamos de La Première Brique (capital pendiente, una cuenta por préstamo), sus suscripciones a proyectos aún en financiación y el saldo de su monedero. Una cuenta abierta con Google, Apple o LinkedIn necesita antes una contraseña: créela con «Mot de passe oublié» en el sitio de La Première Brique.",
+      "scope": "Sincroniza sus préstamos de La Première Brique (capital pendiente, una línea por proyecto en una sola cuenta), sus suscripciones a proyectos aún en financiación y el saldo de su monedero. Una cuenta abierta con Google, Apple o LinkedIn necesita antes una contraseña: créela con «Mot de passe oublié» en el sitio de La Première Brique.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espere un momento.",
         "invalidCredentials": "Correo o contraseña de La Première Brique incorrectos.",

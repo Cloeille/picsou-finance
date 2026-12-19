@@ -4,13 +4,15 @@
 //! carries a reCAPTCHA, so an expired session waits for the member and `CAPTCHA_BLOCKED` is never
 //! retried. The session is rewritten on every read, so each import stores the refreshed one.
 //!
-//! An import writes one `CROWDFUNDING` account per loan still owing capital (a loan kept at 0
-//! once repaid), one per subscription to a project still collecting (LPB lists the loan only once
-//! the collection closes; the account then becomes that loan's), and the wallet as a `CHECKING`
-//! account. Balances are LPB's own figures: the capital still owed, the amount subscribed, the
-//! wallet's balance.
+//! An import writes one `CROWDFUNDING` account with a line per loan still owing capital and per
+//! subscription to a project still collecting (LPB lists the loan only once the collection
+//! closes), and the wallet as a `CHECKING` account. Values are LPB's own figures: the capital
+//! still owed, the amount subscribed, the wallet's balance. The accounts per loan earlier imports
+//! wrote are removed by the next one.
 
+mod loans;
 mod names;
+mod portfolio;
 mod sync;
 mod wallet;
 

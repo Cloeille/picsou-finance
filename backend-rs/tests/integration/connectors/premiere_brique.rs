@@ -1,7 +1,9 @@
 //! La Première Brique over HTTP, the sidecar stubbed: the one-call sign-in, and a snapshot written
-//! as loan, subscription and wallet accounts, with the session the sidecar refreshed. Synthetic
-//! figures only.
+//! as one crowdfunding account with a line per loan and subscription, and the wallet, with the
+//! session the sidecar refreshed. Synthetic figures only.
 
+use picsou::ledger::accounts::{self, NewAccount};
+use picsou::ledger::model::AccountType;
 use picsou::ledger::sidecar::SidecarBank;
 use picsou::testing::{Client, TestApp};
 use rust_decimal::Decimal;
@@ -72,6 +74,21 @@ async fn account(
     .unwrap()
 }
 
+const LOANS: &str = "premiere_brique_loans";
+
+/// (ticker, name, value, gain) of the loans account's lines, by name.
+async fn lines(app: &TestApp) -> Vec<(String, String, Decimal, Decimal)> {
+    picsou::db::query_as(
+        "SELECT h.ticker, h.name, h.provider_value_eur, h.provider_pnl_eur FROM account_holding h \
+         JOIN account a ON a.id = h.account_id \
+         WHERE a.external_account_id = $1 AND a.deleted_at IS NULL ORDER BY h.name",
+    )
+    .bind(LOANS)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn a_sign_in_stores_the_session_and_its_import_writes_every_account() {
     let sidecar = MockServer::start().await;
@@ -108,21 +125,19 @@ async fn a_sign_in_stores_the_session_and_its_import_writes_every_account() {
 
     let status: Value = client.get(&format!("{BASE}/status")).send().await.json();
     assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
-    let running = account(&app, "premiere_brique_loan_L1").await.unwrap();
+    let loans = account(&app, LOANS).await.unwrap();
+    assert_eq!((loans.2.as_str(), loans.3), ("CROWDFUNDING", d("1000")));
+    // A loan repaid before its first import gets no line, and no loan gets an account.
+    let written = lines(&app).await;
     assert_eq!(
-        (running.1.as_str(), running.2.as_str(), running.3, running.4),
-        ("Projet Alpha", "CROWDFUNDING", d("750"), Some(d("1000")))
+        written
+            .iter()
+            .map(|l| (l.1.as_str(), l.2))
+            .collect::<Vec<_>>(),
+        vec![("Projet Alpha", d("750")), ("Résidence Sapin", d("250"))]
     );
-    // A loan repaid before its first import gets no account.
-    assert!(account(&app, "premiere_brique_loan_L2").await.is_none());
-    let collecting = account(&app, "premiere_brique_pending_résidence-sapin")
-        .await
-        .unwrap();
-    // Shown without LPB's emoji; the external id never depended on it.
-    assert_eq!(
-        (collecting.1.as_str(), collecting.2.as_str(), collecting.3),
-        ("Résidence Sapin", "CROWDFUNDING", d("250"))
-    );
+    assert!(written[0].0.starts_with("LPB-OPERATION-"), "{written:?}");
+    assert!(account(&app, "premiere_brique_loan_L1").await.is_none());
     let wallet = account(&app, "premiere_brique_wallet").await.unwrap();
     assert_eq!((wallet.2.as_str(), wallet.3), ("CHECKING", d("12.34")));
     // The session the sidecar refreshed replaces the one the sign-in stored.
@@ -131,6 +146,890 @@ async fn a_sign_in_stores_the_session_and_its_import_writes_every_account() {
         app.state.crypto.decrypt(&session.session_state).unwrap(),
         "{\"cookies\":[\"refreshed\"]}"
     );
+}
+
+#[tokio::test]
+async fn a_line_costs_the_capital_still_owed_so_repaid_capital_is_no_loss() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "600")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let id = account(&app, LOANS).await.unwrap().0;
+    let holdings: Value = client
+        .get(&format!("/api/accounts/{id}/holdings"))
+        .send()
+        .await
+        .json();
+    let figure = |field: &str| holdings[0][field].as_f64();
+    assert_eq!(
+        (
+            figure("currentValueEur"),
+            figure("costBasisEur"),
+            figure("pnlEur")
+        ),
+        (Some(600.0), Some(600.0), Some(0.0)),
+        "{holdings}"
+    );
+    // The day's snapshot agrees: no loss on the 400 already repaid.
+    let (balance, invested): (Decimal, Decimal) = picsou::db::query_as(
+        "SELECT balance, invested_amount FROM balance_snapshot WHERE account_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!((balance, invested), (d("600"), d("600")));
+}
+
+#[tokio::test]
+async fn the_accounts_per_loan_an_earlier_import_wrote_are_removed() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let now = app.state.clock.now();
+    // The member renamed one provider label: the external id still says where it came from.
+    for (external_id, name, provider, account_type, balance) in [
+        (
+            "premiere_brique_loan_L1",
+            "Projet Alpha",
+            "LPB",
+            AccountType::Crowdfunding,
+            "750",
+        ),
+        (
+            "premiere_brique_pending_le-sapin",
+            "Mon Sapin",
+            "La Première Brique",
+            AccountType::Crowdfunding,
+            "300",
+        ),
+        (
+            "premiere_brique_wallet",
+            "La Première Brique",
+            "La Première Brique",
+            AccountType::Checking,
+            "0",
+        ),
+    ] {
+        let mut draft = NewAccount::new(member_id, name, account_type);
+        draft.provider = Some(provider.to_owned());
+        draft.external_account_id = Some(external_id.to_owned());
+        draft.is_manual = false;
+        draft.current_balance = d(balance);
+        accounts::insert(&app.state.db, &draft, now).await.unwrap();
+    }
+    // Last seen by an import a few days before this one.
+    let seen: chrono::DateTime<chrono::Utc> = "2026-01-10T08:00:00Z".parse().unwrap();
+    picsou::db::query("UPDATE account SET last_synced_at = $1 WHERE external_account_id = $2")
+        .bind(seen)
+        .bind("premiere_brique_pending_le-sapin")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    // The first read after them cannot be trusted with the subscriptions: the one the
+    // subscription account held is carried over, not dropped.
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(vec![loan("L1", "Projet Alpha", "1000", "750")], "5", None),
+    )
+    .await;
+
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert!(account(&app, "premiere_brique_loan_L1").await.is_none());
+    assert!(
+        account(&app, "premiere_brique_pending_le-sapin")
+            .await
+            .is_none()
+    );
+    // The wallet is not one of them: the same account carries on.
+    assert_eq!(
+        account(&app, "premiere_brique_wallet").await.unwrap().3,
+        d("5")
+    );
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("1050"));
+    assert_eq!(
+        lines(&app)
+            .await
+            .iter()
+            .map(|l| (l.1.as_str(), l.2))
+            .collect::<Vec<_>>(),
+        vec![("Mon Sapin", d("300")), ("Projet Alpha", d("750"))]
+    );
+    // This read did not confirm it: it keeps the time it was last seen.
+    let carried: Option<chrono::DateTime<chrono::Utc>> = picsou::db::query_scalar(
+        "SELECT h.last_synced_at FROM account_holding h JOIN account a ON a.id = h.account_id \
+         WHERE a.external_account_id = $1 AND h.name = 'Mon Sapin'",
+    )
+    .bind(LOANS)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(carried, Some(seen));
+    let live: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM account WHERE external_account_id LIKE 'premiere_brique_%' \
+         AND deleted_at IS NULL",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(live, 2);
+}
+
+#[tokio::test]
+async fn the_loans_account_stays_hidden_when_the_accounts_it_replaces_were() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let now = app.state.clock.now();
+    for external_id in ["premiere_brique_loan_L1", "premiere_brique_loan_L2"] {
+        let mut draft = NewAccount::new(member_id, "Ancien", AccountType::Crowdfunding);
+        draft.provider = Some("La Première Brique".to_owned());
+        draft.external_account_id = Some(external_id.to_owned());
+        draft.is_manual = false;
+        let id = accounts::insert(&app.state.db, &draft, now)
+            .await
+            .unwrap()
+            .id;
+        picsou::db::query("UPDATE account SET hidden = TRUE WHERE id = $1")
+            .bind(id)
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+    }
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "750")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let id = account(&app, LOANS).await.unwrap().0;
+    let hidden: bool = picsou::db::query_scalar("SELECT hidden FROM account WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert!(hidden);
+}
+
+/// Day → net worth of every past day of the dashboard's curve and of `/history` over `ids`.
+async fn past_curves(
+    client: &Client,
+    ids: &[i64],
+    today: &str,
+) -> (Vec<(String, f64)>, Vec<(String, f64)>) {
+    let past = |points: &Value| -> Vec<(String, f64)> {
+        points
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["date"].as_str().unwrap() < today)
+            .map(|p| {
+                (
+                    p["date"].as_str().unwrap().to_owned(),
+                    p["total"].as_f64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let dashboard: Value = client.get("/api/dashboard").send().await.json();
+    let ids = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    // No account given: the dashboard's curve alone.
+    let history: Value = if ids.is_empty() {
+        json!([])
+    } else {
+        client
+            .get(&format!("/api/history?accountIds={ids}&months=1"))
+            .send()
+            .await
+            .json()
+    };
+    (past(&dashboard["netWorthHistory"]), past(&history))
+}
+
+#[tokio::test]
+async fn the_migration_keeps_the_past_curve_and_the_goals_and_leaves_nothing_to_restore() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-16T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let now = app.state.clock.now();
+    // A loan imported on the 13th, repaid in part on the 15th; a subscription seen on the 14th.
+    let mut old = Vec::new();
+    for (external_id, name, points) in [
+        (
+            "premiere_brique_loan_L1",
+            "Projet Alpha",
+            // Read again this morning, before the migration: that day is the sync's, never copied.
+            vec![
+                ("2026-12-13", "1000"),
+                ("2026-12-15", "900"),
+                ("2026-12-16", "950"),
+            ],
+        ),
+        (
+            "premiere_brique_pending_le-sapin",
+            "Le Sapin",
+            vec![("2026-12-14", "300")],
+        ),
+    ] {
+        let mut draft = NewAccount::new(member_id, name, AccountType::Crowdfunding);
+        draft.provider = Some("La Première Brique".to_owned());
+        draft.external_account_id = Some(external_id.to_owned());
+        draft.is_manual = false;
+        draft.current_balance = d(points.last().unwrap().1);
+        let id = accounts::insert(&app.state.db, &draft, now)
+            .await
+            .unwrap()
+            .id;
+        for (date, balance) in points {
+            picsou::db::query(
+                "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+                 VALUES ($1, $2, $3, $3, $4, 'DERIVED')",
+            )
+            .bind(id)
+            .bind(date.parse::<chrono::NaiveDate>().unwrap())
+            .bind(d(balance))
+            .bind(now)
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+        }
+        old.push(id);
+    }
+    // A repaid loan's account, kept at 0: it holds no money, so a goal needs not count it.
+    let repaid = old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L0",
+        false,
+        &[("2026-12-12", "0")],
+    )
+    .await;
+    old.push(repaid);
+    let goal = client
+        .post("/api/goals")
+        .json(&json!({
+            "name": "Apport", "type": "SAVINGS_TARGET", "targetAmount": 10000,
+            "deadline": "2027-01-31", "accountIds": [old[0], old[1]]
+        }))
+        .send()
+        .await;
+    assert_eq!(goal.status, 201, "{}", goal.text());
+    let goal_id = goal.json()["id"].as_i64().unwrap();
+    // A goal that counted only the loan: it would count every loan once migrated, so it loses LPB.
+    let partial = client
+        .post("/api/goals")
+        .json(&json!({
+            "name": "Travaux", "type": "SAVINGS_TARGET", "targetAmount": 5000,
+            "deadline": "2027-01-31", "accountIds": [old[0]]
+        }))
+        .send()
+        .await;
+    assert_eq!(partial.status, 201, "{}", partial.text());
+    let partial_id = partial.json()["id"].as_i64().unwrap();
+    // An old account the member turned manual (and retyped) is theirs: neither copied nor deleted.
+    let mut kept = NewAccount::new(member_id, "Prêt repris", AccountType::PeerLoan);
+    kept.provider = Some("La Première Brique".to_owned());
+    kept.external_account_id = Some("premiere_brique_loan_kept".to_owned());
+    kept.is_manual = true;
+    kept.current_balance = d("50");
+    let kept = accounts::insert(&app.state.db, &kept, now)
+        .await
+        .unwrap()
+        .id;
+    picsou::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+         VALUES ($1, $2, 50, 50, $3, 'DERIVED')",
+    )
+    .bind(kept)
+    .bind("2026-12-14".parse::<chrono::NaiveDate>().unwrap())
+    .bind(now)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    old.push(kept);
+    let before = past_curves(&client, &old, "2026-12-16").await;
+    assert!(
+        before
+            .0
+            .iter()
+            .any(|(day, total)| day == "2026-12-15" && *total == 1250.0)
+    );
+
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "900")],
+            "0",
+            Some(vec![pending("Le Sapin", "300")]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let loans = account(&app, LOANS).await.unwrap().0;
+    assert_eq!(
+        account(&app, "premiere_brique_loan_kept").await.unwrap().3,
+        d("50")
+    );
+    // The copy stops at yesterday: today's point is the one the sync wrote from its lines.
+    let today_point: Decimal = picsou::db::query_scalar(
+        "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = $2",
+    )
+    .bind(loans)
+    .bind("2026-12-16".parse::<chrono::NaiveDate>().unwrap())
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(today_point, d("1200"));
+    // Every past day the same, each counted once; today, the loans account alone.
+    assert_eq!(
+        past_curves(&client, &[loans, kept], "2026-12-16").await,
+        before
+    );
+    let today: Value = client.get("/api/dashboard").send().await.json();
+    assert_eq!(today["totalNetWorth"].as_f64(), Some(1250.0));
+    // The goal counts the loans account; the old accounts are gone, not in the bin.
+    let linked: Vec<i64> =
+        picsou::db::query_scalar("SELECT account_id FROM goal_account WHERE goal_id = $1")
+            .bind(goal_id)
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(linked, vec![loans]);
+    let partial_links: i64 =
+        picsou::db::query_scalar("SELECT COUNT(*) FROM goal_account WHERE goal_id = $1")
+            .bind(partial_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        partial_links, 0,
+        "a goal that counted some old accounts loses LPB"
+    );
+    // Matched in Rust: in SQL, `_` would also match the loans account's own id.
+    let ids: Vec<String> = picsou::db::query_scalar(
+        "SELECT external_account_id FROM account \
+         WHERE external_account_id IS NOT NULL AND is_manual = FALSE",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert!(
+        !ids.iter().any(|id| id.starts_with("premiere_brique_loan_")
+            || id.starts_with("premiere_brique_pending_")),
+        "{ids:?}"
+    );
+    let deleted: Value = client.get("/api/accounts/deleted").send().await.json();
+    assert_eq!(deleted.as_array().map(Vec::len), Some(0), "{deleted}");
+
+    // A second import changes nothing.
+    let points: i64 =
+        picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1")
+            .bind(loans)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        past_curves(&client, &[loans, kept], "2026-12-16").await,
+        before
+    );
+    let again: i64 =
+        picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1")
+            .bind(loans)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(again, points);
+}
+
+/// An old account per loan, as #1107 wrote it, with one point a day given.
+async fn old_account(
+    app: &TestApp,
+    member_id: i64,
+    external_id: &str,
+    hidden: bool,
+    points: &[(&str, &str)],
+) -> i64 {
+    let now = app.state.clock.now();
+    let mut draft = NewAccount::new(member_id, "Ancien", AccountType::Crowdfunding);
+    draft.provider = Some("La Première Brique".to_owned());
+    draft.external_account_id = Some(external_id.to_owned());
+    draft.is_manual = false;
+    draft.current_balance = d(points.last().map_or("0", |p| p.1));
+    let id = accounts::insert(&app.state.db, &draft, now)
+        .await
+        .unwrap()
+        .id;
+    picsou::db::query("UPDATE account SET hidden = $2 WHERE id = $1")
+        .bind(id)
+        .bind(hidden)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    for (date, balance) in points {
+        picsou::db::query(
+            "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+             VALUES ($1, $2, $3, $3, $4, 'DERIVED')",
+        )
+        .bind(id)
+        .bind(date.parse::<chrono::NaiveDate>().unwrap())
+        .bind(d(balance))
+        .bind(now)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+    id
+}
+
+/// Two curves read the same way a chart reads them: on every date of either, the latest value on
+/// or before it. The migration writes a point a day where the old accounts had a few.
+fn assert_same_curve(left: &[(String, f64)], right: &[(String, f64)]) {
+    let at = |curve: &[(String, f64)], day: &str| {
+        curve
+            .iter()
+            .rfind(|(d, _)| d.as_str() <= day)
+            .map(|(_, v)| *v)
+    };
+    let mut days: Vec<&str> = left.iter().chain(right).map(|(d, _)| d.as_str()).collect();
+    days.sort_unstable();
+    days.dedup();
+    for day in days {
+        assert_eq!(
+            at(left, day),
+            at(right, day),
+            "on {day}: {left:?} vs {right:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_hidden_old_account_stays_out_of_the_curve_and_one_restored_later_is_only_removed() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-16T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L1",
+        false,
+        &[("2026-12-13", "1000")],
+    )
+    .await;
+    // Hidden: in no net worth the member saw, so in no past day of the loans account either.
+    let hidden = old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L2",
+        true,
+        &[("2026-12-13", "4000")],
+    )
+    .await;
+    add_transaction(&app, hidden, "Hidden note", None).await;
+    let before = past_curves(&client, &[], "2026-12-16").await.0;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![
+                loan("L1", "Projet Alpha", "1000", "1000"),
+                loan("L2", "Projet Beta", "4000", "4000"),
+            ],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_same_curve(&past_curves(&client, &[], "2026-12-16").await.0, &before);
+    // Its transaction moved into a visible account: kept, out of the budget as it was.
+    let neutral: bool = picsou::db::query_scalar(
+        "SELECT budget_neutral FROM transaction WHERE description = 'Hidden note'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert!(neutral);
+
+    // An old account that shows up after the migration (deleted before it, then restored): it was
+    // in no curve, and the loans account's days are written. It goes, the import does not fail.
+    let loans = account(&app, LOANS).await.unwrap().0;
+    old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L3",
+        false,
+        &[("2026-12-14", "700")],
+    )
+    .await;
+    let points: i64 =
+        picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1")
+            .bind(loans)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert!(account(&app, "premiere_brique_loan_L3").await.is_none());
+    assert_same_curve(&past_curves(&client, &[], "2026-12-16").await.0, &before);
+    let again: i64 =
+        picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1")
+            .bind(loans)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(again, points);
+}
+
+/// Adds a transaction to `account`, with an external id or none.
+async fn add_transaction(
+    app: &TestApp,
+    account: i64,
+    description: &str,
+    external_id: Option<&str>,
+) {
+    picsou::db::query(
+        "INSERT INTO transaction (account_id, date, description, amount, native_currency, is_manual, \
+         external_id) VALUES ($1, $2, $3, 100, 'EUR', TRUE, $4)",
+    )
+    .bind(account)
+    .bind("2026-12-14".parse::<chrono::NaiveDate>().unwrap())
+    .bind(description)
+    .bind(external_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
+/// The descriptions of the transactions on `account`, sorted.
+async fn descriptions(app: &TestApp, account: i64) -> Vec<String> {
+    picsou::db::query_scalar(
+        "SELECT description FROM transaction WHERE account_id = $1 ORDER BY description",
+    )
+    .bind(account)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_loans_account_the_member_made_manual_is_never_overwritten() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "1000")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    picsou::db::query(
+        "UPDATE account SET is_manual = TRUE, name = 'Mes prêts', current_balance = 5 \
+         WHERE external_account_id = $1",
+    )
+    .bind(LOANS)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    sidecar.reset().await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "900")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let mine = account(&app, LOANS).await.unwrap();
+    assert_eq!((mine.1.as_str(), mine.3), ("Mes prêts", d("5")));
+    // No second loans account either.
+    let count: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM account WHERE type = 'CROWDFUNDING' AND deleted_at IS NULL",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn a_goal_on_repaid_loans_only_keeps_its_link() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // Every old account is at 0: the goal counted 0 € of La Première Brique, and still links it.
+    let repaid = old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L1",
+        false,
+        &[("2026-01-10", "0")],
+    )
+    .await;
+    let goal = client
+        .post("/api/goals")
+        .json(&json!({
+            "name": "Apport", "type": "SAVINGS_TARGET", "targetAmount": 1000,
+            "deadline": "2027-01-31", "accountIds": [repaid]
+        }))
+        .send()
+        .await;
+    assert_eq!(goal.status, 201, "{}", goal.text());
+    let goal_id = goal.json()["id"].as_i64().unwrap();
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "0")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let loans = account(&app, LOANS).await.unwrap().0;
+    let linked: Vec<i64> =
+        picsou::db::query_scalar("SELECT account_id FROM goal_account WHERE goal_id = $1")
+            .bind(goal_id)
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(linked, vec![loans]);
+}
+
+#[tokio::test]
+async fn a_goal_on_repaid_loans_only_does_not_count_a_new_loan() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let repaid = old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L1",
+        false,
+        &[("2026-01-10", "0")],
+    )
+    .await;
+    let goal = client
+        .post("/api/goals")
+        .json(&json!({
+            "name": "Apport", "type": "SAVINGS_TARGET", "targetAmount": 1000,
+            "deadline": "2027-01-31", "accountIds": [repaid]
+        }))
+        .send()
+        .await;
+    assert_eq!(goal.status, 201, "{}", goal.text());
+    let goal_id = goal.json()["id"].as_i64().unwrap();
+    // A loan made since the old connector's last import: the loans account holds 5,000 €.
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![
+                loan("L1", "Projet Alpha", "1000", "0"),
+                loan("L2", "Projet Beta", "5000", "5000"),
+            ],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let links: i64 =
+        picsou::db::query_scalar("SELECT COUNT(*) FROM goal_account WHERE goal_id = $1")
+            .bind(goal_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        links, 0,
+        "a goal that counted 0 € does not start counting 5,000 €"
+    );
+}
+
+#[tokio::test]
+async fn two_old_subscription_accounts_of_one_project_add_up() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // One external id under two provider labels: two accounts, one project.
+    let now = app.state.clock.now();
+    for (provider, balance) in [("La Première Brique", "100"), ("LPB", "50")] {
+        let mut draft = NewAccount::new(member_id, "Zeta", AccountType::Crowdfunding);
+        draft.provider = Some(provider.to_owned());
+        draft.external_account_id = Some("premiere_brique_pending_projet-zeta".to_owned());
+        draft.is_manual = false;
+        draft.current_balance = d(balance);
+        accounts::insert(&app.state.db, &draft, now).await.unwrap();
+    }
+    answer(&sidecar, "/portfolio", snapshot(vec![], "0", None)).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("150"));
+}
+
+#[tokio::test]
+async fn without_a_loans_account_the_old_accounts_are_left_alone() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "1000")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    // The member deletes the loans account, then an old account comes back from the bin.
+    picsou::db::query(
+        "UPDATE account SET deleted_at = CURRENT_TIMESTAMP WHERE external_account_id = $1",
+    )
+    .bind(LOANS)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L1",
+        false,
+        &[("2026-12-14", "700")],
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        account(&app, "premiere_brique_loan_L1").await.unwrap().3,
+        d("700")
+    );
+}
+
+#[tokio::test]
+async fn a_subscription_account_restored_after_the_migration_is_only_removed() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "1000")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    old_account(
+        &app,
+        member_id,
+        "premiere_brique_pending_projet-zeta",
+        false,
+        &[("2026-12-14", "300")],
+    )
+    .await;
+    sidecar.reset().await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(vec![loan("L1", "Projet Alpha", "1000", "1000")], "0", None),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert!(
+        account(&app, "premiere_brique_pending_projet-zeta")
+            .await
+            .is_none()
+    );
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("1000"));
+}
+
+#[tokio::test]
+async fn what_the_member_typed_on_an_old_account_moves_to_the_loans_account() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-16T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let old = old_account(
+        &app,
+        member_id,
+        "premiere_brique_loan_L1",
+        false,
+        &[("2026-12-13", "1000")],
+    )
+    .await;
+    add_transaction(&app, old, "Note", None).await;
+    add_transaction(&app, old, "Imported", Some("csv:1")).await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "1000")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let loans = account(&app, LOANS).await.unwrap();
+    assert_eq!(descriptions(&app, loans.0).await, ["Imported", "Note"]);
+    // A crowdfunding account's balance is its lines': the transactions move nothing.
+    assert_eq!(loans.3, d("1000"));
+    assert!(account(&app, "premiere_brique_loan_L1").await.is_none());
+
+    // An old account that shows up later, with the same imported line and one of its own: the
+    // copy of a line the loans account holds goes with it, the other moves.
+    let again = old_account(&app, member_id, "premiere_brique_loan_L2", false, &[]).await;
+    add_transaction(&app, again, "Imported", Some("csv:1")).await;
+    add_transaction(&app, again, "Other note", None).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        descriptions(&app, loans.0).await,
+        ["Imported", "Note", "Other note"]
+    );
+    assert!(account(&app, "premiere_brique_loan_L2").await.is_none());
 }
 
 #[tokio::test]
@@ -146,9 +1045,7 @@ async fn a_subscription_whose_collection_closed_becomes_its_loan() {
     )
     .await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
-    let subscription = account(&app, "premiere_brique_pending_le-sapin")
-        .await
-        .unwrap();
+    let account_id = account(&app, LOANS).await.unwrap().0;
 
     sidecar.reset().await;
     answer(
@@ -163,21 +1060,131 @@ async fn a_subscription_whose_collection_closed_becomes_its_loan() {
     .await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
 
-    let loan_account = account(&app, "premiere_brique_loan_L9").await.unwrap();
+    let loans = account(&app, LOANS).await.unwrap();
+    assert_eq!(loans.0, account_id, "the same account carries on");
+    assert_eq!(loans.3, d("250"));
+    let written = lines(&app).await;
+    assert_eq!(written.len(), 1);
+    assert!(written[0].0.starts_with("LPB-OPERATION-"));
+    assert_eq!(written[0].2, d("250"));
+}
+
+#[tokio::test]
+async fn a_new_subscription_to_a_funded_project_updates_its_line() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("hash-of-january", "Projet Alpha", "1000", "1000")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    sync(&app, &client).await;
+    let before = lines(&app).await;
+
+    // The same loan, more invested: LPB now dates it to the second subscription, which changes
+    // the sidecar's loan id.
+    sidecar.reset().await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("hash-of-june", "Projet Alpha", "1500", "1500")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let after = lines(&app).await;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].0, before[0].0, "one line, the same one");
+    assert_eq!(after[0].2, d("1500"));
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("1500"));
+}
+
+#[tokio::test]
+async fn a_project_name_that_loses_its_emoji_keeps_its_line() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Le Cabas 🎄", "1000", "1000")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    sync(&app, &client).await;
+    let before = lines(&app).await;
+
+    sidecar.reset().await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Le Cabas", "1000", "900")],
+            "0",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let after = lines(&app).await;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].0, before[0].0);
+    assert_eq!((after[0].1.as_str(), after[0].2), ("Le Cabas", d("900")));
+}
+
+#[tokio::test]
+async fn never_lent_and_nothing_collecting_writes_no_loans_account() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", snapshot(vec![], "5", Some(vec![]))).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert!(account(&app, LOANS).await.is_none());
     assert_eq!(
-        loan_account.0, subscription.0,
-        "the same account carries on"
-    );
-    assert_eq!(loan_account.3, d("250"));
-    assert!(
-        account(&app, "premiere_brique_pending_le-sapin")
-            .await
-            .is_none()
+        account(&app, "premiere_brique_wallet").await.unwrap().3,
+        d("5")
     );
 }
 
 #[tokio::test]
-async fn a_cancelled_subscription_drops_to_zero_but_an_unread_wallet_export_changes_nothing() {
+async fn only_repaid_loans_on_the_first_import_write_a_loans_account_at_zero() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "0")],
+            "5",
+            Some(vec![]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    // The repaid loans need an account to be shown from: it holds no line and is worth 0.
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("0"));
+    assert!(lines(&app).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_cancelled_subscription_goes_but_an_unread_wallet_export_changes_nothing() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, member_id) = admin(&app).await;
@@ -194,29 +1201,19 @@ async fn a_cancelled_subscription_drops_to_zero_but_an_unread_wallet_export_chan
     sidecar.reset().await;
     answer(&sidecar, "/portfolio", snapshot(vec![], "0", None)).await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
-    assert_eq!(
-        account(&app, "premiere_brique_pending_projet-zeta")
-            .await
-            .unwrap()
-            .3,
-        d("300")
-    );
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("300"));
+    assert_eq!(lines(&app).await[0].1, "Projet Zeta");
 
     // Read again, without it: cancelled.
     sidecar.reset().await;
     answer(&sidecar, "/portfolio", snapshot(vec![], "0", Some(vec![]))).await;
     sync(&app, &client).await;
-    assert_eq!(
-        account(&app, "premiere_brique_pending_projet-zeta")
-            .await
-            .unwrap()
-            .3,
-        Decimal::ZERO
-    );
+    assert_eq!(account(&app, LOANS).await.unwrap().3, Decimal::ZERO);
+    assert!(lines(&app).await.is_empty());
 }
 
 #[tokio::test]
-async fn a_loan_already_imported_is_kept_at_zero_once_repaid() {
+async fn a_repaid_loan_leaves_the_account() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, member_id) = admin(&app).await;
@@ -244,10 +1241,8 @@ async fn a_loan_already_imported_is_kept_at_zero_once_repaid() {
     )
     .await;
     sync(&app, &client).await;
-    assert_eq!(
-        account(&app, "premiere_brique_loan_L1").await.unwrap().3,
-        Decimal::ZERO
-    );
+    assert_eq!(account(&app, LOANS).await.unwrap().3, Decimal::ZERO);
+    assert!(lines(&app).await.is_empty());
 }
 
 #[tokio::test]
@@ -272,7 +1267,25 @@ async fn loans_that_miss_their_total_fail_the_import_and_write_nothing() {
         ),
         (json!("FAILED"), json!("PORTFOLIO_INCOMPLETE"))
     );
-    assert!(account(&app, "premiere_brique_loan_L1").await.is_none());
+    assert!(account(&app, LOANS).await.is_none());
+}
+
+#[tokio::test]
+async fn a_loan_named_without_a_letter_or_digit_fails_the_import() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // Its project key is empty: two such loans would share one line.
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(vec![loan("L1", "🏠🏠", "1000", "1000")], "0", Some(vec![])),
+    )
+    .await;
+    let status = sync(&app, &client).await;
+    assert_eq!(status["lastSyncError"], "INVALID_DATA", "{status}");
+    assert!(account(&app, LOANS).await.is_none());
 }
 
 #[tokio::test]
@@ -328,7 +1341,7 @@ async fn a_blank_field_is_refused_before_the_sidecar_is_called() {
 }
 
 #[tokio::test]
-async fn a_collection_closing_while_the_wallet_export_failed_still_carries_the_account_on() {
+async fn a_collection_closing_while_the_wallet_export_failed_counts_the_money_once() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, member_id) = admin(&app).await;
@@ -340,9 +1353,6 @@ async fn a_collection_closing_while_the_wallet_export_failed_still_carries_the_a
     )
     .await;
     sync(&app, &client).await;
-    let subscription = account(&app, "premiere_brique_pending_le-sapin")
-        .await
-        .unwrap();
 
     sidecar.reset().await;
     answer(
@@ -353,19 +1363,11 @@ async fn a_collection_closing_while_the_wallet_export_failed_still_carries_the_a
     .await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
 
-    // One account, the same one, at the loan's value: never the money twice.
-    assert_eq!(
-        account(&app, "premiere_brique_loan_L9").await.unwrap().0,
-        subscription.0
-    );
-    let total: Decimal = picsou::db::query_scalar(
-        "SELECT COALESCE(SUM(current_balance), 0) FROM account WHERE provider = 'La Première Brique' \
-         AND type = 'CROWDFUNDING' AND deleted_at IS NULL",
-    )
-    .fetch_one(&app.state.db)
-    .await
-    .unwrap();
-    assert_eq!(total, d("1000"));
+    // The stored subscription line gives way to the loan: never the money twice.
+    let written = lines(&app).await;
+    assert_eq!(written.len(), 1);
+    assert!(written[0].0.starts_with("LPB-OPERATION-"));
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("1000"));
 }
 
 #[tokio::test]
@@ -389,19 +1391,16 @@ async fn a_subscription_the_sidecar_still_lists_is_not_counted_once_its_project_
     )
     .await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
-    assert!(
-        account(&app, "premiere_brique_pending_le-sapin")
-            .await
-            .is_none()
-    );
     // Two labels with one key add up instead of overwriting each other.
     assert_eq!(
-        account(&app, "premiere_brique_pending_projet-zeta")
+        lines(&app)
             .await
-            .unwrap()
-            .3,
-        d("150")
+            .iter()
+            .map(|l| (l.1.as_str(), l.2))
+            .collect::<Vec<_>>(),
+        vec![("Le Sapin", d("500")), ("Projet Zeta", d("150"))]
     );
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("650"));
 }
 
 #[tokio::test]
@@ -493,17 +1492,11 @@ async fn an_unreconciled_wallet_leaves_the_subscriptions_as_they_were() {
     body["walletReconciled"] = json!(false);
     answer(&sidecar, "/portfolio", body).await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let written = lines(&app).await;
+    assert_eq!(written.len(), 1);
     assert_eq!(
-        account(&app, "premiere_brique_pending_projet-zeta")
-            .await
-            .unwrap()
-            .3,
-        d("300")
-    );
-    assert!(
-        account(&app, "premiere_brique_pending_projet-eta")
-            .await
-            .is_none()
+        (written[0].1.as_str(), written[0].2),
+        ("Projet Zeta", d("300"))
     );
 }
 
@@ -803,11 +1796,8 @@ async fn a_settled_split_a_failing_twin_and_a_stale_subscription_write_nothing_t
     answer(&sidecar, "/portfolio", body.clone()).await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
     assert_eq!(wallet_transactions(&app).await.len(), 2);
-    // The loan's account shows its name without emoji; the dingbat digit stays.
-    assert_eq!(
-        account(&app, "premiere_brique_loan_L9").await.unwrap().1,
-        "Lot ❶"
-    );
+    // The loan's line shows its name without emoji; the dingbat digit stays.
+    assert_eq!(lines(&app).await[0].1, "Lot ❶");
     // The twin failed, the schedule now says interest only.
     sidecar.reset().await;
     pending_twin["status"] = json!("Échec");
@@ -839,19 +1829,20 @@ async fn a_settled_split_a_failing_twin_and_a_stale_subscription_write_nothing_t
     .await
     .unwrap();
 
-    // Without the wallet export, the project's loan still says the subscription is over.
+    // Without the wallet export, the project's loan still says the subscription is over: the
+    // left-over account goes, and its money is not counted next to the loan.
     sidecar.reset().await;
     let mut unread = snapshot(vec![loan("L9", "Lot ❶ 🏗️", "300", "290")], "110", None);
     unread["instalments"] = instalment("0");
     answer(&sidecar, "/portfolio", unread).await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
-    assert_eq!(
+    assert!(
         account(&app, "premiere_brique_pending_lot-❶")
             .await
-            .unwrap()
-            .3,
-        d("0")
+            .is_none()
     );
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("290"));
+    assert_eq!(lines(&app).await.len(), 1);
 }
 
 #[tokio::test]
@@ -871,10 +1862,7 @@ async fn an_unreadable_wallet_operation_leaves_the_wallet_import_out_not_the_rea
     body["walletOperations"] = json!([broken]);
     answer(&sidecar, "/portfolio", body).await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
-    assert_eq!(
-        account(&app, "premiere_brique_loan_L1").await.unwrap().3,
-        d("750")
-    );
+    assert_eq!(account(&app, LOANS).await.unwrap().3, d("750"));
     assert_eq!(
         account(&app, "premiere_brique_wallet").await.unwrap().3,
         d("100")
@@ -1033,7 +2021,7 @@ async fn a_gift_code_succeeding_at_an_interest_only_repayment_s_second_adds_only
 }
 
 #[tokio::test]
-async fn a_relabelled_account_is_carried_on_or_closed_like_any_other() {
+async fn a_relabelled_account_is_migrated_unless_the_member_made_it_manual() {
     let sidecar = MockServer::start().await;
     answer(
         &sidecar,
@@ -1047,6 +2035,8 @@ async fn a_relabelled_account_is_carried_on_or_closed_like_any_other() {
     for (id, name, kind, manual) in [
         ("premiere_brique_loan_gone", "Alpha", "CROWDFUNDING", false),
         ("premiere_brique_loan_kept", "Beta", "PEER_LOAN", true),
+        // Retyped, even still synced: the member's, kept with what its type carries.
+        ("premiere_brique_loan_retyped", "Gamma", "LOAN", false),
         (
             "premiere_brique_pending_le-sapin",
             "Le Sapin",
@@ -1059,14 +2049,575 @@ async fn a_relabelled_account_is_carried_on_or_closed_like_any_other() {
 
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
 
+    // Relabelled or not, an old account is found by its external id and migrated; the one the
+    // member made manual is theirs and stays. The subscription became its loan's line.
     assert_eq!(
         balances(&app).await,
         vec![
-            ("premiere_brique_loan_1".into(), d("250")),
-            ("premiere_brique_loan_gone".into(), d("0")),
             ("premiere_brique_loan_kept".into(), d("50")),
+            ("premiere_brique_loan_retyped".into(), d("50")),
+            ("premiere_brique_loans".into(), d("250")),
             ("premiere_brique_wallet".into(), d("0")),
-        ],
-        "the subscription became its loan, without a second account"
+        ]
+    );
+    assert_eq!(lines(&app).await.len(), 1);
+}
+
+fn instalment(project: &str, number: u32, paid: bool, due: &str, parts: [&str; 4]) -> Value {
+    let [capital, interest, bonus, penalty] = parts;
+    json!({
+        "project": project, "kind": "OPERATION", "number": number,
+        "status": if paid { "Payée" } else { "Programmée" }, "paid": paid,
+        "dueOn": due, "paidOn": if paid { json!(due) } else { Value::Null },
+        "capitalEur": n(capital), "interestEur": n(interest),
+        "bonusEur": n(bonus), "penaltyEur": n(penalty), "extended": false
+    })
+}
+
+/// A running loan (1 000 lent, 400 back) and a repaid one (500 lent, all back), with their
+/// schedules: today is 15 January 2026.
+fn two_loans() -> Value {
+    let mut running = loan("L1", "Projet Alpha", "1000", "600");
+    running["capitalRepaidEur"] = n("400");
+    running["ratePercent"] = n("10.5");
+    running["collectedOn"] = json!("2025-01-10");
+    running["maturityOn"] = json!("2027-01-10");
+    let mut repaid = loan("L2", "Projet Beta", "500", "0");
+    repaid["capitalRepaidEur"] = n("500");
+    repaid["status"] = json!("Remboursé");
+    let mut body = snapshot(vec![running, repaid], "0", Some(vec![]));
+    body["instalments"] = json!([
+        instalment(
+            "Projet Alpha",
+            1,
+            true,
+            "2025-11-01",
+            ["400", "50", "5", "0"]
+        ),
+        instalment(
+            "Projet Alpha",
+            2,
+            false,
+            "2026-01-01",
+            ["0", "10", "0", "0"]
+        ),
+        instalment(
+            "Projet Alpha",
+            3,
+            false,
+            "2026-06-01",
+            ["0", "10", "0", "0"]
+        ),
+        instalment(
+            "Projet Alpha",
+            4,
+            false,
+            "2027-06-01",
+            ["600", "10", "0", "0"]
+        ),
+        instalment(
+            "Projet Beta",
+            1,
+            true,
+            "2025-10-01",
+            ["500", "60", "0", "3"]
+        ),
+    ]);
+    // Alpha went into extension: with an instalment past due, it is late.
+    body["instalments"][3]["extended"] = json!(true);
+    body
+}
+
+/// (name, status, rate, collected on, invested, capital repaid, repaid) of a stored loan.
+type StoredLoanRow = (
+    String,
+    Option<String>,
+    Option<Decimal>,
+    Option<chrono::NaiveDate>,
+    Decimal,
+    Decimal,
+    bool,
+);
+
+async fn stored_loans(app: &TestApp) -> Vec<StoredLoanRow> {
+    picsou::db::query_as(
+        "SELECT l.name, l.status, l.rate_percent, l.collected_on, l.invested_eur, \
+         l.capital_repaid_eur, l.repaid FROM crowdfunding_loan l \
+         JOIN account a ON a.id = l.account_id \
+         WHERE a.external_account_id = $1 AND l.provider = 'PREMIERE_BRIQUE' ORDER BY l.id",
+    )
+    .bind(LOANS)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+/// (loan name, rank, paid, due on, interest, penalty) of a stored instalment.
+type StoredInstalmentRow = (
+    String,
+    Option<i32>,
+    bool,
+    Option<chrono::NaiveDate>,
+    Option<Decimal>,
+    Option<Decimal>,
+);
+
+async fn stored_instalments(app: &TestApp) -> Vec<StoredInstalmentRow> {
+    picsou::db::query_as(
+        "SELECT l.name, i.number, i.paid, i.due_on, i.interest_eur, i.penalty_eur \
+         FROM crowdfunding_instalment i JOIN crowdfunding_loan l ON l.id = i.loan_id \
+         ORDER BY l.id, i.number",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+/// Projet Beta alone, its schedule again: Projet Alpha is no longer listed.
+fn only_beta() -> Value {
+    let mut repaid = loan("L2", "Projet Beta", "500", "0");
+    repaid["capitalRepaidEur"] = n("500");
+    let mut body = snapshot(vec![repaid], "0", Some(vec![]));
+    body["instalments"] = json!([instalment(
+        "Projet Beta",
+        1,
+        true,
+        "2025-10-01",
+        ["500", "60", "0", "3"]
+    )]);
+    body
+}
+
+fn date(value: &str) -> Option<chrono::NaiveDate> {
+    Some(value.parse().unwrap())
+}
+
+#[tokio::test]
+async fn every_loan_is_stored_with_its_schedule_finished_ones_included() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(
+        stored_loans(&app).await,
+        [
+            (
+                "Projet Alpha".to_owned(),
+                Some("Finalisée".to_owned()),
+                Some(d("10.5")),
+                date("2025-01-10"),
+                d("1000"),
+                d("400"),
+                false
+            ),
+            (
+                "Projet Beta".to_owned(),
+                Some("Remboursé".to_owned()),
+                None,
+                None,
+                d("500"),
+                d("500"),
+                true
+            ),
+        ]
+    );
+    let schedule = stored_instalments(&app).await;
+    assert_eq!(schedule.len(), 5, "{schedule:?}");
+    assert_eq!(
+        schedule[0],
+        (
+            "Projet Alpha".to_owned(),
+            Some(1),
+            true,
+            date("2025-11-01"),
+            Some(d("50")),
+            Some(d("0"))
+        )
+    );
+    assert_eq!(schedule[4].5, Some(d("3")), "the penalty is kept");
+}
+
+#[tokio::test]
+async fn a_loan_a_later_read_omits_keeps_its_paid_instalments_only() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // LPB said Projet Alpha was late, then stops listing it.
+    let mut first = two_loans();
+    first["loans"][0]["late"] = json!(true);
+    answer(&sidecar, "/portfolio", first).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    answer(&sidecar, "/portfolio", only_beta()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(stored_loans(&app).await.len(), 2, "Projet Alpha is kept");
+    let late: Vec<bool> =
+        picsou::db::query_scalar("SELECT late FROM crowdfunding_loan ORDER BY id")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        late,
+        [false, false],
+        "nothing scheduled is left to be late on"
+    );
+    let schedule: Vec<(String, Option<i32>, bool)> = stored_instalments(&app)
+        .await
+        .into_iter()
+        .map(|(name, number, paid, ..)| (name, number, paid))
+        .collect();
+    // Alpha's scheduled instalments went (they would turn overdue unread); Beta's is there once.
+    assert_eq!(
+        schedule,
+        [
+            ("Projet Alpha".to_owned(), Some(1), true),
+            ("Projet Beta".to_owned(), Some(1), true)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_loan_the_schedule_does_not_cover_keeps_its_stored_schedule() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    app.clock.advance(std::time::Duration::from_secs(60));
+    // Both loans listed again, but the schedule only covers Projet Beta.
+    let mut body = two_loans();
+    body["instalments"] = json!([instalment(
+        "Projet Beta",
+        1,
+        true,
+        "2025-10-01",
+        ["500", "60", "0", "3"]
+    )]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let alpha: Vec<(String, Option<i32>, bool)> = stored_instalments(&app)
+        .await
+        .into_iter()
+        .filter(|(name, ..)| name == "Projet Alpha")
+        .map(|(name, number, paid, ..)| (name, number, paid))
+        .collect();
+    assert_eq!(
+        alpha.len(),
+        4,
+        "Alpha's paid history and schedule are kept: {alpha:?}"
+    );
+    let late: bool =
+        picsou::db::query_scalar("SELECT late FROM crowdfunding_loan WHERE name = 'Projet Alpha'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert!(late, "its late flag stays as last judged");
+    // Its sync time stays too, so the read side shows it stale.
+    let times: Vec<(String, chrono::DateTime<chrono::Utc>)> =
+        picsou::db::query_as("SELECT name, last_synced_at FROM crowdfunding_loan ORDER BY name")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert!(
+        times[0].1 < times[1].1,
+        "Alpha kept its time, Beta moved on: {times:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_empty_schedule_sheet_keeps_every_schedule_and_still_takes_lpb_s_repaid() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    // The schedule sheet came back empty; LPB now says Alpha is repaid.
+    let mut body = two_loans();
+    body["loans"][0]["status"] = json!("Remboursée");
+    body["loans"][0]["repaid"] = json!(true);
+    body["loans"][0]["capitalRepaidEur"] = n("1000");
+    body["loans"][0]["valueEur"] = n("0");
+    body["loansTotalEur"] = n("0");
+    body["instalments"] = json!([]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(stored_instalments(&app).await.len(), 5, "no schedule wiped");
+    let (repaid, late): (bool, bool) = picsou::db::query_as(
+        "SELECT repaid, late FROM crowdfunding_loan WHERE name = 'Projet Alpha'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!((repaid, late), (true, false));
+}
+
+#[tokio::test]
+async fn an_empty_schedule_sheet_never_cleans_up_the_loans_it_does_not_list() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    // Only Beta listed, and the schedule sheet came back empty.
+    let mut body = only_beta();
+    body["instalments"] = json!([]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let alpha = stored_instalments(&app)
+        .await
+        .into_iter()
+        .filter(|(name, ..)| name == "Projet Alpha")
+        .count();
+    assert_eq!(
+        alpha, 4,
+        "Alpha's schedule is kept, scheduled lines included"
+    );
+    let late: bool =
+        picsou::db::query_scalar("SELECT late FROM crowdfunding_loan WHERE name = 'Projet Alpha'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert!(late);
+}
+
+#[tokio::test]
+async fn an_empty_schedule_sheet_never_turns_a_repaid_loan_running_again() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // Still "Finalisée", its capital all back, nothing scheduled: stored repaid.
+    let body = |instalments: Value| {
+        let mut settled = loan("L1", "Projet Alpha", "500", "0");
+        settled["capitalRepaidEur"] = n("500");
+        settled["repaid"] = json!(false);
+        let running = loan("L2", "Projet Beta", "1000", "1000");
+        let mut body = snapshot(vec![settled, running], "0", Some(vec![]));
+        body["instalments"] = instalments;
+        body
+    };
+    answer(
+        &sidecar,
+        "/portfolio",
+        body(json!([instalment(
+            "Projet Alpha",
+            1,
+            true,
+            "2025-10-01",
+            ["500", "40", "0", "0"]
+        )])),
+    )
+    .await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    answer(&sidecar, "/portfolio", body(json!([]))).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let repaid: bool = picsou::db::query_scalar(
+        "SELECT repaid FROM crowdfunding_loan WHERE name = 'Projet Alpha'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert!(
+        repaid,
+        "a read without a schedule never makes it running again"
+    );
+}
+
+#[tokio::test]
+async fn a_loan_lpb_now_says_repaid_is_no_longer_late_without_its_schedule() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    // Alpha, late until now, is "Remboursée" at LPB; the schedule only covers Beta.
+    let mut body = two_loans();
+    body["loans"][0]["status"] = json!("Remboursée");
+    body["loans"][0]["repaid"] = json!(true);
+    body["loans"][0]["capitalRepaidEur"] = n("1000");
+    body["loans"][0]["valueEur"] = n("0");
+    body["loansTotalEur"] = n("0");
+    body["instalments"] = json!([instalment(
+        "Projet Beta",
+        1,
+        true,
+        "2025-10-01",
+        ["500", "60", "0", "3"]
+    )]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let (repaid, late): (bool, bool) = picsou::db::query_as(
+        "SELECT repaid, late FROM crowdfunding_loan WHERE name = 'Projet Alpha'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        (repaid, late),
+        (true, false),
+        "repaid wins over the late flag kept"
+    );
+}
+
+#[tokio::test]
+async fn a_loans_account_the_member_made_manual_gets_no_loan_written() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    picsou::db::query("UPDATE account SET is_manual = $1 WHERE external_account_id = $2")
+        .bind(true)
+        .bind(LOANS)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    sidecar.reset().await;
+    // LPB now says more capital came back: the member's account is theirs, nothing changes.
+    let mut body = two_loans();
+    body["loans"][0]["capitalRepaidEur"] = n("500");
+    body["loans"][0]["valueEur"] = n("500");
+    body["loansTotalEur"] = n("500");
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(stored_loans(&app).await[0].5, d("400"));
+}
+
+#[tokio::test]
+async fn a_loan_whose_capital_is_back_with_nothing_scheduled_is_stored_finished() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // Still "Finalisée" at LPB, its capital all back, nothing left scheduled.
+    let mut settled = loan("L1", "Projet Alpha", "500", "0");
+    settled["capitalRepaidEur"] = n("500");
+    settled["repaid"] = json!(false);
+    // A running loan, so the loans account exists.
+    let running = loan("L2", "Projet Beta", "1000", "1000");
+    let mut body = snapshot(vec![settled, running], "0", Some(vec![]));
+    body["instalments"] = json!([instalment(
+        "Projet Alpha",
+        1,
+        true,
+        "2025-10-01",
+        ["500", "40", "0", "0"]
+    )]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let (repaid, late): (bool, bool) = picsou::db::query_as(
+        "SELECT repaid, late FROM crowdfunding_loan WHERE name = 'Projet Alpha'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!((repaid, late), (true, false));
+}
+
+#[tokio::test]
+async fn two_subscriptions_to_one_project_store_one_instalment_per_rank_unless_half_paid() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut body = snapshot(
+        vec![loan("L1", "Projet Delta", "500", "450")],
+        "0",
+        Some(vec![]),
+    );
+    // LPB schedules each subscription on its own: every rank comes twice.
+    let mut half = instalment("Projet Delta", 2, false, "2026-01-01", ["4", "1", "0", "0"]);
+    half["status"] = json!("Programmée");
+    body["instalments"] = json!([
+        instalment("Projet Delta", 1, true, "2025-12-01", ["40", "4", "0", "0"]),
+        instalment("Projet Delta", 1, true, "2025-12-01", ["10", "1", "0", "0"]),
+        instalment("Projet Delta", 2, true, "2026-01-01", ["40", "4", "0", "0"]),
+        half,
+    ]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    // (rank, paid, capital, interest)
+    type Line = (Option<i32>, bool, Option<Decimal>, Option<Decimal>);
+    let lines: Vec<Line> = picsou::db::query_as(
+        "SELECT number, paid, capital_eur, interest_eur FROM crowdfunding_instalment \
+         ORDER BY number, paid DESC",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        lines,
+        [
+            (Some(1), true, Some(d("50")), Some(d("5"))),
+            (Some(2), true, Some(d("40")), Some(d("4"))),
+            (Some(2), false, Some(d("4")), Some(d("1"))),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_read_listing_no_loan_leaves_the_stored_schedules_alone() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    // An export whose loans sheet came back empty.
+    answer(&sidecar, "/portfolio", snapshot(vec![], "0", Some(vec![]))).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(stored_instalments(&app).await.len(), 5, "no schedule wiped");
+}
+
+#[tokio::test]
+async fn loan_details_that_cannot_be_read_hold_up_nothing_else() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut body = two_loans();
+    // The lines need no repaid capital; the loans' details do.
+    body["loans"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("capitalRepaidEur");
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert!(stored_loans(&app).await.is_empty());
+    assert_eq!(
+        lines(&app).await.len(),
+        1,
+        "Projet Alpha's line is still written"
+    );
+    let session = session_of(&app, BANK, member_id).await.unwrap();
+    assert_eq!(
+        app.state.crypto.decrypt(&session.session_state).unwrap(),
+        "{\"cookies\":[\"refreshed\"]}"
     );
 }
