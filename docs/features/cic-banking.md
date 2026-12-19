@@ -1,6 +1,6 @@
 # Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-19
 
 ## Context
 
@@ -30,8 +30,9 @@ confirmation. Employee savings (`cmes-auth`) has a separate session and still us
   on `/fr/banque/validation.aspx` is either a mobile confirmation (polled on
   `/fr/banque/async/otp/SOSD_OTP_GetTransactionState.htm`, woob's documented path, when the page
   script names none) or an SMS code posted with the form's `_FID_CheckOrDeliverBackup` button. On
-  re-login the previous session's whole cookie jar is replayed, as woob does. The "Gestion des pouvoirs"
-  notice is postponed with its `_FID_DoStopPaciAndRemind` button, as woob does.
+  re-login the connector reuses the cookie jar for the same site while it still has stored
+  credentials. The connector postpones the "Gestion des pouvoirs" notice with its
+  `_FID_DoStopPaciAndRemind` button, as woob does.
 - **Accounts**: `/fr/banque/comptes-et-contrats.html`, one `table.ei_comptescontrats` per category,
   captioned "Liste des comptes liés à la catégorie : …". "Comptes courants" rows are `CHECKING`;
   "Livrets et comptes d'épargne" rows are typed from their label (Livret A, LDDS, LEP, Livret Jeune,
@@ -153,9 +154,10 @@ login says which site it is for.
   before, and `{login, password, bank: "CREDIT_MUTUEL"}` for Crédit Mutuel. No schema change. A
   reconnection and the unattended re-login of a sync read the site there, so stored credentials
   only ever go back to the site they were typed for; credentials naming another site are
-  unreadable: nothing is sent, and a sync of that session fails with `SESSION_EXPIRED`. A session
-  without stored credentials reads as CIC. A login at one site does not replay the session stored
-  for the other.
+  unreadable: nothing is sent, and a sync of that session fails with `SESSION_EXPIRED`.
+  A new login can reuse an expired session for the same site. When a sync or reconnect clears
+  rejected credentials, it also loses the site information. The next login starts without
+  those cookies, even when the member selects CIC.
 - **Site selection** applies to `/initiate`, `/complete` and `/accounts/listing`.
   Requests for Crédit Mutuel include `bank: "CREDIT_MUTUEL"`. CIC requests omit `bank`.
   Each site has a separate client and pending second factors. A confirmation started at one site

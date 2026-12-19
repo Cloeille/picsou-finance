@@ -552,7 +552,7 @@ async fn a_first_login_sends_no_previous_session_and_a_later_one_replays_it() {
         .json(&body)
         .send()
         .await;
-    super::support::store_session(&app, BANK, member_id, "{\"cookies\":[]}").await;
+    store_with_credentials(&app, member_id, "{\"cookies\":[]}").await;
     client
         .post("/api/cic/auth/initiate")
         .json(&body)
@@ -1213,6 +1213,62 @@ async fn a_login_at_the_other_site_does_not_replay_the_stored_session() {
         body,
         json!({ "login": LOGIN, "password": "secret", "bank": CREDIT_MUTUEL })
     );
+}
+
+#[tokio::test]
+async fn a_rejected_credit_mutuel_session_is_not_replayed_on_the_next_cic_login() {
+    for (endpoint, route) in [
+        ("/api/cic/sync", "/accounts/listing"),
+        ("/api/cic/auth/reconnect", "/initiate"),
+    ] {
+        let sidecar = MockServer::start().await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, member_id) = admin(&app).await;
+        store_credentials(
+            &app,
+            member_id,
+            "previous-cm-session",
+            json!({ "login": LOGIN, "password": "secret", "bank": CREDIT_MUTUEL }),
+        )
+        .await;
+        fail(
+            &sidecar,
+            route,
+            401,
+            json!({ "detail": "INVALID_CREDENTIALS" }),
+        )
+        .await;
+        client.post(endpoint).send().await;
+        settle(&app).await;
+        let current = status(&client).await;
+        assert_eq!(
+            current["lastSyncError"], "INVALID_CREDENTIALS",
+            "{endpoint}"
+        );
+        assert_eq!(current["canReconnect"], false);
+
+        sidecar.reset().await;
+        answer(
+            &sidecar,
+            "/initiate",
+            json!({ "processId": "p-1", "mfaRequired": true, "mfaType": "SMS" }),
+        )
+        .await;
+        let cic_login = json!({ "login": LOGIN, "password": "new-password" });
+        let response = client
+            .post("/api/cic/auth/initiate")
+            .json(&cic_login)
+            .send()
+            .await;
+        assert_eq!(response.status, 200);
+        let requests = sidecar.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].body_json::<Value>().unwrap(),
+            cic_login,
+            "{endpoint}"
+        );
+    }
 }
 
 #[tokio::test]
