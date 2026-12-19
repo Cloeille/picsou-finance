@@ -316,6 +316,7 @@ class AttemptReloginTest(AttemptTestCase):
         write_amex_cookie(self.attempts.profile_dir("member-1"))
         body = await self.until(attempt.process_id, {"DONE"})
         self.assertIn("sessionState", body)
+        await attempt.stopping
         self.assertEqual(self.launcher.displays[0].stopped, 1)
         self.assertTrue(attempt.filler.done())
 
@@ -324,6 +325,7 @@ class AttemptReloginTest(AttemptTestCase):
         attempt = await self.attempts.start("member-1", 1280, 900, (LOGIN, PASSWORD))
         body = await self.until(attempt.process_id, {"FAILED"})
         self.assertEqual(body["errorCode"], "INVALID_CREDENTIALS")
+        await attempt.stopping
         self.assertEqual(self.launcher.displays[0].stopped, 1)
 
     async def test_cancel_stops_the_typist(self):
