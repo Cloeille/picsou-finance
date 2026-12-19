@@ -434,6 +434,21 @@ async fn funds_that_do_not_add_up_to_the_balance_refuse_the_whole_snapshot() {
 }
 
 #[tokio::test]
+async fn funds_off_by_fifty_euros_on_a_large_contract_refuse_the_snapshot() {
+    let s = Synced::new().await;
+    let after = s
+        .sync(json!([balance_only(
+            "ASSURANCE_VIE",
+            "100000",
+            Some(vec![position(None, "A", "1", "99950")])
+        )]))
+        .await;
+
+    assert_eq!(after["lastSyncError"], "PORTFOLIO_INCOMPLETE");
+    assert_eq!(count(&s.app, "SELECT count(*) FROM account").await, 0);
+}
+
+#[tokio::test]
 async fn every_invalid_snapshot_is_refused_before_anything_is_replaced() {
     let mut cash_with_positions = checking("1000", vec![]);
     cash_with_positions["positions"] = json!([position(None, "A", "1", "1000")]);

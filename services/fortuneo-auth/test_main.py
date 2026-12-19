@@ -1519,6 +1519,32 @@ class LifeInsuranceFetchTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(positions)
         ctx.new_page.assert_not_awaited()
 
+    async def test_new_page_failure_leaves_a_balance_only_account(self):
+        from main import PlaywrightError, _fetch_life_insurance_positions
+
+        ctx = MagicMock()
+        ctx.new_page = AsyncMock(side_effect=PlaywrightError("new_page failed"))
+        positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("2100"))
+        self.assertIsNone(positions)
+
+    async def test_close_failure_does_not_override_result(self):
+        from main import PlaywrightError, _fetch_life_insurance_positions
+
+        ctx, page = self._context_with(LIFE_INSURANCE_HTML.format(cost="-"))
+        page.close = AsyncMock(side_effect=PlaywrightError("close failed"))
+        positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("2100"))
+        self.assertEqual(2, len(positions))
+        page.close.assert_awaited_once()
+
+    async def test_close_timeout_does_not_override_result(self):
+        from main import _fetch_life_insurance_positions
+
+        ctx, page = self._context_with(LIFE_INSURANCE_HTML.format(cost="-"))
+        page.close = AsyncMock(side_effect=TimeoutError())
+        positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("2100"))
+        self.assertEqual(2, len(positions))
+        page.close.assert_awaited_once()
+
 
 if __name__ == "__main__":
     unittest.main()
