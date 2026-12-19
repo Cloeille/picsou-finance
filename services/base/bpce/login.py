@@ -353,7 +353,10 @@ def _needs_failure_log(exc: BaseException) -> bool:
 
 
 def _snapshot(session: _Session) -> tuple[str, str, str, int]:
-    host, path = _classify_url(session.site, session.page)
+    try:
+        host, path = _classify_url(session.site, session.page)
+    except Exception:
+        host, path = "none", "none"
     return session.stage, host, path, session.blocked_requests
 
 

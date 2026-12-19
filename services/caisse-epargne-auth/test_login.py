@@ -1462,3 +1462,8 @@ class LoginFailureLoggingTest(LoginTestBase):
             with self.subTest(url=url):
                 page = None if url is None else type("P", (), {"url": url})()
                 self.assertEqual(login._classify_url(main.SITE, page), expected)
+
+    def test_a_malformed_page_url_never_breaks_the_failure_snapshot(self):
+        page = type("P", (), {"url": "http://[::1"})()
+        session = type("S", (), {"site": main.SITE, "page": page, "stage": "keypad_submit", "blocked_requests": 2})()
+        self.assertEqual(login._snapshot(session), ("keypad_submit", "none", "none", 2))
