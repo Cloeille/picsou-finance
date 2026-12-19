@@ -509,7 +509,7 @@ pub struct Config {
     pub sso: SsoConfig,
     pub enablebanking: EnableBankingConfig,
     pub sidecars: HashMap<&'static str, String>,
-    /// APP_NATIVE_SIDECARS: default the 6 pure-HTTP bank connectors to `native://<service>`.
+    /// APP_NATIVE_SIDECARS: opt the remaining HTTP-only connectors into native dispatch.
     pub native_sidecars: bool,
     /// APP_SIDECAR_API_KEY (app.sidecar.api-key), trimmed; None when blank.
     pub sidecar_api_key: Option<String>,
@@ -678,18 +678,17 @@ pub const NATIVE_SIDECAR_URLS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Sidecars with built-in native Rust implementations (opted into via `APP_NATIVE_SIDECARS=true`
-/// or individually via `<BANK>_AUTH_URL=native://<service>`).
+/// Connectors that still default to HTTP unless `APP_NATIVE_SIDECARS=true`.
+/// Native defaults such as CIC live in sidecars.tsv alongside the per-bank URL overrides.
 pub const NATIVE_SIDECAR_SERVICES: &[&str] = &[
     "bourso-auth",
-    "cic-auth",
     "cmes-auth",
     "degiro-auth",
     "natixis-auth",
     "sofidy-auth",
 ];
 
-/// Sidecar compose service name, its URL variable, the production default and the dev default:
+/// Sidecar identifier, its URL variable, the production default and the dev default:
 /// the rows of sidecars.tsv, which the Helm chart check and the workflow tests read too.
 pub fn sidecars() -> impl Iterator<Item = [&'static str; 4]> {
     include_str!("sidecars.tsv")
@@ -1132,7 +1131,7 @@ impl Config {
             .expect("a provider listed in SYNC_URLS")
     }
 
-    /// The URL of a connector sidecar by its compose service name.
+    /// The URL of a connector sidecar by its service identifier.
     pub fn sidecar_url(&self, name: &str) -> Option<&str> {
         self.sidecars.get(name).map(String::as_str)
     }
@@ -1180,7 +1179,25 @@ mod tests {
     }
 
     #[test]
-    fn native_sidecars_flag_defaults_off_and_opts_in_the_six_http_banks() {
+    fn cic_defaults_to_native_in_both_profiles_and_honours_a_sidecar_override() {
+        for profile in ["prod", "dev"] {
+            for native in ["false", "true"] {
+                let mut env = base_env();
+                env.set("SPRING_PROFILES_ACTIVE", profile);
+                env.set("APP_NATIVE_SIDECARS", native);
+                let config = Config::load(&env).unwrap();
+                assert_eq!(config.sidecar_url("cic-auth"), Some("native://cic-auth"));
+
+                let legacy = "http://legacy-cic:8001";
+                env.set("CIC_AUTH_URL", legacy);
+                let config = Config::load(&env).unwrap();
+                assert_eq!(config.sidecar_url("cic-auth"), Some(legacy));
+            }
+        }
+    }
+
+    #[test]
+    fn native_sidecars_flag_defaults_off_and_opts_in_the_remaining_http_banks() {
         let off = Config::load(&base_env()).unwrap();
         assert!(!off.native_sidecars);
         assert_eq!(

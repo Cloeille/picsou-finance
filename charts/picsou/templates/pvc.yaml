@@ -29,7 +29,7 @@ spec:
 
 {{- range $name, $sc := .Values.sidecars }}
 {{- with $sc.persistence }}
-{{- if and $sc.enabled .enabled (not .existingClaim) }}
+{{- if and $sc.enabled .enabled (not .existingClaim) (not (include "picsou.sidecar.isRetired" $name)) }}
 ---
 {{ include "picsou.pvc" (dict "ctx" $ "component" $name "name" (printf "%s-data" (include "picsou.sidecarName" (dict "ctx" $ "name" $name))) "p" .) }}
 {{- end }}

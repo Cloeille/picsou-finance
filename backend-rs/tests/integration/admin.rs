@@ -1109,7 +1109,8 @@ async fn instance_status_probes_only_the_sidecars_in_use() {
         .fetch_one(&app.state.db)
         .await
         .unwrap();
-    for bank in ["BOURSO", "TRADE_REPUBLIC"] {
+    // A native CIC session needs no HTTP health probe.
+    for bank in ["BOURSO", "TRADE_REPUBLIC", "CIC"] {
         picsou::db::query("INSERT INTO sidecar_session (bank, member_id, session_state, is_active) VALUES ($1, $2, '{}', true)")
             .bind(bank)
             .bind(member)

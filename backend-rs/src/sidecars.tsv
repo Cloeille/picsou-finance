@@ -1,4 +1,4 @@
-# Connector sidecars: Compose service, URL variable, default URL, URL under the dev profile.
+# Connector sidecars: service identifier, URL variable, default URL, URL under the dev profile.
 # Tab-separated. The one place where sidecar URLs are set: config.rs embeds this file, and
 # charts/picsou/sync-sidecars.sh and .github/tests/test_sidecar_workflows.py read it.
 tr-auth	TR_AUTH_URL	http://tr-auth:8001	http://127.0.0.1:8001
@@ -11,7 +11,7 @@ bourse-direct-auth	BOURSE_DIRECT_AUTH_URL	http://bourse-direct-auth:8001	http://
 degiro-auth	DEGIRO_AUTH_URL	http://degiro-auth:8001	http://127.0.0.1:8011
 amundi-auth	AMUNDI_AUTH_URL	http://amundi-auth:8001	http://127.0.0.1:8003
 cmes-auth	CMES_AUTH_URL	http://cmes-auth:8001	http://127.0.0.1:8009
-cic-auth	CIC_AUTH_URL	http://cic-auth:8001	http://127.0.0.1:8012
+cic-auth	CIC_AUTH_URL	native://cic-auth	native://cic-auth
 natixis-auth	NATIXIS_AUTH_URL	http://natixis-auth:8001	http://127.0.0.1:8016
 bnp-auth	BNP_AUTH_URL	http://bnp-auth:8001	http://127.0.0.1:8017
 amex-auth	AMEX_AUTH_URL	http://amex-auth:8001	http://127.0.0.1:8013

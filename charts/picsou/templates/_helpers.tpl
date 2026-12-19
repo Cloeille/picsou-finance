@@ -66,12 +66,16 @@ Service name of a sidecar. Call with (dict "ctx" $ "name" "bourso-auth").
 {{- end }}
 
 {{/*
-True when nativeSidecars is enabled and this sidecar is one of the 6 pure-HTTP
-connectors compiled natively into the Rust app binary.
+Ignore retired sidecars even if an upgrade reuses old values. Otherwise a stale
+entry can restore a removed image or override the native URL with loopback.
 */}}
+{{- define "picsou.sidecar.isRetired" -}}
+{{- if eq . "cic-auth" -}}true{{- end -}}
+{{- end }}
+
 {{- define "picsou.sidecar.isNative" -}}
-{{- $native := list "bourso-auth" "cic-auth" "cmes-auth" "degiro-auth" "natixis-auth" "sofidy-auth" -}}
-{{- if and .ctx.Values.nativeSidecars (has .name $native) -}}true{{- end -}}
+{{- $native := list "bourso-auth" "cmes-auth" "degiro-auth" "natixis-auth" "sofidy-auth" -}}
+{{- if or (include "picsou.sidecar.isRetired" .name) (and .ctx.Values.nativeSidecars (has .name $native)) -}}true{{- end -}}
 {{- end }}
 
 {{/*

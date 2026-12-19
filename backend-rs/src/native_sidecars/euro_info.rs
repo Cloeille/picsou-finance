@@ -522,9 +522,9 @@ impl EuroInfoClient {
         let req: InitiateRequest = serde_json::from_value(body)
             .map_err(|_| NativeSidecarError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"))?;
         if req.login.is_empty()
-            || req.login.len() > 100
+            || req.login.chars().count() > 100
             || req.password.is_empty()
-            || req.password.len() > 100
+            || req.password.chars().count() > 100
             || req
                 .session_state
                 .as_ref()

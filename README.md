@@ -154,7 +154,9 @@ Picsou publishes pre-built, multi-arch (amd64/arm64) images to the GitHub Contai
 | `ghcr.io/cloeille/picsou-finance/cmes-auth` | Crédit Mutuel / CIC Épargne Salariale login/2FA and plans sidecar |
 | `ghcr.io/cloeille/picsou-finance/natixis-auth` | Natixis Interépargne login/2FA and plans sidecar |
 
-Bank connectors (the `*-auth` sidecars) are opt-in: with no profile, Compose pulls and runs only the app and the database. Pick the banks you sync through a comma-separated `COMPOSE_PROFILES` list, or use `all-connectors` for every one. Add `tls` to that same list when you use the bundled Caddy proxy. Connector profiles: `amex`, `amundi`, `banque-populaire`, `bourse-direct`, `bnp`, `bourso`, `caisse-epargne`, `cic`, `cmes`, `corum`, `degiro`, `fortuneo`, `lbp`, `natixis`, `revolut`, `sofidy`, and `tr` (Trade Republic). Louve Invest needs no profile: the app talks to Louve's official API itself, over HTTPS. The `tls` profile enables the bundled Caddy proxy. The app and the enabled connectors authenticate each other with one shared secret, `APP_SIDECAR_API_KEY`, required as soon as one connector is enabled; each connector refuses to start without it. Set the shared key before the first launch:
+CIC and Crédit Mutuel online banking run in the app by default. They need no Compose profile or sidecar key. On upgrade, remove `cic` from `COMPOSE_PROFILES`. Keep `cmes` for employee savings if you use that separate connector.
+
+Bank containers (the `*-auth` sidecars) are opt-in. With no profile, Compose runs only the app and the database. List the profiles you use in `COMPOSE_PROFILES`, separated by commas, or use `all-connectors`. Add `tls` to that list for the bundled Caddy proxy. The connector profiles are `amex`, `amundi`, `banque-populaire`, `bnp`, `bourse-direct`, `bourso`, `bricks`, `caisse-epargne`, `cmes`, `corum`, `degiro`, `fortuneo`, `lbp`, `natixis`, `premiere-brique`, `revolut`, `sofidy` and `tr` (Trade Republic). Louve Invest uses its official API directly. If you enable any sidecar, set `APP_SIDECAR_API_KEY` before the first launch so it can authenticate the app.
 
 ```bash
 [ -f docker/.env ] || cp docker/.env.example docker/.env
@@ -227,7 +229,7 @@ docker run -d --name picsou --restart unless-stopped \
 
 Everything persists under `/data` (`picsou.db`, `.secrets/`, and `keys/`).
 
-`APP_NATIVE_SIDECARS=true` only covers the 6 pure-HTTP connectors (`bourso`, `cic`, `cmes`, `degiro`, `natixis`, `sofidy`). Browser-based connectors — including **Trade Republic** (`tr`, Chromium) — are **not** covered by `APP_NATIVE_SIDECARS=true` and run as opt-in sidecar containers behind Compose profiles in `docker/compose.sqlite.yml`:
+CIC and Crédit Mutuel are native by default. `APP_NATIVE_SIDECARS=true` also runs `bourso`, `cmes`, `degiro`, `natixis` and `sofidy` in the app. Browser-based connectors — including **Trade Republic** (`tr`, Chromium) — are **not** covered by `APP_NATIVE_SIDECARS=true` and run as opt-in sidecar containers behind Compose profiles in `docker/compose.sqlite.yml`:
 
 - **Chromium profiles:** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
 - **Camoufox profiles:** `amex`, `bnp`, `revolut`
@@ -245,7 +247,7 @@ docker compose -f docker/compose.sqlite.yml up -d
 PostgreSQL (`docker/docker-compose.yml` and the Helm chart) remains the default for multi-member deployments and the bundled Caddy `tls` profile.
 
 > [!TIP]
-> **Opting into native connectors on PostgreSQL / Helm:** The 6 pure-HTTP Python sidecars (`bourso-auth`, `cic-auth`, `cmes-auth`, `degiro-auth`, `natixis-auth`, `sofidy-auth`) are deprecated and scheduled for removal in the next release. Docker Compose users can opt into the in-process Rust implementations today by setting `APP_NATIVE_SIDECARS=true` in `docker/.env`; Helm users can set `nativeSidecars: true` in `charts/picsou/values.yaml`. Explicit `<BANK>_AUTH_URL` variables continue to take precedence when set.
+> **Native connectors on PostgreSQL and Helm.** CIC and Crédit Mutuel use Rust by default. To switch the five remaining HTTP-only connectors away from their deprecated Python sidecars, set `APP_NATIVE_SIDECARS=true` in `docker/.env` or `nativeSidecars: true` in the Helm values. Explicit `<BANK>_AUTH_URL` variables still take precedence.
 
 #### Backing up SQLite
 
@@ -500,8 +502,8 @@ cp docker/.env.example docker/.env
 |----------|-------------|-------------|
 | `DATABASE_URL` | Embedded SQLite or custom DB URI | `sqlite:///data/picsou.db` for single-container embedded SQLite mode, or a `postgres://` / `postgresql://` URL. Takes precedence over `SPRING_DATASOURCE_URL` |
 | `COMPOSE_PROFILES` | To enable connectors or TLS | Comma-separated connector profiles (`bourso,revolut`), optionally including `tls`, or `all-connectors`. Empty: app and database only |
-| `APP_NATIVE_SIDECARS` | Skip Python containers for 6 banks | `true` runs BoursoBank, CIC, CMES, DEGIRO, Natixis and Sofidy natively in-process in Rust without starting their Python sidecars (defaults to `false` in `docker-compose.yml`, `true` in `compose.sqlite.yml`). Does not cover browser-based connectors (Chromium/Camoufox, including Trade Republic) |
-| `APP_SIDECAR_API_KEY` | When a connector is enabled | `openssl rand -base64 32`. Shared by the app and every enabled `*-auth` sidecar; recreate them together after a rotation |
+| `APP_NATIVE_SIDECARS` | Use five more native connectors | `true` runs BoursoBank, CMES, DEGIRO, Natixis and Sofidy in the app alongside CIC and Crédit Mutuel (defaults to `false` in `docker-compose.yml`, `true` in `compose.sqlite.yml`). Does not cover browser-based connectors (Chromium/Camoufox, including Trade Republic) |
+| `APP_SIDECAR_API_KEY` | When a separate sidecar is enabled | `openssl rand -base64 32`. Shared by the app and every enabled `*-auth` sidecar. Recreate them together after a rotation |
 | `POSTGRES_PASSWORD` | Before the first start | Strong random password, shared by the app and PostgreSQL (default `picsou`) |
 | `JWT_SECRET` | Override auto-gen | `openssl rand -base64 48` |
 | `CRYPTO_ENCRYPTION_KEY` | Override auto-gen | `openssl rand -base64 32` |
@@ -518,7 +520,7 @@ cp docker/.env.example docker/.env
 | `LBP_AUTH_URL` | Custom sidecar | Defaults to `http://lbp-auth:8001`. Set it to reach an `lbp-auth` sidecar run elsewhere (La Banque Postale) |
 | `CMES_AUTH_URL` | Custom sidecar | Defaults to `http://cmes-auth:8001`. Set it to reach a `cmes-auth` sidecar run elsewhere (Crédit Mutuel / CIC Épargne Salariale) |
 | `NATIXIS_AUTH_URL` | Custom sidecar | Defaults to `http://natixis-auth:8001`. Set it to reach a `natixis-auth` sidecar run elsewhere (Natixis Interépargne) |
-| `CIC_AUTH_URL` | Custom sidecar | Defaults to `http://cic-auth:8001`. Set it to reach a `cic-auth` sidecar run elsewhere (CIC online banking) |
+| `CIC_AUTH_URL` | Custom sidecar | Defaults to `native://cic-auth` for CIC and Crédit Mutuel. Remove old overrides pointing at the retired container, or supply the URL of a separately managed one |
 | `PICSOU_DOMAIN` | TLS profile | Hostname Caddy serves — see [step 3](#3-https-decide-before-the-first-launch) |
 | `HSTS_ENABLED` | Trusted cert | `true` only with a publicly-trusted certificate |
 | `SSO_ISSUER_URI` | Single sign-on | OIDC issuer, exactly as the IdP discovery document spells it. SSO is on when this and `SSO_CLIENT_ID` are set. No default. An invalid value logs an error and leaves SSO off. Register the redirect URI `https://<host>/login/sso/callback` at the IdP |

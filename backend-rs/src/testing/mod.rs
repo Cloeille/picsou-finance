@@ -317,6 +317,9 @@ impl TestApp {
                 ("APP_STARTUP_SYNC_ENABLED", "false"),
                 ("APP_UPDATE_CHECK_ENABLED", "false"),
                 ("INSTRUMENT_LOGOS_ENABLED", "false"),
+                // Native banking must never reach a real account site from a test.
+                ("CIC_BASE_URL", UNREACHABLE),
+                ("CREDIT_MUTUEL_BASE_URL", UNREACHABLE),
                 // Price and market-data hosts: refused unless a test points them at a stub.
                 ("YAHOO_FINANCE_BASE_URL", UNREACHABLE),
                 ("YAHOO_QUOTE_PAGE_BASE_URL", UNREACHABLE),

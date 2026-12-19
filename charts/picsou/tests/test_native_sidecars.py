@@ -17,7 +17,6 @@ README_FILE = CHART / "README.md"
 
 NATIVE_SIDECARS = {
     "bourso-auth": "BOURSO_AUTH_URL",
-    "cic-auth": "CIC_AUTH_URL",
     "cmes-auth": "CMES_AUTH_URL",
     "degiro-auth": "DEGIRO_AUTH_URL",
     "natixis-auth": "NATIXIS_AUTH_URL",
@@ -49,12 +48,14 @@ class NativeSidecarsContractTest(unittest.TestCase):
     def test_values_yaml_declares_native_sidecars_false_by_default(self):
         values = VALUES_FILE.read_text(encoding="utf-8")
         self.assertRegex(values, r"(?m)^nativeSidecars:\s*false\s*$")
+        self.assertNotRegex(values, r"(?m)^  cic-auth:\s*$")
+        self.assertNotRegex(values, r"(?m)^    urlEnv:\s*CIC_AUTH_URL\s*$")
         for sidecar, url_env in {**NATIVE_SIDECARS, **BROWSER_AND_OTHER_SIDECARS}.items():
             with self.subTest(sidecar=sidecar):
                 self.assertRegex(values, rf"(?m)^  {re.escape(sidecar)}:\s*$")
                 self.assertRegex(values, rf"(?m)^    urlEnv:\s*{re.escape(url_env)}\s*$")
 
-    def test_helpers_wire_exact_six_pure_http_sidecars_and_app_env_override_precedence(self):
+    def test_helpers_wire_the_opt_in_sidecars_and_app_env_override_precedence(self):
         helpers = HELPERS_FILE.read_text(encoding="utf-8")
         is_native_block = _extract_define(helpers, "picsou.sidecar.isNative")
 
@@ -129,6 +130,46 @@ class NativeSidecarsRenderTest(unittest.TestCase):
         )
         return {e["name"]: e for e in app["spec"]["template"]["spec"]["containers"][0]["env"]}
 
+    def test_cic_uses_the_backend_default_even_with_values_from_a_previous_release(self):
+        for options in (
+            [],
+            ["--set", "nativeSidecars=true"],
+            [
+                "--set", "sidecars.cic-auth.enabled=true,sidecars.cic-auth.port=8001",
+                "--set", "sidecars.cic-auth.urlEnv=CIC_AUTH_URL,sidecars.cic-auth.persistence.enabled=true",
+            ],
+            ["--set", "sidecars.cic-auth.enabled=false,sidecars.cic-auth.urlEnv=CIC_AUTH_URL"],
+        ):
+            with self.subTest(options=options):
+                resources = self.resources(*options)
+                self.assertNotIn("CIC_AUTH_URL", self._app_env(resources))
+                for resource in resources:
+                    self.assertNotIn("cic-auth", resource["metadata"]["name"])
+
+    def test_cic_url_override_routes_to_an_independently_managed_sidecar(self):
+        url = "https://legacy-cic.example"
+        for native in ("true", "false"):
+            for override in (
+                f"app.env.CIC_AUTH_URL={url}",
+                f"app.extraEnv[0].name=CIC_AUTH_URL,app.extraEnv[0].value={url}",
+            ):
+                with self.subTest(native=native, override=override):
+                    resources = self.resources(
+                        "--set", f"nativeSidecars={native}", "--set", override,
+                        "--set", "sidecars.cic-auth.enabled=false,sidecars.cic-auth.urlEnv=CIC_AUTH_URL",
+                    )
+                    self.assertEqual(self._app_env(resources)["CIC_AUTH_URL"]["value"], url)
+
+    def test_old_cic_values_do_not_create_a_claim_or_affect_cmes_storage(self):
+        resources = self.resources(
+            "--set", "nativeSidecars=true",
+            "--set", "sidecars.cic-auth.enabled=true,sidecars.cic-auth.persistence.enabled=true",
+            "--set", "sidecars.cmes-auth.persistence.enabled=true",
+        )
+        claims = {r["metadata"]["name"] for r in resources if r["kind"] == "PersistentVolumeClaim"}
+        self.assertNotIn("picsou-cic-auth-data", claims)
+        self.assertIn("picsou-cmes-auth-data", claims)
+
     def test_default_native_sidecars_false_deploys_all_sidecars(self):
         resources = self.resources()
         env = self._app_env(resources)
@@ -142,7 +183,7 @@ class NativeSidecarsRenderTest(unittest.TestCase):
             self.assertIn(("NetworkPolicy", full), by_kind)
             self.assertIn(url_env, env)
 
-    def test_native_sidecars_true_omits_six_http_sidecars_and_keeps_overrides_and_browsers(self):
+    def test_native_sidecars_true_omits_opt_in_sidecars_and_keeps_overrides_and_browsers(self):
         resources = self.resources(
             "--set", "nativeSidecars=true",
             "--set", "app.env.BOURSO_AUTH_URL=https://custom-bourso.example",

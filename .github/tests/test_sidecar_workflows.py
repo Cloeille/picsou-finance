@@ -289,8 +289,28 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                 self.assertEqual(variable, name.upper().replace("-", "_") + "_URL")
                 self.assertRegex(default, rf"^http://{name}:\d+$")
                 self.assertRegex(dev, r"^http://127\.0\.0\.1:\d+$")
-        dev_ports = [dev.rsplit(":", 1)[1] for _, _, dev in urls.values()]
+        # A retired container keeps its URL variable, but has no dev port.
+        self.assertIn("cic-auth", urls)
+        for name in sorted(urls.keys() - sidecars):
+            with self.subTest(native=name):
+                variable, default, dev = urls[name]
+                self.assertEqual(variable, name.upper().replace("-", "_") + "_URL")
+                self.assertEqual(default, f"native://{name}")
+                self.assertEqual(dev, default)
+        dev_ports = [urls[name][2].rsplit(":", 1)[1] for name in sidecars]
         self.assertEqual(len(dev_ports), len(set(dev_ports)), "dev ports must not collide")
+
+    def test_cic_has_no_container_profile_or_image_and_cmes_keeps_its_own(self):
+        for path in (DOCKER_COMPOSE, SQLITE_COMPOSE):
+            services = _load(path)["services"]
+            self.assertNotIn("cic-auth", services)
+            for service in services.values():
+                self.assertNotIn("cic", service.get("profiles", []))
+        published = json.loads(_sidecars("--publish", env={"GITHUB_REPOSITORY": "Owner/repo"}))
+        for names in ({entry["name"] for entry in published},
+                      {leg["service"] for leg in _legs(_batches())}):
+            self.assertNotIn("cic-auth", names)
+            self.assertIn("cmes-auth", names)
 
     def test_amex_sidecar_uses_an_init_process(self):
         self.assertIs(_load(DOCKER_COMPOSE)["services"]["amex-auth"]["init"], True)
@@ -1000,8 +1020,8 @@ class CiJobSelectionTest(unittest.TestCase):
                 legs = {job for job in _selected(jobs, f"services/{service}/test_main.py") if job.startswith("sidecar:")}
                 arm = {f"sidecar:{service}:arm64"} if _sidecar_base(service) == "camoufox" else set()
                 self.assertEqual(legs, {f"sidecar:{service}"} | arm)
-        both = _legs(json.loads(_select_sidecars(["services/tr-auth/main.py", "services/cic-auth/main.py"])["matrix"]))
-        self.assertEqual([(leg["service"], leg["arch"]) for leg in both], [("cic-auth", "x86_64"), ("tr-auth", "x86_64")])
+        both = _legs(json.loads(_select_sidecars(["services/tr-auth/main.py", "services/amex-auth/main.py"])["matrix"]))
+        self.assertEqual([(leg["service"], leg["arch"]) for leg in both], [("amex-auth", "x86_64"), ("tr-auth", "x86_64")])
         mixed = _select_sidecars(["services/tr-auth/main.py", "services/base/requirements.txt"])
         self.assertEqual(json.loads(mixed["matrix"]), _batches())
 
