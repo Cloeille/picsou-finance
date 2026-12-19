@@ -190,6 +190,29 @@ describe('TransactionDetailSheet surface, category and delete confirmation', () 
     expect(trigger).not.toHaveTextContent('CARTE')
   })
 
+  it('names the Budget category, not the bank text, when the category cannot be changed', () => {
+    const { rerender } = render(
+      <TransactionDetailSheet
+        transaction={{ ...transaction('2026-02-01'), category: 'CARTE', categoryId: 3, categoryName: 'Courses' }}
+        open
+        onClose={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('Courses')).toBeInTheDocument()
+    expect(screen.queryByText('CARTE')).not.toBeInTheDocument()
+
+    // No Budget category: no category line, whatever the bank wrote.
+    rerender(
+      <TransactionDetailSheet
+        transaction={{ ...transaction('2026-02-01'), category: 'CARTE', categoryId: null }}
+        open
+        onClose={vi.fn()}
+      />,
+    )
+    expect(screen.queryByText('CARTE')).not.toBeInTheDocument()
+    expect(screen.queryByText('common.category')).not.toBeInTheDocument()
+  })
+
   it('files the operation as soon as a category is chosen, with nothing to confirm', async () => {
     const onClose = vi.fn()
     const onCategorize = vi.fn()
