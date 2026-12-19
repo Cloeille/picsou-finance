@@ -343,6 +343,7 @@ export const panelFields = {
   cic: { otp: [4, 8] },
   cmes: { otp: [4, 8] },
   fortuneo: { otp: [6, 6] },
+  linxea: { otp: [4, 10] },
   natixis: { otp: [4, 12] },
   sofidy: { otp: [6, 6], loginDigits: 6 },
   amex: {},

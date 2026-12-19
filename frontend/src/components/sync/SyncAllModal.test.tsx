@@ -1094,7 +1094,7 @@ describe('SyncAllModal session providers', () => {
     apiPost.mockResolvedValue({ data: linxeaStatus })
     renderModal()
 
-    const row = (await screen.findByText('Linxea')).closest('[data-slot="card"]') as HTMLElement
+    const row = (await screen.findByText('Linxea')).closest('li') as HTMLElement
     fireEvent.click(within(row).getByRole('button'))
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/linxea/sync'))
     expect(navigate).not.toHaveBeenCalled()

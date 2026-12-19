@@ -3086,8 +3086,8 @@
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
       "remember": "Mémoriser mes identifiants (chiffrés)",
-      "credentialsRemembered": "Identifiants mémorisés (chiffrés) : Picsou se reconnecte seul quand la session expire, sans code tant que Linxea se souvient de l'appareil (30 jours). Déconnectez pour les oublier.",
-      "scope": "Synchronise vos contrats d'assurance vie et PER Linxea (Linxea Vie, Linxea Spirit PER…) : supports, valorisation, historique des valeurs et opérations. Un code est envoyé par e-mail à la première connexion, puis Linxea se souvient de l'appareil 30 jours.",
+      "credentialsRemembered": "Identifiants mémorisés (chiffrés) : Picsou se reconnecte seul quand la session expire, sans code tant que Linxea se souvient de l'appareil (30 jours). Déconnectez pour les oublier.",
+      "scope": "Synchronise vos contrats d'assurance vie et PER Linxea (Linxea Vie, Linxea Spirit PER…) : supports, valorisation, historique des valeurs et opérations. Un code est envoyé par e-mail à la première connexion, puis Linxea se souvient de l'appareil 30 jours.",
       "errors": {
         "tooManyAttempts": "Linxea a bloqué les nouvelles tentatives. Réessayez plus tard.",
         "invalidCredentials": "Linxea a refusé l'identifiant ou le mot de passe.",
