@@ -275,6 +275,8 @@ string_enum!(ValuationConfidence {
 pub const CORUM_LIFE_EXTERNAL_ID_PREFIX: &str = "corum_life_";
 /// The externalAccountId prefix the Yomoni assurance-vie sync writes.
 pub const YOMONI_LIFE_EXTERNAL_ID_PREFIX: &str = "yomoni_life_";
+/// The externalAccountId prefix the Linxea sync writes.
+pub const LINXEA_EXTERNAL_ID_PREFIX: &str = "linxea_";
 
 /// An account row (soft-deleted rows are never loaded, as Account's @SQLRestriction).
 #[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]
@@ -336,6 +338,21 @@ impl Account {
                 .external_account_id
                 .as_deref()
                 .is_some_and(|id| id.starts_with(CORUM_LIFE_EXTERNAL_ID_PREFIX))
+    }
+
+    /// A non-manual account the Linxea sync writes, recognised by its external id.
+    pub fn is_synced_linxea(&self) -> bool {
+        !self.is_manual
+            && self
+                .external_account_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with(LINXEA_EXTERNAL_ID_PREFIX))
+    }
+
+    /// A synced insurance contract whose provider states its own cost basis
+    /// (`provider_invested_eur`), lines or not: CORUM Life, Yomoni and Linxea.
+    pub fn is_synced_insurer_contract_with_cost_basis(&self) -> bool {
+        self.is_synced_corum_life() || self.is_synced_yomoni_life() || self.is_synced_linxea()
     }
 
     /// Whether a synced account can be switched to a hand-kept manual ledger (#560).
