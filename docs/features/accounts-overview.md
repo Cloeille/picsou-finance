@@ -1,6 +1,6 @@
 # Feature: Accounts Overview (type tabs, summary card, grouped list)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-19
 
 ## Context
 
@@ -29,7 +29,8 @@ buttons then crushed its title to a letter a line.
 
 The page lists accounts as rows, not cards: one Astryx `Card` per asset group, in
 `ASSET_GROUP_ORDER` (everyday money first, debts last), each with a heading, the group's total
-and one `ListItem` per account (`AccountGroupList`, `AccountRow`). Under a type's tab only one
+and one `ListItem` per account (`AccountGroupList`, `AccountRow`). A click anywhere on the row,
+padding included, opens the account. Under a type's tab only one
 group is left, so the heading and its total are dropped: the summary card above already says both.
 From a 65rem-wide container the groups flow into two CSS columns, so a row does not stretch
 its name and its amount 1,200px apart. A single group takes the whole width: alone in the first
