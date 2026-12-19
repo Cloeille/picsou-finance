@@ -1,7 +1,7 @@
 # ADR: Revolut login through a remote Firefox the member drives
 
 > Date: 2026-12-14
-> Status: 🟡 Proposed
+> Status: ✅ Active
 
 ## Context
 
