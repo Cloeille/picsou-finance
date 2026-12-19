@@ -112,9 +112,10 @@ longer lists it. An account the bank still lists is synced again and stops being
 An observed savings synthesis page for a customer with no savings products has
 no account cards and no explicit "Aucun compte" message. It is accepted as empty
 only when both its title (`Vos comptes épargne`) and heading (`Mes comptes et
-contrats : Épargne`) identify that page. Markers inside comments, scripts or
-styles do not count, and pages that still carry unparsed account markers or an
-unavailability message fail closed, like other cardless pages. HTTP failures
+contrats : Épargne`) identify that page, and the page ends with its document
+closing markup (`</body>` or `</html>`). Markers inside comments, scripts or
+styles do not count, and truncated pages, pages with unparsed account markers or
+an unavailability message fail closed, like other cardless pages. HTTP failures
 while fetching the synthesis pages are reported as `UPSTREAM_UNAVAILABLE`; an
 unrecognised HTTP 200 page remains `UPSTREAM_FORMAT_CHANGED`. The sidecar logs
 only the synthesis path and HTTP status on a parse failure, never the page content.

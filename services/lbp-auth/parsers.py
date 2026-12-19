@@ -197,13 +197,40 @@ _UNAVAILABLE_PAGE = re.compile(
     r"(?:service|site)\s+(?:est\s+)?(?:(?:momentan[ée]ment|temporairement)\s+)?indisponible",
     re.I,
 )
+_INERT_OPENER = re.compile(r"<!--|<script\b|<style\b", re.I)
+_COMPLETE_DOCUMENT_END = re.compile(r"</(?:body|html)\s*>\s*\Z", re.I)
 
 
 def _without_inert_markup(source: str) -> str:
-    """Drop comments, scripts and styles; only active page markup remains."""
-    source = re.sub(r"<!--.*?(?:-->|\Z)", "", source, flags=re.S)
-    source = re.sub(r"<script\b[^>]*>.*?(?:</script\s*>|\Z)", "", source, flags=re.S | re.I)
-    return re.sub(r"<style\b[^>]*>.*?(?:</style\s*>|\Z)", "", source, flags=re.S | re.I)
+    """Drop comments, scripts and styles in document order.
+
+    Handling the earliest opener first keeps ``<!--`` inside script or style
+    content from swallowing active markup that follows the element. Genuine
+    unterminated comments, scripts and styles drop the rest of the document.
+    """
+    kept: list[str] = []
+    position = 0
+    while True:
+        opener = _INERT_OPENER.search(source, position)
+        if not opener:
+            kept.append(source[position:])
+            return "".join(kept)
+        kept.append(source[position:opener.start()])
+        token = opener.group(0).lower()
+        if token == "<!--":
+            end = source.find("-->", opener.end())
+            if end < 0:
+                return "".join(kept)
+            position = end + 3
+            continue
+        tag = "script" if token == "<script" else "style"
+        open_end = source.find(">", opener.end())
+        if open_end < 0:
+            return "".join(kept)
+        closing = re.search(rf"</{tag}\s*>", source[open_end + 1:], re.I)
+        if not closing:
+            return "".join(kept)
+        position = open_end + 1 + closing.end()
 
 
 def parse_account_cards(source: str) -> list[dict]:
@@ -311,7 +338,11 @@ def parse_account_cards(source: str) -> list[dict]:
     if saw_linkless_card:
         raise FormatError()
     if _EMPTY_SAVINGS_TITLE.search(source) and _EMPTY_SAVINGS_HEADING.search(source):
-        if _UNPARSED_ACCOUNT_MARKER.search(source) or _UNAVAILABLE_PAGE.search(visible_text):
+        if (
+            not _COMPLETE_DOCUMENT_END.search(source)
+            or _UNPARSED_ACCOUNT_MARKER.search(source)
+            or _UNAVAILABLE_PAGE.search(visible_text)
+        ):
             raise FormatError()
         return []
     raise FormatError()

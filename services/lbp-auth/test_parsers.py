@@ -233,6 +233,41 @@ class AccountCardsTest(unittest.TestCase):
         with self.assertRaises(parsers.FormatError):
             parsers.parse_account_cards(page)
 
+    def test_an_empty_savings_page_truncated_after_the_heading_is_a_format_error(self):
+        page = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats : Épargne</h2>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_comment_openers_in_scripts_or_styles_do_not_hide_active_account_markers(self):
+        for inert in (
+            '<script>const marker="<!--";</script>',
+            '<style>.x{content:"<!--";}</style>',
+        ):
+            with self.subTest(inert=inert):
+                page = (
+                    "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+                    "<body><h2>Mes comptes et contrats : Épargne</h2>"
+                    f'{inert}<p class="amount-euro"> + 1 000,00 €</p></body></html>'
+                )
+                with self.assertRaises(parsers.FormatError):
+                    parsers.parse_account_cards(page)
+
+    def test_comment_openers_in_scripts_or_styles_do_not_hide_valid_savings_markers(self):
+        for inert in (
+            '<script>const marker="<!--";</script>',
+            '<style>.x{content:"<!--";}</style>',
+        ):
+            with self.subTest(inert=inert):
+                page = (
+                    f"<html><head>{inert}"
+                    "<title>Vos comptes épargne - La Banque Postale</title></head>"
+                    "<body><h2>Mes comptes et contrats : Épargne</h2></body></html>"
+                )
+                self.assertEqual(parsers.parse_account_cards(page), [])
+
     def test_a_closed_comment_before_valid_savings_markup_still_accepts_the_empty_page(self):
         page = (
             "<html><head><!-- tracking -->"
