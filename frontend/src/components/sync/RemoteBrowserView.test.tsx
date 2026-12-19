@@ -423,6 +423,19 @@ describe('RemoteBrowserView', () => {
       expect(el.value).toBe('')
     })
 
+    it('keeps the text being composed in the field, and sends it once when Safari fires input after compositionend', () => {
+      const el = input()
+      fireEvent.compositionStart(el)
+      fireEvent.input(el, { target: { value: 'ka' }, isComposing: true })
+      // Still in the field after the render the change caused: the IME is editing it.
+      expect(el.value).toBe('ka')
+      expect(last().sendKey).not.toHaveBeenCalled()
+      fireEvent.compositionEnd(el)
+      fireEvent.input(el)
+      expect(last().sendKey.mock.calls).toEqual([[0x6b], [0x61]])
+      expect(el.value).toBe('')
+    })
+
     it('does not send Enter while an IME composition is open, and sends it after', () => {
       const el = input()
       fireEvent.compositionStart(el)
@@ -516,7 +529,7 @@ describe('RemoteBrowserView', () => {
         const sink = document.activeElement as HTMLTextAreaElement
         expect(sink.tagName).toBe('TEXTAREA')
 
-        const event = paste(sink, { 'text/plain': 'Ab9!é€x' })
+        const event = paste(sink, { 'text/plain': 'Ab9!\u00e9\u20acx' })
 
         expect(event.defaultPrevented).toBe(true)
         expect(last().sendKey.mock.calls).toEqual([[0x41], [0x62], [0x39], [0x21], [0xe9], [0x010020ac], [0x78]])
@@ -695,7 +708,7 @@ describe('RemoteBrowserView', () => {
     it('keeps the keyboard button and a 44 px target for every control', () => {
       renderView()
       for (const label of ['keyboardClose', 'backspace', 'tab', 'enter']) {
-        expect(screen.getByLabelText(`sync.remoteView.${label}`).className).toMatch(/size-(11|12)/)
+        expect(screen.getByLabelText(`sync.remoteView.${label}`).className).toContain('picsou-touch-hit')
       }
     })
   })

@@ -2,10 +2,12 @@ import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { X } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
 import { RemoteBrowserView } from '@/components/sync/RemoteBrowserView'
 import { HEADER_PX } from '@/components/sync/remote-browser-viewport'
 import { useIsTouchDevice } from '@/hooks/use-touch-device'
+import { usePortalContainer } from '@/lib/portal-container'
 
 interface RemoteLoginDialogProps {
   processId: string
@@ -34,15 +36,17 @@ function useNoPageZoom() {
 /**
  * The sidecar's Firefox, drawn full window over a WebSocket (Docker and server installs).
  * A PC gets a title bar; a phone gets the whole height and a floating cancel button, so no band
- * hides the remote page. A nested Radix dialog, so it stacks on the "Add account" dialog's focus trap.
+ * hides the remote page. A nested Radix dialog, so it stacks on the "Add account" dialog's focus
+ * trap; drawn inside that dialog, as the page behind it is inert.
  */
 export function RemoteLoginDialog({ processId, wsPath, title, onCancel }: RemoteLoginDialogProps) {
   const { t } = useTranslation()
   const coarse = useIsTouchDevice()
+  const portalContainer = usePortalContainer()
   useNoPageZoom()
   return (
     <DialogPrimitive.Root open>
-      <DialogPrimitive.Portal>
+      <DialogPrimitive.Portal container={portalContainer}>
         <DialogPrimitive.Content
           aria-describedby={undefined}
           onEscapeKeyDown={(event) => event.preventDefault()}
@@ -51,30 +55,28 @@ export function RemoteLoginDialog({ processId, wsPath, title, onCancel }: Remote
           {coarse ? (
             <>
               <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-lg"
-                aria-label={t('common.cancel')}
-                onClick={onCancel}
-                className="fixed z-20 bg-background/90"
-                style={{
-                  top: 'calc(env(safe-area-inset-top, 0px) + 0.5rem)',
-                  right: 'max(0.5rem, env(safe-area-inset-right, 0px))',
-                }}
-              >
-                <X aria-hidden />
-              </Button>
+              <span className="fixed top-[calc(env(safe-area-inset-top,0px)+0.5rem)] right-[max(0.5rem,env(safe-area-inset-right,0px))] z-20 rounded-lg bg-background/90">
+                <Button
+                  label={t('common.cancel')}
+                  icon={<Icon icon={X} />}
+                  isIconOnly
+                  variant="secondary"
+                  size="lg"
+                  className="picsou-touch-hit"
+                  onClick={onCancel}
+                />
+              </span>
             </>
           ) : (
             <div
               className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 px-3"
               style={{ height: HEADER_PX }}
             >
-              <DialogPrimitive.Title className="truncate font-heading text-sm font-medium">{title}</DialogPrimitive.Title>
-              <Button type="button" variant="outline" size="sm" onClick={onCancel}>
-                {t('common.cancel')}
-              </Button>
+              {/* Two lines fit the bar: the instruction is read whole, and Cancel keeps its size. */}
+              <DialogPrimitive.Title className="line-clamp-2 min-w-0 font-heading text-sm font-medium">{title}</DialogPrimitive.Title>
+              <span className="shrink-0">
+                <Button type="button" label={t('common.cancel')} variant="secondary" size="sm" onClick={onCancel} />
+              </span>
             </div>
           )}
           <RemoteBrowserView processId={processId} wsPath={wsPath} />

@@ -1,6 +1,6 @@
 # Feature: La Banque Postale sync (sidecar, replaces Enable Banking)
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-15
 > Status: 🟢 **Live-validated by the author on a test stack; the maintainer's
 > live run is still pending.** In November 2026 the bank moved its login to a
 > new app that shows the strong-authentication screens in place; see
@@ -103,6 +103,11 @@ always emits `[]`: any product the bank shows but the sidecar does not import
 refuses the whole sync as a format change instead of being listed — nothing is
 partially imported. (When provisional kinds are introduced for LBP, they will
 be listed here like the BPCE parser does.)
+
+An imported account a complete snapshot no longer lists is closed at zero, not
+soft-deleted, so it can come back. It is found by its `lbp_` external id, since the
+member can edit the provider; one converted to a manual account is left alone while the bank no
+longer lists it. An account the bank still lists is synced again and stops being manual.
 
 No real empty state has ever been observed: a synthesis page with an account-list
 container but zero cards only parses as `[]` together with an explicit

@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { setupApi } from './api'
 import { waitForArchiveImport, type ArchiveImportOutcome } from './archive-import'
 import type {
+  AcknowledgedIntegration,
   ArchiveImportAccepted,
   ArchiveImportStatus,
   DesktopQuickStartRequest,
@@ -130,7 +131,7 @@ export function useGenerateCryptoKey() {
 
 export function useAcknowledgeIntegration() {
   return useInvalidatingMutation({
-    mutationFn: (key: 'bnp' | 'traderepublic' | 'revolut' | 'finary' | 'boursedirect' | 'fortuneo' | 'lbp') => setupApi.acknowledgeIntegration(key),
+    mutationFn: (key: AcknowledgedIntegration) => setupApi.acknowledgeIntegration(key),
     invalidates: [SETUP_STATUS_KEY],
     awaitRefresh: true,
   })

@@ -1,20 +1,14 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '@/components/ui/dialog'
-import { SecurityDialog, type RecoveryCodeControls } from './SecurityDialog'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { CircleNotch } from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import { useRegenerateRecoveryCodes } from '@/features/mfa/hooks'
+import { formatApiError, getErrorStatus, safeBackendMessage } from '@/lib/errors'
 import { RecoveryCodesView } from './RecoveryCodesView'
-import { formatApiError, safeBackendMessage, getErrorStatus } from '@/lib/errors'
+import { SecurityDialog, type RecoveryCodeControls } from './SecurityDialog'
+import { CodeField, PasswordField } from '@/components/shared/AuthFields'
 
+/** Replaces the recovery codes: the password and a code of the app, then the new codes, once. */
 export function RecoveryCodesDialog({
   open,
   onOpenChange,
@@ -23,7 +17,7 @@ export function RecoveryCodesDialog({
   onOpenChange: (open: boolean) => void
 }) {
   return (
-    <SecurityDialog open={open} onOpenChange={onOpenChange} className="sm:max-w-md max-h-[90vh] overflow-y-auto">
+    <SecurityDialog open={open} onOpenChange={onOpenChange}>
       {controls => <RecoveryCodesForm {...controls} close={() => onOpenChange(false)} />}
     </SecurityDialog>
   )
@@ -36,10 +30,17 @@ function RecoveryCodesForm({ close, locked, setLocked }: RecoveryCodeControls & 
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [generated, setGenerated] = useState<string[] | null>(null)
+  const ready = currentPassword.length > 0 && code.length === 6
+  // The button is never greyed out: a press says under each field what is missing.
+  const [attempted, setAttempted] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (locked) return
+    if (!ready) {
+      setAttempted(true)
+      return
+    }
     setLocked(true)
     setError(null)
     try {
@@ -53,66 +54,58 @@ function RecoveryCodesForm({ close, locked, setLocked }: RecoveryCodeControls & 
     }
   }
 
+  if (generated) {
+    return (
+      <RecoveryCodesView
+        title={t('settings.mfaEnrollStep4Title')}
+        subtitle={t('settings.mfaEnrollStep4Desc')}
+        codes={generated}
+        saveLabel={t('settings.mfaDone')}
+        onSaved={close}
+      />
+    )
+  }
+
   return (
-    <>
-      <DialogHeader>
-        <DialogTitle>{t('settings.mfaRegenerateTitle')}</DialogTitle>
-        <DialogDescription>{t('settings.mfaRegenerateDesc')}</DialogDescription>
-      </DialogHeader>
-
-      {!generated && (
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="regen-pw">{t('settings.currentPassword')}</Label>
-            <Input
-              id="regen-pw"
-              type="password"
-              value={currentPassword}
-              onChange={e => setCurrentPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-              autoFocus
+    <form className="contents" noValidate onSubmit={handleSubmit}>
+      <DialogLayout
+        title={t('settings.mfaRegenerateTitle')}
+        subtitle={t('settings.mfaRegenerateDesc')}
+        // While the request runs the old codes may already be gone: no way out until it answers.
+        onClose={locked ? undefined : close}
+        error={error}
+        footer={
+          <DialogActions>
+            <Button
+              label={t('common.cancel')}
+              variant="secondary"
+              isDisabled={locked}
+              onClick={close}
+              className="picsou-touch-hit"
             />
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="regen-code">{t('auth.mfaCodeLabel')}</Label>
-            <Input
-              id="regen-code"
-              type="text"
-              inputMode="numeric"
-              pattern="\d{6}"
-              maxLength={6}
-              value={code}
-              onChange={e => setCode(e.target.value)}
-              autoComplete="one-time-code"
-              required
-              placeholder="123456"
-              className="text-center text-lg tracking-widest font-mono"
+            <Button
+              type="submit"
+              label={t('settings.mfaRegenerateConfirm')}
+              variant="primary"
+              isLoading={locked}
+              className="picsou-touch-hit"
             />
-          </div>
-
-          {error && <p className="text-sm text-destructive">{error}</p>}
-
-          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
-            <Button type="button" variant="ghost" disabled={locked} onClick={close}>
-              {t('settings.mfaCancel')}
-            </Button>
-            <Button type="submit" disabled={locked || code.length !== 6}>
-              {locked && <CircleNotch size={14} className="animate-spin" />}
-              {t('settings.mfaRegenerate')}
-            </Button>
-          </DialogFooter>
-        </form>
-      )}
-
-      {generated && (
-        <RecoveryCodesView
-          codes={generated}
-          saveLabel={t('settings.mfaDone')}
-          onSaved={close}
+          </DialogActions>
+        }
+      >
+        <PasswordField
+          label={t('settings.currentPassword')}
+          value={currentPassword}
+          onChange={setCurrentPassword}
+          autoFocus
+          error={attempted && !currentPassword ? t('auth.passwordMissing') : undefined}
         />
-      )}
-    </>
+        <CodeField
+          value={code}
+          onChange={setCode}
+          error={attempted && code.length !== 6 ? t('auth.mfaCodeMissing') : undefined}
+        />
+      </DialogLayout>
+    </form>
   )
 }

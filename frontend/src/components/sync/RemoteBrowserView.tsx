@@ -3,8 +3,11 @@ import { flushSync } from 'react-dom'
 import RFB from '@novnc/novnc'
 import { ArrowElbowDownLeft, ArrowLineRight, Backspace, Keyboard, X, type Icon } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon as AstryxIcon } from '@astryxdesign/core/Icon'
+import { Spinner } from '@astryxdesign/core/Spinner'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
 import { followWindow, remoteViewport } from '@/components/sync/remote-browser-viewport'
 import { useIsTouchDevice } from '@/hooks/use-touch-device'
 import { managedMemberId } from '@/lib/managed-member'
@@ -124,6 +127,9 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
   const [keyboardInset, setKeyboardInset] = useState(0)
   const showBar = coarse && barOpen
   const showHint = coarse && !hintDismissed
+  // Only an IME composition stays in the field, while it is being edited; anything else is
+  // forwarded at once and wiped, so the field reads empty.
+  const [draft, setDraft] = useState('')
 
   useEffect(() => {
     viewportRef.current = viewport
@@ -416,6 +422,19 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
     flushSync(() => setBarOpen(true))
     inputRef.current?.focus()
   }
+  /**
+   * Sends what the field holds to the remote page and empties it, so nothing is sent twice. The
+   * field is wiped at once, not at the next render: a second input event (or the one Safari fires
+   * after compositionend) must find it empty.
+   */
+  const forwardLanded = () => {
+    const input = inputRef.current
+    if (input?.value) {
+      typeText(rfbRef.current, input.value)
+      input.value = ''
+    }
+    setDraft('')
+  }
 
   return (
     <div className="relative min-h-0 flex-1">
@@ -429,22 +448,25 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
       <textarea ref={pasteRef} aria-hidden tabIndex={-1} autoComplete="off" spellCheck={false} className="sr-only" />
       <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-col items-start gap-2">
         {phase !== 'live' && (
-          <p className="rounded-lg bg-background/90 px-3 py-1.5 text-xs text-muted-foreground" role="status">
-            {phase === 'retrying' ? t('sync.remoteView.reconnecting') : t('sync.remoteView.connecting')}
-          </p>
+          <span role="status" className="flex items-center gap-2 rounded-full bg-background px-3 py-1.5">
+            <Spinner size="sm" />
+            <Text type="supporting" color="secondary">
+              {phase === 'retrying' ? t('sync.remoteView.reconnecting') : t('sync.remoteView.connecting')}
+            </Text>
+          </span>
         )}
         {showHint && (
-          <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-border/60 bg-background/95 py-1 pl-3 pr-1 text-xs text-muted-foreground">
-            <p>{t('sync.remoteView.hint')}</p>
+          <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-border/60 bg-background/95 py-1 pl-3 pr-1">
+            <Text type="supporting" color="secondary">{t('sync.remoteView.hint')}</Text>
             <Button
-              type="button"
+              label={t('sync.remoteView.hintDismiss')}
+              icon={<AstryxIcon icon={X} />}
+              isIconOnly
               variant="ghost"
-              size="icon-lg"
-              aria-label={t('sync.remoteView.hintDismiss')}
+              size="lg"
+              className="picsou-touch-hit"
               onClick={() => setHintDismissed(true)}
-            >
-              <X aria-hidden />
-            </Button>
+            />
           </div>
         )}
       </div>
@@ -458,38 +480,37 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
           }}
         >
           {showBar && (
-            <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-border/60 bg-background p-1.5">
-              <Input
+            <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-border/60 bg-background p-1.5">
+              <TextInput
                 ref={inputRef}
-                type="text"
-                className="h-11 flex-1 text-base"
+                size="lg"
+                label={t('sync.remoteView.input')}
+                isLabelHidden
                 placeholder={t('sync.remoteView.placeholder')}
-                aria-label={t('sync.remoteView.input')}
                 autoComplete="off"
-                autoCorrect="off"
                 autoCapitalize="off"
-                spellCheck={false}
+                hasAutoCorrect={false}
+                hasSpellCheck={false}
                 enterKeyHint="send"
-                onInput={(event) => {
-                  // What landed in the input (non-cancelable beforeinput, composition): forward it once, then clear.
-                  // While a composition is open the text is still being edited: wait for its end.
-                  const input = event.currentTarget
-                  if (composing.current) return
-                  if (input.value) {
-                    typeText(rfbRef.current, input.value)
-                    input.value = ''
-                  }
+                containerClassName="min-w-0 flex-1"
+                value={draft}
+                // The field's value follows the DOM only while an IME composes, so a render never
+                // wipes text the IME is still editing.
+                onChange={(value) => {
+                  if (composing.current) setDraft(value)
+                }}
+                // The raw input event, which React fires whatever its value tracker thinks: what landed
+                // in the field (non-cancelable beforeinput) is forwarded once, then cleared. While a
+                // composition is open the text is still being edited: it goes at compositionend.
+                onInput={() => {
+                  if (!composing.current) forwardLanded()
                 }}
                 onCompositionStart={() => {
                   composing.current = true
                 }}
-                onCompositionEnd={(event) => {
+                onCompositionEnd={() => {
                   composing.current = false
-                  const input = event.currentTarget
-                  if (input.value) {
-                    typeText(rfbRef.current, input.value)
-                    input.value = ''
-                  }
+                  forwardLanded()
                 }}
                 onKeyDown={(event) => {
                   // Enter or Backspace inside an IME composition edits the candidate, not the remote page:
@@ -504,32 +525,33 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
                   }
                 }}
               />
+              {/* Pressing a key must not take the focus from the field: the phone keyboard would close. */}
               {CONTROL_BUTTONS.map((button) => (
                 <Button
                   key={button.id}
-                  type="button"
-                  variant="outline"
-                  size="icon-lg"
-                  aria-label={t(button.labelKey)}
+                  label={t(button.labelKey)}
+                  icon={<AstryxIcon icon={button.icon} />}
+                  isIconOnly
+                  variant="secondary"
+                  size="lg"
+                  className="picsou-touch-hit"
                   onPointerDown={keepFocus}
                   onClick={() => rfbRef.current?.sendKey(button.key)}
-                >
-                  <button.icon aria-hidden />
-                </Button>
+                />
               ))}
             </div>
           )}
           <Button
-            type="button"
-            size="icon-lg"
-            className="pointer-events-auto ml-auto size-12 shrink-0"
-            aria-label={t(showBar ? 'sync.remoteView.keyboardClose' : 'sync.remoteView.keyboardOpen')}
+            label={t(showBar ? 'sync.remoteView.keyboardClose' : 'sync.remoteView.keyboardOpen')}
+            icon={<AstryxIcon icon={showBar ? X : Keyboard} />}
+            isIconOnly
+            variant="primary"
+            size="lg"
+            className="picsou-touch-hit pointer-events-auto ml-auto shrink-0"
             aria-expanded={showBar}
             onPointerDown={keepFocus}
             onClick={toggleBar}
-          >
-            {showBar ? <X aria-hidden className="size-5" /> : <Keyboard aria-hidden className="size-5" />}
-          </Button>
+          />
         </div>
       )}
     </div>

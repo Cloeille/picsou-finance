@@ -1,10 +1,4 @@
-import type {
-  AssetClass,
-  CategoryKind,
-  RecurringCadence,
-  RecurringRuntimeStatus,
-  RecurringStatus,
-} from '@/types/api'
+import type { CategoryKind, RecurringCadence } from '@/types/api'
 
 /**
  * Static lookup tables for the Budget module — kept in a component-free file so
@@ -28,47 +22,4 @@ export const CADENCE_LABEL_KEY: Record<RecurringCadence, string> = {
   MONTHLY: 'budget.cadence.monthly',
   QUARTERLY: 'budget.cadence.quarterly',
   YEARLY: 'budget.cadence.yearly',
-}
-
-export const STATUS_LABEL_KEY: Record<RecurringStatus, string> = {
-  SUGGESTED: 'budget.recurring.status.suggested',
-  CONFIRMED: 'budget.recurring.status.confirmed',
-  IGNORED: 'budget.recurring.status.ignored',
-}
-
-/**
- * Runtime urgency badge presentation. SCHEDULED is the quiet default and renders no badge, so it
- * carries no label key — only STALE, LATE and DUE_SOON surface a chip on the subscription card.
- */
-export const RUNTIME_STATUS_META: Record<
-  Exclude<RecurringRuntimeStatus, 'SCHEDULED'>,
-  { labelKey: string; className: string }
-> = {
-  STALE: {
-    labelKey: 'budget.recurring.runtime.stale',
-    className: 'border-transparent bg-muted text-muted-foreground',
-  },
-  LATE: {
-    labelKey: 'budget.recurring.runtime.late',
-    className: 'border-transparent bg-destructive/10 text-destructive',
-  },
-  DUE_SOON: {
-    labelKey: 'budget.recurring.runtime.dueSoon',
-    className: 'border-transparent bg-secondary text-secondary-foreground',
-  },
-}
-
-export const ASSET_CLASS_LABEL_KEY: Record<AssetClass, string> = {
-  CURRENT: 'budget.asset.current',
-  SAVINGS: 'budget.asset.savings',
-  INVESTMENT: 'budget.asset.investment',
-  OTHER: 'budget.asset.other',
-}
-
-/** Stable palette for asset-class slices (used by the allocation donut). */
-export const ASSET_CLASS_COLOR: Record<AssetClass, string> = {
-  CURRENT: '#0ea5e9',
-  SAVINGS: '#22c55e',
-  INVESTMENT: '#8b5cf6',
-  OTHER: '#94a3b8',
 }

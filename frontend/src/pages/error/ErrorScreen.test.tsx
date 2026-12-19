@@ -20,11 +20,12 @@ vi.mock('react-router', async (importOriginal) => {
 })
 
 const { ErrorScreen } = await import('./ErrorScreen')
+const { LockSimple } = await import('@phosphor-icons/react')
 
 function renderScreen() {
   return render(
     <MemoryRouter initialEntries={['/error/403']}>
-      <ErrorScreen icon={<span />} code="403" message="Forbidden" />
+      <ErrorScreen icon={LockSimple} title="Restricted" message="Forbidden" />
     </MemoryRouter>,
   )
 }

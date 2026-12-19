@@ -1,6 +1,6 @@
 # Feature: Admin instance-status alert
 
-> Last updated: 2026-11-01
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -67,7 +67,8 @@ for the telemetry consent dialog, so two modals never stack. It waits only while
 is on screen (`useTelemetryConsentPrompt`): closing it unanswered leaves consent `UNSET` but
 lets the alert through for the rest of the page load. It lists each issue with the fix
 (`docker compose pull` then `docker compose up -d`, or `docker compose up -d --build` with
-Compose v2.33+) and the update with a link to the release notes. The build instructions
+Compose v2.33+) in copyable code blocks, and the update as the two versions with an arrow icon
+between them (an icon, not a typed arrow) and a link to the release notes. The build instructions
 name all three bases (`sidecar-python`, `sidecar-chromium` and `sidecar-camoufox`)
 in each supported language. Closing it stores a
 fingerprint (sorted `code:sidecar` plus the latest version) in the persisted app store; it

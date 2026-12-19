@@ -27,8 +27,8 @@ headings and Hubot Sans for text, and Phosphor icons (already in use).
    **Picsou Text** face: Hubot Sans letters with Libre Franklin's figures, `%`, `+`, `−` and `€`.
    Hubot Sans slashes every zero, in all of its features and stylistic sets, and a slashed zero in
    an amount reads as a struck figure. Still two families, both bundled (DESIGN.md §3).
-3. **Migration by lots, each one pull request** of about 600 lines with its tests, docs and
-   changelog fragment, merged before the next starts: typography; the Astryx foundation (exact
+3. **Migration by lots**, each in pull requests of about 600 lines with their tests, docs and
+   changelog fragments, merged before the next lot starts: typography; the Astryx foundation (exact
    versions, compiled theme, CSS layer order, providers, a bundle-size budget in CI); the app
    frame (side menu, phone bar, release card); the home page; then accounts, budget, goals,
    analysis, settings and family. The two libraries coexist until the last shadcn import is gone;
@@ -64,9 +64,14 @@ Doing it in lots keeps every step reviewable and every release usable.
 
 ## Trade-offs accepted
 
-- **Bundle weight.** Astryx's components used by the home page weigh about 250 kB gzip; while both
-  libraries coexist the app carries both. Mitigated by per-route loading and a size budget in CI;
-  removing Radix and the shadcn copies at the end recovers part of it.
+- **Bundle weight.** The foundation alone adds 70 kB of JS and 58 kB of CSS (gzip) to the first
+  load: Astryx's stylesheet holds every component, and its root `Theme` ships the run-time theme
+  compiler even for a compiled theme. The redesigned frame, release card and pages add 208 kB of
+  JS more: the first load ends at 622 kB of JS and 81 kB of CSS, against 344 kB and 24 kB before
+  the redesign. While both libraries coexist the app carries both. Mitigated by per-route loading
+  and a first-load budget in CI (`frontend/scripts/bundle-budget.mjs`, 640 kB of JS); removing
+  Radix and the shadcn copies at the end recovers part of it, and so would drawing the icons the
+  first load needs in one weight (Phosphor ships all six with each icon).
 - **A pre-1.0 dependency** (0.7.x). Its interface may change: versions are pinned exactly and
   every upgrade is its own pull request.
 - **Mixed looks during the migration.** A page not yet migrated keeps its shadcn controls next to

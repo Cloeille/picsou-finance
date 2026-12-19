@@ -1,112 +1,69 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Warning, Info } from '@phosphor-icons/react'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Text } from '@astryxdesign/core/Text'
+import { ArrowSquareOut } from '@phosphor-icons/react'
 import { EnableBankingLogo } from '../../components/IntegrationLogos'
-import { Button } from '@/components/ui/button'
+import { SetupHeader } from '../../components/SetupHeader'
 import { EBSubstepShell } from './EBSubstepShell'
 
-interface Props {
-  onNext: () => void
-}
+// Enable Banking makes the account on the first sign-in, from an emailed one-time link.
+const ENABLE_BANKING_SIGN_IN = 'https://enablebanking.com/sign-in/'
 
-export function EBStep1Explain({ onNext }: Props) {
+export function EBStep1Explain({ onNext }: { onNext: () => void }) {
   const { t } = useTranslation()
-  const [waitingOnSignup, setWaitingOnSignup] = useState(false)
-  const [psd2Open, setPsd2Open] = useState(false)
+  const [signupOpened, setSignupOpened] = useState(false)
 
-  const handleHaveAccount = () => onNext()
-
-  const handleCreateAccount = () => {
-    window.open('https://enablebanking.com/sign-in/', '_blank', 'noopener,noreferrer')
-    setWaitingOnSignup(true)
+  const openSignup = () => {
+    window.open(ENABLE_BANKING_SIGN_IN, '_blank', 'noopener,noreferrer')
+    setSignupOpened(true)
   }
 
   return (
     <EBSubstepShell current={1} total={5}>
-      <div className="space-y-6">
-        <div className="flex items-center justify-center">
-          <EnableBankingLogo className="size-7" />
-        </div>
-
-        <div className="text-center space-y-2">
-          <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight">
-            {t('setup.enablebanking.explain.title')}
-          </h2>
-          <p className="mx-auto max-w-md text-sm text-muted-foreground">
-            {t('setup.enablebanking.explain.body')}
-          </p>
-        </div>
-
-        <div className="flex justify-center">
-          <button
-            type="button"
-            onClick={() => setPsd2Open((v) => !v)}
-            aria-expanded={psd2Open}
-            className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-          >
-            <Info className="h-3.5 w-3.5" />
-            {t('setup.enablebanking.explain.psd2Popover')}
-          </button>
-        </div>
-
-        {psd2Open && (
-          <div className="rounded-xl border border-border/60 bg-muted/40 p-4 text-sm text-muted-foreground">
-            {t('setup.enablebanking.explain.psd2Body')}
-          </div>
-        )}
-
-        <div className="flex items-start gap-3 rounded-xl border border-border bg-muted/40 p-4 text-left">
-          <Warning className="mt-0.5 h-4 w-4 flex-shrink-0 text-muted-foreground" />
-          <div className="space-y-1 text-xs sm:text-sm">
-            <p className="font-medium text-foreground">
-              {t('setup.enablebanking.explain.prodWarningTitle')}
-            </p>
-            <p className="text-muted-foreground">
-              {t('setup.enablebanking.explain.prodWarningBody')}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-start gap-3 rounded-xl border border-border/60 bg-muted/40 p-4 text-left">
-          <Info className="mt-0.5 h-4 w-4 flex-shrink-0 text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">
-            {t('setup.enablebanking.explain.psd2ScopeNote')}
-          </p>
-        </div>
-
-        {!waitingOnSignup ? (
-          <div className="mx-auto flex w-full max-w-lg flex-col gap-3">
-            <Button
-              variant="outline"
-              onClick={handleCreateAccount}
-              className="w-full rounded-lg"
-            >
-              {t('setup.enablebanking.explain.needAccount')}
-            </Button>
-            <Button
-              onClick={handleHaveAccount}
-              className="w-full rounded-lg"
-            >
-              {t('setup.enablebanking.explain.haveAccount')}
-            </Button>
-          </div>
-        ) : (
-          <div className="space-y-3 rounded-xl border border-border/60 bg-card p-4 text-center">
-            <p className="text-sm text-muted-foreground">
-              {t('setup.enablebanking.explain.signupOpened')}
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {t('setup.enablebanking.explain.magicLinkHint')}
-            </p>
-            <Button
-              onClick={onNext}
-              className="w-full rounded-lg"
-            >
-              {t('setup.enablebanking.explain.continueAfterSignup')}
-            </Button>
-          </div>
-        )}
+      <div className="flex flex-col items-center gap-4">
+        <EnableBankingLogo className="size-9" />
+        <SetupHeader title={t('setup.enablebanking.explain.title')}>{t('admin.enableBanking.description')}</SetupHeader>
       </div>
+
+      <Collapsible trigger={<Text weight="medium">{t('setup.enablebanking.explain.psd2Popover')}</Text>} defaultIsOpen={false}>
+        <div className="pt-2">
+          <Text color="secondary">{t('setup.enablebanking.explain.psd2Body')}</Text>
+        </div>
+      </Collapsible>
+
+      <Banner
+        status="warning"
+        title={t('setup.enablebanking.explain.prodWarningTitle')}
+        description={t('setup.enablebanking.explain.prodWarningBody')}
+      />
+      <Text type="supporting" color="secondary">{t('setup.enablebanking.explain.psd2ScopeNote')}</Text>
+
+      {signupOpened ? (
+        <>
+          <Banner
+            status="info"
+            role="status"
+            title={t('setup.enablebanking.explain.signupOpened')}
+            description={t('setup.enablebanking.explain.magicLinkHint')}
+          />
+          <Button label={t('setup.enablebanking.explain.continueAfterSignup')} variant="primary" onClick={onNext} className="w-full" />
+        </>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <Button label={t('setup.enablebanking.explain.haveAccount')} variant="primary" onClick={onNext} className="w-full" />
+          <Button
+            label={t('setup.enablebanking.explain.needAccount')}
+            variant="secondary"
+            icon={<Icon icon={ArrowSquareOut} />}
+            onClick={openSignup}
+            className="w-full"
+          />
+        </div>
+      )}
     </EBSubstepShell>
   )
 }

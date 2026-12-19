@@ -232,7 +232,7 @@ describe('BoursoTab', () => {
 
     fireEvent.click(await screen.findByText('sync.bourso.clearSession'))
     expect(apiDelete).not.toHaveBeenCalled()
-    const dialog = screen.getByRole('dialog')
+    const dialog = screen.getByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'sync.bourso.clearSession' }))
 
     await vi.waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/bourso/session'))

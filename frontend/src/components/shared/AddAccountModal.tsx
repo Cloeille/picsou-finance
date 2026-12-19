@@ -1,10 +1,11 @@
-import { useMemo, useState, type ComponentType } from 'react'
+import { useEffect, useMemo, useState, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { useTablist } from '@/hooks/use-tablist'
-import { cn } from '@/lib/utils'
+import { toast } from 'sonner'
+import { Step, Stepper } from '@astryxdesign/core/Stepper'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { MagnifyingGlass } from '@phosphor-icons/react'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { DialogLayout } from '@/components/shared/DialogForm'
 import {
   BackButton,
   BankWizard,
@@ -13,9 +14,13 @@ import {
   RevolutWizard,
   TradeRepublicWizard,
   WalletWizard,
+  type PickedInstitution,
 } from '@/components/shared/AddAccountWizards'
+import { AddAccountSourceList } from '@/components/shared/AddAccountSourceList'
 import { AccountForm } from '@/components/shared/AccountForm'
+import { formatApiError } from '@/lib/errors'
 import { AddPropertyModal } from '@/components/property/AddPropertyModal'
+import { ChooseAccounts } from '@/components/sync/ChooseAccounts'
 import { BourseDirectPanel } from '@/components/sync/BourseDirectPanel'
 import { BoursoPanel } from '@/components/sync/BoursoPanel'
 import { CaisseEpargnePanel } from '@/components/sync/CaisseEpargnePanel'
@@ -35,22 +40,9 @@ import { IbkrPanel } from '@/components/sync/IbkrPanel'
 import { SimplefinPanel } from '@/components/sync/SimplefinPanel'
 import { WisePanel } from '@/components/sync/WisePanel'
 import { YomoniPanel } from '@/components/sync/YomoniPanel'
-import { useCreateAccount, useUpdateDebtMetadata } from '@/features/accounts/hooks'
-import { useDesktopUnavailable } from '@/features/desktop/hooks'
-import {
-  ADD_ACCOUNT_CATEGORIES,
-  ADD_ACCOUNT_SOURCES,
-  matchesConnectorSearch,
-  type AddAccountCategory,
-  type AddAccountSourceKey,
-} from '@/features/sync/connector-catalog'
-import { Badge } from '@/components/ui/badge'
-import { ArrowRight, MagnifyingGlass, X } from '@phosphor-icons/react'
+import { useAllAccounts, useCreateAccount, useUpdateDebtMetadata } from '@/features/accounts/hooks'
+import { ADD_ACCOUNT_SOURCES, type AddAccountSourceKey } from '@/features/sync/connector-catalog'
 import type { Account, AccountRequest, AccountType } from '@/types/api'
-
-// ---------------------------------------------------------------------------
-// Props & types
-// ---------------------------------------------------------------------------
 
 interface AddAccountModalProps {
   open: boolean
@@ -61,14 +53,11 @@ interface AddAccountModalProps {
   onCreated?: (account: Account) => void
 }
 
-type WizardStep = 'selector' | AddAccountSourceKey
-
-// ---------------------------------------------------------------------------
-// Source config
-// ---------------------------------------------------------------------------
+/** Where the dialog is: the source list, one source's connection, then the accounts it added. */
+type ModalStep = 'source' | AddAccountSourceKey | 'accounts'
 
 // Steps that are nothing but a sync Panel behind a Back button.
-const PANEL_STEPS: Partial<Record<WizardStep, ComponentType<{ onConnected?: () => void }>>> = {
+const PANEL_STEPS: Partial<Record<AddAccountSourceKey, ComponentType<{ onConnected?: () => void }>>> = {
   bourso: BoursoPanel,
   caisseEpargne: CaisseEpargnePanel,
   banquePopulaire: BanquePopulairePanel,
@@ -90,70 +79,61 @@ const PANEL_STEPS: Partial<Record<WizardStep, ComponentType<{ onConnected?: () =
   louve: LouvePanel,
 }
 
-// ---------------------------------------------------------------------------
-// Main component
-// ---------------------------------------------------------------------------
+const SOURCE_LABEL = new Map(ADD_ACCOUNT_SOURCES.map((source) => [source.key, source.labelKey]))
 
+/**
+ * How long the last step looks for the accounts a connection brought, and how often. Most
+ * connectors report success once their first sync has stored the accounts; Trade Republic and
+ * Revolut can still be importing when they do, so the list is asked again for a while.
+ */
+const ACCOUNTS_WAIT_MS = 20_000
+const ACCOUNTS_POLL_MS = 2_000
+
+/** Picking a bank in the European search is still finding the institution, so step one. */
+function stepIndex(step: ModalStep, institution: PickedInstitution | null): number {
+  if (step === 'source' || (step === 'banks' && institution === null)) return 0
+  return step === 'accounts' ? 2 : 1
+}
+
+/**
+ * "Add account": find where the money is, connect it, then choose which of the accounts it
+ * brought to show. Three steps a newcomer can follow without knowing what a connector is; the
+ * ways that are not a connection (a property, an account kept by hand, an import from another
+ * app) open their own forms from the first.
+ *
+ * An Astryx dialog: a modal `<dialog>` that leaves the page around it inert. The connector panels
+ * inside it draw their steps in place (a bank's keypad included), and the Radix layers still left
+ * (a remote browser view, a shadcn list) open inside the dialog element through
+ * `PortalContainerContext`, not behind it.
+ */
 export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: AddAccountModalProps) {
   const { t } = useTranslation()
   const createAccount = useCreateAccount()
   const updateDebt = useUpdateDebtMetadata()
-  const [step, setStep] = useState<WizardStep>('selector')
+  const [step, setStep] = useState<ModalStep>('source')
   const [query, setQuery] = useState('')
-  const [category, setCategory] = useState<AddAccountCategory>('all')
+  const [showManualForm, setShowManualForm] = useState(false)
+  const [manualError, setManualError] = useState<string | null>(null)
+  const [showPropertyForm, setShowPropertyForm] = useState(false)
   const manualDefaults = useMemo(
     () => (defaultType ? { type: defaultType } : undefined),
     [defaultType],
   )
 
-  const filteredSources = useMemo(() => {
-    return ADD_ACCOUNT_SOURCES.filter((s) => {
-      if (category !== 'all' && s.category !== category) return false
-      return matchesConnectorSearch(s, query, t)
-    })
-  }, [category, query, t])
-
-  const [showManualForm, setShowManualForm] = useState(false)
-  const [showPropertyForm, setShowPropertyForm] = useState(false)
-  const Panel = PANEL_STEPS[step]
+  // The caller opens the dialog through `open`, which the dialog never reports back through
+  // onOpenChange: every opening starts from the source list, whatever step the last one closed on.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) {
+      setStep('source')
+      setQuery('')
+    }
+  }
 
   // "Create a loan" from the Receivables tab skips the source picker: the manual form is
   // the only route, and it is open as soon as the caller supplies the type.
   const manualOpen = showManualForm || (open && Boolean(defaultType))
-
-  const desktopUnavailable = useDesktopUnavailable()
-  const tablist = useTablist({ ids: ADD_ACCOUNT_CATEGORIES, activeId: category, onChange: setCategory })
-
-  function handleSourceClick(key: string) {
-    if (desktopUnavailable(key)) return
-    if (key === 'manual') {
-      onOpenChange(false)
-      setShowManualForm(true)
-      return
-    }
-    if (key === 'property') {
-      // Its own guided flow rather than a step here: it creates the account, saves the
-      // description and runs the first estimate in one pass.
-      onOpenChange(false)
-      setShowPropertyForm(true)
-      return
-    }
-    setStep(key as WizardStep)
-  }
-
-  function handleDialogChange(open: boolean) {
-    if (open) {
-      setStep('selector')
-      setQuery('')
-      setCategory('all')
-    }
-    onOpenChange(open)
-  }
-
-  function handleDone() {
-    setStep('selector')
-    onOpenChange(false)
-  }
 
   async function handleManualSubmit(data: {
     name: string
@@ -187,22 +167,36 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
       institutionId: data.institutionId,
       openedAt: data.openedAt || undefined,
     }
-    const created = await createAccount.mutateAsync(request)
+    setManualError(null)
+    let created
+    try {
+      created = await createAccount.mutateAsync(request)
+    } catch (err) {
+      // Said in the form, which stays open with what was typed, so the member can retry.
+      setManualError(formatApiError(err, t))
+      return
+    }
 
     if (data.type === 'LOAN' && data.borrowedAmount && data.borrowedAmount > 0) {
-      await updateDebt.mutateAsync({
-        id: created.id,
-        data: {
-          borrowedAmount: data.borrowedAmount,
-          interestRate: data.interestRatePct != null ? data.interestRatePct / 100 : undefined,
-          monthlyPayment: data.monthlyPayment,
-          insuranceMonthly: data.insuranceMonthly,
-          fileFees: data.fileFees,
-          lenderName: data.provider,
-          startDate: data.startDate || undefined,
-          endDate: data.endDate || undefined,
-        },
-      })
+      try {
+        await updateDebt.mutateAsync({
+          id: created.id,
+          data: {
+            borrowedAmount: data.borrowedAmount,
+            interestRate: data.interestRatePct != null ? data.interestRatePct / 100 : undefined,
+            monthlyPayment: data.monthlyPayment,
+            insuranceMonthly: data.insuranceMonthly,
+            fileFees: data.fileFees,
+            lenderName: data.provider,
+            startDate: data.startDate || undefined,
+            endDate: data.endDate || undefined,
+          },
+        })
+      } catch {
+        // The account exists by now: saving again from the form would create a second one. It
+        // closes, and the loan's page is where its terms can be entered again.
+        toast.error(t('addAccount.loanTermsFailed'))
+      }
     }
 
     setShowManualForm(false)
@@ -210,147 +204,38 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
     onCreated?.(created)
   }
 
+
   return (
     <>
-      <Dialog open={open && !defaultType} onOpenChange={handleDialogChange}>
-        {/* sm:max-w-xl, not just max-w-xl: DialogContent's own `sm:max-w-sm` is a different
-            Tailwind variant, so tailwind-merge keeps it and an unprefixed max-w-xl silently has
-            no effect above 640px — which is what squeezed this wizard into 24rem. */}
-        <DialogContent
-          className={cn(
-            'max-w-2xl sm:max-w-2xl',
-            step === 'selector'
-              ? 'flex h-[min(680px,calc(100dvh-2rem))] flex-col overflow-hidden'
-              : 'max-h-[calc(100dvh-2rem)] overflow-y-auto'
-          )}
-        >
-          <DialogHeader className="shrink-0">
-            <DialogTitle>
-              {step === 'selector' ? t('addAccount.title') : t(`sync.${step === 'tr' ? 'tr' : step}.title`)}
-            </DialogTitle>
-            <DialogDescription />
-          </DialogHeader>
-
-          <>
-              {step === 'selector' && (
-                <div className="flex min-h-0 flex-1 flex-col gap-3">
-                  <div className="relative shrink-0">
-                    <MagnifyingGlass
-                      className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                    <Input
-                      type="search"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      placeholder={t('sync.searchPlaceholder')}
-                      aria-label={t('sync.searchPlaceholder')}
-                      className="pl-10 pr-10"
-                    />
-                    {query && (
-                      <button
-                        type="button"
-                        onClick={() => setQuery('')}
-                        aria-label={t('setup.integrations.clearSearch')}
-                        className="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      >
-                        <X className="size-4" aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-
-                  <div
-                    role="tablist"
-                    aria-label={t('sync.categoriesLabel')}
-                    className="flex w-full shrink-0 flex-wrap items-center gap-1 rounded-lg bg-muted p-1"
-                  >
-                    {ADD_ACCOUNT_CATEGORIES.map((cat, index) => {
-                      const active = category === cat
-                      return (
-                        <button
-                          key={cat}
-                          role="tab"
-                          type="button"
-                          {...tablist.getTabProps(cat, index)}
-                          className={cn(
-                            'inline-flex h-8 flex-auto items-center justify-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-[background-color,color]',
-                            active
-                              ? 'bg-primary text-primary-foreground'
-                              : 'text-muted-foreground hover:text-foreground'
-                          )}
-                        >
-                          {t(`addAccount.categories.${cat}`)}
-                        </button>
-                      )
-                    })}
-                  </div>
-
-                  <div {...tablist.getPanelProps()} className="min-h-0 flex-1 overflow-y-auto pr-1">
-                    {filteredSources.length > 0 ? (
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        {filteredSources.map(({ key, icon: Icon, labelKey, descKey }) => (
-                          <Button
-                            key={key}
-                            variant="outline"
-                            className="h-auto justify-start gap-3 rounded-xl px-3.5 py-3"
-                            disabled={desktopUnavailable(key)}
-                            onClick={() => handleSourceClick(key)}
-                          >
-                            <span className="inline-flex size-8 shrink-0 items-center justify-center text-foreground/80">
-                              <Icon className="size-5" />
-                            </span>
-                            <div className="min-w-0 flex-1 whitespace-normal text-left">
-                              <p className="text-sm font-medium leading-snug">
-                                {t(labelKey)}
-                                {desktopUnavailable(key) && (
-                                  <Badge variant="secondary" className="ml-2">{t('desktop.unavailable')}</Badge>
-                                )}
-                              </p>
-                              <p className="mt-0.5 line-clamp-2 text-xs font-normal text-muted-foreground" title={t(descKey)}>
-                                {t(descKey)}
-                              </p>
-                            </div>
-                            <ArrowRight
-                              data-slot="source-arrow"
-                              className="size-4 shrink-0 text-muted-foreground"
-                            />
-                          </Button>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="flex h-full min-h-48 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/70 p-6 text-center">
-                        <p className="text-sm text-muted-foreground">{t('setup.integrations.empty')}</p>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="xs"
-                          onClick={() => {
-                            setQuery('')
-                            setCategory('all')
-                          }}
-                        >
-                          {t('setup.integrations.resetFilter')}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {step === 'banks' && <BankWizard onDone={handleDone} onBack={() => setStep('selector')} />}
-              {step === 'exchanges' && <ExchangeWizard onDone={handleDone} onBack={() => setStep('selector')} />}
-              {step === 'wallets' && <WalletWizard onDone={handleDone} onBack={() => setStep('selector')} />}
-              {step === 'tr' && <TradeRepublicWizard onDone={handleDone} onBack={() => setStep('selector')} />}
-              {step === 'revolut' && <RevolutWizard onDone={handleDone} onBack={() => setStep('selector')} />}
-              {Panel && (
-                <>
-                  <BackButton onClick={() => setStep('selector')} />
-                  <Panel onConnected={handleDone} />
-                </>
-              )}
-              {step === 'finary' && <FinaryWizard onDone={handleDone} onBack={() => setStep('selector')} />}
-            </>
-        </DialogContent>
+      {/* One height for every step: a dialog sized to each would move its title and its steps up
+          and down the screen as the member goes through them. */}
+      <Dialog
+        isOpen={open && !defaultType}
+        onOpenChange={onOpenChange}
+        width={576}
+        padding={6}
+        purpose="form"
+        className="h-[min(40rem,calc(100dvh-2rem))]"
+      >
+        {open && !defaultType && (
+          <AddAccountSteps
+            step={step}
+            onStep={setStep}
+            query={query}
+            onQuery={setQuery}
+            onClose={() => onOpenChange(false)}
+            onManual={() => {
+              onOpenChange(false)
+              setShowManualForm(true)
+            }}
+            onProperty={() => {
+              // Its own guided flow rather than a step here: it creates the account, saves the
+              // description and runs the first estimate in one pass.
+              onOpenChange(false)
+              setShowPropertyForm(true)
+            }}
+          />
+        )}
       </Dialog>
 
       {showPropertyForm && (
@@ -361,13 +246,157 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
         open={manualOpen}
         onOpenChange={(next) => {
           setShowManualForm(next)
+          setManualError(null)
           if (!next && defaultType) onOpenChange(false)
         }}
         onSubmit={handleManualSubmit}
         defaultValues={manualDefaults}
-        title={t('addAccount.manual')}
-        loading={createAccount.isPending}
+        loading={createAccount.isPending || updateDebt.isPending}
+        error={manualError}
       />
     </>
   )
+}
+
+interface AddAccountStepsProps {
+  step: ModalStep
+  onStep: (step: ModalStep) => void
+  query: string
+  onQuery: (query: string) => void
+  onClose: () => void
+  onManual: () => void
+  onProperty: () => void
+}
+
+/**
+ * What the dialog shows, mounted only while it is open: the account list it reads, to tell the
+ * accounts a connection brought from those already there, is fetched for an open dialog only.
+ */
+function AddAccountSteps({ step, onStep, query, onQuery, onClose, onManual, onProperty }: AddAccountStepsProps) {
+  const { t } = useTranslation()
+  const { data: accounts } = useAllAccounts()
+  // The accounts there when the member picked a source: whatever is new afterwards, the
+  // connection brought. Null when the list had not loaded, and nothing can be told apart.
+  const [known, setKnown] = useState<ReadonlySet<number> | null>(null)
+  // The bank search opens with the member's query only from the row that offers it.
+  const [bankQuery, setBankQuery] = useState('')
+  const [institution, setInstitution] = useState<PickedInstitution | null>(null)
+
+  function open(next: AddAccountSourceKey, searchFor = '') {
+    if (next === 'manual') return onManual()
+    if (next === 'property') return onProperty()
+    setKnown(accounts ? new Set(accounts.map((account) => account.id)) : null)
+    setBankQuery(searchFor)
+    setInstitution(null)
+    onStep(next)
+  }
+
+  const back = () => onStep('source')
+  const connected = () => onStep('accounts')
+  const Panel = step !== 'source' && step !== 'accounts' ? PANEL_STEPS[step] : undefined
+  const title =
+    step === 'source'
+      ? t('addAccount.title')
+      : step === 'accounts'
+        ? t('addAccount.chooseAccounts.title')
+        : t(SOURCE_LABEL.get(step) ?? 'addAccount.title')
+
+  // The search takes the focus where a keyboard is at hand. On a touch screen that focus would
+  // open the on-screen keyboard over half the list before the member has read it, so there the
+  // dialog's title takes it, as Astryx does by default, and the keyboard waits for a tap.
+  const [coarsePointer] = useState(() => window.matchMedia('(pointer: coarse)').matches)
+
+  return (
+    <DialogLayout title={title} onClose={onClose} step={step} fill>
+      {/* Finary's import counts its own three steps; a second row of steps over it would not
+          say which to follow. */}
+      {step !== 'finary' && (
+        // gap-2: on a phone the steps fold into bars over the current step's name, which Astryx
+        // sets flush against them; the gap only exists in that folded layout.
+        <Stepper activeStep={stepIndex(step, institution)} label={t('addAccount.stepsLabel')} density="compact" className="shrink-0 gap-2">
+          <Step step={0} label={t('addAccount.steps.source')} />
+          <Step step={1} label={t('addAccount.steps.connect')} />
+          <Step step={2} label={t('addAccount.steps.accounts')} />
+        </Stepper>
+      )}
+
+      {step === 'source' ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-4">
+          <TextInput
+            type="search"
+            label={t('addAccount.searchPlaceholder')}
+            isLabelHidden
+            placeholder={t('addAccount.searchPlaceholder')}
+            startIcon={MagnifyingGlass}
+            hasAutoFocus={!coarsePointer}
+            value={query}
+            onChange={onQuery}
+            hasClear
+          />
+          {/* The list scrolls under the search, which stays in reach. */}
+          <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
+            <AddAccountSourceList
+              query={query}
+              onPick={(key) => open(key)}
+              onSearchBanks={() => open('banks', query.trim())}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1">
+          {step === 'accounts' && <AddedAccounts known={known} onDone={onClose} />}
+          {step === 'banks' && (
+            <BankWizard
+              initialQuery={bankQuery}
+              institution={institution}
+              onInstitution={setInstitution}
+              onDone={onClose}
+              onBack={back}
+            />
+          )}
+          {step === 'exchanges' && <ExchangeWizard onDone={connected} onBack={back} />}
+          {step === 'wallets' && <WalletWizard onDone={connected} onBack={back} />}
+          {step === 'tr' && <TradeRepublicWizard onDone={connected} onBack={back} />}
+          {step === 'revolut' && <RevolutWizard onDone={connected} onBack={back} />}
+          {/* An import ends on its own summary of what it brought. */}
+          {step === 'finary' && <FinaryWizard onDone={onClose} onBack={back} />}
+          {Panel && (
+            <>
+              <BackButton onClick={back} />
+              <Panel onConnected={connected} />
+            </>
+          )}
+        </div>
+      )}
+    </DialogLayout>
+  )
+}
+
+/**
+ * The accounts that appeared since the member picked a source. A connector that reports success
+ * before its import has stored everything gets ACCOUNTS_WAIT_MS to show them; past that, the
+ * step says there is nothing new rather than wait on.
+ */
+function AddedAccounts({ known, onDone }: { known: ReadonlySet<number> | null; onDone: () => void }) {
+  const [waited, setWaited] = useState(false)
+  useEffect(() => {
+    const id = setTimeout(() => setWaited(true), ACCOUNTS_WAIT_MS)
+    return () => clearTimeout(id)
+  }, [])
+
+  // Without the list from before, nothing can be called new: the step says so at once.
+  const [looking, setLooking] = useState(known !== null)
+  const { data: accounts, refetch } = useAllAccounts({ refetchInterval: looking ? ACCOUNTS_POLL_MS : false })
+  const added = useMemo(
+    () => new Set(known && accounts ? accounts.filter((account) => !known.has(account.id)).map((a) => a.id) : []),
+    [known, accounts],
+  )
+  if (looking && (added.size > 0 || waited)) setLooking(false)
+
+  // A panel reports success from its own status, which refreshes no account list: ask now.
+  useEffect(() => {
+    void refetch()
+  }, [refetch])
+
+  return <ChooseAccounts ids={looking ? null : added} onDone={onDone} />
 }

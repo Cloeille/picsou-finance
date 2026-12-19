@@ -1,23 +1,18 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { DialogForm } from '@/components/shared/DialogForm'
+import { useMoney } from '@/hooks/use-money'
+import { formatApiError } from '@/lib/errors'
 import type { PeerLoanFromTransactionRequest, Transaction } from '@/types/api'
 
 interface CreatePeerLoanDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   transaction: Transaction | null
+  /** Rejects with the API error, which the dialog says while it stays open for a retry. */
   onSubmit: (data: PeerLoanFromTransactionRequest) => Promise<void> | void
   loading?: boolean
 }
@@ -26,81 +21,81 @@ interface CreatePeerLoanDialogProps {
  * Starts a peer loan from an existing outgoing transaction. The transaction is linked
  * as the lending leg, so the money that already left the account is not counted twice.
  */
-export function CreatePeerLoanDialog({
-  open,
-  onOpenChange,
+export function CreatePeerLoanDialog({ open, onOpenChange, transaction, onSubmit, loading }: CreatePeerLoanDialogProps) {
+  return (
+    <Dialog isOpen={open && !!transaction} onOpenChange={onOpenChange} width={480} padding={6} purpose="form">
+      {/* Mounted while open only, so each opening starts from this transaction's label. */}
+      {open && transaction && (
+        <CreatePeerLoanForm transaction={transaction} onClose={() => onOpenChange(false)} onSubmit={onSubmit} loading={loading} />
+      )}
+    </Dialog>
+  )
+}
+
+function CreatePeerLoanForm({
   transaction,
+  onClose,
   onSubmit,
   loading,
-}: CreatePeerLoanDialogProps) {
+}: {
+  transaction: Transaction
+  onClose: () => void
+  onSubmit: CreatePeerLoanDialogProps['onSubmit']
+  loading?: boolean
+}) {
   const { t } = useTranslation()
-  const [beneficiary, setBeneficiary] = useState('')
+  const money = useMoney()
+  const label = transaction.merchantLabel || transaction.description
+  // The borrower is usually who the money went to: the label is the best first guess.
+  const [beneficiary, setBeneficiary] = useState(label ?? '')
+  // The name becomes the loan account's, held to the 100 characters an account name has.
+  const [problem, setProblem] = useState<'missing' | 'tooLong' | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [wasOpen, setWasOpen] = useState(open)
-
-  if (open !== wasOpen) {
-    setWasOpen(open)
-    if (open) {
-      setBeneficiary(transaction?.merchantLabel || transaction?.description || '')
-      setError(null)
-    }
-  }
-
-  if (!transaction) return null
 
   async function handleSubmit() {
     setError(null)
     const name = beneficiary.trim()
-    if (!name) {
-      setError(t('peerLoan.fromTransaction.beneficiaryRequired'))
+    if (!name || name.length > 100) {
+      setProblem(name ? 'tooLong' : 'missing')
       return
     }
     try {
-      await onSubmit({ transactionId: transaction!.id, beneficiary: name })
-      onOpenChange(false)
-    } catch {
-      // The parent surfaces the API error; the dialog stays open for a retry.
+      await onSubmit({ transactionId: transaction.id, beneficiary: name })
+      onClose()
+    } catch (err) {
+      setError(formatApiError(err, t))
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t('peerLoan.fromTransaction.title')}</DialogTitle>
-          <DialogDescription>{t('peerLoan.fromTransaction.description')}</DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-4">
-          <div className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
-            <span className="truncate text-muted-foreground">
-              {transaction.merchantLabel || transaction.description}
-            </span>
-            <CurrencyDisplay value={Math.abs(transaction.amount)} className="font-semibold" />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="peer-beneficiary">{t('peerLoan.fields.beneficiary')}</Label>
-            <Input
-              id="peer-beneficiary"
-              value={beneficiary}
-              onChange={(e) => setBeneficiary(e.target.value)}
-              maxLength={100}
-            />
-          </div>
-
-          {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
-            {t('common.cancel')}
-          </Button>
-          <Button onClick={handleSubmit} disabled={loading}>
-            {loading ? t('common.loading') : t('peerLoan.fromTransaction.confirm')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <DialogForm
+      title={t('peerLoan.fromTransaction.title')}
+      subtitle={`${label} · ${money.amount(Math.abs(transaction.amount))}`}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      submitLabel={t('peerLoan.fromTransaction.confirm')}
+      submitting={loading}
+      error={error}
+    >
+      <Text type="supporting" color="secondary">{t('peerLoan.fromTransaction.description')}</Text>
+      <TextInput
+        label={t('peerLoan.fields.beneficiary')}
+        description={t('peerLoan.fromTransaction.beneficiaryHint')}
+        value={beneficiary}
+        onChange={(next) => {
+          setBeneficiary(next)
+          setProblem(null)
+        }}
+        autoComplete="off"
+        status={problem
+          ? {
+              type: 'error',
+              message: problem === 'missing'
+                ? t('peerLoan.fromTransaction.beneficiaryRequired')
+                : t('accounts.form.nameTooLong'),
+            }
+          : undefined}
+      />
+    </DialogForm>
   )
 }

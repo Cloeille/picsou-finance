@@ -102,18 +102,6 @@ export interface PropertyValuation {
   adjustments: PropertyAdjustment[]
 }
 
-export interface PropertyValuationHistoryEntry {
-  valuedAt: string
-  estimatedValue: number
-  lowValue: number | null
-  highValue: number | null
-  pricePerSqm: number | null
-  provider: string
-  confidence: ValuationConfidence | null
-  sampleSize: number | null
-  sourceYear: number | null
-}
-
 export interface MemberShare {
   memberId: number
   displayName: string
@@ -1940,7 +1928,6 @@ export type RecurringStatus = 'SUGGESTED' | 'CONFIRMED' | 'IGNORED'
 /** Computed (never stored) urgency of a series' next due date — drives the late / due-soon badges. */
 export type RecurringRuntimeStatus = 'STALE' | 'LATE' | 'DUE_SOON' | 'SCHEDULED'
 /** The kind of change surfaced in the recurring "what changed" activity feed. */
-export type RecurringActivityType = 'AUTO_CONFIRMED' | 'PRICE_CHANGE'
 export type AssetClass = 'CURRENT' | 'SAVINGS' | 'INVESTMENT' | 'OTHER'
 export type CashflowPeriod = 'CYCLE' | 'YTD'
 
@@ -1986,9 +1973,10 @@ export interface CategorizationRuleRequest {
 
 /** Assign a category to a transaction, optionally learning a rule from it. */
 export interface CategorizeRequest {
-  categoryId: number
+  /** `null` puts the operation back among the ones to categorize (the undo of a first choice). */
+  categoryId: number | null
   createRule: boolean
-  /** Explicit rule pattern from RuleWordPicker (KEYWORDS_ALL/KEYWORDS_ANY). When set, ruleMatchType must also be set. */
+  /** Explicit rule pattern from RuleDialog (KEYWORDS_ALL/KEYWORDS_ANY). When set, ruleMatchType must also be set. */
   rulePattern?: string
   /** Match type for the explicit rule pattern. */
   ruleMatchType?: RuleMatchType
@@ -2338,25 +2326,6 @@ export interface RecurringOccurrence {
   categoryIcon: string | null
   rewardPoints?: number
   creditCardPayment?: boolean
-}
-
-/**
- * One entry in the recurring "what changed" activity feed — derived from series state, not a stored
- * log. {@link RecurringActivityType#PRICE_CHANGE} carries the pre-change `previousAmount`; an
- * {@link RecurringActivityType#AUTO_CONFIRMED} entry leaves it null. Each entry is reversible.
- */
-export interface RecurringActivity {
-  seriesId: number
-  label: string
-  type: RecurringActivityType
-  occurredOn: string | null
-  expectedAmount: number
-  previousAmount: number | null
-  cadence: RecurringCadence
-  categoryId: number | null
-  categoryName: string | null
-  categoryColor: string | null
-  categoryIcon: string | null
 }
 
 export interface AiCallLog {

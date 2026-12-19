@@ -1,16 +1,21 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Warning } from '@phosphor-icons/react'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { Skeleton } from '@/components/ui/skeleton'
-import { NumericInput } from '@/components/shared/NumericInput'
+import { PencilSimple, Warning } from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Icon } from '@astryxdesign/core/Icon'
+import { List, ListItem } from '@astryxdesign/core/List'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { DialogForm } from '@/components/shared/DialogForm'
+import { NumericField } from '@/components/shared/NumericInput'
 import { useOwnership, useUpdateOwnership } from '@/features/accounts/hooks'
 import { useFamilyMembers } from '@/features/family/hooks'
 import { useAuthStore } from '@/stores/auth-store'
 import { formatApiError } from '@/lib/errors'
-import { formatPercent, parseAmount } from '@/lib/utils'
+import { cn, editableAmount, formatShare, localeFromLanguage, parseAmount } from '@/lib/utils'
 import type { Ownership } from '@/types/api'
 
 interface OwnershipEditorProps {
@@ -26,25 +31,31 @@ interface Row {
 }
 
 /**
- * Splits a property (or its mortgage) between family members.
+ * Who holds a property (or its mortgage), and in what share.
+ *
+ * <p>The page reads the split; changing it opens a dialog with its own Save. A form with its own
+ * Save button in the middle of the page, under the page's own actions, left two places to save
+ * and one of them easy to miss.
  *
  * <p>The total may legitimately be under 100%: the remainder is held by someone outside
  * Picsou — a sibling in an indivision, an SCI — and belongs in nobody's net worth. It is
  * shown rather than quietly folded into the owner's share, which would invent money.
  */
 export function OwnershipEditor({ accountId, canEdit }: OwnershipEditorProps) {
+  const { t } = useTranslation()
   const { data, isLoading } = useOwnership(accountId)
+  const [editing, setEditing] = useState(false)
 
   // `/family/members` is admin-only and answers 403 otherwise, which the global interceptor
   // turns into an /error/403 redirect. So the roster is only fetched for admins; a non-admin
   // owner still adjusts the members already in the split, they just cannot add a new one.
   const isAdmin = useAuthStore(s => s.user?.role) === 'ADMIN'
-  const { data: roster = [] } = useFamilyMembers({ enabled: isAdmin })
+  const { data: roster = [] } = useFamilyMembers({ enabled: isAdmin && canEdit })
 
   if (isLoading) {
     return (
-      <Card>
-        <CardContent><Skeleton className="h-24 w-full" /></CardContent>
+      <Card padding={5}>
+        <Skeleton height={96} />
       </Card>
     )
   }
@@ -60,27 +71,78 @@ export function OwnershipEditor({ accountId, canEdit }: OwnershipEditorProps) {
   const seed = data.shares.map(s => `${s.memberId}:${s.sharePercent}`).join(',')
 
   return (
-    <OwnershipForm
-      key={`${accountId}-${seed}`}
-      accountId={accountId}
-      ownership={data}
-      rows={rows}
-      canEdit={canEdit}
-    />
+    <Card padding={5}>
+      <List
+        density="compact"
+        edge="outset"
+        hasDividers
+        header={
+          <div className="flex items-center justify-between gap-3">
+            <Heading level={2}>{t('property.ownership.title')}</Heading>
+            {canEdit && (
+              // "Modifier" as the page header's is: the accessible name says which one this is.
+              <Button
+                label={t('property.ownership.edit')}
+                variant="ghost"
+                size="sm"
+                icon={<Icon icon={PencilSimple} />}
+                onClick={() => setEditing(true)}
+              >
+                {t('common.edit')}
+              </Button>
+            )}
+          </div>
+        }
+      >
+        {data.shares.map(share => (
+          <ListItem
+            key={share.memberId}
+            startContent={<MemberDot color={share.avatarColor} />}
+            label={<span>{share.displayName}</span>}
+            endContent={<Text weight="medium" hasTabularNumbers>{formatShare(share.sharePercent)}</Text>}
+          />
+        ))}
+      </List>
+      {data.unassigned > 0.01 && (
+        <Text type="supporting" color="secondary" className="mt-3 block">
+          {t('property.ownership.unassigned', { percent: formatShare(data.unassigned) })}
+        </Text>
+      )}
+
+      {canEdit && (
+        <Dialog isOpen={editing} onOpenChange={setEditing} width={480} padding={6} purpose="form">
+          {editing && (
+            <OwnershipForm
+              key={`${accountId}-${seed}`}
+              accountId={accountId}
+              ownership={data}
+              rows={rows}
+              onClose={() => setEditing(false)}
+            />
+          )}
+        </Dialog>
+      )}
+    </Card>
   )
 }
 
-function OwnershipForm({ accountId, ownership, rows, canEdit }: {
+function MemberDot({ color }: { color: string }) {
+  return <span className="block size-3 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />
+}
+
+function OwnershipForm({ accountId, ownership, rows, onClose }: {
   accountId: number
   ownership: Ownership
   rows: Row[]
-  canEdit: boolean
+  onClose: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const update = useUpdateOwnership()
 
+  // Shown as typed: "33,33" in French, not "33.33".
   const [shares, setShares] = useState<Record<number, string>>(() =>
-    Object.fromEntries(ownership.shares.map(s => [s.memberId, String(s.sharePercent)])))
+    Object.fromEntries(ownership.shares.map(s => [s.memberId, editableAmount(s.sharePercent, locale)])))
 
   const total = Object.values(shares)
     .map(v => (v === '' ? 0 : parseAmount(v) || 0))
@@ -89,87 +151,74 @@ function OwnershipForm({ accountId, ownership, rows, canEdit }: {
   const overAllocated = total > 100
 
   const save = () => {
-    update.mutate({
-      id: accountId,
-      data: {
-        shares: Object.entries(shares)
-          .map(([memberId, value]) => ({
-            memberId: Number(memberId),
-            sharePercent: value === '' ? 0 : parseAmount(value) || 0,
-          }))
-          // A zero share means "not a holder", which is expressed by absence, not by a row.
-          .filter(s => s.sharePercent > 0),
+    // The overrun is already said under the total, as it is typed: Save stays pressable and
+    // sends nothing until it is fixed.
+    if (overAllocated) return
+    update.mutate(
+      {
+        id: accountId,
+        data: {
+          shares: Object.entries(shares)
+            .map(([memberId, value]) => ({
+              memberId: Number(memberId),
+              sharePercent: value === '' ? 0 : parseAmount(value) || 0,
+            }))
+            // A zero share means "not a holder", which is expressed by absence, not by a row.
+            .filter(s => s.sharePercent > 0),
+        },
       },
-    })
+      { onSuccess: onClose },
+    )
   }
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base">{t('property.ownership.title')}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <p className="text-sm text-muted-foreground">{t('property.ownership.hint')}</p>
-
-        <div className="space-y-2">
+    <DialogForm
+      title={t('property.ownership.edit')}
+      subtitle={t('property.ownership.hint')}
+      onClose={onClose}
+      onSubmit={save}
+      submitLabel={t('common.save')}
+      submitting={update.isPending}
+      error={update.isError ? formatApiError(update.error, t, 'property.ownership.saveError') : null}
+    >
+      <div className="flex flex-col gap-4">
+        <ul className="flex flex-col gap-2">
           {rows.map(member => (
-            <div key={member.id} className="flex items-center gap-3">
-              <span
-                className="size-3 shrink-0 rounded-full"
-                style={{ backgroundColor: member.avatarColor }}
-                aria-hidden
+            <li key={member.id} className="flex items-center gap-3">
+              <MemberDot color={member.avatarColor} />
+              {/* The name is the field's label, drawn beside it as in the list on the page. */}
+              <Text className="min-w-0 flex-1" aria-hidden>{member.displayName}</Text>
+              <NumericField
+                label={member.displayName}
+                isLabelHidden
+                value={shares[member.id] ?? ''}
+                onChange={value => setShares(prev => ({ ...prev, [member.id]: value }))}
+                width="6rem"
               />
-              <Label htmlFor={`share-${member.id}`} className="flex-1">
-                {member.displayName}
-              </Label>
-              <div className="flex w-28 items-center gap-1">
-                <NumericInput
-                  id={`share-${member.id}`}
-                  value={shares[member.id] ?? ''}
-                  disabled={!canEdit}
-                  onChange={e => setShares(prev => ({ ...prev, [member.id]: e.target.value }))}
-                />
-                <span className="text-sm text-muted-foreground">%</span>
-              </div>
-            </div>
+              <Text color="secondary" aria-hidden>%</Text>
+            </li>
           ))}
+        </ul>
+
+        <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+          <Text color="secondary">{t('property.ownership.total')}</Text>
+          {/* An overrun is the one red here: the split cannot be saved until it is fixed. */}
+          <Text weight="medium" hasTabularNumbers color={overAllocated ? 'inherit' : undefined} className={cn(overAllocated && 'text-destructive')}>
+            {formatShare(total)}
+          </Text>
         </div>
 
-        <div className="flex items-center justify-between border-t pt-3 text-sm">
-          <span className="text-muted-foreground">{t('property.ownership.total')}</span>
-          <span className={`font-medium tabular-nums ${overAllocated ? 'text-destructive' : ''}`}>
-            {formatPercent(total)}
-          </span>
-        </div>
-
-        {overAllocated && (
-          <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
-            <Warning className="size-4 shrink-0" />
+        {overAllocated ? (
+          <Text role="alert" color="inherit" className="flex items-center gap-2 text-destructive">
+            <Icon icon={Warning} />
             {t('property.ownership.overAllocated')}
-          </p>
-        )}
-
-        {!overAllocated && unassigned > 0.01 && (
-          <p className="flex items-start gap-2 rounded-md bg-muted/50 p-3 text-sm text-muted-foreground">
-            <Warning className="mt-0.5 size-4 shrink-0" />
-            {t('property.ownership.unassigned', { percent: formatPercent(unassigned) })}
-          </p>
-        )}
-
-        {update.isError && (
-          <p role="alert" className="text-sm text-destructive">
-            {formatApiError(update.error, t, 'property.ownership.saveError')}
-          </p>
-        )}
-
-        {canEdit && (
-          <div className="flex justify-end">
-            <Button size="sm" onClick={save} disabled={update.isPending || overAllocated}>
-              {update.isPending ? t('common.loading') : t('common.save')}
-            </Button>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+          </Text>
+        ) : unassigned > 0.01 ? (
+          <Text type="supporting" color="secondary">
+            {t('property.ownership.unassigned', { percent: formatShare(unassigned) })}
+          </Text>
+        ) : null}
+      </div>
+    </DialogForm>
   )
 }

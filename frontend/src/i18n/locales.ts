@@ -15,13 +15,18 @@ export interface AppLocale {
   nativeName: string
   /** BCP 47 locale fed to `Intl.*` for date/number/currency formatting. */
   intlLocale: string
+  /**
+   * First day of the calendar week (0 = Sunday, 1 = Monday). Written here rather than read from
+   * `Intl.Locale#getWeekInfo`, which not every engine Picsou runs in has yet.
+   */
+  weekStartsOn: 0 | 1
 }
 
 export const SUPPORTED_LOCALES: AppLocale[] = [
-  { code: 'fr', label: 'FR', nativeName: 'Français', intlLocale: 'fr-FR' },
-  { code: 'en', label: 'EN', nativeName: 'English', intlLocale: 'en-US' },
-  { code: 'de', label: 'DE', nativeName: 'Deutsch', intlLocale: 'de-DE' },
-  { code: 'es', label: 'ES', nativeName: 'Español', intlLocale: 'es-ES' },
+  { code: 'fr', label: 'FR', nativeName: 'Français', intlLocale: 'fr-FR', weekStartsOn: 1 },
+  { code: 'en', label: 'EN', nativeName: 'English', intlLocale: 'en-US', weekStartsOn: 0 },
+  { code: 'de', label: 'DE', nativeName: 'Deutsch', intlLocale: 'de-DE', weekStartsOn: 1 },
+  { code: 'es', label: 'ES', nativeName: 'Español', intlLocale: 'es-ES', weekStartsOn: 1 },
 ]
 
 export const DEFAULT_LOCALE = SUPPORTED_LOCALES[0]
