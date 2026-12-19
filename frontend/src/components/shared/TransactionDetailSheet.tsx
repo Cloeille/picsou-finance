@@ -102,7 +102,7 @@ export function TransactionDetailSheet({
   const canStartLoan = !!onCreatePeerLoan && (canCreatePeerLoan ? canCreatePeerLoan(tx) : tx.amount < 0)
   const canAssign = !!onAssignRepayment && (canAssignRepayment ? canAssignRepayment(tx) : tx.amount > 0)
 
-  const currentId = categoryIdOf(tx, categories)
+  const currentId = categoryIdOf(tx)
   const currentName = categoryNameOf(tx, categories)
   const facts = Number(!!tx.accountName) + Number(!canCategorize && !!currentName)
   const loanAction = (icon: typeof Coins, label: string, onClick: () => void) => (

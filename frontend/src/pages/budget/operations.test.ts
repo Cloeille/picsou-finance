@@ -80,9 +80,13 @@ describe('currencyTotals', () => {
 })
 
 describe('categoryIdOf', () => {
-  it('finds the id from the name when the row carries only the name', () => {
-    expect(categoryIdOf(tx({ category: 'Food', categoryId: undefined }), [category({ id: 4, name: 'Food' })])).toBe(4)
-    expect(categoryIdOf(tx({ category: null }), [category({ id: 4 })])).toBeNull()
+  it('reads the id the server sends', () => {
+    expect(categoryIdOf(tx({ categoryId: 4 }))).toBe(4)
+  })
+
+  it('never takes the bank text for a category, even when it reads like one', () => {
+    expect(categoryIdOf(tx({ category: 'Food', categoryId: undefined }))).toBeNull()
+    expect(categoryIdOf(tx({ category: null }))).toBeNull()
   })
 })
 

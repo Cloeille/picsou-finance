@@ -260,6 +260,22 @@ describe('OperationsTab categories', () => {
     expect(screen.getByText(/^budget\.operations\.count/)).toBeInTheDocument()
   })
 
+  it('files a row whose bank text reads like the category chosen, and Undo sends it back to classify', async () => {
+    state.rows = [row({ id: 3, merchantLabel: 'Picard', category: 'Food', categoryId: undefined })]
+    renderTab()
+    const picard = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Picard')) as HTMLElement
+    fireEvent.click(within(picard).getByRole('button', { name: /budget\.operations\.categoryOf/ }))
+    const trigger = within(picard).getByRole('button', { name: /budget\.operations\.categoryOf/ })
+    await act(async () => {
+      fireEvent.click(within(listboxOf(trigger)).getByRole('option', { name: 'Food' }))
+    })
+
+    expect(state.mutateAsync).toHaveBeenCalledWith([{ id: 3, categoryId: 4 }])
+    const [, options] = toast.success.mock.calls[0]
+    await act(async () => options.action.onClick())
+    expect(state.mutateAsync).toHaveBeenLastCalledWith([{ id: 3, categoryId: null }])
+  })
+
   it('leaves a row alone when it already has the category chosen', async () => {
     renderTab()
     const carrefour = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Carrefour')) as HTMLElement
