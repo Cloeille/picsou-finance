@@ -537,7 +537,7 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "get_cashflow_flow",
-            description: "The authenticated member's income → budget → spending money-flow graph (Sankey nodes and links) for a period: CYCLE or YTD. Sources: income categories, WITHDRAWAL (net taken out of a savings/investment account), TRANSFER_IN (transfers from accounts not linked in Picsou) and a SHORTFALL for any remaining gap. Sinks: expense categories, one SAVINGS node per savings/investment account with a net inflow (assetClass SAVINGS or INVESTMENT; savings are counted net per account), TRANSFER_OUT (transfers to accounts not linked in Picsou) and UNSPENT for income left over.",
+            description: "The authenticated member's income → budget → spending money-flow graph (Sankey nodes and links) for a period: CYCLE or YTD. Sources: income categories, WITHDRAWAL (net taken out of a savings/investment account), TRANSFER_IN (transfers from accounts not linked in Picsou) and a SHORTFALL for any remaining gap. Sinks: expense categories, one SAVINGS node per savings/investment account with a net inflow (assetClass SAVINGS or INVESTMENT; savings are counted net per account), TRANSFER_OUT (transfers to accounts not linked in Picsou) and UNSPENT for positive checking-account balance additions (unspent income and/or cash from withdrawals or transfers).",
             scope: "budget:dashboard-read",
             input_schema: schema_obj(vec![
                 (

@@ -1,7 +1,8 @@
 # ADR: Parallel CI legs that prove their own completeness
 
 > Date: 2026-11-06
-> Status: Active (backend shards first; the other legs land in their own pull requests)
+> Status: Active (backend shards first; the other legs land in their own pull requests) — the release smoke
+> cache export superseded by [BuildKit layer caches in GHCR](./2026-12-14-buildkit-layer-cache-in-ghcr.md)
 
 ## Context
 

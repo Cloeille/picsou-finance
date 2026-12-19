@@ -44,6 +44,20 @@ export function reloadOnceOnChunkError(
   return true
 }
 
+// Only a real navigation can recover a stale chunk. A speculative import must
+// neither reload the tab nor clear the one-reload guard for the current URL.
+export function clearChunkReloadMarker() {
+  try {
+    window.sessionStorage.removeItem(RELOAD_KEY)
+  } catch {
+    // Storage may be unavailable in a restricted webview.
+  }
+}
+
+export function retryChunkError(error: unknown): boolean {
+  return isChunkLoadError(error) && reloadOnceOnChunkError()
+}
+
 /**
  * Drop-in `React.lazy` wrapper that triggers a clean single reload when a lazy route chunk vanished
  * after an app/SPA update instead of crashing into a blank "Unexpected Application Error!" screen.
@@ -56,14 +70,10 @@ export function lazyWithRetry<T extends ComponentType<any>>(
   return lazy(async () => {
     try {
       const mod = await factory()
-      try {
-        window.sessionStorage.removeItem(RELOAD_KEY)
-      } catch {
-        // ignore
-      }
+      clearChunkReloadMarker()
       return mod
     } catch (err) {
-      if (isChunkLoadError(err) && reloadOnceOnChunkError()) {
+      if (retryChunkError(err)) {
         // Keep Suspense pending while the browser navigates to the fresh index.html.
         return new Promise<{ default: T }>(() => {})
       }
@@ -75,7 +85,7 @@ export function lazyWithRetry<T extends ComponentType<any>>(
 /**
  * Runs a speculative hover/focus/boot chunk preload without letting Vite's global
  * `vite:preloadError` listener trigger an unprompted page reload on offline/stale-chunk failures.
- * Real navigations wrapped in `lazyWithRetry` still catch the rejected promise and reload once.
+ * The mounted page or `lazyWithRetry` still handles the rejection on real navigations.
  */
 export async function runSpeculativePrefetch<T>(
   loader: () => Promise<T>,

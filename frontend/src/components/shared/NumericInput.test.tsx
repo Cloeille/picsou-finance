@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
 
 import { parseAmount } from '@/lib/utils'
-import { NumericInput } from './NumericInput'
+import { NumericField, NumericInput } from './NumericInput'
 
 /** A controlled-string form, as the amount fields use it: the text is parsed at submit. */
 function Controlled() {
@@ -58,5 +58,23 @@ describe('NumericInput', () => {
     rerender(<NumericInput aria-label="amount" inputMode="text" type="number" />)
     expect(screen.getByLabelText('amount')).toHaveAttribute('inputmode', 'text')
     expect(screen.getByLabelText('amount')).toHaveAttribute('type', 'text')
+  })
+})
+
+function ControlledField() {
+  const [value, setValue] = useState('')
+  return <NumericField label="Montant" value={value} onChange={setValue} />
+}
+
+describe('NumericField', () => {
+  it('drops letters as they are typed and keeps both separators', () => {
+    render(<ControlledField />)
+    const input = screen.getByRole('textbox', { name: 'Montant' })
+
+    typeInto(input, '1 2a3,5')
+
+    expect(input).toHaveValue('123,5')
+    // The phone shows its number pad.
+    expect(input).toHaveAttribute('inputmode', 'decimal')
   })
 })

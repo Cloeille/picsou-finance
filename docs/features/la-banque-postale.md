@@ -1,6 +1,6 @@
 # Feature: La Banque Postale sync (sidecar, replaces Enable Banking)
 
-> Last updated: 2026-11-22 (login through the bank's new `digital-authentification` app)
+> Last updated: 2026-12-15
 > Status: 🟢 **Live-validated by the author on a test stack; the maintainer's
 > live run is still pending.** In November 2026 the bank moved its login to a
 > new app that shows the strong-authentication screens in place; see
@@ -82,7 +82,8 @@ bank-specific.
 
 ### Normalized snapshot
 
-`POST /accounts` answers `{accounts, unsupported}`. Each account carries:
+`POST /accounts` answers `{accounts, unsupported}` with an optional replacement
+`sessionState` when the bank changes an existing cookie. Each account carries:
 
 | Field | Meaning |
 |---|---|
@@ -102,6 +103,11 @@ always emits `[]`: any product the bank shows but the sidecar does not import
 refuses the whole sync as a format change instead of being listed — nothing is
 partially imported. (When provisional kinds are introduced for LBP, they will
 be listed here like the BPCE parser does.)
+
+An imported account a complete snapshot no longer lists is closed at zero, not
+soft-deleted, so it can come back. It is found by its `lbp_` external id, since the
+member can edit the provider; one converted to a manual account is left alone while the bank no
+longer lists it. An account the bank still lists is synced again and stops being manual.
 
 No real empty state has ever been observed: a synthesis page with an account-list
 container but zero cards only parses as `[]` together with an explicit
@@ -178,7 +184,7 @@ the box clears the remembered identifier on the next successful login.
 | `POST /keypad` | `{processId, positions}` | `{processId, status: "APPROVAL_PENDING"}` |
 | `POST /complete` | `{processId}` | `{sessionState}` |
 | `POST /token-check` | `{sessionState}` | `{ok, expiresIn}` |
-| `POST /accounts` | `{sessionState}` | `{accounts, unsupported}` |
+| `POST /accounts` | `{sessionState}` | `{accounts, unsupported, sessionState?}` or `{sessionState, collectionError}` |
 
 - Picsou never stores the password. The keypad labels and the clicked positions
   — together password-equivalent — are held only in transit and never logged or
@@ -235,14 +241,24 @@ always empty today). Deliberately no password or keypad-position column.
 
 A session the bank rejects (`SESSION_EXPIRED`) or that cannot be decrypted
 (`INVALID_SESSION_STATE`) becomes inactive and must be renewed by the user. A
-transient failure leaves it usable.
+transient failure leaves it usable. In particular, rate limits and outages
+during the session check report `UPSTREAM_UNAVAILABLE`.
+
+After parsing a summary or statement, the adapter can keep changed values for
+existing bank cookies with the same name, domain and path, including changes
+on the redirect chain of a successfully parsed statement. A later collection
+failure can return [only that renewal and the failure code](../decisions/2026-12-14-scheduled-sidecars.md).
+The backend saves the encrypted replacement for the same running session
+before importing balances. An invalid page cannot supply a renewal. An
+explicit expiry still requires a login. This does not extend an idle session.
 
 ### Sync semantics
 
 - `POST /api/lbp/sync` queues one sync (202); rate-limited like the other sync
-  endpoints. The daily 08:00 resync (`MemberSyncService`, source `lbp`, last in
-  `CANONICAL_ORDER`) queues a live session normally; an expired overnight
-  session reports `NEEDS_REAUTH`, not `FAILED`.
+  endpoints. Scheduled sync (source `lbp`) reports `NEEDS_REAUTH` immediately
+  if Picsou cannot decrypt the stored session. An active, readable session
+  returns `QUEUED`. If the bank then rejects it, the worker records
+  `SESSION_EXPIRED`. Subsequent runs report `NEEDS_REAUTH` until the user signs in again.
 - The sync fetches outside any transaction, validates the whole snapshot, then
   writes every account and its transactions in **one** transaction. One
   doubtful account refuses the whole import: a partial list never overwrites a
@@ -250,8 +266,9 @@ transient failure leaves it usable.
 - Transactions are upserted by `(account, externalId)`; rows are never deleted
   and manual rows are never touched.
 - A read that hits a transient bank page (`502 UPSTREAM_UNAVAILABLE`) is retried
-  **once** inside the sidecar, reusing the same cookie jar; a login step is never
-  retried. The retry logs the failing path and status, so a deterministic failure
+  **once** inside the sidecar, using the last verified cookies. Cookies from
+  the failing page are discarded. A login step is never retried.
+  The retry logs the failing path and status, so a deterministic failure
   stays diagnosable.
 - A soft-deleted account is skipped, not recreated.
 - The bank's `compte.numero` UUID changes at every login; accounts are keyed on
@@ -308,10 +325,8 @@ Two real sessions were captured (trusted device and new device):
    minutes of inactivity (public guidance says ~5 min). A dead session requires
    a new login + A2F. This is the same model as Caisse d'Épargne: no keep-alive,
    the panel runs the first sync right after login, and a dead session asks for
-   a reconnect. The daily 08:00 resync includes La Banque Postale last: a live
-   session syncs normally, an expired overnight one reports `NEEDS_REAUTH` (not
-   `FAILED`), and the Sync-all modal routes the row to `/sync?tab=lbp` for a
-   manual login + mobile approval.
+   a reconnect. Once the worker records an overnight expiry, Sync all
+   routes the row to `/sync?tab=lbp` for a manual login and mobile approval.
 6. **Transaction history** — `init-releve_ccp` returns about 90 days;
    `telechargementMouvements.ea` is the export path; the `relevePdf` history
    holds monthly statements.
@@ -343,9 +358,9 @@ layer is `httpx` cookie replay.
 - Shared-service wiring, like CIC: deleting the last `lbp_*` account clears the
   session (and the optionally remembered identifier) through
   `AccountConnectionService`; `SyncStatusService` reports the `lbp` line
-  (`SESSION_EXPIRED` and `INVALID_CREDENTIALS` read as `NEEDS_REAUTH`);
-  `SourceSyncResult` classifies the same two codes as `NEEDS_REAUTH`;
-  `MemberSyncService` runs `lbp` last in the sync order, queuing a live session
+  using the same classification as `SourceSyncResult`. The codes `SESSION_EXPIRED`,
+  `INVALID_SESSION_STATE` and `INVALID_CREDENTIALS` all report `NEEDS_REAUTH`.
+  `MemberSyncService` runs `lbp` in the sync order, queuing a live session
   and reporting an expired one without retrying; the MCP broker trigger covers
   it; the admin instance check probes `lbp-auth` (`sidecar-chromium` base) when
   its session table has a row.
@@ -430,7 +445,7 @@ The 108 sidecar tests pass in the published image.
 - Card, loan, life-insurance and PER parsing.
 - History beyond roughly 90 days: the export and the monthly PDFs are not
   parsed.
-- Scheduled automatic re-authentication: no credentials are stored, so an expired
+- Scheduled automatic re-authentication. Only the identifier can be remembered. An expired
   session can only be renewed by the user on the LBP tab. The scheduled and MCP
   syncs report it as `NEEDS_REAUTH` instead.
 - Enable Banking adoption/deduplication by IBAN.

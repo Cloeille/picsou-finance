@@ -6,6 +6,16 @@ import { AccountCard } from './AccountCard'
 import { StubImage } from '@/test/stubImage'
 import type { Account, RealEstateMetadata } from '@/types/api'
 
+// A fixed day: these tests must not change result with the calendar.
+const NOW = new Date('2026-06-15T10:00:00')
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: { label?: string }) => (key === 'common.labelColon' ? `${opts?.label}:` : key),
@@ -306,7 +316,7 @@ describe('AccountCard', () => {
 
   describe('stale sync badge', () => {
     it('flags a non-manual account not synced for more than 48h', async () => {
-      const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
+      const threeDaysAgo = new Date(NOW.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString()
       const account = { ...baseAccount, lastSyncedAt: threeDaysAgo }
       const { findByText } = render(<AccountCard account={account} />)
 
@@ -314,7 +324,7 @@ describe('AccountCard', () => {
     })
 
     it('shows the normal last-sync line for a recently synced account', async () => {
-      const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+      const oneHourAgo = new Date(NOW.getTime() - 60 * 60 * 1000).toISOString()
       const account = { ...baseAccount, lastSyncedAt: oneHourAgo }
       const { queryByText, findByText } = render(<AccountCard account={account} />)
 
@@ -323,7 +333,7 @@ describe('AccountCard', () => {
     })
 
     it('never flags a manual account', () => {
-      const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
+      const threeDaysAgo = new Date(NOW.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString()
       const account = { ...baseAccount, isManual: true, lastSyncedAt: threeDaysAgo }
       const { queryByText } = render(<AccountCard account={account} />)
 
@@ -339,8 +349,8 @@ describe('AccountCard', () => {
   describe('freshness colours', () => {
     const HOUR = 60 * 60 * 1000
     const DAY = 24 * HOUR
-    const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString()
-    const dayAgo = (days: number) => new Date(Date.now() - days * DAY).toISOString().slice(0, 10)
+    const isoAgo = (ms: number) => new Date(NOW.getTime() - ms).toISOString()
+    const dayAgo = (days: number) => new Date(NOW.getTime() - days * DAY).toISOString().slice(0, 10)
 
     it.each([
       ['emerald under a day', 2 * HOUR, 'text-emerald-700'],

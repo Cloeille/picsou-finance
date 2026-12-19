@@ -8,9 +8,9 @@ test.beforeEach(async ({ page }) => {
   await setupLocale(page)
 })
 
-test('connects then disconnects from the Sync page Wise Jars tab', async ({ page }) => {
+test('connects then disconnects from the Wise Jars connection page', async ({ page }) => {
   await page.goto('/sync')
-  await page.getByRole('tab', { name: 'Wise Jars', exact: true }).click()
+  await page.getByRole('link', { name: 'Wise Jars', exact: true }).click()
 
   await expect(page.getByText(/Ce connecteur sert uniquement à vos Jars Wise/)).toBeVisible()
   await page.locator('#wise-token').fill('demo-wise-token')
@@ -20,7 +20,7 @@ test('connects then disconnects from the Sync page Wise Jars tab', async ({ page
   await expect(page.locator('#wise-token')).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Déconnecter', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Supprimer' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Supprimer' }).click()
 
   await expect(page.locator('#wise-token')).toBeVisible()
   await expect(page.getByText('••••demo')).toHaveCount(0)

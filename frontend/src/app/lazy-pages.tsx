@@ -1,6 +1,7 @@
 import { Suspense } from 'react'
 import { RouteFallback } from '@/components/shared/RouteFallback'
 import { lazyWithRetry as lazy } from '@/lib/chunk-reload'
+import * as preloadable from './preloadable'
 
 // Lazy-loaded page components, split out of routes.tsx so that routes.tsx can
 // stay a pure route table (a single non-component `router` export). Keeping the
@@ -19,7 +20,7 @@ export const SsoCallbackPage = lazy(() =>
 export const SsoCompletePage = lazy(() =>
   import('@/pages/login/SsoCompletePage').then((m) => ({ default: m.SsoCompletePage }))
 )
-export const DashboardPage = lazy(() =>
+export const DashboardPage = preloadable.lazy(() =>
   import('@/pages/dashboard/DashboardPage').then((m) => ({
     default: m.DashboardPage,
   }))
@@ -40,31 +41,22 @@ export const GoalsPage = lazy(() =>
 export const GoalDetailPage = lazy(() =>
   import('@/pages/goals/GoalDetailPage').then((m) => ({ default: m.GoalDetailPage }))
 )
-export const BudgetLayout = lazy(() =>
+export const BudgetLayout = preloadable.lazy(() =>
   import('@/pages/budget/BudgetLayout').then((m) => ({ default: m.BudgetLayout }))
 )
-export const BudgetOverviewPage = lazy(() =>
+export const BudgetOverviewPage = preloadable.lazy(() =>
   import('@/pages/budget/BudgetOverviewPage').then((m) => ({ default: m.BudgetOverviewPage }))
-)
-export const SpendingPage = lazy(() =>
-  import('@/pages/budget/SpendingPage').then((m) => ({ default: m.SpendingPage }))
 )
 export const CategoryDetailPage = lazy(() =>
   import('@/pages/budget/CategoryDetailPage').then((m) => ({ default: m.CategoryDetailPage }))
 )
-export const SubscriptionsPage = lazy(() =>
+export const SubscriptionsPage = preloadable.lazy(() =>
   import('@/pages/budget/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage }))
 )
-export const EnvelopesPage = lazy(() =>
+export const EnvelopesPage = preloadable.lazy(() =>
   import('@/pages/budget/EnvelopesPage').then((m) => ({ default: m.EnvelopesPage }))
 )
-export const ReviewPage = lazy(() =>
-  import('@/pages/budget/ReviewPage').then((m) => ({ default: m.ReviewPage }))
-)
-export const BudgetSettingsPage = lazy(() =>
-  import('@/pages/budget/BudgetSettingsPage').then((m) => ({ default: m.BudgetSettingsPage }))
-)
-export const BudgetTransactionsPage = lazy(() =>
+export const BudgetTransactionsPage = preloadable.lazy(() =>
   import('@/pages/budget/BudgetTransactionsPage').then((m) => ({ default: m.BudgetTransactionsPage }))
 )
 export const SyncPage = lazy(() =>

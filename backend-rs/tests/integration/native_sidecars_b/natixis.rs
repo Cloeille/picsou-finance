@@ -1873,6 +1873,60 @@ async fn detail_link_never_steers_token_elsewhere() {
 }
 
 #[tokio::test]
+async fn natixis_renewal_survives_collection_failures_but_never_overrides_an_expiry() {
+    let h = Harness::start().await;
+    let login = h.login().await.unwrap();
+    let session = login["sessionState"].as_str().unwrap();
+    let initial = parse_session(session).unwrap();
+    h.state.lock().unwrap().returned_refresh_token = "replacement".into();
+    for (status, code) in [
+        (503, "UPSTREAM_UNAVAILABLE"),
+        (429, "RATE_LIMITED"),
+        (403, "UPSTREAM_FORMAT_CHANGED"),
+    ] {
+        h.state.lock().unwrap().api_status = status;
+        let body = h.positions(session).await.unwrap();
+        assert_eq!(body.as_object().unwrap().len(), 2);
+        assert_eq!(body["collectionError"], code);
+        let renewed = parse_session(body["sessionState"].as_str().unwrap()).unwrap();
+        assert_eq!(renewed.refresh_token, "replacement");
+        assert_eq!(renewed.employee_id, initial.employee_id);
+        assert_eq!(renewed.device_id, initial.device_id);
+    }
+    h.state.lock().unwrap().api_status = 401;
+    assert_eq!(
+        h.positions(session).await.unwrap_err(),
+        (StatusCode::UNAUTHORIZED, "SESSION_EXPIRED".into())
+    );
+    h.state.lock().unwrap().api_status = 200;
+    for invalid in [String::new(), "  ".to_owned(), "x".repeat(10_000)] {
+        h.state.lock().unwrap().returned_refresh_token = invalid;
+        assert_eq!(
+            h.positions(session).await.unwrap_err(),
+            (StatusCode::BAD_GATEWAY, "UPSTREAM_FORMAT_CHANGED".into())
+        );
+    }
+}
+
+#[tokio::test]
+async fn natixis_renewal_survives_the_positions_deadline() {
+    let h = Harness::start_with(|c| c.with_positions_deadline(Duration::from_millis(300))).await;
+    let login = h.login().await.unwrap();
+    {
+        let mut st = h.state.lock().unwrap();
+        st.returned_refresh_token = "replacement".into();
+        st.fund_delay = Duration::from_secs(2);
+    }
+    let body = h
+        .positions(login["sessionState"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(body["collectionError"], "UPSTREAM_UNAVAILABLE");
+    let renewed = parse_session(body["sessionState"].as_str().unwrap()).unwrap();
+    assert_eq!(renewed.refresh_token, "replacement");
+}
+
+#[tokio::test]
 async fn refresh_token_rotation_voice_fallback_cancel_and_capacity_limit() {
     let h = Harness::start().await;
     let session = h.login().await.unwrap()["sessionState"]
@@ -2406,6 +2460,7 @@ async fn log_hygiene_never_logs_sensitive_values() {
         .with_ansi(false)
         .with_writer(writer.clone())
         .finish();
+    let _serial = crate::LOG_CAPTURE.lock().await;
     let _guard = tracing::subscriber::set_default(subscriber);
 
     let h = Harness::start().await;
@@ -2488,6 +2543,7 @@ async fn login_step_rejections_log_sanitized_error_codes() {
         .with_ansi(false)
         .with_writer(writer.clone())
         .finish();
+    let _serial = crate::LOG_CAPTURE.lock().await;
     let _guard = tracing::subscriber::set_default(subscriber);
 
     let h = Harness::start().await;

@@ -1,346 +1,203 @@
-import { useState } from 'react'
-import { Link, useLocation } from 'react-router'
-import { NativeSelect } from '@/components/shared/NativeSelect'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { DotsThree, PencilSimple, Plus, Trash, Wallet } from '@phosphor-icons/react'
-import { Card, CardContent } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Label } from '@/components/ui/label'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { NumericInput } from '@/components/shared/NumericInput'
-import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { toast } from 'sonner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Icon } from '@astryxdesign/core/Icon'
+import { List, ListItem } from '@astryxdesign/core/List'
+import { MoreMenu } from '@astryxdesign/core/MoreMenu'
+import { ProgressBar } from '@astryxdesign/core/ProgressBar'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { PencilSimple, Plus, Trash, Wallet } from '@phosphor-icons/react'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
-import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { Skeleton } from '@/components/ui/skeleton'
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import {
-  useBudgets,
-  useCategories,
-  useCreateBudget,
-  useDeleteBudget,
-  useUpdateBudget,
-} from '@/features/budget/hooks'
-import { buildBackState } from '@/lib/back-navigation'
-import { formatApiError } from '@/lib/errors'
-import { cn, formatPercent, parseAmount } from '@/lib/utils'
+import { useBudgetSettings, useBudgets, useCreateBudget, useDeleteBudget } from '@/features/budget/hooks'
 import { useMoney } from '@/hooks/use-money'
+import { extractErrorMessage } from '@/lib/errors'
+import { NEGATIVE_AMOUNT_CLASS } from '@/lib/money'
+import { formatLocalDate, getLocale, localeFromLanguage, toLocalIsoDate } from '@/lib/utils'
 import type { Budget } from '@/types/api'
-import { ColorDot } from './budget-utils'
+import { CardHeader } from '@/components/shared/CardHeader'
+import { EnvelopeForm } from './EnvelopeForm'
+import { daysLeft, sortEnvelopes } from './envelope-view'
+import { UNDO_TOAST_MS } from './operations'
+import { cycleRange, monthLabel } from './period-navigator-helpers'
 
-function EnvelopeForm({
-  open,
-  onOpenChange,
-  editing,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  editing: Budget | null
-}) {
-  const { t } = useTranslation()
-  const { data: categories } = useCategories()
-  const { data: budgets } = useBudgets()
-  const createBudget = useCreateBudget()
-  const updateBudget = useUpdateBudget()
-
-  // Lazy init keeps these correct on (re)open via the key-remount below.
-  const [categoryId, setCategoryId] = useState<number | ''>(editing?.categoryId ?? '')
-  const [limit, setLimit] = useState<string>(editing ? String(editing.monthlyLimit) : '')
-
-  // Only expense categories can hold an envelope, and (when creating) only those
-  // not already budgeted.
-  const budgetedIds = new Set((budgets ?? []).map((b) => b.categoryId))
-  const options = (categories ?? [])
-    .filter((c) => c.kind === 'EXPENSE' && !c.archived)
-    .filter((c) => (editing != null ? c.id === editing.categoryId : !budgetedIds.has(c.id)))
-
-  const pending = createBudget.isPending || updateBudget.isPending
-  const parsedLimit = parseAmount(limit)
-  const limitValid = limit.trim() !== '' && Number.isFinite(parsedLimit) && parsedLimit > 0
-  const mutationError = editing ? updateBudget.error : createBudget.error
-
-  function submit() {
-    if (categoryId === '' || !limitValid) return
-    const payload = { categoryId: Number(categoryId), monthlyLimit: parsedLimit }
-    const onDone = { onSuccess: () => onOpenChange(false) }
-    if (editing) updateBudget.mutate({ id: editing.id, data: payload }, onDone)
-    else createBudget.mutate(payload, onDone)
-  }
-
+/** A name and what goes with it at the end of the line, which keeps to one line. */
+function SplitLine({ start, end }: { start: ReactNode; end: ReactNode }) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="sm" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>
-            {editing ? t('budget.envelope.edit') : t('budget.envelope.add')}
-          </DialogTitle>
-        </DialogHeader>
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="env-cat">{t('budget.envelope.category')}</Label>
-            <NativeSelect
-              id="env-cat"
-              value={categoryId}
-              disabled={editing != null}
-              onChange={(e) => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
-              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm disabled:opacity-60"
-            >
-              <option value="">{t('budget.envelope.selectCategory')}</option>
-              {options.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </NativeSelect>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="env-limit">{t('budget.envelope.monthlyLimit')}</Label>
-            <NumericInput
-              id="env-limit"
-              value={limit}
-              onChange={(e) => setLimit(e.target.value)}
-              placeholder="400"
-            />
-          </div>
-          {mutationError && (
-            <p role="alert" className="text-sm text-destructive">
-              {formatApiError(mutationError, t, 'common.error')}
-            </p>
-          )}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
-            {t('common.cancel')}
-          </Button>
-          <Button onClick={submit} disabled={pending || categoryId === '' || !limitValid}>
-            {pending ? t('common.loading') : t('common.save')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <span className="flex items-baseline justify-between gap-3">
+      <span className="min-w-0">{start}</span>
+      <span className="shrink-0 text-right">{end}</span>
+    </span>
   )
 }
 
-function EnvelopeRow({
-  budget,
-  onEdit,
-  onDelete,
-}: {
-  budget: Budget
-  onEdit: () => void
-  onDelete: () => void
-}) {
+/**
+ * One envelope: its category, what is left or by how much it is overspent, a bar green while it
+ * holds and red once overspent, then what was spent of the cap. The row opens the category's
+ * spending; its menu edits or deletes the envelope.
+ */
+function EnvelopeRow({ budget, onEdit, onDelete }: { budget: Budget; onEdit: () => void; onDelete: () => void }) {
   const { t } = useTranslation()
-  const location = useLocation()
   const money = useMoney()
-  const pct = Math.min(budget.percent, 100)
-  const percent = formatPercent(budget.percent, { fractionDigits: 0 })
-  const barTone = budget.overBudget
-    ? 'bg-destructive'
-    : budget.percent >= 80
-      ? 'bg-foreground/75'
-      : 'bg-primary'
+  const status = budget.overBudget
+    ? t('budget.envelope.over', { amount: money.amount(Math.abs(budget.remaining)) })
+    : t('budget.envelope.left', { amount: money.amount(Math.max(budget.remaining, 0)) })
+  const spentOfLimit = t('budget.envelope.spentOfLimit', { spent: money.amount(budget.spent), limit: money.amount(budget.monthlyLimit) })
 
   return (
-    <Card className="relative py-3.5 transition-colors hover:border-foreground/20 hover:bg-muted/20">
-      <CardContent className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <ColorDot color={budget.categoryColor} className="size-2.5 shrink-0 rounded-full" />
-            <Link
-              to={`/budget/spending/${budget.categoryId}`}
-              state={buildBackState(location)}
-              className="truncate text-sm font-medium text-foreground after:absolute after:inset-0 after:rounded-xl"
-            >
-              {budget.categoryName}
-            </Link>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span
-              className={cn(
-                'text-sm tabular-nums',
-                budget.overBudget ? 'font-medium text-destructive' : 'text-muted-foreground',
-              )}
-            >
-              {t(budget.overBudget ? 'budget.envelope.overspent' : 'budget.envelope.remaining', {
-                amount: money.amount(Math.abs(budget.remaining)),
-                percent,
-              })}
-            </span>
-            <div className="relative z-10 -mr-1.5 shrink-0">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="text-muted-foreground hover:text-foreground"
-                    aria-label={t('common.actionsFor', { name: budget.categoryName })}
-                  >
-                    <DotsThree className="size-4" aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={onEdit}>
-                    <PencilSimple className="size-4" aria-hidden="true" />
-                    {t('common.edit')}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="destructive" onSelect={onDelete}>
-                    <Trash className="size-4" aria-hidden="true" />
-                    {t('common.delete')}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          </div>
-        </div>
-
-        <div
-          className="h-2 w-full overflow-hidden rounded-full bg-muted"
-          role="progressbar"
-          aria-label={budget.categoryName}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pct}
-          aria-valuetext={percent}
-        >
-          <div
-            className={`h-full rounded-full transition-all ${barTone}`}
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-2 text-sm">
-          <span className="text-muted-foreground tabular-nums">
-            <CurrencyDisplay value={budget.spent} className="text-foreground" /> / <CurrencyDisplay value={budget.monthlyLimit} className="text-foreground" />
+    <ListItem
+      align="first-line"
+      href={`/budget/spending/${budget.categoryId}`}
+      label={
+        <SplitLine
+          start={<Text weight="medium" maxLines={2}>{budget.categoryName}</Text>}
+          end={
+            <Text weight="semibold" hasTabularNumbers className={budget.overBudget ? NEGATIVE_AMOUNT_CLASS : undefined}>
+              {status}
+            </Text>
+          }
+        />
+      }
+      description={
+        <span className="mt-2 flex flex-col gap-1.5">
+          {/* Hidden from screen readers: the row is one link, named by its words, which already
+              say where the envelope stands; the bar would read its name and status a second time. */}
+          <span aria-hidden="true">
+            <ProgressBar
+              label={budget.categoryName}
+              isLabelHidden
+              value={Math.min(budget.percent, 100)}
+              variant={budget.overBudget ? 'error' : 'accent'}
+            />
           </span>
-          {budget.rollup && (
-            <Badge variant="secondary" className="shrink-0 text-xs font-normal">
-              {t('budget.envelope.includesSubcategories')}
-            </Badge>
-          )}
-        </div>
-      </CardContent>
-    </Card>
+          {/* What was spent of the cap, and what the cap counts, at either end of the line: joined
+              by « · », the two read as one run. */}
+          <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <Text type="supporting" color="secondary" hasTabularNumbers>{spentOfLimit}</Text>
+            {budget.rollup && (
+              // Whole: "Sous-" alone at a line's end reads as a word cut short.
+              <Text type="supporting" color="secondary" className="whitespace-nowrap">{t('budget.envelope.includesSubcategories')}</Text>
+            )}
+          </span>
+        </span>
+      }
+      endContent={
+        <MoreMenu
+          label={t('common.actionsFor', { name: budget.categoryName })}
+          items={[
+            { label: t('common.edit'), icon: <Icon icon={PencilSimple} />, onClick: onEdit },
+            { type: 'divider' as const },
+            { label: t('common.delete'), icon: <Icon icon={Trash} />, variant: 'destructive' as const, onClick: onDelete },
+          ]}
+          size="sm"
+          alignment="end"
+          presentation="adaptive"
+        />
+      }
+    />
   )
 }
 
+/**
+ * `/budget/envelopes`: a cap per expense category, scored against the cycle under way. The month
+ * heads the page, since the envelopes count that cycle and no other; the most used ones come first.
+ */
 export function EnvelopesTab() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const money = useMoney()
+  const locale = localeFromLanguage(i18n?.resolvedLanguage ?? i18n?.language ?? getLocale())
   const { data: budgets, isLoading, isError, refetch } = useBudgets()
+  const { data: settings } = useBudgetSettings()
+  const createBudget = useCreateBudget()
   const deleteBudget = useDeleteBudget()
+  const [form, setForm] = useState<{ open: boolean; editing: Budget | null }>({ open: false, editing: null })
+  const today = toLocalIsoDate()
 
-  const [formOpen, setFormOpen] = useState(false)
-  const [editing, setEditing] = useState<Budget | null>(null)
-  const [deleting, setDeleting] = useState<Budget | null>(null)
-  const [deleteError, setDeleteError] = useState<string | null>(null)
-  // Remount the form on each open/target change so its local state re-initialises.
-  const [formKey, setFormKey] = useState(0)
+  // The server's cycle when an envelope carries it, else the same cut from the settings: the page
+  // names its month even before the first envelope.
+  const cycle = budgets?.[0]
+    ? { from: budgets[0].cycleStart, to: budgets[0].cycleEnd }
+    : settings
+      ? cycleRange(today, settings.cycleStartDay)
+      : null
+  const spent = (budgets ?? []).reduce((sum, b) => sum + b.spent, 0)
+  const limit = (budgets ?? []).reduce((sum, b) => sum + b.monthlyLimit, 0)
 
-  function openAdd() {
-    setEditing(null)
-    setFormKey((k) => k + 1)
-    setFormOpen(true)
-  }
-  function openEdit(b: Budget) {
-    setEditing(b)
-    setFormKey((k) => k + 1)
-    setFormOpen(true)
-  }
+  // Deleting is a gesture easily undone: the envelope goes at once, and Undo creates it again with
+  // the same cap. Its spending is read from the operations, so nothing is lost meanwhile.
+  const remove = (budget: Budget) =>
+    deleteBudget.mutateAsync(budget.id).then(
+      () =>
+        toast.success(t('budget.envelope.deleted', { name: budget.categoryName }), {
+          duration: UNDO_TOAST_MS,
+          action: {
+            label: t('common.undo'),
+            onClick: () =>
+              void createBudget
+                .mutateAsync({ categoryId: budget.categoryId, monthlyLimit: budget.monthlyLimit })
+                .catch((err: unknown) => toast.error(extractErrorMessage(err, t('common.error')))),
+          },
+        }),
+      (err: unknown) => toast.error(extractErrorMessage(err, t('common.error'))),
+    )
 
-  async function handleConfirmDelete() {
-    if (!deleting) return
-    setDeleteError(null)
-    try {
-      await deleteBudget.mutateAsync(deleting.id)
-      setDeleting(null)
-    } catch (err) {
-      setDeleteError(formatApiError(err, t))
-    }
-  }
+  const hint = cycle
+    ? [
+        t('budget.envelope.daysLeft', { count: daysLeft(today, cycle.to), date: formatLocalDate(cycle.to, locale) }),
+        budgets && budgets.length > 0
+          ? t('budget.envelope.summary', { spent: money.amount(spent), limit: money.amount(limit) })
+          : null,
+      ].filter(Boolean).join(' ')
+    : undefined
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-base font-semibold text-foreground">{t('budget.tab.envelopes')}</h2>
-        <Button size="sm" onClick={openAdd}>
-          <Plus className="size-4" />
-          {t('budget.envelope.add')}
-        </Button>
-      </div>
+    <Card padding={5}>
+      <CardHeader
+        title={cycle ? monthLabel(cycle.from, locale) : t('budget.tab.envelopes')}
+        hint={hint}
+        actions={
+          <Button
+            label={t('budget.envelope.add')}
+            icon={<Icon icon={Plus} />}
+            variant="primary"
+            onClick={() => setForm({ open: true, editing: null })}
+          />
+        }
+      />
 
-      {isError && <ErrorState message={t('budget.envelope.error')} onRetry={() => refetch()} />}
-
-      {isLoading && (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <Skeleton className="h-24 w-full rounded-xl" />
-          <Skeleton className="h-24 w-full rounded-xl" />
-        </div>
-      )}
-
+      {isLoading && <Skeleton height={200} />}
+      {!isLoading && isError && <ErrorState message={t('budget.envelope.error')} onRetry={() => void refetch()} />}
       {budgets && budgets.length === 0 && (
-        <Card>
-          <CardContent>
-            <EmptyState
-              className="py-8"
-              icon={<Wallet className="size-10" />}
-              title={t('budget.envelope.empty')}
-              description={t('budget.envelope.emptyHint')}
-            />
-          </CardContent>
-        </Card>
+        <EmptyState
+          className="py-8"
+          icon={<Wallet className="size-8" />}
+          title={t('budget.envelope.empty')}
+          description={t('budget.envelope.emptyHint')}
+        />
       )}
-
       {budgets && budgets.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {budgets.map((b) => (
+        <List edge="outset" hasDividers className="picsou-list-ends-card">
+          {sortEnvelopes(budgets).map((b) => (
             <EnvelopeRow
               key={b.id}
               budget={b}
-              onEdit={() => openEdit(b)}
-              onDelete={() => {
-                setDeleteError(null)
-                setDeleting(b)
-              }}
+              onEdit={() => setForm({ open: true, editing: b })}
+              onDelete={() => void remove(b)}
             />
           ))}
-        </div>
+        </List>
       )}
 
+      {/* The list owns the dialog: an Astryx dialog draws where it is mounted, and a row's menu
+          closes as the dialog opens. */}
       <EnvelopeForm
-        key={formKey}
-        open={formOpen}
-        onOpenChange={setFormOpen}
-        editing={editing}
+        open={form.open}
+        onOpenChange={(open) => setForm((f) => ({ ...f, open }))}
+        editing={form.editing}
       />
-
-      <ConfirmDialog
-        open={deleting != null}
-        onOpenChange={(o) => {
-          if (!o && !deleteBudget.isPending) {
-            setDeleting(null)
-            setDeleteError(null)
-          }
-        }}
-        title={t('budget.envelope.deleteTitle')}
-        description={t('budget.envelope.deleteDescription', { name: deleting?.categoryName ?? '' })}
-        variant="destructive"
-        loading={deleteBudget.isPending}
-        error={deleteError ?? undefined}
-        onConfirm={() => void handleConfirmDelete()}
-      />
-    </div>
+    </Card>
   )
 }

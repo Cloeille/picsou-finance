@@ -31,11 +31,15 @@ vi.mock('@/features/accounts/hooks', () => ({
   useDeleteHolding: () => idle,
   useUpdateHolding: () => idle,
   useImportTRTransactions: () => idle,
+  useRealEstateSummary: () => ({ data: undefined }),
+  useLoanSummary: () => ({ data: undefined, isLoading: false }),
 }))
-vi.mock('@/components/accounts/PinToDashboardButton', () => ({ PinToDashboardButton: () => null }))
+vi.mock('@/components/accounts/usePinToDashboardItem', () => ({
+  usePinToDashboardItem: () => ({ label: 'pin-to-home', onClick: () => {} }),
+}))
 vi.mock('@/features/budget/hooks', () => ({
   useCategories: () => ({ data: [] }),
-  useCategorize: () => idle,
+  useCategorizeMany: () => idle,
   useMerchantLogoUrl: () => () => null,
 }))
 vi.mock('@/features/history/hooks', () => ({ useHistory: () => ({ data: undefined }) }))

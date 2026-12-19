@@ -107,7 +107,7 @@ describe('startBootPrefetch', () => {
     startBootPrefetch(queryClient, { pathname: '/', search: '' }, preloadDashboard, prefetchRoutePath)
     startBootPrefetch(
       queryClient,
-      { pathname: '/budget/spending', search: '' },
+      { pathname: '/budget/transactions', search: '' },
       preloadDashboard,
       prefetchRoutePath,
     )
@@ -132,7 +132,7 @@ describe('startBootPrefetch', () => {
 
     startBootPrefetch(
       queryClient,
-      { pathname: '/budget/spending', search: '' },
+      { pathname: '/budget/transactions', search: '' },
       preloadDashboard,
       prefetchRoutePath,
     )
@@ -141,7 +141,7 @@ describe('startBootPrefetch', () => {
       expect(queryClient.getQueryData(SETUP_STATUS_KEY)).toBeDefined()
     })
     expect(preloadDashboard).not.toHaveBeenCalled()
-    expect(prefetchRoutePath).toHaveBeenCalledWith('/budget/spending')
+    expect(prefetchRoutePath).toHaveBeenCalledWith('/budget/transactions')
   })
 
   it('evicts cached transient errors on both setup/status and sessionProbe, without calling desktopAutologin on 503', async () => {

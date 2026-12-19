@@ -26,7 +26,7 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 from fastapi import HTTPException
-from picsou_sidecar import configure_logging, create_app
+from picsou_sidecar import configure_logging, create_app, upstream_unavailable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from playwright.async_api import (
     Browser,
@@ -560,7 +560,8 @@ async def _get_json(
                         let body = null;
                         try { body = await response.json(); } catch (e) { body = null; }
                         if (controller.signal.aborted) return {status: null, body: null, timedOut: true};
-                        return {status: response.status, body};
+                        return {status: response.status, body,
+                            hasRetryAfter: response.type === 'basic' ? response.headers.has('retry-after') : null};
                     } catch (e) {
                         if (controller.signal.aborted) return {status: null, body: null, timedOut: true};
                         throw e;
@@ -589,7 +590,7 @@ async def _get_json(
     if status is None or not 200 <= status < 300:
         log.warning("CORUM request failed (status=%s)", status)
         if status == 429 or (status is not None and status >= 500):
-            raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+            raise upstream_unavailable(status, has_retry_after=result.get("hasRetryAfter"))
         # A 404/400 means the endpoint moved or the query contract changed.
         # Calling that "incomplete portfolio" points the operator at the wrong
         # cause.

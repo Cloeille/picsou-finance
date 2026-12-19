@@ -1,6 +1,6 @@
 # Feature: Account Visibility (hidden accounts)
 
-> Last updated: 2026-11-27
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -71,19 +71,25 @@ filtering):
   saves, and returns the updated `AccountResponse`. Same small-dedicated-endpoint pattern as
   `/real-estate` and `/debt` on `AccountController`.
 
-### Frontend — `/sync` "Comptes" tab
+### Frontend — the "Shown accounts" page (`/sync?tab=visibility`)
 
-`AccountsVisibilityTab.tsx`, wired into `SyncPage.tsx` as a new `TabsTrigger`/`TabsContent` pair
-(`value="visibility"`, label `sync.visibility.title`). It:
+`AccountsVisibilityTab.tsx`, one of the connections page's connector pages (label
+`sync.visibility.title`). In `CONNECTOR_CATALOG` it is the only entry of the `yourAccounts`
+group, which closes the connections list: it manages accounts already there rather than adding
+any. It:
 
 1. Fetches every account via `useAllAccounts()` (`GET /accounts?includeHidden=true`).
 2. Groups them with `useAccountTree()` (`features/accounts/hooks.ts`) into wallet/pocket pairs
    plus standalone accounts, then re-groups by `account.provider` (falling back to
    `sync.visibility.manualGroup` for manual accounts) so the tab reads
-   **provider → wallet → pockets**, one `Card` per provider.
-3. Renders one `VisibilityRow` per account: name, muted balance (`CurrencyDisplay`), and a shadcn
-   `Switch` (`checked={!account.hidden}`, indented for pockets). Toggling calls
-   `useToggleAccountVisibility()`.
+   **provider → wallet → pockets**, one card per provider with the provider as its heading.
+3. Renders one list row per account: name, balance in the account's own currency, and an Astryx
+   `Switch` (on when `!account.hidden`; a pocket is set in under its wallet). Toggling calls
+   `useToggleAccountVisibility()`. The switch moves at once and holds the asked-for value until
+   the list catches up, as the last step of adding a bank does (`ChooseAccounts`); a failed save
+   puts it back and shows the error in a notice. With no account at all, the page says so.
+
+The page is as wide as the connectors' sign-in panels (`max-w-2xl`).
 
 `useAccountTree` was extracted out of `AccountsPage.tsx` into the shared
 `features/accounts/hooks.ts` specifically so `/accounts` and the visibility tab can't drift apart
@@ -109,7 +115,7 @@ categorization queue leave hidden accounts out).
   `backend-rs/src/wealth/savings/mod.rs`,
   `FamilyViewService.java` — hidden-excluding call sites
 - `frontend/src/features/accounts/hooks.ts` — `useAccountTree`, `useAllAccounts`, `useToggleAccountVisibility`
-- `frontend/src/pages/sync/AccountsVisibilityTab.tsx` — the "Comptes" tab UI
+- `frontend/src/pages/sync/AccountsVisibilityTab.tsx` — the "Shown accounts" page
 - `frontend/src/pages/sync/SyncPage.tsx` — tab wiring
 
 ## Technical choices
@@ -150,8 +156,9 @@ categorization queue leave hidden accounts out).
   - `setHidden_persistsFlag_forOwnedAccount()`
   - `setHidden_throws_whenAccountNotOwnedByMember()`
 
-No frontend test exists yet for `AccountsVisibilityTab.tsx` or the visibility-related hooks
-(`useAllAccounts`, `useToggleAccountVisibility`, `useAccountTree`).
+- `AccountsVisibilityTab.test.tsx` (frontend) -- grouping by provider with a pocket under its
+  wallet, a switch that moves before the save answers, and one that moves back with a notice
+  when the save fails
 
 ## Links
 

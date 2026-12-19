@@ -101,7 +101,8 @@ describe('BoursoTab', () => {
     fireEvent.click(await screen.findByText('sync.bourso.browserPair.open'))
     const input = screen.getByLabelText('sync.bourso.browserPair.code')
     fireEvent.change(input, { target: { value: '123456' } })
-    expect(screen.getByText('sync.bourso.browserPair.submit')).toBeDisabled()
+    fireEvent.click(screen.getByText('sync.bourso.browserPair.submit'))
+    expect(apiPost).not.toHaveBeenCalled()
     fireEvent.change(input, { target: { value: 'A0123456789B01234567' } })
     fireEvent.click(screen.getByText('sync.bourso.browserPair.submit'))
     expect(await screen.findByText('sync.bourso.queued')).toBeInTheDocument()
@@ -220,6 +221,30 @@ describe('BoursoTab', () => {
     expect(screen.queryByText('raw upstream detail')).not.toBeInTheDocument()
   })
 
+  it('reports an internal sign-in error without claiming an import failed', async () => {
+    apiPost.mockRejectedValueOnce({
+      response: { status: 500, data: { code: 'INTERNAL_ERROR' } },
+    })
+
+    renderTab()
+    await signIn()
+
+    expect(await screen.findByText('common.errors.serverError')).toBeInTheDocument()
+    expect(screen.queryByText('sync.failure.internal')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('sync.failure.code'))
+    expect(screen.getByText('INTERNAL_ERROR')).toBeInTheDocument()
+  })
+
+  it('keeps the import message for an internal failure in a background job', async () => {
+    apiGet.mockResolvedValue({
+      data: { ...DISCONNECTED, isActive: true, syncStatus: 'FAILED', lastSyncError: 'INTERNAL_ERROR' },
+    })
+
+    renderTab()
+
+    expect(await screen.findByText('sync.failure.internal')).toBeInTheDocument()
+  })
+
   it('reports a failed background sync from the polled status alone', async () => {
     apiGet.mockResolvedValue({
       data: {
@@ -262,7 +287,7 @@ describe('BoursoTab', () => {
 
     fireEvent.click(await screen.findByText('sync.bourso.clearSession'))
     expect(apiDelete).not.toHaveBeenCalled()
-    const dialog = screen.getByRole('dialog')
+    const dialog = screen.getByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'sync.bourso.clearSession' }))
 
     await vi.waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/bourso/session'))

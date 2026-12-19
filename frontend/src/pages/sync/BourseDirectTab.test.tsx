@@ -230,7 +230,7 @@ describe("BourseDirectTab authentication flow", () => {
 
     expect(
       await screen.findByRole("button", { name: "sync.bourseDirect.syncing" })
-    ).toBeDisabled()
+    ).toHaveAttribute('aria-disabled', 'true')
     rejectSync({})
     expect(
       await screen.findByText("sync.bourseDirect.errors.serverError")

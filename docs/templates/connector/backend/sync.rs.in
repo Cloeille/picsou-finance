@@ -1,0 +1,29 @@
+//! Strict, non-rotating list of EUR employee savings plans.
+use std::time::Duration;
+
+use crate::connectors::sidecar::SyncTemplate;
+use crate::connectors::sidecar::plans::PlanRules;
+use crate::connectors::sidecar::savings::SavingsImport;
+use crate::ledger::sidecar::SidecarBank;
+
+pub fn template() -> SyncTemplate<SavingsImport> {
+    SavingsImport {
+        bank: SidecarBank::@type@,
+        provider: "@label@",
+        color: "#3d7665",
+        timeout: Duration::from_secs(90),
+        // The bank must explicitly support repeated reads before this can change.
+        repeatable: false,
+        rules: PlanRules {
+            label: "@label@",
+            default_name: "@label@",
+            plan_word: "savings plan",
+            external_id_prefix: "@key@_",
+            fund_code_prefix: None,
+            drops_empty_merged_lines: true,
+            allows_no_plan: false,
+            hashes_label_fallback: true,
+        },
+    }
+    .template()
+}

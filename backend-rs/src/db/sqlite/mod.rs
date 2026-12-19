@@ -1069,8 +1069,10 @@ fn query_rows(
     while let Some(row) = raw_rows.next().map_err(error::rusqlite_to_sqlx)? {
         let mut values = Vec::with_capacity(col_count);
         for (idx, scale) in col_scales.iter().enumerate() {
-            let val_ref = row.get_ref(idx).map_err(error::rusqlite_to_sqlx)?;
-            let mut val = SqliteValue::from(val_ref);
+            // Let the driver report malformed TEXT as a conversion error.
+            let mut val = row
+                .get::<_, SqliteValue>(idx)
+                .map_err(error::rusqlite_to_sqlx)?;
             if let Some(s) = *scale {
                 match &val {
                     SqliteValue::Text(raw) => {
@@ -1113,6 +1115,9 @@ fn execute_stmt(conn: &Connection, sql: &str, params: &[SqliteValue]) -> Result<
 }
 
 /// Registers the `now()` SQLite scalar UDF returning an RFC 3339 UTC microsecond timestamp string.
+// Application SQL binds the app clock (see db/clock_guard.rs). This UDF only serves migration
+// `DEFAULT now()`, Flyway and writes outside the application, so it keeps the system clock.
+#[allow(clippy::disallowed_methods)]
 pub fn register_now_function(conn: &Connection) -> rusqlite::Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_INNOCUOUS;
     conn.create_scalar_function("now", 0, flags, |_ctx| {
@@ -1140,7 +1145,7 @@ fn eval_pg_extrema(
 ) -> rusqlite::Result<SqliteValue> {
     let mut best: Option<SqliteValue> = None;
     for i in 0..ctx.len() {
-        let val = SqliteValue::from(ctx.get_raw(i));
+        let val = ctx.get::<SqliteValue>(i)?;
         if matches!(val, SqliteValue::Null) {
             continue;
         }
@@ -1208,7 +1213,7 @@ fn eval_unicode_case(
     ctx: &rusqlite::functions::Context<'_>,
     to_upper: bool,
 ) -> rusqlite::Result<SqliteValue> {
-    let text = match SqliteValue::from(ctx.get_raw(0)) {
+    let text = match ctx.get::<SqliteValue>(0)? {
         SqliteValue::Null => return Ok(SqliteValue::Null),
         SqliteValue::Text(s) => s,
         SqliteValue::Integer(n) => n.to_string(),

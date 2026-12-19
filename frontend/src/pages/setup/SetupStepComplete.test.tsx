@@ -144,12 +144,20 @@ describe('SetupStepComplete', () => {
     expect(useAuthStore.getState().user).toEqual(USER)
   })
 
-  it('falls back to the login page without probing when /complete fails otherwise', async () => {
-    setup.complete.mockRejectedValue({ response: { status: 500 } })
+  it('says why /complete failed, without probing, and finishes on a retry', async () => {
+    setup.complete.mockRejectedValueOnce({ response: { status: 500 } }).mockResolvedValueOnce(undefined)
+    auth.refresh.mockResolvedValue(USER)
     renderDone()
 
-    expect(await screen.findByRole('button', { name: en.setup.complete.loginFallback })).toBeInTheDocument()
+    expect(await screen.findByText(en.setup.complete.failed)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: en.setup.complete.loginFallback })).not.toBeInTheDocument()
     expect(auth.refresh).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: en.common.retry }))
+
+    expect(await screen.findByRole('button', { name: en.setup.complete.cta })).toBeInTheDocument()
+    expect(setup.complete).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('button', { name: en.common.retry })).not.toBeInTheDocument()
   })
 
   it('falls back to the login page when there is no session to probe', async () => {

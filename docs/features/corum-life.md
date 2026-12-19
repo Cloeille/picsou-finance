@@ -1,6 +1,6 @@
 # Feature: CORUM Life (assurance-vie) sync
 
-> Last updated: 2026-11-05
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -321,8 +321,9 @@ After a successful sync, `CorumPanel` shows:
 - `ScpiSyncSummary` for the funds. It gets `hideWhenEmpty` when the run wrote a Life account or
   left one `AMBIGUOUS`, and while the accounts query is pending, so a Life-only login never shows
   the "no fund found" warning, not even for a moment. A failed accounts query does not hide it.
-- `CorumLifeSyncSummary`: the Life accounts of the run with their balance, and an amber
-  `sync.corum.life.ambiguous` line when `lifeAmbiguousCount > 0`, never a success line for them.
+- `CorumLifeSyncSummary`: the Life accounts of the run with their balance, and a grey
+  `sync.corum.life.ambiguous` line when `lifeAmbiguousCount > 0`, never a success line for them
+  (emerald is the only saturated colour of the chrome, DESIGN.md's One Voice rule).
 
 `lifeRun` selects accounts that are `ASSURANCE_VIE`, provider `CORUM`, not manual, and whose
 `lastSyncedAt` equals the session's `lastSyncCompletedAt`. `CorumPanel` and `CorumLifeSyncSummary`

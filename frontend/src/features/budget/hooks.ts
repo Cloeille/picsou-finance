@@ -70,9 +70,13 @@ export function useArchiveCategory() {
 }
 
 export function useUnarchiveCategory() {
+  const queryClient = useQueryClient()
+  // The mirror of archiving, which Undo runs right after it: every view archiving refreshed has
+  // to show the category again.
   return useInvalidatingMutation({
     mutationFn: (id: number) => budgetApi.unarchiveCategory(id),
-    invalidates: [['budget', 'categories']],
+    onSuccess: () => invalidateAccountTransactions(queryClient),
+    invalidates: [ROOT],
     awaitRefresh: true,
   })
 }
@@ -147,9 +151,32 @@ export function useCategorize() {
   return useInvalidatingMutation({
     mutationFn: ({ id, data }: { id: number; data: CategorizeRequest }) =>
       budgetApi.categorize(id, data),
-    // Categorizing a transaction moves money into envelopes/cashflow, may learn a rule,
-    // and updates the category badges shown in cached account transaction ledgers.
+    // This covers the rule list, budget totals and transaction badges on every page.
+    // A second invalidation in the caller would restart the active requests.
     onSuccess: () => {
+      void invalidateAccountTransactions(queryClient)
+    },
+    invalidates: [ROOT, ['dashboard']],
+  })
+}
+
+/**
+ * Files several operations at once, or puts them back with `categoryId: null`: the Operations
+ * table's own changes, its bulk action and every undo. The batch refreshes once, and does so even
+ * when one request failed, since the others may have gone through before it.
+ */
+export function useCategorizeMany() {
+  const queryClient = useQueryClient()
+  return useInvalidatingMutation({
+    mutationFn: async (items: readonly { id: number; categoryId: number | null }[]) => {
+      const results = await Promise.allSettled(
+        items.map((item) => budgetApi.categorize(item.id, { categoryId: item.categoryId, createRule: false })),
+      )
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+      if (failed) throw failed.reason
+    },
+    when: 'settled',
+    onSettled: () => {
       void invalidateAccountTransactions(queryClient)
     },
     invalidates: [ROOT, ['dashboard']],
@@ -288,7 +315,11 @@ export function useCategoryDetail(categoryId: number, period: CashflowPeriod, an
     queryKey: ['budget', 'spending', 'category', categoryId, period, anchor ?? 'now'],
     queryFn: () => budgetApi.getCategoryDetail(categoryId, period, anchor),
     staleTime: QUERY_STALE_TIMES.budget,
-    placeholderData: keepPreviousData,
+    // Another period of the same category stays on screen while the new one loads, so the period
+    // controls do not jump. Another category does not: a sub-category opened from its parent
+    // would show the parent's name and amount until it loaded.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[3] === categoryId ? previous : undefined,
     enabled: Number.isFinite(categoryId) && categoryId > 0,
   })
 }
@@ -311,6 +342,7 @@ export function useRecurringCalendar(horizonDays = 60) {
   })
 }
 
+// Every series mutation can change both the list and the calendar projected from it.
 function useRecurringMutation<TArgs>(fn: (args: TArgs) => Promise<unknown>) {
   return useInvalidatingMutation({
     mutationFn: fn,
@@ -320,6 +352,11 @@ function useRecurringMutation<TArgs>(fn: (args: TArgs) => Promise<unknown>) {
 
 export function useCreateRecurring() {
   return useRecurringMutation((data: RecurringSeriesRequest) => budgetApi.createRecurring(data))
+}
+
+export function useUpdateRecurring() {
+  return useRecurringMutation(({ id, data }: { id: number; data: RecurringSeriesRequest }) =>
+    budgetApi.updateRecurring(id, data))
 }
 
 export function useConfirmRecurring() {
@@ -338,24 +375,18 @@ export function useDetectRecurring() {
   return useInvalidatingMutation({
     // No variables: detection scans existing transactions and upserts SUGGESTED series.
     mutationFn: () => budgetApi.detectRecurring(),
-    invalidates: [['budget', 'recurring'], ['budget', 'calendar'], ['budget', 'activity']],
+    invalidates: [['budget', 'recurring'], ['budget', 'calendar']],
   })
 }
 
-/** The "what changed" activity feed (silent auto-confirms + price steps), newest first. */
-export function useRecurringActivity() {
-  return useQuery({
-    queryKey: ['budget', 'activity'],
-    queryFn: budgetApi.getRecurringActivity,
-    staleTime: QUERY_STALE_TIMES.budget,
-  })
-}
-
-/** Reverse a feed entry (acknowledge a price step or reject a silent auto-confirm). */
+/**
+ * Acknowledge a series' price step (the new amount stays), or reject a silent auto-confirm. The
+ * page uses the first; the backend picks by the series' state.
+ */
 export function useUndoRecurring() {
   return useInvalidatingMutation({
     mutationFn: (id: number) => budgetApi.undoRecurring(id),
-    invalidates: [['budget', 'recurring'], ['budget', 'calendar'], ['budget', 'activity']],
+    invalidates: [['budget', 'recurring'], ['budget', 'calendar']],
   })
 }
 
@@ -368,6 +399,8 @@ export function useTransactions(params: {
   return useQuery({
     queryKey: ['budget', 'transactions', params],
     queryFn: () => budgetApi.searchTransactions(params.from, params.to, params.accountId, params.categoryId),
+    // The Operations tab knows its range only once the member's cycle start day has loaded.
+    enabled: params.from !== '' && params.to !== '',
     staleTime: QUERY_STALE_TIMES.budget,
   })
 }

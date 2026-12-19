@@ -59,6 +59,7 @@ class StubResponse:
     def __init__(self, text: str, status_code: int = 200) -> None:
         self.text = text
         self.status_code = status_code
+        self.headers: dict[str, str] = {}
 
 
 class StubClient:
@@ -341,6 +342,18 @@ class RouteContract(unittest.TestCase):
 
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response.json()["detail"], "UPSTREAM_UNAVAILABLE")
+        self.assertEqual(response.headers["X-Picsou-Upstream-Transient"], "1")
+
+    def test_a_rate_limit_or_retry_after_never_invites_an_immediate_retry(self):
+        for status, headers in [(429, {}), (503, {"retry-after": "120"})]:
+            with self.subTest(status=status):
+                failure = StubResponse("", status)
+                failure.headers = headers
+                self._stub(logged_in_responses(**{service.PORTFOLIO_PATH: failure}))
+                response = self.client.post("/positions", json={"sessionState": FAKE_SESSION})
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(response.json(), {"detail": "UPSTREAM_UNAVAILABLE"})
+                self.assertNotIn("X-Picsou-Upstream-Transient", response.headers)
 
     def test_incomplete_portfolio_is_refused(self):
         stub = StubClient(

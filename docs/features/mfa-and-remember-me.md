@@ -1,6 +1,6 @@
 # Feature: 2FA (TOTP) and Remember Me
 
-> Last updated: 2026-11-30 (MFA challenge `tv`/activation enforcement and per-user MFA/password rate limits; persistent-token secret verification across trusted-device, logout, SSO, and session checks)
+> Last updated: 2026-12-17
 > Status: ✅ Implemented (2026-04-26)
 >
 > Implementation notes vs. original design:
@@ -8,6 +8,7 @@
 > - `MfaController.regenerate` accepts only TOTP, not recovery codes (rejects `isRecoveryCode=true`) — extra paranoia: don't let one stolen recovery code mint a fresh batch of ten.
 > - `FamilyMemberResponse` was extended with `mfaEnabled: boolean` so the admin Members list can show a "2FA on" badge and gate the Reset 2FA button without an extra round-trip.
 > - Settings UI: `pages/settings/security/` (`SecuritySection`, `MfaEnrollDialog`, `MfaDisableDialog`, `RecoveryCodesDialog`, `RecoveryCodesView`, `SessionsList`) — split out of the design's flat `features/mfa/` proposal because the dialogs are tightly coupled to the settings page layout.
+> - Each opening starts a fresh form. Reopening during the closing animation cannot restore a previous password, enrollment secret or set of recovery codes.
 > - `MfaChallengePage` lives under `<PublicOnly>` (not anonymous-permitted): the user is mid-login (no `access_token`), so `RequireAuth` would loop.
 
 ## Context
@@ -315,44 +316,39 @@ CREATE INDEX idx_persistent_session_series ON persistent_session(series_id);
 
 **Settings → Security section:**
 
-```
-┌─ Sécurité ─────────────────────────────────────┐
-│ Authentification à deux facteurs                │
-│   ○ Désactivée  [ Activer la 2FA ]              │
-│   ● Activée depuis le 26 avril 2026             │
-│      • 8 codes de secours restants              │
-│      [ Régénérer les codes ]                    │
-│      [ Désactiver la 2FA ]                      │
-│                                                  │
-│ Appareils connectés                             │
-│ ┌──────────────────────────────────────────┐   │
-│ │ 💻 Firefox · macOS · 192.168.1.•         │   │
-│ │ 🔒 De confiance · vu il y a 2 min        │   │
-│ │                            [ Révoquer ]   │   │
-│ ├──────────────────────────────────────────┤   │
-│ │ 📱 Safari · iOS · 192.168.1.•            │   │
-│ │ vu il y a 3 jours                         │   │
-│ │                            [ Révoquer ]   │   │
-│ └──────────────────────────────────────────┘   │
-│                                                  │
-│ [ Révoquer toutes les autres sessions ]         │
-└──────────────────────────────────────────────────┘
-```
+- A card « Double authentification »: its state as a badge, the recovery codes left, and one
+  button, « Activer la double authentification » when it is off; « Nouveaux codes de
+  récupération » and « Désactiver la double authentification » when it is on.
+- A card « Appareils connectés »: one row per device kept signed in (browser and system, the
+  start of its IP address, its last use), « Cet appareil » and « Appareil de confiance » as badges,
+  a « Déconnecter » button on every other row, and, once two or more other devices are listed,
+  « Déconnecter les autres appareils » behind a confirmation. The last use is written in the
+  member's date format.
 
-**Login page:**
-- Add a checkbox `☐ Se souvenir de moi sur cet appareil` below password field.
+**Login page:** the sign-in pages (login, 2FA, activation, SSO progress, the connection check)
+share `components/shared/PublicPage.tsx`: the wordmark over one card, hung from the top so a
+message never makes the card jump. Their password and code fields come from
+`components/shared/AuthFields.tsx`, as in Settings.
+- A checkbox « Se souvenir de moi » with what it does under it, below the password.
+- A field left empty says so under itself; a refused sign-in is said in a banner above the button.
 
 **MFA challenge page (`/login/mfa`):**
-- 6-digit code input, auto-advance, paste support.
+- 6-digit code input, auto-advance, paste support. A code too short is said under the field,
+  and so is a wrong one (« Ce code est incorrect. »), cleared as soon as the code changes; an
+  expired session, too many tries or a network failure go in a banner.
 - Link "Utiliser un code de secours" toggles to a single-line input.
 - Checkbox `☐ Faire confiance à cet appareil pendant 30 jours` (only shown if `requires2fa=true && rememberMe=true` from the original login).
-- "Annuler" returns to `/login` (clears `mfa_challenge` cookie via a `POST /api/auth/logout`-equivalent).
+- « Revenir à la connexion » returns to `/login` (clears `mfa_challenge` cookie via a `POST /api/auth/logout`-equivalent).
 
 **Enroll dialog (4 steps, modal):**
 1. Réauth password.
 2. Show QR code + secret in base32 with a copy button + instructions ("Scannez avec Google Authenticator, Aegis, 1Password, …").
 3. 6-digit input to verify enrollment.
-4. Backup codes shown once with [Télécharger .txt] [Imprimer] [Copier]; checkbox "J'ai sauvegardé mes codes" required to close.
+4. Save the recovery codes by copying or downloading them and confirm that they are saved.
+
+Enrollment verification and regeneration both return recovery codes only once. While the
+request is pending, the dialog blocks dismissal and back navigation within the form. An error
+allows retry or cancellation. On success, check the saved-codes box and select Done to close.
 
 All UIs are mobile-responsive (per repo convention).
 
@@ -385,7 +381,7 @@ All UIs are mobile-responsive (per repo convention).
 **Frontend (modified):**
 - `frontend/src/pages/login/LoginPage.tsx` — add Remember Me checkbox; on `requires2fa=true` redirect to `/login/mfa`.
 - `frontend/src/pages/settings/SettingsPage.tsx` — add Security section.
-- `frontend/src/pages/admin/sections/MembersSection.tsx` — "Disable 2FA" action when target has it enabled.
+- `frontend/src/pages/admin/sections/MembersSection.tsx` — « Désactiver la double authentification » in the member's menu when they have it on (never on oneself), confirmed in a dialog named after them.
 - `App.tsx` / router — add `/login/mfa` route (anonymous-accessible).
 - `frontend/src/i18n/locales/{fr,en,de,es}.json` — all MFA strings (every locale kept in sync).
 

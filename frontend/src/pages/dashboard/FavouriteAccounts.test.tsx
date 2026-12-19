@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Account } from '@/types/api'
 
 const hooks = vi.hoisted(() => ({
@@ -38,10 +38,28 @@ const PNL = {
 function renderFavourites(props: { holdingAccountIds?: number[]; pnlFromDate?: string } = {}) {
   return render(
     <MemoryRouter>
-      <FavouriteAccounts holdingAccountIds={new Set(props.holdingAccountIds ?? [])} pnlFromDate={props.pnlFromDate} />
+      <FavouriteAccounts
+        holdingAccountIds={new Set(props.holdingAccountIds ?? [])}
+        pnlFromDate={props.pnlFromDate}
+        range={props.pnlFromDate ? '1Y' : 'ALL'}
+      />
     </MemoryRouter>,
   )
 }
+
+// Astryx reads the reduced-motion and pointer queries, which jsdom does not implement.
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }))
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('FavouriteAccounts', () => {
   beforeEach(() => {
@@ -67,15 +85,19 @@ describe('FavouriteAccounts', () => {
 
     const links = screen.getAllByRole('link')
     expect(links.map(l => l.getAttribute('href'))).toEqual(['/accounts/2', '/accounts/3'])
-    expect(within(links[0]).getByText('Wallet')).toBeInTheDocument()
-    expect(within(links[0]).getByTestId('currency')).toHaveTextContent('12500')
-    expect(within(links[0]).getByTestId('currency')).toHaveClass('text-foreground')
-    expect(within(links[1]).getByTestId('currency')).toHaveTextContent('1500')
+    expect(links[0]).toHaveAccessibleName('Wallet')
+    // Astryx's card puts its link beside the content, as a hidden element the whole card answers
+    // for: the figures are read from the card itself.
+    const cards = links.map(l => l.parentElement as HTMLElement)
+    expect(within(cards[0]).getByText('Wallet')).toBeInTheDocument()
+    expect(within(cards[0]).getByTestId('currency')).toHaveTextContent('12500')
+    expect(within(cards[0]).getByTestId('currency')).toHaveClass('text-foreground')
+    expect(within(cards[1]).getByTestId('currency')).toHaveTextContent('1500')
     expect(screen.queryByText('Checking')).not.toBeInTheDocument()
     expect(screen.queryByText('Hidden pinned')).not.toBeInTheDocument()
   })
 
-  it('renders a pinned loan as a negative destructive figure', () => {
+  it('renders a pinned loan as a negative figure in neutral ink', () => {
     hooks.useAccounts.mockReturnValue({
       data: [account(14, 'Mortgage', { dashboardPinned: true, type: 'LOAN', currentBalance: 200000, currentBalanceEur: 168400 })],
     })
@@ -83,7 +105,8 @@ describe('FavouriteAccounts', () => {
 
     const balance = screen.getByTestId('currency')
     expect(balance).toHaveTextContent('-168400')
-    expect(balance).toHaveClass('text-destructive')
+    expect(balance).toHaveClass('text-foreground')
+    expect(balance).not.toHaveClass('text-destructive')
   })
 
   it('weights a shared pinned account by the viewer share and displays the share badge', () => {
@@ -122,6 +145,8 @@ describe('FavouriteAccounts', () => {
     const row = screen.getByTestId('favourite-performance-3')
     expect(within(row).getByTestId('currency')).toHaveTextContent('300')
     expect(row).toHaveTextContent('25')
+    // Named with the page's period, as the wealth card names its change.
+    expect(row).toHaveTextContent('dashboard.periodChange.1Y')
   })
 
   it('shows a loading skeleton while performance is fetching instead of noData', () => {
@@ -133,7 +158,8 @@ describe('FavouriteAccounts', () => {
 
     const row = screen.getByTestId('favourite-performance-3')
     expect(row).not.toHaveTextContent('—')
-    expect(row.querySelector('[data-slot="skeleton"]')).not.toBeNull()
+    // Astryx's skeleton is a hidden placeholder: nothing is read out while the figure loads.
+    expect(row.querySelector('[aria-hidden="true"]')).not.toBeNull()
   })
 
   it('uses the live PnL for the ALL range and says unknown instead of zero', () => {

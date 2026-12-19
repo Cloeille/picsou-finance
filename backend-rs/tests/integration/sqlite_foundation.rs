@@ -29,6 +29,18 @@ fn cleanup_sqlite_path(path: &std::path::Path) {
 }
 
 #[test]
+fn linked_sqlite_includes_the_wal_page_size_fix() {
+    // RUSTSEC-2026-0459 applies to the SQLite library loaded by the process.
+    // Check the runtime even when a build overrides the bundled copy.
+    picsou::db::sqlite::initialize_library();
+    assert!(
+        rusqlite::version_number() >= 3_054_000,
+        "SQLite {}",
+        rusqlite::version()
+    );
+}
+
+#[test]
 fn schema_parity_matches_postgresql_schema_tsv() {
     let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
 

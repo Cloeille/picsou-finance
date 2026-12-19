@@ -242,6 +242,55 @@ class AccountsTest(unittest.TestCase):
         with patch.object(main, "_TRANSPORT", self.bank.transport()), TestClient(main.app) as client:
             return client.post(path, json={"sessionState": SESSION_STATE}, headers=HEADERS)
 
+    def test_verified_cookie_survives_an_outage_and_is_reused_after_restart(self):
+        handle = self.bank.handle
+
+        def rotating(request):
+            if request.url.host == DATA_HOST:
+                return httpx.Response(503)
+            response = handle(request)
+            if request.url.host == LOGIN_HOST and response.status_code == 303:
+                response.headers["Set-Cookie"] = "SSO=rotated; Domain=banquepopulaire.fr; Path=/; Secure"
+            return response
+
+        self.bank.handle = rotating
+        result = self.post("/accounts")
+        self.assertEqual(result.status_code, 200)
+        body = result.json()
+        self.assertEqual(set(body), {"sessionState", "collectionError"})
+        self.assertEqual(body["collectionError"], "UPSTREAM_UNAVAILABLE")
+        changed = json.loads(SESSION_STATE)
+        changed["cookies"][0]["value"] = "rotated"
+        self.assertEqual(json.loads(body["sessionState"]), changed)
+        self.assertNotIn(ACCESS_TOKEN, result.text)
+
+        self.bank = FakeBank()
+        with patch.object(main, "_token_cache", replay.TokenCache(main.SITE)), \
+             patch.object(main, "_TRANSPORT", self.bank.transport()), TestClient(main.app) as client:
+            response = client.post("/accounts", json={"sessionState": body["sessionState"]}, headers=HEADERS)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["accounts"])
+        self.assertEqual(self.bank.requests[0].headers["cookie"], "SSO=rotated")
+
+    def test_cookie_deletion_or_new_scope_does_not_replace_the_session(self):
+        for cookie in ("SSO=; Domain=banquepopulaire.fr; Path=/; Max-Age=0",
+                       "SSO=other; Domain=banquepopulaire.fr; Path=/other",
+                       "new=other; Domain=banquepopulaire.fr; Path=/"):
+            self.bank = FakeBank()
+            handle = self.bank.handle
+
+            def rotating(request):
+                response = handle(request)
+                if request.url.path.endswith("/token"):
+                    response.headers["Set-Cookie"] = cookie
+                return response
+
+            self.bank.handle = rotating
+            with self.subTest(cookie=cookie), patch.object(main, "_token_cache", replay.TokenCache(main.SITE)):
+                result = self.post("/accounts")
+                self.assertEqual(result.status_code, 200)
+                self.assertNotIn("sessionState", result.json())
+
     def test_token_check_replays_the_main_chain_on_the_banque_populaire_hosts(self):
         response = self.post("/token-check")
 
@@ -687,6 +736,13 @@ class AccountsTest(unittest.TestCase):
                 self.assertTrue(any(u.get("familyCode") == "4" and u.get("subFamilyCode") == "05" for u in body["unsupported"]))
 
 
+    def test_per_grant_refusal_leaves_other_accounts_available_without_replaying_sso(self):
+        self.bank.refused_clients.add(PER_CLIENT_ID)
+        body = self.post("/accounts").json()
+        self.assertEqual([u["kind"] for u in body["unavailable"]], ["PER"])
+        self.assertEqual(len(body["accounts"]), 11)
+        self.assertEqual(sum(r.url.path.endswith("/saml2/refused") for r in self.bank.requests), 1)
+
     def test_per_chain_401_evicts_token_and_retries_once(self):
         self.bank.client_token_401_count = 1
         body = self.post("/accounts").json()
@@ -711,6 +767,7 @@ class AccountsTest(unittest.TestCase):
         self.bank.authn_status = "AUTHENTICATION_FAILED"
         response = self.post("/accounts")
         self.assertEqual((response.status_code, response.json()), (401, {"detail": "SESSION_EXPIRED"}))
+        self.assertEqual(len(self.bank.requests), 3)  # authorize, SSO redirect, failed validation
 
     def test_a_current_account_with_null_pfm_id_is_unsupported_and_rest_imports(self):
         skipped = contract(None, "1", None, "Compte De Cheques", balance=50.0, contract_id="CC-NOPFM")

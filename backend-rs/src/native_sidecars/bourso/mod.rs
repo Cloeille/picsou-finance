@@ -30,6 +30,7 @@ use self::accounts_parser::{
 use self::cookies::SessionCookieJar;
 use self::html::html_unescape;
 use self::virtual_pad::{encode_password, extract_challenge, parse_virtual_pad};
+use crate::clock::{Clock, SystemClock};
 use crate::native_sidecars::common;
 use crate::native_sidecars::{
     NativeCallResult, NativeError, NativeResponse, method_not_allowed, not_found,
@@ -1051,6 +1052,16 @@ impl NativeBourso {
 
     async fn home(&self, session: &SessionClient) -> Result<String, NativeError> {
         let resp = session.get("/", true).await?;
+        // An outage page also lacks the signed-in marker. Treating it as a
+        // logout would discard a usable session or resubmit saved credentials.
+        let status = resp.status();
+        if matches!(
+            status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+        ) || status.is_server_error()
+        {
+            return Err(NativeError::unavailable(status, resp.headers()));
+        }
         read_text(resp).await
     }
 
@@ -1346,10 +1357,7 @@ impl NativeBourso {
                 status.as_u16()
             );
             if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-                return Err(NativeError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "UPSTREAM_UNAVAILABLE",
-                ));
+                return Err(NativeError::unavailable(status, response.headers()));
             }
             return Err(NativeError::new(
                 StatusCode::BAD_GATEWAY,
@@ -1401,10 +1409,7 @@ impl NativeBourso {
         if status != StatusCode::OK {
             tracing::warn!("BoursoBank {kind} page failed (HTTP {})", status.as_u16());
             if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-                return Err(NativeError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "UPSTREAM_UNAVAILABLE",
-                ));
+                return Err(NativeError::unavailable(status, response.headers()));
             }
         }
         let text = read_text(response).await?;
@@ -1519,7 +1524,7 @@ impl NativeBourso {
     ) -> Result<(Vec<MovementTransaction>, bool), String> {
         let today = today
             .or(self.config.today_override)
-            .unwrap_or_else(|| civil_today(Utc::now(), self.config.zone));
+            .unwrap_or_else(|| civil_today(SystemClock.now(), self.config.zone));
         let from_date = today - TimeDelta::days(90);
 
         let account_url =
@@ -1800,7 +1805,7 @@ fn http_err(err: reqwest::Error) -> NativeError {
         err.is_timeout(),
         err.is_connect()
     );
-    NativeError::new(StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE")
+    NativeError::request_failed(&err)
 }
 
 #[cfg(test)]

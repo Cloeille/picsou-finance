@@ -12,7 +12,8 @@ import time
 from contextlib import asynccontextmanager
 from typing import Callable, Protocol
 
-from fastapi import FastAPI, Request
+import httpx
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -42,12 +43,32 @@ def sidecar_key() -> str:
     return os.environ.get(KEY_ENV, "").strip()
 
 
-def _key_matches(supplied: str) -> bool:
+def key_matches(supplied: str) -> bool:
+    """Whether `supplied` is the sidecar API key, compared in constant time. False when no key is set."""
     expected = sidecar_key()
     # Starlette exposes wire header bytes through Latin-1; recover those bytes so
     # a UTF-8 key with non-ASCII characters compares exactly as configured.
     return bool(expected) and secrets.compare_digest(
         supplied.encode("latin-1"), expected.encode("utf-8")
+    )
+
+
+def upstream_unavailable(
+    cause: int | httpx.HTTPError, *, has_retry_after: bool | None = None, status_code: int = 502
+) -> HTTPException:
+    """Preserve the public error while identifying a brief upstream outage.
+
+    A rate limit, a timeout and a dropped connection can all lead to this
+    detail. Missing access to the bank's headers must fail closed. Only the
+    backend knows whether the operation itself is safe to repeat.
+    """
+    transient = isinstance(cause, httpx.ConnectError) or (
+        cause in (502, 503, 504) and has_retry_after is False
+    )
+    return HTTPException(
+        status_code=status_code,
+        detail="UPSTREAM_UNAVAILABLE",
+        headers={"X-Picsou-Upstream-Transient": "1"} if transient else None,
     )
 
 
@@ -100,7 +121,7 @@ def create_app(
     # unknown paths are refused too. The header value is never logged.
     @app.middleware("http")
     async def authenticate_sidecar_request(request: Request, call_next):
-        request.state.sidecar_authenticated = _key_matches(request.headers.get(KEY_HEADER, ""))
+        request.state.sidecar_authenticated = key_matches(request.headers.get(KEY_HEADER, ""))
         if request.url.path != HEALTH_PATH and not request.state.sidecar_authenticated:
             return JSONResponse(
                 status_code=401,

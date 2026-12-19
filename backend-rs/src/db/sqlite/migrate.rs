@@ -38,8 +38,17 @@ const V10_ACCOUNT_TYPE_CROWDFUNDING: &str =
 const V11_WIDEN_DOWNSTREAM_TICKER_COLUMNS: &str =
     include_str!("migrations/V11__widen_downstream_ticker_columns.sql");
 const V12_IBKR_TRADE_HISTORY: &str = include_str!("migrations/V12__ibkr_trade_history.sql");
-
 const V13_YOMONI_CONNECTION: &str = include_str!("migrations/V13__yomoni_connection.sql");
+const V14_PRICE_ALIAS: &str = include_str!("migrations/V14__price_alias.sql");
+const V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER: &str =
+    include_str!("migrations/V15__trade_republic_trades_as_transfer.sql");
+const V16_IBKR_CASH_HISTORY: &str = include_str!("migrations/V16__ibkr_cash_history.sql");
+const V17_PREMIERE_BRIQUE_SIDECAR_SESSION: &str =
+    include_str!("migrations/V17__premiere_brique_sidecar_session.sql");
+
+const V18_LAST_SUCCESSFUL_SIDECAR_SYNC: &str =
+    include_str!("migrations/V18__last_successful_sidecar_sync.sql");
+const V19_BRICKS_SIDECAR_SESSION: &str = include_str!("migrations/V19__bricks_sidecar_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -196,6 +205,48 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V13_YOMONI_CONNECTION,
             checksum: sha256_checksum(V13_YOMONI_CONNECTION),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "14",
+            description: "price alias",
+            sql: V14_PRICE_ALIAS,
+            checksum: sha256_checksum(V14_PRICE_ALIAS),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "15",
+            description: "trade republic trades as transfer",
+            sql: V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER,
+            checksum: sha256_checksum(V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "16",
+            description: "ibkr cash history",
+            sql: V16_IBKR_CASH_HISTORY,
+            checksum: sha256_checksum(V16_IBKR_CASH_HISTORY),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "17",
+            description: "premiere brique sidecar session",
+            sql: V17_PREMIERE_BRIQUE_SIDECAR_SESSION,
+            checksum: sha256_checksum(V17_PREMIERE_BRIQUE_SIDECAR_SESSION),
+            mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "18",
+            description: "last successful sidecar sync",
+            sql: V18_LAST_SUCCESSFUL_SIDECAR_SYNC,
+            checksum: sha256_checksum(V18_LAST_SUCCESSFUL_SIDECAR_SYNC),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "19",
+            description: "bricks sidecar session",
+            sql: V19_BRICKS_SIDECAR_SESSION,
+            checksum: sha256_checksum(V19_BRICKS_SIDECAR_SESSION),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }
@@ -1116,5 +1167,142 @@ mod tests {
         })
         .expect("v13");
         db.verify_schema().expect("schema parity after V13");
+    }
+
+    #[test]
+    fn v15_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..14])?, 14);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES
+                     (1, 'Alice', 0),
+                     (2, 'Bob', 0),
+                     (3, 'Carol', 0),
+                     (4, 'Dave', 0),
+                     (5, 'Eve', 0);
+                 INSERT INTO account (id, member_id, name, type, provider, currency, current_balance, is_manual) VALUES
+                     (10, 1, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', '100', 0),
+                     (20, 2, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', '100', 0),
+                     (21, 2, 'Other Bank', 'CHECKING', 'OtherBank', 'EUR', '100', 0),
+                     (30, 3, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', '100', 0),
+                     (40, 4, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', '100', 0),
+                     (50, 5, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', '100', 0);
+                 INSERT INTO category (id, member_id, slug, name, kind, archived) VALUES
+                     (101, 1, 'investissement', 'Investissement', 'TRANSFER', 0),
+                     (102, 1, 'investissement-titres', 'Investissement', 'EXPENSE', 0),
+                     (201, 2, 'investissement', 'Investissement', 'TRANSFER', 0),
+                     (202, 2, 'investissement-titres', 'Investissement', 'EXPENSE', 0),
+                     (301, 3, 'investissement', 'Investissement', 'TRANSFER', 0),
+                     (302, 3, 'investissement-titres', 'Investissement', 'EXPENSE', 0),
+                     (401, 4, 'investissement', 'Investissement', 'TRANSFER', 1),
+                     (402, 4, 'investissement-titres', 'Investissement', 'EXPENSE', 0),
+                     (501, 5, 'investissement', 'Investissement', 'EXPENSE', 0),
+                     (502, 5, 'investissement-titres', 'Investissement', 'EXPENSE', 0);
+                 INSERT INTO \"transaction\"
+                     (id, account_id, date, description, amount, category, is_manual, category_manual, external_id, category_id)
+                 VALUES
+                     (1001, 10, '2026-01-05', 'BUY World ETF', '-100', 'TRADING', 0, 0, 'tr-1_cash', 102),
+                     (1002, 10, '2026-01-06', 'SELL World ETF', '50', 'trading', 0, 0, 'tr-2_cash', 102),
+                     (2001, 20, '2026-01-05', 'Auto TR buy', '-100', 'TRADING', 0, 0, 'tr-b1_cash', 202),
+                     (2002, 20, '2026-01-06', 'Manual category', '-200', 'TRADING', 0, 1, 'tr-b2_cash', 202),
+                     (2003, 20, '2026-01-07', 'Manual row', '-300', 'TRADING', 1, 0, 'tr-b3_cash', 202),
+                     (2004, 21, '2026-01-08', 'Other bank', '-50', 'TRADING', 0, 0, 'other-1_cash', 202),
+                     (3001, 30, '2026-01-05', 'Auto TR buy', '-100', 'TRADING', 0, 0, 'tr-c1_cash', 302),
+                     (4001, 40, '2026-01-05', 'Archived target', '-100', 'TRADING', 0, 0, 'tr-d1_cash', 402),
+                     (5001, 50, '2026-01-05', 'Non-transfer target', '-100', 'TRADING', 0, 0, 'tr-e1_cash', 502);
+                 INSERT INTO budget (id, member_id, category_id, monthly_limit)
+                     VALUES (1, 3, 302, '500.00');
+                 INSERT INTO categorization_rule (id, member_id, match_type, pattern, category_id)
+                     VALUES (1, 3, 'KEYWORD', 'etf', 302);",
+            )?;
+
+            assert_eq!(migrate_with(conn, &all)?, all.len() - 14);
+
+            let tx_categories: Vec<(i64, Option<i64>)> = conn
+                .prepare("SELECT id, category_id FROM \"transaction\" ORDER BY id")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            assert_eq!(
+                tx_categories,
+                vec![
+                    (1001, Some(101)),
+                    (1002, Some(101)),
+                    (2001, Some(201)),
+                    (2002, Some(202)),
+                    (2003, Some(202)),
+                    (2004, Some(202)),
+                    (3001, Some(301)),
+                    (4001, Some(402)),
+                    (5001, Some(502)),
+                ]
+            );
+
+            let remaining_old: Vec<i64> = conn
+                .prepare(
+                    "SELECT id FROM category WHERE slug = 'investissement-titres' ORDER BY id",
+                )?
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            assert_eq!(remaining_old, vec![202, 302, 402, 502]);
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            Ok(())
+        })
+        .expect("v15");
+        db.verify_schema().expect("schema parity after V15");
+        let integrity = db.check_integrity().expect("integrity check after V15");
+        assert!(integrity.integrity_ok, "{:?}", integrity.integrity_messages);
+        assert!(integrity.foreign_key_violations.is_empty());
+    }
+
+    #[test]
+    fn v19_accepts_bricks_and_keeps_the_stored_sessions() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        let sessions = "SELECT bank, session_state, skipped_accounts, region, last_successful_sync_at \
+                        FROM sidecar_session ORDER BY id";
+        type Stored = (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
+        let read = |conn: &Connection| -> Result<Vec<Stored>, rusqlite::Error> {
+            conn.prepare(sessions)?
+                .query_map([], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })?
+                .collect()
+        };
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..18])?, 18);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
+                     VALUES ('BOURSO', 1, 'a', '1', '2026-01-02T03:04:05.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, region)
+                     VALUES ('BANQUE_POPULAIRE', 1, 'b', 'BRED');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, last_successful_sync_at)
+                     VALUES ('PREMIERE_BRIQUE', 1, 'c', '2026-01-03T03:04:05.000000Z');",
+            )?;
+            let bricks =
+                "INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('BRICKS', 1, 'd')";
+            assert!(
+                conn.execute(bricks, []).is_err(),
+                "the old CHECK refuses the new bank"
+            );
+            let before = read(conn)?;
+            assert_eq!(before.len(), 3);
+
+            assert_eq!(migrate_with(conn, &all[..19])?, 1);
+
+            assert_eq!(read(conn)?, before);
+            conn.execute(bricks, [])?;
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            Ok(())
+        })
+        .expect("v19");
     }
 }

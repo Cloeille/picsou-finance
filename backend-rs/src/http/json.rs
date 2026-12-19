@@ -364,3 +364,14 @@ pub fn null_as_false<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Resul
     use serde::Deserialize;
     Ok(Option::<bool>::deserialize(deserializer)?.unwrap_or(false))
 }
+
+/// Tells a field sent as JSON `null` (`Some(None)`) from one left out (`None`): pair it with
+/// `#[serde(default)]`, which a plain `Option` cannot do since both read as `None`.
+pub fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    use serde::Deserialize;
+    Ok(Some(Option::<T>::deserialize(deserializer)?))
+}

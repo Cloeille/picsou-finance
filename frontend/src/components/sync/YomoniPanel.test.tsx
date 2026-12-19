@@ -99,21 +99,23 @@ describe('YomoniPanel', () => {
     apiDelete.mockRejectedValue({ response: { status: 500, data: { detail: 'An unexpected error occurred' } } })
     renderPanel()
     fireEvent.click(await screen.findByRole('button', { name: 'sync.yomoni.disconnect' }))
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'common.delete' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'common.delete' }))
     expect(await screen.findByText('sync.yomoni.errors.disconnectFailed')).toBeInTheDocument()
   })
 
   describe('disconnected', () => {
-    it('keeps Connect disabled while email or password is empty', async () => {
+    it('says what is missing while email or password is empty, rather than greying Connect out', async () => {
       apiGet.mockResolvedValue(DISCONNECTED)
       renderPanel()
 
       const emailInput = await screen.findByLabelText('sync.yomoni.email')
       const button = screen.getByRole('button', { name: 'sync.yomoni.connect' })
-      expect(button).toBeDisabled()
+      expect(button).not.toHaveAttribute('aria-disabled')
+      fireEvent.click(button)
+      expect(screen.getAllByText('sync.field.missing').length).toBeGreaterThan(0)
 
       fireEvent.change(emailInput, { target: { value: '  ' } })
-      expect(button).toBeDisabled()
+      fireEvent.click(button)
       fireEvent.submit(emailInput.closest('form')!)
       expect(apiPost).not.toHaveBeenCalled()
     })
@@ -186,7 +188,7 @@ describe('YomoniPanel', () => {
       expect(toastSuccess).toHaveBeenCalledWith('sync.yomoni.syncedToast:2')
 
       fireEvent.click(screen.getByRole('button', { name: 'sync.yomoni.disconnect' }))
-      const dialog = await screen.findByRole('dialog')
+      const dialog = await screen.findByRole('alertdialog')
       expect(within(dialog).getByText('sync.yomoni.disconnectConfirm')).toBeInTheDocument()
       fireEvent.click(within(dialog).getByRole('button', { name: 'common.delete' }))
       await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/yomoni/connection'))

@@ -1,13 +1,28 @@
 import '@testing-library/jest-dom/vitest'
-import { chooseSelectOption, getSelectOptionValues } from '@/test/radix-select'
+import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { BankCountrySelect, DEFAULT_BANK_COUNTRY } from './BankCountrySelect'
+import { render, screen, within } from '@testing-library/react'
+import { BankCountrySelect } from './BankCountrySelect'
+import { DEFAULT_BANK_COUNTRY } from '@/features/sync/bank-countries'
 import { useBankCountries } from '@/features/sync/hooks'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
+
+// Country names are drawn by Intl; the tests read the codes.
+vi.mock('@/lib/utils', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/utils')>(),
+  formatCountryName: (code: string) => code,
+}))
+
+const trigger = () => screen.getByRole('combobox', { name: 'sync.banks.country' })
+
+/** The country codes the open list offers, in order. */
+async function offered(): Promise<string[]> {
+  const list = await openSelector(trigger)
+  return within(list).getAllByRole('option').map((option) => option.textContent ?? '')
+}
 
 vi.mock('@/features/sync/hooks', () => ({
   useBankCountries: vi.fn(),
@@ -16,31 +31,29 @@ vi.mock('@/features/sync/hooks', () => ({
 const mockedUseBankCountries = vi.mocked(useBankCountries)
 
 describe('BankCountrySelect', () => {
-  it('falls back to the default country only while loading (no data yet), with no error message', () => {
+  it('falls back to the default country only while loading (no data yet), with no error message', async () => {
     mockedUseBankCountries.mockReturnValue({ data: undefined, isError: false, isSuccess: false } as ReturnType<typeof useBankCountries>)
 
     render(<BankCountrySelect value={DEFAULT_BANK_COUNTRY} onChange={vi.fn()} />)
 
-    const values = getSelectOptionValues(screen.getByRole('combobox'))
-    expect(values).toEqual(['FR'])
     expect(screen.queryByText('sync.banks.countriesLoadError')).not.toBeInTheDocument()
+    expect(await offered()).toEqual(['FR'])
   })
 
-  it('renders live options with the default country pinned first', () => {
+  it('renders live options with the default country pinned first', async () => {
     mockedUseBankCountries.mockReturnValue({ data: ['DE', 'EE', 'FR'], isError: false, isSuccess: true } as ReturnType<typeof useBankCountries>)
 
     render(<BankCountrySelect value={DEFAULT_BANK_COUNTRY} onChange={vi.fn()} />)
 
-    const values = getSelectOptionValues(screen.getByRole('combobox'))
-    expect(values).toEqual(['FR', 'DE', 'EE'])
+    expect(await offered()).toEqual(['FR', 'DE', 'EE'])
   })
 
-  it('calls onChange when the user picks a different option', () => {
+  it('calls onChange when the user picks a different option', async () => {
     mockedUseBankCountries.mockReturnValue({ data: ['DE', 'EE', 'FR'], isError: false, isSuccess: true } as ReturnType<typeof useBankCountries>)
     const onChange = vi.fn()
 
     render(<BankCountrySelect value={DEFAULT_BANK_COUNTRY} onChange={onChange} />)
-    chooseSelectOption(screen.getByRole('combobox'), 'EE')
+    await chooseSelectorOption(trigger, 'EE')
 
     expect(onChange).toHaveBeenCalledWith('EE')
   })
@@ -51,7 +64,7 @@ describe('BankCountrySelect', () => {
     render(<BankCountrySelect value={DEFAULT_BANK_COUNTRY} onChange={vi.fn()} />)
 
     expect(screen.getByText('sync.banks.countriesLoadError')).toBeInTheDocument()
-    expect(screen.getByRole('combobox')).toBeEnabled()
+    expect(trigger()).not.toHaveAttribute('aria-disabled', 'true')
   })
 
   it('shows the error message when the request succeeds but returns an empty list', () => {
@@ -62,14 +75,14 @@ describe('BankCountrySelect', () => {
     expect(screen.getByText('sync.banks.countriesLoadError')).toBeInTheDocument()
   })
 
-  it('does not show the error message when a background refetch fails but prior data is still available', () => {
+  it('does not show the error message when a background refetch fails but prior data is still available', async () => {
     mockedUseBankCountries.mockReturnValue({ data: ['DE', 'EE', 'FR'], isError: true, isSuccess: false } as ReturnType<typeof useBankCountries>)
 
     render(<BankCountrySelect value={DEFAULT_BANK_COUNTRY} onChange={vi.fn()} />)
 
     // The full list is still shown — claiming "showing France only" here would be false.
     expect(screen.queryByText('sync.banks.countriesLoadError')).not.toBeInTheDocument()
-    expect(getSelectOptionValues(screen.getByRole('combobox'))).toHaveLength(3)
+    expect(await offered()).toHaveLength(3)
   })
 
   it('snaps to the first available option when the current value is not in the loaded list', () => {
