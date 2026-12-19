@@ -45,7 +45,7 @@ import type { Transaction } from '@/types/api'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 import { CategoryPicker } from './CategoryPicker'
 import { PeriodNavigator } from './PeriodNavigator'
-import { categoryOptions, currencyTotals, matchesSearch, operationLabel, shortDay } from './operations'
+import { categoryNameOf, categoryOptions, currencyTotals, matchesSearch, operationLabel, shortDay } from './operations'
 import { useFileOperations } from './useFileOperations'
 import { cycleRange, pad2, yearRange } from './period-navigator-helpers'
 
@@ -245,6 +245,7 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
       renderCell: (row: Row) => (
         <CategoryCell
           tx={row.tx}
+          name={categoryNameOf(row.tx, categories)}
           label={t('budget.operations.categoryOf', { label: operationLabel(row.tx, t) })}
           options={options}
           onFile={fileOne}
@@ -262,7 +263,7 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
         </Text>
       ),
     },
-  ], [tier, t, dayOf, logoUrlFor, options, fileOne])
+  ], [tier, t, dayOf, logoUrlFor, options, fileOne, categories])
 
   const ticked = useMemo(() => rows.filter((row) => selectedKeys.has(row.key)).map((row) => row.tx), [rows, selectedKeys])
   // A range not cut yet (the start day still loading) shows the skeleton, whatever the query says.
@@ -472,7 +473,7 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
                       logoUrl={logoUrlFor(row.tx.merchantBrandId)}
                       // The category leads: it is what the Budget files the row by, and the account
                       // is the part a narrow line can lose (the detail sheet still names it).
-                      detail={[row.tx.category ?? t('budget.transactions.toReview'), dayOf(row.tx.date), row.tx.accountName]
+                      detail={[categoryNameOf(row.tx, categories) ?? t('budget.transactions.toReview'), dayOf(row.tx.date), row.tx.accountName]
                         .filter(Boolean).join(', ')}
                       onOpen={setDetail}
                     />
@@ -600,8 +601,10 @@ function Totals({ rows, net = false }: { rows: readonly Transaction[]; net?: boo
 }
 
 /** The category cell; memoized on stable props, so ticking a row redraws none of them. */
-const CategoryCell = memo(function CategoryCell({ tx, label, options, onFile }: {
+const CategoryCell = memo(function CategoryCell({ tx, name, label, options, onFile }: {
   tx: Transaction
+  /** The Budget category's name, null for a row still to categorize. */
+  name: string | null
   label: string
   options: SelectorOptionType[]
   onFile: (tx: Transaction, id: string) => void
@@ -612,8 +615,8 @@ const CategoryCell = memo(function CategoryCell({ tx, label, options, onFile }: 
       appearance="cell"
       label={label}
       value={tx.categoryId != null ? String(tx.categoryId) : undefined}
-      shown={tx.category ?? t('budget.transactions.toReview')}
-      isEmpty={tx.category == null}
+      shown={name ?? t('budget.transactions.toReview')}
+      isEmpty={name == null}
       options={options}
       onChange={(id) => onFile(tx, id)}
     />

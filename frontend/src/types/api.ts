@@ -1875,8 +1875,11 @@ export interface Transaction {
   description: string
   amount: number
   type: string | null
+  /** The bank's own free-text category, kept from the import; not the Budget's category. */
   category: string | null
   categoryId?: number | null
+  /** The Budget category's name, sent with `categoryId`. */
+  categoryName?: string | null
   nativeCurrency: string
   isManual: boolean
   /** Omitted from the JSON for a plain cash movement (`non_null`). */

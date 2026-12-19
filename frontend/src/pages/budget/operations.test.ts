@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TFunction } from 'i18next'
 import type { Category, Transaction } from '@/types/api'
-import { categoryIdOf, categoryOptions, currencyTotals, matchesSearch, operationLabel } from './operations'
+import { categoryIdOf, categoryNameOf, categoryOptions, currencyTotals, matchesSearch, operationLabel } from './operations'
 
 const t = ((key: string) => key) as unknown as TFunction
 
@@ -80,9 +80,31 @@ describe('currencyTotals', () => {
 })
 
 describe('categoryIdOf', () => {
-  it('finds the id from the name when the row carries only the name', () => {
-    expect(categoryIdOf(tx({ category: 'Food', categoryId: undefined }), [category({ id: 4, name: 'Food' })])).toBe(4)
-    expect(categoryIdOf(tx({ category: null }), [category({ id: 4 })])).toBeNull()
+  it('reads the id the server sends', () => {
+    expect(categoryIdOf(tx({ categoryId: 4 }))).toBe(4)
+  })
+
+  it('never takes the bank text for a category, even when it reads like one', () => {
+    expect(categoryIdOf(tx({ category: 'Food', categoryId: undefined }))).toBeNull()
+    expect(categoryIdOf(tx({ category: null }))).toBeNull()
+  })
+})
+
+describe('categoryNameOf', () => {
+  const categories = [category({ id: 4, name: 'Food' })]
+
+  it('names the Budget category the server sends, not the bank text kept from the import', () => {
+    expect(categoryNameOf(tx({ category: 'CARTE', categoryId: 4, categoryName: 'Food' }), categories)).toBe('Food')
+  })
+
+  it('reads the name from the categories when the row carries only the id', () => {
+    expect(categoryNameOf(tx({ categoryId: 4 }), categories)).toBe('Food')
+  })
+
+  it('keeps a row without a Budget category among the ones to categorize, whatever the bank text', () => {
+    expect(categoryNameOf(tx({ category: 'CARTE', categoryId: null }), categories)).toBeNull()
+    // The API leaves `categoryId` out when there is none; bank text that reads like a category stays bank text.
+    expect(categoryNameOf(tx({ category: 'Food', categoryId: undefined }), categories)).toBeNull()
   })
 })
 
