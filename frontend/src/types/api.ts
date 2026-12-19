@@ -2455,6 +2455,10 @@ export interface CrowdfundingLoan {
   state?: 'ONGOING' | 'LATE' | 'FINISHED'
   /** The loan's details are older than the account's last import (read on `lastSyncedAt`). */
   stale?: boolean
+  /** On a late loan: the oldest unpaid instalment's due date, else the first extended one's. */
+  lateSince?: string
+  /** On a late loan: how many past instalments with an amount are unpaid. */
+  overdueCount?: number
   nextDueOn?: string
   lastSyncedAt: string
 }
@@ -2478,6 +2482,17 @@ export interface CrowdfundingInstalment {
   penaltyEur?: number
   /** Falls in an extension of the loan. */
   extended: boolean
+}
+
+export interface CrowdfundingLoanDetail extends CrowdfundingLoan {
+  /** The whole schedule, by due date. */
+  instalments: CrowdfundingInstalment[]
+}
+
+export interface UpcomingCrowdfundingInstalment extends CrowdfundingInstalment {
+  loanId: number
+  name: string
+  product: string
 }
 
 // --- Realized P&L (closed positions) ---

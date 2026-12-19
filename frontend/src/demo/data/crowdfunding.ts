@@ -1,5 +1,8 @@
-import type { CrowdfundingInstalment, CrowdfundingLoan, HoldingResponse } from '@/types/api'
-import { daysBeforeToday, hoursAgo, isoDate } from './dates'
+import type {
+  CrowdfundingInstalment, CrowdfundingLoan, CrowdfundingLoanDetail, HoldingResponse,
+  UpcomingCrowdfundingInstalment,
+} from '@/types/api'
+import { daysBeforeToday, daysFromToday, hoursAgo, isoDate } from './dates'
 
 // A La Première Brique loans account, invented from end to end: project names, rates and amounts
 // are made up, round and plausible, and match no real project. Everything the screens read (the
@@ -144,6 +147,8 @@ function summary({ spec, instalments, repaid, late }: DemoLoan): CrowdfundingLoa
   const capitalRepaidEur = sum(paid.map(line => line.capitalEur ?? 0))
   const interestEur = sum(paid.map(line => line.interestEur ?? 0))
   const bonusEur = sum(paid.map(line => line.bonusEur ?? 0))
+  const overdue = instalments.filter(line => line.overdue)
+  const extendedDue = instalments.find(line => line.extended && line.dueOn != null && isPast(line.dueOn))
   const next = instalments.find(line => !line.paid && !line.overdue && line.dueOn != null && !isPast(line.dueOn))
   return {
     id: spec.id,
@@ -167,6 +172,10 @@ function summary({ spec, instalments, repaid, late }: DemoLoan): CrowdfundingLoa
     repaid,
     late,
     state: repaid ? 'FINISHED' : late ? 'LATE' : 'ONGOING',
+    ...(late ? {
+      lateSince: overdue[0]?.dueOn ?? extendedDue?.dueOn,
+      overdueCount: overdue.length,
+    } : {}),
     ...(next?.dueOn ? { nextDueOn: next.dueOn } : {}),
     lastSyncedAt: SYNCED_AT,
   }
@@ -223,3 +232,29 @@ export function demoCrowdfundingBalanceAt(date: string): number {
   const subscription = date >= inMonth(-1, 1) ? SUBSCRIPTION.valueEur : 0
   return sum([...owed, subscription])
 }
+
+/** One loan and its whole schedule, as `GET /accounts/{id}/loans/{loanId}` gives it; null when unknown. */
+export function demoCrowdfundingLoan(loanId: number): CrowdfundingLoanDetail | null {
+  const loan = LOANS.find(candidate => candidate.spec.id === loanId)
+  return loan ? { ...summary(loan), instalments: loan.instalments } : null
+}
+
+/**
+ * What the running loans will pay within `months` months, as `GET /accounts/{id}/instalments/upcoming`
+ * lists it: the scheduled instalments from today on, then the late loans' overdue ones. A 0 €
+ * instalment pays nothing and is never coming.
+ */
+export function demoUpcomingInstalments(months: number): UpcomingCrowdfundingInstalment[] {
+  const today = daysFromToday(0)
+  const now = new Date()
+  const until = isoDate(new Date(now.getFullYear(), now.getMonth() + months, now.getDate()))
+  return LOANS.filter(loan => !loan.repaid).flatMap(({ spec, instalments, late }) => instalments
+    .filter(line => !line.paid && line.amountEur !== 0 && line.dueOn != null
+      && ((line.dueOn >= today && line.dueOn <= until) || (late && line.overdue)))
+    .map(line => ({ ...line, loanId: spec.id, name: spec.name, product: spec.product })))
+    .sort((a, b) => a.dueOn!.localeCompare(b.dueOn!))
+}
+
+/** The demo's loan ids, for the handler coverage test. */
+export const DEMO_CROWDFUNDING_LOAN_IDS = SPECS.map(spec => spec.id)
+

@@ -3836,11 +3836,62 @@
       "realized": "Realisiert",
       "total": "Realisiert gesamt"
     },
+    "upcoming": {
+      "title": "Anstehende Raten",
+      "error": "Die Raten konnten nicht gelesen werden.",
+      "interest": "Zinsen",
+      "capital": "Kapital",
+      "showAll": "Alle anzeigen ({{total}})",
+      "showLess": "Weniger anzeigen",
+      "showMore_one": "Die nächste anzeigen",
+      "showMore_other": "Die nächsten {{count}} anzeigen",
+      "lateLoans_one": "{{count}} Darlehen im Verzug",
+      "lateLoans_other": "{{count}} Darlehen im Verzug",
+      "unpaidSince_one": "{{count}} Rate unbezahlt seit {{since}}",
+      "unpaidSince_other": "{{count}} Raten unbezahlt seit {{since}}",
+      "lateSince": "Im Verzug seit {{since}}",
+      "late": "Im Verzug",
+      "overMonths_one": "in {{count}} Monat",
+      "overMonths_other": "in {{count}} Monaten",
+      "ofWhich": "davon",
+      "interestUnit": "Zinsen",
+      "capitalUnit": "Kapital",
+      "period": "Zeitraum",
+      "months_one": "{{count}} Monat",
+      "months_other": "{{count}} Monate",
+      "emptyMonths_one": "Keine Rate im nächsten Monat",
+      "emptyMonths_other": "Keine Rate in den nächsten {{count}} Monaten",
+      "widen_one": "{{count}} Monat anzeigen",
+      "widen_other": "{{count}} Monate anzeigen",
+      "extended": "Verlängert",
+      "dueOn": "Fällig"
+    },
+    "sheet": {
+      "title": "Darlehen",
+      "collectedOn": "Finanziert",
+      "maturityOn": "Endfälligkeit",
+      "capitalCurve": "Restschuld",
+      "schedule": "Tilgungsplan",
+      "noSchedule": "Kein Tilgungsplan veröffentlicht.",
+      "number": "Nr. {{number}}",
+      "extended": "Verlängerung",
+      "ofWhichBonus": "davon Bonus",
+      "ofWhichPenalty": "davon Verzugszinsen",
+      "capitalized": "Kapitalisierte Zinsen"
+    },
+    "product": {
+      "OPERATION": "Projekt",
+      "RENTAL": "Vermietung"
+    },
     "state": {
       "COLLECTING": "In Finanzierung",
       "ONGOING": "Laufend",
       "LATE": "Im Verzug",
       "FINISHED": "Beendet"
+    },
+    "instalment": {
+      "paid": "Bezahlt",
+      "scheduled": "Anstehend"
     },
     "otherLines": "Weitere Positionen",
     "staleSince": "Stand {{date}}"

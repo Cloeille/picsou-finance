@@ -186,8 +186,33 @@ matched on the `LPB-` ticker prefix and on the provider for its accounts) read a
 name, its account instead of its internal ticker, and the loan's own gain (interest, bonus and
 penalty included, over what was invested, from its account's loans): worth the capital it still
 owes, a platform's line reads 0 % by construction. The card has no total, so nothing is counted
-twice with the interest the wallet received. A status or rate
+twice with the interest the wallet received. Touching it opens the loan's sheet, as from its
+account's positions; a subscription still in collection opens the position's. A status or rate
 the platform does not give reads "—".
+
+While a loan is running, "Upcoming instalments" shows what is to come first, laid out like the
+upcoming dividends (a short Astryx `List`, the next four then the rest on demand): one row per
+instalment due within the chosen period (3 months by default, 6 or 12 on demand in a
+`SegmentedControl`, remembered on the device), with the project, LPB's mark, the due date, its
+product or "Extended", the amount and its interest; the header totals the period and its interest.
+Below, the
+late loans, one line each, the longest late first, counted in loans in the header ("3 loans
+late"), five until asked for the rest: "N instalments unpaid since <month>" when some past
+instalments with an amount are unpaid (`overdueCount`, `lateSince`), else "Late since <month>", the
+month the extension began. A 0 € instalment pays nothing and is never shown there; nothing is
+estimated, the dates are LPB's.
+
+Any loan, from the positions, the finished loans or an instalment, opens its sheet, in the panel a
+position's opens in (`DetailPanel`: at the side from 768 px, from the bottom on a phone): what it
+still owes and what it made, then the capital it owed over a position's periods but the day
+(`ValueChart`, `stepped`), what the loan owed after each payment,
+past only, ending today at what it still owes, a short period opening at what was owed then; the
+schedule lists what is to come. A loan with nothing paid yet (an in-fine loan, or one late from its
+first instalment) owes what was invested: a flat line from its collection to today. Then come its rate, state, dates and figures, and the whole schedule, each instalment
+"Paid", "Upcoming", late or capitalised interest, extensions marked. A past instalment left unpaid
+at 0 € reads "capitalised interest", on a late loan as on any other: LPB keeps an in-fine loan's
+interest "Programmée" at 0 € past its date. It is neither overdue nor to come, and stays out of the
+12-month total.
 
 The wallet's successful operations become transactions on the wallet account, gross: the
 transactions add up to the operations. Each is keyed (`premiere-brique:<key>`) by a hash of its
@@ -336,7 +361,8 @@ loan. One browser runs at a time.
 - `backend-rs/src/accounts/crowdfunding_loans.rs` — the loans' read API under `/api/accounts/{id}`
 - `backend-rs/migrations/V170__premiere_brique_sidecar_session.sql`, `backend-rs/src/db/sqlite/migrations/V17__premiere_brique_sidecar_session.sql`
 - `frontend/src/components/sync/PremiereBriquePanel.tsx` — the shared sidecar panel, no second factor
-- `frontend/src/components/crowdfunding/` — the loans account's positions and finished loans
+- `frontend/src/components/crowdfunding/` — the loans account's positions, finished loans, upcoming
+  instalments and loan sheet
 
 - `services/premiere-brique-auth/main.py` — endpoints, browser plumbing, request guard, export socket
 - `services/premiere-brique-auth/export_parser.py` — loans, instalments, late detection, schedule check,
@@ -404,7 +430,9 @@ loan. One browser runs at a time.
   repayments, withholdings present or not, unsettled operations, the capital split
 - `frontend/src/demo/premiere-brique.test.ts` — demo-mode endpoints
 - `frontend/src/components/crowdfunding/CrowdfundingLoansSection.test.tsx` — positions, late flag, order,
-  finished loans and their total, a loss, the gross note written once
+  finished loans and their total, a loss, the gross note written once, the sheet opened from each
+- `frontend/src/components/crowdfunding/UpcomingInstalmentsCard.test.tsx`, `LoanSheet.test.tsx`,
+  `loan-capital.test.ts` — interest total, overdue, the sheet's figures and schedule, the capital curve
 - `frontend/src/pages/accounts/AccountDetailPage.duplicateSections.test.tsx` — loans instead of the
   generic lines, the lines kept without loans, no flash while loading
 

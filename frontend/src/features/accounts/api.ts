@@ -1,5 +1,5 @@
 import { api } from '@/lib/api-client'
-import type { Account, AccountDeletionImpact, CrowdfundingLoan, AccountRequest, BalanceSnapshot, DebtRequest, DebtInfo, DeletedAccount, HoldingResponse, LoanScheduleResponse, Ownership, OwnershipRequest, PropertyValuation, RealEstateMetadataRequest, RealEstateMetadata, RealEstateSummary, RealizedPnlResponse, ScpiFund, ScpiPosition, ScpiPositionRequest, ScpiProvider, SecurityInsight, Transaction, TransactionImportPreviewResponse, TransactionImportRequest, TransactionImportResultResponse, TransactionRequest, ExchangePositionResponse, PreciousMetalProduct } from '@/types/api'
+import type { Account, AccountDeletionImpact, CrowdfundingLoan, CrowdfundingLoanDetail, UpcomingCrowdfundingInstalment, AccountRequest, BalanceSnapshot, DebtRequest, DebtInfo, DeletedAccount, HoldingResponse, LoanScheduleResponse, Ownership, OwnershipRequest, PropertyValuation, RealEstateMetadataRequest, RealEstateMetadata, RealEstateSummary, RealizedPnlResponse, ScpiFund, ScpiPosition, ScpiPositionRequest, ScpiProvider, SecurityInsight, Transaction, TransactionImportPreviewResponse, TransactionImportRequest, TransactionImportResultResponse, TransactionRequest, ExchangePositionResponse, PreciousMetalProduct } from '@/types/api'
 
 export const accountsApi = {
   list: () => api.get<Account[]>('/accounts').then(r => r.data),
@@ -83,6 +83,10 @@ export const accountsApi = {
     api.get<RealizedPnlResponse>(`/accounts/${id}/realized-pnl`).then(r => r.data),
   crowdfundingLoans: (id: number) =>
     api.get<CrowdfundingLoan[]>(`/accounts/${id}/loans`).then(r => r.data),
+  crowdfundingLoan: (id: number, loanId: number) =>
+    api.get<CrowdfundingLoanDetail>(`/accounts/${id}/loans/${loanId}`).then(r => r.data),
+  upcomingInstalments: (id: number, months: number) =>
+    api.get<UpcomingCrowdfundingInstalment[]>(`/accounts/${id}/instalments/upcoming`, { params: { months } }).then(r => r.data),
   listAll: () => api.get<Account[]>('/accounts', { params: { includeHidden: true } }).then(r => r.data),
   setVisibility: (id: number, hidden: boolean) =>
     api.put<Account>(`/accounts/${id}/visibility`, { hidden }).then(r => r.data),

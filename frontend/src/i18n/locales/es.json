@@ -3836,11 +3836,62 @@
       "realized": "Realizado",
       "total": "Total realizado"
     },
+    "upcoming": {
+      "title": "Próximos vencimientos",
+      "error": "No se pudieron leer los vencimientos.",
+      "interest": "intereses",
+      "capital": "capital",
+      "showAll": "Ver todo ({{total}})",
+      "showLess": "Ver menos",
+      "showMore_one": "Ver el siguiente",
+      "showMore_other": "Ver los {{count}} siguientes",
+      "lateLoans_one": "{{count}} préstamo con retraso",
+      "lateLoans_other": "{{count}} préstamos con retraso",
+      "unpaidSince_one": "{{count}} vencimiento impagado desde {{since}}",
+      "unpaidSince_other": "{{count}} vencimientos impagados desde {{since}}",
+      "lateSince": "Con retraso desde {{since}}",
+      "late": "Con retraso",
+      "overMonths_one": "en {{count}} mes",
+      "overMonths_other": "en {{count}} meses",
+      "ofWhich": "de los cuales",
+      "interestUnit": "de intereses",
+      "capitalUnit": "de capital",
+      "period": "Periodo",
+      "months_one": "{{count}} mes",
+      "months_other": "{{count}} meses",
+      "emptyMonths_one": "Ningún vencimiento en el próximo mes",
+      "emptyMonths_other": "Ningún vencimiento en los próximos {{count}} meses",
+      "widen_one": "Ver {{count}} mes",
+      "widen_other": "Ver {{count}} meses",
+      "extended": "Prorrogado",
+      "dueOn": "Vencimiento"
+    },
+    "sheet": {
+      "title": "Préstamo",
+      "collectedOn": "Financiación",
+      "maturityOn": "Vencimiento final",
+      "capitalCurve": "Capital pendiente",
+      "schedule": "Calendario",
+      "noSchedule": "No hay calendario publicado.",
+      "number": "n.º {{number}}",
+      "extended": "Prórroga",
+      "ofWhichBonus": "incl. bonificación",
+      "ofWhichPenalty": "incl. penalización",
+      "capitalized": "Intereses capitalizados"
+    },
+    "product": {
+      "OPERATION": "Operación",
+      "RENTAL": "Alquiler"
+    },
     "state": {
       "COLLECTING": "En financiación",
       "ONGOING": "En curso",
       "LATE": "Con retraso",
       "FINISHED": "Terminado"
+    },
+    "instalment": {
+      "paid": "Pagado",
+      "scheduled": "Próximo"
     },
     "otherLines": "Otras líneas",
     "staleSince": "datos del {{date}}"
