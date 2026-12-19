@@ -1317,3 +1317,148 @@ class ContextHardeningTest(LoginTestBase):
             with self.subTest(url=url):
                 ws = await context.open_web_socket(url)
                 self.assertTrue(ws.closed and not ws.connected)
+
+
+class LoginFailureLoggingTest(LoginTestBase):
+    async def test_format_and_upstream_failures_log_stage_cause_and_safe_page_tokens(self):
+        cases = (
+            (
+                "goto_timeout",
+                lambda w: w.fail_on.update(goto=PlaywrightTimeoutError(f"goto {CUSTOMER_ID}")),
+                "initiate",
+                502,
+                "UPSTREAM_UNAVAILABLE",
+                "login failed: UPSTREAM_UNAVAILABLE stage=open cause=timeout host=blank path=blank blocked=0",
+            ),
+            (
+                "fill_timeout",
+                lambda w: w.fail_on.update(fill=PlaywrightTimeoutError(f"fill {CUSTOMER_ID}")),
+                "initiate",
+                502,
+                "UPSTREAM_FORMAT_CHANGED",
+                "login failed: UPSTREAM_FORMAT_CHANGED stage=identifier_fill cause=timeout host=login path=identifier blocked=0",
+            ),
+            (
+                "submit_timeout",
+                lambda w: w.fail_on.update(click=PlaywrightTimeoutError(f"click {CUSTOMER_ID}")),
+                "initiate",
+                502,
+                "UPSTREAM_FORMAT_CHANGED",
+                "login failed: UPSTREAM_FORMAT_CHANGED stage=identifier_submit cause=timeout host=login path=identifier blocked=0",
+            ),
+            (
+                "keys_not_reached",
+                lambda w: (setattr(w, "identifier_ok", False), setattr(w, "identifier_error", False)),
+                "initiate",
+                502,
+                "UPSTREAM_FORMAT_CHANGED",
+                "login failed: UPSTREAM_FORMAT_CHANGED stage=keypad_wait cause=keys_not_reached host=login path=identifier blocked=0",
+            ),
+            (
+                "securpass_not_reached",
+                lambda w: setattr(w, "after_valider", "nothing"),
+                "keypad",
+                502,
+                "UPSTREAM_FORMAT_CHANGED",
+                "login failed: UPSTREAM_FORMAT_CHANGED stage=securpass_wait cause=securpass_not_reached host=login path=keys blocked=0",
+            ),
+            (
+                "client_error_page",
+                lambda w: setattr(w, "after_push", "erreur"),
+                "complete",
+                502,
+                "UPSTREAM_FORMAT_CHANGED",
+                "login failed: UPSTREAM_FORMAT_CHANGED stage=client_space_wait cause=error_page host=client path=error blocked=0",
+            ),
+            (
+                "authorize_missing",
+                lambda w: setattr(w, "authorize_on", "never"),
+                "complete",
+                502,
+                "UPSTREAM_FORMAT_CHANGED",
+                "login failed: UPSTREAM_FORMAT_CHANGED stage=authorize_wait cause=authorize_missing host=client path=client_space blocked=0",
+            ),
+            (
+                "invalid_session_state",
+                lambda w: setattr(w, "cookies", []),
+                "complete",
+                502,
+                "UPSTREAM_FORMAT_CHANGED",
+                "login failed: UPSTREAM_FORMAT_CHANGED stage=session_state cause=invalid_session_state host=client path=client_space blocked=0",
+            ),
+        )
+        for name, configure, step, status, code, expected in cases:
+            with self.subTest(name):
+                self.world = World()
+                self.logs.lines.clear()
+                configure(self.world)
+                if step == "initiate":
+                    await self.assertFails(status, code, self.initiate())
+                elif step == "keypad":
+                    pid = (await self.initiate())["processId"]
+                    await self.assertFails(status, code, self.keypad(pid))
+                else:
+                    pid = await self.securpass()
+                    await self.assertFails(status, code, login.complete(pid))
+                text = self.log_text()
+                self.assertIn(expected, text)
+                self.assertNotIn(CUSTOMER_ID, text)
+                self.assertNotIn("caisse-epargne.fr", text)
+                self.assertNotIn("SECRET-LOGIN-HINT", text)
+                self.assertClean()
+
+    async def test_blocked_requests_count_is_logged_without_leaking_blocked_urls(self):
+        pid = (await self.initiate())["processId"]
+        context = self.world.contexts[0]
+        await context.request_through_route("https://blocked-vendor.example/secret-token?u=123")
+        await context.open_web_socket("wss://blocked-ws.example/private")
+        self.world.after_valider = "nothing"
+        self.logs.lines.clear()
+
+        await self.assertFails(502, "UPSTREAM_FORMAT_CHANGED", self.keypad(pid))
+
+        text = self.log_text()
+        self.assertIn(
+            "login failed: UPSTREAM_FORMAT_CHANGED stage=securpass_wait cause=securpass_not_reached host=login path=keys blocked=2",
+            text,
+        )
+        self.assertNotIn("blocked-vendor", text)
+        self.assertNotIn("blocked-ws", text)
+        self.assertNotIn("secret-token", text)
+        self.assertClean()
+
+    async def test_expected_4xx_outcomes_do_not_emit_login_failed_log(self):
+        self.world.identifier_ok = False
+        self.logs.lines.clear()
+        await self.assertFails(401, "INVALID_CREDENTIALS", self.initiate())
+        self.assertNotIn("login failed:", self.log_text())
+
+        self.world = World()
+        self.world.after_push = "never"
+        pid = await self.securpass()
+        self.logs.lines.clear()
+        await self.assertFails(408, "APP_VALIDATION_TIMEOUT", login.complete(pid))
+        self.assertNotIn("login failed:", self.log_text())
+
+    def test_classify_url_maps_every_bucket_without_returning_raw_urls(self):
+        cases = (
+            (None, ("none", "none")),
+            ("about:blank", ("blank", "blank")),
+            ("https://www.icgauth.caisse-epargne.fr/se-connecter/sso?service=dei&tok=SECRET", ("login", "sso")),
+            ("https://www.icgauth.caisse-epargne.fr/se-connecter/icg/identifiant", ("login", "identifier")),
+            ("https://www.icgauth.caisse-epargne.fr/se-connecter/icg/mot-de-passe", ("login", "keys")),
+            (
+                "https://www.icgauth.caisse-epargne.fr/se-connecter/icg/mot-de-passe/(modal:icg/cloudcard)",
+                ("login", "securpass"),
+            ),
+            ("https://www.icgauth.caisse-epargne.fr/se-connecter/erreur", ("login", "error")),
+            ("https://www.caisse-epargne.fr/espace-client/synthese", ("client", "client_space")),
+            ("https://www.caisse-epargne.fr/erreur", ("client", "error")),
+            ("https://www.as-ext-bad-ce.caisse-epargne.fr/api/other", ("site", "other")),
+            ("https://www.as-ext-bad-me.bpce.fr/api/other", ("extra", "other")),
+            ("https://external.example/custom?id=999", ("other", "other")),
+        )
+        for url, expected in cases:
+            with self.subTest(url=url):
+                page = None if url is None else type("P", (), {"url": url})()
+                self.assertEqual(login._classify_url(main.SITE, page), expected)
