@@ -4,7 +4,7 @@
 
 These keys exist in `de.json` and `es.json` (locale parity holds) but still carry the English text. They are kept, not deleted: removing them would make German and Spanish fall back to French. Translators can pick any group; once a string is translated, drop it from this list.
 
-This is a partial inventory: 82 keys, the same set in both files. A key is listed when its `de` and `es` values are both identical to `en`, the `fr` value differs, and the English text, its `{{placeholders}}` left aside, has at least two words of two letters or more. The last rule drops brand names and tickers ("Trade Republic", "ETF"), but it also drops single-word labels that are really untranslated, such as `budget.cadence.monthly`. A plain "identical to English" comparison returns about 330 keys per language, and translators should check those single words too.
+This is a partial inventory: 80 keys, the same set in both files. A key is listed when its `de` and `es` values are both identical to `en`, the `fr` value differs, and the English text, its `{{placeholders}}` left aside, has at least two words of two letters or more. The last rule drops brand names and tickers ("Trade Republic", "ETF"), but it also drops single-word labels that are really untranslated, such as `budget.cadence.monthly`. A plain "identical to English" comparison returns about 330 keys per language, and translators should check those single words too.
 
 - `accountTypes`: `livretJeune`
 - `accounts`: `importAlreadyDone`, `importCsvTR`, `importError`, `importSuccessWithSkipped_one`, `importSuccessWithSkipped_other`, `importSuccess_one`, `importSuccess_other`
@@ -22,5 +22,5 @@ This is a partial inventory: 82 keys, the same set in both files. A key is liste
 - `setup.integrations`: `cards.revolut.description`
 - `setup.revolut`: `cta`, `skip`, `title`
 - `sync.all`: `openRevolut`
-- `sync.revolut`: `forget`, `lastSync`, `notConnected`, `phase.awaitingApproval`, `phase.checkingSession`, `phase.harvesting`, `phase.loggingIn`, `phone`, `remember`, `selection.allImported`, `selection.alreadyImported`, `selection.confirm`, `selection.selectAll`, `selection.title`, `sync`, `syncSuccess`
+- `sync.revolut`: `forget`, `lastSync`, `notConnected`, `phase.awaitingApproval`, `phase.checkingSession`, `phase.harvesting`, `phase.loggingIn`, `selection.allImported`, `selection.alreadyImported`, `selection.confirm`, `selection.selectAll`, `selection.title`, `sync`, `syncSuccess`
 - `transactions`: `allAccounts`, `allCategories`, `empty`, `error`, `viewAll`

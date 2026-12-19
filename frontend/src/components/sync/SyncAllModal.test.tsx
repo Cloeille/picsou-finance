@@ -1242,7 +1242,7 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
     await clickSyncAll(onOpenChange)
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amundi/sync'))
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync', {}))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync'))
     expect(navigate).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
   })
@@ -1280,7 +1280,7 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
     const row = (await screen.findByText('Revolut')).closest('li') as HTMLElement
     fireEvent.click(within(row).getByRole('button', { name: 'sync.all.syncOne' }))
 
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync', {}))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync'))
     // The poll reports the finished job; remember=true so the stored credentials survive the
     // confirm, voluntary=false so accounts the user deleted stay deleted.
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync/confirm', {
@@ -1445,7 +1445,7 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
     fireEvent.click(syncAll)
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amundi/sync'))
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync', {}))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync'))
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync/confirm', {
       selectedExternalIds: ['acc-1', 'acc-2'],
       remember: false,

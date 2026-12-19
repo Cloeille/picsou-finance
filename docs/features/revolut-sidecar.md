@@ -231,16 +231,18 @@ authentication, `/health`, and sanitized logging.
   cascading `revolut_session` deletion when its owning `family_member` is removed).
 - `frontend/src/pages/sync/RevolutTab.tsx` — auto-sync tab (live phase → auto-confirm all, no selection),
   built from the shared connector parts: it names an open session only, and the last sync is a line under it.
+  Where no login window can open (not Desktop, no remote browser) the tab and the add-account wizard show
+  the `sync.revolut.webview.unavailable` note: there is no phone and passcode form any more.
 - `frontend/src/components/sync/RevolutSelectionCard.tsx` — Add-account selection (only not-imported;
   child-check implies parent-check, unticking a wallet unticks its pockets). *Select all* is partly
   ticked while some accounts are. Import pressed with none ticked says so under the list. The add-account wizard waits
-  for the Revolut status before it draws a way in, so the phone form never flashes before the
+  for the Revolut status before it draws a way in, so the unavailable note never flashes before the
   remembered-session button. `features/sync/revolut-phase.ts` — shared phase and error labels.
 - `frontend/src/features/sync/{api.ts,hooks.ts}` (`useSyncProgress`/`useStartRevolutSync`/`useConfirmRevolutSync`),
   `types/api.ts`, `components/shared/AddAccountModal.tsx` (RevolutWizard), `components/sync/SyncAllModal.tsx`.
 - `SyncAllModal` syncs a remembered Revolut session in place (discover → auto-confirm all discovered
-  accounts with `remember=true`, `voluntary=false`, so the stored credentials survive and deleted accounts
-  stay deleted). Without remembered credentials the row button opens the Revolut tab. "Sync all" never navigates.
+  accounts with `remember=true`, `voluntary=false`, so the daily-sync opt-in survives and deleted accounts
+  stay deleted). Without the remembered opt-in the row button opens the Revolut tab. "Sync all" never navigates.
 - The in-place discovery/confirm flow is owned by the dashboard modal. Closing the modal keeps
   its component mounted, but navigating away from the dashboard unmounts it: discovery may
   finish on the server without the client sending confirm, so no accounts are imported by

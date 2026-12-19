@@ -13,7 +13,6 @@ import {
 import { isRevolutReady, revolutPhaseLabel } from '@/features/sync/revolut-phase'
 import { useRevolutDiscovery, useRevolutWebview } from '@/features/sync/use-revolut-discovery'
 import { RemoteLoginDialog } from '@/components/sync/RemoteLoginDialog'
-import { RevolutCredentialsForm, type RevolutCredentials } from '@/components/sync/RevolutCredentialsForm'
 import { ConnectorErrorCard } from '@/components/sync/ConnectorDiagnostic'
 import {
   ConnectorNote, ConnectorSection, ConnectorSessionActions, ConnectorStatus, ConnectorWaiting,
@@ -22,11 +21,8 @@ import { extractTypedErrorCode } from '@/lib/connector-report'
 import { formatApiError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/utils'
 
-const EMPTY_CREDENTIALS: RevolutCredentials = { phoneNumber: '', passcode: '', remember: false }
-
 export function RevolutTab() {
   const { t } = useTranslation()
-  const [credentials, setCredentials] = useState<RevolutCredentials>(EMPTY_CREDENTIALS)
   // A success line once the auto-confirm below has saved the discovery; gone as soon as the
   // next sync starts.
   const [justSynced, setJustSynced] = useState(false)
@@ -51,12 +47,9 @@ export function RevolutTab() {
       onFinished: (data) => {
         if (data && data.discovered.length > 0) {
           confirmSync.mutate(
-            { selectedExternalIds: data.discovered.map((d) => d.externalId), remember: credentials.remember, voluntary: false },
+            { selectedExternalIds: data.discovered.map((d) => d.externalId), remember: false, voluntary: false },
             {
-              onSuccess: () => {
-                setCredentials((c) => ({ ...c, phoneNumber: '', passcode: '' }))
-                setJustSynced(true)
-              },
+              onSuccess: () => setJustSynced(true),
               onError: (err) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err)),
             },
           )
@@ -91,12 +84,7 @@ export function RevolutTab() {
   const busy = isSyncing || startPending || confirmSync.isPending || webviewStarting || webviewInProgress
 
   function handleQuickSync() {
-    startDiscovery({})
-  }
-
-  function handleFormSync(e: React.FormEvent) {
-    e.preventDefault()
-    startDiscovery({ phoneNumber: credentials.phoneNumber, passcode: credentials.passcode })
+    startDiscovery()
   }
 
   function handleForget() {
@@ -187,13 +175,7 @@ export function RevolutTab() {
           </div>
         </ConnectorSection>
       ) : !webviewSupported ? (
-        <RevolutCredentialsForm
-          variant="page"
-          value={credentials}
-          onChange={setCredentials}
-          onSubmit={handleFormSync}
-          busy={busy}
-        />
+        <ConnectorNote>{t('sync.revolut.webview.unavailable')}</ConnectorNote>
       ) : null}
 
       <ConfirmDialog

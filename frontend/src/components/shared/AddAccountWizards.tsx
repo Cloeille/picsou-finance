@@ -32,7 +32,6 @@ import {
 } from '@/components/sync/FinaryImportSteps'
 import { useConnectorError } from '@/features/sync/use-connector-error'
 import { useFinaryImport } from '@/features/sync/use-finary-import'
-import { RevolutCredentialsForm, type RevolutCredentials } from '@/components/sync/RevolutCredentialsForm'
 import { useRevolutDiscovery, useRevolutWebview } from '@/features/sync/use-revolut-discovery'
 import { RevolutSelectionCard } from '@/components/sync/RevolutSelectionCard'
 import { RemoteLoginDialog } from '@/components/sync/RemoteLoginDialog'
@@ -243,14 +242,11 @@ export function TradeRepublicWizard({ onDone, onBack }: { onDone: () => void; on
 }
 
 // ---------------------------------------------------------------------------
-// Wizard: Revolut (on-demand phone+passcode sync — mirrors TradeRepublicWizard)
+// Wizard: Revolut (the member signs in to Revolut in a window they drive)
 // ---------------------------------------------------------------------------
-
-const EMPTY_REVOLUT_CREDENTIALS: RevolutCredentials = { phoneNumber: '', passcode: '', remember: false }
 
 export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
   const { t } = useTranslation()
-  const [credentials, setCredentials] = useState<RevolutCredentials>(EMPTY_REVOLUT_CREDENTIALS)
   // Set once a discovery completes successfully; distinguishes a fresh mount (no result yet,
   // possibly stale cached progress from an earlier discovery elsewhere) from an actual result.
   const [resultReady, setResultReady] = useState(false)
@@ -285,18 +281,12 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
   const busy = isSyncing || startPending || webviewStarting || webviewInProgress
 
   function handleQuickSync() {
-    startDiscovery({})
-  }
-
-  function handleFormSync(e: React.FormEvent) {
-    e.preventDefault()
-    if (!credentials.phoneNumber || credentials.passcode.length !== 6) return
-    startDiscovery({ phoneNumber: credentials.phoneNumber, passcode: credentials.passcode })
+    startDiscovery()
   }
 
   function handleConfirm(selectedExternalIds: string[]) {
     confirmSync.mutate(
-      { selectedExternalIds, remember: credentials.remember, voluntary: true },
+      { selectedExternalIds, remember: false, voluntary: true },
       {
         onSuccess: onDone,
         onError: (err: unknown) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err)),
@@ -354,8 +344,8 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
           />
         )}
 
-        {/* Which way in (the desktop window, the remembered sign-in or the form) is only known
-            once the status is in: the form drawn meanwhile would flash before the button. */}
+        {/* Which way in (the login window, the remembered sign-in or the unavailable note) is only
+            known once the status is in: the note drawn meanwhile would flash before the button. */}
         {!resultReady && !webviewInProgress && statusLoading && (
           <Text type="supporting" color="secondary">{t('common.loading')}</Text>
         )}
@@ -384,13 +374,7 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
               onClick={handleQuickSync}
             />
           ) : (
-            <RevolutCredentialsForm
-              variant="modal"
-              value={credentials}
-              onChange={setCredentials}
-              onSubmit={handleFormSync}
-              busy={busy}
-            />
+            <Text color="secondary">{t('sync.revolut.webview.unavailable')}</Text>
           )
         )}
       </div>

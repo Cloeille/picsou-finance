@@ -36,7 +36,7 @@ describe('RevolutWizard', () => {
     revolutStatus.current = { data: undefined, isLoading: true }
   })
 
-  it('waits for the Revolut status before choosing a way in, so the form never flashes before the button', () => {
+  it('waits for the Revolut status before choosing a way in, so the note never flashes before the button', () => {
     const { rerender } = renderWizard()
     expect(screen.getByText('common.loading')).toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
@@ -47,10 +47,11 @@ describe('RevolutWizard', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   })
 
-  it('asks for the phone and passcode when nothing is remembered', () => {
+  it('says the login window is unavailable, with no form, when nothing is remembered and no window can open', () => {
     revolutStatus.current = { data: { connected: false, remembered: false, lastSyncedAt: null }, isLoading: false }
     renderWizard()
     expect(screen.queryByText('common.loading')).not.toBeInTheDocument()
-    expect(screen.getByRole('textbox')).toBeInTheDocument()
+    expect(screen.getByText('sync.revolut.webview.unavailable')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   })
 })

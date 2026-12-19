@@ -390,7 +390,7 @@ export function useDisconnectLouve() {
 }
 
 // ---------------------------------------------------------------------------
-// Revolut (on-demand phone+passcode sync)
+// Revolut (on-demand sync of the session the member signed in)
 // ---------------------------------------------------------------------------
 
 export function useRevolutStatus() {
@@ -413,7 +413,7 @@ export function useSyncProgress(provider: 'revolut', enabled: boolean) {
 
 export function useStartRevolutSync() {
   return useInvalidatingMutation({
-    mutationFn: (body: { phoneNumber?: string; passcode?: string }) => revolutApi.startSync(body),
+    mutationFn: () => revolutApi.startSync(),
     writesTo: ['sync', 'revolut', 'progress'],
   })
 }

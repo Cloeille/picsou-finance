@@ -2369,9 +2369,6 @@
     },
     "revolut": {
       "title": "Revolut",
-      "phone": "Phone number",
-      "passcode": "Passcode",
-      "remember": "Remember my credentials (encrypted)",
       "sync": "Sync Revolut",
       "syncing": "Syncing…",
       "connected": "Connected",
@@ -2387,7 +2384,7 @@
       },
       "errors": {
         "humanVerificationRequired": "Revolut te pide demostrar que eres humano (captcha) y Picsou no puede hacerlo por ti. El inicio de sesión no puede continuar. Inténtalo de nuevo más tarde.",
-        "upstreamFormatChanged": "El inicio de sesión no se completó. Comprueba tu número de teléfono e inténtalo de nuevo.",
+        "upstreamFormatChanged": "El inicio de sesión no se completó. Vuelve a conectar Revolut e inténtalo de nuevo.",
         "authAttemptExpired": "El intento de inicio de sesión ha caducado. Vuelve a intentarlo.",
         "sessionExpired": "Tu sesión de Revolut ha caducado. Vuelve a conectarte.",
         "serverError": "No se pudo conectar con Revolut. Inténtalo de nuevo."
@@ -2406,6 +2403,7 @@
       "webview": {
         "remoteWaiting": "Inicia sesión en el navegador de abajo.",
         "hint": "Inicia sesión directamente en el portal oficial de Revolut en una ventana dedicada. Picsou nunca ve tus credenciales.",
+        "unavailable": "El inicio de sesión de Revolut necesita una ventana de acceso, que esta instalación no puede abrir. Usa Picsou Desktop o la instalación Docker con el servicio de navegador de Revolut.",
         "connect": "Conectar con Revolut",
         "reconnect": "Reconectar Revolut",
         "waiting": "Inicia sesión en la ventana de Revolut que se acaba de abrir…",

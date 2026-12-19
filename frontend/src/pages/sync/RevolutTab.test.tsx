@@ -66,19 +66,15 @@ describe('RevolutTab', () => {
     apiGet.mockResolvedValue({ data: DISCONNECTED })
   })
 
-  it('shows the phone and passcode form in Web/Docker mode', async () => {
+  it('says the login window is unavailable, and shows no credentials form, without a sign-in window', async () => {
     renderTab()
-    expect(await screen.findByLabelText(/sync\.revolut\.phone/)).toBeInTheDocument()
-    const passcode = screen.getByLabelText(/sync\.revolut\.passcode/)
-    expect(passcode).toBeInTheDocument()
-    expect(passcode).toHaveAttribute('type', 'password')
-    expect(passcode).toHaveAttribute('inputmode', 'numeric')
-    fireEvent.change(passcode, { target: { value: '00x12' } })
-    expect(passcode).toHaveValue('0012')
+    expect(await screen.findByText('sync.revolut.webview.unavailable')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByLabelText(/sync\.revolut\.passcode/)).toBeNull()
     expect(screen.queryByText('sync.revolut.webview.connect')).toBeNull()
   })
 
-  it('shows the remote browser instead of the spinner and no credentials form when start answers remoteView', async () => {
+  it('shows the remote browser instead of the spinner when start answers remoteView', async () => {
     apiGet.mockResolvedValue({ data: { ...DISCONNECTED, webviewLoginSupported: true } })
     apiPost.mockImplementation((url: string) => {
       if (url === '/revolut/webview/start') {
@@ -90,7 +86,7 @@ describe('RevolutTab', () => {
     renderTab()
 
     expect(await screen.findByText('sync.revolut.webview.connect')).toBeInTheDocument()
-    expect(screen.queryByLabelText(/sync\.revolut\.phone/)).toBeNull()
+    expect(screen.queryByText('sync.revolut.webview.unavailable')).toBeNull()
     fireEvent.click(screen.getByText('sync.revolut.webview.connect'))
 
     await waitFor(() =>
@@ -115,8 +111,7 @@ describe('RevolutTab', () => {
     renderTab()
 
     const connectBtn = await screen.findByText('sync.revolut.webview.connect')
-    expect(screen.queryByLabelText(/sync\.revolut\.phone/)).toBeNull()
-    expect(screen.queryByLabelText(/sync\.revolut\.passcode/)).toBeNull()
+    expect(screen.queryByText('sync.revolut.webview.unavailable')).toBeNull()
 
     fireEvent.click(connectBtn)
 
