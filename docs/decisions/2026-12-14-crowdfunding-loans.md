@@ -32,10 +32,16 @@ realized amount are computed on read. LPB's export has no late status, so the im
 a running loan is late when an instalment still scheduled is past due and the loan has gone into
 extension, which reproduces the list of late loans LPB shows (checked loan by loan on a live
 account, 37 of 37; LPB's status counter can differ from its own list). An instalment is overdue
-only on a late loan.
+only on a late loan, and never when it is zero (capitalised interest the platform does not ask
+for, so never among the coming instalments either); a late loan's `lateSince` is its oldest
+overdue instalment, or its first one in extension already due, never a date to come. Bonus and late-payment penalty count as interest: the
+interest received is interest + bonus + penalty, the gain equals it, and the realized amount of
+a repaid loan is the capital repaid + that interest − the amount invested.
 
-The read API (the next change) sits under the account, beside `/holdings` and `/realized-pnl`:
-`GET /api/accounts/{id}/loans`, `/loans/{loanId}` and `/instalments/upcoming`.
+The read API sits under the account, beside `/holdings` and `/realized-pnl`:
+`GET /api/accounts/{id}/loans`, `/loans/{loanId}` and `/instalments/upcoming`. A loan there carries its `state` and the `ticker` of its line, so the
+screen matches a loan to the account's holdings exactly, and `stale` when the last import did not
+write it.
 
 ## Alternatives considered
 
@@ -75,8 +81,8 @@ exactly what the platform said.
 
 ## Consequences
 
-- `ledger/crowdfunding_loans.rs` stores, the La Première Brique import writes after its lines
-  (`premiere_brique/loans.rs`), and `accounts/crowdfunding_loans.rs` reads (the next change).
+- `ledger/crowdfunding_loans.rs` stores, `accounts/crowdfunding_loans.rs` reads, and the
+  La Première Brique import writes after its lines (`premiere_brique/loans.rs`).
 - Another platform adds a `Provider` variant (and a `Product` one if needed) and writes through
   the same function.
 

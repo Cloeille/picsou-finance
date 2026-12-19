@@ -23,6 +23,12 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 pub use names::display_name;
+
+/// The ticker of the loans account's line for a loan, from its product and project key: the
+/// same function writes the line.
+pub fn line_ticker(product: &str, project_key: &str) -> String {
+    portfolio::loan_ticker(&(product.to_owned(), project_key.to_owned()))
+}
 pub use sync::{
     forget_member, get_status, queue_sync, recover_interrupted_syncs, resync_reporting,
 };

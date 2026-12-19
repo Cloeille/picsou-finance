@@ -140,14 +140,28 @@ checked loan by loan on a live account (37 of 37): a past instalment alone is no
 whose interest is capitalised lists zero instalments it does not ask for), nor is an extension
 with nothing yet due. LPB's own status counter can differ from that list. A loan's instalments are rewritten at each import; a loan
 a later read no longer lists is kept with its paid instalments, not its scheduled ones (they would
-turn overdue unread). When the loans' details are refused on reading (a field missing, an unknown product,
+turn overdue unread). A repaid loan is never late and owes no instalment, whatever its schedule
+still says; an instalment is overdue only on a late loan and when it is not zero (a zero
+instalment is capitalised interest LPB does not ask for), and the coming instalments are the
+scheduled ones from today on plus the overdue ones of late loans. A zero instalment is never
+coming either. A late loan is late since its oldest overdue instalment or, with none, its first
+instalment in extension already due. When the loans' details are refused on reading (a field missing, an unknown product,
 a negative or out-of-range amount), a warning is logged and the stored
 loans stay as they were: the lines, the wallet and the session are still written. A database error
 while storing the loans fails the import, as any other write does. A loan the read gives no schedule
 row for keeps its stored schedule, its late flag unless LPB now says it is repaid, and its sync time
-(the read side shows it stale); its repayment is then taken from LPB's status only. Nothing derived is stored: the capital still owed, the interest received and the gain are computed
-on read ([ADR](../decisions/2026-12-14-crowdfunding-loans.md)). With no loans account (nothing lent, or the
+(the read side shows it stale); its repayment is then taken from LPB's status only. Nothing derived is stored: `GET /api/accounts/{id}/loans`,
+`/loans/{loanId}` and `/instalments/upcoming` compute the capital still owed, the interest received,
+the gain and, for a repaid loan, the realized amount (capital repaid + interest − invested). Bonus
+and late-payment penalty count as interest everywhere: in a loan's interest received and gain, and
+in each instalment's interest, with the bonus and penalty also given apart for the detail
+([ADR](../decisions/2026-12-14-crowdfunding-loans.md)). With no loans account (nothing lent, or the
 member deleted it), nothing is stored.
+
+Each loan the API lists also carries its `state` (`ONGOING`, `LATE` or `FINISHED`, the one word the
+loan sheet shows), the `ticker` of its line in the loans account while capital is still owed (a
+loan is in the account's positions when that ticker is among its holdings), and `stale` when its
+details are older than the account's last import (not in that export, or its details unread).
 
 The wallet's successful operations become transactions on the wallet account, gross: the
 transactions add up to the operations. Each is keyed (`premiere-brique:<key>`) by a hash of its
@@ -293,6 +307,7 @@ loan. One browser runs at a time.
   `wallet.rs` turns the wallet operations into transactions, `loans.rs` reads each loan and its schedule
 - `backend-rs/src/ledger/crowdfunding_loans.rs` — the loans and schedules, on
   `backend-rs/migrations/V173__crowdfunding_loan.sql` / SQLite `V20__crowdfunding_loan.sql`
+- `backend-rs/src/accounts/crowdfunding_loans.rs` — the loans' read API under `/api/accounts/{id}`
 - `backend-rs/migrations/V170__premiere_brique_sidecar_session.sql`, `backend-rs/src/db/sqlite/migrations/V17__premiere_brique_sidecar_session.sql`
 - `frontend/src/components/sync/PremiereBriquePanel.tsx` — the shared sidecar panel, no second factor
 
@@ -352,10 +367,12 @@ loan. One browser runs at a time.
   project, subscription becoming a loan,
   cancelled and unknown subscriptions, totals, expired session, refused reCAPTCHA,
   wallet transactions written gross and once, withholdings as taxes, every loan and its schedule
-  stored, a loan a later read omits keeping only its paid instalments, unreadable details holding up nothing
+  stored and read through its account (another member gets 404), a loan a later read omits keeping only its
+  paid instalments, unreadable details holding up nothing
 - `backend-rs/src/connectors/premiere_brique/portfolio.rs` (unit) — one line per project and product,
   its cost, tickers
-- `backend-rs/src/connectors/premiere_brique/loans.rs` (unit) — one loan per project and product, its schedule
+- `backend-rs/src/connectors/premiere_brique/loans.rs` and `backend-rs/src/accounts/crowdfunding_loans.rs`
+  (unit) — one loan per project and product, its schedule; remaining, gain, gain %, realized, late
 - `backend-rs/src/connectors/premiere_brique/wallet.rs` (unit tests) — pairing withholdings with
   repayments, withholdings present or not, unsettled operations, the capital split
 - `frontend/src/demo/premiere-brique.test.ts` — demo-mode endpoints

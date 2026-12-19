@@ -509,6 +509,13 @@ const demoExchangePositions = (() => {
 handlers.set(key('GET', '/accounts/6/positions'), () => demoExchangePositions)
 handlers.set(key('GET', '/accounts/:id/positions'), () => [])
 
+// Crowdfunding loans: the demo holds none, so every list is empty and no loan page exists.
+handlers.set(key('GET', '/accounts/:id/loans'), () => [])
+handlers.set(key('GET', '/accounts/:id/loans/:loanId'), () => {
+  throw new Error('Loan not found')
+})
+handlers.set(key('GET', '/accounts/:id/instalments/upcoming'), () => [])
+
 // Peer loans: accounts 16 and 17 carry the configured fixtures. The demo keeps a mutable
 // copy so Save, a repayment, Simulate and close behave like the API instead of falling
 // through to the permissive 200 {} fallback.
