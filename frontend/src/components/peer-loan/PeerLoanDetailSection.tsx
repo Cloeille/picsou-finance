@@ -1,45 +1,47 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PencilSimple, Plus, Trash } from '@phosphor-icons/react'
 import { toast } from 'sonner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Link } from '@astryxdesign/core/Link'
+import { List, ListItem } from '@astryxdesign/core/List'
+import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
+import { MoreMenu } from '@astryxdesign/core/MoreMenu'
+import { Text } from '@astryxdesign/core/Text'
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
 import { useMoney } from '@/hooks/use-money'
+import { useWidthTier } from '@/hooks/use-width-tier'
 import { useAccounts } from '@/features/accounts/hooks'
 import {
   useAddPeerLoanRepayment,
-  useClosePeerLoan,
   useDeletePeerLoanRepayment,
   usePeerLoan,
   useSavePeerLoanTerms,
   useUpdatePeerLoanRepayment,
 } from '@/features/peer-loans/hooks'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { Progress } from '@/components/ui/progress'
-import { Badge } from '@/components/ui/badge'
-import { Skeleton } from '@/components/ui/skeleton'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
+import { ValueChart, type ValuePoint } from '@/components/shared/ValueChart'
+import { loanDuration } from '@/components/loan/loan-duration'
 import { extractErrorMessage } from '@/lib/errors'
-import { formatLocalDate, formatPercent, localeFromLanguage } from '@/lib/utils'
+import { formatDate, formatLocalDate, formatPercent, localeFromLanguage, toDate } from '@/lib/utils'
 import { CASH_ACCOUNT_TYPES } from '@/lib/constants'
 import { PeerLoanTermsDialog } from './PeerLoanTermsDialog'
 import { PeerLoanRepaymentDialog } from './PeerLoanRepaymentDialog'
-import { PeerLoanForecastChart } from './PeerLoanForecastChart'
 import type {
+  PeerLoanDetail,
   PeerLoanRepayment,
-  PeerLoanRepaymentKind,
   PeerLoanRepaymentRequest,
   PeerLoanTermsRequest,
 } from '@/types/api'
 
 interface PeerLoanDetailSectionProps {
   accountId: number
-}
-
-const KIND_VARIANT: Record<PeerLoanRepaymentKind, 'default' | 'secondary' | 'destructive'> = {
-  PRINCIPAL: 'default',
-  INTEREST: 'secondary',
-  WRITE_OFF: 'destructive',
+  /** Today, injected so the curve's "Today" and its tests agree. */
+  now: Date
 }
 
 /**
@@ -56,41 +58,20 @@ function deleteDescriptionKey(repayment: PeerLoanRepayment | null): string {
 }
 
 /**
- * The peer-loan detail view: the nominal still owed, the dated ledger, the optional
- * forecast, and the borrower's factual history. No risk score anywhere — the numbers
- * are events, not predictions.
+ * Under a loan to a relative's summary: the capital left over time against the plan, the terms
+ * agreed, and the repayments. The figures sit once, in the summary above; this used to repeat
+ * them in two grids of boxes, the second labelling what was still owed "repaid to date". No
+ * risk score anywhere: the numbers are events, not predictions.
  */
-export function PeerLoanDetailSection({ accountId }: PeerLoanDetailSectionProps) {
-  const { t, i18n } = useTranslation()
-  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
-  const money = useMoney()
-
-  const { data, isLoading, isError } = usePeerLoan(accountId)
+export function PeerLoanDetailSection({ accountId, now }: PeerLoanDetailSectionProps) {
+  const { t } = useTranslation()
+  const { data, isError } = usePeerLoan(accountId)
   const { data: accounts } = useAccounts()
   const saveTerms = useSavePeerLoanTerms(accountId)
-  const addRepayment = useAddPeerLoanRepayment(accountId)
-  const updateRepayment = useUpdatePeerLoanRepayment(accountId)
-  const deleteRepayment = useDeletePeerLoanRepayment(accountId)
-  const closeLoan = useClosePeerLoan(accountId)
-
   const [termsOpen, setTermsOpen] = useState(false)
-  const [repaymentOpen, setRepaymentOpen] = useState(false)
-  const [editingRepayment, setEditingRepayment] = useState<PeerLoanRepayment | null>(null)
-  const [deletingRepayment, setDeletingRepayment] = useState<PeerLoanRepayment | null>(null)
-  const [closeOpen, setCloseOpen] = useState(false)
 
-  if (isLoading) {
-    return (
-      <Card>
-        <CardContent>
-          <Skeleton className="h-32 w-full" />
-        </CardContent>
-      </Card>
-    )
-  }
+  // The page holds the skeleton while the loan loads, as it does for a bank loan's schedule.
   if (isError || !data) return null
-
-  const failure = (err: unknown) => toast.error(extractErrorMessage(err, t('common.error')))
 
   // The linked account is the cash counterpart of the asset swap. Offering only
   // spendable accounts keeps a loan from being pointed at a holding or another loan.
@@ -98,29 +79,183 @@ export function PeerLoanDetailSection({ accountId }: PeerLoanDetailSectionProps)
     account.id !== accountId && CASH_ACCOUNT_TYPES.includes(account.type),
   )
 
+  // A refusal rejects into the dialog, which says it and stays open.
   async function handleSaveTerms(values: PeerLoanTermsRequest) {
-    try {
-      await saveTerms.mutateAsync(values)
-      toast.success(t('peerLoan.saved'))
-    } catch (err) {
-      failure(err)
-      throw err
-    }
+    await saveTerms.mutateAsync(values)
+    toast.success(t('peerLoan.saved'))
   }
 
+  return (
+    <>
+      {data.configured ? (
+        <>
+          <CurveCard loan={data} now={now} />
+          <TermsCard loan={data} onEdit={() => setTermsOpen(true)} />
+          <RepaymentsCard loan={data} accountId={accountId} />
+        </>
+      ) : (
+        // A loan created without its terms: nothing to show until they are entered.
+        <Card padding={5}>
+          <div className="flex flex-col items-start gap-3">
+            <Heading level={2}>{t('peerLoan.terms')}</Heading>
+            <Text type="supporting" color="secondary">{t('peerLoan.setupHint')}</Text>
+            <Button label={t('peerLoan.configure')} variant="primary" onClick={() => setTermsOpen(true)} />
+          </div>
+        </Card>
+      )}
+
+      <PeerLoanTermsDialog
+        open={termsOpen}
+        onOpenChange={setTermsOpen}
+        initial={data}
+        cashAccounts={cashAccounts}
+        onSubmit={handleSaveTerms}
+        loading={saveTerms.isPending}
+      />
+    </>
+  )
+}
+
+/**
+ * The capital left, from the lending date to the planned end: solid up to today, from the
+ * ledger, then the plan alone, dashed. A repayment moves it on its date, so it steps.
+ */
+function CurveCard({ loan, now }: { loan: PeerLoanDetail; now: Date }) {
+  const { t } = useTranslation()
+  const hasPlan = loan.curve.some((point) => point.scheduled != null)
+  const points = useMemo<ValuePoint[]>(() => {
+    const today = now.getTime()
+    return loan.curve.map((point) => {
+      const time = toDate(point.date).getTime()
+      // The server carries the last known capital into the months to come: what has not been
+      // repaid yet is not a fact, and a flat line would read as one.
+      return { t: time, total: time <= today ? point.actual : null, plan: point.scheduled ?? null }
+    })
+  }, [loan.curve, now])
+
+  if (points.length < 2) return null
+  const last = points.at(-1)!.t
+  const marker = now.getTime() > points[0]!.t && now.getTime() < last
+    ? { t: now.getTime(), label: t('debt.today') }
+    : undefined
+
+  return (
+    <Card padding={5}>
+      <div className="flex flex-col gap-4">
+        <Heading level={2}>{t('peerLoan.curve.title')}</Heading>
+        <ValueChart
+          points={points}
+          label={t('accounts.stillOwed')}
+          planLabel={hasPlan ? t('peerLoan.curve.planned') : undefined}
+          marker={marker}
+          stepped
+        />
+      </div>
+    </Card>
+  )
+}
+
+/** What was agreed: the sum, the dates, the rate, the plan, and where the money moves. */
+function TermsCard({ loan, onEdit }: { loan: PeerLoanDetail; onEdit: () => void }) {
+  const { t, i18n } = useTranslation()
+  const money = useMoney()
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
+  // Two columns on a phone, three wider, as a bank loan's terms.
+  const [measure, tier] = useWidthTier<HTMLDivElement>()
+  const rate = loan.annualRate != null && loan.annualRate > 0
+    // As agreed: a monthly rate reads monthly.
+    ? formatPercent(
+      loan.ratePeriod === 'MONTHLY' ? loan.annualRate * 100 / 12 : loan.annualRate * 100,
+      { fractionDigits: 2 },
+      locale,
+    )
+    : null
+  const hasPlan = loan.plannedMonthlyAmount != null || loan.plannedMonths != null
+
+  return (
+    <Card padding={5}>
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center justify-between gap-3">
+          <Heading level={2}>{t('peerLoan.terms')}</Heading>
+          {/* A closed loan's terms are history: reopening it goes through its write-off. */}
+          {!loan.closedAt && (
+            <Button
+              label={t('peerLoan.editTerms')}
+              variant="ghost"
+              size="sm"
+              icon={<Icon icon={PencilSimple} />}
+              onClick={onEdit}
+            >
+              {t('common.edit')}
+            </Button>
+          )}
+        </div>
+        <MetadataList ref={measure} columns={tier === 'narrow' ? 2 : 3}>
+          <MetadataListItem label={t('peerLoan.fields.principal')}>{money.amount(loan.principal)}</MetadataListItem>
+          {loan.lentAt && (
+            <MetadataListItem label={t('peerLoan.fields.lentAt')}>{formatDate(loan.lentAt, locale)}</MetadataListItem>
+          )}
+          {loan.expectedBack && (
+            <MetadataListItem label={t('peerLoan.fields.expectedBack')}>{formatDate(loan.expectedBack, locale)}</MetadataListItem>
+          )}
+          {rate && (
+            <MetadataListItem label={t(loan.ratePeriod === 'MONTHLY' ? 'peerLoan.fields.rateMonthly' : 'peerLoan.fields.rateAnnual')}>
+              {rate}
+            </MetadataListItem>
+          )}
+          {loan.plannedMonthlyAmount != null && (
+            <MetadataListItem label={t('peerLoan.fields.plannedMonthly')}>{money.amount(loan.plannedMonthlyAmount)}</MetadataListItem>
+          )}
+          {loan.plannedMonths != null && loan.plannedMonths > 0 && (
+            <MetadataListItem label={t('peerLoan.curve.plannedDuration')}>{loanDuration(loan.plannedMonths, t)}</MetadataListItem>
+          )}
+          {loan.plannedInterest != null && loan.plannedInterest > 0 && (
+            <MetadataListItem label={t('peerLoan.forecast.plannedInterest')}>{money.amount(loan.plannedInterest)}</MetadataListItem>
+          )}
+          {/* Names, often long: each on a row of its own rather than wrapped into a column. */}
+          {loan.linkedAccountId != null && loan.linkedAccountName && (
+            <MetadataListItem label={t('peerLoan.fields.linkedAccount')} className="col-span-full">
+              <Link href={`/accounts/${loan.linkedAccountId}`}>{loan.linkedAccountName}</Link>
+            </MetadataListItem>
+          )}
+          {loan.note && (
+            <MetadataListItem label={t('peerLoan.fields.note')} className="col-span-full">{loan.note}</MetadataListItem>
+          )}
+        </MetadataList>
+        {!loan.linkedAccountId && (
+          <Text type="supporting" color="secondary">{t('peerLoan.cashflowHint')}</Text>
+        )}
+        {!hasPlan && !loan.closedAt && (
+          <Text type="supporting" color="secondary">{t('peerLoan.noPlan')}</Text>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+/** The dated repayments, newest first, each with its own menu; adding one is the page's main action. */
+function RepaymentsCard({ loan, accountId }: { loan: PeerLoanDetail; accountId: number }) {
+  const { t, i18n } = useTranslation()
+  const money = useMoney()
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
+  const addRepayment = useAddPeerLoanRepayment(accountId)
+  const updateRepayment = useUpdatePeerLoanRepayment(accountId)
+  const deleteRepayment = useDeletePeerLoanRepayment(accountId)
+  const [repaymentOpen, setRepaymentOpen] = useState(false)
+  const [editingRepayment, setEditingRepayment] = useState<PeerLoanRepayment | null>(null)
+  const [deletingRepayment, setDeletingRepayment] = useState<PeerLoanRepayment | null>(null)
+
+  const failure = (err: unknown) => toast.error(extractErrorMessage(err, t('common.error')))
+
+  // A refusal rejects into the dialog, which says it and stays open.
   async function handleRepayment(values: PeerLoanRepaymentRequest) {
-    try {
-      if (editingRepayment) {
-        await updateRepayment.mutateAsync({ repaymentId: editingRepayment.id, data: values })
-      } else {
-        await addRepayment.mutateAsync(values)
-      }
-      toast.success(t('peerLoan.repaymentSaved'))
-      setEditingRepayment(null)
-    } catch (err) {
-      failure(err)
-      throw err
+    if (editingRepayment) {
+      await updateRepayment.mutateAsync({ repaymentId: editingRepayment.id, data: values })
+    } else {
+      await addRepayment.mutateAsync(values)
     }
+    toast.success(t('peerLoan.repaymentSaved'))
+    setEditingRepayment(null)
   }
 
   async function handleDeleteRepayment() {
@@ -134,278 +269,103 @@ export function PeerLoanDetailSection({ accountId }: PeerLoanDetailSectionProps)
     }
   }
 
-  async function handleClose() {
-    try {
-      await closeLoan.mutateAsync(undefined)
-      toast.success(t('peerLoan.closed'))
-      setCloseOpen(false)
-    } catch (err) {
-      failure(err)
-    }
-  }
-
-  const pct = Math.max(0, Math.min(100, data.repaidPct))
-  const ledger = [...data.repayments].reverse()
-  const showForecast = data.configured && (!data.closedAt || data.plannedMonthlyAmount != null || data.curve.length > 1)
-  const periodLabel = data.lentAt
-    ? data.expectedBack
-      ? t('peerLoan.summary.period', {
-        from: formatLocalDate(data.lentAt, locale),
-        to: formatLocalDate(data.expectedBack, locale),
-      })
-      : formatLocalDate(data.lentAt, locale)
-    : null
+  const ledger = [...loan.repayments].reverse()
+  const actionsFor = (repayment: PeerLoanRepayment): DropdownMenuOption[] => [
+    // The server refuses to edit a row linked to an existing transaction (delete it and assign the
+    // transaction again) and a write-off (recorded by closing the loan): no edit is offered for them.
+    ...(!loan.closedAt && repayment.kind !== 'WRITE_OFF' && !(repayment.hasCashLeg && repayment.cashLegOwned === false)
+      ? [{
+          label: t('common.edit'),
+          icon: <Icon icon={PencilSimple} />,
+          onClick: () => { setEditingRepayment(repayment); setRepaymentOpen(true) },
+        }]
+      : []),
+    // Deletion stays available after closure: a loan auto-closed by its final repayment has no
+    // write-off, and the member must still be able to fix it.
+    {
+      label: t('common.delete'),
+      icon: <Icon icon={Trash} />,
+      variant: 'destructive' as const,
+      onClick: () => setDeletingRepayment(repayment),
+    },
+  ]
 
   return (
-    <div className="space-y-4">
-      <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <CardTitle>{t('peerLoan.summary.title')}</CardTitle>
-            <Badge variant={data.closedAt ? 'secondary' : 'default'}>
-              {data.closedAt ? t('peerLoan.summary.closed') : t('peerLoan.summary.open')}
-            </Badge>
+    <Card padding={5}>
+      <List
+        density="compact"
+        edge="outset"
+        hasDividers
+        header={
+          <div className="flex items-center justify-between gap-3">
+            <Heading level={2}>{t('peerLoan.repaymentsTitle')}</Heading>
+            {!loan.closedAt && (
+              // "Ajouter" under "Remboursements" says enough, and fits a phone beside the title;
+              // the accessible name says what is added.
+              <Button
+                label={t('peerLoan.addRepayment')}
+                variant="primary"
+                size="sm"
+                icon={<Icon icon={Plus} />}
+                onClick={() => { setEditingRepayment(null); setRepaymentOpen(true) }}
+              >
+                {t('common.add')}
+              </Button>
+            )}
           </div>
-          {periodLabel && (
-            <span className="text-xs text-muted-foreground">{periodLabel}</span>
-          )}
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {!data.configured ? (
-            <div className="space-y-3">
-              <p className="text-sm text-muted-foreground">{t('peerLoan.setupHint')}</p>
-              <Button size="sm" onClick={() => setTermsOpen(true)}>{t('peerLoan.configure')}</Button>
-            </div>
-          ) : (
-            <>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <Stat label={t('peerLoan.summary.lent')} value={<CurrencyDisplay value={data.principal} />} />
-                <Stat label={t('peerLoan.summary.remaining')} value={<CurrencyDisplay value={data.principalRemaining} />} />
-                <Stat
-                  label={t('peerLoan.summary.repaid')}
-                  value={formatPercent(pct, { fractionDigits: 1 }, locale)}
-                />
-                <Stat
-                  label={t('peerLoan.summary.interestCalculated')}
-                  value={<CurrencyDisplay value={data.interestAccrued + data.interestReceived} />}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Progress value={pct} />
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                  {(data.principalRepaid > 0 || data.writtenOff === 0) && (
-                    <span>
-                      {t('common.labelColon', { label: t('peerLoan.summary.principalRepaid') })}{' '}
-                      <CurrencyDisplay value={data.principalRepaid} className="font-medium text-foreground" />
-                    </span>
-                  )}
-                  {!data.closedAt && data.interestAccrued > 0 && (
-                    <span>
-                      {t('common.labelColon', { label: t('peerLoan.summary.interestDue') })}{' '}
-                      <CurrencyDisplay value={data.interestAccrued} className="font-medium text-foreground" />
-                    </span>
-                  )}
-                  {data.writtenOff > 0 && (
-                    <span className="text-destructive">
-                      {t('common.labelColon', { label: t('peerLoan.summary.writtenOff') })}{' '}
-                      <CurrencyDisplay value={data.writtenOff} className="font-medium" />
-                    </span>
-                  )}
-                  {data.annualRate != null && data.annualRate > 0 && (
-                    <span>
-                      {t(data.ratePeriod === 'MONTHLY'
-                        ? 'peerLoan.fields.rateMonthly'
-                        : 'peerLoan.fields.rateAnnual')}{' '}
-                      <span className="font-medium text-foreground">
-                        {formatPercent(
-                          data.ratePeriod === 'MONTHLY' ? data.annualRate * 100 / 12 : data.annualRate * 100,
-                          { fractionDigits: 2 },
-                          locale,
-                        )}
-                      </span>
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {!data.linkedAccountId && (
-                <p className="rounded-lg border border-dashed border-border/80 px-3 py-2 text-sm text-muted-foreground">
-                  {t('peerLoan.cashflowHint')}
-                </p>
-              )}
-
-              {!data.closedAt ? (
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" onClick={() => { setEditingRepayment(null); setRepaymentOpen(true) }}>
-                    <Plus className="size-3.5" aria-hidden="true" />
-                    {t('peerLoan.addRepayment')}
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => setTermsOpen(true)}>
-                    <PencilSimple className="size-3.5" aria-hidden="true" />
-                    {t('peerLoan.editTerms')}
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => setCloseOpen(true)}>
-                    {t('peerLoan.actions.close')}
-                  </Button>
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">{t('peerLoan.closedHint')}</p>
-              )}
-            </>
-          )}
-        </CardContent>
-      </Card>
-
-      {showForecast && (
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('peerLoan.forecast.title')}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {data.plannedMonthlyAmount != null && data.plannedMonths != null ? (
-              <>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-                  <Stat
-                    label={t('peerLoan.fields.plannedMonthly')}
-                    value={<CurrencyDisplay value={data.plannedMonthlyAmount} />}
-                  />
-                  <Stat
-                    label={t('peerLoan.forecast.scheduled')}
-                    value={data.scheduledRemaining != null
-                      ? <CurrencyDisplay value={data.scheduledRemaining} />
-                      : '—'}
-                  />
-                  <Stat
-                    label={t('peerLoan.forecast.actual')}
-                    value={<CurrencyDisplay value={data.principalRemaining} />}
-                  />
-                  <Stat
-                    label={t('peerLoan.forecast.plannedInterest')}
-                    value={data.plannedInterest != null
-                      ? <CurrencyDisplay value={data.plannedInterest} />
-                      : '—'}
-                  />
-                  <Stat
-                    label={t('peerLoan.summary.interestCalculated')}
-                    value={<CurrencyDisplay value={data.interestAccrued + data.interestReceived} />}
+        }
+      >
+        {ledger.map(repayment => {
+          // 'Closure write-off' is PeerLoanService.CLOSURE_NOTE, the note the backend stores on the
+          // write-off it creates when a loan is closed: shown in the reader's language instead.
+          const noteText = repayment.kind === 'WRITE_OFF' && repayment.note === 'Closure write-off'
+            ? t('peerLoan.ledger.closureWriteOffNote')
+            : repayment.note
+          // What the row is, the member's note and a missing cash movement, one a line: joined by
+          // « · » with the interest, a row read as a run of four. The interest part qualifies the
+          // amount, so it sits under it.
+          const lines = [
+            t(`peerLoan.kinds.${repayment.kind}`),
+            noteText,
+            repayment.hasCashLeg === false ? t('peerLoan.ledger.noCashLeg') : null,
+          ].filter((line): line is string => line != null && line !== '')
+          const interest = repayment.interestPart != null && repayment.interestPart > 0
+            ? t('peerLoan.ledger.interestPart', { amount: money.amount(repayment.interestPart) })
+            : null
+          return (
+            <ListItem
+              key={repayment.id}
+              label={formatLocalDate(repayment.paidOn, locale)}
+              // A node, not a string: Astryx cuts a string to one line.
+              description={<span className="flex flex-col">{lines.map((line) => <span key={line}>{line}</span>)}</span>}
+              endContent={
+                <div className="flex items-center gap-2">
+                  <span className="flex flex-col items-end gap-0.5">
+                    {/* A write-off is money that will not come back: the one amount of the list that lowers the loan without paying it. */}
+                    <CurrencyDisplay
+                      value={repayment.kind === 'WRITE_OFF' ? -Math.abs(repayment.amount) : repayment.amount}
+                      showSign
+                      colorBySign
+                      className="font-medium tabular-nums"
+                    />
+                    {interest && <Text type="supporting" color="secondary">{interest}</Text>}
+                  </span>
+                  <MoreMenu
+                    label={t('common.actions')}
+                    size="sm"
+                    items={actionsFor(repayment)}
+                    alignment="end"
+                    presentation="adaptive"
                   />
                 </div>
-                <p className="text-sm text-muted-foreground">
-                  {data.installmentsBehind == null || data.installmentsBehind === 0
-                    ? t('peerLoan.forecast.onTrack')
-                    : data.installmentsBehind > 0
-                      ? t('peerLoan.forecast.behind', { count: data.installmentsBehind })
-                      : t('peerLoan.forecast.ahead', { count: Math.abs(data.installmentsBehind) })}
-                </p>
-              </>
-            ) : (
-              <p className="text-sm text-muted-foreground">{t('peerLoan.noPlan')}</p>
-            )}
-            {data.curve.length > 1 && (
-              <PeerLoanForecastChart
-                data={data.curve}
-                hasPlan={data.plannedMonthlyAmount != null}
-              />
-            )}
-          </CardContent>
-        </Card>
+              }
+            />
+          )
+        })}
+      </List>
+      {ledger.length === 0 && (
+        <Text type="supporting" color="secondary" className="block">{t('peerLoan.empty')}</Text>
       )}
-
-      {data.configured && (
-      <Card>
-        <CardHeader>
-          <CardTitle>{t('peerLoan.repaymentsTitle')}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {ledger.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t('peerLoan.empty')}</p>
-          ) : (
-            <div className="divide-y divide-border/60">
-              {ledger.map(repayment => {
-                // 'Closure write-off' is PeerLoanService.CLOSURE_NOTE, the note the backend stores on the
-                // write-off it creates when a loan is closed: shown in the reader's language instead.
-                const noteText = repayment.kind === 'WRITE_OFF' && repayment.note === 'Closure write-off'
-                  ? t('peerLoan.ledger.closureWriteOffNote')
-                  : repayment.note
-                const metaParts = [
-                  noteText,
-                  repayment.interestPart != null && repayment.interestPart > 0
-                    ? t('peerLoan.ledger.interestPart', { amount: money.amount(repayment.interestPart) })
-                    : null,
-                ].filter(Boolean)
-
-                return (
-                  <div
-                    key={repayment.id}
-                    className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-foreground">
-                          {formatLocalDate(repayment.paidOn, locale)}
-                        </span>
-                        <Badge variant={KIND_VARIANT[repayment.kind]}>
-                          {t(`peerLoan.kinds.${repayment.kind}`)}
-                        </Badge>
-                        {repayment.hasCashLeg === false && (
-                          <Badge variant="outline">{t('peerLoan.ledger.noCashLeg')}</Badge>
-                        )}
-                      </div>
-                      {metaParts.length > 0 && (
-                        <p className="truncate text-xs text-muted-foreground">
-                          {metaParts.join(' · ')}
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
-                      <CurrencyDisplay
-                        value={repayment.kind === 'WRITE_OFF' ? -Math.abs(repayment.amount) : repayment.amount}
-                        showSign
-                        colorBySign
-                        className="text-sm font-semibold tabular-nums"
-                      />
-                      <div className="flex items-center gap-1.5">
-                        {!data.closedAt && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => { setEditingRepayment(repayment); setRepaymentOpen(true) }}
-                          >
-                            <PencilSimple className="size-3.5" aria-hidden="true" />
-                            {t('common.edit')}
-                          </Button>
-                        )}
-                        {/* Deletion stays available after closure: a loan auto-closed by its final
-                            repayment has no write-off, and the member must still be able to fix it. */}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
-                          onClick={() => setDeletingRepayment(repayment)}
-                        >
-                          <Trash className="size-3.5" aria-hidden="true" />
-                          {t('common.delete')}
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-      )}
-
-      <PeerLoanTermsDialog
-        open={termsOpen}
-        onOpenChange={setTermsOpen}
-        initial={data}
-        cashAccounts={cashAccounts}
-        onSubmit={handleSaveTerms}
-        loading={saveTerms.isPending}
-      />
 
       <PeerLoanRepaymentDialog
         open={repaymentOpen}
@@ -414,8 +374,9 @@ export function PeerLoanDetailSection({ accountId }: PeerLoanDetailSectionProps)
           if (!open) setEditingRepayment(null)
         }}
         initial={editingRepayment}
-        accruedInterest={data.interestAccrued}
-        remainingDue={data.principalRemaining + data.interestAccrued}
+        accruedInterest={loan.interestAccrued}
+        remainingDue={loan.principalRemaining + loan.interestAccrued}
+        linkedAccountName={loan.linkedAccountName}
         onSubmit={handleRepayment}
         loading={addRepayment.isPending || updateRepayment.isPending}
       />
@@ -431,27 +392,6 @@ export function PeerLoanDetailSection({ accountId }: PeerLoanDetailSectionProps)
         onConfirm={handleDeleteRepayment}
         loading={deleteRepayment.isPending}
       />
-
-      <ConfirmDialog
-        open={closeOpen}
-        onOpenChange={setCloseOpen}
-        title={t('peerLoan.close.title')}
-        description={t('peerLoan.close.description', {
-          amount: money.amount(data.principalRemaining),
-        })}
-        confirmLabel={t('peerLoan.close.confirm')}
-        onConfirm={handleClose}
-        loading={closeLoan.isPending}
-      />
-    </div>
-  )
-}
-
-function Stat({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="rounded-lg border border-border/60 p-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-1 text-base font-semibold tabular-nums text-foreground">{value}</p>
-    </div>
+    </Card>
   )
 }

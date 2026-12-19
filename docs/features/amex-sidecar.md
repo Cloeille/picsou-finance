@@ -1,6 +1,6 @@
 # Feature: American Express France sidecar
 
-> Last updated: 2026-11-26
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -41,6 +41,14 @@ The WebSocket does not go through the HTTP middleware that checks the key (Starl
 
 Cookie values, account tokens, URL query strings and payloads are never logged. A cookie value appears nowhere but in the `sessionState` handed to the backend.
 
+**The view in Picsou.** `RemoteBrowserView` fills the window under a title bar that holds the
+instruction on up to two lines and Cancel. Under the screen, a text field forwards the phone
+keyboard's keys and five keys (scroll up and down, backspace, tab, enter) send what a soft keyboard
+lacks; pressing one leaves the focus in the field so the keyboard stays open. The field stays empty:
+typed text is forwarded at once, and only an IME composition stays in it until it ends, then is sent
+once. While there is no picture (connecting, or waiting to retry) the state shows over the black
+screen, because the bar under it has a fixed height counted once to size the screen.
+
 ### Known limits
 
 - **One live attempt per member.** A second start for the same profile cancels the first. At most 1 attempt at once across the sidecar (`MAX_LIVE_ATTEMPTS`): each one is an Xvnc plus a Firefox (about 500 MB) and the container is limited to 1g (Compose) / 1Gi (Helm), so two would not fit. A second member who starts while another login is open gets a 503 and retries.
@@ -60,6 +68,15 @@ not delete it.
 - **Desktop does not use this sidecar.** It serves AMEX natively through its WebView bridge; the desktop manifest excludes `amex-auth` explicitly.
 
 The current card balance is inferred from the servicing balances. When `remaining_statement_balance_amount` is present: balance = remaining + total debits - unapplied credits, where unapplied credits = `max(0, total_payments_credits_amount - (statement_balance_amount - remaining))`. Credits already absorbed into `remaining` are not subtracted twice (e.g. a direct debit not counted in `total_payments_credits_amount`). If the statement balance is absent, no credit is treated as absorbed. When `remaining_statement_balance_amount` is absent, the legacy fallback applies: statement balance + total debits - payments/credits. Known limits: a refund posted after the statement date while `remaining` is already 0 is treated as absorbed by the statement; and when `remaining` exceeds the statement balance (fees/interest added), the formula equals the legacy one. Posted and pending transaction lists are merged, with posted transactions taking precedence when an identifier overlaps.
+
+A parsed balance confirms the cookie session. Both the Python service and
+the Desktop bridge normally return a list of cards. When an existing Amex
+cookie changes, they can instead return `{accounts, sessionState}` or, after
+a later collection failure, `{sessionState, collectionError}`. Picsou checks
+the cookie scope and the unchanged account token and enrichment, then saves
+the encrypted replacement before importing the cards. An explicit expiry
+still requires the user to sign in again. Upgrade the backend and the
+adapter together to use the extra response forms.
 
 `/accounts` has one account contract: `amountDue` (positive number or null), `dueDate` (ISO date or null), and `rewardPoints` (integer or null). `amountDue` comes from `remaining_statement_balance_amount`; `dueDate` comes from `GET /api/servicing/v1/financials/payments?status=scheduled` (`direct_debit_date`, falling back to `payment_due_date`), then captured date enrichment. `rewardPoints` is the `EARNED` total from `ReadLoyaltyTransactions.v3` for period index 0: miles earned during the current AMEX statement period. It is not the Flying Blue balance; that balance is unavailable from the current sidecar. AMEX returns this only in the logged-in browser. The removed Camoufox login captured it during the SMS login; the remote Firefox login does not (it stores the session cookies and the account token only), so a new login no longer refreshes it. `/accounts` passes on a value only when the account payload itself carries one, and the backend keeps the latest non-null value it ever received, so an account linked before this change keeps its last known points and a new one shows none. A server-side read at every sync was tried on a live account and refused by AMEX (`ReadLoyaltyTransactions.v3`: 400, `ReadLoyaltyAccounts.v2`: 502); follow-up in #1088. Logs contain URL paths without queries, key/type shape, and numeric non-zero/zero flags only—never response values.
 
@@ -91,7 +108,9 @@ Demo mode ships a fictional AMEX card (account 12, with history and transactions
 - `AmexSyncService.java` — account, transaction and history-recovery persistence
 - `backend-rs/src/budget/recurring.rs` — budget calendar occurrence
 - `backend-rs/migrations/V102__amex_payment_details.sql` — nullable account fields
-- `frontend/src/pages/accounts/AccountDetailPage.tsx` and `frontend/src/pages/budget/RecurringTab.tsx` — display
+- `frontend/src/pages/accounts/AccountDetailPage.tsx` and `frontend/src/pages/budget/RecurringTab.tsx` — display;
+  the card's figures go two a row from 26rem of card and four from 56rem (container queries), so
+  the debt and the amount due never meet
 - `frontend/src/components/sync/AmexPanel.tsx` — connection, sync and history recovery
 - `frontend/src/demo/data/accounts.ts` — demo AMEX card
 

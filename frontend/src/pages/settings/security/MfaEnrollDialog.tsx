@@ -1,23 +1,20 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { CircleNotch } from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { Text } from '@astryxdesign/core/Text'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import { useMfaEnrollInit, useMfaEnrollVerify } from '@/features/mfa/hooks'
+import { formatApiError, getErrorStatus, safeBackendMessage } from '@/lib/errors'
 import { RecoveryCodesView } from './RecoveryCodesView'
-import { formatApiError, safeBackendMessage, getErrorStatus } from '@/lib/errors'
+import { SecurityDialog, type RecoveryCodeControls } from './SecurityDialog'
+import { CodeField, PasswordField } from '@/components/shared/AuthFields'
 
 type Step = 1 | 2 | 3 | 4
 
+/**
+ * Turns two-factor authentication on, in four steps: the password, the QR code to scan, a first
+ * code from the app, then the recovery codes, shown once.
+ */
 export function MfaEnrollDialog({
   open,
   onOpenChange,
@@ -25,6 +22,14 @@ export function MfaEnrollDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  return (
+    <SecurityDialog open={open} onOpenChange={onOpenChange}>
+      {controls => <MfaEnrollForm {...controls} close={() => onOpenChange(false)} />}
+    </SecurityDialog>
+  )
+}
+
+function MfaEnrollForm({ close, locked, setLocked }: RecoveryCodeControls & { close: () => void }) {
   const { t } = useTranslation()
   const enrollInit = useMfaEnrollInit()
   const enrollVerify = useMfaEnrollVerify()
@@ -36,28 +41,17 @@ export function MfaEnrollDialog({
   const [qrUri, setQrUri] = useState<string | null>(null)
   const [secret, setSecret] = useState<string | null>(null)
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
-
-  const reset = () => {
-    setStep(1)
-    setCurrentPassword('')
-    setCode('')
-    setError(null)
-    setQrUri(null)
-    setSecret(null)
-    setRecoveryCodes([])
-    enrollInit.reset()
-    enrollVerify.reset()
-  }
-
-  const close = () => {
-    onOpenChange(false)
-    // Wait for the dialog close animation before clearing state — otherwise
-    // the user briefly sees step 1 reappear during the fade-out.
-    setTimeout(reset, 250)
-  }
+  // The step whose button was pressed with its field incomplete: the message stays on that step
+  // only, and the buttons are never greyed out.
+  const [attempted, setAttempted] = useState<Step | null>(null)
 
   const handleStep1 = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (enrollInit.isPending) return
+    if (!currentPassword) {
+      setAttempted(1)
+      return
+    }
     setError(null)
     try {
       const data = await enrollInit.mutateAsync({ currentPassword })
@@ -74,129 +68,143 @@ export function MfaEnrollDialog({
 
   const handleStep3 = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (locked) return
+    if (code.length !== 6) {
+      setAttempted(3)
+      return
+    }
+    setLocked(true)
     setError(null)
     try {
       const data = await enrollVerify.mutateAsync({ code })
       setRecoveryCodes(data.recoveryCodes)
       setStep(4)
     } catch (err: unknown) {
+      setLocked(false)
       const status = getErrorStatus(err)
       if (status === 400) setError(t('auth.mfaInvalidCode'))
       else setError(formatApiError(err, t))
     }
   }
 
+  if (step === 4) {
+    return (
+      <RecoveryCodesView
+        title={t('settings.mfaEnrollStep4Title')}
+        subtitle={t('settings.mfaEnrollStep4Desc')}
+        codes={recoveryCodes}
+        saveLabel={t('settings.mfaDone')}
+        onSaved={close}
+      />
+    )
+  }
+
+  const cancel = (
+    <Button label={t('common.cancel')} variant="secondary" onClick={close} className="picsou-touch-hit" />
+  )
+  const STEPS = {
+    1: {
+      onSubmit: handleStep1,
+      actions: (
+        <>
+          {cancel}
+          <Button
+            type="submit"
+            label={t('settings.mfaContinue')}
+            variant="primary"
+            isLoading={enrollInit.isPending}
+            className="picsou-touch-hit"
+          />
+        </>
+      ),
+    },
+    2: {
+      onSubmit: (e: React.FormEvent) => {
+        e.preventDefault()
+        setStep(3)
+      },
+      actions: (
+        <>
+          {cancel}
+          <Button type="submit" label={t('settings.mfaNext')} variant="primary" className="picsou-touch-hit" />
+        </>
+      ),
+    },
+    3: {
+      onSubmit: handleStep3,
+      actions: (
+        <>
+          <Button
+            label={t('settings.mfaPrevious')}
+            variant="secondary"
+            isDisabled={locked}
+            onClick={() => {
+              setError(null)
+              setStep(2)
+            }}
+            className="picsou-touch-hit"
+          />
+          <Button
+            type="submit"
+            label={t('settings.mfaConfirm')}
+            variant="primary"
+            isLoading={locked}
+            className="picsou-touch-hit"
+          />
+        </>
+      ),
+    },
+  }[step]
+
   return (
-    <Dialog open={open} onOpenChange={v => (v ? onOpenChange(true) : close())}>
-      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>
-            {step === 1 && t('settings.mfaEnrollStep1Title')}
-            {step === 2 && t('settings.mfaEnrollStep2Title')}
-            {step === 3 && t('settings.mfaEnrollStep3Title')}
-            {step === 4 && t('settings.mfaEnrollStep4Title')}
-          </DialogTitle>
-          <DialogDescription>
-            {step === 1 && t('settings.mfaEnrollStep1Desc')}
-            {step === 2 && t('settings.mfaEnrollStep2Desc')}
-            {step === 3 && t('settings.mfaEnrollStep3Desc')}
-            {step === 4 && t('settings.mfaEnrollStep4Desc')}
-          </DialogDescription>
-        </DialogHeader>
-
+    // One form and one layout for the three steps, so moving on keeps the dialog in place and
+    // hands the focus to the new step's title (DialogLayout's `step`).
+    <form className="contents" noValidate onSubmit={STEPS.onSubmit}>
+      <DialogLayout
+        title={t(`settings.mfaEnrollStep${step}Title`)}
+        subtitle={t(`settings.mfaEnrollStep${step}Desc`)}
+        // While the app's code is checked the codes may already be issued: no way out until it answers.
+        onClose={locked ? undefined : close}
+        error={error}
+        step={String(step)}
+        footer={<DialogActions>{STEPS.actions}</DialogActions>}
+      >
         {step === 1 && (
-          <form onSubmit={handleStep1} className="space-y-4">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="enroll-pw">{t('settings.currentPassword')}</Label>
-              <Input
-                id="enroll-pw"
-                type="password"
-                value={currentPassword}
-                onChange={e => setCurrentPassword(e.target.value)}
-                autoComplete="current-password"
-                required
-                autoFocus
-              />
-            </div>
-            {error && <p className="text-sm text-destructive">{error}</p>}
-            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
-              <Button type="button" variant="ghost" onClick={close}>
-                {t('settings.mfaCancel')}
-              </Button>
-              <Button type="submit" disabled={enrollInit.isPending}>
-                {enrollInit.isPending && <CircleNotch size={14} className="animate-spin" />}
-                {t('settings.mfaContinue')}
-              </Button>
-            </DialogFooter>
-          </form>
+          <PasswordField
+            label={t('settings.currentPassword')}
+            value={currentPassword}
+            onChange={setCurrentPassword}
+            autoFocus
+            error={attempted === 1 && !currentPassword ? t('auth.passwordMissing') : undefined}
+          />
         )}
-
         {step === 2 && qrUri && secret && (
-          <div className="space-y-4">
+          <>
+            {/* White under the code in both themes: authenticator apps read dark on light. */}
             <div className="flex justify-center">
               <img
                 src={qrUri}
-                alt="2FA QR code"
-                className="size-48 sm:size-56 border rounded-lg bg-white p-2"
+                alt={t('settings.mfaQrAlt')}
+                className="size-48 rounded-lg border border-border bg-white p-2 sm:size-56"
               />
             </div>
-            <div className="space-y-1.5">
-              <p className="text-sm text-muted-foreground">{t('settings.mfaEnrollSecretManual')}</p>
-              <code className="block w-full font-mono text-xs sm:text-sm break-all rounded border bg-muted/40 p-2 text-center">
+            <div className="flex flex-col gap-1.5">
+              <Text type="supporting" color="secondary">{t('settings.mfaEnrollSecretManual')}</Text>
+              <code className="block w-full break-all rounded-md border border-border bg-muted/40 p-2 text-center font-mono text-sm">
                 {secret}
               </code>
             </div>
-            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
-              <Button type="button" variant="ghost" onClick={close}>
-                {t('settings.mfaCancel')}
-              </Button>
-              <Button type="button" onClick={() => setStep(3)}>
-                {t('settings.mfaNext')}
-              </Button>
-            </DialogFooter>
-          </div>
+          </>
         )}
-
         {step === 3 && (
-          <form onSubmit={handleStep3} className="space-y-4">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="enroll-code">{t('auth.mfaCodeLabel')}</Label>
-              <Input
-                id="enroll-code"
-                type="text"
-                inputMode="numeric"
-                pattern="\d{6}"
-                maxLength={6}
-                value={code}
-                onChange={e => setCode(e.target.value)}
-                autoComplete="one-time-code"
-                autoFocus
-                required
-                placeholder="123456"
-                className="text-center text-lg tracking-widest font-mono"
-              />
-            </div>
-            {error && <p className="text-sm text-destructive">{error}</p>}
-            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
-              <Button type="button" variant="ghost" onClick={() => setStep(2)}>
-                {t('settings.mfaPrevious')}
-              </Button>
-              <Button type="submit" disabled={enrollVerify.isPending || code.length !== 6}>
-                {enrollVerify.isPending && <CircleNotch size={14} className="animate-spin" />}
-                {t('settings.mfaConfirm')}
-              </Button>
-            </DialogFooter>
-          </form>
-        )}
-
-        {step === 4 && (
-          <RecoveryCodesView
-            codes={recoveryCodes}
-            saveLabel={t('settings.mfaDone')}
-            onSaved={close}
+          <CodeField
+            value={code}
+            onChange={setCode}
+            autoFocus
+            error={attempted === 3 && code.length !== 6 ? t('auth.mfaCodeMissing') : undefined}
           />
         )}
-      </DialogContent>
-    </Dialog>
+      </DialogLayout>
+    </form>
   )
 }

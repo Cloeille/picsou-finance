@@ -379,6 +379,53 @@ async fn envelopes_score_the_current_cycle_with_refunds_rollups_and_java_scales(
 }
 
 #[tokio::test]
+async fn budget_totals_only_include_the_members_visible_non_neutral_rows() {
+    let c = ctx().await;
+    let visible = c.account("Visible", AccountType::Checking).await;
+    let hidden = c.account("Hidden", AccountType::Checking).await;
+    let deleted = c.account("Deleted", AccountType::Savings).await;
+    let (_, other) = c.app.create_member("second", "password-1234").await;
+    let foreign = accounts::insert(
+        &c.app.state.db,
+        &NewAccount::new(other, "Other", AccountType::Checking),
+        epoch(),
+    )
+    .await
+    .unwrap();
+    for account in [&hidden, &deleted, &foreign] {
+        c.tx(account, "2026-01-03", "-99", "Excluded", None).await;
+    }
+    let db = &c.app.state.db;
+    picsou::db::query("UPDATE account SET hidden = true WHERE id = $1")
+        .bind(hidden.id)
+        .execute(db)
+        .await
+        .unwrap();
+    picsou::db::query("UPDATE account SET deleted_at = $1 WHERE id = $2")
+        .bind(epoch())
+        .bind(deleted.id)
+        .execute(db)
+        .await
+        .unwrap();
+    let mut neutral = NewTransaction::new(visible.id, day("2026-01-03"), "Copy", d("-50"));
+    neutral.budget_neutral = true;
+    transactions::insert(db, &neutral, epoch()).await.unwrap();
+    c.tx(&visible, "2026-01-03", "-12.34", "Purchase", None)
+        .await;
+
+    for path in ["/api/cashflow", "/api/cashflow/flow"] {
+        assert_eq!(num(&c.get(path).await["expense"]), "12.34000000", "{path}");
+    }
+    let spending = c.get("/api/spending/by-category").await;
+    assert_eq!(num(&spending["totalExpense"]), "12.34000000");
+    assert_eq!(spending["categories"][0]["count"], 1);
+    assert_eq!(
+        num(&c.get("/api/allocation").await["totalStock"]),
+        "1000.00000000"
+    );
+}
+
+#[tokio::test]
 async fn cashflow_splits_by_sign_excludes_transfers_and_buckets_per_cycle() {
     let c = ctx().await;
     let checking = c.account("Courant", AccountType::Checking).await;
@@ -628,6 +675,29 @@ async fn spending_ranks_leaves_with_parents_and_drills_a_subtree() {
 }
 
 #[tokio::test]
+async fn allocation_caps_pockets_at_the_parent_balance_and_skips_excluded_parents() {
+    let c = ctx().await;
+    let wallet = c.account("Wallet", AccountType::Checking).await;
+    let other = c.account("Other", AccountType::Other).await;
+    // The two savings pockets exceed the wallet's balance. The third belongs to a class
+    // outside the allocation and cannot add stock of its own.
+    for (name, parent) in [("A", wallet.id), ("B", wallet.id), ("C", other.id)] {
+        let mut pocket = NewAccount::new(c.member, name, AccountType::Savings);
+        pocket.current_balance = d("700");
+        pocket.parent_account_id = Some(parent);
+        accounts::insert(&c.app.state.db, &pocket, epoch())
+            .await
+            .unwrap();
+    }
+
+    let allocation = c.get("/api/allocation").await;
+    assert_eq!(d(&num(&allocation["totalStock"])), d("1000"));
+    let stock = &allocation["stock"];
+    assert_eq!(stock[1]["assetClass"], "SAVINGS");
+    assert_eq!(d(&num(&stock[1]["amount"])), d("1000"));
+}
+
+#[tokio::test]
 async fn allocation_groups_stock_by_class_and_counts_incoming_transfers() {
     let c = ctx().await;
     let checking = c.account("Courant", AccountType::Checking).await;
@@ -752,6 +822,84 @@ async fn manual_categorization_learns_a_rule_and_never_overrides_a_manual_choice
         r.json()["errors"],
         json!({"categoryId": "must not be null"})
     );
+}
+
+#[tokio::test]
+async fn a_null_category_puts_the_operation_back_among_the_ones_to_categorize() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let food = c.category("Food", "EXPENSE", None).await;
+    let id = c
+        .tx(&checking, "2026-01-02", "-12.00", "EPICERIE", None)
+        .await;
+    let put = |body: Value| {
+        let client = &c.client;
+        async move {
+            client
+                .put(&format!("/api/transactions/{id}/category"))
+                .json(&body)
+                .send()
+                .await
+        }
+    };
+    let inbox_ids = || async {
+        c.get("/api/transactions/uncategorized")
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(put(json!({"categoryId": food})).await.status, 204);
+    assert!(inbox_ids().await.is_empty());
+
+    assert_eq!(put(json!({"categoryId": null})).await.status, 204);
+    assert_eq!(inbox_ids().await, vec![id]);
+    let (category, manual) = picsou::db::query_as::<(Option<i64>, bool)>(
+        "SELECT category_id, category_manual FROM \"transaction\" WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&c.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        (category, manual),
+        (None, false),
+        "the rules may file it again"
+    );
+
+    // A rule needs a category; leaving the field out is still refused.
+    let r = put(json!({"categoryId": null, "createRule": true})).await;
+    assert_eq!(
+        r.json()["errors"],
+        json!({"categoryId": "must not be null"})
+    );
+    let r = put(json!({"createRule": false})).await;
+    assert_eq!(
+        r.json()["errors"],
+        json!({"categoryId": "must not be null"})
+    );
+    assert!(
+        c.get("/api/categorization-rules")
+            .await
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Another member cannot clear it.
+    assert_eq!(put(json!({"categoryId": food})).await.status, 204);
+    c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+    let r = bob
+        .put(&format!("/api/transactions/{id}/category"))
+        .json(&json!({"categoryId": null}))
+        .send()
+        .await;
+    assert_eq!(r.json()["detail"], "Transaction not found");
+    assert!(inbox_ids().await.is_empty());
 }
 
 #[tokio::test]
@@ -1699,6 +1847,23 @@ async fn envelopes_and_cashflow_convert_foreign_currency_transactions_to_euros()
     // 100 EUR + 100 USD at 0.90 = 190 EUR, not 200.
     let b = &c.get("/api/budgets").await[0];
     assert_eq!(d(&num(&b["spent"])), d("190"));
+
+    // Two USD 0.04 charges each round to EUR 0.04. A combined conversion would lose a cent.
+    usd.amount = d("-0.04");
+    for _ in 0..2 {
+        transactions::insert(&c.app.state.db, &usd, epoch())
+            .await
+            .unwrap();
+    }
+    for path in ["/api/cashflow", "/api/cashflow/flow"] {
+        assert_eq!(
+            d(&num(&c.get(path).await["expense"])),
+            d("190.08"),
+            "{path}"
+        );
+    }
+    let spending = c.get("/api/spending/by-category").await;
+    assert_eq!(d(&num(&spending["totalExpense"])), d("190.08"));
 }
 
 #[tokio::test]

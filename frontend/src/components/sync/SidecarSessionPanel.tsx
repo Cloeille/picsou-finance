@@ -1,33 +1,34 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { NativeSelect } from '@/components/shared/NativeSelect'
+import { useEffect, useRef, useState } from "react"
 import { Dialog as DialogPrimitive } from 'radix-ui'
+import { Button } from "@astryxdesign/core/Button"
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput"
+import { Field } from "@astryxdesign/core/Field"
+import { Icon } from "@astryxdesign/core/Icon"
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl"
+import { Text } from "@astryxdesign/core/Text"
 import { RemoteBrowserView } from '@/components/sync/RemoteBrowserView'
 import { HEADER_PX } from '@/components/sync/remote-browser-viewport'
-import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
+import { ConnectorErrorCard } from './ConnectorDiagnostic'
 import type { ReactNode } from "react"
 import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query"
 import {
-  Warning,
-  Lock,
-  SignOut,
   ArrowsClockwise,
-  ShieldCheck,
   DeviceMobile,
   type Icon as LucideIcon,
 } from '@phosphor-icons/react'
 import { useTranslation } from "react-i18next"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import {
+  ConnectorField, ConnectorNote, ConnectorSection, ConnectorSessionActions, ConnectorStatus, ConnectorSubmit,
+  ConnectorWaiting,
+} from "./ConnectorControls"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { useProviderSession } from "@/features/sync/hooks"
-import { sidecarProviders } from "@/features/sync/providers"
+import { panelFields, sidecarProviders } from "@/features/sync/providers"
 import type { Credentials, PanelProviderId, SecondFactor } from "@/features/sync/providers"
 import { extractTypedErrorCode, SIDECAR_PROVIDER_TO_CONNECTOR_ID } from "@/lib/connector-report"
-import { extractErrorMessage, getErrorCode, getErrorStatus } from "@/lib/errors"
+import { useSidecarErrors, isLostRequest } from "@/features/sync/sidecar-errors"
+import { getErrorStatus } from "@/lib/errors"
+import { usePortalContainer } from "@/lib/portal-container"
 import type { SidecarAuthInitResponse, SidecarSessionStatus } from "@/types/api"
 
 /**
@@ -53,10 +54,7 @@ export interface SidecarWebviewActions {
 
 /**
  * A single extra choice appended to the login form and merged into the
- * credentials the panel submits, keyed by `id`. AMEX is the only connector
- * that needs one today (SMS vs e-mail one-time code) -- kept generic rather
- * than AMEX-specific so a future connector with the same shape of need
- * doesn't require another one-off panel.
+ * credentials the panel submits, keyed by `id` (for example CIC or Crédit Mutuel).
  */
 export interface SidecarExtraField {
   id: string
@@ -74,48 +72,9 @@ export interface SidecarExtraInput {
   id: string
   label: string
   hint?: string
-  inputMode?: "text" | "numeric"
   maxLength?: number
   digitsOnly?: boolean
   required?: boolean
-}
-
-/**
- * Backend error code -> `<prefix>.errors.<suffix>` translation suffix. The union
- * of every sidecar provider's error enum: a panel only ever sees the codes its
- * own backend enum can produce, so a suffix it has no translation for is
- * unreachable.
- */
-const ERROR_MESSAGE_SUFFIXES: Record<string, string> = {
-  INVALID_CREDENTIALS: "invalidCredentials",
-  CAPTCHA_BLOCKED: "captchaBlocked",
-  INVALID_OTP: "invalidCode",
-  /** Sofidy names it MFA_INVALID: its code is a wrong or expired e-mail code. */
-  MFA_INVALID: "invalidCode",
-  /** Sofidy parks the login until the holder finishes their first visit. */
-  FIRST_VISIT_PENDING: "firstVisitPending",
-  /** No e-mail on the account, so no code can be sent to it. */
-  EMAIL_UNREACHABLE: "emailUnreachable",
-  ACCOUNT_INACTIVE: "accountInactive",
-  /** Sofidy arms a brute-force counter of its own; the fix is to wait. */
-  RATE_LIMITED: "tooManyAttempts",
-  APP_VALIDATION_TIMEOUT: "appValidationTimeout",
-  /** The confirmation was refused in the bank's app (Crédit Mutuel Épargne Salariale). */
-  APP_VALIDATION_CANCELLED: "appValidationCancelled",
-  /** The site parks the login on a step only the holder can complete on its website. */
-  ACTION_REQUIRED: "actionRequired",
-  /** The site asked for a second factor the connector does not drive (Digipass, Safetrans). */
-  MFA_TYPE_UNSUPPORTED: "mfaTypeUnsupported",
-  SAFEKEY_TIMEOUT: "appValidationTimeout",
-  AUTH_ATTEMPT_EXPIRED: "authAttemptExpired",
-  SESSION_EXPIRED: "sessionExpired",
-  /** Only reachable by a provider whose login can see more than one contract. */
-  MULTIPLE_CONTRACTS: "multipleContracts",
-  PORTFOLIO_INCOMPLETE: "portfolioIncomplete",
-  UPSTREAM_FORMAT_CHANGED: "formatChanged",
-  INVALID_DATA: "invalidData",
-  UPSTREAM_UNAVAILABLE: "serverError",
-  INTERNAL_ERROR: "serverError",
 }
 
 /**
@@ -134,16 +93,6 @@ function isTransientStatusError(httpStatus: number | undefined): boolean {
   return httpStatus === undefined || httpStatus === 502 || httpStatus === 503 || httpStatus === 504
 }
 
-/**
- * The completion request got no answer from the backend: iOS drops it while
- * Safari sits in the background, which is exactly when the user is approving
- * the push in the bank's app. The backend carries on regardless.
- */
-function isLostRequest(value: unknown) {
-  const httpStatus = getErrorStatus(value)
-  return httpStatus === undefined || httpStatus === 502 || httpStatus === 504
-}
-
 export interface SidecarSessionPanelProps {
   /** Entry of `sidecarProviders` whose session this panel drives. */
   provider: PanelProviderId
@@ -160,7 +109,7 @@ export interface SidecarSessionPanelProps {
    * the panel stays on the code form for another try instead of starting over.
    */
   otpRetryable?: boolean
-  /** An extra login-form choice merged into the initiate payload (e.g. AMEX's SMS/e-mail pick). */
+  /** An extra login-form choice merged into the initiate payload. */
   extraField?: SidecarExtraField
   /** An extra login-form input merged into the initiate payload when non-empty (e.g. Natixis company number). */
   extraInput?: SidecarExtraInput
@@ -225,6 +174,7 @@ export function SidecarSessionPanel({
   remoteViewPath,
 }: SidecarSessionPanelProps) {
   const { t } = useTranslation()
+  const portalContainer = usePortalContainer()
   const [authState, setAuthState] = useState<AuthState>("IDLE")
   const [login, setLogin] = useState("")
   const [password, setPassword] = useState("")
@@ -235,18 +185,15 @@ export function SidecarSessionPanel({
   const [processId, setProcessId] = useState<string | null>(null)
   const [webviewProcessId, setWebviewProcessId] = useState<string | null>(null)
   const [webviewRemoteView, setWebviewRemoteView] = useState(false)
-  const [error, setErrorState] = useState<string | null>(null)
-  const [errorCode, setErrorCode] = useState<string | null>(null)
-  const setError = useCallback((message: string | null, code?: string | null) => {
-    setErrorState(message)
-    setErrorCode(message ? (code ?? null) : null)
-  }, [])
   const [lostConfirmationAt, setLostConfirmationAt] = useState<number | null>(null)
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   const webviewSubmitting = useRef(false)
   const notifyConnectedOnSuccess = useRef(false)
   const autoReconnectHandled = useRef(false)
 
+  const fields = panelFields[provider]
+  const loginDigits = "loginDigits" in fields ? fields.loginDigits : undefined
+  const [minCode, maxCode] = "otp" in fields ? fields.otp : [4, 10]
   const session = useProviderSession(provider)
   const status = session.status as UseQueryResult<SidecarSessionStatus>
   const initiate = session.initiate as UseMutationResult<SidecarAuthInitResponse, Error, Credentials>
@@ -257,18 +204,10 @@ export function SidecarSessionPanel({
 
   const key = (suffix: string) => `${translationPrefix}.${suffix}`
 
-  const messageForCode = (value: string | null | undefined) => {
-    const suffix = value ? ERROR_MESSAGE_SUFFIXES[value] : undefined
-    return suffix ? t(key(`errors.${suffix}`)) : null
-  }
-
-  const formatError = (value: unknown) => {
-    const httpStatus = getErrorStatus(value)
-    if (httpStatus === 429) return t(key("errors.tooManyAttempts"))
-    const codedMessage = messageForCode(getErrorCode(value))
-    if (codedMessage) return codedMessage
-    return extractErrorMessage(value, t(key("errors.serverError")))
-  }
+  const {
+    error, setError, messageForCode, formatSyncError, formatError,
+    statusError, visibleError, visibleErrorCode, canReportError,
+  } = useSidecarErrors(translationPrefix, status)
 
   const resetAuth = () => {
     setAuthState("IDLE")
@@ -305,7 +244,7 @@ export function SidecarSessionPanel({
           }
           setError(formatError(value), extractTypedErrorCode(value))
           setCode("")
-          if (otpRetryable && getErrorCode(value) === "INVALID_OTP") {
+          if (otpRetryable && extractTypedErrorCode(value) === "INVALID_OTP") {
             setAuthState("AWAITING_OTP")
             return
           }
@@ -369,20 +308,6 @@ export function SidecarSessionPanel({
   // Still mounted while FETCHING: a 401 from AMEX's member API sends the attempt back to
   // WAITING_LOGIN, and unmounting the view would drop and reopen the VNC connection for nothing.
   const showRemoteView = webviewInProgress && webviewRemoteView && remoteViewPath !== undefined
-  const backgroundError =
-    syncStatus === "FAILED"
-      ? (messageForCode(status.data?.lastSyncError) ??
-        t(key("errors.serverError")))
-      : null
-  const statusError = status.isError ? formatError(status.error) : null
-  const visibleError = error ?? backgroundError ?? statusError
-  const visibleErrorCode = error
-    ? errorCode
-    : backgroundError
-      ? (status.data?.lastSyncError ?? null)
-      : statusError
-        ? extractTypedErrorCode(status.error)
-        : null
 
   const { refetch: refetchStatus } = status
 
@@ -422,11 +347,7 @@ export function SidecarSessionPanel({
             cancelled = true
             clearInterval(timer)
             setWebviewProcessId(null)
-            const suffix = res.errorCode ? ERROR_MESSAGE_SUFFIXES[res.errorCode] : undefined
-            setError(
-              suffix ? t(`${translationPrefix}.errors.${suffix}`) : t(`${translationPrefix}.errors.serverError`),
-              res.errorCode ?? null,
-            )
+            setError(messageForCode(res.errorCode), res.errorCode)
             setAuthState("ERROR")
           }
         })
@@ -439,18 +360,7 @@ export function SidecarSessionPanel({
           cancelled = true
           clearInterval(timer)
           setWebviewProcessId(null)
-          if (httpStatus === 429) {
-            setError(t(`${translationPrefix}.errors.tooManyAttempts`), "RATE_LIMITED")
-          } else {
-            const code = getErrorCode(value)
-            const suffix = code ? ERROR_MESSAGE_SUFFIXES[code] : undefined
-            setError(
-              suffix
-                ? t(`${translationPrefix}.errors.${suffix}`)
-                : extractErrorMessage(value, t(`${translationPrefix}.errors.serverError`)),
-              extractTypedErrorCode(value),
-            )
-          }
+          setError(formatError(value), extractTypedErrorCode(value))
           setAuthState("ERROR")
         })
         .finally(() => {
@@ -461,7 +371,7 @@ export function SidecarSessionPanel({
       cancelled = true
       clearInterval(timer)
     }
-  }, [authState, refetchStatus, setError, t, translationPrefix, webview, webviewProcessId])
+  }, [authState, formatError, messageForCode, refetchStatus, setError, webview, webviewProcessId])
 
   const startWebviewLogin = async () => {
     if (!webview || webviewSubmitting.current) return
@@ -539,111 +449,65 @@ export function SidecarSessionPanel({
     onConnected?.()
   }, [onConnected, syncStatus])
 
-  if (status.isLoading)
-    return (
-      <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
-    )
+  if (status.isLoading) return <Text type="supporting" color="secondary">{t("common.loading")}</Text>
 
   return (
-    <div className="space-y-6">
-      <Card size="sm">
-        <CardContent>
-          <Badge
-            className={
-              connected
-                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                : undefined
-            }
-            variant={connected ? "default" : "outline"}
-          >
-            {connected ? t(key("sessionActive")) : t(key("noSession"))}
-          </Badge>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {t(key("scope"))}
-          </p>
-          {connected && rememberCredentials && status.data?.credentialsRemembered === true && (
-            <p className="mt-2 text-sm text-muted-foreground">
-              {t(key("credentialsRemembered"))}
-            </p>
-          )}
-          {isSyncing && (
-            <p className="mt-2 text-sm text-muted-foreground">
-              {syncStatus === "QUEUED" ? t(key("queued")) : t(key("syncing"))}
-            </p>
-          )}
-          {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
-            successSummary ?? (
-              <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
-                {t(key("syncSuccess"))}
-              </p>
-            )
-          )}
-        </CardContent>
-      </Card>
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus connected={connected} activeLabel={t(key("sessionActive"))} scope={t(key("scope"))}>
+        {connected && rememberCredentials && status.data?.credentialsRemembered === true && (
+          <ConnectorNote>{t(key("credentialsRemembered"))}</ConnectorNote>
+        )}
+        {isSyncing && (
+          <ConnectorNote>{syncStatus === "QUEUED" ? t(key("queued")) : t(key("syncing"))}</ConnectorNote>
+        )}
+        {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
+          successSummary ?? <ConnectorNote tone="success">{t(key("syncSuccess"))}</ConnectorNote>
+        )}
+      </ConnectorStatus>
 
       {visibleError && (
-        <Card size="sm" className="border-destructive/30">
-          <CardContent className="flex flex-wrap items-center gap-3">
-            <Warning className="size-5 shrink-0 text-destructive" />
-            <p className="min-w-0 flex-1 text-sm text-destructive">{visibleError}</p>
-            <ReportConnectorIssueButton
-              connectorId={SIDECAR_PROVIDER_TO_CONNECTOR_ID[provider]}
-              errorCode={visibleErrorCode}
-            />
-            {(error || statusError) && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setError(null)
-                  resetAuth()
-                  if (statusError) void status.refetch()
-                }}
-              >
-                {t("common.retry")}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+        <ConnectorErrorCard
+          message={visibleError}
+          code={visibleErrorCode}
+          connectorId={canReportError ? SIDECAR_PROVIDER_TO_CONNECTOR_ID[provider] : undefined}
+          onRetry={error || statusError ? () => {
+            setError(null)
+            resetAuth()
+            if (statusError) void status.refetch()
+          } : undefined}
+        />
       )}
 
       {connected && recoveryAction && (
-        <Card size="sm" className="border-border/60">
-          <CardContent className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <p className="flex-1 text-sm text-muted-foreground">{recoveryAction.description}</p>
-            <Button variant="outline" size="sm" disabled={recoveryAction.busy || requestingSync} onClick={recoveryAction.onRun}>
-              {recoveryAction.busy ? recoveryAction.busyLabel : recoveryAction.label}
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <Text type="supporting" color="secondary">{recoveryAction.description}</Text>
+          <div className="flex shrink-0">
+            <Button
+              type="button"
+              label={recoveryAction.busy ? recoveryAction.busyLabel : recoveryAction.label}
+              variant="secondary"
+              size="sm"
+              isLoading={recoveryAction.busy}
+              isDisabled={requestingSync}
+              onClick={recoveryAction.onRun}
+            />
+          </div>
+        </div>
       )}
 
       {connected && (
-        <div className="flex flex-wrap gap-3">
-          <Button
-            onClick={() => {
-              setError(null)
-              sync.mutate(undefined, {
-                onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
-              })
-            }}
-            disabled={requestingSync}
-          >
-            <ArrowsClockwise
-              className={requestingSync ? "animate-spin" : undefined}
-            />
-            {requestingSync ? t(key("syncing")) : t(key("sync"))}
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => setConfirmingDisconnect(true)}
-            disabled={logout.isPending}
-          >
-            <SignOut aria-hidden="true" />
-            {t(key("clearSession"))}
-          </Button>
-        </div>
+        <ConnectorSessionActions
+          translationPrefix={translationPrefix}
+          syncing={requestingSync}
+          disconnecting={logout.isPending}
+          onSync={() => {
+            setError(null)
+            sync.mutate(undefined, {
+              onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)),
+            })
+          }}
+          onDisconnect={() => setConfirmingDisconnect(true)}
+        />
       )}
 
       <ConfirmDialog
@@ -673,26 +537,31 @@ export function SidecarSessionPanel({
       />
 
       {!connected && webviewSupported && !webviewInProgress && (
-        <Card size="sm">
-          <CardContent className="space-y-4">
-            <p className="text-sm text-muted-foreground">{t(key("webview.hint"))}</p>
-            <Button type="button" disabled={webviewPending} onClick={() => void startWebviewLogin()}>
-              {webviewPending ? <ArrowsClockwise className="animate-spin" /> : <LoginIcon />}
-              {webviewPending
+        <ConnectorSection>
+          <Text type="supporting" color="secondary">{t(key("webview.hint"))}</Text>
+          <div className="flex">
+            <Button
+              type="button"
+              label={webviewPending
                 ? t(key("connecting"))
                 : sessionExpired
                   ? t(key("webview.reconnect"))
                   : t(key("webview.connect"))}
-            </Button>
-          </CardContent>
-        </Card>
+              icon={<Icon icon={LoginIcon} />}
+              variant="primary"
+              isLoading={webviewPending}
+              onClick={() => void startWebviewLogin()}
+            />
+          </div>
+        </ConnectorSection>
       )}
 
       {!connected && webviewInProgress && showRemoteView && webviewProcessId && remoteViewPath && (
         // Full window, not a card: the remote page is drawn at 1:1 on a phone and on a desktop.
-        // A nested Radix dialog, so it stacks on the "Add account" dialog's focus trap.
+        // A nested Radix dialog, so it stacks on the "Add account" dialog's focus trap; drawn
+        // inside that dialog, as the page behind it is inert.
         <DialogPrimitive.Root open>
-          <DialogPrimitive.Portal>
+          <DialogPrimitive.Portal container={portalContainer}>
             <DialogPrimitive.Content
               aria-describedby={undefined}
               onEscapeKeyDown={(event) => event.preventDefault()}
@@ -702,12 +571,13 @@ export function SidecarSessionPanel({
                 className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 px-3"
                 style={{ height: HEADER_PX }}
               >
-                <DialogPrimitive.Title className="truncate font-heading text-sm font-medium">
+                {/* Two lines fit the bar: the instruction is read whole, and Cancel keeps its size. */}
+                <DialogPrimitive.Title className="line-clamp-2 min-w-0 font-heading text-sm font-medium">
                   {t(key("webview.remoteWaiting"))}
                 </DialogPrimitive.Title>
-                <Button type="button" variant="outline" size="sm" onClick={cancelWebviewLogin}>
-                  {t("common.cancel")}
-                </Button>
+                <span className="shrink-0">
+                  <Button type="button" label={t("common.cancel")} variant="secondary" size="sm" onClick={cancelWebviewLogin} />
+                </span>
               </div>
               <RemoteBrowserView processId={webviewProcessId} wsPath={remoteViewPath} />
             </DialogPrimitive.Content>
@@ -716,49 +586,38 @@ export function SidecarSessionPanel({
       )}
 
       {!connected && webviewInProgress && !showRemoteView && (
-        <Card size="sm">
-          <CardContent className="flex items-center gap-3">
-            <ArrowsClockwise className="size-5 shrink-0 animate-spin text-muted-foreground" />
-            <div className="flex-1 space-y-1">
-              <p className="text-sm">
-                {authState === "WEBVIEW_FETCHING"
-                  ? t(key("webview.fetching"))
-                  : t(key("webview.waiting"))}
-              </p>
-              {authState === "WEBVIEW_WAITING" && (
-                <p className="text-sm text-muted-foreground">{t(key("webview.waitingHint"))}</p>
-              )}
-            </div>
-            {authState === "WEBVIEW_WAITING" && (
-              <Button type="button" variant="outline" size="sm" onClick={cancelWebviewLogin}>
-                {t("common.cancel")}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+        <ConnectorWaiting
+          title={authState === "WEBVIEW_FETCHING" ? t(key("webview.fetching")) : t(key("webview.waiting"))}
+          hint={authState === "WEBVIEW_WAITING" ? t(key("webview.waitingHint")) : undefined}
+          action={authState === "WEBVIEW_WAITING" && (
+            <Button type="button" label={t("common.cancel")} variant="secondary" size="sm" onClick={cancelWebviewLogin} />
+          )}
+        />
       )}
 
       {!connected && !webviewSupported && authState === "IDLE" && canReconnect && (
-        <Card size="sm">
-          <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <p className="flex-1 text-sm text-muted-foreground">{t(key("reconnectHint"))}</p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <Text type="supporting" color="secondary">{t(key("reconnectHint"))}</Text>
+          <div className="flex shrink-0">
+            {/* Secondary: the sign-in form below keeps the screen's one primary action. */}
             <Button
-              disabled={reconnect.isPending}
+              type="button"
+              label={reconnect.isPending ? t(key("connecting")) : t(key("reconnect"))}
+              icon={<Icon icon={ArrowsClockwise} />}
+              variant="secondary"
+              isLoading={reconnect.isPending}
               onClick={() => {
                 setError(null)
                 startReconnect()
               }}
-            >
-              <ArrowsClockwise className={reconnect.isPending ? "animate-spin" : undefined} />
-              {reconnect.isPending ? t(key("connecting")) : t(key("reconnect"))}
-            </Button>
-          </CardContent>
-        </Card>
+            />
+          </div>
+        </div>
       )}
 
       {!connected && !webviewSupported && authState === "IDLE" && (
         <form
-          className="space-y-4"
+          className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
             setError(null)
@@ -776,155 +635,81 @@ export function SidecarSessionPanel({
             )
           }}
         >
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor={`${fieldIdPrefix}-login`}>
-                  <LoginIcon className="mr-1 inline-block size-4" />
-                  {t(key("login"))}
-                </Label>
-                <Input
-                  id={`${fieldIdPrefix}-login`}
-                  autoComplete="username"
-                  value={login}
-                  onChange={(event) => setLogin(event.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor={`${fieldIdPrefix}-password`}>
-                  <Lock className="mr-1 inline-block size-4" />
-                  {t(key("password"))}
-                </Label>
-                <Input
-                  id={`${fieldIdPrefix}-password`}
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  required
-                />
-              </div>
-              {extraField && (
-                <div className="space-y-2">
-                  <Label htmlFor={`${fieldIdPrefix}-${extraField.id}`}>
-                    {extraField.label}
-                  </Label>
-                  <NativeSelect
-                    id={`${fieldIdPrefix}-${extraField.id}`}
-                    className="border-input flex h-10 w-full rounded-lg border bg-input/20 px-3.5 py-2 text-sm"
-                    value={extraValue}
-                    onChange={(event) => setExtraValue(event.target.value)}
-                  >
-                    {extraField.options.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </div>
-              )}
-              {extraInput && (
-                <div className="space-y-2">
-                  <Label htmlFor={`${fieldIdPrefix}-${extraInput.id}`}>
-                    {extraInput.label}
-                  </Label>
-                  <Input
-                    id={`${fieldIdPrefix}-${extraInput.id}`}
-                    inputMode={extraInput.inputMode}
-                    autoComplete="off"
-                    maxLength={extraInput.maxLength}
-                    value={extraInputValue}
-                    onChange={(event) => {
-                      const raw = event.target.value
-                      setExtraInputValue(extraInput.digitsOnly ? raw.replace(/\D/g, "") : raw)
-                    }}
-                    required={extraInput.required}
-                  />
-                  {extraInput.hint && (
-                    <p className="text-sm text-muted-foreground">{extraInput.hint}</p>
-                  )}
-                </div>
-              )}
-              {rememberCredentials && (
-                <label className="flex cursor-pointer items-center gap-2">
-                  <Checkbox
-                    id={`${fieldIdPrefix}-remember`}
-                    checked={remember}
-                    onCheckedChange={(checked) => setRemember(checked === true)}
-                    disabled={initiate.isPending}
-                  />
-                  <span className="text-sm text-muted-foreground">{t(key("remember"))}</span>
-                </label>
-              )}
-              <Button type="submit" disabled={initiate.isPending}>
-                {initiate.isPending && <ArrowsClockwise className="animate-spin" />}
-                {initiate.isPending
-                  ? t(key("connecting"))
-                  : t(key("connect"))}
-              </Button>
-            </CardContent>
-          </Card>
+          {extraField && (
+            // A brand to pick, as the BNP panel's: two or three named banks side by side.
+            <Field
+              label={extraField.label}
+              inputID={`${fieldIdPrefix}-${extraField.id}`}
+              labelID={`${fieldIdPrefix}-${extraField.id}-label`}
+              isGroupLabel
+            >
+              <SegmentedControl
+                id={`${fieldIdPrefix}-${extraField.id}`}
+                label={extraField.label}
+                value={extraValue}
+                onChange={setExtraValue}
+                layout="fill"
+              >
+                {extraField.options.map((option) => (
+                  <SegmentedControlItem key={option.value} value={option.value} label={option.label} />
+                ))}
+              </SegmentedControl>
+            </Field>
+          )}
+          <ConnectorField
+            id={`${fieldIdPrefix}-login`} kind="login" icon={LoginIcon} label={t(key("login"))}
+            format={loginDigits ? "digits" : undefined} minLength={loginDigits} maxLength={loginDigits}
+            value={login} onChange={setLogin}
+          />
+          <ConnectorField
+            id={`${fieldIdPrefix}-password`} kind="password" label={t(key("password"))}
+            value={password} onChange={setPassword}
+          />
+          {extraInput && (
+            <ConnectorField
+              id={`${fieldIdPrefix}-${extraInput.id}`} kind="text" label={extraInput.label}
+              format={extraInput.digitsOnly ? "digits" : undefined} maxLength={extraInput.maxLength}
+              value={extraInputValue} onChange={setExtraInputValue}
+              required={extraInput.required === true} hint={extraInput.hint}
+            />
+          )}
+          {rememberCredentials && (
+            <CheckboxInput
+              id={`${fieldIdPrefix}-remember`}
+              label={t(key("remember"))}
+              value={remember}
+              onChange={setRemember}
+              isDisabled={initiate.isPending}
+            />
+          )}
+          <ConnectorSubmit
+            busy={initiate.isPending} label={t(key("connect"))} busyLabel={t(key("connecting"))}
+          />
         </form>
       )}
 
       {!connected && authState === "AWAITING_APP" && (
-        <Card size="sm">
-          <CardContent className="flex items-center gap-3">
-            <DeviceMobile className="size-5 shrink-0 text-muted-foreground" />
-            <div className="flex-1 space-y-1">
-              <p className="text-sm">{t(key("appValidationPrompt"))}</p>
-              <p className="text-sm text-muted-foreground">
-                {t(key("appValidationHint"))}
-              </p>
-            </div>
-            <ArrowsClockwise className="size-4 shrink-0 animate-spin text-muted-foreground" />
-          </CardContent>
-        </Card>
+        <ConnectorWaiting icon={DeviceMobile} title={t(key("appValidationPrompt"))} hint={t(key("appValidationHint"))} />
       )}
 
       {!connected && authState === "AWAITING_OTP" && (
         <form
+          className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
             if (!processId) return
             submitSecondFactor(processId, code)
           }}
         >
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <p className="text-sm text-muted-foreground">
-                {t(key("otpPrompt"))}
-              </p>
-              <div className="space-y-2">
-                <Label htmlFor={`${fieldIdPrefix}-otp`}>
-                  <ShieldCheck className="mr-1 inline-block size-4" />
-                  {t(key("otpCode"))}
-                </Label>
-                <Input
-                  id={`${fieldIdPrefix}-otp`}
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]{4,10}"
-                  maxLength={10}
-                  value={code}
-                  onChange={(event) =>
-                    setCode(event.target.value.replace(/\D/g, ""))
-                  }
-                  required
-                />
-              </div>
-              <Button
-                type="submit"
-                disabled={complete.isPending || code.length < 4}
-              >
-                {complete.isPending && <ArrowsClockwise className="animate-spin" />}
-                {complete.isPending
-                  ? t(key("validating"))
-                  : t(key("validate"))}
-              </Button>
-            </CardContent>
-          </Card>
+          <Text type="supporting" color="secondary">{t(key("otpPrompt"))}</Text>
+          <ConnectorField
+            id={`${fieldIdPrefix}-otp`} kind="otp" label={t(key("otpCode"))}
+            minLength={minCode} maxLength={maxCode} value={code} onChange={setCode}
+          />
+          <ConnectorSubmit
+            busy={complete.isPending}
+            label={t(key("validate"))} busyLabel={t(key("validating"))}
+          />
         </form>
       )}
     </div>

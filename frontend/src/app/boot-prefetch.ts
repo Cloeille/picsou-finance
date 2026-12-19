@@ -11,6 +11,7 @@ import { getErrorStatus } from '@/lib/errors'
 import { isOAuthAuthorizeRedirect, safeRedirect } from '@/lib/utils'
 import { useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
+import { DashboardPage } from './lazy-pages'
 import { prefetchRoute } from './route-prefetch'
 
 export interface BootLocation {
@@ -61,7 +62,7 @@ export function shouldPrefetchSession({ pathname, search }: BootLocation): boole
 export function startBootPrefetch(
   queryClient: QueryClient,
   location: BootLocation,
-  preloadDashboard: () => Promise<unknown> = () => import('@/pages/dashboard/DashboardPage'),
+  preloadDashboard: () => Promise<unknown> = DashboardPage.preload,
   prefetchRoutePath: (pathname: string) => void = prefetchRoute,
 ): void {
   if (useAppStore.getState().demoMode) return

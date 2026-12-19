@@ -21,7 +21,7 @@ from typing import Literal
 from urllib.parse import parse_qs
 
 from fastapi import HTTPException
-from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail
+from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, upstream_unavailable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from playwright.async_api import (
     Browser,
@@ -1086,7 +1086,9 @@ async ([url, method, headers, body, timeoutMs]) => {
         } catch (_) {
             text = new TextDecoder('windows-1252').decode(buffer);
         }
-        return { status: response.status, text };
+        // A cross-origin response can hide Retry-After from the page.
+        const hasRetryAfter = response.type === 'basic' ? response.headers.has('retry-after') : null;
+        return { status: response.status, text, hasRetryAfter };
     } catch (e) {
         return { status: 0, text: String(e) };
     }
@@ -1225,7 +1227,7 @@ async def _fetch_equipment(page: Page, api_key: str) -> dict[str, Any]:
         raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
     if status == 0 or status >= 400:
         log.warning("Fortuneo Equipment query failed (status=%s)", status)
-        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+        raise upstream_unavailable(status, has_retry_after=result.get("hasRetryAfter"))
     return parse_equipment_multipart(result["text"])
 
 
@@ -1303,7 +1305,7 @@ async def _fetch_transactions(
         raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
     if status == 0 or status >= 400:
         log.warning("Fortuneo transactions request failed (status=%s)", status)
-        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+        raise upstream_unavailable(status, has_retry_after=result.get("hasRetryAfter"))
     try:
         raw = json.loads(result["text"])
     except json.JSONDecodeError as exc:
@@ -1505,7 +1507,7 @@ async def _fetch_securities_history(
             raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
         if status == 0 or status >= 400:
             log.warning("Fortuneo history request failed (status=%s)", status)
-            raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+            raise upstream_unavailable(status, has_retry_after=result.get("hasRetryAfter"))
         html = result["text"]
         if _is_login_page(html):
             log.warning("Fortuneo history page bounced to the login form")

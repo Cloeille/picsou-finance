@@ -306,6 +306,13 @@ impl MemoryCookieJar {
             .map(|c| c.value.clone())
     }
 
+    pub fn snapshot(&self) -> Vec<StoredCookie> {
+        self.cookies
+            .read()
+            .expect("cookie jar lock poisoned")
+            .clone()
+    }
+
     pub fn serialize_json(&self) -> String {
         let guard = self.cookies.read().expect("cookie jar lock poisoned");
         serde_json::to_string(&serde_json::json!({ "cookies": &*guard }))

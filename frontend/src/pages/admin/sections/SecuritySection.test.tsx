@@ -3,30 +3,32 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AdminSecuritySettings } from '@/features/admin/api'
+import en from '@/i18n/locales/en.json'
 
+// Real-English lookup: a wrong key path fails the assertion instead of echoing the key.
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, unknown>) => {
+      const value = key
+        .split('.')
+        .reduce<unknown>((acc, part) => (acc as Record<string, unknown> | undefined)?.[part], en)
+      const str = typeof value === 'string' ? value : key
+      return Object.entries(opts ?? {}).reduce((acc, [k, v]) => acc.replaceAll(`{{${k}}}`, String(v)), str)
+    },
+  }),
 }))
 
-const api = vi.hoisted(() => ({
-  updateSecurity: vi.fn(),
-  reloadCorsFromEnv: vi.fn(),
-}))
+const api = vi.hoisted(() => ({ updateSecurity: vi.fn(), reloadCorsFromEnv: vi.fn(), getSettings: vi.fn() }))
 vi.mock('@/features/admin/api', () => ({ adminApi: api }))
-
-// The Radix Switch measures itself; jsdom has no ResizeObserver.
-vi.stubGlobal('ResizeObserver', class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-})
+const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast }))
+const transport = vi.hoisted(() => ({ isPlainHttpRemote: vi.fn(() => false) }))
+vi.mock('@/features/accessKeys/transport', () => transport)
 
 const { SecuritySection } = await import('./SecuritySection')
 
-const INITIAL_SETTINGS: AdminSecuritySettings = {
-  allowedOrigins: ['https://app.example'],
-  secureCookies: false,
-}
+const s = en.admin.security
+const INITIAL: AdminSecuritySettings = { allowedOrigins: ['https://app.example'], secureCookies: false }
 
 function renderSection(settings: AdminSecuritySettings) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -35,134 +37,134 @@ function renderSection(settings: AdminSecuritySettings) {
       <SecuritySection settings={settings} />
     </QueryClientProvider>,
   )
-  const rerenderSettings = (next: AdminSecuritySettings) => {
+  const rerenderSettings = (next: AdminSecuritySettings) =>
     view.rerender(
       <QueryClientProvider client={qc}>
         <SecuritySection settings={next} />
       </QueryClientProvider>,
     )
-  }
   return { ...view, rerenderSettings }
 }
 
-const originInputs = () => screen.getAllByPlaceholderText('https://example.com')
-const secureCookiesSwitch = () => screen.getByRole('switch')
-const saveButton = () => screen.getByRole('button', { name: 'admin.security.save' })
-const reloadButton = () => screen.getByRole('button', { name: 'admin.security.reloadFromEnv' })
+const origin = (index: number) => screen.getByRole('textbox', { name: s.originLabel.replace('{{index}}', String(index)) })
+const originCount = () => screen.getAllByRole('textbox').length
+const httpsOnly = () => screen.getByRole('switch', { name: s.secureCookiesLabel })
+const save = () => screen.getByRole('button', { name: en.common.save })
+const addOrigin = () => fireEvent.click(screen.getByRole('button', { name: s.originAdd }))
+function reloadFromEnv() {
+  fireEvent.click(screen.getByRole('button', { name: s.advanced }))
+  fireEvent.click(screen.getByRole('button', { name: s.reloadFromEnv }))
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  transport.isPlainHttpRemote.mockReturnValue(false)
+  api.updateSecurity.mockResolvedValue(undefined)
+  api.reloadCorsFromEnv.mockResolvedValue({ allowedOrigins: ['https://env-1.example', 'https://env-2.example'] })
+})
 
 describe('SecuritySection', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    api.updateSecurity.mockResolvedValue(undefined)
-    api.reloadCorsFromEnv.mockResolvedValue({
-      allowedOrigins: ['https://env-1.example', 'https://env-2.example'],
-    })
+  it('keeps unsaved edits when the settings refetch meanwhile', () => {
+    const { rerenderSettings } = renderSection(INITIAL)
+
+    fireEvent.change(origin(1), { target: { value: 'https://draft.example' } })
+    addOrigin()
+    fireEvent.change(origin(2), { target: { value: 'https://second.example' } })
+    fireEvent.click(httpsOnly())
+    rerenderSettings({ allowedOrigins: ['https://refetched.example'], secureCookies: false })
+
+    expect(originCount()).toBe(2)
+    expect(origin(1)).toHaveValue('https://draft.example')
+    expect(origin(2)).toHaveValue('https://second.example')
+    expect(httpsOnly()).toBeChecked()
+    expect(save()).not.toHaveAttribute('aria-disabled')
   })
 
-  it('preserves unsaved edits when settings refetch while the form is dirty', () => {
-    const { rerenderSettings } = renderSection(INITIAL_SETTINGS)
+  it('takes in new server settings while untouched, without rebuilding the fields for an identical refetch', () => {
+    const { rerenderSettings } = renderSection(INITIAL)
+    const field = origin(1)
 
-    fireEvent.change(originInputs()[0], { target: { value: 'https://draft.example' } })
-    fireEvent.click(screen.getByRole('button', { name: 'admin.security.originAdd' }))
-    fireEvent.change(originInputs()[1], { target: { value: 'https://second.example' } })
-    fireEvent.click(secureCookiesSwitch())
-    expect(saveButton()).toBeEnabled()
+    rerenderSettings({ allowedOrigins: ['https://app.example'], secureCookies: false })
+    expect(origin(1)).toBe(field)
 
-    // Simulate a background refetch of ['admin', 'settings'].
-    rerenderSettings({
-      allowedOrigins: ['https://refetched.example'],
-      secureCookies: false,
-    })
-
-    expect(originInputs()).toHaveLength(2)
-    expect(originInputs()[0]).toHaveValue('https://draft.example')
-    expect(originInputs()[1]).toHaveValue('https://second.example')
-    expect(secureCookiesSwitch()).toBeChecked()
-    expect(saveButton()).toBeEnabled()
+    rerenderSettings({ allowedOrigins: ['https://remote.example'], secureCookies: true })
+    expect(origin(1)).toHaveValue('https://remote.example')
+    expect(httpsOnly()).toBeChecked()
+    expect(save()).toHaveAttribute('aria-disabled', 'true')
   })
 
-  it('syncs new server settings when pristine without remounting on identical refetches', () => {
-    const { rerenderSettings } = renderSection(INITIAL_SETTINGS)
-    const initialInputNode = originInputs()[0]
+  it('saves the origins a browser sends, blanks and repeats left out, and sleeps until the next change', async () => {
+    renderSection(INITIAL)
 
-    // Identical content in a new array reference must not reset useFieldArray keys.
-    rerenderSettings({
-      allowedOrigins: ['https://app.example'],
-      secureCookies: false,
-    })
-    expect(originInputs()[0]).toBe(initialInputNode)
-
-    rerenderSettings({
-      allowedOrigins: ['https://remote.example'],
-      secureCookies: true,
-    })
-    expect(originInputs()[0]).toHaveValue('https://remote.example')
-    expect(secureCookiesSwitch()).toBeChecked()
-    expect(saveButton()).toBeDisabled()
-  })
-
-  it('resets dirty state after a successful save without reverting to stale props', async () => {
-    renderSection(INITIAL_SETTINGS)
-
-    fireEvent.change(originInputs()[0], { target: { value: 'https://saved.example' } })
-    fireEvent.click(secureCookiesSwitch())
-    expect(saveButton()).toBeEnabled()
-
-    fireEvent.click(saveButton())
+    fireEvent.change(origin(1), { target: { value: 'https://saved.example/' } })
+    addOrigin()
+    addOrigin()
+    fireEvent.change(origin(3), { target: { value: 'https://saved.example/app' } })
+    fireEvent.click(httpsOnly())
+    fireEvent.click(save())
 
     await waitFor(() =>
-      expect(api.updateSecurity).toHaveBeenCalledWith({
-        allowedOrigins: ['https://saved.example'],
-        secureCookies: true,
-      }),
+      expect(api.updateSecurity).toHaveBeenCalledWith({ allowedOrigins: ['https://saved.example'], secureCookies: true }),
     )
-    await waitFor(() => expect(saveButton()).toBeDisabled())
-    expect(originInputs()[0]).toHaveValue('https://saved.example')
-    expect(secureCookiesSwitch()).toBeChecked()
-    expect(screen.getByText('admin.security.saved')).toBeInTheDocument()
+    await waitFor(() => expect(save()).toHaveAttribute('aria-disabled', 'true'))
+    expect(originCount()).toBe(1)
+    expect(origin(1)).toHaveValue('https://saved.example')
+    expect(toast.success).toHaveBeenCalledWith(s.saved)
+  })
+
+  it('refuses an address without its scheme, or with a wildcard, before any request', () => {
+    renderSection(INITIAL)
+
+    fireEvent.change(origin(1), { target: { value: 'picsou.example.com' } })
+    fireEvent.click(save())
+
+    expect(screen.getByRole('alert')).toHaveTextContent(s.originsInvalid)
+    expect(api.updateSecurity).not.toHaveBeenCalled()
   })
 
   it('keeps unsaved edits when saving fails', async () => {
     api.updateSecurity.mockRejectedValueOnce(new Error('save failed'))
-    renderSection(INITIAL_SETTINGS)
+    renderSection(INITIAL)
 
-    fireEvent.change(originInputs()[0], { target: { value: 'https://unsaved.example' } })
-    fireEvent.click(saveButton())
+    fireEvent.change(origin(1), { target: { value: 'https://unsaved.example' } })
+    fireEvent.click(save())
 
-    await waitFor(() => expect(screen.getByText('save failed')).toBeInTheDocument())
-    expect(originInputs()[0]).toHaveValue('https://unsaved.example')
-    expect(saveButton()).toBeEnabled()
+    expect(await screen.findByRole('alert')).toHaveTextContent('save failed')
+    expect(origin(1)).toHaveValue('https://unsaved.example')
+    expect(save()).not.toHaveAttribute('aria-disabled')
   })
 
-  it('replaces dirty origins on reload-CORS success and clears dirty state', async () => {
-    renderSection(INITIAL_SETTINGS)
+  it('replaces the origins with the server\'s own list, behind Advanced', async () => {
+    renderSection(INITIAL)
+    fireEvent.change(origin(1), { target: { value: 'https://dirty.example' } })
 
-    fireEvent.change(originInputs()[0], { target: { value: 'https://dirty.example' } })
-    expect(saveButton()).toBeEnabled()
+    reloadFromEnv()
 
-    fireEvent.click(reloadButton())
-
-    await waitFor(() => expect(api.reloadCorsFromEnv).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(originInputs()).toHaveLength(2))
-    expect(originInputs()[0]).toHaveValue('https://env-1.example')
-    expect(originInputs()[1]).toHaveValue('https://env-2.example')
-    expect(saveButton()).toBeDisabled()
-    expect(screen.getByText('admin.security.reloadFromEnvDone')).toBeInTheDocument()
+    await waitFor(() => expect(originCount()).toBe(2))
+    expect(origin(1)).toHaveValue('https://env-1.example')
+    expect(origin(2)).toHaveValue('https://env-2.example')
+    expect(save()).toHaveAttribute('aria-disabled', 'true')
+    expect(toast.success).toHaveBeenCalledWith(s.reloadFromEnvDone)
   })
 
-  it('preserves an unsaved secureCookies toggle when reloading CORS from env', async () => {
-    renderSection(INITIAL_SETTINGS)
+  it('keeps an unsaved HTTPS choice pending across the server\'s list', async () => {
+    renderSection(INITIAL)
+    fireEvent.click(httpsOnly())
 
-    fireEvent.click(secureCookiesSwitch())
-    expect(secureCookiesSwitch()).toBeChecked()
-    expect(saveButton()).toBeEnabled()
+    reloadFromEnv()
 
-    fireEvent.click(reloadButton())
+    await waitFor(() => expect(originCount()).toBe(2))
+    expect(httpsOnly()).toBeChecked()
+    expect(save()).not.toHaveAttribute('aria-disabled')
+  })
 
-    await waitFor(() => expect(originInputs()).toHaveLength(2))
-    expect(originInputs()[0]).toHaveValue('https://env-1.example')
-    expect(originInputs()[1]).toHaveValue('https://env-2.example')
-    expect(secureCookiesSwitch()).toBeChecked()
-    expect(saveButton()).toBeEnabled()
+  it('warns that HTTPS only would turn the next sign-in away when the page is plain HTTP', () => {
+    transport.isPlainHttpRemote.mockReturnValue(true)
+    renderSection(INITIAL)
+    expect(screen.queryByText(s.secureCookiesHttpWarning)).not.toBeInTheDocument()
+
+    fireEvent.click(httpsOnly())
+
+    expect(screen.getByText(s.secureCookiesHttpWarning)).toBeInTheDocument()
   })
 })

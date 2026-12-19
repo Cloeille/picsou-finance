@@ -1,6 +1,6 @@
 # Feature: Encrypted archive to move between Docker and desktop
 
-> Last updated: 2026-12-10
+> Last updated: 2026-12-17 (import dialog in Astryx)
 
 ## Context
 
@@ -257,10 +257,13 @@ des données Picsou" / "I already use Picsou", under the primary action of the d
 `GET /api/setup/status` says `state: PENDING_ADMIN` and `needsSetup`, and never in demo mode.
 `ImportArchiveDialog` (`pages/setup/components/`) is the single dialog behind it:
 
-1. **Form.** File picker (`accept=".picsou-archive"`, name and size shown), passphrase field with
-   the show toggle (`SecretInput`), at least 12 characters (counted like the server, in characters),
-   and a short note: data, settings and bank connections are restored, you sign in again with your
-   previous account, and the server (Docker) or the whole app window (desktop) restarts.
+1. **Form.** An Astryx `FileInput` (`accept=".picsou-archive"`, the chosen name shown), the
+   passphrase in the shared `PasswordField` with its show toggle, at least 12 characters (counted
+   like the server, in characters), and a short list: data, settings and bank connections are
+   restored, you sign in again with your previous account, and the server (Docker) or the whole
+   app window (desktop) restarts. The import button is never disabled: a first press with a field
+   missing says under that field what is missing, puts the focus on it and sends nothing. While
+   the import runs the dialog is `purpose="required"`, so Escape and the backdrop cannot close it.
 2. **Upload.** `POST /api/setup/import-archive` as multipart with `onUploadProgress`; the dialog
    cannot be closed meanwhile. A refusal keeps the form open with the file and an error mapped from
    its `code` (`setup.archive.errors.<CODE>`, one message per code of the table above, plus
@@ -275,17 +278,22 @@ des données Picsou" / "I already use Picsou", under the primary action of the d
    check again. A `done` already read by another request (complete setup, no report) is still
    shown as done, using the counts of the 202.
 
-**Export (Settings, Security tab, administrators, not in demo).** `ArchiveExportCard` sits under the
-existing security card and opens `ExportArchiveDialog`: archive passphrase and its confirmation
+**Export (Settings, Space and system, administrators, not in demo).** The exports card
+(`DataExportCard`) lists it under the member's own export and opens `ExportArchiveDialog`: archive passphrase and its confirmation
 (at least 12 characters, must match), a note that the file holds the key protecting the bank
 credentials and that the passphrase cannot be recovered, then the proof of `ExportDataDialog`:
 password (or TOTP when 2FA is on), or `ReauthPanel` for a password-less account (the IdP round
 trip returns with `/settings?resume=archive`, which reopens the dialog confirmed). Desktop without
 the password lock asks for nothing: the window stands for the proof. If the server refuses it
 anyway (401 on an account that is not the one autologin signs in), the password field appears and
-the dialog points to the "Desktop security" lock card to set one first. The file is downloaded as a
+the dialog points to the app lock, in Settings, Security, to set one first. The file is downloaded as a
 blob under the name of `Content-Disposition` (`picsou-<date>.picsou-archive`); a refusal arrives as
 a blob too, so `exportApi.downloadArchive` reads its JSON back to expose the `code`.
+
+Each opening gets a fresh form, even when it interrupts the previous close animation. The
+passphrase, confirmation, password and TOTP belong to that form. Only the opening on return
+from the identity provider starts confirmed. A previous download can finish in the background
+without closing the new form.
 
 ### Key files
 
@@ -294,7 +302,7 @@ a blob too, so `exportApi.downloadArchive` reads its JSON back to expose the `co
 - `backend-rs/src/admin/archive.rs`: the export route
 - `frontend/src/features/setup/{api,archive-import,hooks}.ts`: the upload, the status polling and its outcome
 - `frontend/src/pages/setup/components/Import{ArchiveEntry,ArchiveDialog}.tsx`: the entry point and the dialog
-- `frontend/src/pages/settings/security/{ArchiveExportCard,ExportArchiveDialog}.tsx`: the export
+- `frontend/src/pages/settings/sections/DataExportCard.tsx`, `frontend/src/pages/settings/security/ExportArchiveDialog.tsx`: the export
 - `backend-rs/src/lib.rs`: `RestartSignal`, `Exit`, `start` applying a staged import
 - `backend-rs/src/main.rs`, `desktop/src-tauri/src/{supervisor,main}.rs`: the restart
 - `backend-rs/src/db/archive_pg.rs`: the load into PostgreSQL (SQLite value to bind, FK order,

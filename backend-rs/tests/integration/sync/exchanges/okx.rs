@@ -439,6 +439,7 @@ async fn add_and_sync_keep_okx_diagnostics_and_codes_and_redact_credentials() {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
+    let _serial = crate::LOG_CAPTURE.lock().await;
     let _capture = tracing::subscriber::set_default(subscriber);
     let server = MockServer::start().await;
     mount_balances(&server).await;

@@ -1,7 +1,7 @@
 //! The CSV fallbacks: account balances from a hand-made file, and TR's full transaction export
 //! turned into double-entry transactions (also what the sync imports).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use crate::db::AsDbHandle;
@@ -213,6 +213,51 @@ fn is_crypto_trading_row(
         && crypto_asset_names.contains(&java_trim(stock_name).to_lowercase())
 }
 
+struct ValidatedRow {
+    parts: Vec<String>,
+    date: NaiveDate,
+    amount: Decimal,
+}
+
+// Reject rows before binding any ids. Even a lookup can fail if a discarded
+// row contains a value that PostgreSQL cannot represent as text.
+fn validated_row(
+    line: &str,
+    currency_column: Option<usize>,
+    non_eur: &mut i32,
+) -> Option<ValidatedRow> {
+    let parts = parse_csv_line(java_trim(line));
+    // A blank id would collide on "_cash"/"_inv" with every other blank one.
+    if parts.len() < 19 || parts[18].trim().is_empty() {
+        return None;
+    }
+    let row_type = &parts[4];
+    if row_type.eq_ignore_ascii_case("TRANSFER_IN") || row_type.eq_ignore_ascii_case("TRANSFER_OUT")
+    {
+        return None;
+    }
+    // Every amount is stored as EUR. original_currency only names what a card
+    // payment abroad was charged in.
+    if let Some(currency) = currency_column.and_then(|c| parts.get(c))
+        && !currency.trim().is_empty()
+        && !currency.eq_ignore_ascii_case("EUR")
+    {
+        *non_eur += 1;
+        return None;
+    }
+    let amount = big_decimal(&parts[10].replace(',', "."))?;
+    let date_part: String = parts[1].chars().take(10).collect();
+    if date_part.len() != 10 {
+        return None;
+    }
+    let date = NaiveDate::parse_from_str(&date_part, "%Y-%m-%d").ok()?;
+    Some(ValidatedRow {
+        parts,
+        date,
+        amount,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn leg(
     account_id: i64,
@@ -273,6 +318,10 @@ pub async fn import_transactions(
     let tr_titres = first_of(AccountType::CompteTitres).map(|a| a.id);
     let tr_crypto = first_of(AccountType::Crypto).map(|a| a.id);
     let tr_cash = tr_cash.id;
+    let account_ids: Vec<_> = [Some(tr_cash), tr_pea, tr_titres, tr_crypto]
+        .into_iter()
+        .flatten()
+        .collect();
 
     let mut crypto_asset_names = HashSet::new();
     if let Some(crypto) = tr_crypto {
@@ -299,153 +348,134 @@ pub async fn import_transactions(
     }
 
     let mut result = ImportResult::default();
-    let mut first_line = true;
     let mut currency_column: Option<usize> = None;
     let mut isin_column: Option<usize> = None;
-    for line in lines(csv) {
-        let line = java_trim(line);
-        if line.is_empty() {
-            continue;
+    let mut input = lines(csv).peekable();
+    while input.next_if(|line| java_trim(line).is_empty()).is_some() {}
+    if let Some(header) = input.next_if(|line| line.to_lowercase().contains("datetime")) {
+        let headers = parse_csv_line(&java_trim(header).to_lowercase());
+        currency_column = headers.iter().position(|h| h == "currency");
+        isin_column = headers.iter().position(|h| h == "isin");
+        if currency_column.is_none() {
+            tracing::warn!("TR CSV import: no currency column in the header, amounts read as EUR");
         }
-        if first_line {
-            first_line = false;
-            if line.to_lowercase().contains("datetime") {
-                let headers = parse_csv_line(&line.to_lowercase());
-                currency_column = headers.iter().position(|h| h == "currency");
-                isin_column = headers.iter().position(|h| h == "isin");
-                if currency_column.is_none() {
-                    tracing::warn!(
-                        "TR CSV import: no currency column in the header, amounts read as EUR"
-                    );
+    }
+    // Match both legs only within the member's accounts. A preceding leg in this chunk
+    // must count as stored immediately, before the next database flush.
+    loop {
+        let chunk: Vec<_> = input
+            .by_ref()
+            .filter_map(|line| validated_row(line, currency_column, &mut result.non_eur))
+            .take(256)
+            .collect();
+        if chunk.is_empty() {
+            break;
+        }
+        let ids: Vec<_> = chunk
+            .iter()
+            .flat_map(|row| {
+                let id = &row.parts[18];
+                [format!("{id}_cash"), format!("{id}_inv")]
+            })
+            .collect();
+        let mut known: HashMap<i64, HashSet<String>> = HashMap::new();
+        let stored =
+            transactions::stored_leg_keys(&mut *conn, member_id, &account_ids, &ids).await?;
+        for (account_id, external_id) in stored {
+            known.entry(account_id).or_default().insert(external_id);
+        }
+        let mut pending = Vec::new();
+        for ValidatedRow {
+            parts,
+            date,
+            amount,
+        } in chunk
+        {
+            let account_type = &parts[2];
+            let category = &parts[3];
+            let row_type = &parts[4];
+            let isin = isin_column
+                .and_then(|c| parts.get(c))
+                .map_or("", String::as_str);
+            let stock_name = &parts[6];
+            let description = &parts[17];
+            let external_id = &parts[18];
+
+            let mut final_description = if description.trim().is_empty() {
+                row_type.clone()
+            } else {
+                description.clone()
+            };
+            if row_type.eq_ignore_ascii_case("BUY") || row_type.eq_ignore_ascii_case("SELL") {
+                final_description = if stock_name.trim().is_empty() {
+                    row_type.clone()
+                } else {
+                    format!("{row_type} {stock_name}")
+                };
+            }
+            let is_trading = category.eq_ignore_ascii_case("TRADING");
+
+            let cash_id = format!("{external_id}_cash");
+            let cash_skipped = !known.entry(tr_cash).or_default().insert(cash_id.clone());
+            if !cash_skipped {
+                let cash_leg = leg(
+                    tr_cash,
+                    date,
+                    amount,
+                    &final_description,
+                    row_type,
+                    category,
+                    if is_trading { transfer_category } else { None },
+                    cash_id,
+                );
+                pending.push(cash_leg);
+                result.inserted += 1;
+            }
+
+            if !is_trading {
+                if cash_skipped {
+                    result.skipped += 1;
                 }
                 continue;
             }
-        }
-        let parts = parse_csv_line(line);
-        if parts.len() < 19 {
-            continue;
-        }
-        let date_text = &parts[1];
-        let account_type = &parts[2];
-        let category = &parts[3];
-        let row_type = &parts[4];
-        let isin = isin_column
-            .and_then(|c| parts.get(c))
-            .map_or("", String::as_str);
-        let stock_name = &parts[6];
-        let amount_text = &parts[10];
-        let description = &parts[17];
-        let external_id = &parts[18];
-
-        // A blank id would collide on "_cash"/"_inv" with every other blank one.
-        if external_id.trim().is_empty() {
-            continue;
-        }
-        if row_type.eq_ignore_ascii_case("TRANSFER_IN")
-            || row_type.eq_ignore_ascii_case("TRANSFER_OUT")
-        {
-            continue;
-        }
-        // Every amount is stored as EUR; original_currency only names what a card payment
-        // abroad was charged in.
-        if let Some(currency) = currency_column.and_then(|c| parts.get(c))
-            && !currency.trim().is_empty()
-            && !currency.eq_ignore_ascii_case("EUR")
-        {
-            result.non_eur += 1;
-            continue;
-        }
-        let Some(amount) = big_decimal(&amount_text.replace(',', ".")) else {
-            continue;
-        };
-        let date_part: String = date_text.chars().take(10).collect();
-        let Ok(date) = NaiveDate::parse_from_str(&date_part, "%Y-%m-%d") else {
-            continue;
-        };
-        if date_part.len() != 10 {
-            continue;
-        }
-        let mut final_description = if description.trim().is_empty() {
-            row_type.clone()
-        } else {
-            description.clone()
-        };
-        if row_type.eq_ignore_ascii_case("BUY") || row_type.eq_ignore_ascii_case("SELL") {
-            final_description = if stock_name.trim().is_empty() {
-                row_type.clone()
+            let target = if account_type.eq_ignore_ascii_case("PEA") {
+                tr_pea
+            } else if is_crypto_trading_row(account_type, isin, stock_name, &crypto_asset_names) {
+                tr_crypto.or(tr_titres)
             } else {
-                format!("{row_type} {stock_name}")
+                tr_titres
             };
-        }
-        let is_trading = category.eq_ignore_ascii_case("TRADING");
-
-        let cash_id = format!("{external_id}_cash");
-        let mut cash_skipped = false;
-        if !transactions::exists_by_account_and_external_id(&mut *conn, tr_cash, &cash_id).await? {
-            let cash_leg = leg(
-                tr_cash,
-                date,
-                amount,
-                &final_description,
-                row_type,
-                category,
-                if is_trading { transfer_category } else { None },
-                cash_id,
-            );
-            transactions::insert(&mut *conn, &cash_leg, now).await?;
-            result.inserted += 1;
-        } else {
-            cash_skipped = true;
-        }
-
-        if !is_trading {
-            if cash_skipped {
+            let Some(target) = target else {
+                if cash_skipped {
+                    result.skipped += 1;
+                }
+                continue;
+            };
+            let inv_id = format!("{external_id}_inv");
+            // A historical crypto leg may already live on TR Titres from before TR Crypto existed.
+            let on_titres = Some(target) == tr_crypto
+                && tr_titres
+                    .and_then(|id| known.get(&id))
+                    .is_some_and(|ids| ids.contains(&inv_id));
+            if !on_titres && known.entry(target).or_default().insert(inv_id.clone()) {
+                // The mirror of the cash leg: a buy enters the investments as a positive DEPOSIT.
+                let inv_leg = leg(
+                    target,
+                    date,
+                    -amount,
+                    &final_description,
+                    row_type,
+                    category,
+                    transfer_category,
+                    inv_id,
+                );
+                pending.push(inv_leg);
+                result.inserted += 1;
+            } else if cash_skipped {
                 result.skipped += 1;
             }
-            continue;
         }
-        let target = if account_type.eq_ignore_ascii_case("PEA") {
-            tr_pea
-        } else if is_crypto_trading_row(account_type, isin, stock_name, &crypto_asset_names) {
-            tr_crypto.or(tr_titres)
-        } else {
-            tr_titres
-        };
-        let Some(target) = target else {
-            if cash_skipped {
-                result.skipped += 1;
-            }
-            continue;
-        };
-        let inv_id = format!("{external_id}_inv");
-        // A historical crypto leg may already live on TR Titres from before TR Crypto existed.
-        let already = transactions::exists_by_account_and_external_id(&mut *conn, target, &inv_id)
-            .await?
-            || (Some(target) == tr_crypto
-                && match tr_titres {
-                    Some(titres) => {
-                        transactions::exists_by_account_and_external_id(&mut *conn, titres, &inv_id)
-                            .await?
-                    }
-                    None => false,
-                });
-        if !already {
-            // The mirror of the cash leg: a buy enters the investments as a positive DEPOSIT.
-            let inv_leg = leg(
-                target,
-                date,
-                -amount,
-                &final_description,
-                row_type,
-                category,
-                transfer_category,
-                inv_id,
-            );
-            transactions::insert(&mut *conn, &inv_leg, now).await?;
-            result.inserted += 1;
-        } else if cash_skipped {
-            result.skipped += 1;
-        }
+        transactions::insert_batch(conn, &pending, now).await?;
     }
     if result.non_eur > 0 {
         tracing::warn!("TR CSV import: {} rows not in EUR left out", result.non_eur);

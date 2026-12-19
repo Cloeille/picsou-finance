@@ -67,6 +67,8 @@ pub mod policies {
         BNP_KEYPAD = "bnpKeypadBuckets": [5 / 15];
         BNP_COMPLETE = "bnpCompleteBuckets": [10 / 15];
         BNP_WEBVIEW = "bnpWebviewBuckets": [10 / 15];
+        BRICKS_AUTH = "bricksAuthBuckets": [5 / 15];
+        BRICKS_COMPLETE = "bricksCompleteBuckets": [10 / 15];
         BANQUE_POPULAIRE_AUTH = "banquePopulaireAuthBuckets": [3 / 15];
         BANQUE_POPULAIRE_KEYPAD = "banquePopulaireKeypadBuckets": [5 / 15];
         REVOLUT_AUTH = "revolutAuthBuckets": [5 / 15];
@@ -87,6 +89,7 @@ pub mod policies {
         CORUM_RELOGIN = "corumReloginBuckets": [5 / 15];
         LOUVE_AUTH = "louveAuthBuckets": [10 / 15];
         SOFIDY_AUTH = "sofidyAuthBuckets": [5 / 15];
+        PREMIERE_BRIQUE_AUTH = "premiereBriqueAuthBuckets": [3 / 15];
         GEOCODE = "geocodeBuckets": [60 / 1];
         FORTUNEO_AUTH = "fortuneoAuthBuckets": [5 / 15];
         AMEX_WEBVIEW = "amexWebviewBuckets": [10 / 15];

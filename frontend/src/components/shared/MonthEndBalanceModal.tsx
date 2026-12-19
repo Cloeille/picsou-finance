@@ -1,15 +1,12 @@
 import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { FormLayout } from '@astryxdesign/core/FormLayout'
 import { useAddSnapshot } from '@/features/accounts/hooks'
 import { extractErrorMessage } from '@/lib/errors'
-import { localeFromLanguage, parseAmount, capitalizeFirst } from '@/lib/utils'
-import { Button } from '@/components/ui/button'
-import { NumericInput } from '@/components/shared/NumericInput'
-import { Label } from '@/components/ui/label'
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter
-} from '@/components/ui/dialog'
-import { CircleNotch } from '@phosphor-icons/react'
+import { capitalizeFirst, editableAmount, localeFromLanguage, parseAmount } from '@/lib/utils'
+import { DialogForm } from '@/components/shared/DialogForm'
+import { NumericField } from '@/components/shared/NumericInput'
 import type { BalanceSnapshot } from '@/types/api'
 
 function getLast12Months(locale: string) {
@@ -47,27 +44,19 @@ interface MonthEndBalanceModalProps {
 }
 
 export function MonthEndBalanceModal({ open, onClose, accountId, history, amountOwed = false }: MonthEndBalanceModalProps) {
-  const { t } = useTranslation()
-
   return (
-    <Dialog open={open} onOpenChange={o => { if (!o) onClose() }}>
-      <DialogContent className="sm:max-w-2xl" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{t('accounts.monthlyHistory')}</DialogTitle>
-          {amountOwed && <p className="text-sm text-muted-foreground">{t('accounts.currentDebt')}</p>}
-        </DialogHeader>
-        {/* Mount the form only while open so its inputs seed from `history`
-            via lazy initializers — no seed-on-open effect needed. */}
-        {open && (
-          <MonthEndForm
-            key={accountId}
-            accountId={accountId}
-            history={history}
-            amountOwed={amountOwed}
-            onClose={onClose}
-          />
-        )}
-      </DialogContent>
+    <Dialog isOpen={open} onOpenChange={o => { if (!o) onClose() }} width={480} padding={6} purpose="form">
+      {/* Mount the form only while open so its inputs seed from `history`
+          via lazy initializers — no seed-on-open effect needed. */}
+      {open && (
+        <MonthEndForm
+          key={accountId}
+          accountId={accountId}
+          history={history}
+          amountOwed={amountOwed}
+          onClose={onClose}
+        />
+      )}
     </Dialog>
   )
 }
@@ -89,7 +78,7 @@ function MonthEndForm({ accountId, history, amountOwed, onClose }: MonthEndFormP
     const initial: Record<string, string> = {}
     months.forEach(({ key, year, month }) => {
       const snap = snapshotForMonth(history, year, month)
-      if (snap) initial[key] = String(amountOwed ? Math.abs(snap.balance) : snap.balance)
+      if (snap) initial[key] = editableAmount(amountOwed ? Math.abs(snap.balance) : snap.balance, locale)
     })
     return initial
   })
@@ -127,54 +116,29 @@ function MonthEndForm({ accountId, history, amountOwed, onClose }: MonthEndFormP
   }
 
   return (
-    <>
-      <div className="flex flex-col gap-0 max-h-[60vh] overflow-y-auto -mx-1 px-1">
-        {months.map(({ key, label }) => {
-          const isModified = modified.has(key)
-          return (
-            <div
-              key={key}
-              className="flex items-center gap-3 py-2 border-b last:border-0"
-            >
-              <Label
-                htmlFor={`month-${key}`}
-                className={`flex-1 capitalize text-sm ${isModified ? 'text-foreground font-semibold' : 'text-muted-foreground font-medium'}`}
-              >
-                {label}
-              </Label>
-              <NumericInput
-                id={`month-${key}`}
-                value={values[key] ?? ''}
-                onChange={e => handleChange(key, e.target.value)}
-                placeholder="—"
-                className="w-40 text-right"
-              />
-            </div>
-          )
-        })}
-      </div>
-
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-
-      <DialogFooter className="gap-2">
-        <Button variant="outline" onClick={onClose} type="button">
-          {t('common.cancel')}
-        </Button>
-        <Button
-          onClick={handleSave}
-          disabled={saving || modified.size === 0}
-        >
-          {saving && (
-            <CircleNotch size={12} className="animate-spin" />
-          )}
-          {t('accounts.addSnapshot')}
-          {modified.size > 0 && ` (${modified.size})`}
-        </Button>
-      </DialogFooter>
-    </>
+    <DialogForm
+      title={t('accounts.monthlyHistory')}
+      subtitle={amountOwed ? t('accounts.currentDebt') : undefined}
+      onClose={onClose}
+      onSubmit={() => void handleSave()}
+      // The count says how many months the save will write.
+      submitLabel={modified.size > 0 ? `${t('accounts.addSnapshot')} (${modified.size})` : t('accounts.addSnapshot')}
+      submitting={saving}
+      canSubmit={modified.size > 0}
+      error={error}
+    >
+      {/* The month beside its amount from 480 px, the way a statement reads; above it on a phone.
+          Every month is optional: only the ones touched are saved. */}
+      <FormLayout direction="horizontal-labels" defaultOptionality="optional">
+        {months.map(({ key, label }) => (
+          <NumericField
+            key={key}
+            label={label}
+            value={values[key] ?? ''}
+            onChange={value => handleChange(key, value)}
+          />
+        ))}
+      </FormLayout>
+    </DialogForm>
   )
 }

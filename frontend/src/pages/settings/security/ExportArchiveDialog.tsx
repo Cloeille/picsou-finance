@@ -1,27 +1,22 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CircleNotch, DownloadSimple, Warning } from '@phosphor-icons/react'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { AlertBanner } from '@/components/shared/AlertBanner'
-import { SecretInput } from '@/components/shared/SecretInput'
-import { useMfaStatus } from '@/features/mfa/hooks'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Spinner } from '@astryxdesign/core/Spinner'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { DownloadSimple } from '@phosphor-icons/react'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import { useExportArchive } from '@/features/export/hooks'
+import { useMfaStatus } from '@/features/mfa/hooks'
 import { archiveCodeKey, ARCHIVE_MIN_PASSPHRASE_CHARS, passphraseLength } from '@/features/setup/archive-import'
 import { formatSsoApiError } from '@/features/sso/errors'
 import { useSignInMethods } from '@/features/sso/hooks'
 import { formatApiError, getErrorCode, getErrorStatus } from '@/lib/errors'
 import { useAppStore } from '@/stores/app-store'
 import { ReauthPanel } from './ReauthPanel'
+import { SecurityDialog } from './SecurityDialog'
+import { CodeField, FieldToggle, PasswordField } from '@/components/shared/AuthFields'
 
 /**
  * Downloads the encrypted archive of the whole instance (`.picsou-archive`), to move it to
@@ -31,8 +26,8 @@ import { ReauthPanel } from './ReauthPanel'
  * account it signs in itself. Any other client of that account has no password to type, so the
  * dialog sends the user to the lock card instead of asking for one.
  *
- * The archive passphrase is typed twice, lives in this component's state only and is cleared
- * when the dialog closes. It cannot be recovered: nothing on the server keeps it.
+ * The archive passphrase is typed twice, lives in this component's state only and is gone when
+ * the dialog closes. It cannot be recovered: nothing on the server keeps it.
  */
 export function ExportArchiveDialog({
   open,
@@ -44,28 +39,36 @@ export function ExportArchiveDialog({
   /** Mounted on the way back from the IdP re-authentication (`resume=archive`): skip the confirmation. */
   resumed?: boolean
 }) {
+  return (
+    <SecurityDialog open={open} onOpenChange={onOpenChange}>
+      <ExportArchiveForm resumed={resumed} close={() => onOpenChange(false)} />
+    </SecurityDialog>
+  )
+}
+
+function ExportArchiveForm({ resumed, close }: { resumed: boolean; close: () => void }) {
   const { t } = useTranslation()
   const { data: mfaStatus } = useMfaStatus()
   const signInMethods = useSignInMethods()
   const exportMutation = useExportArchive()
-  const passphraseId = useId()
-  const confirmationId = useId()
-  const passwordId = useId()
-  const totpId = useId()
 
   const [passphrase, setPassphrase] = useState('')
   const [confirmation, setConfirmation] = useState('')
+  const [revealed, setRevealed] = useState(false)
   const [password, setPassword] = useState('')
   const [totpCode, setTotpCode] = useState('')
   const [error, setError] = useState<string | null>(null)
+  // Download stays pressable: what is missing is said under its field once pressed.
+  const [attempted, setAttempted] = useState(false)
   const [reauthConfirmed, setReauthConfirmed] = useState(resumed)
   const [reauthExpired, setReauthExpired] = useState(false)
   const [windowRefused, setWindowRefused] = useState(false)
   const passwordless = signInMethods.data?.hasPassword === false
   const desktopUnlocked = useAppStore((s) => s.desktopMode && !s.desktopLockEnabled)
   const asksCredentials = !passwordless && !(desktopUnlocked && !windowRefused)
+  const usesCode = mfaStatus?.enabled === true
   // The window did not vouch for this session: a password is asked, and the quick-start account
-  // has none anyone knows, so the lock card has to set one first.
+  // has none anyone knows, so the lock has to set one first.
   const needsLock = desktopUnlocked && windowRefused
   const step = signInMethods.isPending
     ? 'loading'
@@ -76,38 +79,32 @@ export function ExportArchiveDialog({
         : 'form'
 
   const length = passphraseLength(passphrase)
-  const tooShort = length > 0 && length < ARCHIVE_MIN_PASSPHRASE_CHARS
-  const mismatch = confirmation.length > 0 && confirmation !== passphrase
-  const canSubmit = length >= ARCHIVE_MIN_PASSPHRASE_CHARS && confirmation === passphrase
+  // A short passphrase and a confirmation that differs are said as typed; an empty field once
+  // Download is pressed.
+  const tooShort = (attempted || length > 0) && length < ARCHIVE_MIN_PASSPHRASE_CHARS
+  const mismatch = (attempted || confirmation.length > 0) && confirmation !== passphrase
+  const credentialsReady = !asksCredentials || (usesCode ? totpCode.length === 6 : password.length > 0)
+  const credentialsError = attempted && !credentialsReady
+    ? t(usesCode ? 'auth.mfaCodeMissing' : 'auth.passwordMissing')
+    : undefined
+  const canSubmit = length >= ARCHIVE_MIN_PASSPHRASE_CHARS && confirmation === passphrase && credentialsReady
 
-  const reset = () => {
-    setPassphrase('')
-    setConfirmation('')
-    setPassword('')
-    setTotpCode('')
-    setError(null)
-    setReauthConfirmed(false)
-    setReauthExpired(false)
-    setWindowRefused(false)
-    exportMutation.reset()
-  }
-
-  const close = () => {
-    onOpenChange(false)
-    setTimeout(reset, 250)
-  }
+  const frame = { title: t('settings.archive.title'), subtitle: t('settings.archive.description'), onClose: close }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!canSubmit) return
+    if (exportMutation.isPending) return
+    if (!canSubmit) {
+      setAttempted(true)
+      return
+    }
     setError(null)
     try {
       await exportMutation.mutateAsync({
         passphrase,
         // Password-less: the proof cookie minted through ReauthPanel authorizes the export.
-        ...(asksCredentials ? { reAuth: mfaStatus?.enabled ? { totpCode } : { password } } : {}),
-      })
-      close()
+        ...(asksCredentials ? { reAuth: usesCode ? { totpCode } : { password } } : {}),
+      }, { onSuccess: close })
     } catch (err: unknown) {
       const status = getErrorStatus(err)
       const code = getErrorCode(err)
@@ -127,134 +124,96 @@ export function ExportArchiveDialog({
     }
   }
 
+  if (step === 'loading') {
+    return (
+      <DialogLayout {...frame}>
+        <div className="flex justify-center py-4">
+          <Spinner size="md" />
+        </div>
+      </DialogLayout>
+    )
+  }
+  if (step === 'error') return <DialogLayout {...frame} error={formatSsoApiError(signInMethods.error, t)}>{null}</DialogLayout>
+  if (step === 'reauth') {
+    return (
+      <ReauthPanel
+        {...frame}
+        action="archive"
+        expired={reauthExpired}
+        onConfirmed={() => {
+          setReauthConfirmed(true)
+          setReauthExpired(false)
+        }}
+      />
+    )
+  }
+
   return (
-    <Dialog open={open} onOpenChange={v => (v ? onOpenChange(true) : close())}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t('settings.archive.title')}</DialogTitle>
-          <DialogDescription>{t('settings.archive.description')}</DialogDescription>
-        </DialogHeader>
+    // `contents`: the form draws no box, so the layout keeps its header and footer in place.
+    <form className="contents" noValidate onSubmit={handleSubmit}>
+      <DialogLayout
+        {...frame}
+        error={error}
+        footer={
+          <DialogActions>
+            <Button label={t('common.cancel')} variant="secondary" onClick={close} className="picsou-touch-hit" />
+            <Button
+              type="submit"
+              label={t('settings.archive.download')}
+              icon={<Icon icon={DownloadSimple} />}
+              variant="primary"
+              isLoading={exportMutation.isPending}
+              className="picsou-touch-hit"
+            />
+          </DialogActions>
+        }
+      >
+        {/* Said before the passphrase is chosen: nobody can recover it afterwards. */}
+        <Banner
+          status="warning"
+          title={t('settings.archive.warning')}
+          description={t('settings.archive.warningDetail')}
+          role="note"
+        />
 
-        {step === 'loading' && (
-          <div className="flex justify-center py-4">
-            <CircleNotch className="size-5 animate-spin text-muted-foreground" />
-          </div>
-        )}
-
-        {step === 'error' && (
-          <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {formatSsoApiError(signInMethods.error, t)}
-          </p>
-        )}
-
-        {step === 'reauth' && (
-          <ReauthPanel
-            action="archive"
-            expired={reauthExpired}
-            onConfirmed={() => {
-              setReauthConfirmed(true)
-              setReauthExpired(false)
-            }}
+        <div className="flex flex-col gap-3">
+          <TextInput
+            type={revealed ? 'text' : 'password'}
+            label={t('settings.archive.passphraseLabel')}
+            description={t('settings.archive.passphraseHint')}
+            value={passphrase}
+            onChange={setPassphrase}
+            autoComplete="new-password"
+            autoCapitalize="none"
+            hasSpellCheck={false}
+            hasAutoFocus
+            status={tooShort ? { type: 'error', message: t('settings.archive.passphraseTooShort') } : undefined}
           />
-        )}
+          <TextInput
+            type={revealed ? 'text' : 'password'}
+            label={t('settings.archive.confirmationLabel')}
+            value={confirmation}
+            onChange={setConfirmation}
+            autoComplete="new-password"
+            autoCapitalize="none"
+            hasSpellCheck={false}
+            status={mismatch ? { type: 'error', message: t('settings.archive.mismatch') } : undefined}
+          />
+          {/* One switch for both fields: the member compares what they typed in each. */}
+          <FieldToggle
+            label={revealed ? t('settings.archive.hidePassphrase') : t('settings.archive.showPassphrase')}
+            onClick={() => setRevealed((shown) => !shown)}
+          />
+        </div>
 
-        {step === 'form' && (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div
-              role="note"
-              className="flex items-start gap-3 rounded-xl bg-muted/50 px-4 py-3 text-sm leading-relaxed text-foreground ring-1 ring-foreground/10"
-            >
-              <Warning className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <p>{t('settings.archive.warning')}</p>
-            </div>
+        {asksCredentials && (usesCode ? (
+          <CodeField value={totpCode} onChange={setTotpCode} error={credentialsError} />
+        ) : (
+          <PasswordField label={t('settings.currentPassword')} value={password} onChange={setPassword} error={credentialsError} />
+        ))}
 
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={passphraseId}>{t('settings.archive.passphraseLabel')}</Label>
-              <SecretInput
-                id={passphraseId}
-                value={passphrase}
-                onChange={e => setPassphrase(e.target.value)}
-                autoComplete="new-password"
-                aria-invalid={tooShort}
-                autoFocus
-              />
-              <p className={tooShort ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>
-                {tooShort ? t('settings.archive.passphraseTooShort') : t('settings.archive.passphraseHint')}
-              </p>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={confirmationId}>{t('settings.archive.confirmationLabel')}</Label>
-              <SecretInput
-                id={confirmationId}
-                value={confirmation}
-                onChange={e => setConfirmation(e.target.value)}
-                autoComplete="new-password"
-                aria-invalid={mismatch}
-              />
-              {mismatch && (
-                <p role="alert" className="text-sm text-destructive">
-                  {t('settings.archive.mismatch')}
-                </p>
-              )}
-            </div>
-
-            {asksCredentials &&
-              (mfaStatus?.enabled ? (
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor={totpId}>{t('auth.mfaCodeLabel')}</Label>
-                  <Input
-                    id={totpId}
-                    type="text"
-                    inputMode="numeric"
-                    pattern="\d{6}"
-                    maxLength={6}
-                    value={totpCode}
-                    onChange={e => setTotpCode(e.target.value)}
-                    autoComplete="one-time-code"
-                    required
-                    placeholder="123456"
-                    className="text-center text-lg tracking-widest font-mono"
-                  />
-                </div>
-              ) : (
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor={passwordId}>{t('settings.currentPassword')}</Label>
-                  <Input
-                    id={passwordId}
-                    type="password"
-                    value={password}
-                    onChange={e => setPassword(e.target.value)}
-                    autoComplete="current-password"
-                    required
-                  />
-                </div>
-              ))}
-
-            {needsLock && (
-              <AlertBanner variant="prominent" role="alert">
-                {t('settings.archive.needsLock')}
-              </AlertBanner>
-            )}
-
-            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-
-            <DialogFooter className="flex-col-reverse gap-2 sm:flex-row">
-              <Button type="button" variant="ghost" onClick={close}>
-                {t('settings.mfaCancel')}
-              </Button>
-              <Button type="submit" disabled={!canSubmit || exportMutation.isPending}>
-                {exportMutation.isPending ? (
-                  <CircleNotch className="size-4 animate-spin" />
-                ) : (
-                  <DownloadSimple className="size-4" />
-                )}
-                {t('settings.archive.download')}
-              </Button>
-            </DialogFooter>
-          </form>
-        )}
-      </DialogContent>
-    </Dialog>
+        {needsLock && <Banner status="error" title={t('settings.archive.needsLock')} role="alert" />}
+      </DialogLayout>
+    </form>
   )
 }

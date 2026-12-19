@@ -32,10 +32,11 @@ use self::life::Outcome;
 use super::seams::{ScpiFundOutcome, ScpiProvider, SyncedFund};
 use super::sidecar::flow::non_blank;
 use super::sidecar::session;
-use super::sidecar::template::{SessionView, error};
+use super::sidecar::template::error;
 use super::sidecar::web::consume;
 use super::sidecar::{
-    JobResult, SidecarSession, SidecarSyncStatus, SyncError, SyncJob, SyncStrategy, SyncTemplate,
+    JobError, JobResult, SidecarSession, SidecarSyncStatus, SyncError, SyncJob, SyncStrategy,
+    SyncTemplate,
 };
 use crate::AppState;
 use crate::auth::Auth;
@@ -49,7 +50,6 @@ use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::routes::Routes;
 
 const BANK: SidecarBank = SidecarBank::Corum;
-const SOURCE: &str = "corum";
 const AUTH_RATE_LIMITED: &str =
     "Too many CORUM authentication attempts. Please wait before retrying.";
 const SYNC_RATE_LIMITED: &str =
@@ -97,6 +97,7 @@ pub struct StatusResponse {
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     /// CORUM Life contracts the last successful sync left unwritten (AMBIGUOUS).
     pub life_ambiguous_count: i32,
@@ -110,6 +111,7 @@ impl StatusResponse {
             sync_status: SidecarSyncStatus::Idle,
             last_sync_started_at: None,
             last_sync_completed_at: None,
+            last_successful_sync_at: None,
             last_sync_error: None,
             life_ambiguous_count: 0,
             credentials_remembered: false,
@@ -122,20 +124,11 @@ impl StatusResponse {
             sync_status: session.sync_status,
             last_sync_started_at: session.last_sync_started_at,
             last_sync_completed_at: session.last_sync_completed_at,
+            last_successful_sync_at: session.last_successful_sync_at,
             last_sync_error: session.last_sync_error,
             life_ambiguous_count: session.last_sync_life_ambiguous,
             credentials_remembered: session.encrypted_credentials.is_some(),
         }
-    }
-}
-
-impl SessionView for StatusResponse {
-    fn is_active(&self) -> bool {
-        self.is_active
-    }
-
-    fn last_sync_error(&self) -> Option<SidecarErrorCode> {
-        self.last_sync_error
     }
 }
 
@@ -293,11 +286,7 @@ pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> 
 /// The daily sync's entry (track T8): an active session is queued, and logs in again by itself
 /// when it expired with credentials stored; an inactive one is reported, never retried.
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(member_id, SOURCE, get_status(state, member_id), || async {
-            queue_sync(state, member_id).await.map(|_| ())
-        })
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 fn expired(message: &str) -> SyncError {
@@ -352,25 +341,7 @@ async fn reauthenticate_and_fetch(state: &AppState, job: &SyncJob) -> JobResult<
         .await?
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| error(SidecarErrorCode::InvalidData, "CORUM returned no session"))?;
-    let encrypted_state = state.crypto.encrypt(&new_state)?;
-    let mut tx = state.db.begin().await?;
-    members::lock_or_throw(&mut tx, job.member_id).await?;
-    let updated =
-        match session::find_by_id_for_update(&mut tx, job.session_id, job.member_id).await? {
-            Some(mut current)
-                if current.active && current.sync_status == SidecarSyncStatus::Running =>
-            {
-                let now = state.clock.now();
-                current.update_session_state(encrypted_state, now);
-                session::save(&mut tx, &current, now).await?;
-                true
-            }
-            _ => false,
-        };
-    tx.commit().await?;
-    if !updated {
-        return Err(expired("CORUM session changed").into());
-    }
+    template().save_renewal(state, job, &new_state).await?;
     tracing::info!(
         "CORUM re-logged in with stored credentials (member={})",
         job.member_id
@@ -544,13 +515,18 @@ impl SyncStrategy for Strategy {
     /// Reads the portfolio, logging in again once if the session expired, and validates both
     /// parts before the commit writes either.
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Portfolio> {
-        let portfolio = match adapter::fetch_portfolio(state, &job.plain_state).await {
+        let portfolio = match job
+            .read_snapshot(state, || adapter::fetch_portfolio(state, &job.plain_state))
+            .await
+        {
             Ok(portfolio) => portfolio,
-            Err(e) if template().code_of(&e) == SidecarErrorCode::SessionExpired => {
+            Err(JobError::Sync(e))
+                if template().code_of(&e) == SidecarErrorCode::SessionExpired =>
+            {
                 // One re-login per run, never a loop: its own failure ends the run.
                 reauthenticate_and_fetch(state, job).await?
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(e),
         };
         validate_portfolio(&portfolio)?;
         Ok(portfolio)

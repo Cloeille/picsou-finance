@@ -19,7 +19,8 @@ sidecar's:
   POST /keypad      {processId, positions}  → {processId, status: "APPROVAL_PENDING"}
   POST /complete    {processId}             → {sessionState}
   POST /token-check {sessionState}          → {ok, expiresIn}
-  POST /accounts    {sessionState}          → {accounts, unsupported}
+  POST /accounts    {sessionState}          → {accounts, unsupported, sessionState?}
+                                             or {sessionState, collectionError}
 
 Safety rules, same as the other bank sidecars:
   * every request but /health needs the shared key (`APP_SIDECAR_API_KEY`);

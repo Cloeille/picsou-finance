@@ -52,17 +52,18 @@ describe('SetupStepFortuneo', () => {
     mocks.ack.isError = true
     mocks.ack.error = { response: { status: 503 } }
     view.rerender(<SetupStepFortuneo />)
-    expect(screen.getByRole('alert').textContent).toBe('common.errors.serverError')
+    expect(screen.getByText('common.errors.serverError').closest('[role="alert"]')).not.toBeNull()
     expect(screen.getByRole('button', { name: 'setup.fortuneo.cta' })).toBeEnabled()
   })
 
-  it('disables proceed and skip while acknowledgement is pending', () => {
+  it('shows the acknowledgement under way and holds both actions meanwhile', () => {
     mocks.ack.isPending = true
 
     render(<SetupStepFortuneo />)
 
-    expect(screen.getByRole('button', { name: 'setup.fortuneo.skip' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'setup.fortuneo.cta' })).toBeDisabled()
+    // Astryx keeps a held button focusable but inert: aria-disabled, not the disabled attribute.
+    expect(screen.getByRole('button', { name: 'setup.fortuneo.skip' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('button', { name: /setup\.fortuneo\.cta/ })).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('marks Fortuneo complete and navigates only after acknowledgement succeeds', async () => {

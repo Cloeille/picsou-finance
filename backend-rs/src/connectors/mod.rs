@@ -8,6 +8,7 @@ pub mod bnp;
 pub mod bourse_direct;
 pub mod bourso;
 pub mod bpce;
+pub mod bricks;
 pub mod caisse_epargne;
 pub mod cic;
 pub mod cmes;
@@ -15,7 +16,9 @@ pub mod corum;
 pub mod degiro;
 pub mod fortuneo;
 pub mod lbp;
+pub mod linxea;
 pub mod natixis;
+pub mod premiere_brique;
 pub mod revolut;
 pub mod seams;
 pub mod sidecar;
@@ -42,6 +45,7 @@ pub fn register(routes: &mut Routes) {
     bnp::register(routes);
     bourse_direct::register(routes);
     bourso::register(routes);
+    bricks::register(routes);
     caisse_epargne::register(routes);
     cic::register(routes);
     cmes::register(routes);
@@ -49,7 +53,9 @@ pub fn register(routes: &mut Routes) {
     degiro::register(routes);
     fortuneo::register(routes);
     lbp::register(routes);
+    linxea::register(routes);
     natixis::register(routes);
+    premiere_brique::register(routes);
     revolut::register(routes);
     sofidy::register(routes);
     trade_republic::register(routes);
@@ -139,6 +145,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     bourso::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("bourso", e))?;
+    bricks::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("bricks", e))?;
     caisse_epargne::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("caisse_epargne", e))?;
@@ -160,12 +169,18 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     lbp::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("lbp", e))?;
+    linxea::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("linxea", e))?;
     natixis::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("natixis", e))?;
     sofidy::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("sofidy", e))?;
+    premiere_brique::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("premiere_brique", e))?;
     Ok(())
 }
 

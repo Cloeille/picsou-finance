@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Account, GoalProgress, WealthPyramid } from '@/types/api'
-import { PRESETS, addMonths, classOfAccountType, inflationErosion, monthsToReach, simulate, type Assumptions } from './simulation'
+import { PRESETS, PRESET_GROUPS, addMonths, classOfAccountType, inflationErosion, monthsToReach, simulate, type Assumptions } from './simulation'
 
 const TODAY = '2026-12-01'
 
@@ -108,9 +108,9 @@ describe('simulate', () => {
 
     expect(result.goals).toEqual([
       // 20 000 left at 1 000 a month: 20 months; after the fall, 40 000 left plus two paused months.
-      { goalId: 1, name: 'Equity goal', beforeMonth: '2028-08', afterMonth: '2030-06', slipMonths: 22 },
+      { goalId: 1, name: 'Equity goal', reached: false, beforeMonth: '2028-08', afterMonth: '2030-06', slipMonths: 22 },
       // Cash is not shocked: only the two months without income delay it.
-      { goalId: 2, name: 'Cash goal', beforeMonth: '2027-12', afterMonth: '2028-02', slipMonths: 2 },
+      { goalId: 2, name: 'Cash goal', reached: false, beforeMonth: '2027-12', afterMonth: '2028-02', slipMonths: 2 },
     ])
   })
 
@@ -127,6 +127,14 @@ describe('simulate', () => {
     expect(result.goals.map((g) => g.slipMonths)).toEqual([4, 2])
   })
 
+  it('tells a goal already reached from one due this month', () => {
+    // Over its target today, then 10 000 below it after the fall: due again in 10 months.
+    const goals = [goal({ accounts: [account(2, 'PEA', 100000)], currentTotal: 100000, targetAmount: 90000, avgMonthlyContribution: 1000 })]
+    const result = simulate(pyramid, goals, { shocks: { EQUITY: -20 }, incomeLossMonths: 0 }, assumptions, TODAY)
+
+    expect(result.goals[0]).toMatchObject({ reached: true, beforeMonth: TODAY.slice(0, 7), slipMonths: 10 })
+  })
+
   it('reports a goal with no pace as unreachable rather than inventing a date', () => {
     const goals = [goal({ accounts: [account(2, 'PEA', 100000)], currentTotal: 100000, targetAmount: 120000, avgMonthlyContribution: null })]
     const result = simulate(pyramid, goals, { shocks: { EQUITY: -20 }, incomeLossMonths: 0 }, assumptions, TODAY)
@@ -138,6 +146,14 @@ describe('simulate', () => {
     const snapshot = JSON.stringify(pyramid)
     simulate(pyramid, [], PRESETS[0].scenario, assumptions, TODAY)
     expect(JSON.stringify(pyramid)).toBe(snapshot)
+  })
+})
+
+describe('preset groups', () => {
+  it('lists every preset in exactly one group, so none drops out of the scenario list', () => {
+    const grouped = PRESET_GROUPS.flatMap((group) => group.presets)
+    expect([...grouped].sort()).toEqual(PRESETS.map((p) => p.id).sort())
+    expect(new Set(grouped).size).toBe(grouped.length)
   })
 })
 

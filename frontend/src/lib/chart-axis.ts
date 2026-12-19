@@ -7,8 +7,12 @@ export const AXIS_PROPS = { tickLine: false, axisLine: false, tickMargin: 8 } as
 /** `AXIS_PROPS` without the tick margin, for the few axes that keep Recharts' default. */
 export const AXIS_PROPS_FLUSH = { tickLine: false, axisLine: false } as const
 
-/** Upper bound of one tick glyph's advance at the charts' `text-xs` (12px DM Sans). */
-const TICK_CHAR_PX = 7.5
+/**
+ * Upper bound of one tick glyph's advance at the charts' `text-xs` (12px Picsou Text). Its
+ * figures are Libre Franklin's, up to 8.3px wide at weight 500; letters, spaces and separators
+ * are narrower, so a label never outgrows its length times this.
+ */
+const TICK_CHAR_PX = 8.5
 
 /** Share of the plotted span left empty above and below the curve on a fitted axis. */
 const FIT_PADDING = 0.1
@@ -114,4 +118,136 @@ export function yAxisWidth(
   const [min, max] = extent(values)
   const domain: [number, number] = max < 0 ? [min, max] : [Math.min(0, min), max]
   return ticksWidth(getNiceTickValues(domain, 5, true, 'adaptive'), format, tickMargin, tickSize)
+}
+
+/**
+ * Calendar step of a time axis: whole hours, midnights, Mondays, first days of months, or New
+ * Year's Days. Hours and days serve a security's quote over a day or a week; an account's
+ * history spans a month at least.
+ */
+export type CalendarUnit = 'hour' | 'day' | 'week' | 'month' | 'year'
+
+/**
+ * Width a label of each unit takes at the charts' `text-xs`, gap to its neighbour included. A
+ * month is at most five glyphs ("févr.", "sept.", "März"), a year four figures, a week or a day
+ * a day and a short month ("28 déc.", "Dec 28"), an hour five ("14:00", "02 PM" in English).
+ */
+const CALENDAR_LABEL_SLOT: Record<CalendarUnit, number> = { hour: 52, day: 60, week: 60, month: 48, year: 48 }
+
+/** The unit that labels a span of `t0`..`t1` (epoch ms) without crowding or emptying the axis. */
+export function calendarUnit(t0: number, t1: number): CalendarUnit {
+  const days = (t1 - t0) / 86_400_000
+  // A day's quotes: a Monday or a midnight would leave a single label, or none.
+  if (days <= 2) return 'hour'
+  // A week: one label a day, where Mondays would give one.
+  if (days <= 10) return 'day'
+  if (days <= 45) return 'week'
+  // Past about eighteen months, a label per month no longer fits beside the menu.
+  return days > 540 ? 'year' : 'month'
+}
+
+/** Every boundary of `unit` between `t0` and `t1` inclusive, in local time. */
+function calendarBoundaries(t0: number, t1: number, unit: CalendarUnit): number[] {
+  const start = new Date(t0)
+  const next = (d: Date) =>
+    unit === 'year' ? new Date(d.getFullYear() + 1, 0, 1)
+      : unit === 'month' ? new Date(d.getFullYear(), d.getMonth() + 1, 1)
+        : unit === 'week' ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7)
+          : unit === 'day' ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)
+            // By the clock, not by adding an hour of milliseconds: the local hours stay whole
+            // across a change of summer time.
+            : new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1)
+  let cur =
+    unit === 'year' ? new Date(start.getFullYear(), 0, 1)
+      : unit === 'month' ? new Date(start.getFullYear(), start.getMonth(), 1)
+        // The first Monday on or after t0: getDay() is 0 on Sunday.
+        : unit === 'week' ? new Date(start.getFullYear(), start.getMonth(), start.getDate() + ((8 - start.getDay()) % 7))
+          : unit === 'day' ? new Date(start.getFullYear(), start.getMonth(), start.getDate())
+            : new Date(start.getFullYear(), start.getMonth(), start.getDate(), start.getHours())
+  const ticks: number[] = []
+  for (; cur.getTime() <= t1; cur = next(cur)) {
+    if (cur.getTime() >= t0) ticks.push(cur.getTime())
+  }
+  return ticks
+}
+
+/**
+ * X ticks of a time axis drawn `plotWidth` pixels wide over `t0`..`t1`: calendar boundaries
+ * rather than samples, since snapshots are irregular (monthly, then daily) and a label on the
+ * first sample of a month drifts by however late it was taken.
+ *
+ * A label is centred on its tick, so a boundary closer than half a label to either end of the
+ * plot is dropped: it would spill out of the card or into the Y labels. What is left is thinned
+ * to what the width holds, keeping the latest boundary, which matters most; months keep January
+ * instead when there is one, so they fall on the quarters or every other month from it and the
+ * year its label names (« 2027 ») stays on the axis.
+ */
+export function calendarTicks(
+  t0: number,
+  t1: number,
+  plotWidth: number,
+  unit: CalendarUnit = calendarUnit(t0, t1),
+): number[] {
+  if (!(t1 > t0)) return []
+  const slot = CALENDAR_LABEL_SLOT[unit]
+  // Before the chart has measured itself, keep every boundary rather than guess.
+  const fits = (t: number) => {
+    if (plotWidth <= 0) return true
+    const x = ((t - t0) / (t1 - t0)) * plotWidth
+    return x >= slot / 2 - 8 && x <= plotWidth - slot / 2 + 8
+  }
+  const ticks = calendarBoundaries(t0, t1, unit).filter(fits)
+  const max = plotWidth > 0 ? Math.max(2, Math.floor(plotWidth / slot)) : ticks.length
+  const every = Math.ceil(ticks.length / max)
+  if (every <= 1) return ticks
+  const january = unit === 'month' ? ticks.map((t) => new Date(t).getMonth()).lastIndexOf(0) : -1
+  const anchor = january >= 0 ? january : ticks.length - 1
+  return ticks.filter((_, i) => Math.abs(anchor - i) % every === 0)
+}
+
+/**
+ * The unit and ticks of a time axis `plotWidth` pixels wide: {@link calendarUnit}'s, unless a span
+ * just past eighteen months leaves its year labels at one or two. A goal's nineteen months were
+ * labelled « 2027 » alone; months, thinned to the width, label them every other month, January
+ * reading its year ({@link calendarTickLabel}).
+ */
+export function calendarAxis(t0: number, t1: number, plotWidth: number): { unit: CalendarUnit; ticks: number[] } {
+  const unit = calendarUnit(t0, t1)
+  const ticks = calendarTicks(t0, t1, plotWidth, unit)
+  if (unit !== 'year' || ticks.length >= 3) return { unit, ticks }
+  return { unit: 'month', ticks: calendarTicks(t0, t1, plotWidth, 'month') }
+}
+
+/**
+ * Label of a tick from {@link calendarTicks}, in `locale`. A month tick on January reads its year,
+ * so an axis that crosses one says which year each side is in.
+ */
+export function calendarTickLabel(t: number, unit: CalendarUnit, locale: string): string {
+  const d = new Date(t)
+  if (unit === 'year' || (unit === 'month' && d.getMonth() === 0)) return String(d.getFullYear())
+  const opts: Intl.DateTimeFormatOptions =
+    unit === 'hour' ? { hour: '2-digit', minute: '2-digit' }
+      : unit === 'month' ? { month: 'short' }
+        : { day: 'numeric', month: 'short' }
+  // The day and its month must not break apart in a narrow label.
+  return new Intl.DateTimeFormat(locale, opts).format(d).replace(' ', ' ')
+}
+
+/**
+ * Where a vertical marker's label sits against its line, `t` on a plot `plotWidth` pixels wide
+ * over `t0`..`t1`: centred, unless half a label would run past either end of the plot. "Today"
+ * on a loan's first or last month was cut in half by the card's edge.
+ */
+export function markerAnchor(
+  t: number,
+  t0: number,
+  t1: number,
+  plotWidth: number,
+  labelWidth = 80,
+): 'start' | 'middle' | 'end' {
+  if (!(t1 > t0) || plotWidth <= 0) return 'middle'
+  const x = ((t - t0) / (t1 - t0)) * plotWidth
+  if (x < labelWidth / 2) return 'start'
+  if (x > plotWidth - labelWidth / 2) return 'end'
+  return 'middle'
 }

@@ -1,6 +1,6 @@
 # Feature: Favourite accounts on the dashboard
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -28,15 +28,20 @@ account included.
 
 ### Frontend
 
-- Account page header: a "Pin to dashboard" outline toggle button (`PinToDashboardButton`,
-  `aria-pressed`, filled emerald star when pinned, error toast on failure).
-- Dashboard: `FavouriteAccounts` renders one card per pinned visible account between the wealth
-  hero and the charts, in the account list order, linked to the account page. Each card shows the
-  live EUR valuation (`currentBalanceEur`, weighted by `sharePercent` for shared accounts, negative
-  for loans) in the reference currency and, for an account the dashboard marks `hasHoldings`, the
-  PnL over the selected range (`/history/pnl` for that one account, live PnL for `ALL`, a loading
-  skeleton while fetching, a dash when unknown). No pinned account, no section; on fetch failure,
-  an error state with retry is shown.
+- Account page header: a "Pin to Home" entry in the page's "More actions" menu, "Unpin from Home"
+  once pinned (`usePinToDashboardItem`, an error toast on failure). It was a star toggle of its
+  own beside Edit, whose fill alone said whether the account was pinned.
+- Home page: `FavouriteAccounts` renders one card per pinned visible account below the wealth,
+  to-do and month cards, in the account list order, linked to the account page. Each card shows
+  the live EUR valuation (`currentBalanceEur`, weighted by `sharePercent` for shared accounts,
+  negative for loans) in the reference currency and, for an account the dashboard marks
+  `hasHoldings`, the PnL over the page's period (`pnlFromDate`: `/history/pnl` for that one
+  account from the period's first day, live PnL for `ALL`, a loading skeleton while fetching, a
+  dash when unknown), followed by the period's name ("over 12 months"). The amount is in
+  neutral ink, a loan's included: a debt being repaid is not an alarm, and the PnL keeps the
+  gain and loss colours. Each card is an Astryx `ClickableCard`, one to three columns by the
+  page's width. No pinned account, no section; on fetch failure, an error state with retry is
+  shown.
 
 ## Known limits
 

@@ -1,6 +1,6 @@
 """Session replay transport for the BPCE web front ends (Caisse d'Epargne, Banque Populaire).
 
-The banks have no public API. The data calls need a short-lived Bearer token
+These direct connectors use a short-lived Bearer token
 that the browser obtains with an OAuth2 PKCE + SAML chain; the SSO cookies
 captured at login are enough to replay that chain without a browser. Observed
 on the real banks (Caisse d'Epargne 2026-10-06/07, Banque Populaire 2026-11-05):
@@ -20,8 +20,8 @@ The AUTHENTICATION_SUCCESS status of step 2 is the session-validity signal.
 The hosts, and the optional second OAuth apps, come from the `Site` passed at
 call time; every URL must pass that site's `is_allowed_url`.
 
-Never logged or returned: cookies, SAML payloads, authorization codes, tokens
-and the authorize parameters (they carry a login hint).
+Only a verified cookie change can go back to the backend for encryption.
+Never log it or expose access tokens, SAML payloads or authorization codes.
 
 Deliberately absent: login initiation, password, virtual keypad, Securpass,
 logout and accounts reading.
@@ -308,6 +308,27 @@ def _s256_challenge(verifier: str) -> str:
 class TokenResult:
     access_token: str = field(repr=False)
     expires_in: float
+    renewed_state: str | None = field(default=None, repr=False)
+
+
+def _renewed_state(site: Site, state: SessionState, client: httpx.AsyncClient) -> str | None:
+    """Keep only value changes within the original bank cookie scope."""
+    current = {(c.name, c.domain, c.path): c for c in client.cookies.jar}
+    cookies = []
+    for old in state.cookies:
+        host = old["domain"].lstrip(".")
+        if host != site.domain and not host.endswith("." + site.domain):
+            return None
+        fresh = current.get((old["name"], old["domain"], old["path"]))
+        # A missing or deleted cookie could be a logout. Never graft a new
+        # cookie, path or host onto the jar captured at interactive login.
+        if fresh is None or fresh.is_expired() or not (fresh.value or "").strip():
+            return None
+        cookies.append({**old, "value": fresh.value})
+    if cookies == state.cookies:
+        return None
+    raw = json.dumps({"cookies": cookies, "authorizeParams": state.authorize_params})
+    return raw if len(raw) <= 200_000 else None
 
 
 # The token used for accounts and transactions: the query captured at login, as is.
@@ -417,7 +438,8 @@ async def replay_chain(
             or not 0 < expires_in <= MAX_TOKEN_LIFETIME_SECONDS
         ):
             raise UpstreamError("Token step returned an unusable token")
-        return TokenResult(access_token=access_token, expires_in=expires_in)
+        # Cookies issued during a challenge or an incomplete exchange are untrusted.
+        return TokenResult(access_token, expires_in, _renewed_state(site, state, client))
     except ReplayError as exc:
         log.warning("token replay failed: %s", exc.code)
         raise
@@ -471,6 +493,7 @@ class TokenCache:
         authorize_url: str | None = None,
         token_url: str | None = None,
         chain: ChainProfile = MAIN_CHAIN,
+        minimum_ttl: float = 0,
     ) -> TokenResult:
         state = parse_session_state(raw_state)
         key = self._key(state, chain)
@@ -483,7 +506,8 @@ class TokenCache:
             cached = self._entries.get(key)
             if cached is not None:
                 token, expiry = cached
-                if now < expiry - TOKEN_SAFETY_MARGIN_SECONDS:
+                # Refresh on demand before a long import can outlive its bearer.
+                if now < expiry - max(TOKEN_SAFETY_MARGIN_SECONDS, minimum_ttl):
                     return TokenResult(access_token=token, expires_in=expiry - now)
                 del self._entries[key]
 
@@ -498,5 +522,8 @@ class TokenCache:
             now = self._clock()
             if result.expires_in > TOKEN_SAFETY_MARGIN_SECONDS:
                 self._evict(now)
+                # Cache under the new jar only. The cache keeps neither jar in memory.
+                if result.renewed_state is not None:
+                    key = self._key(parse_session_state(result.renewed_state), chain)
                 self._entries[key] = (result.access_token, now + result.expires_in)
             return result

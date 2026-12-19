@@ -1,6 +1,6 @@
 # Feature: Revolut Sidecar Connector
 
-> Last updated: 2026-11-24 (Desktop WebView parser scales by ISO minor units; hCaptcha content-quad clipping; shared architecture-aware Camoufox base; legacy Enable Banking coexistence and IBAN log privacy)
+> Last updated: 2026-12-14
 > Status: ⚠️ Code shipped + unit-tested; live end-to-end coverage still depends on a real Revolut
 > approval session.
 
@@ -22,6 +22,10 @@ The `services/revolut-auth/` sidecar (Python + FastAPI + **Camoufox** = stealth 
   an **automated login** (Camoufox auto-fills phone + passcode; the user approves the push on their
   phone) then harvests. `allowLogin=false` is for unattended scheduler calls: reuse a live profile if
   possible, but return `401 SESSION_EXPIRED` instead of starting a fresh login/mobile approval.
+  A missing profile, missing device cookie or a 401 during the token check ends reuse.
+  A browser or cookie read failure, throttle or unavailable token endpoint stops
+  the sync and leaves the profile in place. A failed token update is never replayed
+  after a navigation interrupts the page. Only GET requests retry in that case.
   Returns `{accounts: [...]}` or `408 APPROVAL_TIMEOUT` / `401 SESSION_EXPIRED` /
   `409 SYNC_IN_PROGRESS` / `503 BROWSER_LAUNCH_FAILED` / `504 LOGIN_SCREEN_TIMEOUT` /
   `403 HUMAN_VERIFICATION_REQUIRED` / `424 UPSTREAM_FORMAT_CHANGED`. The call can block up to ~5 min
@@ -83,6 +87,11 @@ of GBP 200 at a synthetic GBP/EUR rate of 1.20 keeps both snapshot amounts at EU
 when Revolut matches an account previously imported by Enable Banking.
 
 ### Transactions for pockets and vaults
+
+Both parsers look for mirrored legs only among possible transfers. A third
+occurrence of the same id, even a card payment, disqualifies the pair. The
+desktop parser borrows the ids until classification finishes. Requests through
+the shared browser session remain sequential.
 
 The harvest fetches the existing bounded 90-day transaction window for every real
 fiat pocket, including money-boxes/vaults. A vault keeps its persisted money-box
@@ -223,9 +232,13 @@ and while polling for approval; shared app initialization does not replace it.
 - `RevolutSession.java`; `backend-rs/migrations/V48__revolut_session.sql`, `V49__…credentials.sql`,
   `V161__revolut_session_member_cascade.sql` (and SQLite `V8__revolut_session_member_cascade.sql`,
   cascading `revolut_session` deletion when its owning `family_member` is removed).
-- `frontend/src/pages/sync/RevolutTab.tsx` — auto-sync tab (live phase → auto-confirm all, no selection).
+- `frontend/src/pages/sync/RevolutTab.tsx` — auto-sync tab (live phase → auto-confirm all, no selection),
+  built from the shared connector parts: it names an open session only, and the last sync is a line under it.
 - `frontend/src/components/sync/RevolutSelectionCard.tsx` — Add-account selection (only not-imported;
-  child-check implies parent-check). `features/sync/revolut-phase.ts` — shared phase and error labels.
+  child-check implies parent-check, unticking a wallet unticks its pockets). *Select all* is partly
+  ticked while some accounts are. Import pressed with none ticked says so under the list. The add-account wizard waits
+  for the Revolut status before it draws a way in, so the phone form never flashes before the
+  remembered-session button. `features/sync/revolut-phase.ts` — shared phase and error labels.
 - `frontend/src/features/sync/{api.ts,hooks.ts}` (`useSyncProgress`/`useStartRevolutSync`/`useConfirmRevolutSync`),
   `types/api.ts`, `components/shared/AddAccountModal.tsx` (RevolutWizard), `components/sync/SyncAllModal.tsx`.
 - `SyncAllModal` syncs a remembered Revolut session in place (discover → auto-confirm all discovered
@@ -416,10 +429,14 @@ Unattended: `SchedulerService.dailyBankSync → resyncIfSessionActive` → synch
   `libgbm1` in the image, the dynamic linker fails to resolve it — surfacing as a misleading
   `Failed to spawn child process ".../glxtest": No such file or directory` rather than a "missing
   shared library" error. The sidecar bounds Camoufox launch to `CAMOUFOX_LAUNCH_TIMEOUT_S` (default
-  60s) instead of Playwright's longer persistent-context timeout. If an existing profile prevents
-  launch, the sidecar moves that profile under `.quarantine/` and retries once with a clean profile.
-  If launch still fails, `/sync` returns flat `503 BROWSER_LAUNCH_FAILED` so the backend logs a
-  controlled connector failure rather than a cancelled reactive response.
+  60s). A headless launch failure returns `503 BROWSER_LAUNCH_FAILED` without
+  moving the profile. During a fresh login only, the sidecar can move a broken
+  profile under `.quarantine/` and retry once with a clean profile.
+  If a profile no longer opens, explicit **Forget** requests
+  `DELETE /session/{member_id}` from the sidecar. It waits for the member's
+  profile lock, removes the active browser profile and clears progress.
+  Imported accounts stay in Picsou. The backend deletes the saved credentials
+  even when the sidecar is offline. In that case, repeat Forget once it is back.
 - **Future phases (Invest / Revolut X)** are separate surfaces with stricter auth: `invest.revolut.com`
   (`/api/retail/trading/accounts`, `/trading-access/portfolios/<id>`, `/trading/v2/users/<id>/SECURITY/allocation`,
   `/trading/transactions`) and `exchange.revolut.com` (Revolut X crypto). Both need extra in-memory headers
@@ -454,6 +471,8 @@ Unattended: `SchedulerService.dailyBankSync → resyncIfSessionActive` → synch
 - `RevolutAdapterTest` (`403`/`424` mapping), `RevolutSyncServiceTest` (code + friendly message on
   `discover`/`sync`), `SyncProgressServiceTest` (`errorCode`), and `features/sync/revolut-phase.test.ts`
   plus `SyncAllModal.test.tsx` (translated captcha message, no countdown).
+- `RevolutSelectionCard.test.tsx` (pocket implies wallet, partly ticked *Select all*, no import with
+  nothing ticked) and `RevolutWizard.test.tsx` (no form before the status is known).
 - `RevolutSyncServiceTest.java` — sync mapping (pockets/vaults), IBAN dedup vs
   Enable Banking, transaction dedup, remembered-vs-not credentials, always-upsert session marker row.
 - `SyncServiceCurrencyMatchTest` persists synthetic Enable Banking accounts with a shared IBAN,

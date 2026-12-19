@@ -1,5 +1,4 @@
-//! The HTTP edge: forwarded headers, body limit, CORS, security headers, CSRF, setup gate,
-//! problem bodies, compression and the SPA, in the order the Java filters run.
+//! Request guards, response headers, compression, and SPA fallback for the HTTP router.
 
 pub mod client_ip;
 pub mod json;
@@ -436,7 +435,7 @@ async fn cors(State(state): State<AppState>, request: Request, next: Next) -> Re
     response
 }
 
-/// The security headers Spring Security writes on every response of the chain.
+/// Apply the response policy without replacing route-specific caching or a stricter CSP.
 async fn security_headers(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let backend = is_backend_path(&decoded_path(request.uri().path()));
     let secure = request
@@ -459,7 +458,7 @@ async fn security_headers(State(state): State<AppState>, request: Request, next:
     );
     headers.insert(header::X_XSS_PROTECTION, HeaderValue::from_static("0"));
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    // ContentSecurityPolicyHeaderWriter leaves a policy the handler set (served logos).
+    // Served logos have their own policy.
     if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
         headers.insert(
             header::CONTENT_SECURITY_POLICY,
@@ -689,7 +688,7 @@ impl Predicate for CompressibleType {
     }
 }
 
-/// The full application router with every layer, in Java filter order (outermost first).
+/// Axum applies the last layer first on the way in.
 pub fn build(routes: crate::routes::Routes, state: AppState) -> Router {
     let (router, permits) = routes.into_parts();
     let security = SecurityState {
@@ -704,11 +703,12 @@ pub fn build(routes: crate::routes::Routes, state: AppState) -> Router {
         .layer(from_fn_with_state(state.clone(), setup_gate))
         .layer(from_fn_with_state(state.clone(), cross_site_guard))
         .layer(from_fn(catch_panics))
-        .layer(from_fn_with_state(state.clone(), security_headers))
         .layer(from_fn_with_state(state.clone(), cors))
         .layer(from_fn(anonymous_body_limit))
         .layer(from_fn_with_state(state.clone(), desktop_setup_guard))
         .layer(from_fn_with_state(state.clone(), desktop_host_guard))
+        // Wrap every early return, but resolve the public scheme first for HSTS.
+        .layer(from_fn_with_state(state.clone(), security_headers))
         .layer(from_fn_with_state(state.clone(), client_ip::resolve))
         .layer(from_fn(render_problems))
         // Brotli's Default quality in async-compression is 11 (archival), which adds tens of

@@ -11,6 +11,7 @@ pub const LINXEA: &str = "Linxea";
 pub const BOURSO: &str = "BoursoBank";
 pub const FORTUNEO: &str = "Fortuneo";
 pub const BNP: &str = "BNP Paribas";
+pub const BRICKS: &str = "Bricks";
 pub const HELLO_BANK: &str = "Hello bank!";
 pub const CIC: &str = "CIC";
 /// Crédit Mutuel accounts the CIC connector imports; Enable Banking names its own the same.

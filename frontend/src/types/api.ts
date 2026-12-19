@@ -102,18 +102,6 @@ export interface PropertyValuation {
   adjustments: PropertyAdjustment[]
 }
 
-export interface PropertyValuationHistoryEntry {
-  valuedAt: string
-  estimatedValue: number
-  lowValue: number | null
-  highValue: number | null
-  pricePerSqm: number | null
-  provider: string
-  confidence: ValuationConfidence | null
-  sampleSize: number | null
-  sourceYear: number | null
-}
-
 export interface MemberShare {
   memberId: number
   displayName: string
@@ -1172,34 +1160,38 @@ export interface YomoniSyncResponse {
   contracts: number
 }
 
+interface SidecarSyncTimes {
+  /** End of the latest attempt, including failures. Cleared when the next job is queued. */
+  lastSyncCompletedAt: string | null
+  /** Last committed import on this session. Omitted on older servers or before the first success. */
+  lastSuccessfulSyncAt?: string | null
+}
+
 /**
  * Session status every browser-sidecar provider answers with: a failed sync
  * carries one of the provider's error codes, any other state carries none.
  * `Extra` adds the fields only some providers report.
  */
-export type SidecarSessionStatusOf<ErrorCode extends string, Extra extends object = object> = Extra &
+export type SidecarSessionStatusOf<ErrorCode extends string, Extra extends object = object> = Extra & SidecarSyncTimes &
   (
     | {
         isActive: boolean
         lastSyncStartedAt: string | null
-        lastSyncCompletedAt: string | null
         syncStatus: 'FAILED'
         lastSyncError: ErrorCode
       }
     | {
         isActive: boolean
         lastSyncStartedAt: string | null
-        lastSyncCompletedAt: string | null
         syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS'
         lastSyncError: null
       }
   )
 
 /** What the shared panel and the status poll read from any provider's session status. */
-export interface SidecarSessionStatus {
+export interface SidecarSessionStatus extends SidecarSyncTimes {
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
-  lastSyncCompletedAt: string | null
   lastSyncError: string | null
   /** Set by providers that can log in again from stored credentials. */
   canReconnect?: boolean
@@ -1306,11 +1298,10 @@ export type CaisseEpargneErrorCode =
   | 'INTERNAL_ERROR'
 
 /** Mirrors `CaisseEpargneSyncService.SessionStatusResponse`. */
-export interface CaisseEpargneSessionStatus {
+export interface CaisseEpargneSessionStatus extends SidecarSyncTimes {
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
   lastSyncStartedAt: string | null
-  lastSyncCompletedAt: string | null
   lastSyncError: CaisseEpargneErrorCode | null
   unsupported: CaisseEpargneUnsupportedContract[]
   unsupportedCount: number
@@ -1400,11 +1391,10 @@ export interface LbpUnsupportedProduct {
 }
 
 /** Mirrors `LbpSyncService.SessionStatusResponse`. */
-export interface LbpSessionStatus {
+export interface LbpSessionStatus extends SidecarSyncTimes {
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
   lastSyncStartedAt: string | null
-  lastSyncCompletedAt: string | null
   lastSyncError: LbpErrorCode | null
   unsupported: LbpUnsupportedProduct[]
   unsupportedCount: number
@@ -1471,11 +1461,10 @@ export interface BnpUnsupportedProduct {
 }
 
 /** Mirrors `BnpSyncService.SessionStatusResponse`. */
-export interface BnpSessionStatus {
+export interface BnpSessionStatus extends SidecarSyncTimes {
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
   lastSyncStartedAt: string | null
-  lastSyncCompletedAt: string | null
   lastSyncError: BnpErrorCode | null
   unsupported: BnpUnsupportedProduct[]
   unsupportedCount: number
@@ -1612,6 +1601,21 @@ export type NatixisErrorCode =
 
 /** Natixis always asks for a code, typed from an SMS, a voice call or an e-mail. */
 export type NatixisAuthInitResponse = SidecarAuthInitResponse<'SMS' | 'VOICE' | 'EMAIL'>
+
+/** La Première Brique: one sign-in call, no second factor; the answer is the session status. */
+export type PremiereBriqueSessionStatus = SidecarSessionStatusOf<PremiereBriqueErrorCode>
+
+export type PremiereBriqueErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'SESSION_EXPIRED'
+  | 'CAPTCHA_BLOCKED'
+  | 'RATE_LIMITED'
+  | 'INVALID_SESSION_STATE'
+  | 'PORTFOLIO_INCOMPLETE'
+  | 'UPSTREAM_FORMAT_CHANGED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'INVALID_DATA'
+  | 'INTERNAL_ERROR'
 
 export type CmesSessionStatus = SidecarSessionStatusOf<CmesErrorCode>
 
@@ -1924,7 +1928,6 @@ export type RecurringStatus = 'SUGGESTED' | 'CONFIRMED' | 'IGNORED'
 /** Computed (never stored) urgency of a series' next due date — drives the late / due-soon badges. */
 export type RecurringRuntimeStatus = 'STALE' | 'LATE' | 'DUE_SOON' | 'SCHEDULED'
 /** The kind of change surfaced in the recurring "what changed" activity feed. */
-export type RecurringActivityType = 'AUTO_CONFIRMED' | 'PRICE_CHANGE'
 export type AssetClass = 'CURRENT' | 'SAVINGS' | 'INVESTMENT' | 'OTHER'
 export type CashflowPeriod = 'CYCLE' | 'YTD'
 
@@ -1970,9 +1973,10 @@ export interface CategorizationRuleRequest {
 
 /** Assign a category to a transaction, optionally learning a rule from it. */
 export interface CategorizeRequest {
-  categoryId: number
+  /** `null` puts the operation back among the ones to categorize (the undo of a first choice). */
+  categoryId: number | null
   createRule: boolean
-  /** Explicit rule pattern from RuleWordPicker (KEYWORDS_ALL/KEYWORDS_ANY). When set, ruleMatchType must also be set. */
+  /** Explicit rule pattern from RuleDialog (KEYWORDS_ALL/KEYWORDS_ANY). When set, ruleMatchType must also be set. */
   rulePattern?: string
   /** Match type for the explicit rule pattern. */
   ruleMatchType?: RuleMatchType
@@ -2322,25 +2326,6 @@ export interface RecurringOccurrence {
   categoryIcon: string | null
   rewardPoints?: number
   creditCardPayment?: boolean
-}
-
-/**
- * One entry in the recurring "what changed" activity feed — derived from series state, not a stored
- * log. {@link RecurringActivityType#PRICE_CHANGE} carries the pre-change `previousAmount`; an
- * {@link RecurringActivityType#AUTO_CONFIRMED} entry leaves it null. Each entry is reversible.
- */
-export interface RecurringActivity {
-  seriesId: number
-  label: string
-  type: RecurringActivityType
-  occurredOn: string | null
-  expectedAmount: number
-  previousAmount: number | null
-  cadence: RecurringCadence
-  categoryId: number | null
-  categoryName: string | null
-  categoryColor: string | null
-  categoryIcon: string | null
 }
 
 export interface AiCallLog {

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/i18n/locales/en.json'
+import { SHOWN } from '@/test/visible-text'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -48,7 +49,7 @@ vi.mock('@/lib/download', () => ({ triggerBlobDownload: api.triggerBlobDownload 
 vi.mock('@/features/mfa/api', () => ({ mfaApi: { getStatus: api.getMfaStatus } }))
 
 const { ExportArchiveDialog } = await import('./ExportArchiveDialog')
-const { ArchiveExportCard } = await import('./ArchiveExportCard')
+const { DataExportCard } = await import('../sections/DataExportCard')
 const { useAppStore } = await import('@/stores/app-store')
 const { useAuthStore } = await import('@/stores/auth-store')
 
@@ -101,18 +102,29 @@ describe('ExportArchiveDialog', () => {
   it('refuses a passphrase under 12 characters', async () => {
     renderDialog()
     await fillPassphrases('too short')
-    expect(downloadButton()).toBeDisabled()
     expect(within(dialog()).getByText(en.settings.archive.passphraseTooShort)).toBeInTheDocument()
+    fireEvent.click(downloadButton())
+    expect(downloadApiCalls()).toBe(0)
   })
 
   it('refuses a confirmation that does not match, and says so', async () => {
     renderDialog()
     await fillPassphrases(PASSPHRASE, 'a long enough passphrasX')
-    expect(downloadButton()).toBeDisabled()
-    expect(within(dialog()).getByRole('alert')).toHaveTextContent(en.settings.archive.mismatch)
+    expect(within(dialog()).getByText(en.settings.archive.mismatch)).toBeInTheDocument()
     fireEvent.change(within(dialog()).getByLabelText(en.settings.archive.confirmationLabel), { target: { value: PASSPHRASE } })
-    fireEvent.change(within(dialog()).getByLabelText(en.settings.currentPassword), { target: { value: 'pw' } })
-    expect(downloadButton()).toBeEnabled()
+    expect(within(dialog()).queryByText(en.settings.archive.mismatch, SHOWN)).not.toBeInTheDocument()
+    expect(downloadApiCalls()).toBe(0)
+  })
+
+  // The button is never greyed out: pressed with fields empty, it says under each what is missing.
+  it('says what is missing under each field when Download is pressed too early', async () => {
+    renderDialog()
+    await screen.findByRole('note')
+    expect(downloadButton()).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(downloadButton())
+
+    expect(within(dialog()).getByText(en.settings.archive.passphraseTooShort)).toBeInTheDocument()
+    expect(within(dialog()).getAllByText(en.auth.passwordMissing).length).toBeGreaterThan(0)
     expect(downloadApiCalls()).toBe(0)
   })
 
@@ -155,7 +167,9 @@ describe('ExportArchiveDialog', () => {
     await fillPassphrases()
     fireEvent.change(within(dialog()).getByLabelText(en.settings.currentPassword), { target: { value: 'pw' } })
     fireEvent.click(downloadButton())
-    expect(await within(dialog()).findByRole('alert')).toHaveTextContent(en.setup.archive.errors.PASSPHRASE_TOO_SHORT)
+    // Astryx fields keep live regions of their own: the refusal is found by its words.
+    const refusal = await within(dialog()).findByText(en.setup.archive.errors.PASSPHRASE_TOO_SHORT)
+    expect(refusal.closest('[role="alert"]')).not.toBeNull()
 
     api.downloadArchive.mockRejectedValueOnce(apiError(429))
     fireEvent.click(downloadButton())
@@ -202,7 +216,7 @@ describe('ExportArchiveDialog', () => {
 
     const hint = await within(dialog()).findByText(en.settings.archive.needsLock)
     expect(hint).toBeInTheDocument()
-    expect(en.settings.archive.needsLock).toContain('password lock')
+    expect(en.settings.archive.needsLock).toContain('app lock')
     // No error toast about credentials: nothing was typed yet.
     expect(within(dialog()).queryByText(en.settings.exportInvalidCredentials)).not.toBeInTheDocument()
     // The password is asked after all, for an account that does have one.
@@ -213,7 +227,7 @@ describe('ExportArchiveDialog', () => {
     const onOpenChange = vi.fn()
     renderDialog({ onOpenChange })
     await fillPassphrases()
-    fireEvent.click(within(dialog()).getByRole('button', { name: en.settings.mfaCancel }))
+    fireEvent.click(within(dialog()).getByRole('button', { name: en.common.cancel }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
     expect(dialog().textContent).not.toContain(PASSPHRASE)
   })
@@ -223,29 +237,79 @@ function downloadApiCalls() {
   return api.downloadArchive.mock.calls.length
 }
 
-describe('ArchiveExportCard', () => {
+// The rows of the export card are buttons named by their label, then their description.
+const rowButton = (label: string) => screen.getByRole('button', { name: (name) => name.startsWith(label) })
+
+describe('DataExportCard', () => {
   it('is offered to administrators only', () => {
     useAuthStore.setState({ user: { username: 'm', role: 'MEMBER', memberId: 2, displayName: 'M' }, isAuthenticated: true })
-    mount(<ArchiveExportCard />)
-    expect(screen.queryByText(en.settings.archive.cardTitle)).not.toBeInTheDocument()
+    mount(<DataExportCard />)
+    expect(screen.queryByText(en.settings.archive.button)).not.toBeInTheDocument()
   })
 
   it('is hidden in demo mode', () => {
     useAppStore.setState({ demoMode: true })
-    mount(<ArchiveExportCard />)
-    expect(screen.queryByText(en.settings.archive.cardTitle)).not.toBeInTheDocument()
+    mount(<DataExportCard />)
+    expect(screen.queryByText(en.settings.archive.button)).not.toBeInTheDocument()
   })
 
   it('opens the dialog from its button', async () => {
-    mount(<ArchiveExportCard />)
-    fireEvent.click(screen.getByRole('button', { name: en.settings.archive.button }))
+    mount(<DataExportCard />)
+    fireEvent.click(rowButton(en.settings.archive.button))
     const opened = await screen.findByRole('dialog')
     expect(within(opened).getByText(en.settings.archive.title)).toBeInTheDocument()
   })
 
+  it('starts with empty credentials even when reopened immediately', async () => {
+    mount(<DataExportCard />)
+    const open = rowButton(en.settings.archive.button)
+    fireEvent.click(open)
+    await fillPassphrases()
+    fireEvent.change(screen.getByLabelText(en.settings.currentPassword), { target: { value: 'sample' } })
+    fireEvent.click(within(dialog()).getByRole('button', { name: en.common.cancel }))
+    fireEvent.click(open)
+
+    expect(screen.getByLabelText(en.settings.archive.passphraseLabel)).toHaveValue('')
+    expect(screen.getByLabelText(en.settings.archive.confirmationLabel)).toHaveValue('')
+    expect(screen.getByLabelText(en.settings.currentPassword)).toHaveValue('')
+    // Nor any message left from the first opening.
+    expect(screen.queryByText(en.settings.archive.mismatch, SHOWN)).not.toBeInTheDocument()
+  })
+
+  it('uses the IdP confirmation for the returning dialog only', async () => {
+    api.getSignInMethods.mockResolvedValue(PASSWORDLESS)
+    mount(<DataExportCard />, '/settings?resume=archive')
+    await fillPassphrases()
+    fireEvent.click(within(dialog()).getByRole('button', { name: en.common.cancel }))
+    fireEvent.click(rowButton(en.settings.archive.button))
+
+    expect(screen.queryByLabelText(en.settings.archive.passphraseLabel)).not.toBeInTheDocument()
+    expect(within(dialog()).getByRole('button', { name: /Zitadel/ })).toBeInTheDocument()
+  })
+
+  it('does not close a new form when the previous download finishes', async () => {
+    let finish!: () => void
+    api.downloadArchive.mockReturnValueOnce(new Promise(resolve => {
+      finish = () => resolve({ blob: new Blob(['x']), filename: 'test.picsou-archive' })
+    }))
+    mount(<DataExportCard />)
+    const open = rowButton(en.settings.archive.button)
+    fireEvent.click(open)
+    await fillPassphrases()
+    fireEvent.change(screen.getByLabelText(en.settings.currentPassword), { target: { value: 'sample' } })
+    fireEvent.click(downloadButton())
+    await waitFor(() => expect(api.downloadArchive).toHaveBeenCalledOnce())
+    fireEvent.click(within(dialog()).getByRole('button', { name: en.common.cancel }))
+    fireEvent.click(open)
+    await fillPassphrases('a different passphrase')
+    finish()
+    await waitFor(() => expect(api.triggerBlobDownload).toHaveBeenCalledOnce())
+    expect(screen.getByLabelText(en.settings.archive.passphraseLabel)).toHaveValue('a different passphrase')
+  })
+
   it('reopens on the form after the IdP round trip (resume=archive)', async () => {
     api.getSignInMethods.mockResolvedValue(PASSWORDLESS)
-    mount(<ArchiveExportCard />, '/settings?resume=archive')
+    mount(<DataExportCard />, '/settings?resume=archive')
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(await screen.findByLabelText(en.settings.archive.passphraseLabel)).toBeInTheDocument()
   })

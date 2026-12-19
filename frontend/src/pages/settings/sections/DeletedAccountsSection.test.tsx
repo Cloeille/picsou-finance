@@ -92,6 +92,8 @@ describe('DeletedAccountsSection', () => {
     expect(screen.getByText('Wise')).toBeInTheDocument()
     expect(screen.getByText('Old Cash')).toBeInTheDocument()
     expect(screen.getByText('settings.deletedAccounts.manual')).toBeInTheDocument()
+    // The source and the date, one a line: no separator joins them.
+    expect(screen.getByText('Wise').parentElement).not.toHaveTextContent('·')
 
     const buttons = screen.getAllByRole('button', { name: 'settings.deletedAccounts.restore' })
     fireEvent.click(buttons[0])

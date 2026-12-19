@@ -57,6 +57,15 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/yomoni/sync"),
     ("GET", "/api/yomoni/status"),
     ("DELETE", "/api/yomoni/connection"),
+    // The Bricks.co connector (#902), written after the Java backend.
+    ("POST", "/api/bricks/auth/initiate"),
+    ("POST", "/api/bricks/auth/complete"),
+    ("POST", "/api/bricks/sync"),
+    ("GET", "/api/bricks/status"),
+    ("DELETE", "/api/bricks/session"),
+    // The Linxea connector (#1134), written after the Java backend (status route lands with the
+    // schema plumbing to satisfy the SidecarBank::ALL status invariant).
+    ("GET", "/api/linxea/status"),
 ];
 
 /// Spring and axum share the {name} syntax; a regex constraint ({id:\d+}) and the variable name

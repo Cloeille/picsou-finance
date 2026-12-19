@@ -1,6 +1,6 @@
 # Feature: Privacy mode (hiding amounts)
 
-> Last updated: 2026-10-31
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -9,8 +9,9 @@ Showing Picsou to someone meant showing what its owner is worth. Demo mode (`VIT
 build-time flag meant for the public deployment, and it therefore shows an installation that is
 not yours.
 
-Privacy mode is the opposite — the real app, the real structure, no figures. An eye button beside
-the sidebar logo replaces every amount with a fixed-length mask, chart scales included.
+Privacy mode is the opposite — the real app, the real structure, no figures. An eye button that
+is always in the frame (beside the account row from 1024 px, in the top bar below) or
+**Alt+Shift+H** replaces every amount with a fixed-length mask, chart scales included.
 
 ## How it works
 
@@ -28,10 +29,6 @@ i18n locale ─────────────────────┘
 axes, hand-rolled tooltips, an amount interpolated into a translated sentence — call `useMoney()`
 themselves.
 
-The budget allocation donut's centre total also uses `money.compact()`, with at most one
-fraction digit. The amount and its currency form one centered label, so the locale owns symbol
-placement and the entire total responds immediately to the privacy toggle.
-
 ### Key files
 
 - `frontend/src/lib/money.ts` — the masks, `makeMoneyFormatter`, and the private currency format
@@ -40,8 +37,8 @@ placement and the entire total responds immediately to the privacy toggle.
 - `frontend/src/components/shared/CurrencyDisplay.tsx` — the default path, plus the `publicQuote` opt-out
 - `frontend/src/components/shared/MoneyChartTooltip.tsx` — for charts that relied on the shadcn default
 - `frontend/src/stores/app-store.ts` — `hideAmounts`, `toggleHideAmounts`, `setHideAmounts`
-- `frontend/src/components/layout/AppSidebar.tsx` — the eye button
-- `frontend/src/pages/settings/SettingsPage.tsx` — the second entry point, reachable on mobile
+- `frontend/src/components/layout/PrivacyToggle.tsx` — the eye button, placed by `AppSidebar` and `AppLayout`
+- `frontend/src/hooks/use-hide-amounts-shortcut.ts` — Alt+Shift+H (Option+Shift+H on a Mac), ignored while typing in a field
 
 ## What is masked, and what is not
 
@@ -71,8 +68,10 @@ Placeholders in the goal calendar *are* masked: they are display-only, unlike a 
 | A hook, not a store read inside the formatter | `useAppStore.getState()` returns the right string but does not re-render the component holding the closure, so chart axes would keep stale ticks | `formatDate`'s non-reactive `getState()` pattern |
 | Keeping the currency symbol and the sign in the mask | `***** €` reads as "an amount, hidden"; a bare `*****` reads as a rendering fault. The sign states a direction, not a magnitude, and the visible percentages give that away anyway | Masking the whole string |
 | Masked axis ticks rather than a hidden axis | Every `<YAxis>` already carries an explicit `width`, so masked ticks shift nothing, the grid keeps its lines, and the mask is the only in-frame evidence of redaction on a cropped screen-share | `<YAxis hide>` |
-| A second toggle in Settings | The sidebar is `hidden md:flex`, so the eye button does not exist on mobile — where shoulder-surfing is likeliest | Sidebar only; a sixth item in the mobile bottom bar |
-| `size-7` on the button | `size="icon"` is `size-10` (40 px) against a 28 px logo, and the classic sidebar aligns its nav on a hard-coded `mt-[47px]` | The default icon size |
+| The eye in the phone's top bar | Shoulder-surfing is likeliest on a phone; the eye takes one tap from every page there (it used to be in Settings only on phones) | A slot in the tab bar, which holds the destinations |
+| A label that says what a press does, no `aria-pressed` | The label changes ("Hide amounts" / "Show amounts"); a pressed state on top would announce the same fact twice, inverted | `aria-pressed` with a fixed label |
+| Alt+Shift+H | A modifier keeps it from firing while someone types (WCAG 2.1.4), and Ctrl or Cmd+Shift+H opens the history in Firefox; the key is read by position (`code`), since Option changes the character a Mac types | A bare letter |
+| The switch stays in Settings too | It is where someone looks for a display setting | The frame only |
 
 ## Gotchas / Pitfalls
 
@@ -115,9 +114,10 @@ Placeholders in the goal calendar *are* masked: they are display-only, unlike a 
   The axis and tooltip rules check each element, not the file: a file-level check let the
   cashflow axis print raw euros because it had no formatter at all. Its docstring states what it
   cannot catch
-- `AllocationTab.test.tsx` — the donut centre masks on toggle, restores when revealed, masks zero
-  on initial render, and follows app language changes without relying on a locale translation key
-- `AppSidebar.test.tsx` — the toggle flips, `aria-pressed` follows, and the choice is persisted
+- `RecurringForm.test.tsx`, `EnvelopeForm.test.tsx` — an edit dialog keeps the saved amount
+  masked and read-only while amounts are hidden; the eye beside the field reveals that amount
+  only, and the hidden flag stays on
+- `AppSidebar.test.tsx` — the eye flips the flag and its label, the choice is persisted, and the shortcut works anywhere but in a field and only with Alt+Shift
 
 ## Links
 
