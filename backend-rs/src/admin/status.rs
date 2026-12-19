@@ -74,7 +74,7 @@ const SIDECARS: &[(&str, &str, Sessions)] = &[
     ("bricks-auth", BASE_CAMOUFOX, Sessions::Bank("BRICKS")),
     (
         "revolut-auth",
-        BASE_CAMOUFOX,
+        BASE_PYTHON,
         Sessions::Table("revolut_session"),
     ),
 ];
@@ -398,7 +398,7 @@ mod tests {
         let webview_ok = json!({ "status": "ok", "webview": true });
         assert!(health_issue(Some(&webview_ok), "bnp-auth", BASE_CAMOUFOX).is_none());
         assert!(health_issue(Some(&webview_ok), "amex-auth", BASE_PYTHON).is_none());
-        assert!(health_issue(Some(&webview_ok), "revolut-auth", BASE_CAMOUFOX).is_none());
+        assert!(health_issue(Some(&webview_ok), "revolut-auth", BASE_PYTHON).is_none());
 
         let docker_ok = json!({ "status": "ok", "base": "sidecar-camoufox" });
         assert!(health_issue(Some(&docker_ok), "bnp-auth", BASE_CAMOUFOX).is_none());
