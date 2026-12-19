@@ -482,7 +482,7 @@ class LoginUrlTest(unittest.TestCase):
     def test_only_a_file_url_overrides_it(self):
         with patch.dict(os.environ, {"AMEX_LOGIN_URL": "file:///spike/page.html"}):
             self.assertEqual(display.login_url(), "file:///spike/page.html")
-        for value in ("https://evil.example/login", "http://x", "", "javascript:alert(1)"):
+        for value in ("https://evil.example/login", "http://x", "", "javascript:alert(1)", "https://[x"):
             with self.subTest(value=value), patch.dict(os.environ, {"AMEX_LOGIN_URL": value}):
                 self.assertEqual(display.login_url(), display.LOGIN_URL)
 

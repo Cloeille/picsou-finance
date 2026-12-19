@@ -59,9 +59,13 @@ def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 
 def login_url() -> str:
     override = os.environ.get(LOGIN_URL_ENV)
-    if override and urlsplit(override).scheme == "file":
-        return override
-    return LOGIN_URL
+    if not override:
+        return LOGIN_URL
+    try:
+        scheme = urlsplit(override).scheme
+    except ValueError:
+        return LOGIN_URL
+    return override if scheme == "file" else LOGIN_URL
 
 
 def _claim_display_number() -> int:
