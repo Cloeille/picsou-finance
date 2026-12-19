@@ -1,5 +1,7 @@
 //! CicController and CicSyncService over HTTP, the sidecar stubbed.
 
+mod selection;
+
 use picsou::ledger::sidecar::SidecarBank;
 use picsou::testing::{Client, TestApp};
 use rust_decimal::Decimal;

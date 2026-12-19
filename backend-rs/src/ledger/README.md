@@ -17,7 +17,7 @@ The model every domain track reads and writes: accounts, holdings, transactions,
 |---|---|---|---|
 | `prices` | `prices::PriceRead` (`quotes`, `fx_rate_eur`, provided `quote`, `to_eur`) | `RecordedPrices`: last `price_snapshot` row within 7 days, no FX, no crypto | T4 (providers, cache, refresh; reuse `prices::last_known_prices` for the fallback) |
 | `dividends` | `transfers::DividendClassifier` | `NoDividendClassifier` | T4 (`DividendReceiptService.classifyRecent`) |
-| `connection_locks` | `locks::ConnectionLocks` | `MemberRowLock` (`family_member` row lock, what CORUM and Louve do) | T5/T6 |
+| `connection_locks` | `locks::ConnectionLocks` | `MemberRowLock` (the member's `sidecar_session` for CIC, `family_member` for CORUM, Louve and Yomoni) | T5/T6 |
 | `knowledge_base(&db)` | merchant knowledge base, loaded once | | |
 
 ## API by task

@@ -207,6 +207,35 @@ login says which site it is for.
   `www.creditmutuel.fr` instead of `/fr/banque/`, and Crédit Mutuel Arkéa (Bretagne, Sud-Ouest),
   which runs another platform.
 
+## Choosing accounts
+
+Open **Sync → CIC / Crédit Mutuel** to review a connection. A bank may show accounts
+for which the member has only a mandate. Picsou cannot infer ownership from a name.
+The bank supplies the whole page. The choice controls what Picsou imports.
+
+- New web logins request `selectAccounts: true`, including those with a second factor.
+  The first successful listing offers new accounts unchecked. Check the ones to add
+  and save. Their first snapshots use the listing date. No bank request is made on save.
+- Existing connections keep syncing as before until the first save or a new web login.
+  Accounts already tracked are checked, including manually hidden ones. Saving the
+  unchanged list also turns on approval for future additions. Reconnecting with stored
+  credentials preserves the setting. Older API clients cannot turn it off.
+- Unchecking an existing account pauses it and hides it using the ordinary
+  [visibility setting](./account-visibility.md). Its id, transactions and snapshots stay
+  in place. Listing updates, zero-on-closure and nightly balance copies skip it.
+  Checking it again restores its previous visibility and resumes updates at the next
+  sync. Changing visibility alone does not resume a paused import.
+- Unapproved balances stay in process memory for at most ten minutes of availability.
+  Sync again after expiry or a server restart to see them. An expired bank session
+  with stored credentials still allows changes to existing accounts. A failed refresh
+  invalidates the previous proposals. Changing sites, clearing a session or submitting
+  an obsolete list cannot approve a different balance.
+
+PostgreSQL V173 and SQLite V20 add two empty tables. The policy belongs to one member
+and bank. Pauses refer to existing account ids. No account is rewritten during migration.
+See the [selection decision](../decisions/2026-12-19-cic-account-selection.md)
+and [API contract](../../backend-rs/docs/API.md#16g-cic-and-crédit-mutuel-account-selection).
+
 ## Connection lifecycle
 
 Deleting the member's last `cic_` account removes the stored session and encrypted credentials.
@@ -258,8 +287,8 @@ and the withdrawal, again once on a fresh connection (`euro_info::post_resending
 timed-out one. A login or SMS-code submission is never sent twice; after the long idle of typing a
 code the closed connection is already out of the pool, so only the 2 s poll cadence races it.
 
-The current account also comes from Enable Banking when that connection exists: hide one of the
-two in Settings → Accounts.
+If Enable Banking already provides the current account, leave it unchecked in the CIC
+selection to avoid tracking the same balance twice.
 
 ## Regression coverage
 
@@ -270,6 +299,10 @@ two in Settings → Accounts.
 - `backend-rs/tests/integration/connectors/cic.rs` uses an explicit HTTP override.
   It covers legacy listing fallback, category-aware closure, failed imports, login
   quotas, member isolation and session revocation.
+- `backend-rs/tests/integration/connectors/cic/selection.rs` checks approval, expiry, member
+  and site isolation, pause and resume, nightly snapshots and a pre-existing history.
+  `frontend/src/components/sync/CicPanel.test.tsx` checks the saved choices, privacy mode
+  and stale submissions.
 - `backend-rs/tests/integration/admin.rs` checks that a native CIC session causes
   no missing-container alert. A custom HTTP sidecar still needs a `/health` endpoint
   reporting the `sidecar-python` base.

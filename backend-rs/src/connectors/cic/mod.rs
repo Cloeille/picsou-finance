@@ -7,6 +7,9 @@
 //! sites it is for ([`Site`]). The site is stored with the credentials and names the accounts.
 
 mod identity;
+mod selection;
+
+pub(super) use selection::Previews;
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -26,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::sidecar::flow::non_blank;
-use super::sidecar::pending::{Pending, PendingLogins};
+use super::sidecar::pending::{LoginSite, Pending, PendingLogins};
 use super::sidecar::session;
 use super::sidecar::template::error;
 use super::sidecar::web::{SidecarInitiate, SidecarSessionState, consume};
@@ -83,6 +86,8 @@ pub fn register(routes: &mut Routes) {
         .post("/api/cic/auth/reconnect", reconnect_now)
         .post("/api/cic/auth/complete", complete)
         .post("/api/cic/sync", sync_now)
+        .get("/api/cic/selection", selection::get)
+        .put("/api/cic/selection", selection::save)
         .get("/api/cic/status", status)
         .delete("/api/cic/session", clear);
 }
@@ -119,6 +124,8 @@ struct InitiateRequest {
     login: Option<String>,
     password: Option<String>,
     bank: Option<String>,
+    #[serde(default, rename = "selectAccounts")]
+    select_accounts: bool,
 }
 
 impl Validate for InitiateRequest {
@@ -221,7 +228,14 @@ async fn initiate(
         site,
     };
     let generation = logins(&state).generation(auth.member_id);
-    let response = initiate_with(&state, &credentials, auth.member_id, generation).await?;
+    let response = initiate_with(
+        &state,
+        &credentials,
+        auth.member_id,
+        generation,
+        req.select_accounts,
+    )
+    .await?;
     Ok(AxumJson(response))
 }
 
@@ -266,8 +280,14 @@ async fn clear(State(state): State<AppState>, auth: Auth) -> AppResult<StatusCod
 /// still waiting on the bank is revoked by the generation bump.
 pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> {
     let _write = logins(state).write_lock().await;
-    logins(state).forget_member(member_id);
+    forget_member(state, member_id);
     template().clear(state, member_id).await
+}
+
+/// Called under the login write lock, including on removal of the last account.
+pub(crate) fn forget_member(state: &AppState, member_id: i64) {
+    logins(state).forget_member(member_id);
+    state.connectors.cic_previews.forget(member_id);
 }
 
 /// A login as typed or as stored: the identifier, the password and the site they belong to.
@@ -344,6 +364,7 @@ async fn initiate_with(
     credentials: &Credentials,
     member_id: i64,
     generation: u64,
+    select_accounts: bool,
 ) -> AppResult<AuthInitResponse> {
     require_generation(state, member_id, generation)?;
     // Replaying the remembered-device cookie spares a reconnection a new confirmation.
@@ -351,7 +372,15 @@ async fn initiate_with(
     let result = post_initiate(state, &login_body(credentials, previous.as_deref(), false)).await?;
     if !result.mfa_required {
         let session_state = non_blank(result.session_state, "CIC did not return a session")?;
-        store_session_and_queue(state, session_state, member_id, credentials, generation).await?;
+        store_session_and_queue(
+            state,
+            session_state,
+            member_id,
+            credentials,
+            generation,
+            select_accounts,
+        )
+        .await?;
     } else if let Some(process_id) = &result.process_id {
         let now = state.clock.now();
         logins(state).evict_expired(now);
@@ -362,7 +391,10 @@ async fn initiate_with(
             Pending {
                 login: credentials.login.clone(),
                 password: credentials.password.clone(),
-                site: credentials.site.code(),
+                site: Some(LoginSite {
+                    bank: credentials.site,
+                    select_accounts,
+                }),
                 expires_at: now + chrono::Duration::seconds(PENDING_CREDENTIALS_SECONDS),
                 member_id,
                 generation,
@@ -386,7 +418,8 @@ pub async fn reconnect(state: &AppState, member_id: i64) -> AppResult<AuthInitRe
         .ok_or_else(|| expired("No stored CIC credentials"))?;
     let credentials = Credentials::decrypt(state, &encrypted)
         .ok_or_else(|| expired("Stored CIC credentials are unreadable"))?;
-    let result = initiate_with(state, &credentials, member_id, generation).await;
+    // A replacement session keeps the site's saved selection.
+    let result = initiate_with(state, &credentials, member_id, generation, false).await;
     if let Err(AppError::Coded { code, .. }) = &result
         && code == SidecarErrorCode::InvalidCredentials.as_str()
     {
@@ -424,6 +457,10 @@ async fn reject_stored_credentials(
 /// for track T8 to run.
 pub fn evict_expired_pending_credentials(state: &AppState) {
     logins(state).evict_expired(state.clock.now());
+    state
+        .connectors
+        .cic_previews
+        .evict_expired(state.clock.now());
 }
 
 fn attempt_expired() -> SyncError {
@@ -469,7 +506,10 @@ pub async fn complete_auth(
         require_generation(state, member_id, found.generation)?;
         found
     };
-    let site = Site::parse(attempt.site).ok_or_else(attempt_expired)?;
+    let LoginSite {
+        bank: site,
+        select_accounts,
+    } = attempt.site.ok_or_else(attempt_expired)?;
     let mut body = Map::new();
     body.insert("processId".into(), process_id.into());
     body.insert("code".into(), code.into());
@@ -496,7 +536,7 @@ pub async fn complete_auth(
             password: attempt.password.clone(),
             site,
         };
-        insert_session(state, plain_state, member_id, &credentials).await?
+        insert_session(state, plain_state, member_id, &credentials, select_accounts).await?
     };
     let status = get_status(state, member_id).await?;
     template().submit(state, job)?;
@@ -535,11 +575,12 @@ async fn store_session_and_queue(
     member_id: i64,
     credentials: &Credentials,
     generation: u64,
+    select_accounts: bool,
 ) -> AppResult<()> {
     let job = {
         let _write = logins(state).write_lock().await;
         require_generation(state, member_id, generation)?;
-        insert_session(state, plain_state, member_id, credentials).await?
+        insert_session(state, plain_state, member_id, credentials, select_accounts).await?
     };
     template().submit(state, job)
 }
@@ -551,7 +592,9 @@ async fn insert_session(
     plain_state: String,
     member_id: i64,
     credentials: &Credentials,
+    select_accounts: bool,
 ) -> AppResult<SyncJob> {
+    let site = credentials.site;
     let credentials = state.crypto.encrypt(&credentials.to_json())?;
     let mut tx = state.db.begin().await?;
     let job = template()
@@ -567,6 +610,9 @@ async fn insert_session(
             },
         )
         .await?;
+    if select_accounts {
+        selection::enable(&mut tx.as_handle(), member_id, site).await?;
+    }
     tx.commit().await?;
     Ok(job)
 }
@@ -753,6 +799,7 @@ async fn login_of(state: &AppState, job: &SyncJob) -> JobResult<(Site, Option<Cr
     Ok((credentials.site, Some(credentials)))
 }
 
+#[derive(Clone)]
 pub struct PreparedAccount {
     number: String,
     name: String,
@@ -878,7 +925,9 @@ impl SyncStrategy for Strategy {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
         let rows = accounts::lock_cic_accounts(&mut *conn, job.member_id).await?;
-        let mut imported = SiteAccounts::resolve(rows, fetched)?;
+        let mut imported = SiteAccounts::resolve(rows, fetched.site, &fetched.accounts)?;
+        let selection = selection::Policy::load(conn, job.member_id, fetched.site).await?;
+        let mut proposals = Vec::new();
         let ctx = SnapshotContext {
             prices: &*state.ledger.prices,
             today: state.clock.today(),
@@ -887,6 +936,13 @@ impl SyncStrategy for Strategy {
         for data in &fetched.accounts {
             let existing = imported.live.remove(&data.number);
             if existing.is_none() && imported.excluded.contains(&data.number) {
+                continue;
+            }
+            if existing.as_ref().is_some_and(|a| selection.paused(a)) {
+                continue;
+            }
+            if existing.is_none() && selection.enabled() {
+                proposals.push(data.clone());
                 continue;
             }
             upsert_account(
@@ -904,15 +960,19 @@ impl SyncStrategy for Strategy {
             conn,
             &ctx,
             fetched,
-            imported.live.into_values(),
+            imported.live.into_values().filter(|a| !selection.paused(a)),
             job.member_id,
             synced_at,
         )
-        .await
+        .await?;
+        if selection.enabled() {
+            selection::publish(state, conn, job, fetched.site, proposals, synced_at).await?;
+        }
+        Ok(())
     }
 
     fn describe(&self, fetched: &Fetched) -> String {
-        format!("accounts={}", fetched.accounts.len())
+        format!("listed={}", fetched.accounts.len())
     }
 
     async fn on_failure(

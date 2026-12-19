@@ -49,6 +49,8 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/accounts/deleted"),
     ("GET", "/api/accounts/holdings"),
     ("POST", "/api/accounts/{}/restore"),
+    ("GET", "/api/cic/selection"),
+    ("PUT", "/api/cic/selection"),
     ("PUT", "/api/admin/settings/sync-schedule"),
     ("PUT", "/api/accounts/{}/pinned"),
     ("POST", "/api/setup/import-archive"),

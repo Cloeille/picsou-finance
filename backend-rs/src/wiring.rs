@@ -629,7 +629,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             }
             K::Cic => {
                 debug_assert!(lock.covers(K::Cic));
-                state.connectors.cic_logins.forget_member(member_id);
+                crate::connectors::cic::forget_member(&state, member_id);
                 delete_sidecar(&mut *conn, SidecarBank::Cic, member_id).await?
             }
             K::Natixis => {

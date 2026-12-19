@@ -85,7 +85,7 @@ pub async fn daily_bank_sync(state: &AppState) {
     }
 }
 
-/// Daily at 08:05: record today's balance snapshot for every account of every member.
+/// Daily at 08:05: record today's balance for each account whose history is still tracked.
 /// Returns the number of snapshots inserted or updated.
 pub async fn daily_snapshots(state: &AppState) -> AppResult<usize> {
     tracing::info!("Taking daily snapshots for all accounts");
@@ -150,19 +150,21 @@ pub async fn daily_snapshots(state: &AppState) -> AppResult<usize> {
                 Some(snap) => {
                     snapshots::update_amounts(&state.db, snap.id, val.live_eur, val.invested_eur)
                         .await
-                        .map(|_| ())
+                        .map(|_| 1)
                 }
                 // A sync may have written today's row while the valuation ran: keep it.
-                None => snapshots::insert_if_absent(
-                    &state.db,
-                    &NewSnapshot::derived(account.id, today, val.live_eur, val.invested_eur),
-                    now,
-                )
-                .await
-                .map(|_| ()),
+                None => {
+                    snapshots::insert_daily_if_tracked(
+                        &state.db,
+                        &account,
+                        &NewSnapshot::derived(account.id, today, val.live_eur, val.invested_eur),
+                        now,
+                    )
+                    .await
+                }
             };
             match write {
-                Ok(_) => written += 1,
+                Ok(count) => written += count as usize,
                 Err(e) => {
                     tracing::error!(
                         "Daily snapshot save failed for account {} (member {member_id}) -- skipping it: {e}",

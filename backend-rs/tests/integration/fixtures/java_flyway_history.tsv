@@ -166,3 +166,4 @@
 166	170	premiere brique sidecar session	SQL	V170__premiere_brique_sidecar_session.sql	1709428253	t
 167	171	last successful sidecar sync	SQL	V171__last_successful_sidecar_sync.sql	-1118444734	t
 168	172	bricks sidecar session	SQL	V172__bricks_sidecar_session.sql	535955577	t
+169	173	cic account selection	SQL	V173__cic_account_selection.sql	133613988	t

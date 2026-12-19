@@ -328,13 +328,14 @@ pub async fn delete_account_with_impact(
             break (tx, account, links, connection);
         };
     let locked = match connection.as_ref().map(|c| c.kind) {
+        Some(ConnectionKind::Cic) => Some(LockedConnection::Cic),
         Some(ConnectionKind::Corum) => Some(LockedConnection::Corum),
         Some(ConnectionKind::Louve) => Some(LockedConnection::Louve),
         Some(ConnectionKind::Yomoni) => Some(LockedConnection::Yomoni),
         _ => None,
     };
     if let Some(locked) = locked {
-        // Serialize with a running CORUM or Louve sync, then read its links again.
+        // Take the same first lock as the connector, before soft-deleting the account.
         state
             .ledger
             .connection_locks

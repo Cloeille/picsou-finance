@@ -23,6 +23,8 @@ describe('demo CIC session contracts', () => {
 
   it.each([
     { method: 'GET', url: '/cic/status', expected: inactiveSession },
+    { method: 'GET', url: '/cic/selection', expected: null },
+    { method: 'PUT', url: '/cic/selection', expected: null },
     { method: 'POST', url: '/cic/auth/initiate', expected: noConfirmation },
     { method: 'POST', url: '/cic/auth/reconnect', expected: noConfirmation },
     { method: 'POST', url: '/cic/auth/complete', expected: inactiveSession },

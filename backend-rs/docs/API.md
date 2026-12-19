@@ -2632,6 +2632,48 @@ same import with the stored session.
 
 ---
 
+### 16g. CIC and Crédit Mutuel account selection
+
+All routes require an authenticated member. On `POST /api/cic/auth/initiate` the
+optional `selectAccounts: true` enables approval of new accounts after successful
+login. Omitting it preserves the current setting. A first save enables approval
+for an existing connection. Choices are separate for `CIC` and `CREDIT_MUTUEL`.
+
+#### `GET /api/cic/selection`
+
+Returns `200` with the current bank's selection, or `null` without a usable connection.
+The revision is `null` before opt-in. The optional `previewExpiresInMs` is the remaining
+lifetime of new proposals. A server restart discards them. Existing choices persist.
+
+```json
+{
+  "bank": "CREDIT_MUTUEL", "revision": "example", "previewExpiresInMs": 600000,
+  "accounts": [
+    { "id": "account-7", "name": "Joint", "lastFour": "7801", "balanceEur": 48, "selected": true, "isNew": false },
+    { "id": "new-0", "name": "Livret A", "lastFour": null, "balanceEur": 30, "selected": false, "isNew": true }
+  ]
+}
+```
+
+#### `PUT /api/cic/selection`
+
+Return the bank, revision and every offered id once with its selection. Treat ids
+as opaque and local to this listing. Saving does not contact the bank.
+
+```json
+{
+  "bank": "CREDIT_MUTUEL", "revision": "example",
+  "accounts": [{ "id": "account-7", "selected": false }, { "id": "new-0", "selected": true }]
+}
+```
+
+`204` saves the choice atomically. Unchecking an existing account hides and pauses it
+with its history intact. Checking it again resumes updates at the next sync. Approving
+a new account uses the balance from the preview. On `409 CIC_SELECTION_CHANGED`, wait
+for any ongoing sync to finish and reload the list before confirming a new choice.
+
+---
+
 ### 17. Member profile — `/api/me/profile`
 
 The authenticated member's personal and fiscal context: age, marginal tax rate, household,

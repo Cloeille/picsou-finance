@@ -154,6 +154,13 @@ column	category	parent_id	int8
 column	category	slug	varchar
 column	category	sort_order	int4
 column	category	updated_at	timestamptz
+column	cic_account_pause	account_id	int8
+column	cic_account_pause	member_id	int8
+column	cic_account_pause	restore_visibility	bool
+column	cic_account_pause	site	varchar
+column	cic_account_selection	member_id	int8
+column	cic_account_selection	revision	varchar
+column	cic_account_selection	site	varchar
 column	crypto_asset	coingecko_id	varchar
 column	crypto_asset	name	varchar
 column	crypto_asset	resolved_at	timestamptz

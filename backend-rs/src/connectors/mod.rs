@@ -68,6 +68,7 @@ pub struct Connectors {
     /// CMES and CIC logins waiting for their second factor.
     pub cmes_logins: PendingLogins,
     pub cic_logins: PendingLogins,
+    cic_previews: cic::Previews,
     /// Natixis logins waiting for their code (no credentials are kept).
     pub natixis_logins: PendingLogins,
     /// Trade Republic's WebSocket endpoint and the login generations a disconnect bumps.
@@ -96,6 +97,7 @@ impl Connectors {
             seams: Seams::new(db),
             cmes_logins: PendingLogins::default(),
             cic_logins: PendingLogins::default(),
+            cic_previews: cic::Previews::default(),
             natixis_logins: PendingLogins::default(),
             trade_republic: trade_republic::Runtime::default(),
             native: NativeSidecars::from_config(config),

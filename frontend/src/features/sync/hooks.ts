@@ -6,6 +6,7 @@ import { trackFeature } from '@/lib/telemetry'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import {
   bankSyncApi,
+  cicApi,
   trApi,
   cryptoExchangeApi,
   cryptoWalletApi,
@@ -34,6 +35,7 @@ import type {
 } from './providers'
 import type {
   ChainType,
+  CicSelection,
   FinaryAccountMapping,
   FinaryImportRequest,
   LouveCallback,
@@ -229,6 +231,47 @@ export function useClearTrSession() {
 // ---------------------------------------------------------------------------
 // Browser-sidecar providers (see `providers.ts`)
 // ---------------------------------------------------------------------------
+
+/** The unapproved accounts are a temporary preview, scoped to this open panel. */
+export function useCicSelection(attempt: string) {
+  const client = useQueryClient()
+  const query = useQuery({
+    // A failed attempt can replace a success between two polls, without observing RUNNING.
+    queryKey: [...syncKeys.cicSelection(), attempt],
+    queryFn: ({ signal }) => cicApi.selection(signal),
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+  })
+
+  // Expire the preview locally even if the browser goes offline. Anchor the timer to
+  // the response so rerenders and tab switches never extend the remaining lifetime.
+  const ttl = query.data?.previewExpiresInMs
+  const received = query.dataUpdatedAt
+  useEffect(() => {
+    if (ttl == null) return
+    const key = [...syncKeys.cicSelection(), attempt]
+    const timer = setTimeout(() => {
+      if (client.getQueryState(key)?.dataUpdatedAt !== received) return
+      void client.cancelQueries({ queryKey: key, exact: true })
+      client.setQueryData<CicSelection | null>(key, data => data && ({
+        bank: data.bank,
+        revision: data.revision,
+        accounts: data.accounts.filter(a => !a.isNew),
+      }))
+    }, Math.max(0, received + ttl - Date.now()))
+    return () => clearTimeout(timer)
+  }, [attempt, client, received, ttl])
+  return query
+}
+
+export function useSaveCicSelection() {
+  return useInvalidatingMutation({
+    mutationFn: cicApi.saveSelection,
+    invalidates: sidecarProviders.cic.refreshOnSuccess,
+    awaitRefresh: true,
+  })
+}
 
 const entryOf = (id: SidecarProviderId): SidecarProviderEntry => sidecarProviders[id]
 

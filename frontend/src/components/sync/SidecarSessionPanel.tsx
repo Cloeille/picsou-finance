@@ -137,6 +137,8 @@ export interface SidecarSessionPanelProps {
    * never reads as a plain success.
    */
   successSummary?: ReactNode
+  /** Settings for an existing connection, also available before a stored login is renewed. */
+  renderAccountSettings?: (status: SidecarSessionStatus) => ReactNode
   /**
    * Picsou Desktop native OS WebView login actions. Activated only when the backend
    * advertises `status.webviewLoginSupported === true`.
@@ -170,6 +172,7 @@ export function SidecarSessionPanel({
   onConnected,
   recoveryAction,
   successSummary,
+  renderAccountSettings,
   webview,
   remoteViewPath,
 }: SidecarSessionPanelProps) {
@@ -477,6 +480,9 @@ export function SidecarSessionPanel({
           } : undefined}
         />
       )}
+
+      {(connected || canReconnect) && authState === "IDLE" && !requestingSync && !logout.isPending && status.data
+        && renderAccountSettings?.(status.data)}
 
       {connected && recoveryAction && (
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

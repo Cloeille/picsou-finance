@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use super::{Account, Fetched, SidecarErrorCode, SyncError, error};
+use super::{Account, PreparedAccount, SidecarErrorCode, Site, SyncError, error};
 use crate::ledger::cic::AccountKey;
 
 #[derive(Default)]
@@ -12,7 +12,11 @@ pub(super) struct SiteAccounts {
 }
 
 impl SiteAccounts {
-    pub fn resolve(rows: Vec<Account>, listing: &Fetched) -> Result<Self, SyncError> {
+    pub fn resolve(
+        rows: Vec<Account>,
+        bank: Site,
+        listed: &[PreparedAccount],
+    ) -> Result<Self, SyncError> {
         let ambiguous = || {
             error(
                 SidecarErrorCode::InvalidData,
@@ -29,12 +33,12 @@ impl SiteAccounts {
                 continue;
             };
             let Some(site) = key.site else {
-                if listing.accounts.iter().any(|a| a.number == key.number) {
+                if listed.iter().any(|a| a.number == key.number) {
                     return Err(ambiguous());
                 }
                 continue;
             };
-            if site != listing.site {
+            if site != bank {
                 continue;
             }
             let number = key.number.to_owned();

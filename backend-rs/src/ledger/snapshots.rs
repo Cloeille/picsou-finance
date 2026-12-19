@@ -320,6 +320,52 @@ pub async fn insert_if_absent<'e>(
     .rows_affected())
 }
 
+/// A visibility change alone does not stop snapshots. A CIC pause must also stop
+/// yesterday's balance being copied forward, even if it was saved during valuation.
+pub(crate) async fn insert_daily_if_tracked(
+    db: &crate::db::Db,
+    account: &super::model::Account,
+    snapshot: &NewSnapshot,
+    now: DateTime<Utc>,
+) -> sqlx::Result<u64> {
+    let Some(key) = account
+        .external_account_id
+        .as_deref()
+        .filter(|key| !account.is_manual && key.starts_with(super::cic::PREFIX))
+    else {
+        return insert_if_absent(db, snapshot, now).await;
+    };
+    let mut tx = db.begin().await?;
+    // Both pause and resume take this account lock. Read the pause in a second
+    // statement so PostgreSQL sees a selection committed while waiting for it.
+    let live: Option<i64> = crate::db::query_scalar(
+        "SELECT id FROM account WHERE id = $1 AND member_id = $2 AND external_account_id = $3 \
+         AND NOT is_manual AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(snapshot.account_id)
+    .bind(account.member_id)
+    .bind(key)
+    .fetch_optional(&mut tx)
+    .await?;
+    if live.is_none() {
+        return Ok(0);
+    }
+    let paused: bool = crate::db::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM cic_account_pause WHERE member_id = $1 AND account_id = $2)",
+    )
+    .bind(account.member_id)
+    .bind(snapshot.account_id)
+    .fetch_one(&mut tx)
+    .await?;
+    let written = if paused {
+        0
+    } else {
+        insert_if_absent(&mut tx, snapshot, now).await?
+    };
+    tx.commit().await?;
+    Ok(written)
+}
+
 /// Writes the native figure of a MANUAL row and the instant it was typed.
 pub async fn set_native_balance<'e>(
     db: impl DbExec<'e>,
