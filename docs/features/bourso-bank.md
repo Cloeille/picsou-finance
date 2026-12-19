@@ -1,6 +1,6 @@
 # Feature: BoursoBank sync
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-18
 > Status: ✅ **Validated end-to-end against a live BoursoBank account**
 > (2026-08-11) — login, dashboard, PEA with 9 positions, reconciled exactly.
 > See "Verification boundaries" for what that run did and did not exercise.
@@ -476,6 +476,26 @@ hop leaves for `clients.boursorama.com`. The in-process connector follows redire
 origin only and never requests the logout page: a redirect there, from any page, is
 `SESSION_EXPIRED`, not `UPSTREAM_FORMAT_CHANGED` (seen live on 2026-11-27).
 
+## Optional HTTP proxy
+
+BoursoBank refuses connections coming from a hosting provider or a VPN. On such an
+instance the admin can route the BoursoBank connection through an HTTP proxy from
+Settings → Administration → Banques et intégrations, **Réseau BoursoBank** card:
+
+- `GET /api/admin/settings` returns `boursoNetwork: { proxyConfigured, proxyHost }`;
+- `PUT /api/admin/settings/bourso/proxy` accepts `{ proxyUrl: string | null }`, where
+  `null` (or an empty string) clears the setting; an invalid URL is a 422;
+- the URL is stored encrypted in `app_setting` under `bourso.proxy-url`, the same way
+  as the AI API key, because it may contain proxy credentials.
+
+The accepted URL is an absolute `http://` or `https://` address with a host and no
+path, query or fragment. The browser only ever receives `proxyHost`, never the stored
+URL, and the card shows that host rather than the full proxy address. Saving sends the
+trimmed URL, checked client-side against the same rules; clearing uses `null`. This page
+names no real proxy host, address or account holder. The admin is trusting that proxy
+endpoint for BoursoBank traffic: BoursoBank is served over HTTPS, so a proxy that does not
+intercept TLS only sees the destination, but it can still observe that the instance connects.
+
 ## Key files
 
 - `services/bourso-auth/main.py` — FastAPI + httpx sidecar: `/initiate`,
@@ -494,6 +514,8 @@ origin only and never requests the logout page: a redirect there, from any page,
 - `backend-rs/migrations/V78__bourso_session.sql`, `V159__bourso_skipped_accounts.sql`
 - `frontend/src/components/sync/BoursoPanel.tsx` (serves the Sync tab and the
   Add-account modal), `frontend/src/pages/sync/BoursoTab.tsx`
+- `frontend/src/pages/admin/sections/BoursoNetworkSection.tsx` — the optional
+  BoursoBank HTTP proxy card (`admin.boursoNetwork.*` in all four locales)
 - `frontend/src/features/sync/{api,hooks}.ts` — `boursoApi`, the `bourso` entry of `providers.ts` (`useProvider*('bourso')`)
 - `frontend/public/providers/boursobank.png` + `lib/provider-logos.ts` — every
   BoursoBank account carries the brand mark rather than a color circle

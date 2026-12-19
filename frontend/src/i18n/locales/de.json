@@ -3311,6 +3311,18 @@
       "invalid": "Fülle jede Uhrzeit aus und verwende jede nur einmal.",
       "saved": "Synchronisationszeiten gespeichert"
     },
+    "boursoNetwork": {
+      "title": "BoursoBank-Netzwerk",
+      "description": "BoursoBank lehnt Verbindungen von einem Hosting-Anbieter oder VPN ab. Leite die BoursoBank-Verbindung über einen optionalen HTTP-Proxy. Leer lassen, um die Standardverbindung des Servers zu verwenden.",
+      "urlLabel": "Proxy-URL",
+      "urlPlaceholder": "http://proxy.example.com:8080",
+      "configured": "Proxy konfiguriert: {{host}}",
+      "save": "Speichern",
+      "clear": "Löschen",
+      "saved": "Proxy gespeichert",
+      "cleared": "Proxy gelöscht",
+      "invalid": "Gib eine URL ein, die mit http:// oder https:// beginnt."
+    },
     "ebDebug": {
       "title": "Enable-Banking-Protokoll",
       "description": "Die letzten Anfragen an Enable Banking, bis zum Neustart des Servers im Speicher gehalten, um eine fehlschlagende Synchronisierung zu verstehen.",

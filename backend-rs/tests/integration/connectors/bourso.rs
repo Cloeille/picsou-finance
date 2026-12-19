@@ -170,7 +170,9 @@ async fn initiate_without_mfa_stores_the_session_with_its_credentials_and_import
     .await;
     Mock::given(method("POST"))
         .and(path("/accounts"))
-        .and(body_json(json!({ "sessionState": "plain-state" })))
+        .and(body_json(
+            json!({ "sessionState": "plain-state" }),
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([checking("20810.50")])))
         .expect(1)
         .mount(&sidecar)
@@ -188,6 +190,53 @@ async fn initiate_without_mfa_stores_the_session_with_its_credentials_and_import
     assert_eq!(response.status, 200);
     assert_eq!(response.json(), json!({ "mfaRequired": false }));
     assert!(stored_credentials(&app, member_id).await.is_some());
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+}
+
+#[tokio::test]
+async fn the_stored_proxy_is_sent_on_initiate_and_accounts() {
+    const PROXY: &str = "http://proxy.internal:8080/";
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/initiate"))
+        .and(body_json(json!({
+            "customerId": "12345678", "password": "246810", "proxy": PROXY
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "mfaRequired": false, "sessionState": "plain-state"
+        })))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(body_json(
+            json!({ "sessionState": "plain-state", "proxy": PROXY }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([checking("10")])))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let encrypted = app.state.crypto.encrypt(PROXY).unwrap();
+    picsou::setup_auth::settings::upsert(
+        &app.state.db,
+        "bourso.proxy-url",
+        &encrypted,
+        app.state.clock.now(),
+    )
+    .await
+    .unwrap();
+    let (client, _) = admin(&app).await;
+
+    let response = client
+        .post("/api/bourso/auth/initiate")
+        .json(&json!({ "customerId": "12345678", "password": "246810" }))
+        .send()
+        .await;
+    settle(&app).await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
     assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
 }
 
@@ -992,7 +1041,9 @@ async fn store_session_with_credentials(app: &TestApp, member_id: i64) {
 async fn expired_accounts(sidecar: &MockServer) {
     Mock::given(method("POST"))
         .and(path("/accounts"))
-        .and(body_json(json!({ "sessionState": "old-state" })))
+        .and(body_json(
+            json!({ "sessionState": "old-state" }),
+        ))
         .respond_with(
             ResponseTemplate::new(401).set_body_json(json!({ "detail": "SESSION_EXPIRED" })),
         )
@@ -1017,7 +1068,9 @@ async fn an_expired_session_logs_in_again_once_and_keeps_the_fresh_state() {
         .await;
     Mock::given(method("POST"))
         .and(path("/accounts"))
-        .and(body_json(json!({ "sessionState": "fresh-state" })))
+        .and(body_json(
+            json!({ "sessionState": "fresh-state" }),
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([checking("5")])))
         .expect(1)
         .mount(&sidecar)

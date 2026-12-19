@@ -446,7 +446,8 @@ row counts and `created_at`.
   `crypto_exchange_session.api_key`, `api_secret` and `api_passphrase`, `degiro_session.session_blob`,
   `lbp_session.session_state` and `encrypted_identifier`, `revolut_session.credentials_enc`,
   `louve_connection.token_state` and `oauth_verifier`, `sidecar_session.session_state` and
-  `encrypted_credentials`, `user_mfa.totp_secret_enc`, and the `app_setting` row `ai.api-key`.
+  `encrypted_credentials`, `user_mfa.totp_secret_enc`, and the `app_setting` rows `ai.api-key`
+  and `bourso.proxy-url`.
   Nothing depends on the key only when none of them holds a value: an empty `ibkr_connection` says
   nothing about the others. Then pick the key that goes with the rows you want (the archive's
   counts, or your `pg_dump`).

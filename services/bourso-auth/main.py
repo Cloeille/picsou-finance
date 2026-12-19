@@ -39,7 +39,7 @@ from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 import httpx
 from fastapi import HTTPException
 from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, upstream_unavailable
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from accounts_parser import (
     FORMAT_CHANGED,
@@ -124,11 +124,38 @@ _BAD_CREDENTIALS_MARKERS = (
 # ─── Contract ───────────────────────────────────────────────────────────────
 
 
+def _normalize_proxy(value: str | None) -> str | None:
+    """Trim an optional proxy URL; empty is direct, and only a plain http(s) proxy is accepted."""
+    if value is None:
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    try:
+        parsed = urlsplit(value)
+        _ = parsed.port  # A malformed port raises here rather than inside httpx.
+    except ValueError as error:
+        raise ValueError("proxy must be a valid http:// or https:// URL") from error
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        raise ValueError("proxy must be a valid http:// or https:// URL")
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        raise ValueError("proxy must not carry a path, query or fragment")
+    return value
+
+
 class InitiateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     customerId: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=1, max_length=100)
+    # Admin-configured egress proxy: the bank refuses strong authentication from a hosting or
+    # VPN address, so the backend may route this one connector through a residential proxy.
+    proxy: str | None = Field(default=None, max_length=512)
+
+    @field_validator("proxy")
+    @classmethod
+    def _validate_proxy(cls, value: str | None) -> str | None:
+        return _normalize_proxy(value)
 
 
 class CompleteRequest(BaseModel):
@@ -145,6 +172,12 @@ class AccountsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     sessionState: str = Field(min_length=2, max_length=2_000_000)
+    proxy: str | None = Field(default=None, max_length=512)
+
+    @field_validator("proxy")
+    @classmethod
+    def _validate_proxy(cls, value: str | None) -> str | None:
+        return _normalize_proxy(value)
 
 
 class PositionPayload(BaseModel):
@@ -243,7 +276,10 @@ app = create_app(
 # ─── HTTP plumbing ──────────────────────────────────────────────────────────
 
 
-def _new_client() -> httpx.AsyncClient:
+def _new_client(proxy: str | None = None) -> httpx.AsyncClient:
+    # httpx reads HTTPS_PROXY from the environment on its own; an explicit proxy only when the
+    # backend sent one, so a missing setting keeps the deployment-level behaviour.
+    extra = {"proxy": proxy} if proxy else {}
     return httpx.AsyncClient(
         base_url=BASE_URL,
         timeout=httpx.Timeout(REQUEST_TIMEOUT_SECONDS),
@@ -254,6 +290,7 @@ def _new_client() -> httpx.AsyncClient:
             "User-Agent": USER_AGENT,
             "Accept-Language": "fr-FR,fr;q=0.9",
         },
+        **extra,
     )
 
 
@@ -894,7 +931,13 @@ async def _collect_accounts(
 async def initiate(req: InitiateRequest) -> dict:
     await _pending.expire()
     process_id = str(uuid.uuid4())
-    client = _new_client()
+    # The pending client keeps this proxy for /complete: the push must leave from the same IP
+    # the login did, or the bank rejects the validation.
+    try:
+        client = _new_client(req.proxy)
+    except Exception as exc:
+        log.warning("BoursoBank rejected the configured proxy")
+        raise HTTPException(status_code=400, detail="INVALID_DATA") from exc
     keep_client = False
     try:
         await _login(client, req.customerId, req.password)
@@ -981,7 +1024,11 @@ async def complete(req: CompleteRequest) -> dict:
 
 @app.post("/accounts", response_model=AccountsResponse)
 async def accounts(req: AccountsRequest) -> AccountsResponse:
-    client = _new_client()
+    try:
+        client = _new_client(req.proxy)
+    except Exception as exc:
+        log.warning("BoursoBank rejected the configured proxy")
+        raise HTTPException(status_code=400, detail="INVALID_DATA") from exc
     try:
         # Inside the try, not before it: a malformed session raises, and a
         # client created outside would never reach the `finally` that closes it

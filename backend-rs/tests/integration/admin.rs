@@ -1733,6 +1733,127 @@ async fn update_ai_clears_stored_api_key_when_base_url_origin_changes() {
 }
 
 #[tokio::test]
+async fn validates_and_stores_the_bourso_proxy() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+
+    let initial = admin.get("/api/admin/settings").send().await.json();
+    assert_eq!(
+        initial["boursoNetwork"],
+        json!({"proxyConfigured": false, "proxyHost": null})
+    );
+
+    let too_long = format!("http://{}/", "a".repeat(520));
+    for (case, body) in [
+        ("ftp", json!({"proxyUrl": "ftp://proxy.example"})),
+        ("path", json!({"proxyUrl": "https://proxy.example/path"})),
+        ("query", json!({"proxyUrl": "https://proxy.example/?a=1"})),
+        (
+            "fragment",
+            json!({"proxyUrl": "https://proxy.example/#frag"}),
+        ),
+        ("no scheme", json!({"proxyUrl": "proxy.example:8080"})),
+        ("coerced scheme", json!({"proxyUrl": "http:proxy.example"})),
+        ("no host", json!({"proxyUrl": "https://"})),
+        ("too long", json!({"proxyUrl": too_long})),
+    ] {
+        let resp = admin
+            .put("/api/admin/settings/bourso/proxy")
+            .json(&body)
+            .send()
+            .await;
+        assert_eq!(resp.status, StatusCode::UNPROCESSABLE_ENTITY, "{case}");
+        assert!(resp.json()["errors"]["proxyUrl"].is_string(), "{case}");
+    }
+
+    let saved = admin
+        .put("/api/admin/settings/bourso/proxy")
+        .json(&json!({"proxyUrl": "http://proxy.internal:8080"}))
+        .send()
+        .await;
+    assert_eq!(saved.status, StatusCode::NO_CONTENT, "{}", saved.text());
+    assert_eq!(
+        admin.get("/api/admin/settings").send().await.json()["boursoNetwork"],
+        json!({"proxyConfigured": true, "proxyHost": "proxy.internal:8080"})
+    );
+
+    // Credentials are stored for the connector but never echoed by the admin page.
+    let with_credentials = admin
+        .put("/api/admin/settings/bourso/proxy")
+        .json(&json!({"proxyUrl": "http://alice:secret@proxy.example:3128"}))
+        .send()
+        .await;
+    assert_eq!(with_credentials.status, StatusCode::NO_CONTENT);
+    let body = admin.get("/api/admin/settings").send().await.text();
+    assert!(!body.contains("alice"), "{body}");
+    assert!(!body.contains("secret"), "{body}");
+    let settings: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        settings["boursoNetwork"],
+        json!({"proxyConfigured": true, "proxyHost": "proxy.example:3128"})
+    );
+    let stored: String = picsou::db::query_scalar(
+        "SELECT value FROM app_setting WHERE setting_key = 'bourso.proxy-url'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_ne!(stored, "http://alice:secret@proxy.example:3128");
+    assert!(!stored.contains("alice"));
+    assert!(!stored.contains("secret"));
+
+    let canonical = admin
+        .put("/api/admin/settings/bourso/proxy")
+        .json(&json!({"proxyUrl": "http://proxy.internal:8080/a/.."}))
+        .send()
+        .await;
+    assert_eq!(canonical.status, StatusCode::NO_CONTENT);
+    let stored: String = picsou::db::query_scalar(
+        "SELECT value FROM app_setting WHERE setting_key = 'bourso.proxy-url'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        app.state.crypto.decrypt(&stored).unwrap(),
+        "http://proxy.internal:8080/"
+    );
+
+    for (case, body) in [
+        ("null", json!({"proxyUrl": null})),
+        ("empty", json!({"proxyUrl": ""})),
+        ("blank", json!({"proxyUrl": "   "})),
+    ] {
+        let resp = admin
+            .put("/api/admin/settings/bourso/proxy")
+            .json(&body)
+            .send()
+            .await;
+        assert_eq!(resp.status, StatusCode::NO_CONTENT, "{case}");
+        assert_eq!(
+            admin.get("/api/admin/settings").send().await.json()["boursoNetwork"],
+            json!({"proxyConfigured": false, "proxyHost": null}),
+            "{case}"
+        );
+    }
+
+    // A value written outside the endpoint must not break the settings page.
+    let unreadable = app.state.crypto.encrypt("not a url").unwrap();
+    picsou::setup_auth::settings::upsert(
+        &app.state.db,
+        picsou::admin::settings::BOURSO_PROXY_URL,
+        &unreadable,
+        app.state.clock.now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        admin.get("/api/admin/settings").send().await.json()["boursoNetwork"],
+        json!({"proxyConfigured": true, "proxyHost": null})
+    );
+}
+
+#[tokio::test]
 async fn admin_diagnostic_logs_exclude_independent_members_private_entries() {
     let app = TestApp::with_admin().await;
     let admin_member: i64 =

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::AppState;
+use crate::admin::settings::BOURSO_PROXY_URL;
 use crate::connectors::sidecar::pending::{Pending, PendingLogins};
 use crate::connectors::sidecar::session;
 use crate::connectors::sidecar::template::error;
@@ -195,6 +196,33 @@ fn client(state: &AppState) -> SidecarClient {
     SidecarClient::new(state, BANK, SidecarErrorCode::AuthAttemptExpired)
 }
 
+/// The admin-configured BoursoBank egress proxy, read at each call so a change applies without a
+/// restart. A failed read or an unreadable value must not take the sync down: the request then
+/// leaves direct, as before.
+async fn proxy(state: &AppState) -> Option<String> {
+    let encrypted = match crate::setup_auth::settings::read(state, BOURSO_PROXY_URL).await {
+        Ok(Some(value)) if !value.trim().is_empty() => value,
+        Ok(_) => return None,
+        Err(error) => {
+            tracing::warn!("Could not read the BoursoBank proxy setting: {error}");
+            return None;
+        }
+    };
+    match state.crypto.decrypt(&encrypted) {
+        Ok(value) => match crate::admin::settings::canonical_proxy_url(&value) {
+            Some(canonical) => Some(canonical),
+            None => {
+                tracing::warn!("Ignoring an invalid BoursoBank proxy URL");
+                None
+            }
+        },
+        Err(error) => {
+            tracing::warn!("Could not decrypt the BoursoBank proxy setting: {error}");
+            None
+        }
+    }
+}
+
 fn template() -> SyncTemplate<Strategy> {
     SyncTemplate::new(BANK, Strategy, false)
 }
@@ -291,10 +319,18 @@ async fn sidecar_initiate(
     customer_id: &str,
     password: &str,
 ) -> Result<SidecarInitiate, SyncError> {
+    // The bank can refuse strong authentication from a hosting or VPN address: the admin setting
+    // routes this one connector, per request, and an absent field keeps the deployment-level
+    // default (and stays compatible with a sidecar that predates this setting).
+    let proxy = proxy(state).await;
+    let mut body = json!({ "customerId": customer_id, "password": password });
+    if let Some(proxy) = proxy {
+        body["proxy"] = json!(proxy);
+    }
     client(state)
         .post(
             "/initiate",
-            &json!({ "customerId": customer_id, "password": password }),
+            &body,
             AUTH_TIMEOUT,
             "Could not initiate BoursoBank authentication",
             Some(SidecarErrorCode::InvalidCredentials),
@@ -305,12 +341,13 @@ async fn sidecar_initiate(
 async fn fetch_accounts(state: &AppState, session_state: &str) -> Result<Fetched, SyncError> {
     let client = client(state);
     let message = "Could not fetch BoursoBank accounts";
+    let proxy = proxy(state).await;
+    let mut body = json!({ "sessionState": session_state });
+    if let Some(proxy) = proxy {
+        body["proxy"] = json!(proxy);
+    }
     let response = client
-        .post_raw(
-            "/accounts",
-            &json!({ "sessionState": session_state }),
-            ACCOUNTS_TIMEOUT,
-        )
+        .post_raw("/accounts", &body, ACCOUNTS_TIMEOUT)
         .await
         .map_err(|e| client.map_call_error(message, e))?;
     if !response.is_success() {

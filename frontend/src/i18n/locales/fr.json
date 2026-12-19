@@ -3723,6 +3723,18 @@
       "invalid": "Renseignez chaque horaire, une seule fois chacun.",
       "saved": "Horaires enregistrés"
     },
+    "boursoNetwork": {
+      "title": "Réseau BoursoBank",
+      "description": "BoursoBank refuse les connexions venant d'un hébergeur ou d'un VPN. Faites passer la connexion BoursoBank par un proxy HTTP optionnel. Laissez le champ vide pour utiliser la connexion par défaut du serveur.",
+      "urlLabel": "URL du proxy",
+      "urlPlaceholder": "http://proxy.example.com:8080",
+      "configured": "Proxy configuré : {{host}}",
+      "save": "Enregistrer",
+      "clear": "Effacer",
+      "saved": "Proxy enregistré",
+      "cleared": "Proxy effacé",
+      "invalid": "Saisissez une URL commençant par http:// ou https://."
+    },
     "ebDebug": {
       "title": "Journal Enable Banking",
       "description": "Les derniers échanges avec Enable Banking, gardés en mémoire jusqu'au redémarrage du serveur, pour comprendre une synchronisation qui échoue.",
