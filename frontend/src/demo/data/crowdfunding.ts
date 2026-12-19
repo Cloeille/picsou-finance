@@ -1,12 +1,12 @@
 import type {
-  CrowdfundingInstalment, CrowdfundingLoan, CrowdfundingLoanDetail, HoldingResponse,
+  CrowdfundingInstalment, CrowdfundingLoan, CrowdfundingLoanDetail, HoldingResponse, LoanRepaymentMonth,
   UpcomingCrowdfundingInstalment,
 } from '@/types/api'
 import { daysBeforeToday, daysFromToday, hoursAgo, isoDate } from './dates'
 
 // A La Première Brique loans account, invented from end to end: project names, rates and amounts
 // are made up, round and plausible, and match no real project. Everything the screens read (the
-// loans, their lines, the history) is derived from one schedule per loan,
+// loans, their lines, the monthly repayments, the history) is derived from one schedule per loan,
 // so the figures agree with each other as the API's do. Dates are counted in months from today.
 
 export const DEMO_CROWDFUNDING_ACCOUNT_ID = 20
@@ -184,6 +184,21 @@ function summary({ spec, instalments, repaid, late }: DemoLoan): CrowdfundingLoa
 /** The account's loans, as `GET /accounts/{id}/loans` lists them. */
 export function demoCrowdfundingLoans(): CrowdfundingLoan[] {
   return LOANS.map(summary)
+}
+
+/** What the loans paid back each month, as `GET /accounts/{id}/loans/repayments` sums it. */
+export function demoLoanRepayments(): LoanRepaymentMonth[] {
+  const byMonth = new Map<string, LoanRepaymentMonth>()
+  for (const line of LOANS.flatMap(loan => loan.instalments)) {
+    const day = line.paidOn ?? line.dueOn
+    if (!line.paid || !day) continue
+    const month = day.slice(0, 7)
+    const row = byMonth.get(month) ?? { month, capitalEur: 0, gainEur: 0 }
+    row.capitalEur = round2(row.capitalEur + (line.capitalEur ?? 0))
+    row.gainEur = round2(row.gainEur + (line.interestEur ?? 0))
+    byMonth.set(month, row)
+  }
+  return [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month))
 }
 
 function line(ticker: string, name: string, valueEur: number): HoldingResponse {

@@ -4328,7 +4328,8 @@
       "extended": "Prolongation",
       "ofWhichBonus": "dont bonus",
       "ofWhichPenalty": "dont pénalités",
-      "capitalized": "Intérêts capitalisés"
+      "capitalized": "Intérêts capitalisés",
+      "charts": "Graphiques du prêt"
     },
     "product": {
       "OPERATION": "Opération",
@@ -4345,7 +4346,17 @@
       "scheduled": "À venir"
     },
     "otherLines": "Autres lignes",
-    "staleSince": "données du {{date}}"
+    "staleSince": "données du {{date}}",
+    "history": {
+      "repayments": "Remboursements",
+      "capital": "Capital remboursé",
+      "gain": "Gains bruts",
+      "total": "total",
+      "none": "Aucun remboursement pour l'instant",
+      "emptySince": "Aucun remboursement sur la période · dernier en {{month}}",
+      "error": "Impossible de lire les remboursements.",
+      "interestSince": "d'intérêts depuis {{month}}"
+    }
   },
   "property": {
     "kind": {

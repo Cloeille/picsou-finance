@@ -48,6 +48,11 @@ interface AccountsSummaryCardProps {
    */
   showsCurve?: boolean
   /**
+   * A second view of the same period beside the curve, offered by a toggle: what a crowdfunding
+   * account's loans paid back each month. Left out, the card shows its curve alone.
+   */
+  secondView?: { label: string; curveLabel: string; render: (period: Period) => ReactNode }
+  /**
    * In place of the change since the period's first reading: what a crowdfunding account earned,
    * whose value moves with the money lent rather than with a gain. Null shows none.
    */
@@ -93,11 +98,13 @@ export function AccountsSummaryCard({
   footnote,
   now,
   showsCurve = true,
+  secondView,
   renderChange,
 }: AccountsSummaryCardProps) {
   const { t } = useTranslation()
   const money = useMoney()
   const [period, setPeriod] = useState<Period>('1Y')
+  const [view, setView] = useState<'curve' | 'second'>('curve')
 
   const points = useMemo(
     () => (showsCurve && history ? pointsInRange(history, period, now) : null),
@@ -141,7 +148,14 @@ export function AccountsSummaryCard({
           </div>}
         </div>
 
-        {!showsCurve ? null : points == null ? (
+        {showsCurve && secondView && (
+          <SegmentedControl label={label} value={view} onChange={(v) => setView(v as 'curve' | 'second')} layout="fill">
+            <SegmentedControlItem value="curve" label={secondView.curveLabel} />
+            <SegmentedControlItem value="second" label={secondView.label} />
+          </SegmentedControl>
+        )}
+
+        {showsCurve && secondView && view === 'second' ? secondView.render(period) : !showsCurve ? null : points == null ? (
           <Skeleton height={220} />
         ) : points.length < 2 ? (
           <div className="flex h-[220px] items-center justify-center">

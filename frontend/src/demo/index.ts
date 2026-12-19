@@ -62,7 +62,7 @@ import {
 import { mockUpcomingDividends } from './data/dividends'
 import type { CashflowPeriod, CategorizeRequest, GoalMonthEntry, RulePreviewRequest, Transaction } from '@/types/api'
 import {
-  DEMO_CROWDFUNDING_ACCOUNT_ID, demoCrowdfundingLoan, demoCrowdfundingLoans, demoUpcomingInstalments,
+  DEMO_CROWDFUNDING_ACCOUNT_ID, demoCrowdfundingLoan, demoCrowdfundingLoans, demoLoanRepayments, demoUpcomingInstalments,
 } from './data/crowdfunding'
 import { demoLoanSchedule } from './data/loans'
 import { demoPeerLoans } from './data/peer-loans'
@@ -516,6 +516,8 @@ handlers.set(key('GET', '/accounts/:id/positions'), () => [])
 const isCrowdfundingAccount = (id: string) => Number(id) === DEMO_CROWDFUNDING_ACCOUNT_ID
 handlers.set(key('GET', '/accounts/:id/loans'), (_config, { id }) =>
   isCrowdfundingAccount(id) ? demoCrowdfundingLoans() : [])
+handlers.set(key('GET', '/accounts/:id/loans/repayments'), (_config, { id }) =>
+  isCrowdfundingAccount(id) ? demoLoanRepayments() : [])
 // A loan is found by its id alone: the demo has one loans account, and its ids are its own.
 handlers.set(key('GET', '/accounts/:id/loans/:loanId'), (_config, { loanId }) => {
   const loan = demoCrowdfundingLoan(Number(loanId))

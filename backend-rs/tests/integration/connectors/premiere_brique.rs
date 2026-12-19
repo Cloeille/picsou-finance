@@ -3535,3 +3535,41 @@ async fn the_history_carried_over_from_the_accounts_per_loan_gives_way_to_the_re
     assert_eq!(balance_on(&app, LOANS, "2026-12-10").await, Some(d("900")));
     assert_eq!(history(&app, LOANS).await.len(), loans.len() + 1);
 }
+
+#[tokio::test]
+async fn the_repayments_add_up_by_month_of_payment_for_the_owner_only() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let id = account(&app, LOANS).await.unwrap().0;
+    let path = format!("/api/accounts/{id}/loans/repayments");
+    let months: Value = client.get(&path).send().await.json();
+    // Beta paid in October (60 of interest, a penalty of 3), Alpha in November (50 and a bonus of
+    // 5); the scheduled instalments are not repayments.
+    let figures: Vec<(&str, Option<f64>, Option<f64>)> = months
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            (
+                m["month"].as_str().unwrap(),
+                m["capitalEur"].as_f64(),
+                m["gainEur"].as_f64(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        figures,
+        [
+            ("2025-10", Some(500.0), Some(63.0)),
+            ("2025-11", Some(400.0), Some(55.0)),
+        ],
+        "{months}"
+    );
+    let (other, _) = super::support::member(&app, "other-member").await;
+    assert_eq!(other.get(&path).send().await.status, 404);
+}

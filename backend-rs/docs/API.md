@@ -1898,6 +1898,28 @@ overdue; a loan that is not late has no `lateSince` and an `overdueCount` of 0. 
 earliest instalment still to be paid: scheduled from today on, or overdue on a late loan, never a
 zero one.
 
+#### `GET /api/accounts/{id}/loans/repayments`
+
+- **Auth:** Required
+
+What the account's loans paid back, month by month, for the account page's repayments chart:
+the paid instalments added up by the month of their payment (`paidOn`, or `dueOn` when the
+platform gave no payment date), oldest first. Only months with a payment appear, up to the current
+one: a line paid ahead of a due date to come counts in the current month (the server's day). A
+scheduled instalment never counts, nor a paid one with neither date; the answer has no period
+limit (the screen filters it). `gainEur` counts interest, bonus and penalty, as `interestEur`
+does.
+
+**Response `200` — `MonthRepayment[]`:**
+```json
+[
+  { "month": "2025-10", "capitalEur": 500.00, "gainEur": 63.00 },
+  { "month": "2025-11", "capitalEur": 400.00, "gainEur": 55.00 }
+]
+```
+
+**Errors:** `404` for another member's account. Empty for an account with no loan.
+
 #### `GET /api/accounts/{id}/loans/{loanId}`
 
 - **Auth:** Required
