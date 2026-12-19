@@ -37,7 +37,8 @@ confirmation. Employee savings (`cmes-auth`) has a separate session and still us
   captioned "Liste des comptes liés à la catégorie : …". "Comptes courants" rows are `CHECKING`;
   "Livrets et comptes d'épargne" rows are typed from their label (Livret A, LDDS, LEP, Livret Jeune,
   PEL, CEL, else `SAVINGS`). Product labels ignore accents and typographic apostrophes. Category
-  names accept straight and typographic apostrophes. Tables
+  names accept straight and typographic apostrophes, including `&rsquor;`. Grouped balances
+  accept named spaces such as `&numsp;`, `&NonBreakingSpace;` and `&hairsp;`. Tables
   outside these categories are skipped only when their rows contain no account-number markers
   or balance data. A product title alone, such as "Vos contrats et nos offres", can be a
   contract or offer link without a balance, including when accompanied by an empty `ei_sdsf_solde` cell.

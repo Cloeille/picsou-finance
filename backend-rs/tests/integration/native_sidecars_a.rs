@@ -1857,6 +1857,24 @@ fn cic_accounts_parser_matches_python_security_and_edge_cases() {
 }
 
 #[test]
+fn cic_named_spaces_and_apostrophes_preserve_the_account_listing() {
+    let page = cic_accounts_page();
+    let expected = cic::parse_accounts_listing(&page).unwrap();
+    for space in ["&numsp;", "&NonBreakingSpace;", "&hairsp;"] {
+        let variant = page.replace("&nbsp;", space);
+        assert_ne!(variant, page);
+        assert_eq!(
+            cic::parse_accounts_listing(&variant).unwrap(),
+            expected,
+            "{space}"
+        );
+    }
+    let variant = page.replace("&#39;", "&rsquor;");
+    assert_ne!(variant, page);
+    assert_eq!(cic::parse_accounts_listing(&variant).unwrap(), expected);
+}
+
+#[test]
 fn cic_only_reports_savings_as_read_after_parsing_a_complete_table() {
     let checking = cic_accounts_table(
         "Comptes courants",
