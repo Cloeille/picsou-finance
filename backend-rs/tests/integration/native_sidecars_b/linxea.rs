@@ -908,6 +908,8 @@ async fn noisy_run() {
 async fn logs_never_hold_a_secret_an_identifier_or_an_amount() {
     let writer = CaptureWriter::default();
     let subscriber = tracing_subscriber::fmt()
+        // A timestamp can contain a forbidden amount such as "1000" in its fractional seconds.
+        .without_time()
         .with_max_level(tracing::Level::DEBUG)
         .with_ansi(false)
         .with_writer(writer.clone())
