@@ -529,28 +529,32 @@ async fn relogin_and_fetch(
     }
 }
 
-/// Polls the relogin attempt every few seconds until it ends or the wait is spent; a spent wait
-/// cancels the attempt so its browser does not linger.
+/// Polls the relogin attempt every few seconds until it ends or the wait is spent. Each status
+/// read gets only the time left, so the sync never stays RUNNING past RELOGIN_TIMEOUT. A spent wait
+/// cancels the attempt in the background, so its browser does not linger and the cancel does not
+/// extend the wait either.
 async fn await_relogin(state: &AppState, process_id: &str) -> Relogin {
     let deadline = tokio::time::Instant::now() + RELOGIN_TIMEOUT;
     loop {
-        match relogin_status(state, process_id).await {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match relogin_status(state, process_id, left.min(WEBVIEW_TIMEOUT)).await {
             Relogin::Pending => {}
             ended => return ended,
         }
         if tokio::time::Instant::now() + RELOGIN_POLL > deadline {
-            cancel_bridge_webview(state, process_id).await;
+            let (state, process_id) = (state.clone(), process_id.to_owned());
+            tokio::spawn(async move { cancel_bridge_webview(&state, &process_id).await });
             return Relogin::Pending;
         }
         tokio::time::sleep(RELOGIN_POLL).await;
     }
 }
 
-async fn relogin_status(state: &AppState, process_id: &str) -> Relogin {
+async fn relogin_status(state: &AppState, process_id: &str, timeout: Duration) -> Relogin {
     let http = SidecarHttp::new(state, BANK.service_name(), BANK.label());
     let path = format!("/remote/status/{process_id}");
     let Ok(raw) = http
-        .send::<()>(http::Method::GET, &path, None, WEBVIEW_TIMEOUT)
+        .send::<()>(http::Method::GET, &path, None, timeout)
         .await
     else {
         return Relogin::Pending;
