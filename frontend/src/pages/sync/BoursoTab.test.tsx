@@ -28,14 +28,14 @@ const DISCONNECTED = {
   lastSyncError: null,
 }
 
-function renderTab() {
+function renderTab(onConnected?: () => void) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
-  render(<BoursoTab />, { wrapper: Wrapper })
+  render(<BoursoTab onConnected={onConnected} />, { wrapper: Wrapper })
 }
 
 async function signIn(customerId = '12345678', password = '123456') {
@@ -69,9 +69,64 @@ describe('BoursoTab', () => {
     await signIn()
 
     expect(await screen.findByText('sync.bourso.appValidationPrompt')).toBeInTheDocument()
+    expect(screen.queryByText('sync.bourso.browserPair.open')).not.toBeInTheDocument()
     await vi.waitFor(() =>
       expect(apiPost).toHaveBeenCalledWith('/bourso/auth/complete', { processId: 'p1' }),
     )
+  })
+
+  it('explains how to use the local browser for proximity checks when it is available', async () => {
+    apiGet.mockImplementation(async (url: string) => ({
+      data: url.endsWith('/availability') ? { available: true } : DISCONNECTED,
+    }))
+    apiPost.mockResolvedValueOnce({ data: { processId: 'p1', mfaRequired: true, mfaType: 'APP_PUSH' } })
+      .mockReturnValueOnce(new Promise(() => {}))
+    renderTab()
+    await signIn()
+    expect(await screen.findByText('sync.bourso.browserPair.pushHint')).toBeInTheDocument()
+  })
+
+  it.each([false, true])('pairs the local assistant and waits for import (active=%s)', async (isActive) => {
+    const queued = { ...DISCONNECTED, isActive: true, syncStatus: 'QUEUED' }
+    let remoteStatus = { ...DISCONNECTED, isActive }
+    apiGet.mockImplementation(async (url: string) => ({
+      data: url.endsWith('/availability') ? { available: true } : remoteStatus,
+    }))
+    apiPost.mockImplementation(async () => {
+      remoteStatus = queued
+      return { data: queued }
+    })
+    const onConnected = vi.fn()
+    renderTab(onConnected)
+    fireEvent.click(await screen.findByText('sync.bourso.browserPair.open'))
+    const input = screen.getByLabelText('sync.bourso.browserPair.code')
+    fireEvent.change(input, { target: { value: '123456' } })
+    fireEvent.click(screen.getByText('sync.bourso.browserPair.submit'))
+    expect(apiPost).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: 'A0123456789B01234567' } })
+    fireEvent.click(screen.getByText('sync.bourso.browserPair.submit'))
+    expect(await screen.findByText('sync.bourso.queued')).toBeInTheDocument()
+    expect(apiPost).toHaveBeenCalledTimes(1)
+    expect(apiPost).toHaveBeenCalledWith('/bourso/browser-pair', { pairingCode: 'A0123456789B01234567' }, expect.anything())
+    expect(screen.queryByLabelText('sync.bourso.browserPair.code')).not.toBeInTheDocument()
+    expect(onConnected).not.toHaveBeenCalled()
+    remoteStatus = { ...queued, syncStatus: 'SUCCESS' }
+    await vi.waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1), { timeout: 4_000 })
+  })
+
+  it('clears a rejected pairing code and keeps it out of the error message', async () => {
+    apiGet.mockImplementation(async (url: string) => ({
+      data: url.endsWith('/availability') ? { available: true } : DISCONNECTED,
+    }))
+    const code = 'A0123456789B01234567'
+    apiPost.mockRejectedValueOnce({ response: { status: 422, data: { detail: code } } })
+    renderTab()
+    fireEvent.click(await screen.findByText('sync.bourso.browserPair.open'))
+    fireEvent.change(screen.getByLabelText('sync.bourso.browserPair.code'), { target: { value: code } })
+    fireEvent.click(screen.getByText('sync.bourso.browserPair.submit'))
+    expect(await screen.findByText('sync.bourso.browserPair.error')).toBeInTheDocument()
+    expect(screen.getByLabelText('sync.bourso.browserPair.code')).toHaveValue('')
+    expect(screen.queryByText(code)).not.toBeInTheDocument()
   })
 
   it('lists what the last sync skipped: each PER on its own line, other banks as a count', async () => {

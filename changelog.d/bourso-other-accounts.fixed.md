@@ -1,0 +1,3 @@
+- **BoursoBank sync reads the other-accounts list (#346).** Current accounts and livrets listed there sync with their balances and transaction history.
+- **BoursoBank sync recognizes renewed security validation.** Picsou starts mobile approval during sign-in and offers reconnection when an existing session requires validation again.
+- **BoursoBank proximity checks on a local computer.** A self-hosted installation can pair a visible bank browser with Picsou so the account holder can scan the bank's QR code and import accounts.

@@ -444,6 +444,45 @@ fn dashboard_with_per() -> String {
     dashboard_with_card(&card)
 }
 
+fn other_accounts_dashboard() -> String {
+    let card = |path: &str, name: &str, bank: &str, attached_products: &str| {
+        format!(
+            r#"<li><a href="{path}" aria-label="Solde : 10,00 €">
+                <span class="c-info-box__account-label">{name}</span>
+                <span class="c-info-box__account-sub-label">{bank}</span>
+                {attached_products}
+            </a></li>"#
+        )
+    };
+    format!(
+        r#"<ul data-summary-others class="c-info-box">{}{}{}{}</ul>"#,
+        card(
+            &format!("/compte/cav/{}/", "1".repeat(32)),
+            "Compte courant",
+            "BoursoBank",
+            "<ul><li>Carte</li></ul>",
+        ),
+        card(
+            &format!("/compte/epargne/livret-a/{}/", "2".repeat(32)),
+            "Livret A",
+            "BoursoBank",
+            "",
+        ),
+        card(
+            &format!("/compte/epargne/ldd/{}/", "3".repeat(32)),
+            "LDD",
+            "BoursoBank",
+            "",
+        ),
+        card(
+            &format!("/budget/compte/{}/", "4".repeat(32)),
+            "Compte externe",
+            "CIC",
+            "",
+        ),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn li_row(
     label: &str,
@@ -882,6 +921,39 @@ fn amounts_account_types_and_dashboard_parsing() {
     // Only third-party fails incomplete.
     let foreign = DASHBOARD_HTML.replace("BoursoBank", "Crédit Mutuel");
     assert_eq!(parse_dashboard(&foreign).unwrap_err().code, INCOMPLETE);
+}
+
+#[test]
+fn other_account_lists_keep_the_types_and_paths_of_bank_accounts() {
+    // The checking card contains a nested list followed by more accounts.
+    let (accounts, third_party) = parse_dashboard(&other_accounts_dashboard()).unwrap();
+    assert_eq!(third_party, 1);
+    assert_eq!(
+        accounts
+            .iter()
+            .map(|a| (a.kind, a.section))
+            .collect::<Vec<_>>(),
+        [
+            (AccountKind::Checking, "banking"),
+            (AccountKind::LivretA, "savings"),
+            (AccountKind::Ldds, "savings"),
+        ]
+    );
+    assert_eq!(accounts[0].href, format!("/compte/cav/{}/", "1".repeat(32)));
+    assert_eq!(
+        accounts[1].href,
+        format!("/compte/epargne/livret-a/{}/", "2".repeat(32))
+    );
+    assert_eq!(
+        accounts[2].href,
+        format!("/compte/epargne/ldd/{}/", "3".repeat(32))
+    );
+}
+
+#[test]
+fn an_unknown_boursobank_product_in_other_accounts_fails_the_sync() {
+    let html = other_accounts_dashboard().replacen("/compte/cav/", "/compte/unknown/", 1);
+    assert_eq!(parse_dashboard(&html).unwrap_err().code, FORMAT_CHANGED);
 }
 
 // ─── Trading Summary & Single Fund Tests ────────────────────────────────────
@@ -1990,11 +2062,9 @@ async fn initiate_without_mfa_and_with_app_push_mfa_end_to_end() {
     assert!(state.contains("brsxds_x"));
     assert!(state.contains("__brs_mit"));
 
-    // 2. Login requiring APP_PUSH MFA + poll + complete.
+    // 2. The home page looks signed in, but the dashboard requires app validation.
     let mfa_server = MockServer::start().await;
     let mfa_api = format!("{}/services/api/v1.7", mfa_server.uri());
-    let home_step = Arc::new(AtomicUsize::new(0));
-    let home_step_c = home_step.clone();
 
     Mock::given(method("GET"))
         .and(path("/connexion/"))
@@ -2019,17 +2089,14 @@ async fn initiate_without_mfa_and_with_app_push_mfa_end_to_end() {
         .respond_with(ResponseTemplate::new(302).insert_header("Location", "/securisation"))
         .mount(&mfa_server)
         .await;
-    let mfa_api_c = mfa_api.clone();
     Mock::given(method("GET"))
         .and(path("/"))
-        .respond_with(move |_req: &Request| {
-            if home_step_c.fetch_add(1, Ordering::SeqCst) == 0 {
-                ResponseTemplate::new(200)
-                    .set_body_string(r#"<html><a href="/securisation">Valider</a></html>"#)
-            } else {
-                ResponseTemplate::new(200).set_body_string(home_html(&mfa_api_c))
-            }
-        })
+        .respond_with(ResponseTemplate::new(200).set_body_string(home_html(&mfa_api)))
+        .mount(&mfa_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/dashboard/liste-comptes"))
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", "/securisation"))
         .mount(&mfa_server)
         .await;
     Mock::given(method("GET"))
@@ -2112,6 +2179,21 @@ async fn initiate_without_mfa_and_with_app_push_mfa_end_to_end() {
             .contains("mfa-jwt")
     );
     assert_eq!(bourso_mfa.pending_len().await, 0);
+    let error = bourso_mfa
+        .call(
+            Method::POST,
+            "/accounts",
+            Some(json!({ "sessionState": completed["sessionState"] })),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        (
+            StatusCode::PRECONDITION_REQUIRED,
+            "SESSION_EXPIRED".to_owned()
+        )
+    );
 }
 
 #[tokio::test]

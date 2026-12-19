@@ -623,8 +623,28 @@ def notice_dismiss_link(page: str) -> str | None:
     return None
 
 
-async def _get_dashboard(client: httpx.AsyncClient) -> httpx.Response:
+def _dashboard_requires_validation(response: httpx.Response) -> bool:
+    if not response.is_redirect:
+        return False
+    try:
+        origin = urlsplit(BASE_URL)
+        target = urlsplit(urljoin(str(response.url), response.headers.get("location", "")))
+    except ValueError:
+        return False
+    return (target.scheme, target.netloc) == (origin.scheme, origin.netloc) and (
+        target.path == SECURISATION_PATH or target.path.startswith(f"{SECURISATION_PATH}/")
+    )
+
+
+async def _request_dashboard(client: httpx.AsyncClient) -> httpx.Response:
     return await client.get(ACCOUNTS_PATH, headers={"X-Requested-With": "XMLHttpRequest"})
+
+
+async def _get_dashboard(client: httpx.AsyncClient) -> httpx.Response:
+    response = await _request_dashboard(client)
+    if _dashboard_requires_validation(response):
+        raise HTTPException(status_code=428, detail="SESSION_EXPIRED")
+    return response
 
 
 async def _dismiss_profile_notice(client: httpx.AsyncClient, response: httpx.Response) -> httpx.Response:
@@ -901,14 +921,14 @@ async def initiate(req: InitiateRequest) -> dict:
         home = await _home(client)
 
         if _LOGGED_IN_MARKER in home:
-            return {
-                "processId": None,
-                "mfaRequired": False,
-                "mfaType": None,
-                "sessionState": serialize_cookies(client),
-            }
-
-        if SECURISATION_PATH not in home:
+            if not _dashboard_requires_validation(await _request_dashboard(client)):
+                return {
+                    "processId": None,
+                    "mfaRequired": False,
+                    "mfaType": None,
+                    "sessionState": serialize_cookies(client),
+                }
+        elif SECURISATION_PATH not in home:
             if is_fraud_education_page(home):
                 # The password was accepted (login POST 302) but BoursoBank
                 # wants the account holder to acknowledge its fraud-prevention

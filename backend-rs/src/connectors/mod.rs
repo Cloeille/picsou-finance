@@ -74,6 +74,8 @@ pub struct Connectors {
     pub trade_republic: trade_republic::Runtime,
     /// Native in-process sidecar implementations (dispatched when a bank URL is `native://...`).
     pub native: NativeSidecars,
+    /// Direct transport for a locally paired browser. Never follows redirects or uses a proxy.
+    bourso_browser: Option<sidecar::SidecarClient>,
 }
 
 impl Connectors {
@@ -89,8 +91,33 @@ impl Connectors {
             let base = sidecar::base_url::validate(name, url).map_err(anyhow::Error::msg)?;
             bases.insert(*service, base);
         }
+        let bourso_browser = if config.bourso_local_browser
+            && let Some(base) = config
+                .bourso_local_browser_url
+                .as_deref()
+                .and_then(bourso::local_browser_origin)
+            && let Some(key) = config.bourso_local_browser_key.as_deref()
+        {
+            if let Some(normal) = bases.get(SidecarBank::Bourso.service_name()) {
+                anyhow::ensure!(
+                    !bourso::shares_browser_listener(normal, &base),
+                    "The local BoursoBank browser and the ordinary BoursoBank sidecar require different listeners"
+                );
+            }
+            anyhow::ensure!(
+                config.sidecar_api_key.as_deref() != Some(key),
+                "The local BoursoBank browser requires its own key"
+            );
+            Some(sidecar::SidecarClient::for_local_bourso_browser(
+                base.as_str(),
+                key,
+            )?)
+        } else {
+            None
+        };
         Ok(Self {
             bases,
+            bourso_browser,
             api_key: config.sidecar_api_key.clone(),
             jobs: Jobs::default(),
             seams: Seams::new(db),

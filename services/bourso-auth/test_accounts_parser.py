@@ -188,6 +188,24 @@ def insurance_panel(marker, card_id, name, balance):
 </div>"""
 
 
+def other_accounts_dashboard():
+    def card(path, name, bank="BoursoBank", attached_products=""):
+        return f'''<li><a href="{path}" aria-label="Solde : 10,00 €">
+            <span class="c-info-box__account-label">{name}</span>
+            <span class="c-info-box__account-sub-label">{bank}</span>
+            {attached_products}
+        </a></li>'''
+
+    return (
+        '<ul data-summary-others class="c-info-box">'
+        + card(f"/compte/cav/{'1' * 32}/", "Compte courant", attached_products="<ul><li>Carte</li></ul>")
+        + card(f"/compte/epargne/livret-a/{'2' * 32}/", "Livret A")
+        + card(f"/compte/epargne/ldd/{'3' * 32}/", "LDD")
+        + card(f"/budget/compte/{'4' * 32}/", "Compte externe", bank="CIC")
+        + "</ul>"
+    )
+
+
 class DashboardTest(unittest.TestCase):
     def test_parses_a_real_dashboard(self):
         accounts, third_party = parse_dashboard(DASHBOARD_HTML)
@@ -295,6 +313,25 @@ class DashboardTest(unittest.TestCase):
             ],
         )
         self.assertEqual(third_party, 2)
+
+    def test_other_account_lists_keep_the_types_and_paths_of_bank_accounts(self):
+        # The checking card contains a nested list for its attached products.
+        # The other accounts after it must still be read and classified.
+        accounts, third_party = parse_dashboard(other_accounts_dashboard())
+        self.assertEqual(third_party, 1)
+        self.assertEqual(
+            [(account["type"], account["section"]) for account in accounts],
+            [("CHECKING", "banking"), ("LIVRET_A", "savings"), ("LDDS", "savings")],
+        )
+        self.assertEqual(accounts[0]["href"], f"/compte/cav/{'1' * 32}/")
+        self.assertEqual(accounts[1]["href"], f"/compte/epargne/livret-a/{'2' * 32}/")
+        self.assertEqual(accounts[2]["href"], f"/compte/epargne/ldd/{'3' * 32}/")
+
+    def test_an_unknown_boursobank_product_in_other_accounts_fails_the_sync(self):
+        html = other_accounts_dashboard().replace("/compte/cav/", "/compte/unknown/", 1)
+        with self.assertRaises(AccountsFormatError) as raised:
+            parse_dashboard(html)
+        self.assertEqual(raised.exception.code, FORMAT_CHANGED)
 
     def test_a_section_with_an_unknown_marker_still_fails_the_sync(self):
         html = DASHBOARD_HTML + insurance_panel(

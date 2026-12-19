@@ -46,6 +46,7 @@ const VALIDATION_TIMEOUT: Duration = Duration::from_secs(150);
 /// One home fetch, one dashboard fetch, and one trading call per securities account.
 const ACCOUNTS_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_SKIPPED: usize = 100;
+const LOCAL_BROWSER_PREFIX: &str = "local-browser-v1:";
 /// How long the credentials typed at /initiate wait for the app push to be approved.
 const PENDING_TTL: TimeDelta = TimeDelta::seconds(600);
 
@@ -210,11 +211,21 @@ impl SyncStrategy for Strategy {
             .read_snapshot(state, || fetch_accounts(state, &job.plain_state))
             .await
         {
-            Ok(fetched) => fetched,
-            Err(JobError::Sync(e)) if code_of(&e) == SidecarErrorCode::SessionExpired => {
-                reauthenticate_and_fetch(state, job).await?
+            Err(JobError::Sync(e))
+                if code_of(&e) == SidecarErrorCode::SessionExpired
+                    && !job.plain_state.starts_with(LOCAL_BROWSER_PREFIX) =>
+            {
+                reauthenticate_and_fetch(state, job).await
             }
-            Err(e) => return Err(e),
+            result => result,
+        };
+        let fetched = match fetched {
+            Err(JobError::Sync(ref e))
+                if e.code() == Some(SidecarErrorCode::ActionRequired.as_str()) =>
+            {
+                return Err(expired("BoursoBank requires interactive validation").into());
+            }
+            result => result?,
         };
         Ok(prepare_accounts(state, fetched).await?)
     }
@@ -303,7 +314,16 @@ async fn sidecar_initiate(
 }
 
 async fn fetch_accounts(state: &AppState, session_state: &str) -> Result<Fetched, SyncError> {
-    let client = client(state);
+    let local = session_state.starts_with(LOCAL_BROWSER_PREFIX);
+    let client = if local {
+        state
+            .connectors
+            .bourso_browser
+            .clone()
+            .ok_or_else(|| expired("Local BoursoBank browser is unavailable"))?
+    } else {
+        client(state)
+    };
     let message = "Could not fetch BoursoBank accounts";
     let response = client
         .post_raw(
@@ -312,8 +332,28 @@ async fn fetch_accounts(state: &AppState, session_state: &str) -> Result<Fetched
             ACCOUNTS_TIMEOUT,
         )
         .await
-        .map_err(|e| client.map_call_error(message, e))?;
+        .map_err(|e| match e {
+            crate::connectors::sidecar::CallError::Unreachable if local => {
+                expired("Local BoursoBank browser was closed")
+            }
+            other => client.map_call_error(message, other),
+        })?;
     if !response.is_success() {
+        if local
+            && matches!(
+                response.status,
+                http::StatusCode::UNAUTHORIZED | http::StatusCode::PRECONDITION_REQUIRED
+            )
+        {
+            return Err(expired("Local BoursoBank browser requires reconnection"));
+        }
+        // A step-up challenge needs a user present. Keep the existing renewal path
+        // for regular 401 expirations, but never start an unattended push for this.
+        if response.status == http::StatusCode::PRECONDITION_REQUIRED
+            && client.response_code(&response) == Some(SidecarErrorCode::SessionExpired)
+        {
+            return Err(error(SidecarErrorCode::ActionRequired, message));
+        }
         return Err(client.map_status(message, &response, None));
     }
     Ok(match client.decode::<AccountsAnswer>(message, &response)? {
@@ -329,6 +369,42 @@ async fn fetch_accounts(state: &AppState, session_state: &str) -> Result<Fetched
     })
 }
 
+pub(super) async fn pair_browser(
+    state: &AppState,
+    companion: &SidecarClient,
+    code: &str,
+    member_id: i64,
+) -> AppResult<SessionStatusResponse> {
+    let message = "Could not pair with the local BoursoBank browser";
+    let response = companion
+        .post_raw("/browser-pair", &json!({"pairingCode": code}), AUTH_TIMEOUT)
+        .await
+        .map_err(|e| companion.map_call_error(message, e))?;
+    if !response.is_success() {
+        let code = match response.status {
+            http::StatusCode::UNAUTHORIZED => SidecarErrorCode::InvalidCredentials,
+            http::StatusCode::CONFLICT => SidecarErrorCode::AuthAttemptExpired,
+            http::StatusCode::GONE => SidecarErrorCode::AuthAttemptExpired,
+            _ => SidecarErrorCode::UpstreamUnavailable,
+        };
+        return Err(error(code, message).into());
+    }
+    let handle = response
+        .json::<SidecarSessionState>()
+        .ok()
+        .and_then(|r| r.session_state)
+        .filter(|s| {
+            s.strip_prefix(LOCAL_BROWSER_PREFIX).is_some_and(|token| {
+                (32..=128).contains(&token.len())
+                    && token
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            })
+        })
+        .ok_or_else(|| invalid("Local BoursoBank browser did not return a valid session"))?;
+    store_session_and_queue(state, handle, member_id, None).await
+}
+
 pub async fn initiate_auth(
     state: &AppState,
     customer_id: &str,
@@ -339,7 +415,7 @@ pub async fn initiate_auth(
     if !result.mfa_required {
         let session_state = result
             .session_state
-            .filter(|s| !s.trim().is_empty())
+            .filter(|s| is_regular_session(s))
             .ok_or_else(|| {
                 error(
                     SidecarErrorCode::InvalidData,
@@ -406,7 +482,7 @@ pub async fn complete_auth(
     }
     let plain_state = response
         .session_state
-        .filter(|s| !s.trim().is_empty())
+        .filter(|s| is_regular_session(s))
         .ok_or_else(|| {
             error(
                 SidecarErrorCode::InvalidData,
@@ -558,6 +634,10 @@ fn expired(message: &str) -> SyncError {
     error(SidecarErrorCode::SessionExpired, message)
 }
 
+fn is_regular_session(value: &str) -> bool {
+    !value.trim().is_empty() && !value.starts_with(LOCAL_BROWSER_PREFIX)
+}
+
 /// The stored session expired: logs in again with the stored credentials, once, and fetches with
 /// the fresh session. A login that asks for the app push cannot run unattended.
 async fn reauthenticate_and_fetch(state: &AppState, job: &SyncJob) -> JobResult<Fetched> {
@@ -594,7 +674,7 @@ async fn reauthenticate_and_fetch(state: &AppState, job: &SyncJob) -> JobResult<
     }
     let new_state = result
         .session_state
-        .filter(|s| !s.trim().is_empty())
+        .filter(|s| is_regular_session(s))
         .ok_or_else(|| {
             error(
                 SidecarErrorCode::InvalidData,

@@ -14,6 +14,267 @@ use super::support::{
 const URL: &str = "BOURSO_AUTH_URL";
 const BANK: SidecarBank = SidecarBank::Bourso;
 const IBAN: &str = "FR7630006000011234567890189";
+const PAIR: &str = "/api/bourso/browser-pair";
+const AVAILABLE: &str = "/api/bourso/browser-pair/availability";
+const LOCAL_HANDLE: &str = "local-browser-v1:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+
+async fn local_browser_app(sidecar: &MockServer) -> TestApp {
+    TestApp::builder()
+        .with_admin()
+        .env(URL, "native://bourso-auth")
+        .env("BOURSO_LOCAL_BROWSER", "true")
+        .env("BOURSO_LOCAL_BROWSER_URL", sidecar.uri())
+        .env("BOURSO_LOCAL_BROWSER_KEY", "synthetic-companion-key")
+        .env("APP_SIDECAR_API_KEY", "different-sidecar-key")
+        .spawn()
+        .await
+}
+
+#[tokio::test]
+async fn browser_pair_exchanges_once_and_replaces_only_the_callers_session_and_password() {
+    let sidecar = MockServer::start().await;
+    let code = json!({ "pairingCode": "AbCDef012345" });
+    Mock::given(method("POST"))
+        .and(path("/browser-pair"))
+        .and(body_json(&code))
+        .and(wiremock::matchers::header(
+            "X-Picsou-Sidecar-Key",
+            "synthetic-companion-key",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "sessionState": LOCAL_HANDLE })),
+        )
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(body_json(json!({ "sessionState": LOCAL_HANDLE })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([checking("15")])))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    let app = local_browser_app(&sidecar).await;
+    let (client, id) = admin(&app).await;
+    let (other, other_id) = member(&app, "second").await;
+    store_session(&app, BANK, id, "old-session").await;
+    let old_creds = app
+        .state
+        .crypto
+        .encrypt(r#"{"customerId":"synthetic","password":"old"}"#)
+        .unwrap();
+    picsou::db::query("UPDATE sidecar_session SET encrypted_credentials = $1 WHERE member_id = $2")
+        .bind(old_creds)
+        .bind(id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    assert_eq!(app.client().get(AVAILABLE).send().await.status, 401);
+    assert_eq!(app.client().post(PAIR).json(&code).send().await.status, 401);
+    assert_eq!(
+        client.get(AVAILABLE).send().await.json(),
+        json!({ "available": true })
+    );
+    let response = client.post(PAIR).json(&code).send().await;
+    assert_eq!(response.status, 200);
+    assert!(!response.text().contains(LOCAL_HANDLE));
+    assert_eq!(response.json()["syncStatus"], "QUEUED");
+    settle(&app).await;
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+    let stored = session_of(&app, BANK, id).await.unwrap();
+    assert!(stored.encrypted_credentials.is_none());
+    assert_eq!(
+        app.state.crypto.decrypt(&stored.session_state).unwrap(),
+        LOCAL_HANDLE
+    );
+    fail(
+        &sidecar,
+        "/browser-pair",
+        401,
+        json!({ "detail": "INVALID_CREDENTIALS" }),
+    )
+    .await;
+    let replay = other.post(PAIR).json(&code).send().await;
+    assert_eq!(replay.json()["code"], "INVALID_CREDENTIALS");
+    assert!(session_of(&app, BANK, other_id).await.is_none());
+}
+
+#[tokio::test]
+async fn browser_pair_requires_opt_in_even_for_an_existing_handle() {
+    let sidecar = MockServer::start().await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env(URL, "native://bourso-auth")
+        .env("BOURSO_LOCAL_BROWSER_URL", sidecar.uri())
+        .env("BOURSO_LOCAL_BROWSER_KEY", "synthetic-companion-key")
+        .spawn()
+        .await;
+    let (client, id) = admin(&app).await;
+    assert_eq!(
+        client.get(AVAILABLE).send().await.json(),
+        json!({ "available": false })
+    );
+    let disabled = client
+        .post(PAIR)
+        .json(&json!({"pairingCode":"AbCDef012345"}))
+        .send()
+        .await;
+    assert_eq!(disabled.status, 404);
+    store_session(&app, BANK, id, LOCAL_HANDLE).await;
+    assert_eq!(client.post("/api/bourso/sync").send().await.status, 202);
+    settle(&app).await;
+    assert_eq!(status(&client).await["lastSyncError"], "SESSION_EXPIRED");
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+#[should_panic(expected = "require different listeners")]
+async fn browser_pair_rejects_an_ordinary_sidecar_using_the_same_localhost_port() {
+    TestApp::builder()
+        .with_admin()
+        .env(URL, "http://localhost:57154")
+        .env("BOURSO_LOCAL_BROWSER", "true")
+        .env("BOURSO_LOCAL_BROWSER_URL", "http://127.0.0.1:57154")
+        .env("BOURSO_LOCAL_BROWSER_KEY", "synthetic-companion-key")
+        .spawn()
+        .await;
+}
+
+#[tokio::test]
+async fn browser_pair_requires_a_literal_loopback_helper_with_its_own_key() {
+    for (url, key) in [
+        ("https://example.test", "some-key"),
+        ("http://localhost:8001", "some-key"),
+        ("http://127.0.0.1:8001", ""),
+    ] {
+        let app = TestApp::builder()
+            .with_admin()
+            .env("BOURSO_LOCAL_BROWSER", "true")
+            .env("BOURSO_LOCAL_BROWSER_URL", url)
+            .env("BOURSO_LOCAL_BROWSER_KEY", key)
+            .spawn()
+            .await;
+        let (client, _) = admin(&app).await;
+        assert_eq!(
+            client.get(AVAILABLE).send().await.json(),
+            json!({"available": false})
+        );
+    }
+}
+
+#[tokio::test]
+async fn browser_pair_preserves_ordinary_login_and_never_uses_its_credentials_or_sidecar_for_a_closed_browser()
+ {
+    let ordinary = MockServer::start().await;
+    let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed = reserved.local_addr().unwrap();
+    drop(reserved);
+    let app = TestApp::builder()
+        .with_admin()
+        .env(URL, ordinary.uri())
+        .env("BOURSO_LOCAL_BROWSER", "true")
+        .env("BOURSO_LOCAL_BROWSER_URL", format!("http://{closed}"))
+        .env("BOURSO_LOCAL_BROWSER_KEY", "synthetic-companion-key")
+        .env("APP_SIDECAR_API_KEY", "ordinary-key")
+        .spawn()
+        .await;
+    let (client, id) = admin(&app).await;
+    store_session(&app, BANK, id, LOCAL_HANDLE).await;
+    assert_eq!(client.post("/api/bourso/sync").send().await.status, 202);
+    settle(&app).await;
+    assert_eq!(status(&client).await["lastSyncError"], "SESSION_EXPIRED");
+    assert!(ordinary.received_requests().await.unwrap().is_empty());
+    Mock::given(method("POST"))
+        .and(path("/initiate"))
+        .and(wiremock::matchers::header(
+            "X-Picsou-Sidecar-Key",
+            "ordinary-key",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"mfaRequired":false,"sessionState":"normal-cookie-state"})),
+        )
+        .expect(1)
+        .mount(&ordinary)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(body_json(json!({"sessionState":"normal-cookie-state"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([checking("10")])))
+        .expect(1)
+        .mount(&ordinary)
+        .await;
+    let response = client
+        .post("/api/bourso/auth/initiate")
+        .json(&json!({"customerId":"1234","password":"4321"}))
+        .send()
+        .await;
+    assert_eq!(response.status, 200);
+    settle(&app).await;
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+}
+
+#[tokio::test]
+async fn local_browser_expiry_never_starts_a_password_login() {
+    for http_status in [401, 428] {
+        let sidecar = MockServer::start().await;
+        fail(
+            &sidecar,
+            "/accounts",
+            http_status,
+            json!({ "detail": "SESSION_EXPIRED" }),
+        )
+        .await;
+        let app = local_browser_app(&sidecar).await;
+        let (client, id) = admin(&app).await;
+        store_session(&app, BANK, id, LOCAL_HANDLE).await;
+        let old_creds = app
+            .state
+            .crypto
+            .encrypt(r#"{"customerId":"synthetic","password":"old"}"#)
+            .unwrap();
+        picsou::db::query(
+            "UPDATE sidecar_session SET encrypted_credentials = $1 WHERE member_id = $2",
+        )
+        .bind(old_creds)
+        .bind(id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+        assert_eq!(client.post("/api/bourso/sync").send().await.status, 202);
+        settle(&app).await;
+        assert_eq!(status(&client).await["lastSyncError"], "SESSION_EXPIRED");
+        let requests = sidecar.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].url.path(), "/accounts");
+    }
+}
+
+#[tokio::test]
+async fn browser_pair_never_follows_a_sidecar_redirect() {
+    let sidecar = MockServer::start().await;
+    let other_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/browser-pair"))
+        .respond_with(
+            ResponseTemplate::new(307).insert_header("Location", other_server.uri().as_str()),
+        )
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    let app = local_browser_app(&sidecar).await;
+    let (client, id) = admin(&app).await;
+    let response = client
+        .post(PAIR)
+        .json(&json!({"pairingCode":"AbCDef012345"}))
+        .send()
+        .await;
+    assert_eq!(response.json()["code"], "UPSTREAM_UNAVAILABLE");
+    assert!(other_server.received_requests().await.unwrap().is_empty());
+    assert!(session_of(&app, BANK, id).await.is_none());
+}
 
 /// external id, type, provider, cash balance, color, IBAN.
 type AccountRow = (
@@ -1036,6 +1297,36 @@ async fn an_expired_session_logs_in_again_once_and_keeps_the_fresh_state() {
         "fresh-state"
     );
     assert_eq!(count(&app, "SELECT count(*) FROM account").await, 1);
+}
+
+#[tokio::test]
+async fn a_dashboard_security_challenge_waits_for_interactive_reconnection() {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(body_json(json!({ "sessionState": "old-state" })))
+        .respond_with(
+            ResponseTemplate::new(428).set_body_json(json!({ "detail": "SESSION_EXPIRED" })),
+        )
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session_with_credentials(&app, member_id).await;
+
+    client.post("/api/bourso/sync").send().await;
+    settle(&app).await;
+
+    let after = status(&client).await;
+    assert_eq!(after["isActive"], false);
+    assert_eq!(after["lastSyncError"], "SESSION_EXPIRED");
+    let calls = sidecar.received_requests().await.unwrap();
+    assert!(
+        calls
+            .iter()
+            .all(|request| request.url.path() != "/initiate")
+    );
 }
 
 #[tokio::test]

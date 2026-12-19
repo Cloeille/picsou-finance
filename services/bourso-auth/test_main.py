@@ -17,6 +17,7 @@ from unittest import mock
 import httpx
 from fastapi import HTTPException
 
+import main
 from accounts_parser import AccountsFormatError
 from fixtures import DASHBOARD_HTML, MOVEMENTS_HTML, PER_HTML, PER_ID, RIB_HTML, dashboard_with_per
 from main import (
@@ -233,6 +234,47 @@ class CookieStateTest(unittest.TestCase):
 
 
 class CollectAccountsTest(unittest.IsolatedAsyncioTestCase):
+    def test_only_the_banks_security_redirect_requires_validation(self):
+        request = httpx.Request("GET", f"{BASE_URL}/dashboard/liste-comptes")
+        for location, expected in (
+            ("/securisation/validation", True),
+            ("https://example.invalid/securisation", False),
+            ("securisation", False),
+            ("/securisation-inconnue", False),
+        ):
+            with self.subTest(location=location):
+                response = httpx.Response(302, headers={"Location": location}, request=request)
+                self.assertEqual(main._dashboard_requires_validation(response), expected)
+
+    async def test_dashboard_security_redirect_requires_a_new_session(self):
+        def handler(request):
+            if request.url.path == "/dashboard/liste-comptes":
+                return httpx.Response(302, headers={"Location": "/securisation"})
+            return default_handler()(request)
+
+        async with build_client(handler) as client:
+            with self.assertRaises(HTTPException) as raised:
+                await _collect_accounts(client, today=TODAY)
+        self.assertEqual((raised.exception.status_code, raised.exception.detail), (428, "SESSION_EXPIRED"))
+
+    async def test_signed_in_home_still_requires_app_push_when_dashboard_redirects(self):
+        def handler(request):
+            if request.url.path == "/dashboard/liste-comptes":
+                return httpx.Response(302, headers={"Location": "/securisation"})
+            return default_handler()(request)
+
+        async with build_client(handler) as client:
+            with (
+                mock.patch.object(main, "_new_client", return_value=client),
+                mock.patch.object(main, "_login", new_callable=mock.AsyncMock),
+                mock.patch.object(main, "_start_app_push", new_callable=mock.AsyncMock) as start_push,
+                mock.patch.object(main._pending, "put_or_raise", new_callable=mock.AsyncMock),
+            ):
+                start_push.return_value = {}
+                result = await main.initiate(main.InitiateRequest(customerId="12345678", password="1234"))
+            self.assertTrue(result["mfaRequired"])
+            start_push.assert_awaited_once_with(client)
+
     async def test_aggregated_third_party_accounts_are_reported_without_an_id(self):
         skipped = []
         async with build_client(default_handler()) as client:
