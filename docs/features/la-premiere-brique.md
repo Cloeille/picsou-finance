@@ -41,8 +41,9 @@ The following accounts use the provider "La Première Brique".
 The loans account holds one line (`account_holding`, quantity 1) per project still owing capital
 and per subscription to a project still collecting, replaced wholesale at each import through
 `sidecar::portfolio::write`, as CORUM does. The first import writes it as soon as the export lists
-a loan, even one repaid: a member whose loans are all repaid has it at 0, with no line. A member who
-never lent gets only the wallet. In privacy mode its lines' buy-in and price are masked: they are
+a loan, even one repaid, or a subscription still collecting, or an old account per loan is left to
+migrate: a member whose loans are all repaid has it at 0, with no line. With no loan, no
+subscription collecting and no old account to migrate, only the wallet is written. In privacy mode its lines' buy-in and price are masked: they are
 the member's own amounts, not public quotes.
 
 | Line | Ticker | Value and cost (`average_buy_in`) | Gain (`provider_pnl_eur`) |
