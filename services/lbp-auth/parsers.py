@@ -194,14 +194,14 @@ _UNPARSED_ACCOUNT_MARKER = re.compile(
     r"\baccount-resume2020\b|\bamount-euro\b|compte\.numero=", re.I
 )
 _UNAVAILABLE_PAGE = re.compile(
-    r"(?:service|site)\s+(?:(?:momentan[ée]ment|temporairement)\s+)?indisponible",
+    r"(?:service|site)\s+(?:est\s+)?(?:(?:momentan[ée]ment|temporairement)\s+)?indisponible",
     re.I,
 )
 
 
 def _without_inert_markup(source: str) -> str:
     """Drop comments, scripts and styles; only active page markup remains."""
-    source = re.sub(r"<!--.*?-->", "", source, flags=re.S)
+    source = re.sub(r"<!--.*?(?:-->|\Z)", "", source, flags=re.S)
     source = re.sub(r"<script\b[^>]*>.*?(?:</script\s*>|\Z)", "", source, flags=re.S | re.I)
     return re.sub(r"<style\b[^>]*>.*?(?:</style\s*>|\Z)", "", source, flags=re.S | re.I)
 

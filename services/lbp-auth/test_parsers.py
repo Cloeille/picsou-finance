@@ -211,13 +211,35 @@ class AccountCardsTest(unittest.TestCase):
             parsers.parse_account_cards(page)
 
     def test_an_empty_savings_page_with_an_unavailability_message_is_a_format_error(self):
+        for message in (
+            "Service momentanément indisponible",
+            "Le service est momentanément indisponible",
+        ):
+            with self.subTest(message=message):
+                page = (
+                    "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+                    "<body><h2>Mes comptes et contrats : Épargne</h2>"
+                    f"<p>{message}</p></body></html>"
+                )
+                with self.assertRaises(parsers.FormatError):
+                    parsers.parse_account_cards(page)
+
+    def test_an_unterminated_comment_hiding_savings_markers_is_not_a_valid_empty_page(self):
         page = (
-            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
-            "<body><h2>Mes comptes et contrats : Épargne</h2>"
-            "<p>Service momentanément indisponible</p></body></html>"
+            "<html><body><!-- commentaire non terminé "
+            "<title>Vos comptes épargne</title>"
+            "<h2>Mes comptes et contrats : Épargne</h2></body></html>"
         )
         with self.assertRaises(parsers.FormatError):
             parsers.parse_account_cards(page)
+
+    def test_a_closed_comment_before_valid_savings_markup_still_accepts_the_empty_page(self):
+        page = (
+            "<html><head><!-- tracking -->"
+            "<title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats : Épargne</h2></body></html>"
+        )
+        self.assertEqual(parsers.parse_account_cards(page), [])
 
     def test_an_empty_savings_page_with_unparsed_account_markers_is_a_format_error(self):
         for content in (
