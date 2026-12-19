@@ -65,17 +65,6 @@ const POOL: Pool = Pool {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SyncRequest {
-    phone_number: Option<String>,
-    passcode: Option<String>,
-}
-
-impl Validate for SyncRequest {
-    fn validate(&self, _: &mut Errors) {}
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ConfirmSyncRequest {
     selected_external_ids: Option<Vec<Option<String>>>,
     remember: Option<bool>,
@@ -86,21 +75,16 @@ impl Validate for ConfirmSyncRequest {
     fn validate(&self, _: &mut Errors) {}
 }
 
-/// Starts a discovery in the background (blank credentials fall back to the remembered ones) and
-/// answers 202 with its progress; a discovery already running is only reported.
-async fn sync_now(
-    State(state): State<AppState>,
-    auth: Auth,
-    ip: ClientIp,
-    Json(req): Json<SyncRequest>,
-) -> AppResult<Response> {
+/// Starts a discovery in the background and answers 202 with its progress; a discovery already
+/// running is only reported. The body, if any, is ignored: the login is the member's own.
+async fn sync_now(State(state): State<AppState>, auth: Auth, ip: ClientIp) -> AppResult<Response> {
     consume(&state, &policies::REVOLUT_AUTH, &ip, RATE_LIMITED)?;
     let member_id = auth.member_id;
     let progress = &state.connectors.seams.revolut_progress;
     if progress.start_if_idle(member_id, state.clock.now()) {
         let task_state = state.clone();
         let submitted = state.connectors.jobs.submit("REVOLUT", POOL, async move {
-            sync::discover(&task_state, member_id, req.phone_number, req.passcode).await;
+            sync::discover(&task_state, member_id).await;
         });
         if submitted.is_err() {
             tracing::warn!("Revolut sync executor refused a job (member={member_id})");
@@ -128,7 +112,7 @@ async fn sync_progress(
     )
 }
 
-/// Persists the selection of the last discovery; `remember` stores the credentials, `voluntary`
+/// Persists the selection of the last discovery; `remember` opts in to the daily sync, `voluntary`
 /// (an explicit Add-account) lifts the selected accounts' soft-delete tombstones.
 async fn confirm_sync(
     State(state): State<AppState>,

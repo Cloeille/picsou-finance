@@ -4,27 +4,33 @@ use picsou::connectors::revolut;
 use picsou::ledger::sidecar::SyncStatus;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
-use wiremock::matchers::{body_partial_json, header, method, path};
+use wiremock::matchers::{body_json, body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{admin, answer, app_with_sidecar, count, d, member, n, settle};
 
 const URL: &str = "REVOLUT_AUTH_URL";
 const IBAN: &str = "FR7630006000011234567890189";
-const PHONE: &str = "+33612345678";
-const PASSCODE: &str = "123456";
 
 async fn mount_sync(sidecar: &MockServer, accounts: Value) {
     sidecar.reset().await;
     answer(sidecar, "/sync", json!({ "accounts": accounts })).await;
 }
 
-async fn discover(
-    app: &picsou::testing::TestApp,
-    client: &picsou::testing::Client,
-    body: Value,
-) -> Value {
-    let accepted = client.post("/api/revolut/sync").json(&body).send().await;
+/// The row the member's own login leaves behind: a sync needs it to run.
+async fn connect(app: &picsou::testing::TestApp, member_id: i64) {
+    picsou::db::query(
+        "INSERT INTO revolut_session (member_id, credentials_enc, remember_credentials, \
+         last_synced_at, created_at, updated_at) VALUES ($1, NULL, FALSE, NULL, now(), now())",
+    )
+    .bind(member_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
+async fn discover(app: &picsou::testing::TestApp, client: &picsou::testing::Client) -> Value {
+    let accepted = client.post("/api/revolut/sync").send().await;
     assert_eq!(accepted.status, 202, "{}", accepted.text());
     settle(app).await;
     client.get("/api/revolut/sync/progress").send().await.json()
@@ -109,13 +115,9 @@ async fn discover_then_confirm_persists_selected_subset_parents_first_and_money_
     .await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, member_id) = admin(&app).await;
+    connect(&app, member_id).await;
 
-    let progress = discover(
-        &app,
-        &client,
-        json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
-    )
-    .await;
+    let progress = discover(&app, &client).await;
     assert_eq!(progress["running"], false);
     assert_eq!(progress["done"], true);
     assert_eq!(progress["discovered"].as_array().unwrap().len(), 4);
@@ -191,13 +193,9 @@ async fn confirming_a_first_import_back_propagates_the_ledger_into_the_curve() {
     )
     .await;
     let app = app_with_sidecar(URL, &sidecar).await;
-    let (client, _) = admin(&app).await;
-    discover(
-        &app,
-        &client,
-        json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
-    )
-    .await;
+    let (client, member_id) = admin(&app).await;
+    connect(&app, member_id).await;
+    discover(&app, &client).await;
 
     let confirm = client
         .post("/api/revolut/sync/confirm")
@@ -221,7 +219,7 @@ async fn confirming_a_first_import_back_propagates_the_ledger_into_the_curve() {
 }
 
 #[tokio::test]
-async fn remember_stores_credentials_blank_sync_reuses_them_and_remember_false_clears_them() {
+async fn a_sync_needs_a_connected_session_and_never_sends_the_old_login_fields() {
     let sidecar = MockServer::start().await;
     mount_sync(
         &sidecar,
@@ -231,53 +229,107 @@ async fn remember_stores_credentials_blank_sync_reuses_them_and_remember_false_c
     )
     .await;
     let app = app_with_sidecar(URL, &sidecar).await;
-    let (client, _) = admin(&app).await;
+    let (client, member_id) = admin(&app).await;
 
-    // Blank credentials with none stored fails cleanly in progress.
-    let failed = discover(&app, &client, json!({ "phoneNumber": "", "passcode": "" })).await;
+    // Without a login the member drove, the sync fails clearly and never reaches the sidecar.
+    let failed = discover(&app, &client).await;
     assert_eq!(failed["running"], false);
+    let message = failed["error"].as_str().unwrap();
+    assert!(message.contains("connect Revolut first"), "{message}");
     assert!(
-        failed["error"]
-            .as_str()
+        !message.contains("phone") && !message.contains("passcode"),
+        "{message}"
+    );
+    assert!(
+        sidecar
+            .received_requests()
+            .await
             .unwrap()
-            .contains("No saved Revolut credentials")
+            .iter()
+            .all(|r| r.url.path() != "/sync")
     );
 
-    // Explicit login + confirm with remember=true stores encrypted credentials.
-    let done = discover(
-        &app,
-        &client,
-        json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
+    // A client still sending the old fields is accepted: they are ignored, never forwarded.
+    connect(&app, member_id).await;
+    let accepted = client
+        .post("/api/revolut/sync")
+        .json(&json!({ "phoneNumber": "+33600000000", "passcode": "000000" }))
+        .send()
+        .await;
+    assert_eq!(accepted.status, 202, "{}", accepted.text());
+    settle(&app).await;
+    let done = client.get("/api/revolut/sync/progress").send().await.json();
+    assert_eq!(done["done"], true);
+    let sync_calls: Vec<Value> = sidecar
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == "/sync")
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect();
+    assert_eq!(
+        sync_calls,
+        vec![json!({ "memberId": member_id.to_string() })]
+    );
+}
+
+#[tokio::test]
+async fn confirm_with_remember_sets_the_opt_in_and_stores_no_credentials() {
+    let sidecar = MockServer::start().await;
+    mount_sync(
+        &sidecar,
+        json!([
+            { "externalId": "w-1", "name": "Revolut EUR", "type": "CHECKING", "balance": n("10"), "currency": "EUR", "transactions": [] }
+        ]),
     )
     .await;
-    assert_eq!(done["done"], true);
-    assert_eq!(
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    // A row saved by an earlier version, holding an encrypted phone number and passcode.
+    picsou::db::query(
+        "INSERT INTO revolut_session (member_id, credentials_enc, remember_credentials, \
+         last_synced_at, created_at, updated_at) VALUES ($1, 'legacy-ciphertext', TRUE, NULL, now(), now())",
+    )
+    .bind(member_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let stored = || async {
+        picsou::db::query_as::<(Option<String>, bool)>(
+            "SELECT credentials_enc, remember_credentials FROM revolut_session WHERE member_id = $1",
+        )
+        .bind(member_id)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap()
+    };
+
+    assert_eq!(discover(&app, &client).await["done"], true);
+    let confirm = |remember: bool| {
         client
             .post("/api/revolut/sync/confirm")
-            .json(&json!({ "selectedExternalIds": ["w-1"], "remember": true, "voluntary": false }))
+            .json(&json!({ "selectedExternalIds": ["w-1"], "remember": remember, "voluntary": false }))
             .send()
-            .await
-            .status,
-        204
-    );
+    };
+    assert_eq!(confirm(true).await.status, 204);
+    assert_eq!(stored().await, (None, true));
     let st = client.get("/api/revolut/status").send().await.json();
     assert_eq!(st["connected"], true);
     assert_eq!(st["remembered"], true);
 
-    // Blank sync now succeeds by decrypting stored credentials.
-    let blank_done = discover(&app, &client, json!({})).await;
-    assert_eq!(blank_done["done"], true);
-    assert_eq!(blank_done["discovered"][0]["alreadyImported"], true);
-    // Confirming with remember=false clears stored credentials while keeping the marker row.
+    // Syncing again still works and the opt-in survives a confirm that asks to remember.
     assert_eq!(
-        client
-            .post("/api/revolut/sync/confirm")
-            .json(&json!({ "selectedExternalIds": ["w-1"], "remember": false, "voluntary": false }))
-            .send()
-            .await
-            .status,
-        204
+        discover(&app, &client).await["discovered"][0]["alreadyImported"],
+        true
     );
+    assert_eq!(confirm(true).await.status, 204);
+    assert_eq!(stored().await, (None, true));
+
+    // Confirming without remember clears the opt-in but keeps the connected marker row.
+    assert_eq!(discover(&app, &client).await["done"], true);
+    assert_eq!(confirm(false).await.status, 204);
+    assert_eq!(stored().await, (None, false));
     let cleared = client.get("/api/revolut/status").send().await.json();
     assert_eq!(cleared["connected"], true);
     assert_eq!(cleared["remembered"], false);
@@ -296,13 +348,9 @@ async fn voluntary_confirm_lifts_tombstone_while_non_voluntary_respects_soft_del
     .await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, member_id) = admin(&app).await;
+    connect(&app, member_id).await;
 
-    discover(
-        &app,
-        &client,
-        json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
-    )
-    .await;
+    discover(&app, &client).await;
     client
         .post("/api/revolut/sync/confirm")
         .json(&json!({ "selectedExternalIds": ["w-del"], "remember": false, "voluntary": true }))
@@ -315,12 +363,7 @@ async fn voluntary_confirm_lifts_tombstone_while_non_voluntary_respects_soft_del
         .unwrap();
 
     // Non-voluntary confirm leaves the tombstone alone.
-    discover(
-        &app,
-        &client,
-        json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
-    )
-    .await;
+    discover(&app, &client).await;
     assert_eq!(
         client
             .post("/api/revolut/sync/confirm")
@@ -342,12 +385,7 @@ async fn voluntary_confirm_lifts_tombstone_while_non_voluntary_respects_soft_del
     );
 
     // Voluntary confirm lifts the tombstone and updates the restored account.
-    discover(
-        &app,
-        &client,
-        json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
-    )
-    .await;
+    discover(&app, &client).await;
     assert_eq!(
         client
             .post("/api/revolut/sync/confirm")
@@ -399,6 +437,7 @@ async fn iban_match_adopts_existing_account_keeping_provenance_and_filters_fx_an
     .await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, member_id) = admin(&app).await;
+    connect(&app, member_id).await;
     // Seed an existing Enable Banking account with the same IBAN.
     let existing_id: i64 = picsou::db::query_scalar(
         "INSERT INTO account (member_id, name, type, provider, currency, current_balance, iban, external_account_id, is_manual, color, created_at) \
@@ -410,12 +449,7 @@ async fn iban_match_adopts_existing_account_keeping_provenance_and_filters_fx_an
     .await
     .unwrap();
 
-    discover(
-        &app,
-        &client,
-        json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
-    )
-    .await;
+    discover(&app, &client).await;
     assert_eq!(
         client
             .post("/api/revolut/sync/confirm")
@@ -463,16 +497,16 @@ async fn iban_match_adopts_existing_account_keeping_provenance_and_filters_fx_an
 async fn sidecar_error_statuses_map_to_their_codes_and_friendly_messages() {
     let cases = [
         (
-            403,
-            Some("HUMAN_VERIFICATION_REQUIRED"),
-            "human verification",
-        ),
-        (
             424,
             Some("UPSTREAM_FORMAT_CHANGED"),
-            "Check your phone number",
+            "reconnect Revolut through the login window",
         ),
-        (401, Some("SESSION_EXPIRED"), "session has expired"),
+        (403, None, "Failed to sync Revolut accounts"),
+        (
+            401,
+            Some("SESSION_EXPIRED"),
+            "reconnect Revolut through the login window",
+        ),
         (408, None, "mobile approval"),
         (409, None, "already running"),
         (503, None, "browser service"),
@@ -485,14 +519,10 @@ async fn sidecar_error_statuses_map_to_their_codes_and_friendly_messages() {
             .mount(&sidecar)
             .await;
         let app = app_with_sidecar(URL, &sidecar).await;
-        let (client, _) = admin(&app).await;
+        let (client, member_id) = admin(&app).await;
+        connect(&app, member_id).await;
 
-        let progress = discover(
-            &app,
-            &client,
-            json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
-        )
-        .await;
+        let progress = discover(&app, &client).await;
         assert_eq!(progress["done"], true);
         assert_eq!(progress["running"], false);
         assert_eq!(
@@ -508,7 +538,7 @@ async fn sidecar_error_statuses_map_to_their_codes_and_friendly_messages() {
 }
 
 #[tokio::test]
-async fn resync_reporting_sends_allow_login_false_and_skips_without_remembered_creds() {
+async fn resync_reporting_skips_without_the_opt_in_and_sends_only_the_member_id() {
     let sidecar = MockServer::start().await;
     let app = picsou::testing::TestApp::builder()
         .with_admin()
@@ -517,6 +547,7 @@ async fn resync_reporting_sends_allow_login_false_and_skips_without_remembered_c
         .spawn()
         .await;
     let (client, member_id) = admin(&app).await;
+    connect(&app, member_id).await;
 
     let skipped = revolut::resync_reporting(&app.state, member_id).await;
     assert_eq!(skipped.status, SyncStatus::SkippedNotConnected);
@@ -529,19 +560,15 @@ async fn resync_reporting_sends_allow_login_false_and_skips_without_remembered_c
         ]),
     )
     .await;
-    discover(
-        &app,
-        &client,
-        json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
-    )
-    .await;
+    discover(&app, &client).await;
     client
         .post("/api/revolut/sync/confirm")
         .json(&json!({ "selectedExternalIds": ["w-sched"], "remember": true, "voluntary": true }))
         .send()
         .await;
 
-    // Soft-delete the account; scheduled resync must pass allowLogin=false, X-API-Key, and NOT resurrect it.
+    // Soft-delete the account; the scheduled resync must send the sidecar key and only the member
+    // id (no login fields), and NOT resurrect it.
     picsou::db::query("UPDATE account SET deleted_at = now() WHERE member_id = $1")
         .bind(member_id)
         .execute(&app.state.db)
@@ -551,7 +578,7 @@ async fn resync_reporting_sends_allow_login_false_and_skips_without_remembered_c
     Mock::given(method("POST"))
         .and(path("/sync"))
         .and(header("X-Picsou-Sidecar-Key", "test-key"))
-        .and(body_partial_json(json!({ "allowLogin": false })))
+        .and(body_json(json!({ "memberId": member_id.to_string() })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "accounts": [
                 { "externalId": "w-sched", "name": "Revolut EUR", "type": "CHECKING", "balance": n("20"), "currency": "EUR", "transactions": [] }
@@ -592,24 +619,17 @@ async fn rate_limit_stops_the_sixth_sync_and_members_are_isolated() {
     let sidecar = MockServer::start().await;
     mount_sync(&sidecar, json!([])).await;
     let app = app_with_sidecar(URL, &sidecar).await;
-    let (client, _) = admin(&app).await;
+    let (client, member_id) = admin(&app).await;
+    connect(&app, member_id).await;
     let (other, _) = member(&app, "dominique").await;
 
     // 5 attempts allowed per IP; sixth is 429.
     for _ in 0..5 {
-        let res = client
-            .post("/api/revolut/sync")
-            .json(&json!({ "phoneNumber": PHONE, "passcode": PASSCODE }))
-            .send()
-            .await;
+        let res = client.post("/api/revolut/sync").send().await;
         assert_eq!(res.status, 202);
         settle(&app).await;
     }
-    let limited = client
-        .post("/api/revolut/sync")
-        .json(&json!({ "phoneNumber": PHONE, "passcode": PASSCODE }))
-        .send()
-        .await;
+    let limited = client.post("/api/revolut/sync").send().await;
     assert_eq!(limited.status, 429);
 
     // Other member's progress and status remain untouched.

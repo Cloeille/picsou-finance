@@ -42,8 +42,10 @@ the sidecar's `/progress` and relays phase/countdown/count — and once discover
   trash-deleted account resurrects it).
 - **Sync tab / Sync-all** is automatic: it refreshes imported accounts and auto-adds new pockets, confirming
   with `voluntary:false` (a trash-deleted account is NOT resurrected). Deletion happens only via the trash
-  icon — never by deselecting. The unattended scheduler still uses the synchronous `sync(...)` path
-  with `allowLogin=false`, so it never waits for a phone approval when no user is present.
+  icon — never by deselecting. The unattended scheduler uses the same one-shot `/sync` call, so it never starts a login when no
+  user is present. The backend sends the sidecar only `{memberId}`: the phone number, passcode and
+  `allowLogin` fields of the former login form are gone from the request (the sidecar still accepts and
+  ignores them, so an older backend keeps working during a rolling upgrade).
 
 Auth (established by live recon): the retail API needs the session cookies of the profile (all of
 `revolut.com` and subdomains) **plus** header `x-device-id` (= the `revo_device_id` cookie) +
@@ -56,8 +58,10 @@ emits one synthetic **wallet parent** account per wallet (`externalId = wallet_i
 of its same-currency children`); pockets/vaults carry `parentExternalId = wallet_id` and become children.
 This matters because `DashboardService`/`AccountsPage` **exclude children** (`parentAccountId != null`)
 from net-worth totals — the parent must carry the sum, or balances are lost. Cross-currency pockets stay
-top-level (the sidecar has no FX). Credentials are stored encrypted (AES-256-GCM) only if the user ticks
-"remember"; otherwise they're passed per sync and not stored. Revolut is the **primary** source; Enable
+top-level (the sidecar has no FX). Picsou never handles a Revolut phone number or passcode: the member signs in
+in the browser they drive. Ticking "remember" on confirm only sets `revolut_session.remember_credentials`,
+the opt-in for the daily scheduled sync; `credentials_enc` is always written NULL, which also clears a phone
+number and passcode saved by an older version on the next save. Revolut is the **primary** source; Enable
 Banking stays as a fallback for the current account.
 
 After upgrading from an Enable Banking version that did not import IBANs, a separate legacy
@@ -268,7 +272,7 @@ Unattended: a Revolut session cannot outlive the member's presence, so the sched
 | **Plain Firefox through VNC, driven by the member** | Revolut serves an hCaptcha to an automated browser (Camoufox, #241) and none to a Firefox with nothing attached (spike 2026-12-13); same shape as AMEX | Camoufox + Playwright auto-login (puzzle, 1g OOM #1206); a Camoufox window shown through VNC (still automated) |
 | **Harvest over httpx while Firefox is open** | The session dies when Firefox stops (every call 401) and an idle page signs out in under 10 min; the page renews the 280 s token itself | Harvesting after Firefox stops; `PUT /api/retail/token` from httpx (once a 422) |
 | **One-shot `/sync` from an in-memory snapshot** | A Revolut session cannot outlive the member by more than minutes, and a new one needs their phone | Stored-session unattended sync, keep-alive (fakes activity against a bank security control) |
-| Optional remembered creds (user's choice) | Convenience (1-click) vs security (re-enter) — the user decides | Always store / never store |
+| Remember is a flag, not a secret | The daily sync needs the opt-in, never a phone number or passcode | Storing credentials encrypted (the sidecar no longer uses them) |
 | Guard PSD2 reconstruction on `RevolutSession.lastSyncedAt` | Stand down ONLY once the sidecar produced real pockets | `provider='Revolut'` account check (matches EB-synced wallets too → breaks EB-only users) |
 
 ## Gotchas / Pitfalls
@@ -315,9 +319,9 @@ Unattended: a Revolut session cannot outlive the member's presence, so the sched
 - **The snapshot lives in memory only**, keyed by profile, for 15 minutes. `POST /sync` returns it once
   and deletes it; `forget`, `DELETE /session/{id}` and shutdown drop it too. Nothing else about the
   session is kept, and `/remote/status` never carries data.
-- **Backend and UI carry the code, not the sentence.** `RevolutAdapter` maps `401`/`403`/`424` to
+- **Backend and UI carry the code, not the sentence.** `RevolutAdapter` maps `401`/`424` to
   `SyncException` with the code as both message and `getCode()` (`SESSION_EXPIRED`,
-  `HUMAN_VERIFICATION_REQUIRED`, `UPSTREAM_FORMAT_CHANGED`); `RevolutSyncService.friendly()` turns
+  `UPSTREAM_FORMAT_CHANGED`); `RevolutSyncService.friendly()` turns
   them into English sentences, and `discover` passes the code to `SyncProgressService.error`, which
   exposes it as `SyncProgress.errorCode`. The three Revolut surfaces (Sync tab, Add-account wizard,
   Sync-all row) render `revolutErrorLabel` (`features/sync/revolut-phase.ts`), which translates the code
@@ -350,13 +354,13 @@ Unattended: a Revolut session cannot outlive the member's presence, so the sched
 - `test_firefox_profile.py` (signed-in URL rule, cookie filter), `test_firefox_policy.py`,
   `test_harvest_shape.py`, `test_transaction_harvest.py` (the parsers, unchanged). The attempt lifecycle,
   display, profile readers, hardening and routes are tested once in `services/base`.
-- `RevolutAdapterTest` (`403`/`424` mapping), `RevolutSyncServiceTest` (code + friendly message on
+- `RevolutAdapterTest` (`424` mapping), `RevolutSyncServiceTest` (code + friendly message on
   `discover`/`sync`), `SyncProgressServiceTest` (`errorCode`), and `features/sync/revolut-phase.test.ts`
   plus `SyncAllModal.test.tsx` (translated captcha message, no countdown).
 - `RevolutSelectionCard.test.tsx` (pocket implies wallet, partly ticked *Select all*, no import with
   nothing ticked) and `RevolutWizard.test.tsx` (no form before the status is known).
 - `RevolutSyncServiceTest.java` — sync mapping (pockets/vaults), IBAN dedup vs
-  Enable Banking, transaction dedup, remembered-vs-not credentials, always-upsert session marker row.
+  Enable Banking, transaction dedup, remember opt-in without stored credentials, always-upsert session marker row.
 - `SyncServiceCurrencyMatchTest` persists synthetic Enable Banking accounts with a shared IBAN,
   then runs Revolut discovery and confirmation for EUR, GBP, and missing-currency wallets. It
   checks currency-specific updates, EUR snapshot balances and invested amounts, deletion guards,

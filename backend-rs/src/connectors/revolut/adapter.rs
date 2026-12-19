@@ -104,15 +104,9 @@ fn unexpected(message: impl Into<String>) -> JobError {
     JobError::App(AppError::Internal(message.into()))
 }
 
-/// Harvests the member's wallets, pockets and vaults. With `allow_login` false the sidecar may
-/// reuse a live profile but must not start a login waiting for mobile approval.
-pub async fn sync(
-    state: &AppState,
-    phone_number: &str,
-    passcode: &str,
-    member_id: i64,
-    allow_login: bool,
-) -> Result<Vec<RevolutAccountData>, JobError> {
+/// Harvests the member's wallets, pockets and vaults from the snapshot the member's own login
+/// left in the sidecar.
+pub async fn sync(state: &AppState, member_id: i64) -> Result<Vec<RevolutAccountData>, JobError> {
     tracing::info!("Requesting Revolut sync via revolut-auth sidecar for member {member_id}");
     let http = SidecarHttp::new(state, SERVICE, "Revolut");
     let _poller = Poller(tokio::spawn(poll_progress(
@@ -120,12 +114,7 @@ pub async fn sync(
         http.clone(),
         member_id,
     )));
-    let body = json!({
-        "phoneNumber": phone_number,
-        "passcode": passcode,
-        "memberId": member_id.to_string(),
-        "allowLogin": allow_login,
-    });
+    let body = json!({ "memberId": member_id.to_string() });
     let response = match http
         .send(Method::POST, "/sync", Some(&body), SYNC_TIMEOUT)
         .await
@@ -174,12 +163,6 @@ fn map_status(status: StatusCode, member_id: i64) -> JobError {
                 "revolut-auth sidecar reports a sync already in progress (409) for member {member_id}"
             );
             sync_error("SYNC_IN_PROGRESS")
-        }
-        403 => {
-            tracing::warn!(
-                "revolut-auth sidecar reports Revolut asked for a human verification (403) for member {member_id}"
-            );
-            coded("HUMAN_VERIFICATION_REQUIRED")
         }
         424 => {
             tracing::warn!(
