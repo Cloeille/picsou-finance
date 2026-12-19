@@ -134,7 +134,7 @@
 | Frontend utilities (lib/utils.ts) | 2026-11-01 | [frontend-utils.md](./features/frontend-utils.md) |
 | Demo mode | 2026-12-13 | [demo-mode.md](./features/demo-mode.md) |
 | Account list display order and collapse (Tout tab) | 2026-11-18 | [account-list-display.md](./features/account-list-display.md) |
-| Home page: wealth, to do, this month, allocation, goals, debts | 2026-12-16 | [home-page.md](./features/home-page.md) |
+| Home page: wealth, to do, this month, allocation, goals, debts | 2026-12-19 | [home-page.md](./features/home-page.md) |
 | Favourite accounts on the dashboard | 2026-12-16 | [dashboard-favourite-accounts.md](./features/dashboard-favourite-accounts.md) |
 | Theme (dark / light / system) + theme-adaptive rendering | 2026-12-16 | [theme-persistence.md](./features/theme-persistence.md) |
 | Dashboard — Time range isolation | 2026-12-16 | [dashboard-time-range-isolation.md](./features/dashboard-time-range-isolation.md) |
@@ -182,7 +182,7 @@
 | BoursoBank sync | 2026-12-14 | [bourso-bank.md](./features/bourso-bank.md) |
 | Caisse d'Epargne sync (browser-assisted login, scheduled imports) | 2026-12-14 | [caisse-epargne.md](./features/caisse-epargne.md) |
 | Banque Populaire sync (shared BPCE code, region + keypad + Sécur'Pass login, scheduled imports) | 2026-12-14 | [banque-populaire.md](./features/banque-populaire.md) |
-| Accounts overview (PnL & cash balance charts + summary card + filters + grouped account list + sortable positions) | 2026-12-16 | [accounts-overview.md](./features/accounts-overview.md) |
+| Accounts overview (PnL & cash balance charts + summary card + filters + grouped account list + sortable positions) | 2026-12-19 | [accounts-overview.md](./features/accounts-overview.md) |
 | Savings livrets (classification + projected interest) | 2026-06-28 | [savings-livrets.md](./features/savings-livrets.md) |
 | Logos on account cards (catalog-resolved, bundled, wallet picker, property kind) | 2026-12-16 | [bank-logos.md](./features/bank-logos.md) |
 | Logos beside holding tickers (crypto: batched CoinGecko lookup; shares/ETFs: Yahoo quote page, stored in PostgreSQL) | 2026-12-16 | [holding-logos.md](./features/holding-logos.md) |
@@ -201,7 +201,7 @@
 | CORS & cookie security | 2026-11-04 | [security-cors-cookies.md](./features/security-cors-cookies.md) |
 | 24H Intraday net worth chart | 2026-04-18 | [intraday-chart.md](./features/intraday-chart.md) |
 | First-launch Setup Wizard | 2026-11-04 | [setup-wizard.md](./features/setup-wizard.md) |
-| Settings page (a list of sections, Administration included) | 2026-12-16 | [settings-page.md](./features/settings-page.md) |
+| Settings page (a list of sections, Administration included) | 2026-12-19 | [settings-page.md](./features/settings-page.md) |
 | Admin page (instance settings) | 2026-12-16 | [admin-page.md](./features/admin-page.md) |
 | Admin instance-status alert (sidecar health, update available) | 2026-10-31 | [admin-instance-status.md](./features/admin-instance-status.md) |
 | Admin recovery (lost-admin console reset) | 2026-11-04 | [admin-recovery.md](./features/admin-recovery.md) |
