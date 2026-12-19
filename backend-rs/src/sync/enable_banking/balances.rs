@@ -698,6 +698,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_zero_clbd_stays_when_two_nonzero_itav_are_ambiguous() {
+        let result = run(
+            vec![("a", json!({"details": "Compte"}))],
+            vec![(
+                "a",
+                json!([
+                    balance(Some("x"), "0.00", "CLBD"),
+                    balance(Some("x"), "10.00", "ITAV"),
+                    balance(Some("x"), "20.00", "ITAV")
+                ]),
+            )],
+            Scope::AccountScoped,
+        )
+        .await
+        .unwrap();
+        assert_eq!(amounts(&result), [("a".into(), "0.00".into())]);
+    }
+
+    #[tokio::test]
     async fn tied_preferred_types_are_refused_rather_than_picked() {
         let result = run(
             vec![("a", json!({"details": "Compte"}))],

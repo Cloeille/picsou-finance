@@ -169,6 +169,10 @@ Within the candidates, the adapter prefers the following
 4. `ITAV`, interim available.
 5. `CLAV`, closing available.
 
+Exception: when the selected `CLBD` is exactly zero and the same candidates hold exactly one
+non-zero `ITAV`, that `ITAV` is used instead, because some banks send a zero `CLBD` placeholder
+(#1159). A zero `CLBD` with no non-zero `ITAV`, or with several, is kept.
+
 Other or missing types have lower priority. For shared or unproven responses, when the
 description is missing, shared, or matches no balance, fallback first excludes entries
 claimed by any session description.
