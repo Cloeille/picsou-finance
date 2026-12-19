@@ -313,8 +313,11 @@ fn client(state: &AppState) -> SidecarClient {
     SidecarClient::new(state, BANK, SidecarErrorCode::AuthAttemptExpired)
 }
 
+/// Locks the member before the session on every commit, like the credential and manual-login
+/// paths: a commit that inserts a new account takes a key lock on the member, which would
+/// otherwise wait in a cycle with a credential change holding the member and waiting on the session.
 fn template() -> SyncTemplate<Strategy> {
-    SyncTemplate::new(BANK, Strategy, false)
+    SyncTemplate::new(BANK, Strategy, true)
 }
 
 pub struct Strategy;
