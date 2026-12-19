@@ -81,7 +81,10 @@ export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: Fi
   // A loan the platform gave no realized amount for is unknown, not 0: then so is the total, never
   // a partial sum shown as what the loans made.
   const results = loans.map(realized)
-  const total = results.every(value => value != null) ? results.reduce<number>((sum, value) => sum + value!, 0) : null
+  // To the cent before its sign: a float residue of a sum that is 0 (0.3 − 0.1 − 0.2) is never a loss.
+  const total = results.every(value => value != null)
+    ? Math.round(results.reduce<number>((sum, value) => sum + value!, 0) * 100) / 100 || 0
+    : null
   const header = (key: FinishedSortKey, label: string) => <SortHeader sortKey={key} sort={sort} onSort={toggle}>{label}</SortHeader>
   const amount = (value: number) => <span className="whitespace-nowrap"><CurrencyDisplay value={value} /></span>
 
@@ -157,7 +160,8 @@ export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: Fi
           <span className="sr-only">{t('crowdfunding.finished.total')}</span>
           {total == null ? '\u2014' : (
             <>
-              {total >= 0 ? <TrendUp className="size-4" aria-hidden /> : <TrendDown className="size-4" aria-hidden />}
+              {total > 0 && <TrendUp className="size-4" aria-hidden />}
+              {total < 0 && <TrendDown className="size-4" aria-hidden />}
               <CurrencyDisplay value={total} showSign />
             </>
           )}
