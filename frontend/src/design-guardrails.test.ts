@@ -95,14 +95,14 @@ function jsxClassNames(source: string, tags: readonly string[]): Array<{ index: 
  * z-index stacking, color restraint, or French copy standards.
  */
 describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () => {
-  it('bundles exactly Libre Franklin for headings and DM Sans for everything else with no remote fonts', () => {
+  it('bundles exactly Libre Franklin for headings and figures and Hubot Sans for text with no remote fonts', () => {
     const fontsourceImports = [...indexCss.matchAll(/@import\s+["'](@fontsource[^"']+)["']/g)]
       .map((m) => m[1])
       .sort()
     expect(
       fontsourceImports,
-      'Picsou bundles exactly two font families: DM Sans and Libre Franklin (see DESIGN.md §3)',
-    ).toEqual(['@fontsource-variable/dm-sans', '@fontsource-variable/libre-franklin'])
+      'Picsou bundles exactly two font families: Hubot Sans and Libre Franklin (see DESIGN.md §3)',
+    ).toEqual(['@fontsource-variable/hubot-sans', '@fontsource-variable/libre-franklin'])
 
     const pkg = JSON.parse(frontendPackageJson) as {
       dependencies?: Record<string, string>
@@ -113,11 +113,11 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       .sort()
     expect(
       fontsourceDeps,
-      'frontend/package.json must list only @fontsource-variable/dm-sans and @fontsource-variable/libre-franklin',
-    ).toEqual(['@fontsource-variable/dm-sans', '@fontsource-variable/libre-franklin'])
+      'frontend/package.json must list only @fontsource-variable/hubot-sans and @fontsource-variable/libre-franklin',
+    ).toEqual(['@fontsource-variable/hubot-sans', '@fontsource-variable/libre-franklin'])
 
-    expect(indexCss, '--font-sans must stay set to DM Sans Variable').toMatch(
-      /--font-sans:\s*'DM Sans Variable',\s*sans-serif;/,
+    expect(indexCss, '--font-sans must stay the Picsou Text composite, then Hubot Sans Variable').toMatch(
+      /--font-sans:\s*'Picsou Text',\s*'Hubot Sans Variable',\s*sans-serif;/,
     )
     expect(indexCss, '--font-heading must stay set to Libre Franklin Variable').toMatch(
       /--font-heading:\s*'Libre Franklin Variable',\s*sans-serif;/,
@@ -141,8 +141,25 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     expect(sourceOf('components/ui/dialog.tsx'), 'DialogTitle must carry font-heading').toContain('font-heading')
     expect(sourceOf('components/ui/sheet.tsx'), 'SheetTitle must carry font-heading').toContain('font-heading')
 
-    expect(indexCss, 'Do not declare ad-hoc @font-face rules in index.css').not.toContain('@font-face')
-    const rawFontFamilies = [...indexCss.matchAll(/font-family:\s*([^;]+);/g)].map((m) => m[1].trim())
+    // The only @font-face rules are the two halves of "Picsou Text", each pointing at a file the
+    // @fontsource packages above already bundle: Hubot Sans letters, Libre Franklin figures.
+    const fontFaces = [...indexCss.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((m) => m[1])
+    expect(fontFaces, 'index.css declares exactly the two Picsou Text @font-face rules').toHaveLength(2)
+    for (const face of fontFaces) {
+      expect(face, 'an @font-face in index.css may only build Picsou Text').toMatch(/font-family:\s*'Picsou Text';/)
+      expect(face, 'Picsou Text only reuses the bundled @fontsource files').toMatch(
+        /src:\s*url\('\.\.\/node_modules\/@fontsource-variable\/(?:hubot-sans|libre-franklin)\/files\/[\w-]+\.woff2'\)/,
+      )
+    }
+    expect(fontFaces[0], 'Picsou Text letters come from Hubot Sans').toContain('hubot-sans-latin-wght-normal.woff2')
+    expect(fontFaces[1], 'Picsou Text figures come from Libre Franklin, declared last so they win').toContain(
+      'libre-franklin-latin-wght-normal.woff2',
+    )
+    expect(fontFaces[1], 'Picsou Text takes only figures, %, +, minus and € from Libre Franklin').toMatch(
+      /unicode-range:\s*U\+0030-0039, U\+0025, U\+002B, U\+2212, U\+20AC;/,
+    )
+    const cssOutsideFontFaces = indexCss.replace(/@font-face\s*\{[^}]*\}/g, '')
+    const rawFontFamilies = [...cssOutsideFontFaces.matchAll(/font-family:\s*([^;]+);/g)].map((m) => m[1].trim())
     for (const family of rawFontFamilies) {
       expect(
         ['var(--font-sans)', 'var(--font-heading)'].includes(family),
@@ -173,7 +190,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       ).not.toMatch(forbiddenFontClassRx)
     }
 
-    expect(desktopSplashCss, 'desktop/ui/style.css body must use DM Sans Variable').toContain('"DM Sans Variable"')
+    expect(desktopSplashCss, 'desktop/ui/style.css body must use Hubot Sans Variable').toContain('"Hubot Sans Variable"')
     expect(desktopSplashCss, 'desktop/ui/style.css h1 must use Libre Franklin Variable').toContain(
       '"Libre Franklin Variable"',
     )
@@ -223,7 +240,6 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
 
   it('forbids yellow/amber/orange/violet/purple Tailwind chrome classes outside the narrow semantic status dots', () => {
     const allowlist = new Set([
-      'components/loan/LoanMonthlyBreakdownCard.tsx',
       'components/shared/PriceFreshnessDot.tsx',
       'pages/setup/SetupStepAdmin.tsx',
     ])
@@ -697,6 +713,26 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       violations,
       'Every icon-only <Button size="icon*"> must carry aria-label, aria-labelledby, or sr-only text (Phosphor icons default to aria-hidden="true"; title alone is not reliable for touch screen readers).',
     ).toEqual([])
+  })
+
+  it('leaves the focus of an Astryx text field to the field itself', () => {
+    // The halo of the global :focus-visible rule outlives Astryx's own `outline: none` and draws a
+    // second box inside every Astryx TextInput and Selector search row.
+    expect(
+      indexCss.replace(/\s+/g, ' '),
+      'index.css must drop the global focus halo on text fields inside Astryx components',
+    ).toMatch(
+      /:where\(\[class\*="astryx-"\]\) :where\(input:not\(\[type="checkbox"\], \[type="radio"\]\), textarea\):focus-visible \{ box-shadow: none; \}/,
+    )
+  })
+
+  it('leaves the focus of an Astryx focus owner to the wrapper that rings it', () => {
+    // A Selector's button, a ListItem's invisible button and a clickable card carry the attribute;
+    // the global halo drew a second box inside the ring Astryx already draws around them.
+    expect(
+      indexCss.replace(/\s+/g, ' '),
+      'index.css must drop the global focus halo on the controls Astryx wrappers ring',
+    ).toMatch(/\[data-astryx-focus-owner=""\]:focus-visible \{ box-shadow: none; \}/)
   })
 
   it('keeps the centralized :focus-visible outline intact on interactive primitives and custom controls', () => {

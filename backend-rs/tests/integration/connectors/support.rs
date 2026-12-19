@@ -235,3 +235,86 @@ pub async fn next_daily_sync(app: &TestApp) {
         settle(app).await;
     }
 }
+
+/// An account of `kind` at 50 EUR an earlier sync wrote. `is_manual` stands for one the member
+/// converted to a type kept by hand since.
+pub async fn seed_account(
+    app: &TestApp,
+    member_id: i64,
+    external_id: &str,
+    name: &str,
+    kind: &str,
+    provider: &str,
+    is_manual: bool,
+) {
+    picsou::db::query(
+        "INSERT INTO account (member_id, name, type, provider, currency, current_balance, \
+         external_account_id, is_manual, color) \
+         VALUES ($1, $2, $3::account_type, $4, 'EUR', 50, $5, $6, '#000000')",
+    )
+    .bind(member_id)
+    .bind(name)
+    .bind(kind)
+    .bind(provider)
+    .bind(external_id)
+    .bind(is_manual)
+    .execute(&app.state.db)
+    .await
+    .expect("seeded account");
+}
+
+/// `seed_account`, its provider edited by the member since.
+pub async fn seed_relabelled(
+    app: &TestApp,
+    member_id: i64,
+    external_id: &str,
+    name: &str,
+    kind: &str,
+    is_manual: bool,
+) {
+    seed_account(
+        app,
+        member_id,
+        external_id,
+        name,
+        kind,
+        "My label",
+        is_manual,
+    )
+    .await;
+}
+
+/// The member edits an account's type and provider, as the account form does; the provider it now has.
+pub async fn edit_account(
+    app: &TestApp,
+    client: &Client,
+    external_id: &str,
+    kind: &str,
+    provider: Option<&str>,
+) -> serde_json::Value {
+    let (id, name): (i64, String) =
+        picsou::db::query_as("SELECT id, name FROM account WHERE external_account_id = $1")
+            .bind(external_id)
+            .fetch_one(&app.state.db)
+            .await
+            .expect("account to edit");
+    let updated = client
+        .put(&format!("/api/accounts/{id}"))
+        .json(&serde_json::json!({
+            "name": name, "type": kind, "provider": provider, "currency": "EUR", "isManual": false
+        }))
+        .send()
+        .await;
+    assert_eq!(updated.status, 200, "{}", updated.text());
+    updated.json()["provider"].clone()
+}
+
+/// Every account's external id and balance, in external id order.
+pub async fn balances(app: &TestApp) -> Vec<(String, Decimal)> {
+    picsou::db::query_as(
+        "SELECT external_account_id, current_balance FROM account ORDER BY external_account_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .expect("balances")
+}

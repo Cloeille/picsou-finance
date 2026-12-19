@@ -142,3 +142,13 @@ function createNewMapping(
     },
   }
 }
+
+/**
+ * A row the import cannot take as it stands: matched to no account yet, or a new account
+ * without a name. The backend would refuse the whole import for it, so Import waits.
+ */
+export function incompleteMapping(mapping: FinaryAccountMapping): boolean {
+  if (mapping.action === 'MAP_EXISTING') return mapping.targetAccountId == null
+  if (mapping.action === 'CREATE_NEW') return !mapping.newAccount?.name.trim()
+  return false
+}

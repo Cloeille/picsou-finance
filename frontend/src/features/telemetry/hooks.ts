@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { QUERY_STALE_TIMES } from '@/lib/constants'
-import { useAppStore } from '@/stores/app-store'
+import { selectQuietDemo, useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { telemetryApi } from './api'
 
@@ -26,12 +26,12 @@ export function useTelemetryConfig(enabled = true) {
  */
 export function useTelemetryConsentPrompt() {
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
-  const demoMode = useAppStore((s) => s.demoMode)
+  const quietDemo = useAppStore(selectQuietDemo)
   const dismissed = useAppStore((s) => s.telemetryConsentDismissed)
-  const config = useTelemetryConfig(isAdmin && !demoMode)
+  const config = useTelemetryConfig(isAdmin && !quietDemo)
   const open =
     isAdmin &&
-    !demoMode &&
+    !quietDemo &&
     !dismissed &&
     config.data?.available === true &&
     config.data.consent === 'UNSET'

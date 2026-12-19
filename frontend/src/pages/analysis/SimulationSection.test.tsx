@@ -5,29 +5,40 @@ import { SimulationSection } from './SimulationSection'
 import type { GoalProgress, WealthPyramid } from '@/types/api'
 import { AMOUNT_MASK, NEGATIVE_AMOUNT_CLASS } from '@/lib/money'
 import { useAppStore } from '@/stores/app-store'
+import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 const expenses = vi.hoisted(() => ({ value: 2000 as number | null }))
+const plan = vi.hoisted(() => ({ monthly: 1000 }))
 vi.mock('@/features/analysis/hooks', () => ({
   useProjection: () => ({
-    data: { monthlyInflowEur: 1000, scenarios: [{ key: 'REFERENCE', annualPercent: 0, riskyDelta: 0, points: [] }] },
+    data: { monthlyInflowEur: plan.monthly, scenarios: [{ key: 'REFERENCE', annualPercent: 0, riskyDelta: 0, points: [] }] },
   }),
   useAllocationTargets: () => ({ data: { monthlyEssentialExpenses: expenses.value } }),
 }))
 
-const goals: GoalProgress[] = [
-  {
-    id: 1, name: 'Apport', type: 'SAVINGS_TARGET', createdAt: '2026-01-01T00:00:00Z', historyStartMonth: null,
-    accounts: [{ id: 2, type: 'PEA', currentBalanceEur: 100000 } as GoalProgress['accounts'][number]],
-    currentTotal: 100000, targetAmount: 120000, deadline: '2030-01-01', percentComplete: 83, monthlyNeeded: 500,
-    avgMonthlyContribution: 1000, surplus: 500, monthsLeft: 37, isOnTrack: true, monthlyAmount: null,
-    expectedReturn: null, startDate: null, endDate: null, allocations: [],
-  },
-]
-const goalsQuery = vi.hoisted(() => ({ isError: false, refetch: (() => {}) as () => void }))
+const netWorth = vi.hoisted(() => ({ value: 112000 }))
+vi.mock('@/features/dashboard/hooks', () => ({
+  useDashboard: () => ({ data: { totalNetWorth: netWorth.value } }),
+}))
+
+const goal = (overrides: Partial<GoalProgress>): GoalProgress => ({
+  id: 1, name: 'Apport', type: 'SAVINGS_TARGET', createdAt: '2026-01-01T00:00:00Z', historyStartMonth: null,
+  accounts: [{ id: 2, type: 'PEA', currentBalanceEur: 100000 } as GoalProgress['accounts'][number]],
+  currentTotal: 100000, targetAmount: 120000, deadline: '2030-01-01', percentComplete: 83, monthlyNeeded: 500,
+  avgMonthlyContribution: 1000, surplus: 500, monthsLeft: 37, isOnTrack: true, monthlyAmount: null,
+  expectedReturn: null, startDate: null, endDate: null, allocations: [],
+  ...overrides,
+})
+const goalsQuery = vi.hoisted(() => ({
+  isError: false,
+  refetch: (() => {}) as () => void,
+  data: [] as GoalProgress[],
+}))
 vi.mock('@/features/goals/hooks', () => ({
   useGoals: () => (goalsQuery.isError
     ? { data: undefined, isError: true, refetch: goalsQuery.refetch }
-    : { data: goals, isError: false, refetch: goalsQuery.refetch }),
+    : { data: goalsQuery.data, isError: false, refetch: goalsQuery.refetch }),
 }))
 
 vi.mock('react-i18next', () => ({
@@ -52,10 +63,18 @@ const pyramid: WealthPyramid = {
   alerts: [],
 }
 
+const scenarioPicker = () => screen.getByRole('combobox', { name: /analysis\.simulation\.title/ })
+const choose = (preset: string) => chooseSelectorOption(scenarioPicker, new RegExp(`analysis\\.simulation\\.presets\\.${preset}`))
+const shockField = (cls: string) =>
+  screen.getByRole('textbox', { name: new RegExp(`custom\\.shock:analysis\\.simulation\\.shortClasses\\.${cls}`) })
+
 describe('SimulationSection', () => {
   beforeEach(() => {
     expenses.value = 2000
+    plan.monthly = 1000
+    netWorth.value = 112000
     goalsQuery.isError = false
+    goalsQuery.data = [goal({})]
     useAppStore.setState({ hideAmounts: false })
   })
 
@@ -66,163 +85,166 @@ describe('SimulationSection', () => {
 
     expect(screen.getByText('analysis.error')).toBeInTheDocument()
     expect(screen.queryByText('analysis.simulation.noGoals')).not.toBeInTheDocument()
-    expect(screen.queryByText('analysis.simulation.after')).not.toBeInTheDocument()
+    expect(screen.queryByText(/analysis\.simulation\.conclusion/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
     expect(goalsQuery.refetch).toHaveBeenCalledOnce()
   })
 
-  it('asks for the expenses instead of showing a loss of income with no impact', () => {
+  it('opens on the net worth the dashboard shows, and carries what a shock does not move over unchanged', () => {
+    // The pyramid counts 112 000; the dashboard nets 10 000 of other debts out of it.
+    netWorth.value = 102000
+    render(<SimulationSection pyramid={pyramid} />)
+
+    // 20 000 lost on the equities, out of the dashboard's 102 000: −19.6 %, not −17.9 %.
+    expect(
+      screen.getByText(/^analysis\.simulation\.conclusion:\D*102,000\D+82,000,-\D*20,000,[-−]19\.6%$/),
+    ).toBeInTheDocument()
+    const rest = screen.getByText('analysis.simulation.rows.rest').closest('tr')!
+    // The same 10 000 owed before and after, with no change line and no colour: a debt is not a loss.
+    expect(within(rest).getAllByText(/10,000/).length).toBeGreaterThan(0)
+    expect(rest.querySelector(`.${NEGATIVE_AMOUNT_CLASS}`)).toBeNull()
+  })
+
+  it('leaves the rest out when the dashboard and the pyramid agree', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+
+    expect(screen.queryByText('analysis.simulation.rows.rest')).not.toBeInTheDocument()
+  })
+
+  it('says how long the net worth takes to come back, and what that rests on', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+
+    // 20 000 to rebuild at 1 000 a month and no return: a year and eight months.
+    expect(
+      screen.getByText(
+        /^analysis\.simulation\.recovery\.savings:\D*1,000,0\.0%,analysis\.simulation\.duration\.both:analysis\.simulation\.duration\.years:1,analysis\.simulation\.duration\.months:8$/,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('says the net worth would not come back when nothing is saved and nothing earned', () => {
+    plan.monthly = 0
+    render(<SimulationSection pyramid={pyramid} />)
+
+    expect(screen.getByText('analysis.simulation.recovery.never:50')).toBeInTheDocument()
+  })
+
+  it('shows the equity crash by account, coloured as a loss on the change only', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'analysis.simulation.byAccount' }))
+
+    const pea = screen.getByText('PEA').closest('tr')!
+    expect(within(pea).getAllByText(/100,000/).length).toBeGreaterThan(0)
+    expect(within(pea).getByText(/^\u20ac80,000$/)).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+    expect(within(pea).getByText(/20,000/)).toHaveClass(NEGATIVE_AMOUNT_CLASS)
+  })
+
+  it('names the goal the crash pushes back, and by how long', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+
+    const apport = screen.getByText('Apport').closest('li')!
+    // 20 000 lost on the PEA, rebuilt at the goal's pace of 1 000 a month.
+    expect(within(apport).getByText('analysis.simulation.slip:20')).toBeInTheDocument()
+    expect(within(apport).getByText(/^analysis\.simulation\.goalStatus\.slipped:/)).toBeInTheDocument()
+  })
+
+  it('says a goal already reached is due again rather than "still expected this month"', () => {
+    goalsQuery.data = [goal({ currentTotal: 100000, targetAmount: 90000 })]
+    render(<SimulationSection pyramid={pyramid} />)
+
+    const apport = screen.getByText('Apport').closest('li')!
+    expect(within(apport).getByText(/^analysis\.simulation\.goalStatus\.reachedAgain:/)).toBeInTheDocument()
+  })
+
+  it('says so when the scenario leaves the net worth unchanged', () => {
+    // No equity: the default equity crash moves nothing.
+    netWorth.value = 12000
+    render(<SimulationSection pyramid={{ ...pyramid, tiers: [] }} />)
+
+    expect(screen.getByText(/^analysis\.simulation\.unchanged:\D*12,000$/)).toBeInTheDocument()
+    expect(screen.queryByText(/analysis\.simulation\.recovery/)).not.toBeInTheDocument()
+  })
+
+  it('says what each preset does in the list and once chosen', async () => {
+    render(<SimulationSection pyramid={pyramid} />)
+
+    const list = await openSelector(scenarioPicker)
+    const crisis = within(list).getByRole('option', { name: /analysis\.simulation\.presets\.like2008/ })
+    expect(crisis).toHaveTextContent(/shockPart\.EQUITY:[-\u2212]50%.*shockPart\.REAL_ESTATE:[-\u2212]15%.*shockPart\.CRYPTO:[-\u2212]70%/)
+    fireEvent.click(crisis)
+
+    expect(screen.getByText(/^analysis\.simulation\.applied:analysis\.simulation\.shockPart\.EQUITY:[-\u2212]50%/)).toBeInTheDocument()
+  })
+
+  it('asks for the expenses instead of showing a loss of income with no impact', async () => {
     expenses.value = null
     const configure = vi.fn()
     render(<SimulationSection pyramid={pyramid} onConfigureExpenses={configure} />)
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.incomeLoss' }))
+    await choose('incomeLoss')
 
     expect(screen.getByText('analysis.simulation.expensesMissing')).toBeInTheDocument()
-    expect(screen.queryByText('analysis.simulation.after')).not.toBeInTheDocument()
+    expect(screen.queryByText(/analysis\.simulation\.conclusion/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.configureExpenses' }))
     expect(configure).toHaveBeenCalledOnce()
   })
 
-  it('treats an explicit custom expenses of zero as stated, not missing', () => {
+  it('counts the months without income in each table, last, so both read down to the total', async () => {
     render(<SimulationSection pyramid={pyramid} />)
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
-    fireEvent.change(screen.getByLabelText('analysis.simulation.custom.incomeLossMonths'), { target: { value: '3' } })
-    fireEvent.change(screen.getByLabelText('analysis.simulation.custom.monthlyExpenses'), { target: { value: '0' } })
+    await choose('incomeLoss')
+
+    const byClass = screen.getAllByRole('row').at(-1)!
+    expect(byClass).toHaveTextContent('analysis.simulation.rows.incomeLoss')
+    fireEvent.click(screen.getByRole('radio', { name: 'analysis.simulation.byAccount' }))
+    expect(screen.getAllByRole('row').at(-1)).toHaveTextContent('analysis.simulation.rows.incomeLoss')
+  })
+
+  it('treats an explicit custom expenses of zero as stated, not missing', async () => {
+    render(<SimulationSection pyramid={pyramid} />)
+    await choose('custom')
+    fireEvent.change(screen.getByRole('textbox', { name: /custom\.incomeLossMonths/ }), { target: { value: '3' } })
+    fireEvent.change(screen.getByRole('textbox', { name: /custom\.monthlyExpenses/ }), { target: { value: '0' } })
 
     expect(screen.queryByText('analysis.simulation.expensesMissing')).not.toBeInTheDocument()
-    expect(screen.getByText('analysis.simulation.after')).toBeInTheDocument()
     // Zero expenses, whatever was detected: the months without income cost nothing.
-    expect(screen.getByTestId('simulation-change')).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+    expect(screen.getByText(/^analysis\.simulation\.unchanged:/)).toBeInTheDocument()
   })
 
-  it('still asks for the expenses on a custom loss of income when the field is empty and none are detected', () => {
+  it('still asks for the expenses on a custom loss of income when the field is empty and none are detected', async () => {
     expenses.value = null
     render(<SimulationSection pyramid={pyramid} />)
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
-    fireEvent.change(screen.getByLabelText('analysis.simulation.custom.incomeLossMonths'), { target: { value: '3' } })
+    await choose('custom')
+    fireEvent.change(screen.getByRole('textbox', { name: /custom\.incomeLossMonths/ }), { target: { value: '3' } })
 
     expect(screen.getByText('analysis.simulation.expensesMissing')).toBeInTheDocument()
-    expect(screen.queryByText('analysis.simulation.after')).not.toBeInTheDocument()
   })
 
-  it('shows the equity crash by account and the goal date it moves', () => {
+  it('runs a custom scenario, and says under the field what is wrong rather than showing half a result', async () => {
     render(<SimulationSection pyramid={pyramid} />)
+    await choose('custom')
+    expect(screen.getByText('analysis.simulation.appliedNone')).toBeInTheDocument()
 
-    expect(screen.getByRole('button', { name: 'analysis.simulation.presets.equity20' })).toHaveAttribute('aria-pressed', 'true')
-    const pea = screen.getAllByText('PEA')[0].closest('div')!
-    expect(within(pea).getByText(/100,000/)).toBeInTheDocument()
-    expect(within(pea).getByText(/80,000/)).toBeInTheDocument()
-    expect(screen.getByText('Apport')).toBeInTheDocument()
-    // 20 000 lost on the PEA, rebuilt at the goal's pace of 1 000 a month.
-    expect(screen.getByText('Apport').closest('li')).toHaveTextContent('(analysis.simulation.slip:20)')
-    // The drop reads like the dashboard's change: arrow, signed amount and share, all in red.
-    const change = screen.getByTestId('simulation-change')
-    expect(change).toHaveClass(NEGATIVE_AMOUNT_CLASS)
-    expect(change).toHaveTextContent(/[-\u2212]\D20,000\.00/)
-    // 20 000 of 112 000: the share sits in parentheses (formatPercent's minus sign is U+2212).
-    expect(change).toHaveTextContent(/\([-\u2212]17\.9\s?%\)/)
-    // Only the lines the crash moves turn red; the others stay in ink.
-    const peaAfter = within(pea).getByText(/80,000/)
-    expect(peaAfter).toHaveClass(NEGATIVE_AMOUNT_CLASS)
-    expect(within(pea).getByText(/100,000/)).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+    fireEvent.change(shockField('EQUITY'), { target: { value: '-50' } })
+    expect(screen.getByText(/^analysis\.simulation\.conclusion:\D*112,000\D+62,000/)).toBeInTheDocument()
+
+    fireEvent.change(shockField('EQUITY'), { target: { value: '-150' } })
+    expect(shockField('EQUITY')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('analysis.simulation.custom.shockInvalid')).toBeInTheDocument()
+    expect(screen.getByText('analysis.simulation.custom.invalid')).toBeInTheDocument()
+    expect(screen.queryByText(/analysis\.simulation\.conclusion/)).not.toBeInTheDocument()
+    expect(screen.queryByText('analysis.simulation.detailTitle')).not.toBeInTheDocument()
+    // Only the field that is wrong says so.
+    expect(shockField('CRYPTO')).not.toHaveAttribute('aria-invalid', 'true')
   })
 
-  it('shows no arrow nor colour when the scenario leaves the wealth unchanged', () => {
-    // No equity: the default equity crash moves nothing.
-    render(<SimulationSection pyramid={{ ...pyramid, tiers: [] }} />)
-
-    const change = screen.getByTestId('simulation-change')
-    expect(change.querySelector('svg')).toBeNull()
-    expect(change).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
-  })
-
-  it('switches preset and counts the months without income as expenses', () => {
-    render(<SimulationSection pyramid={pyramid} />)
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.incomeLoss' }))
-
-    // Once by class, once by account: both breakdowns add up to the same total.
-    expect(screen.getAllByText('analysis.simulation.rows.incomeLoss')).toHaveLength(2)
-  })
-
-  it('runs a custom scenario and hides the result while a field is invalid', () => {
-    render(<SimulationSection pyramid={pyramid} />)
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
-    const equity = screen.getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.EQUITY')
-
-    fireEvent.change(equity, { target: { value: '-50' } })
-    const pea = screen.getAllByText('PEA')[0].closest('div')!
-    expect(within(pea).getByText(/50,000/)).toBeInTheDocument()
-
-    fireEvent.change(equity, { target: { value: '-150' } })
-    expect(screen.getByRole('alert')).toHaveTextContent('analysis.simulation.custom.invalid')
-    expect(screen.queryByText('PEA')).not.toBeInTheDocument()
-  })
-
-  it('ties each invalid custom field to the alert that explains it', () => {
-    render(<SimulationSection pyramid={pyramid} />)
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
-    const equity = screen.getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.EQUITY')
-    const months = screen.getByLabelText('analysis.simulation.custom.incomeLossMonths')
-
-    expect(equity).not.toHaveAttribute('aria-describedby')
-
-    fireEvent.change(equity, { target: { value: '-150' } })
-    const alert = screen.getByRole('alert')
-    expect(alert.id).not.toBe('')
-    expect(equity).toHaveAttribute('aria-invalid', 'true')
-    expect(equity).toHaveAttribute('aria-describedby', alert.id)
-    expect(months).not.toHaveAttribute('aria-describedby')
-  })
-
-  it('hides validation text while valid and shows the invalid alert in the destructive colour', () => {
-    render(<SimulationSection pyramid={pyramid} />)
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.queryByText('analysis.simulation.custom.hint')).not.toBeInTheDocument()
-
-    fireEvent.change(screen.getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.EQUITY'), {
-      target: { value: '-150' },
-    })
-    const alert = screen.getByRole('alert')
-    expect(alert).toHaveClass('text-destructive')
-    expect(alert).not.toHaveClass('text-muted-foreground')
-  })
-
-  it('uses text inputMode on signed shock fields and masks detected placeholders in privacy mode', () => {
+  it('keeps a signed keypad for shocks and masks the detected amounts in privacy mode', async () => {
     useAppStore.setState({ hideAmounts: true })
     render(<SimulationSection pyramid={pyramid} />)
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
+    await choose('custom')
 
-    expect(
-      screen.getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.EQUITY'),
-    ).toHaveAttribute('inputmode', 'text')
-    expect(screen.getByLabelText('analysis.simulation.custom.incomeLossMonths')).toHaveAttribute(
-      'inputmode',
-      'numeric',
-    )
-    expect(screen.getByLabelText('analysis.simulation.custom.monthlySavings')).toHaveAttribute(
-      'placeholder',
-      AMOUNT_MASK,
-    )
-    expect(screen.getByLabelText('analysis.simulation.custom.monthlyExpenses')).toHaveAttribute(
-      'placeholder',
-      AMOUNT_MASK,
-    )
-  })
-
-  it('bottom-aligns custom scenario inputs on every row and waits until 2xl before 5 columns', () => {
-    render(<SimulationSection pyramid={pyramid} />)
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
-
-    const shockGrid = screen
-      .getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.REAL_ESTATE')
-      .closest('.grid')
-    const assumptionsGrid = screen
-      .getByLabelText('analysis.simulation.custom.monthlyExpenses')
-      .closest('.grid')
-
-    expect(shockGrid).toHaveClass('items-end', '2xl:grid-cols-5')
-    expect(shockGrid).not.toHaveClass('lg:grid-cols-5')
-    expect(assumptionsGrid).toHaveClass('items-end')
+    expect(shockField('EQUITY')).toHaveAttribute('inputmode', 'text')
+    expect(screen.getByRole('textbox', { name: /custom\.incomeLossMonths/ })).toHaveAttribute('inputmode', 'numeric')
+    // Both detected figures, the savings and the expenses, masked with their currency kept.
+    const masked = escapeRegExp(AMOUNT_MASK)
+    expect(screen.getAllByText(new RegExp(`^analysis\\.simulation\\.custom\\.keepHint:\\D*${masked}\\D*$`))).toHaveLength(2)
   })
 })

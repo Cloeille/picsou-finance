@@ -7,6 +7,321 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.14] — 2026-12-17
+
+### Added
+
+- **Bricks.co connector, first step (#1132).** The backend can sign in to Bricks.co through the
+  `bricks-auth` sidecar and sync its contracts and wallet (API, MCP and admin status). Members
+  cannot connect it yet: the settings screen and the full description come with the next pull
+  request of #902.
+- **A categorization can be undone.** The API accepts `"categoryId": null` on
+  `PUT /api/transactions/{id}/category`, which puts the operation back among the ones to classify;
+  the demo does the same.
+- **La Première Brique wallet operations (#1045).** The wallet's operations (top-ups,
+  subscriptions, repayments, withdrawals) are imported as transactions on its account, never twice
+  from one sync to the next. A repayment is split into the capital coming back, an internal transfer,
+  and its gross interest; the CSG / CRDS and income tax La Première Brique withholds on it are lines
+  of their own, as taxes. Project names and labels are shown without La Première Brique's emoji.
+
+### Changed
+
+- **Adding or editing an account in a clearer window.** The account types are grouped as on the Accounts page, the fields sit on two columns, and each mistake is said under its field: a missing name, a negative amount, a loan rate above 100 %. A refused save is said in the window, which keeps what you typed, where creating an account used to fail without a word. The colour field is gone, since accounts are no longer drawn in colour.
+- **Correcting a position or month-end balances in a clearer window.** The fields scroll while the buttons stay in view, a comma works in every amount, a tiny crypto price keeps all its digits, and saving points at the field that needs fixing with what is wrong. A quantity that comes from the bank or the platform shows on a tinted field you cannot type in.
+- **Each kind of account has its own page.** A current account opens on its balance and what came
+  in and went out this month, then its transactions one month at a time, with a button for the
+  month before; an investment account on its value, its curve, its gain and what went in, then its
+  positions; a card on what it owes and its statement. A property, a loan and a loan to a relative
+  open on their own section, without the "current balance", ledger and monthly statements that
+  said nothing about them. Pinning to Home, the monthly statements and deletion share one menu
+  beside Edit, and a livret's rate settings are a tab beside its transactions.
+- **Real estate and money lent to relatives read like the other tabs.** Under Real estate, the
+  total is followed by what is still owed on the loans and its share of the value, the net value,
+  the gain over the purchase price and the rent; under Receivables, by the interest owed. Each
+  loan to a relative shows how much is repaid and when it is due back, and a red badge only when
+  it is behind. These replace two cards that repeated the total, the curve and every amount.
+  When every loan is closed, the Receivables tab says so and offers to show them.
+- **Connections are part of Accounts.** "Connections" in the Accounts page's "More actions" menu
+  lists every bank, broker and import in groups, with a search; each opens on a page of its own.
+  It replaces a page with category chips, a column of 30 tabs and, on a phone, a strip to swipe
+  through. Imports from another app (Finary, Actual Budget, HomeBank) are grouped together, and
+  the account menu offers your profile instead of Sync.
+- **Accounts are listed by type.** The Accounts page shows one list per type of asset, each with
+  its total: current accounts first, debts last. An account takes one line, its full name never
+  cut, and a co-owned one shows your share and counts only your part, in the page total too. A
+  sync date only appears once it is several days old, with a warning, and debts read as positive
+  amounts with what was borrowed beside them.
+- **Positions follow the open tab on the Accounts page.** Under Stocks or Crypto, the card lists
+  only those accounts' positions; under All, every one. Each line gives its value and its
+  unrealised gain, named once at the top; a coin is counted in its own unit (0.032 BTC). A line
+  is flagged only when its price is not today's. The "Euros" line, which counted the current and
+  savings accounts listed just above a second time, is gone, and closing a position's details
+  returns the keyboard focus to its line.
+- **The Accounts page reads like the home page.** One tab per type of asset you hold, and above
+  the list one card: the total of the tab, how it moved over a period you pick, its curve, and the
+  unrealised gain on a line of its own. It replaces a total whose change named no period and a
+  multicoloured gain chart. Debts show what is still owed, and the header keeps one button, the
+  rest under "More actions".
+- The Actual Budget import now sits in a card like the HomeBank and Finary imports: each account is skipped, matched or created with one choice, matching shows the account's kind and balance, and Import says why it is waiting. Its confirmation leads with the warning and the counts. On a phone, a confirmation that asks you to type a word (this import, removing a member or a family) no longer opens the keyboard over what it asks you to confirm.
+- **The « Ajouter un compte » window uses the new design**, with the same title bar and close button as the other windows. Moving to a step puts you on its title, or in its search when it has one, and the country and region lists open inside the window.
+- **Adding an account takes three steps: institution, connection, accounts.** The dialog groups
+  its sources as Connections does, with the property, the hand-kept account and the Finary import
+  last. Typing a name it lacks offers to search the European banks for it. A bank now explains
+  where it leads before sending you there, and every connection ends on the accounts it brought,
+  each with a switch to hide it, the bank's return included.
+- **Adding an operation checks each field.** Saving with something missing or wrong says what under that field and moves to it, instead of a greyed-out button; a server refusal stays in the window, which stays open. Buy and sell, deposit and withdrawal are one switch, the category list can be searched, and on a phone it opens from the bottom of the screen.
+- **The analysis opens on a sentence.** The first tab, now called « Équilibre », says in one line where your wealth stands against your targets, then gives the score out of 100 with what it means and, on demand, how it is worked out. Each asset class is a green bar with its target marked on it, and a gap worth acting on is given in euros rather than in points. « Simulations » is now « Scénarios ».
+- **Diversification says where your stocks and ETFs lean.** The tab opens on one sentence, your largest dependence or that your holdings are well spread, then the lines left to classify, each with its amount and a Classify button. Each breakdown is now a list in the app's green by default, with the donut and the treemap a click away, and its score explained in words. The colours of a fund's composition follow the same green.
+- **The projection says how much, roughly, and from what.** The tab opens on one sentence, what your invested savings would reach at the chosen horizon, then the range the markets could give and what you will have paid in. The starting point is explained in words, including why it is not your net worth. The chart shows one reference curve and one range instead of four close lines, on an axis that no longer leaves a third of it empty, and a return you type is applied as you type it.
+- **Scenarios start from the net worth on your dashboard.** The tab used to open on a different figure, because it left out your other loans, cards and money lent to relatives; they now appear as a row the shock does not move. You pick a scenario from a list that says what each one does, the result reads as one sentence with how long your net worth would take to come back, and each savings goal says in words when it would be reached. In a custom scenario, each field says what is wrong with it under itself.
+- **Your allocation targets say what is wrong under each field.** The safety net now reads in euros as you type, the shares say how much is left to allocate or how much is over 100 %, and the months to cover take whole numbers only, instead of failing on save with a decimal.
+- **A new frame around every page.** The dashboard is now called Home. The menu lists Home,
+  Accounts, Budget, Goals and Analysis, then Family and Settings under "Household"; Settings left
+  the account menu. On phones and tablets, a bar at the bottom names Home, Accounts, Budget and
+  Goals, and its More button opens the full menu. The eye that hides amounts is now in a bar at
+  the top of the phone screen, and Alt+Shift+H (Option+Shift+H on a Mac) hides or shows them from
+  anywhere.
+- The European banks page lists your connected banks first, each with its state in words and named buttons, then a section to add a bank with the search under its note. An expired connection now offers to sign in again.
+- **Searching for a bank abroad.** The country beside the bank search opens as a searchable list,
+  a bottom sheet on a phone, and says under itself when the list of countries could not load.
+- **Budget fits in four tabs: This month, Transactions, Recurring and Envelopes.** Where the money
+  went now sits under the month's recap, its list first and the flow diagram after it. The
+  transactions still to categorize are a filter of the Transactions tab, which shows how many wait.
+  The categories, rules, pay cycle and logos moved to Settings, under Budget, and the logo switch is
+  no longer repeated in Appearance. Old links to the former tabs still open the right place.
+- **Budget opens on what you will have left this month.** This month shows one amount: what will
+  remain on the cycle's last day once the payments you know of have gone out, with what came in,
+  what was spent, put aside or sent to other accounts, and the payments still due. The home page
+  gives the same amount. Below it, the four most used envelopes say what is left in each, and the
+  next payments are listed with the dividends expected before the end of the cycle.
+- Settings, Budget: the pay day names the budget month under way, and each preference saves as soon as it changes. Without an AI set up, the card says who can add one.
+- Settings, Budget: rules read « Netflix » rather than « NETFLIX », each with how it is recognised and its category, and the form explains « Bénéficiaire » and « Mot-clé ». Deleting a rule happens at once, with Undo in the notice.
+- Settings, Budget: categories are listed by kind, sub-categories under their parent. Archiving happens at once, with Undo; archived ones are folded at the bottom, each with Restore.
+- **Where your money went reads at a glance.** Every category's bar is the same green, so the
+  lengths compare amounts instead of colours; operations not yet classified are grey. The flow
+  diagram is folded under the list until you open it, and stays open once you do. Its colours say
+  what the money does: green for what comes in and what you keep, grey for what goes out, red only
+  when the month takes more than came in. The cycle's money in and out are no longer repeated above
+  the diagram, since the amount left at the top of the page already gives them.
+- **Classify in one choice.** In the Budget's operations to classify, choosing a category files the
+  operation at once: it leaves the list, and the notification says where it went, with "Undo" and
+  "Create a rule" for ten seconds. The rule is offered after the choice instead of before it, for the
+  category just picked. Dates read as on the Operations tab, and the keyboard moves on to the next
+  operation.
+- **A category's page reads like the list it came from.** Opening a category from the month's
+  spending shows its amount as a positive figure with a Cycle or Year switch, says when refunds
+  are netted into it, shares it out between its sub-categories (operations filed on the category
+  itself get their own grey line, so the lines add up), then lists its operations.
+- **A security's curve over a day or a week is labelled.** Over a day the axis gives its hours, and
+  the tooltip the time of each price; over a week, one label a day. The axis knew only weeks,
+  months and years, so these curves had one label or none.
+- **Charts drawn alike.** The projection draws its range as a fine green band with its edges, what will have been paid in as a grey area, its amounts on a right-hand axis that tops out just above the curve, and a tooltip that gives the date, then the age, then each figure. The diversification treemap keeps every tile near a square at any width and prints a name whole or not at all, the money-flow diagram lets a single income feed each outflow directly, and a goal's chart labels its months, January reading its year.
+- **Bank sign-in panels use the new design**, in the « Ajouter un compte » window and on each connection's page: one main button, the session's state said in a word, and no box inside the window.
+- **A bank's virtual keypad appears in place of the form** (BNP Paribas, La Banque Postale, Caisse d'Epargne, Banque Populaire) instead of in a second window; Escape cancels it without closing the « Ajouter un compte » window.
+- **Reporting a connector problem in the new design.** The window that shows the exact text sent to GitHub follows the rest of the app, and its button reads the same on a red error banner as anywhere else.
+- **The contributors page in the new design.** Each contributor is a card to their profile, with
+  their picture and rank; added lines are green and removed lines grey, since red is kept for what
+  went wrong.
+- **Crypto exchanges and wallets use the new design**, in the « Ajouter un compte » window and on their connection pages: exchanges and networks go by their names (Binance, Kraken, Bitcoin, Solana) instead of capitals, the exchange is chosen from a list that opens from the bottom of a phone's screen, and each connection page shows one list instead of a card per row.
+- **Adding a wallet or an exchange keeps your place.** The form puts you on its first choice when it opens and back on « Ajouter » when it closes, and a wallet address pasted with a space or a line break is accepted.
+- **Importing a CSV file shows what it will read.** A sample of the file in a table, the reading options and the columns side by side, then the lines it skipped with their reason. A file that cannot be read says why on the drop zone.
+- Envelopes: the page names its month at the top, with the days left and what was spent of the caps. Each envelope's bar stays green while it holds and turns red once overspent, with a sentence that says what is left or by how much it is overspent.
+- Envelopes: deleting one happens at once, with Undo in the notice. The add dialog greys out, with the reason, a category whose parent or sub-category already has an envelope, and a cap of zero is refused.
+- Budget: what went into each savings account moved from the Envelopes tab to « Ce mois-ci », under « Où part votre argent », with its own cycle or year choice. The savings stock by asset class stays on the home page and in Analysis.
+- **Error pages say what happened in words.** « Page introuvable », « Accès réservé » and « Picsou n'a pas pu répondre » replace the bare 404, 403 and 500, with a way back and a link to the home page; the server error still gives its code, for a bug report. On a phone, an error page no longer lights the More tab.
+- **Export and administrator windows in the new design.** The account export lists accounts by family, as on the Accounts page, with one box to tick or clear them all; a failed export is explained in the window. The instance status and anonymous telemetry windows follow the same design, and a failed telemetry choice is explained in the window instead of a passing notification.
+- **The Family page in the new design.** The household's shared wealth comes first in one figure
+  with the sentence that explains it, then the shared accounts with their owner and balance, then
+  the shared goals with their progress.
+- **Fewer sentences.** Cards no longer restate their title under it (where the savings go, categories, members, site access, the payments to confirm), the profile asks for the gross salary without explaining a payslip, the sync schedule no longer says its changes need no restart, and the balance score reads « Note : 91 sur 100 », its workings in the fold below.
+- **The Finary import uses the new design**, on its connection page and in the « Ajouter un compte » window: account types are written in words instead of Finary's codes, each account gets one choice (ignore, match or create), the list of Picsou accounts to match shows each account's type and balance, and when Finary asks for a verification code, the code field takes the place of « Synchroniser ».
+- **A goal fits on one page.** It says whether you are keeping up and, at your recent pace, the month you reach the target or how much short you end at the deadline; the curve shows the same pace up to the target, with no period to pick. Below it, each month is a bar against its objective, green when met, with its detail on hover; choosing a month lets you enter what you put aside outside your accounts or change its objective, in one dialog. The Calendar tab, its three views and its rings are gone.
+- **Each goal says where it stands.** A savings goal names its state (on track, late or reached), how much is left by which month and how much that is a month, and what you actually put in lately. The goal form says under each field what is missing instead of greying out Save, a scheduled investment picks its one account from a list, and recurring plans are now called scheduled investments.
+- **A position's details at the side, its classification over them.** A position opens in the same panel as an operation: its price or the whole line beside what went in, over seven periods with the change in words, then its facts (the unrealised gain once, with its share), a fund's composition, and behind "Advanced" the price it follows and "Classify", whose window now opens over the details instead of closing them. On a phone the periods use short marks so they fit one row.
+- **The bottom of the home page reads at a glance.** "Allocation" shows where your money sits by
+  family of accounts, the same families as the Accounts page, as green bars with each amount and
+  share, and follows the Financial switch. "Goals" shows the three goals closest to done and,
+  when a goal has a deadline, whether it keeps pace. "Debts" shows what each loan has left to
+  repay and what a card will debit. The property summary moved to Accounts under Real estate, and
+  the list of positions under All.
+- **The home page shows what needs doing and how the month is going.** One period (1 month, 3 months, 1 year or everything) now
+  drives the whole page. The wealth card shows the figure, its change over that period and its
+  curve, with a Net / Gross / Financial switch that explains itself, and what you own, owe and
+  repay each month when you have debt. Beside it, "To do" gathers a bank to reconnect, the
+  transactions to categorize, a coming card debit and a goal falling behind, and "This month"
+  shows money in, money out and what is left of your budget cycle.
+- The HomeBank import now sits in a card like the Finary import: each account is skipped, matched or created with one choice, matching shows the account's kind and balance, and Import says why it is waiting. Its texts drop the ISO jargon and the confirmation button is named Import.
+- **Installing Picsou from Settings.** "Install Picsou" opens a short guide, three numbered steps
+  for the browser you use, closed with one button or Escape.
+- **Investment accounts read on a phone.** Positions and realised gains keep the columns that
+  fit: on a phone the name and the value, the gain under it; beside the sidebar the price and the
+  gain too. They used to scroll sideways, three columns at a time. Upcoming dividends are a short
+  list, the next four with when each is paid, instead of a carousel of cards. Quantities are
+  written the French way ("0,5", not "0.5").
+- **A loan's page leads with what is still owed, in plain ink.** Under it come the monthly payment
+  and the interest in it, when the loan ends, what it still costs and the capital repaid; then the
+  repayment schedule as one curve, with "Today" no longer cut off, and the loan's terms: rate,
+  start, term, interest, insurance and fees, what has been paid, and the account it is tied to.
+  The remaining capital used to appear twice, once large and red, in three cards nested in a fourth.
+- **Merchant tiles are grey.** The initials beside each operation sit on a neutral tile instead of
+  a colour picked from the merchant's name, which looked like a category and put a dozen colours
+  on one list. Logos, when you turn them on, still replace the initials.
+- Notices no longer use blue or yellow: information and warnings sit on a neutral grey with their icon, successes use Picsou's emerald, and a goal behind its pace is marked in red on the home page. The banners for a lost server connection and for a desktop update now say what happened in a short title, with the details beneath.
+- **A button is never greyed out because a field is empty or wrong.** Pressed, it says what is missing under that field and moves the focus there: the bank connections, a bank's keypad, the file imports, the security and export windows, access keys, members, the allocation targets, goals and rules. A button still waits while something is saving, or when there is nothing to save.
+- **One fact a line.** The parts of the amount left are blocks of one size, the operations' money
+  in and out closes the list under the amounts, and the lines under a name no longer run three or
+  four facts together with dots: a debt's share repaid and monthly payment sit at either end of
+  their line, a recurring payment says its cadence and category with its date beside them, and the
+  other facts each take a line of their own.
+- **Operation details at the side, a category in one choice.** An operation opens in a panel at the side of the list, or from the bottom on a phone, with its amount, date and account. Choosing a category files it at once, with "Undo" in the notice, on the Budget and on an account's page alike. Confirmations to delete or disconnect share one dialog, which focuses "Cancel" first and the field when a name must be retyped.
+- **One date range for the operations list.** Budget → Operations picks its period in a single
+  calendar, start and end together, instead of two separate date fields.
+- **Operations filters on a phone.** The account and the category wait behind a Filters button,
+  which says how many are on, so the first operations show without scrolling; an operation's
+  category, date and account wrap instead of being cut.
+- **Operations in a table.** The Budget's Operations tab lists the period's operations in a dense
+  table: the pay cycle the This month tab shows, the year, or dates you choose; the search, the
+  account and the category on one line; and what the rows shown add up to, money in and money out,
+  one line per currency. Change an operation's category in its own row, with "Undo" in the
+  notification, or tick several rows to see their total and file them all at once. On a phone the
+  rows are a list that opens each operation's details, and the filters open from the bottom.
+- **Editing who owns a property.** Each holder's share is written in your language ("33,5"), and a
+  split over 100 % says why under the total instead of greying out Save.
+- **Pages no longer repeat today's date above their title.** The first card now starts higher
+  on every page, and an account's page keeps only its type and bank there.
+- **A loan to a relative's page reads like every other account's.** It opens on what is still
+  owed, with what was lent and when, the capital back, the interest and the planned return; then
+  the capital left against the plan, the terms, and the repayments, each with its own menu.
+  "Close the loan" moved to the page's menu. The old page repeated its figures in two grids and
+  labelled what was still owed "repaid to date".
+- **Clearer windows for a loan to a relative.** Creating a loan from an operation, recording a repayment and editing the terms now use plain words: "Linked account" with a line saying what it is for, "The money arrives in" the account by name, and what is still owed under the title. Each missing value is marked on its field. A refused save shows in the window, which stays open with what you typed. Saving a plan with only a duration or only a monthly amount fills in the other figure. A repayment linked to an existing operation no longer offers an edit the server would refuse.
+- **The month picker of the budget shows the month on screen.** Its list marks the period you are looking at, and its arrows and list follow the rest of the redesigned pages. The German and Spanish labels of the period arrows are translated.
+- **The positions tables in the new design.** An investment account's positions, its crypto
+  positions by product and its realized gains sort by any column from its whole label, keep their
+  amounts on one line at every width without scrolling sideways, and name their columns in plain
+  words ("Prix moyen d'achat" instead of "PMP", "Montant de la vente" instead of "Produit"). A
+  price that is not live has a grey dot beside it, with its date on hover.
+- **A property's page states each figure once.** It opens on the estimated value and its curve,
+  with the gain over the purchase price, what is still owed and the net value under it, then the
+  loans, how the value is estimated, the characteristics and who owns it. The estimate used to be
+  shown three times and drawn twice. The ownership split is read on the page and changed in a
+  dialog, instead of a form with its own Save in the middle of the page. An SCPI's position no
+  longer repeats its value, hides provider codes no sync has set, and writes its date as a date.
+- **Adding and describing a property use the new design.** A property is added in three steps (the property, its address and area, its purchase price) in a window that keeps its size, and its description is edited in a window, section by section, instead of a long form in the page. The address and the living area are asked for only when the automatic estimate needs them, and a property never estimated says so, with an « Estimer » button.
+- The Recurring page lists what Picsou spotted under "To confirm", then your recurring payments in two groups, expenses and income, each with its monthly total. Each row says when the next payment comes, whether it is late, and when its price changed.
+- Ignoring a recurring payment happens at once, with Undo in the notice, and the home page counts the payments to confirm.
+- **New text typeface.** Picsou's text is now set in Hubot Sans, with the figures of Libre
+  Franklin, the heading face, so amounts keep plain, evenly spaced digits. This is the first step
+  of the interface redesign.
+- **The release card can be closed.** The card at the foot of the menu now reads "What's new",
+  with the version, the summary and "Read more". A close button in its corner, shown on hover,
+  focus or a touch screen, hides it until the next release. The release dialog is redrawn with
+  the new components.
+- The remote browser used to sign in to American Express shows its connection state over the screen, keeps its title readable on a phone, and names the card Amex on its sign-in button so the label is not cut.
+- **Revolut and Trade Republic use the new design** on their connection pages and in the « Ajouter un compte » window. The page names an open session and says when the last sync ran; a page with no session opens straight on the sign-in form, without the blank band that sat above it.
+- **Choosing the Revolut accounts to import is clearer.** « Tout sélectionner » shows when only some accounts are ticked, « Importer la sélection » waits until one is, and each account says how many operations it holds (« 1 opération », no longer « 1 transactions »).
+- **A clearer rule dialog.** After filing an operation, "Create a rule" shows the words of its
+  label as buttons to keep or leave out, asks whether the label must hold all of them or one, and
+  lists the other operations that match with their date and current category, so you can untick
+  the ones that should stay where they are.
+- **A livret's rate tab, clearer.** The interest so far this year, over the year and the date of
+  the next payment come first; the rate form under it asks "the rate is" gross or net in words,
+  says a regulated livret's interest is not taxed, writes the rate with a comma in French, and
+  says under a field what is wrong after you press Save. Removing the rate asks nothing and offers
+  Undo.
+- **Adding or editing an SCPI asks the same questions in the new design.** The position is edited in a window, as when adding one; each field that cannot be saved says why, the provider fund codes sit behind « Avancé », and a refused save is explained in the window. A long field label no longer squeezes its « Facultatif » mark into a column of its own on a phone.
+- **Settings → Artificial intelligence shows the categorisation service as a summary.** The chosen service can be tested, edited or removed from it, and choosing one happens in a window where the address and the number of requests at once sit under Advanced. A new Anthropic, OpenAI or OpenRouter service starts with 8 requests at once, as intended, instead of 4.
+- **The categorisation request log reads like a list, not a table.** In advanced mode, Settings → Artificial intelligence → Request log opens a side panel (a sheet on a phone) where each request names the operation and says what became of it (sorted, suggested, no category, failed); opening one shows the model, the chosen category with its confidence, the tokens, the time taken and the exchanged texts.
+- **Settings → Applications says what each key and app may do in words.** A key or an approved app reads "Read: Accounts, Dashboard" rather than its technical permissions, an expired or revoked key gives the date it stopped working, and each Revoke button is named after its key for a screen reader. Creating a key, each group of permissions has its own checkbox, shown as partly ticked when only some are. The new key's window closes only with Done, so Escape no longer loses a key shown once, and the assistant commands scroll sideways instead of breaking inside their quotes. A page served over plain HTTP on another machine warns that a key would cross the network unencrypted.
+- **Diagnostics speak plainly.** Settings → Diagnostics asks « Aider à améliorer Picsou » with a switch that shows the new position while it saves, says why it cannot move when no report server is set up, and returns to the saved position if the change is refused. In advanced mode, the Enable Banking log opens in a side panel (a sheet on a phone) where each exchange shows its path, time and status, with its address and answer on demand and its actions kept below the list.
+- **Settings → Banks and integrations sets up Enable Banking in two steps.** The application (its ID and return address) and its key each save on their own and show a check once Picsou has them. Choosing the key file Enable Banking downloaded imports it at once; pasting it or letting the server make a key sits under Advanced, and showing the server key's public part never replaces a key already registered.
+- **Settings → Members and access asks what access a new member gets.** Adding a member asks whether they get their own access or stay a profile you manage, and the activation link opens in its own window with a Copy button. Each member says how they sign in, naming your sign-in provider, and their actions sit in one menu, with removals in red after the others. Settings → Family now holds only sharing: private, everything or chosen one by one, saved at once with Undo, and choosing one by one starts from what you already shared.
+- Settings, Profile: your situation is one form with its fields two to a row, where household and risk profile can be set back to « Non renseigné ». Its Save wakes only once a figure changes, and a failed save says so under the form.
+- Settings, Synchronisation: the daily sync times are set there only, on a 24-hour clock, in the server's time zone written as a city and a zone name rather than « Europe/Paris ».
+- Settings: a list of sections, each opening on a page of its own with the way back to the list, at every width: no second column of links beside the sidebar. Administration's members, banks, artificial intelligence and diagnostics are sections of it for administrators; links to the former Administration page open the right one.
+- Settings, Appearance: one control each for the theme, the language and the date format, with today's date in the format chosen. Hiding the amounts is the eye in the frame, on every page.
+- Settings, Profile: the username changes in a dialog that says why a name is refused, and a removed photo comes back from the notification's Undo. The situation card says what each figure is used for.
+- Settings, Space and system: the household's sharing, the deleted accounts to restore, the version with its updates, the source code and the contributors.
+- Settings, Security: two-factor authentication has its own card, with one button, « Activer la double authentification », and recovery codes named as such. Each device kept signed in can be signed out from its own row.
+- Settings, Security: the password, provider and two-factor dialogs ask for the password or the provider first, then show their action; while one-time codes are on screen the dialog cannot be closed until you tick that they are saved.
+- Settings: the data export and the instance archive moved to Space and system, under « Exporter les données ». A return from the provider for an export opens that section.
+- **Settings → Members and access: site access in plain words.** Each address Picsou opens from has its own field, saved as the exact address a browser sends, and an address without `https://` is refused before saving. Picsou warns when HTTPS-only sessions are turned on while you reach it over plain HTTP, and reloading the server's own list sits under Advanced.
+- **The first-run greeting in Picsou's own type, in its four languages.** The opening "Bonjour"
+  of the setup wizard was drawn in a handwritten face (a system cursive, as the intended font was
+  never shipped) and cycled through twelve languages, eight of which Picsou does not offer. It now
+  says "Bonjour", "Hello", "Hallo" and "Hola", yours first, in the same face as the title after it,
+  and ends in under four seconds.
+- **First-run setup redrawn.** Each step opens with a title and a sentence on what it is for, and a form says under each field what is missing only once you press its button. The security step takes one address per field, and the services to connect can be searched and filtered by type. Enable Banking asks for the application's key as Administration does, and a last step that fails says why and offers to try again.
+- On the Shown accounts page, a switch moves as soon as you press it and moves back with a message if the change could not be saved; each provider is a titled card and balances show in the account's own currency.
+- **Sign-in pages in one style.** Signing in, the two-step code, activating an invitation, connecting an outside app and the connection check now share one card under the Picsou logo. A field left empty, a code too short or wrong, a password too short or two passwords that differ are said under the field concerned; activating without ticking the data-access notice says so under the box instead of greying the buttons. On the consent page, a request to know who you are is listed under Identity rather than among the write permissions.
+- **The « Synchroniser les comptes » window uses the new design.** Each connection is a row with its last sync and a button that says what it does, « Synchroniser », « Se reconnecter » or « Se connecter », instead of an unlabelled icon. Only a connection that needs you wears a badge, and on a phone the button sits under the name instead of squeezing it.
+
+### Fixed
+
+- **One focus ring per field.** A focused search or text field no longer draws a second, smaller
+  box inside its own outline.
+- **One focus ring on lists and cards.** A drop-down list, a list row or a clickable card reached
+  with the keyboard no longer draws a second, smaller box inside its own outline.
+- **Windows centred again.** A window opened from some pages, such as an account's, sat at the top of the screen instead of its middle.
+- **An account the bank stopped listing closes at zero even after you edited its provider.** The sync
+  missed it and kept its last balance. La Banque Postale, Crédit Mutuel / CIC Épargne Salariale,
+  Natixis Interépargne, La Première Brique and old duplicate Trade Republic PEAs are now found
+  whatever their provider. A synced BNP Paribas, Hello bank!, CIC or Crédit Mutuel account keeps its
+  provider when you edit it; if you had already changed it on one the bank no longer lists, set it
+  back to the bank's name. An unlisted account you converted to a manual one keeps its balance.
+- Date fields start the week on Monday in French, German and Spanish.
+- **A date more than a week old is given as a date.** « Synchronisé il y a 641 jours » now reads « Synchronisé le 15 mars 2025 », in the sync window, on account rows and cards, and for the last use of an access key or a connected app. A stale price now reads « Prix mis à jour il y a 3 jours » instead of « Prix datant de il y a 3 jours ».
+- **An account added in the demo opens.** Adding an account by hand in the demo, an SCPI for instance, no longer ends on an error page: the account joins the list and keeps the position it is given.
+- **In the demo, an account page that no longer exists says so.** An account added by hand is gone after a reload; its page now says it cannot be found instead of showing an empty account, and anywhere in Picsou an account the server no longer has is no longer offered a retry that could not bring it back.
+- Adding Finary while already signed in no longer shows the sign-in form for a moment before the sync button.
+- The Finary import no longer lets you start an import the server would refuse: « Importer » waits until every matched account has a Picsou account and every new account a name, and says what is missing.
+- **French punctuation never starts a line.** A question mark, a colon or a closing quote no longer wraps alone onto the next line, as the title of the telemetry window did on a phone.
+- **A goal's months are easier to tap.** Each month of a goal's chart is at least 24 px wide; a
+  long goal scrolls sideways instead of narrowing its bars.
+- **The home's balance sheet across its card.** What the household owns, owes and repays each
+  month sat bunched at the start of the net worth card, over a blank band where the card met the
+  taller column beside it. The three figures now share the card's width, and the curve takes the
+  room the column leaves.
+- **A Kraken Nano balance syncs as XNO.** Kraken still lists Nano under its old code `NANO`;
+  the position now carries the coin's ticker, XNO, like `XXBT` becomes BTC and `XXDG` DOGE. A Nano
+  holding already synced as NANO moves to XNO with its average buy-in price.
+- **Rows at a card's edge highlight evenly.** A hovered row at the top or bottom of a card keeps
+  the same room to the card there as beside it, instead of touching the sides and stopping short
+  of the edge.
+- **To-do icons at the size of the other lists.** The icons of the home's "To do" card and of the
+  Budget's link to the operations to classify drew at 32 px, filling the circle meant to frame
+  them; they now take the 20 px every list row uses.
+- **A livret's months in order for screen readers.** Under the tab that names the card, each month
+  heading now sits one level below the page title instead of skipping a level.
+- **Names, amounts and donuts fit narrow cards.** Envelope, spending-category and asset-class
+  names are shown in full instead of being cut, down to the first letter on some tablets. Budget
+  and recurring totals, the real-estate gain, the contributors podium and the appearance settings
+  no longer spill out of their cards on tablets and small laptops, and the to-categorize list keeps
+  each merchant's name in view. The dashboard and budget donuts shrink to fit two-column layouts at
+  768px instead of losing their sides.
+- **A late loan to a relative reads in full on a phone.** In Accounts, the number of missing
+  instalments sits in red on a line of its own under the borrower's name, instead of a badge cut
+  to "5 échéances de ret…".
+- **A property's description no longer fails on a room count with decimals.** The rooms, bedrooms, floors, garages and parking spaces now ask for a whole number before saving, as the server does. Picking a suggested address no longer writes the postcode and town twice, and editing a property whose type Picsou could not read keeps that type until another one is chosen.
+- **A remote browser sign-in opens above the « Ajouter un compte » window** instead of behind it, out of reach.
+- Adding Revolut with remembered credentials no longer shows the phone and passcode form for a moment before the sync button.
+- **Account pages keep their title and figures readable on tablets.** Between 768 and 1024
+  pixels wide, an account's buttons no longer crush its title to a letter a line, a loan's
+  monthly split, progress and summary no longer run over each other, a credit card's debt no
+  longer meets the amount due, and the instance settings no longer squeeze their descriptions.
+  On the dashboard, each holding's name keeps its line beside its value.
+- **Notices above the tab bar.** On a phone or a tablet, a notice and its Undo button now stand
+  above the bottom tab bar instead of over its labels.
+- **A notice raised while a window is open shows above it.** An « Annuler » or a failed sync used to appear behind the window, out of reach, and a bank's keypad or a country list opened from a window drew behind it too. The close button of the remaining older windows is no longer called "Close" in English to screen readers.
+
+## [1.3.13] — 2026-12-15
+
+### Added
+
+- **Install Picsou from Settings.** Open your instance over HTTPS and select **Install Picsou**
+  in the web app. If your browser offers an installation prompt, you can confirm it directly.
+  Otherwise, Picsou shows the steps for your device, including iPhone, iPad and Windows (#1304).
+
 ## [1.3.12] — 2026-12-14
 
 **Upgrading a self-hosted instance?** Update the app and your enabled bank connectors

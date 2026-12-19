@@ -10,7 +10,9 @@
 //! account. Balances are LPB's own figures: the capital still owed, the amount subscribed, the
 //! wallet's balance.
 
+mod names;
 mod sync;
+mod wallet;
 
 use axum::Json as AxumJson;
 use axum::extract::State;
@@ -18,6 +20,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
+pub use names::display_name;
 pub use sync::{
     forget_member, get_status, queue_sync, recover_interrupted_syncs, resync_reporting,
 };

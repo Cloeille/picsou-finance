@@ -5,7 +5,6 @@ export function LoadingSkeleton() {
   return (
     <div>
       <div className="mb-[var(--page-header-gap)] md:min-h-[var(--page-header-height)]">
-        <Skeleton className="mb-1 h-5 w-32" />
         <Skeleton className="h-[34px] w-48" />
       </div>
 

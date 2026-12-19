@@ -3,6 +3,7 @@ import { Select as SelectPrimitive } from "radix-ui"
 import { Check, CaretDown, CaretUp } from '@phosphor-icons/react'
 
 import { cn } from "@/lib/utils"
+import { usePortalContainer } from "@/lib/portal-container"
 
 function Select({
   ...props
@@ -87,8 +88,9 @@ function SelectContent({
   collisionPadding = 16,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
+  const container = usePortalContainer()
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={container}>
       <SelectPrimitive.Content
         data-slot="select-content"
         position={position}

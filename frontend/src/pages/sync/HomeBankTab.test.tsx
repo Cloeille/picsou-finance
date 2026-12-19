@@ -1,9 +1,10 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
-import { chooseSelectOption, getSelectOptionValues, getSelectOptions } from '@/test/radix-select'
+import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
+import { SHOWN } from '@/test/visible-text'
 
 const { apiPost } = vi.hoisted(() => ({ apiPost: vi.fn() }))
 
@@ -20,6 +21,33 @@ vi.mock('@/hooks/use-money', () => ({
 }))
 
 const { HomeBankTab } = await import('./HomeBankTab')
+
+// Astryx buttons stay focusable when off and say so with aria-disabled.
+// Preview and Import are never greyed out: a press that cannot go ahead sends nothing and opens
+// no confirmation; the reason is said beside the button.
+const off = (el: HTMLElement) => {
+  expect(el).not.toHaveAttribute('aria-disabled')
+  const calls = apiPost.mock.calls.length
+  fireEvent.click(el)
+  expect(apiPost).toHaveBeenCalledTimes(calls)
+  expect(screen.queryByText('sync.homebank.confirmDescription')).not.toBeInTheDocument()
+}
+const on = (el: HTMLElement) => expect(el).not.toHaveAttribute('aria-disabled', 'true')
+// The label also carries Astryx's "required" marker, so it is matched by its start.
+const CURRENCY_LABEL = /^sync\.homebank\.currency/
+// The same for the password and its "optional" marker.
+const PASSWORD_LABEL = /^sync\.homebank\.password/
+const importButton = () => screen.getByRole('button', { name: 'sync.homebank.import' })
+const confirmButton = () => within(screen.getByRole('alertdialog')).getByRole('button', { name: 'sync.homebank.import' })
+const combobox = (name: string, index = 0) => () => screen.getAllByRole('combobox', { name })[index]
+
+/** The labels a Selector offers, read from its open list and closed again. */
+async function selectorOptions(trigger: () => HTMLElement) {
+  const list = await openSelector(trigger)
+  const labels = within(list).getAllByRole('option').map(option => option.textContent)
+  fireEvent.keyDown(list, { key: 'Escape' })
+  return labels
+}
 
 const preview = {
   fileToken: 'token-1',
@@ -53,7 +81,7 @@ function renderTab(onClient?: (client: QueryClient) => void) {
 async function uploadPreview() {
   const file = new File(['encrypted hbk data'], 'archive.hbk')
   fireEvent.change(screen.getByLabelText('sync.homebank.file'), { target: { files: [file] } })
-  fireEvent.change(screen.getByLabelText('sync.homebank.password'), { target: { value: 'open sesame' } })
+  fireEvent.change(screen.getByLabelText(PASSWORD_LABEL), { target: { value: 'open sesame' } })
   fireEvent.click(screen.getByRole('button', { name: 'sync.homebank.preview' }))
   await screen.findByText('Fresh produce')
   return file
@@ -80,13 +108,10 @@ describe('HomeBankTab', () => {
     expect(screen.getByText('-3.25 EUR')).toBeInTheDocument()
     expect(screen.getByText(/2025/)).toBeInTheDocument()
     expect(screen.getByText('sync.homebank.forecastsSkipped 2')).toBeInTheDocument()
-    const categoryAction = screen.getByLabelText('sync.homebank.categoryAction')
-    const categoryActionOptions = getSelectOptions(categoryAction)
-    expect(categoryActionOptions.map(option => option.textContent)).toEqual(
+    expect(await selectorOptions(combobox('sync.homebank.categoryAction'))).toEqual(
       expect.arrayContaining(['sync.homebank.createCategory', 'sync.homebank.mapExistingCategory']),
     )
-    fireEvent.keyDown(categoryActionOptions[0] ?? categoryAction, { key: 'Escape' })
-    expect(screen.queryByLabelText('sync.homebank.password')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(PASSWORD_LABEL)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'sync.homebank.import' }))
     expect(screen.getByText('sync.homebank.confirmDescription')).toBeInTheDocument()
@@ -96,7 +121,7 @@ describe('HomeBankTab', () => {
       accountsCreated: 1, accountsMapped: 0, accountsSkipped: 0, categoriesCreated: 1,
       transactionsImported: 1, transactionsSkipped: 0,
     } })
-    fireEvent.click(screen.getByRole('button', { name: 'common.confirm' }))
+    fireEvent.click(confirmButton())
 
     await screen.findByText('sync.homebank.transactionsImported')
     const [executeUrl, request] = apiPost.mock.calls[1]
@@ -117,12 +142,12 @@ describe('HomeBankTab', () => {
     renderTab()
     const file = new File(['encrypted hbk data'], 'archive.hbk')
     fireEvent.change(screen.getByLabelText('sync.homebank.file'), { target: { files: [file] } })
-    fireEvent.change(screen.getByLabelText('sync.homebank.password'), { target: { value: 'open sesame' } })
+    fireEvent.change(screen.getByLabelText(PASSWORD_LABEL), { target: { value: 'open sesame' } })
     fireEvent.click(screen.getByRole('button', { name: 'sync.homebank.preview' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Wrong file password')
     expect(screen.getByLabelText('sync.homebank.file')).toHaveValue('')
-    expect(screen.getByLabelText('sync.homebank.password')).toHaveValue('open sesame')
+    expect(screen.getByLabelText(PASSWORD_LABEL)).toHaveValue('open sesame')
     fireEvent.click(screen.getByRole('button', { name: 'sync.homebank.preview' }))
 
     expect(await screen.findByText('Fresh produce')).toBeInTheDocument()
@@ -137,19 +162,19 @@ describe('HomeBankTab', () => {
     fireEvent.change(screen.getByLabelText('sync.homebank.file'), { target: { files: [file] } })
     expect(screen.getByLabelText('sync.homebank.file')).toHaveAttribute('accept', '.hbk,.hbexport,.qif')
 
-    const currency = screen.getByLabelText('sync.homebank.currency')
+    const currency = screen.getByLabelText(CURRENCY_LABEL)
     expect(currency).toBeRequired()
-    expect(screen.queryByLabelText('sync.homebank.password')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(PASSWORD_LABEL)).not.toBeInTheDocument()
     const previewButton = screen.getByRole('button', { name: 'sync.homebank.preview' })
-    expect(previewButton).toBeDisabled()
+    off(previewButton)
     fireEvent.change(currency, { target: { value: 'EU' } })
-    expect(previewButton).toBeDisabled()
+    off(previewButton)
     fireEvent.change(currency, { target: { value: 'ABC' } })
-    expect(previewButton).toBeDisabled()
+    off(previewButton)
     expect(apiPost).not.toHaveBeenCalled()
     fireEvent.change(currency, { target: { value: 'eur' } })
     expect(currency).toHaveValue('EUR')
-    expect(previewButton).toBeEnabled()
+    on(previewButton)
     fireEvent.click(previewButton)
 
     await screen.findByText('Fresh produce')
@@ -162,12 +187,12 @@ describe('HomeBankTab', () => {
   it('clears QIF currency when switching to an iOS file', () => {
     renderTab()
     fireEvent.change(screen.getByLabelText('sync.homebank.file'), { target: { files: [new File(['qif'], 'history.qif')] } })
-    fireEvent.change(screen.getByLabelText('sync.homebank.currency'), { target: { value: 'USD' } })
+    fireEvent.change(screen.getByLabelText(CURRENCY_LABEL), { target: { value: 'USD' } })
     fireEvent.change(screen.getByLabelText('sync.homebank.file'), { target: { files: [new File(['ios'], 'archive.hbk')] } })
-    expect(screen.queryByLabelText('sync.homebank.currency')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('sync.homebank.password')).toBeInTheDocument()
+    expect(screen.queryByLabelText(CURRENCY_LABEL)).not.toBeInTheDocument()
+    expect(screen.getByLabelText(PASSWORD_LABEL)).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('sync.homebank.file'), { target: { files: [new File(['qif'], 'again.qif')] } })
-    expect(screen.getByLabelText('sync.homebank.currency')).toHaveValue('')
+    expect(screen.getByLabelText(CURRENCY_LABEL)).toHaveValue('')
   })
 
   it.each(['success', 'error'] as const)('removes the password from TanStack mutation variables after %s', async outcome => {
@@ -177,7 +202,7 @@ describe('HomeBankTab', () => {
     let client: QueryClient | undefined
     renderTab(value => { client = value })
     fireEvent.change(screen.getByLabelText('sync.homebank.file'), { target: { files: [new File(['encrypted'], 'archive.hbk')] } })
-    fireEvent.change(screen.getByLabelText('sync.homebank.password'), { target: { value: 'cache-secret' } })
+    fireEvent.change(screen.getByLabelText(PASSWORD_LABEL), { target: { value: 'cache-secret' } })
     fireEvent.click(screen.getByRole('button', { name: 'sync.homebank.preview' }))
     if (outcome === 'success') await screen.findByText('Fresh produce')
     else await screen.findByRole('alert')
@@ -192,15 +217,15 @@ describe('HomeBankTab', () => {
     } })
     renderTab()
     await uploadPreview()
-    const accountType = screen.getAllByRole('combobox')[0]
-    expect(accountType).toHaveAttribute('data-value', 'LOAN')
-    expect(getSelectOptionValues(accountType)).toContain('LOAN')
+    const accountType = combobox('sync.homebank.accountType')
+    expect(accountType()).toHaveTextContent('accountTypes.loan')
+    expect(await selectorOptions(accountType)).toContain('accountTypes.loan')
     apiPost.mockResolvedValueOnce({ data: {
       accountsCreated: 1, accountsMapped: 0, accountsSkipped: 0, categoriesCreated: 1,
       transactionsImported: 1, transactionsSkipped: 0,
     } })
     fireEvent.click(screen.getByRole('button', { name: 'sync.homebank.import' }))
-    fireEvent.click(screen.getByRole('button', { name: 'common.confirm' }))
+    fireEvent.click(confirmButton())
     await screen.findByText('sync.homebank.transactionsImported')
     expect(apiPost.mock.calls[1][1].accountMappings[0].newAccount.type).toBe('LOAN')
   })
@@ -256,10 +281,12 @@ describe('HomeBankTab', () => {
     renderTab()
     await uploadPreview()
 
-    expect(screen.getByLabelText('sync.homebank.targetAccount')).toHaveAttribute('data-value', '31')
-    expect(screen.getByLabelText('sync.homebank.targetCategory')).toHaveAttribute('data-value', '41')
-    chooseSelectOption(screen.getByLabelText('sync.homebank.categoryAction'), 'MAP_EXISTING')
-    expect(getSelectOptionValues(screen.getByLabelText('sync.homebank.targetCategory'))).toEqual(['', '41'])
+    // The exact matches are chosen already; the account list offers only compatible ledgers.
+    expect(combobox('sync.homebank.targetAccount')()).toHaveTextContent('Everyday')
+    expect(await selectorOptions(combobox('sync.homebank.targetAccount'))).toHaveLength(1)
+    expect(combobox('sync.homebank.targetCategory')()).toHaveTextContent('Food')
+    // Archived, income and transfer categories of the same name are never offered.
+    expect(await selectorOptions(combobox('sync.homebank.targetCategory'))).toEqual(['Food'])
   })
 
   it('warns on a parent kind mismatch and requires an explicit compatible category mapping', async () => {
@@ -278,26 +305,30 @@ describe('HomeBankTab', () => {
     await uploadPreview()
 
     expect(screen.getByText('sync.homebank.categoryParentKindMismatch')).toBeInTheDocument()
-    const importButton = screen.getByRole('button', { name: 'sync.homebank.import' })
-    expect(importButton).toBeDisabled()
-    const action = screen.getAllByLabelText('sync.homebank.categoryAction')[1]
-    expect(getSelectOptionValues(action)).toContain('UNCATEGORIZED')
+    off(importButton())
+    expect(screen.getAllByText('sync.homebank.kindMismatchPending').length).toBeGreaterThan(0)
+    const action = combobox('sync.homebank.categoryAction', 1)
+    expect(await selectorOptions(action)).toContain('sync.homebank.uncategorized')
 
-    chooseSelectOption(action, 'UNCATEGORIZED')
-    expect(importButton).toBeEnabled()
-    chooseSelectOption(action, 'MAP_EXISTING')
-    expect(importButton).toBeDisabled()
-    const target = screen.getByLabelText('sync.homebank.targetCategory')
-    expect(getSelectOptionValues(target)).toEqual(['', '51'])
-    chooseSelectOption(target, '51')
-    expect(importButton).toBeEnabled()
+    await chooseSelectorOption(action, 'sync.homebank.uncategorized')
+    on(importButton())
+    expect(screen.queryByText('sync.homebank.kindMismatchPending', SHOWN)).not.toBeInTheDocument()
+    expect(screen.queryByText('sync.homebank.categoryParentKindMismatch')).not.toBeInTheDocument()
+    await chooseSelectorOption(action, 'sync.homebank.mapExistingCategory')
+    off(importButton())
+    // Matched but with no target yet: a missing choice, not the kind problem.
+    expect(screen.getAllByText('sync.homebank.incomplete').length).toBeGreaterThan(0)
+    const target = combobox('sync.homebank.targetCategory')
+    expect(await selectorOptions(target)).toEqual(['Income target'])
+    await chooseSelectorOption(target, 'Income target')
+    on(importButton())
 
     apiPost.mockResolvedValueOnce({ data: {
       accountsCreated: 1, accountsMapped: 0, accountsSkipped: 0, categoriesCreated: 0,
       transactionsImported: 1, transactionsSkipped: 0,
     } })
-    fireEvent.click(importButton)
-    fireEvent.click(screen.getByRole('button', { name: 'common.confirm' }))
+    fireEvent.click(importButton())
+    fireEvent.click(confirmButton())
     await screen.findByText('sync.homebank.transactionsImported')
     expect(apiPost.mock.calls[1][1].categoryMappings).toEqual([
       { sourceId: 'parent', action: 'CREATE_NEW', name: 'Parent' },
@@ -322,8 +353,42 @@ describe('HomeBankTab', () => {
     await uploadPreview()
 
     expect(screen.queryByText('sync.homebank.categoryParentKindMismatch')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('sync.homebank.targetCategory')).toHaveAttribute('data-value', '52')
-    expect(getSelectOptionValues(screen.getByLabelText('sync.homebank.targetCategory'))).toEqual(['', '51', '52'])
-    expect(screen.getByRole('button', { name: 'sync.homebank.import' })).toBeEnabled()
+    expect(combobox('sync.homebank.targetCategory')()).toHaveTextContent('Refunds')
+    expect(await selectorOptions(combobox('sync.homebank.targetCategory'))).toEqual(['Income target', 'Refunds'])
+    on(importButton())
+  })
+
+  it('holds Import while every account is skipped, and says why', async () => {
+    renderTab()
+    await uploadPreview()
+    on(importButton())
+    fireEvent.click(screen.getByRole('radio', { name: 'sync.homebank.skip' }))
+    off(importButton())
+    expect(screen.getAllByText('sync.homebank.nothingToImport').length).toBeGreaterThan(0)
+    fireEvent.click(importButton())
+    expect(screen.queryByText('sync.homebank.confirmDescription')).not.toBeInTheDocument()
+  })
+
+  it('holds Import until a matched account names its target, then sends the choice', async () => {
+    apiPost.mockReset().mockResolvedValueOnce({ data: {
+      ...preview,
+      existingAccounts: [{ id: 31, name: 'Main account', currency: 'EUR', type: 'CHECKING', currentBalance: 5 }],
+    } })
+    renderTab()
+    await uploadPreview()
+    fireEvent.click(screen.getByRole('radio', { name: 'sync.homebank.mapExisting' }))
+    off(importButton())
+    expect(screen.getAllByText('sync.homebank.incomplete').length).toBeGreaterThan(0)
+    await chooseSelectorOption(combobox('sync.homebank.targetAccount'), /Main account/)
+    on(importButton())
+
+    apiPost.mockResolvedValueOnce({ data: {
+      accountsCreated: 0, accountsMapped: 1, accountsSkipped: 0, categoriesCreated: 1,
+      transactionsImported: 1, transactionsSkipped: 0,
+    } })
+    fireEvent.click(importButton())
+    fireEvent.click(confirmButton())
+    await screen.findByText('sync.homebank.transactionsImported')
+    expect(apiPost.mock.calls[1][1].accountMappings[0]).toEqual({ sourceId: 'account-1', action: 'MAP_EXISTING', targetAccountId: 31 })
   })
 })

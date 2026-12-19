@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::support::{admin, answer, app_with_sidecar, count, d, fail, member, n, settle};
+use super::support::{
+    admin, answer, app_with_sidecar, balances, count, d, fail, member, n, seed_relabelled, settle,
+};
 
 const URL: &str = "LBP_AUTH_URL";
 const KEYS: [&str; 10] = ["5", "3", "9", "8", "6", "1", "0", "7", "2", "4"];
@@ -761,4 +763,39 @@ async fn last_successful_sync_survives_expiry_without_leaking_to_another_member(
     let failed_first_import = sync(&app, &other).await;
     assert_eq!(failed_first_import["syncStatus"], "FAILED");
     assert!(failed_first_import.get("lastSuccessfulSyncAt").is_none());
+}
+
+#[tokio::test]
+async fn an_unlisted_account_closes_at_zero_whatever_its_provider_label() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "10.00")], "unsupported": [] }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    seed_relabelled(&app, member_id, "lbp_gone", "Livret", "SAVINGS", false).await;
+    seed_relabelled(
+        &app,
+        member_id,
+        "lbp_kept_by_hand",
+        "Prêt",
+        "PEER_LOAN",
+        true,
+    )
+    .await;
+
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("lbp_1001".into(), d("10")),
+            ("lbp_gone".into(), d("0")),
+            ("lbp_kept_by_hand".into(), d("50")),
+        ]
+    );
 }

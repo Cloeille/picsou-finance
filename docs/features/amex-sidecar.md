@@ -1,6 +1,6 @@
 # Feature: American Express France sidecar
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -41,6 +41,14 @@ The WebSocket does not go through the HTTP middleware that checks the key (Starl
 **One viewer, one profile at a time.** A new `/remote/view` socket for an attempt closes the previous one (1008). `start`, `cancel` and `forget` of one profile are serialized and wait for the previous Firefox to finish stopping before the profile is reused or deleted; `forget` also waits for a start in flight and answers 500 if the directory cannot be deleted (a missing directory is fine).
 
 Cookie values, account tokens, URL query strings and payloads are never logged. A cookie value appears nowhere but in the `sessionState` handed to the backend.
+
+**The view in Picsou.** `RemoteBrowserView` fills the window under a title bar that holds the
+instruction on up to two lines and Cancel. Under the screen, a text field forwards the phone
+keyboard's keys and five keys (scroll up and down, backspace, tab, enter) send what a soft keyboard
+lacks; pressing one leaves the focus in the field so the keyboard stays open. The field stays empty:
+typed text is forwarded at once, and only an IME composition stays in it until it ends, then is sent
+once. While there is no picture (connecting, or waiting to retry) the state shows over the black
+screen, because the bar under it has a fixed height counted once to size the screen.
 
 ### Known limits
 
@@ -101,7 +109,9 @@ Demo mode ships a fictional AMEX card (account 12, with history and transactions
 - `AmexSyncService.java` — account, transaction and history-recovery persistence
 - `backend-rs/src/budget/recurring.rs` — budget calendar occurrence
 - `backend-rs/migrations/V102__amex_payment_details.sql` — nullable account fields
-- `frontend/src/pages/accounts/AccountDetailPage.tsx` and `frontend/src/pages/budget/RecurringTab.tsx` — display
+- `frontend/src/pages/accounts/AccountDetailPage.tsx` and `frontend/src/pages/budget/RecurringTab.tsx` — display;
+  the card's figures go two a row from 26rem of card and four from 56rem (container queries), so
+  the debt and the amount due never meet
 - `frontend/src/components/sync/AmexPanel.tsx` — connection, sync and history recovery
 - `frontend/src/demo/data/accounts.ts` — demo AMEX card
 
