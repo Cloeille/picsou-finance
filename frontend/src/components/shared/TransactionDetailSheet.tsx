@@ -16,7 +16,7 @@ import { formatApiError } from '@/lib/errors'
 import { transactionDescription } from '@/lib/transactions'
 import { formatLocalDate, localeFromLanguage } from '@/lib/utils'
 import { CategoryPicker } from '@/pages/budget/CategoryPicker'
-import { categoryOptions } from '@/pages/budget/operations'
+import { categoryIdOf, categoryNameOf, categoryOptions } from '@/pages/budget/operations'
 
 interface TransactionDetailSheetProps {
   transaction: Transaction | null
@@ -103,7 +103,8 @@ export function TransactionDetailSheet({
   const canAssign = !!onAssignRepayment && (canAssignRepayment ? canAssignRepayment(tx) : tx.amount > 0)
 
   const facts = Number(!!tx.accountName) + Number(!canCategorize && !!tx.category)
-  const currentId = tx.categoryId ?? categories?.find((c) => c.name === tx.category)?.id
+  const currentId = categoryIdOf(tx, categories)
+  const currentName = categoryNameOf(tx, categories)
   const loanAction = (icon: typeof Coins, label: string, onClick: () => void) => (
     <Button label={label} variant="secondary" icon={<Icon icon={icon} />} onClick={onClick} className="w-full" />
   )
@@ -139,8 +140,8 @@ export function TransactionDetailSheet({
             appearance="field"
             label={t('budget.operations.categoryOf', { label })}
             value={currentId != null ? String(currentId) : undefined}
-            shown={tx.category ?? t('budget.categorize.selectCategory')}
-            isEmpty={tx.category == null}
+            shown={currentName ?? t('budget.categorize.selectCategory')}
+            isEmpty={currentName == null}
             options={options}
             onChange={(id) => { onCategorize!(tx, Number(id)); onClose() }}
           />

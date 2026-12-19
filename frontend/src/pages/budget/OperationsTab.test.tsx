@@ -177,6 +177,21 @@ describe('OperationsTab totals and search', () => {
 })
 
 describe('OperationsTab categories', () => {
+  it('shows the Budget category the server sends, not the bank text kept from the import', () => {
+    // As the API sends a row: `category` is the bank's text, the Budget's is `categoryName`.
+    state.rows = [
+      row({ id: 1, merchantLabel: 'Carrefour', category: null, categoryId: 4, categoryName: 'Food' }),
+      row({ id: 2, merchantLabel: 'Netflix', category: 'LOISIRS', categoryId: null }),
+    ]
+    renderTab()
+    const carrefour = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Carrefour')) as HTMLElement
+    const netflix = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Netflix')) as HTMLElement
+    expect(carrefour).toHaveTextContent('Food')
+    expect(carrefour).not.toHaveTextContent('budget.transactions.toReview')
+    expect(netflix).toHaveTextContent('budget.transactions.toReview')
+    expect(netflix).not.toHaveTextContent('LOISIRS')
+  })
+
   it('files a row from its own cell and puts it back with Undo', async () => {
     renderTab()
     const netflix = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Netflix')) as HTMLElement
