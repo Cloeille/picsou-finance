@@ -29,7 +29,7 @@ confirmation. Employee savings (`cmes-auth`) has a separate session and still us
 
 ## How it works
 
-- **Native connector** (`backend-rs/src/native_sidecars/cic.rs`) shares the
+- **Native connector** (`backend-rs/src/native_sidecars/cic/mod.rs`) shares the
   Euro-Information login and session client (`euro_info.rs`) with native CMES.
   CIC and Crédit Mutuel share an account parser and have separate `Site` configurations.
   The connector submits `bloc_ident` on `/fr/authentification.html`. The second factor
@@ -125,6 +125,10 @@ confirmation. Employee savings (`cmes-auth`) has a separate session and still us
   preprocessing the full page once instead of parsing it again for category discovery.
   `/accounts` keeps its existing bare-list response for older backends.
   The wire id stays `cic_<account number digits>` for both transports.
+  The pure parser in `cic/parser.rs` returns the accounts, skipped categories and validated
+  categories together. Its typed errors map to `UPSTREAM_FORMAT_CHANGED` at the adapter.
+  Both sites share two parsing slots on the blocking pool. A parse holds its slot until
+  the CPU work ends, even if the request times out first.
 - **Backend** (`backend-rs/src/connectors/cic/mod.rs`) serves `/api/cic/*`, stores
   encrypted credentials and imports balance snapshots under the daily source `cic`.
   Migration V121 created `cic_session` and V142 folded it into `sidecar_session`.

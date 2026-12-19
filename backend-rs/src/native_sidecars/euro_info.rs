@@ -137,16 +137,14 @@ pub fn parse_forms(page: &str) -> Vec<Form> {
                     form.buttons
                         .insert(name, field_attrs.get("value").cloned().unwrap_or_default());
                 }
-                "checkbox" | "radio" => {
-                    if has_checked_attr(raw_attrs) {
-                        form.fields.insert(
-                            name,
-                            field_attrs
-                                .get("value")
-                                .cloned()
-                                .unwrap_or_else(|| "on".to_owned()),
-                        );
-                    }
+                "checkbox" | "radio" if has_checked_attr(raw_attrs) => {
+                    form.fields.insert(
+                        name,
+                        field_attrs
+                            .get("value")
+                            .cloned()
+                            .unwrap_or_else(|| "on".to_owned()),
+                    );
                 }
                 "hidden" | "text" | "password" | "email" | "tel" | "number" | "" => {
                     form.fields

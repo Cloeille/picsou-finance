@@ -11,6 +11,7 @@ use http::{Method, StatusCode};
 use picsou::connectors::sidecar::base_url;
 use picsou::ledger::sidecar::SidecarBank;
 use picsou::native_sidecars::NativeSidecar;
+use picsou::native_sidecars::cic::parser::{self, AccountsFormatError, Category};
 use picsou::native_sidecars::cic::{self, NativeCic};
 use picsou::native_sidecars::cmes::{self, NativeCmes};
 use picsou::native_sidecars::degiro::{self, CashBalanceOutput, NativeDegiro, RawPosition};
@@ -1775,59 +1776,65 @@ const CIC_AUTHORITY_PAGE: &str = r#"<html><body>
 fn cic_accounts_parser_matches_python_security_and_edge_cases() {
     // Amounts
     assert_eq!(
-        cic::parse_amount("+1&nbsp;234,56 EUR").unwrap(),
+        parser::parse_amount("+1&nbsp;234,56 EUR").unwrap(),
         d("1234.56")
     );
-    assert_eq!(cic::parse_amount("-42,10 EUR").unwrap(), d("-42.10"));
-    assert_eq!(cic::parse_amount("+0,00 €").unwrap(), d("0.00"));
+    assert_eq!(parser::parse_amount("-42,10 EUR").unwrap(), d("-42.10"));
+    assert_eq!(parser::parse_amount("+0,00 €").unwrap(), d("0.00"));
     for bad in ["+12,00 USD", "", "N/A"] {
-        assert!(cic::parse_amount(bad).is_err(), "{bad}");
+        assert!(parser::parse_amount(bad).is_err(), "{bad}");
     }
 
     // Linear-time scanning on long digit runs (no quadratic backtracking)
     let long_run = format!("<td>{}</td>", "1 ".repeat(20_000));
     let started = Instant::now();
-    assert!(!cic::has_balance(&long_run));
-    assert!(cic::has_balance(&format!("{long_run}<td>12,34 EUR</td>")));
+    assert!(!parser::has_balance(&long_run));
+    assert!(parser::has_balance(&format!(
+        "{long_run}<td>12,34 EUR</td>"
+    )));
     assert!(started.elapsed() < Duration::from_secs(1));
 
     // Account types & diacritic folding
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "LIVRET A SUP"),
+        parser::account_type(Category::Savings, "LIVRET A SUP"),
         "LIVRET_A"
     );
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "LIVRET BLEU"),
+        parser::account_type(Category::Savings, "LIVRET BLEU"),
         "LIVRET_A"
     );
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "Plan d\u{2019}épargne logement"),
+        parser::account_type(Category::Savings, "Plan d\u{2019}épargne logement"),
         "PEL"
     );
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "COMPTE ÉPARGNE LOGEMENT"),
+        parser::account_type(Category::Savings, "COMPTE ÉPARGNE LOGEMENT"),
         "CEL"
     );
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "LIVRET D'ÉPARGNE POPULAIRE"),
+        parser::account_type(Category::Savings, "LIVRET D'ÉPARGNE POPULAIRE"),
         "LEP"
     );
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "LIVRET JEUNE"),
+        parser::account_type(Category::Savings, "LIVRET JEUNE"),
         "LIVRET_JEUNE"
     );
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "LIVRET PREMIERE EPARGNE"),
+        parser::account_type(Category::Savings, "LIVRET PREMIERE EPARGNE"),
         "SAVINGS"
     );
     assert_eq!(
-        cic::account_type(cic::CHECKING_CATEGORY, "COMPTE COURANT"),
+        parser::account_type(Category::Checking, "COMPTE COURANT"),
         "CHECKING"
     );
 
     // Standard full page
     let page = cic_accounts_page();
-    let (accounts, skipped, categories) = cic::parse_accounts_listing(&page).unwrap();
+    let parser::AccountsListing {
+        accounts,
+        skipped_categories,
+        categories_read,
+    } = parser::parse_accounts_listing(&page).unwrap();
     assert_eq!(accounts.len(), 4);
     assert_eq!(accounts[0].id, "1000000012345601");
     assert_eq!(accounts[0].name, "Compte Courant");
@@ -1836,12 +1843,18 @@ fn cic_accounts_parser_matches_python_security_and_edge_cases() {
     assert_eq!(accounts[1].account_type, "LIVRET_A");
     assert_eq!(accounts[2].account_type, "LDDS");
     assert_eq!(accounts[3].account_type, "PEL");
-    assert_eq!(skipped, vec!["autres contrats liés"]);
-    assert_eq!(categories, vec!["CHECKING", "SAVINGS"]);
+    assert_eq!(skipped_categories, vec!["autres contrats liés"]);
+    assert_eq!(categories_read, [Category::Checking, Category::Savings]);
 
     // Typographic apostrophe in category caption
     let typo = page.replace("d&#39;épargne", "d’épargne");
-    assert_eq!(cic::parse_accounts(&typo).unwrap().0.len(), 4);
+    assert_eq!(
+        parser::parse_accounts_listing(&typo)
+            .unwrap()
+            .accounts
+            .len(),
+        4
+    );
 
     // Incidental prose, ambiguous words, percentage offers, scripts/styles/comments keep all accounts
     for extra in [
@@ -1858,16 +1871,19 @@ fn cic_accounts_parser_matches_python_security_and_edge_cases() {
     ] {
         let with_extra = page.replace("</body>", &format!("{extra}</body>"));
         assert_eq!(
-            cic::parse_accounts(&with_extra).unwrap().0.len(),
+            parser::parse_accounts_listing(&with_extra)
+                .unwrap()
+                .accounts
+                .len(),
             4,
             "should succeed for: {extra}"
         );
     }
 
     // Truncated page, unterminated comment, content after </html>, unknown balances fail closed
-    assert!(cic::parse_accounts(&page[..page.find("</html>").unwrap()]).is_err());
-    assert!(cic::parse_accounts(&format!("{page}<p>trailing</p>")).is_err());
-    assert!(cic::parse_accounts(&page.replace("<body>", "<body><!-- help")).is_err());
+    assert!(parser::parse_accounts_listing(&page[..page.find("</html>").unwrap()]).is_err());
+    assert!(parser::parse_accounts_listing(&format!("{page}<p>trailing</p>")).is_err());
+    assert!(parser::parse_accounts_listing(&page.replace("<body>", "<body><!-- help")).is_err());
 
     for bad_row in [
         r#"<td>EUR 0</td>"#,
@@ -1885,8 +1901,12 @@ fn cic_accounts_parser_matches_python_security_and_edge_cases() {
     ] {
         let tbl = cic_accounts_table("Nouveaux comptes", &format!("<tr>{bad_row}</tr>"));
         let p = page.replace("</body>", &format!("{tbl}</body>"));
-        let err = cic::parse_accounts(&p).unwrap_err();
-        assert_eq!(err.code, cic::FORMAT_CHANGED, "must fail for: {bad_row}");
+        let err = parser::parse_accounts_listing(&p).unwrap_err();
+        assert_eq!(
+            err,
+            AccountsFormatError::UnknownCategory("nouveaux comptes".into()),
+            "must fail for: {bad_row}"
+        );
     }
 
     // Error omits private product text and truncates category name to 60 chars
@@ -1896,29 +1916,31 @@ fn cic_accounts_parser_matches_python_security_and_edge_cases() {
         &long_cat,
         &format!(r#"<tr><td><span class="ei_sdsf_title">{private_title}</span></td></tr>"#),
     );
-    let err = cic::parse_accounts(&format!("<html><body>{tbl}</body></html>")).unwrap_err();
-    assert!(!err.message.contains("EXAMPLE"));
-    assert!(!err.message.contains("12 500"));
-    assert!(err.message.contains(&"c".repeat(60)));
-    assert!(!err.message.contains(&"c".repeat(61)));
+    let err =
+        parser::parse_accounts_listing(&format!("<html><body>{tbl}</body></html>")).unwrap_err();
+    let message = err.to_string();
+    assert!(!message.contains("EXAMPLE"));
+    assert!(!message.contains("12 500"));
+    assert!(message.contains(&"c".repeat(60)));
+    assert!(!message.contains(&"c".repeat(61)));
 }
 
 #[test]
 fn cic_named_spaces_and_apostrophes_preserve_the_account_listing() {
     let page = cic_accounts_page();
-    let expected = cic::parse_accounts_listing(&page).unwrap();
+    let expected = parser::parse_accounts_listing(&page).unwrap();
     for space in ["&numsp;", "&NonBreakingSpace;", "&hairsp;"] {
         let variant = page.replace("&nbsp;", space);
         assert_ne!(variant, page);
         assert_eq!(
-            cic::parse_accounts_listing(&variant).unwrap(),
+            parser::parse_accounts_listing(&variant).unwrap(),
             expected,
             "{space}"
         );
     }
     let variant = page.replace("&#39;", "&rsquor;");
     assert_ne!(variant, page);
-    assert_eq!(cic::parse_accounts_listing(&variant).unwrap(), expected);
+    assert_eq!(parser::parse_accounts_listing(&variant).unwrap(), expected);
 }
 
 #[test]
@@ -1929,23 +1951,38 @@ fn cic_only_reports_savings_as_read_after_parsing_a_complete_table() {
     );
     let savings = "Livrets et comptes d&#39;épargne";
     let listing = |extra: &str| {
-        cic::parse_accounts_listing(&format!("<html><body>{checking}{extra}</body></html>"))
+        parser::parse_accounts_listing(&format!("<html><body>{checking}{extra}</body></html>"))
     };
 
     // Only an empty table is evidence that the last savings account was closed.
-    assert_eq!(listing("").unwrap().2, ["CHECKING"]);
+    assert_eq!(listing("").unwrap().categories_read, [Category::Checking]);
     let empty = cic_accounts_table(savings, "");
-    assert_eq!(listing(&empty).unwrap().2, ["CHECKING", "SAVINGS"]);
+    assert_eq!(
+        listing(&empty).unwrap().categories_read,
+        [Category::Checking, Category::Savings]
+    );
 
     let row = cic_account_row(1, "LIVRET A", "10000 000123456 02", "+5,00 EUR");
     let table = cic_accounts_table(savings, &row);
-    for broken in [
-        empty.replace("</table>", ""),
-        table.replace("ei_comptescontrats", "ei_savingscontracts"),
-        table.replace("ei_sdsf_montant", "unknown"),
-        cic_accounts_table(savings, &format!("{row}{row}")),
+    for (broken, expected) in [
+        (
+            empty.replace("</table>", ""),
+            AccountsFormatError::UnterminatedTable,
+        ),
+        (
+            table.replace("ei_comptescontrats", "ei_savingscontracts"),
+            AccountsFormatError::OutsideTables,
+        ),
+        (
+            table.replace("ei_sdsf_montant", "unknown"),
+            AccountsFormatError::MalformedRow,
+        ),
+        (
+            cic_accounts_table(savings, &format!("{row}{row}")),
+            AccountsFormatError::DuplicateNumber,
+        ),
     ] {
-        assert_eq!(listing(&broken).unwrap_err().code, cic::FORMAT_CHANGED);
+        assert_eq!(listing(&broken).unwrap_err(), expected);
     }
 }
 
@@ -2556,11 +2593,11 @@ fn cic_parsers_never_panic_on_a_mangled_page() {
             .to_owned(),
     ];
     assert_never_panics("cic", &pages, |page| {
-        let _ = cic::visible_html(page);
-        let _ = cic::has_balance(page);
-        let _ = cic::categories_read(page);
-        let _ = cic::parse_accounts_listing(page);
-        let _ = cic::parse_amount(page);
+        let _ = parser::visible_html(page);
+        let _ = parser::has_balance(page);
+        let _ = parser::categories_read(page);
+        let _ = parser::parse_accounts_listing(page);
+        let _ = parser::parse_amount(page);
         let _ = euro_info::parse_forms(page);
         let _ = euro_info::field_names(page);
         let _ = euro_info::find_form_by_name(page, "é");

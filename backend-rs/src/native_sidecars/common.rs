@@ -563,7 +563,12 @@ pub fn unescape_html(input: &str) -> String {
 
 fn decode_entity(s: &str) -> Option<(String, usize)> {
     let rest = s.strip_prefix('&')?;
-    let semi = rest.find(';').filter(|&pos| pos > 0 && pos <= 16)?;
+    // Searching the entire suffix at each '&' is quadratic on a malformed page.
+    let semi = rest
+        .bytes()
+        .take(17)
+        .position(|ch| ch == b';')
+        .filter(|&pos| pos > 0)?;
     let entity = &rest[..semi];
     let consumed = semi + 2; // '&' + entity + ';'
 
@@ -766,6 +771,15 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+
+    #[test]
+    fn a_run_of_ampersands_preserves_the_next_entity_and_utf8_boundaries() {
+        let run = "&".repeat(32_768);
+        assert_eq!(
+            unescape_html(&format!("{run}&NonBreakingSpace;&ééééééééé;&amp;")),
+            format!("{run}\u{a0}&ééééééééé;&")
+        );
+    }
 
     struct DropFlag(Arc<AtomicBool>);
 
