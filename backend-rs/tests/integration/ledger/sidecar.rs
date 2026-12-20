@@ -97,6 +97,59 @@ async fn the_session_check_has_one_branch_per_bank_stored_there() {
     assert_eq!(checked, banks);
 }
 
+/// The banks ck_sidecar_session_credentials lets keep an encrypted login.
+const STORES_CREDENTIALS: &[SidecarBank] = &[
+    SidecarBank::BanquePopulaire,
+    SidecarBank::Bourso,
+    SidecarBank::CaisseEpargne,
+    SidecarBank::Cic,
+    SidecarBank::Cmes,
+    SidecarBank::Corum,
+];
+
+/// A SQLite rebuild of sidecar_session written against an older schema drops another
+/// connector's bank, credentials or code from the CHECKs, which only shows when that connector
+/// first stores a session. Every bank stored there, with each of its codes, must still fit.
+#[tokio::test]
+async fn every_bank_stored_in_sidecar_session_can_store_a_session_and_each_of_its_codes() {
+    let app = TestApp::with_admin().await;
+    let db = &app.state.db;
+    let member: i64 = picsou::db::query_scalar("SELECT id FROM family_member ORDER BY id LIMIT 1")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    for &bank in SidecarBank::ALL
+        .iter()
+        .filter(|b| b.stored_in_sidecar_session())
+    {
+        let region = (bank == SidecarBank::BanquePopulaire).then_some("BRED");
+        let credentials = STORES_CREDENTIALS.contains(&bank).then_some("encrypted");
+        picsou::db::query(
+            "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials, region) \
+             VALUES ($1, $2, '{}', $3, $4)",
+        )
+        .bind(bank.as_str())
+        .bind(member)
+        .bind(credentials)
+        .bind(region)
+        .execute(db)
+        .await
+        .unwrap_or_else(|e| panic!("a {bank} session: {e}"));
+        for code in bank.codes() {
+            picsou::db::query(
+                "UPDATE sidecar_session SET sync_status = 'FAILED', last_sync_error = $1 \
+                 WHERE bank = $2 AND member_id = $3",
+            )
+            .bind(code.as_str())
+            .bind(bank.as_str())
+            .bind(member)
+            .execute(db)
+            .await
+            .unwrap_or_else(|e| panic!("{bank} storing {}: {e}", code.as_str()));
+        }
+    }
+}
+
 #[test]
 fn every_constant_of_the_shared_enum_belongs_to_at_least_one_bank() {
     let used: BTreeSet<SidecarErrorCode> =
@@ -152,6 +205,21 @@ fn names_serialize_as_the_java_constants() {
     );
 }
 
+#[test]
+fn an_ended_la_premiere_brique_session_asks_for_a_new_sign_in() {
+    for code in ["SESSION_EXPIRED", "INVALID_SESSION_STATE"] {
+        assert_eq!(
+            SourceSyncResult::from_sync_exception("premiere-brique", Some(code), None).status,
+            SyncStatus::NeedsReauth
+        );
+    }
+    assert_eq!(
+        SourceSyncResult::from_sync_exception("premiere-brique", Some("CAPTCHA_BLOCKED"), None)
+            .status,
+        SyncStatus::Failed
+    );
+}
+
 fn status(source: &str, code: Option<&str>, message: &str) -> SyncStatus {
     SourceSyncResult::from_sync_exception(source, code, Some(message)).status
 }
@@ -162,7 +230,7 @@ fn coded(source: &str, code: SidecarErrorCode) -> SyncStatus {
 
 #[test]
 fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() {
-    use SidecarErrorCode::{InvalidCredentials, SessionExpired};
+    use SidecarErrorCode::{InvalidCredentials, InvalidSessionState, SessionExpired};
     assert_eq!(
         status("trade-republic", Some("SESSION_EXPIRED"), "expired session"),
         SyncStatus::NeedsReauth
@@ -188,6 +256,9 @@ fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() 
         ("amundi", SessionExpired),
         ("fortuneo", SessionExpired),
         ("amex", SessionExpired),
+        ("bricks", SessionExpired),
+        ("bricks", InvalidCredentials),
+        ("bricks", InvalidSessionState),
     ] {
         assert_eq!(
             coded(source, code),
@@ -214,6 +285,39 @@ fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() 
 }
 
 #[test]
+fn a_session_ending_error_always_asks_for_reconnection() {
+    for &bank in SidecarBank::ALL {
+        for code in bank.codes() {
+            if bank.ends_session(code) {
+                assert_eq!(
+                    coded(bank.source(), code),
+                    SyncStatus::NeedsReauth,
+                    "{bank:?} {code}"
+                );
+            }
+        }
+        assert_eq!(
+            coded(bank.source(), SidecarErrorCode::UpstreamUnavailable),
+            SyncStatus::Failed
+        );
+    }
+    for source in ["bnp", "lbp", "caisse-epargne", "banque-populaire"] {
+        assert_eq!(
+            coded(source, SidecarErrorCode::InvalidSessionState),
+            SyncStatus::NeedsReauth
+        );
+    }
+    assert_eq!(
+        coded("sofidy", SidecarErrorCode::SessionExpired),
+        SyncStatus::NeedsReauth
+    );
+    assert_eq!(
+        coded("sofidy", SidecarErrorCode::MfaInvalid),
+        SyncStatus::Failed
+    );
+}
+
+#[test]
 fn sync_exception_status_keeps_transient_unknown_and_non_auth_errors_failed() {
     use SidecarErrorCode::{AuthAttemptExpired, UpstreamUnavailable};
     for source in [
@@ -226,6 +330,7 @@ fn sync_exception_status_keeps_transient_unknown_and_non_auth_errors_failed() {
         "fortuneo",
         "amex",
         "lbp",
+        "bricks",
     ] {
         assert_eq!(
             status(source, None, "temporary provider outage"),

@@ -102,18 +102,6 @@ export interface PropertyValuation {
   adjustments: PropertyAdjustment[]
 }
 
-export interface PropertyValuationHistoryEntry {
-  valuedAt: string
-  estimatedValue: number
-  lowValue: number | null
-  highValue: number | null
-  pricePerSqm: number | null
-  provider: string
-  confidence: ValuationConfidence | null
-  sampleSize: number | null
-  sourceYear: number | null
-}
-
 export interface MemberShare {
   memberId: number
   displayName: string
@@ -1011,9 +999,6 @@ export interface SecurityInsight {
  * there is no codegen between them, so adding an exchange means editing both sides in the same
  * change. The credential flags and region codes mirror the adapter's requirements.
  * `CryptoExchangeSyncService` returns 400 for missing or unexpected credentials.
- *
- * KRAKEN is listed but has no backend adapter yet: picking it returns 422 "This exchange isn't
- * supported yet."
  */
 export const SUPPORTED_EXCHANGES = [
   { type: 'BINANCE', requiresApiSecret: true, requiresApiPassphrase: false, regions: [] as readonly string[] },
@@ -1175,34 +1160,38 @@ export interface YomoniSyncResponse {
   contracts: number
 }
 
+interface SidecarSyncTimes {
+  /** End of the latest attempt, including failures. Cleared when the next job is queued. */
+  lastSyncCompletedAt: string | null
+  /** Last committed import on this session. Omitted on older servers or before the first success. */
+  lastSuccessfulSyncAt?: string | null
+}
+
 /**
  * Session status every browser-sidecar provider answers with: a failed sync
  * carries one of the provider's error codes, any other state carries none.
  * `Extra` adds the fields only some providers report.
  */
-export type SidecarSessionStatusOf<ErrorCode extends string, Extra extends object = object> = Extra &
+export type SidecarSessionStatusOf<ErrorCode extends string, Extra extends object = object> = Extra & SidecarSyncTimes &
   (
     | {
         isActive: boolean
         lastSyncStartedAt: string | null
-        lastSyncCompletedAt: string | null
         syncStatus: 'FAILED'
         lastSyncError: ErrorCode
       }
     | {
         isActive: boolean
         lastSyncStartedAt: string | null
-        lastSyncCompletedAt: string | null
         syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS'
         lastSyncError: null
       }
   )
 
 /** What the shared panel and the status poll read from any provider's session status. */
-export interface SidecarSessionStatus {
+export interface SidecarSessionStatus extends SidecarSyncTimes {
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
-  lastSyncCompletedAt: string | null
   lastSyncError: string | null
   /** Set by providers that can log in again from stored credentials. */
   canReconnect?: boolean
@@ -1309,11 +1298,10 @@ export type CaisseEpargneErrorCode =
   | 'INTERNAL_ERROR'
 
 /** Mirrors `CaisseEpargneSyncService.SessionStatusResponse`. */
-export interface CaisseEpargneSessionStatus {
+export interface CaisseEpargneSessionStatus extends SidecarSyncTimes {
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
   lastSyncStartedAt: string | null
-  lastSyncCompletedAt: string | null
   lastSyncError: CaisseEpargneErrorCode | null
   unsupported: CaisseEpargneUnsupportedContract[]
   unsupportedCount: number
@@ -1403,11 +1391,10 @@ export interface LbpUnsupportedProduct {
 }
 
 /** Mirrors `LbpSyncService.SessionStatusResponse`. */
-export interface LbpSessionStatus {
+export interface LbpSessionStatus extends SidecarSyncTimes {
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
   lastSyncStartedAt: string | null
-  lastSyncCompletedAt: string | null
   lastSyncError: LbpErrorCode | null
   unsupported: LbpUnsupportedProduct[]
   unsupportedCount: number
@@ -1474,11 +1461,10 @@ export interface BnpUnsupportedProduct {
 }
 
 /** Mirrors `BnpSyncService.SessionStatusResponse`. */
-export interface BnpSessionStatus {
+export interface BnpSessionStatus extends SidecarSyncTimes {
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
   lastSyncStartedAt: string | null
-  lastSyncCompletedAt: string | null
   lastSyncError: BnpErrorCode | null
   unsupported: BnpUnsupportedProduct[]
   unsupportedCount: number
@@ -1616,6 +1602,21 @@ export type NatixisErrorCode =
 /** Natixis always asks for a code, typed from an SMS, a voice call or an e-mail. */
 export type NatixisAuthInitResponse = SidecarAuthInitResponse<'SMS' | 'VOICE' | 'EMAIL'>
 
+/** La Première Brique: one sign-in call, no second factor; the answer is the session status. */
+export type PremiereBriqueSessionStatus = SidecarSessionStatusOf<PremiereBriqueErrorCode>
+
+export type PremiereBriqueErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'SESSION_EXPIRED'
+  | 'CAPTCHA_BLOCKED'
+  | 'RATE_LIMITED'
+  | 'INVALID_SESSION_STATE'
+  | 'PORTFOLIO_INCOMPLETE'
+  | 'UPSTREAM_FORMAT_CHANGED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'INVALID_DATA'
+  | 'INTERNAL_ERROR'
+
 export type CmesSessionStatus = SidecarSessionStatusOf<CmesErrorCode>
 
 export type CmesErrorCode =
@@ -1681,14 +1682,11 @@ export type AmexErrorCode =
   | 'INVALID_DATA'
   | 'INTERNAL_ERROR'
 
-export type AmexOtpMethod = 'sms' | 'email'
-
-/** `mfaType` is always `OTP` when a one-time code was sent (SMS or e-mail). */
-export type AmexAuthInitResponse = SidecarAuthInitResponse
-
 export interface AmexWebviewStartResponse {
   processId: string
   status: 'WAITING_LOGIN'
+  /** True when the login runs in a remote browser to show in the panel (Docker), absent on Desktop. */
+  remoteView?: boolean
 }
 
 export interface AmexWebviewStatusResponse {
@@ -1877,8 +1875,11 @@ export interface Transaction {
   description: string
   amount: number
   type: string | null
+  /** The bank's own free-text category, kept from the import; not the Budget's category. */
   category: string | null
   categoryId?: number | null
+  /** The Budget category's name, sent with `categoryId`. */
+  categoryName?: string | null
   nativeCurrency: string
   isManual: boolean
   /** Omitted from the JSON for a plain cash movement (`non_null`). */
@@ -1930,7 +1931,6 @@ export type RecurringStatus = 'SUGGESTED' | 'CONFIRMED' | 'IGNORED'
 /** Computed (never stored) urgency of a series' next due date — drives the late / due-soon badges. */
 export type RecurringRuntimeStatus = 'STALE' | 'LATE' | 'DUE_SOON' | 'SCHEDULED'
 /** The kind of change surfaced in the recurring "what changed" activity feed. */
-export type RecurringActivityType = 'AUTO_CONFIRMED' | 'PRICE_CHANGE'
 export type AssetClass = 'CURRENT' | 'SAVINGS' | 'INVESTMENT' | 'OTHER'
 export type CashflowPeriod = 'CYCLE' | 'YTD'
 
@@ -1976,9 +1976,10 @@ export interface CategorizationRuleRequest {
 
 /** Assign a category to a transaction, optionally learning a rule from it. */
 export interface CategorizeRequest {
-  categoryId: number
+  /** `null` puts the operation back among the ones to categorize (the undo of a first choice). */
+  categoryId: number | null
   createRule: boolean
-  /** Explicit rule pattern from RuleWordPicker (KEYWORDS_ALL/KEYWORDS_ANY). When set, ruleMatchType must also be set. */
+  /** Explicit rule pattern from RuleDialog (KEYWORDS_ALL/KEYWORDS_ANY). When set, ruleMatchType must also be set. */
   rulePattern?: string
   /** Match type for the explicit rule pattern. */
   ruleMatchType?: RuleMatchType
@@ -2330,25 +2331,6 @@ export interface RecurringOccurrence {
   creditCardPayment?: boolean
 }
 
-/**
- * One entry in the recurring "what changed" activity feed — derived from series state, not a stored
- * log. {@link RecurringActivityType#PRICE_CHANGE} carries the pre-change `previousAmount`; an
- * {@link RecurringActivityType#AUTO_CONFIRMED} entry leaves it null. Each entry is reversible.
- */
-export interface RecurringActivity {
-  seriesId: number
-  label: string
-  type: RecurringActivityType
-  occurredOn: string | null
-  expectedAmount: number
-  previousAmount: number | null
-  cadence: RecurringCadence
-  categoryId: number | null
-  categoryName: string | null
-  categoryColor: string | null
-  categoryIcon: string | null
-}
-
 export interface AiCallLog {
   id: number
   createdAt: string
@@ -2436,6 +2418,89 @@ export interface TransactionImportResultResponse {
   errors: ImportRowError[]
   /** Cash lines the account already held, left out: not errors, not in `skipped`. */
   duplicates: number
+}
+
+// --- Crowdfunding loans (La Première Brique) ---
+
+/** One loan of a crowdfunding account. Every figure is gross of tax. */
+export interface CrowdfundingLoan {
+  id: number
+  provider: string
+  product: string
+  name: string
+  /** The platform's own wording, shown as it is; absent for a platform without statuses. */
+  status?: string
+  /** The ticker of the account line this loan is (`LPB-OPERATION-…`), to tie the two together. */
+  ticker?: string
+  ratePercent?: number
+  collectedOn?: string
+  maturityOn?: string
+  investedEur: number
+  capitalRepaidEur: number
+  remainingEur: number
+  /** Interest received, bonus and penalty included: the total, never to be added to. */
+  interestEur: number
+  /** Parts of `interestEur`, for detail only. */
+  bonusEur: number
+  penaltyEur: number
+  /** Equals `interestEur`. */
+  gainEur: number
+  /** Gain over the invested amount; absent when nothing was invested. */
+  gainPercent?: number
+  /** On a repaid loan only: repaid capital + interest − invested. */
+  realizedEur?: number
+  repaid: boolean
+  late: boolean
+  /** Our state of the loan, from the platform's: running, late or finished. */
+  state?: 'ONGOING' | 'LATE' | 'FINISHED'
+  /** The loan's details are older than the account's last import (read on `lastSyncedAt`). */
+  stale?: boolean
+  /** On a late loan: the oldest unpaid instalment's due date, else the first extended one's. */
+  lateSince?: string
+  /** On a late loan: how many past instalments with an amount are unpaid. */
+  overdueCount?: number
+  nextDueOn?: string
+  lastSyncedAt: string
+}
+
+/** One instalment of a loan's schedule, paid or scheduled. Amounts are gross. */
+export interface CrowdfundingInstalment {
+  number?: number
+  /** The platform's own wording, shown as it is. */
+  status: string
+  paid: boolean
+  /** Scheduled and past its due date. */
+  overdue: boolean
+  dueOn?: string
+  paidOn?: string
+  amountEur?: number
+  capitalOwedBeforeEur?: number
+  capitalEur?: number
+  /** Bonus and penalty included, as on a loan. */
+  interestEur?: number
+  bonusEur?: number
+  penaltyEur?: number
+  /** Falls in an extension of the loan. */
+  extended: boolean
+}
+
+export interface CrowdfundingLoanDetail extends CrowdfundingLoan {
+  /** The whole schedule, by due date. */
+  instalments: CrowdfundingInstalment[]
+}
+
+export interface UpcomingCrowdfundingInstalment extends CrowdfundingInstalment {
+  loanId: number
+  name: string
+  product: string
+}
+
+/** What an account's loans paid back in one month: capital, and gross gains (interest, bonus, penalty). */
+export interface LoanRepaymentMonth {
+  /** `YYYY-MM`; only the months with a payment are listed. */
+  month: string
+  capitalEur: number
+  gainEur: number
 }
 
 // --- Realized P&L (closed positions) ---
@@ -2660,6 +2725,14 @@ export interface HoldingClassificationRequest {
   wealthTier: WealthTier | null
   sectorKey: string | null
   countryKey: string | null
+}
+
+/** The price a line follows when it has none of its own (#1034); no target: its own price. */
+export interface PriceAliasResponse {
+  ticker: string
+  target?: string | null
+  /** Whether the caller may change it: the account's owner. */
+  editable: boolean
 }
 
 export interface HoldingClassificationResponse {

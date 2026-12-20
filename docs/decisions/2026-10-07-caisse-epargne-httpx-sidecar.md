@@ -1,7 +1,7 @@
 # ADR: Caisse d'Epargne through a browserless httpx sidecar, on demand
 
 > Date: 2026-10-07
-> Status: ✅ Active
+> Status: ✅ Active. The [scheduled import decision](2026-12-14-scheduled-sidecars.md#short-lived-sessions) replaces the manual-only scheduling rule.
 
 > **Amended 2026-11-03: the identifier is remembered.** Point 3 no longer means
 > "cookies only". Typing the identifier at every reconnect was a chore, and the

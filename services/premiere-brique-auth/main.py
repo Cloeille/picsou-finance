@@ -20,6 +20,7 @@ Credentials, session cookies, export URLs and financial data are never logged.
 
 import asyncio
 import json
+from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -39,6 +40,7 @@ from export_parser import (
 )
 from fastapi import HTTPException
 from picsou_sidecar import configure_logging, create_app, proxy_from_env
+from picsou_sidecar.renewal import RenewalOnly, renewal_or_raise, renewed_cookies
 from playwright.async_api import (
     Browser,
     BrowserContext,
@@ -277,6 +279,19 @@ def _is_allowed_url(url: str) -> bool:
     )
 
 
+def _url_key(url: str) -> tuple[str, str, str] | None:
+    """An https URL as host, path and query, so the frame's spelling and the browser's compare equal
+    (host case, an explicit default port). None for anything else."""
+    host = _https_host(url)
+    if host is None:
+        return None
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    return host, parsed.path, parsed.query
+
+
 def _is_asset_url(url: str) -> bool:
     host = _https_host(url)
     return host is not None and host.endswith("." + ASSET_HOST_SUFFIX)
@@ -350,12 +365,37 @@ class _Guard:
     redirect hop to the route handler, so each finished or failed request is checked
     again. One off-list hop that could carry secrets closes the whole context, which
     fails the call in flight; a passive third-party load that slipped past is logged.
+
+    One exception: the signed export URL LPB just pushed over the page's socket ([`expect`]).
+    LPB's own script follows it to download the file, as a navigation Firefox does not route,
+    while the sidecar downloads it outside the page. A plain GET of that exact URL takes the
+    browser nowhere the sidecar is not going itself; closing on it failed the export at random.
     """
 
     def __init__(self, context: BrowserContext) -> None:
         self.context = context
         self.aborted: set[Request] = set()
         self.closing: asyncio.Task | None = None
+        self.expected: set[tuple[str, str, str]] = set()
+
+    def expect(self, url: str) -> None:
+        """An export URL LPB pushed: the page following it is not an escape."""
+        key = _url_key(url)
+        if key is not None:
+            self.expected.add(key)
+
+    def _is_expected(self, request: Request) -> bool:
+        """Every off-list hop is a plain GET of a pushed export URL, within the redirect cap."""
+        try:
+            hops = _redirect_hops(request)
+            return len(hops) <= MAX_REDIRECTS and all(
+                _hop_allowed(hop)
+                or (_url_key(hop.url) in self.expected and str(hop.method).upper() == "GET"
+                    and hop.post_data is None)
+                for hop in hops
+            )
+        except Exception:
+            return False
 
     async def route(self, route: Route) -> None:
         request = route.request
@@ -379,6 +419,9 @@ class _Guard:
                 return
             hop = next((h for h in _redirect_hops(request) if not _hop_allowed(h)), request)
             host = _host(hop.url)
+            if self._is_expected(request):
+                log.info("LPB page followed the export link: %s", host)
+                return
             if not _escaped(request):
                 log.info("LPB page third-party sub-resource went out: %s", host)
                 return
@@ -396,6 +439,8 @@ class _Guard:
 
 async def _guard_requests(context: BrowserContext) -> None:
     guard = _Guard(context)
+    # Kept on the context so an export can register the URL LPB pushes ([`_download_export`]).
+    context.lpb_guard = guard  # type: ignore[attr-defined]
     await context.route("**/*", guard.route)
     context.on("requestfinished", guard.observe)
     context.on("requestfailed", guard.observe)
@@ -421,6 +466,8 @@ async def _open(
             timezone_id="Europe/Paris",
             storage_state={"cookies": storage_state["cookies"]} if storage_state else None,
             service_workers="block",
+            # The sidecar downloads the export itself; the copy the page's script starts is cancelled.
+            accept_downloads=False,
         )
         await _guard_requests(context)
         page = await context.new_page()
@@ -505,8 +552,7 @@ def sign_in_refusal(messages: str) -> HTTPException:
 
 
 async def _refreshed_session(context: BrowserContext, previous: str) -> str:
-    """The session after a read, or the one the read started with when the browser died since:
-    the loans are read already, and the cookies sent stay valid for the next read."""
+    """Keep the last confirmed state if the browser closed after the export."""
     try:
         return await _session_state(context)
     except PlaywrightError:
@@ -601,10 +647,12 @@ def subscribed_to_exports(payload: str | bytes) -> bool:
 class _ExportWatch:
     """Collects the export URL LPB pushes over the page's ActionCable socket."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_url: Callable[[str], None] | None = None) -> None:
         loop = asyncio.get_running_loop()
         self.subscribed: asyncio.Future[None] = loop.create_future()
         self.url: asyncio.Future[str] = loop.create_future()
+        # Told the URL in the frame's own callback: before the page's script can follow it.
+        self.on_url = on_url
 
     def attach(self, socket: WebSocket) -> None:
         socket.on("framereceived", self.frame)
@@ -613,8 +661,12 @@ class _ExportWatch:
         if subscribed_to_exports(payload) and not self.subscribed.done():
             self.subscribed.set_result(None)
         url = export_url_from_frame(payload)
-        if url and not self.url.done():
-            self.url.set_result(url)
+        if url:
+            # Every URL LPB pushes, not only the one downloaded: the page may follow any of them.
+            if self.on_url is not None:
+                self.on_url(url)
+            if not self.url.done():
+                self.url.set_result(url)
 
     def closed(self, *_: Any) -> None:
         # The guard closed the browser, or it died: nothing will push the URL any more.
@@ -629,7 +681,8 @@ async def _download_export(
 
     `trigger` is the export link, clicked; with `submit`, the export form, submitted.
     """
-    watch = _ExportWatch()
+    guard: _Guard | None = getattr(context, "lpb_guard", None)
+    watch = _ExportWatch(guard.expect if guard is not None else None)
     page.on("websocket", watch.attach)
     page.on("close", watch.closed)
     try:
@@ -707,16 +760,26 @@ def _today() -> date:
     return datetime.now(PARIS).date()
 
 
-@app.post("/portfolio", response_model=PortfolioPayload)
-async def portfolio(req: SessionRequest) -> dict:
+def _first_party(cookie: dict) -> bool:
+    domain = cookie["domain"].lstrip(".")
+    return domain == "lapremierebrique.fr" or domain.endswith(".lapremierebrique.fr")
+
+
+@app.post("/portfolio", response_model=PortfolioPayload | RenewalOnly)
+async def portfolio(req: SessionRequest) -> dict | RenewalOnly:
     """Every loan and the wallet, read in one browser session, with the refreshed session."""
     storage_state = _decode_session(req.sessionState)
+    replacement = None
     camoufox: AsyncCamoufox | None = None
     browser: Browser | None = None
     context: BrowserContext | None = None
     try:
         camoufox, browser, context, page = await _open(storage_state)
         wallet = await _wallet_balance(page)
+        # A readable wallet confirms the session before either export can fail.
+        renewed = await renewed_cookies(context, storage_state["cookies"], in_scope=_first_party)
+        if renewed:
+            replacement = json.dumps({"cookies": renewed}, separators=(",", ":"))
         portfolio_file = await _download_export(page, context, INVESTMENTS_URL, "#export-button")
         snapshot = parse_portfolio_export(portfolio_file, _today())
         if not snapshot.pop("scheduleMatches"):
@@ -740,17 +803,17 @@ async def portfolio(req: SessionRequest) -> dict:
             ),
             # Complete only when both exports were read.
             snapshotComplete=operations is not None,
-            sessionState=await _refreshed_session(context, req.sessionState),
+            sessionState=await _refreshed_session(context, replacement or req.sessionState),
         )
         return PortfolioPayload.model_validate(snapshot).model_dump()
     except PortfolioFormatError as exc:
         log.warning("LPB export rejected (code=%s)", exc.code)
-        raise HTTPException(status_code=502, detail=exc.code) from exc
-    except ValidationError as exc:
-        raise HTTPException(status_code=502, detail="INVALID_DATA") from exc
-    except HTTPException:
-        raise
+        return renewal_or_raise(replacement, HTTPException(status_code=502, detail=exc.code))
+    except ValidationError:
+        return renewal_or_raise(replacement, HTTPException(status_code=502, detail="INVALID_DATA"))
+    except HTTPException as exc:
+        return renewal_or_raise(replacement, exc)
     except Exception as exc:
-        raise _browser_failure(exc, "portfolio read") from exc
+        return renewal_or_raise(replacement, _browser_failure(exc, "portfolio read"))
     finally:
         await _close_resources(context, browser, camoufox)

@@ -1,11 +1,8 @@
-use picsou::testing::{ADMIN_PASSWORD, ADMIN_USERNAME, TestApp};
+use picsou::testing::{ADMIN_PASSWORD, ADMIN_USERNAME, Response, TestApp};
 use reqwest::StatusCode;
 use serde_json::json;
 
-#[tokio::test]
-async fn security_headers_on_every_response() {
-    let app = TestApp::with_admin().await;
-    let response = app.client().get("/api/auth/sessions").send().await;
+fn assert_api_security_headers(response: &Response) {
     for (name, value) in [
         ("x-content-type-options", "nosniff"),
         ("x-xss-protection", "0"),
@@ -30,6 +27,13 @@ async fn security_headers_on_every_response() {
             .unwrap()
             .starts_with("default-src 'self'; script-src 'self';")
     );
+}
+
+#[tokio::test]
+async fn security_headers_on_every_response() {
+    let app = TestApp::with_admin().await;
+    let response = app.client().get("/api/auth/sessions").send().await;
+    assert_api_security_headers(&response);
     assert!(response.header("strict-transport-security").is_none());
 }
 
@@ -164,6 +168,7 @@ async fn cors_follows_the_allow_list() {
         .send()
         .await;
     assert_eq!(preflight.status, StatusCode::OK);
+    assert_api_security_headers(&preflight);
     assert_eq!(
         preflight.header("access-control-allow-origin"),
         Some("https://app.example")
@@ -181,6 +186,8 @@ async fn cors_follows_the_allow_list() {
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     assert_eq!(refused.text(), "Invalid CORS request");
+    assert!(refused.header("access-control-allow-origin").is_none());
+    assert_api_security_headers(&refused);
     let allowed = app.login_admin().await;
     let cross = allowed
         .post("/api/auth/refresh")
@@ -354,6 +361,8 @@ async fn streaming_anonymous_body_over_one_mib_is_rejected_with_413() {
 
     let response = router.oneshot(request).await.expect("router answers");
     assert_eq!(response.status(), axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    assert!(response.headers().contains_key("content-security-policy"));
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("read body");

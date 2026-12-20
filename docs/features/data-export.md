@@ -1,6 +1,6 @@
 # Feature: GDPR-friendly data export (JSON + CSV)
 
-> Last updated: 2026-11-04 (re-authentication with the `reauth_proof` cookie, accounts without a password)
+> Last updated: 2026-12-16
 > Status: ✅ Implemented
 
 ## Context
@@ -12,6 +12,8 @@ The export is **self-only**: a user exports their own data plus resources shared
 ## Goals
 
 - Each authenticated user can download an export of their own data from `Settings → Security & Privacy`.
+- Each opening starts with empty credentials and the balance history option off. Finishing an
+  earlier download leaves a newly opened form alone.
 - Export is delivered as a single `picsou-export-<username>-YYYYMMDD-HHmmss.zip` (UTC timestamp; any username character outside `[A-Za-z0-9._-]` becomes `_` so the quoted header value stays valid) containing both a hierarchical `data.json` and a flat `csv/` directory (one file per entity).
 - Export contains every domain field tied to the user, with explicit exclusion of secrets (passwords, MFA secrets, recovery codes, encrypted bank-session credentials, persistent-session tokens, requisition tokens).
 - A toggle lets the user opt in to including their `BalanceSnapshot` history (off by default — keeps the ZIP small for the common case).
@@ -34,7 +36,7 @@ The export is **self-only**: a user exports their own data plus resources shared
 ### High-level flow
 
 ```
-Settings → Security & Privacy
+Settings → Space and system → Export data
    │
    │  user clicks "Export my data"
    ▼
@@ -182,7 +184,7 @@ Backend:
 
 Frontend:
 
-- `frontend/src/pages/settings/security/SecuritySection.tsx` — section card hosting the "Export my data" button
+- `frontend/src/pages/settings/sections/DataExportCard.tsx` — the card of Space and system hosting the "Export my data" row, and reopening the dialog confirmed on the way back from the identity provider (`resume=export`)
 - `frontend/src/pages/settings/security/ExportDataDialog.tsx` — modal with toggle + re-auth field + download trigger; for an account without a password it shows `ReauthPanel` (IdP re-authentication) first
 - `frontend/src/pages/settings/security/ReauthPanel.tsx` — mints the `reauth_proof` (password + TOTP, or an IdP round trip that returns with `resume=export`)
 - `frontend/src/features/export/api.ts` — `requestExport(opts)` returning a `Blob`

@@ -18,7 +18,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 import main
-from bpce import replay
+from bpce import fetcher, replay
 from test_fetcher import DATA_HOST, FIXTURES, LOAN_ID, FakeCE, default_pages
 from test_replay import (
     ALL_SECRETS,
@@ -246,6 +246,51 @@ class AccountsEndpointTest(unittest.TestCase):
             self.assertEqual(request.url.host, DATA_HOST)
         self.assertNotIn(SECRET_TOKEN, response.text)
 
+    def test_refreshes_before_a_long_read_and_reports_only_verified_cookie_changes(self):
+        now = 0
+        ce = FakeCE()
+        handle = ce.bank.handle
+
+        def rotating(request):
+            response = handle(request)
+            if request.url.path.endswith("/token") and now:
+                response.headers["Set-Cookie"] = "SSO=rotated; Domain=caisse-epargne.fr; Path=/; Secure"
+            return response
+
+        ce.bank.handle = rotating
+        with patch.object(main, "_token_cache", replay.TokenCache(main.SITE, clock=lambda: now)):
+            self.assertNotIn("sessionState", self.accounts(ce).json())
+            now = 267 - main.ACCOUNTS_DEADLINE_SECONDS - 1
+            self.assertNotIn("sessionState", self.accounts(ce).json())
+            self.assertEqual(len(ce.bank.requests), 4)
+            now += 1
+            result = self.accounts(ce).json()
+            self.assertEqual(len(ce.bank.requests), 8)
+            self.assertIn("accounts", result)
+            changed = json.loads(make_state())
+            changed["cookies"][0]["value"] = "rotated"
+            self.assertEqual(json.loads(result["sessionState"]), changed)
+            self.assertNotIn(SECRET_TOKEN, json.dumps(result))
+            again = self.accounts(ce, {"sessionState": result["sessionState"]})
+            self.assertEqual(again.status_code, 200)
+            self.assertEqual(len(ce.bank.requests), 8)
+
+    def test_a_cookie_received_before_a_refusal_or_invalid_token_is_never_saved(self):
+        for ce in (FakeCE(token_http=503), FakeCE(synthesis_http=401)):
+            handle = ce.bank.handle
+
+            def rotating(request):
+                response = handle(request)
+                response.headers["Set-Cookie"] = "SSO=untrusted; Domain=caisse-epargne.fr; Path=/"
+                return response
+
+            ce.bank.handle = rotating
+            with self.subTest(ce=ce):
+                response = self.accounts(ce)
+                self.assertIn(response.status_code, (401, 502))
+                self.assertNotIn("sessionState", response.json())
+                self.assertNotIn("untrusted", response.text)
+
     def test_the_token_cache_is_shared_with_token_check(self):
         ce = FakeCE()
 
@@ -265,10 +310,13 @@ class AccountsEndpointTest(unittest.TestCase):
         self.assertEqual(ce.data_requests, [])
 
     def test_dead_sso_session_is_session_expired(self):
-        response = self.accounts(FakeCE(authn_status="AUTHENTICATION_FAILED"))
+        ce = FakeCE(authn_status="AUTHENTICATION_FAILED")
+        response = self.accounts(ce)
 
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json(), {"detail": "SESSION_EXPIRED"})
+        self.assertEqual(len(ce.bank.requests), 2)  # authorize + failed SSO, once
+        self.assertEqual(ce.data_requests, [])
 
     def test_401_on_a_data_call_is_session_expired(self):
         for ce in (FakeCE(synthesis_http=401), FakeCE(tx_http=401)):
@@ -298,11 +346,23 @@ class AccountsEndpointTest(unittest.TestCase):
 
     def test_a_first_401_evicts_the_token_and_the_replay_runs_once_more(self):
         ce = FakeCE()
+        handle = ce.bank.handle
+        replacements = iter(("first", "latest"))
+
+        def rotating(request):
+            response = handle(request)
+            if request.url.path.endswith("/token"):
+                response.headers["Set-Cookie"] = f"SSO={next(replacements)}; Domain=caisse-epargne.fr; Path=/"
+            return response
+
+        ce.bank.handle = rotating
 
         response = self.post_accounts(self.flaky_first_data_call(ce))
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(ce.bank.requests), 8)  # the chain ran twice: initial + after eviction
+        self.assertIn("SSO=first", ce.bank.requests[5].headers["cookie"])
+        self.assertEqual(json.loads(response.json()["sessionState"])["cookies"][0]["value"], "latest")
         self.assertEqual(len(response.json()["accounts"]), 3)
 
     def test_a_second_401_is_session_expired_after_exactly_one_retry(self):
@@ -439,7 +499,7 @@ class AccountsEndpointTest(unittest.TestCase):
         async def boom(*args, **kwargs):
             raise RuntimeError("leak " + ALL_SECRETS[0])
 
-        with patch.object(main.fetcher, "fetch_import", boom):
+        with patch.object(fetcher, "fetch_import", boom):
             response = self.accounts(FakeCE(), raise_exc=False)
 
         self.assertEqual(response.status_code, 500)

@@ -1084,37 +1084,387 @@ async fn the_transactions_csv_books_both_legs_once_and_only_for_the_owner() {
         json!({ "inserted": 0, "skipped": 2, "nonEur": 1 })
     );
     assert_eq!(spoofed.status, 404);
-    let (cash_amount, cash_kind, cash_category): (Decimal, String, String) = picsou::db::query_as(
-        "SELECT t.amount, t.tx_type::text, c.kind::text FROM \"transaction\" t JOIN category c ON c.id = t.category_id \
+    let (cash_amount, cash_kind, cash_category, cash_slug): (
+        Decimal,
+        String,
+        String,
+        Option<String>,
+    ) = picsou::db::query_as(
+        "SELECT t.amount, t.tx_type::text, c.kind::text, c.slug \
+         FROM \"transaction\" t JOIN category c ON c.id = t.category_id \
          WHERE t.external_id = 'tx-1_cash'",
     )
     .fetch_one(&app.state.db)
     .await
     .unwrap();
-    assert_eq!(
-        (cash_amount, cash_kind.as_str(), cash_category.as_str()),
-        (d("-200.50"), "WITHDRAWAL", "EXPENSE")
-    );
-    let (inv_account, inv_amount, inv_kind, description): (i64, Decimal, String, String) = picsou::db::query_as(
-        "SELECT account_id, amount, tx_type::text, description FROM \"transaction\" WHERE external_id = 'tx-1_inv'",
+    assert_eq!(cash_amount, d("-200.50"));
+    assert_eq!(cash_kind, "WITHDRAWAL");
+    assert_eq!(cash_category, "TRANSFER");
+    assert_eq!(cash_slug.as_deref(), Some("investissement"));
+    let (inv_account, inv_amount, inv_kind, description, inv_category, inv_slug): (
+        i64,
+        Decimal,
+        String,
+        String,
+        String,
+        Option<String>,
+    ) = picsou::db::query_as(
+        "SELECT t.account_id, t.amount, t.tx_type::text, t.description, c.kind::text, c.slug \
+         FROM \"transaction\" t JOIN category c ON c.id = t.category_id \
+         WHERE t.external_id = 'tx-1_inv'",
     )
     .fetch_one(&app.state.db)
     .await
     .unwrap();
+    assert_eq!(inv_account, pea);
+    assert_eq!(inv_amount, d("200.50"));
+    assert_eq!(inv_kind, "DEPOSIT");
+    assert_eq!(description, "BUY World");
+    assert_eq!(inv_category, "TRANSFER");
+    assert_eq!(inv_slug.as_deref(), Some("investissement"));
     assert_eq!(
-        (
-            inv_account,
-            inv_amount,
-            inv_kind.as_str(),
-            description.as_str()
-        ),
-        (pea, d("200.50"), "DEPOSIT", "BUY World")
+        count(
+            &app,
+            &format!(
+                "SELECT count(*) FROM category WHERE slug = 'investissement-titres' AND member_id = {member_id}"
+            )
+        )
+        .await,
+        0
     );
     assert_eq!(
-        count(&app, &format!("SELECT count(*) FROM category WHERE slug = 'investissement-titres' AND member_id = {member_id}")).await,
+        count(
+            &app,
+            "SELECT count(*) FROM \"transaction\" WHERE external_id = 'tx-2_cash' AND category_id IS NULL"
+        )
+        .await,
         1
     );
-    assert_eq!(count(&app, "SELECT count(*) FROM \"transaction\" WHERE external_id = 'tx-2_cash' AND category_id IS NULL").await, 1);
+}
+
+#[tokio::test]
+async fn csv_import_books_sells_titres_and_crypto_as_transfer_and_respects_category_state() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (alice, alice_id) = admin(&app).await;
+    let (bob, bob_id) = member(&app, "bob").await;
+    let (carol, carol_id) = member(&app, "carol").await;
+
+    // 1. SELL on TR Titres and BUY on TR Crypto both book cash + inv legs as TRANSFER/investissement.
+    let imported = upload(
+        &alice,
+        "/api/tr/import",
+        "Cash TR,CHECKING,100\nCTO TR,COMPTE_TITRES,500\nCrypto TR,CRYPTO,200",
+    )
+    .await
+    .json();
+    let alice_cash = imported[0]["id"].as_i64().unwrap();
+    let alice_cto = imported[1]["id"].as_i64().unwrap();
+    let alice_crypto = imported[2]["id"].as_i64().unwrap();
+    let csv = export(&[
+        "2025-11-12T10:00:00Z,2025-11-12,DEFAULT,TRADING,SELL,STOCK,Acme,ACM,1,150,150.00,0,0,EUR,,,,,sell-cto-1",
+        "2025-11-13T10:00:00Z,2025-11-13,CRYPTO,TRADING,BUY,CRYPTO,Bitcoin,BTC,0.01,50000,-500.00,0,0,EUR,,,,,buy-crypto-1",
+    ]);
+    let res = upload(
+        &alice,
+        &format!("/api/tr/accounts/{alice_cash}/transactions/import-csv"),
+        &csv,
+    )
+    .await;
+    assert_eq!(res.status, 200, "{}", res.text());
+    assert_eq!(
+        res.json(),
+        json!({ "inserted": 4, "skipped": 0, "nonEur": 0 })
+    );
+
+    type TradeLegRow = (String, i64, Decimal, String, String, Option<String>, i64);
+    let legs: Vec<TradeLegRow> = picsou::db::query_as(
+        "SELECT t.external_id, t.account_id, t.amount, t.tx_type::text, c.kind::text, c.slug, c.member_id \
+         FROM \"transaction\" t JOIN category c ON c.id = t.category_id \
+         WHERE t.external_id IN ('sell-cto-1_cash', 'sell-cto-1_inv', 'buy-crypto-1_cash', 'buy-crypto-1_inv') \
+         ORDER BY t.external_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        legs,
+        vec![
+            (
+                "buy-crypto-1_cash".to_owned(),
+                alice_cash,
+                d("-500.00"),
+                "WITHDRAWAL".to_owned(),
+                "TRANSFER".to_owned(),
+                Some("investissement".to_owned()),
+                alice_id,
+            ),
+            (
+                "buy-crypto-1_inv".to_owned(),
+                alice_crypto,
+                d("500.00"),
+                "DEPOSIT".to_owned(),
+                "TRANSFER".to_owned(),
+                Some("investissement".to_owned()),
+                alice_id,
+            ),
+            (
+                "sell-cto-1_cash".to_owned(),
+                alice_cash,
+                d("150.00"),
+                "DEPOSIT".to_owned(),
+                "TRANSFER".to_owned(),
+                Some("investissement".to_owned()),
+                alice_id,
+            ),
+            (
+                "sell-cto-1_inv".to_owned(),
+                alice_cto,
+                d("-150.00"),
+                "WITHDRAWAL".to_owned(),
+                "TRANSFER".to_owned(),
+                Some("investissement".to_owned()),
+                alice_id,
+            ),
+        ]
+    );
+
+    // 2. Archived `investissement` for Bob leaves both legs uncategorized (never leaks Alice's category).
+    assert_eq!(bob.get("/api/categories").send().await.status, 200);
+    let bob_inv_cat: i64 = picsou::db::query_scalar(
+        "SELECT id FROM category WHERE member_id = $1 AND slug = 'investissement'",
+    )
+    .bind(bob_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        bob.delete(&format!("/api/categories/{bob_inv_cat}"))
+            .send()
+            .await
+            .status,
+        204
+    );
+    let accounts_csv = "Cash TR,CHECKING,100\nPEA TR,PEA,0";
+    let bob_accounts = upload(&bob, "/api/tr/import", accounts_csv).await;
+    let bob_cash = bob_accounts.json()[0]["id"].as_i64().unwrap();
+    let bob_csv = export(&[
+        "2025-11-14T10:00:00Z,2025-11-14,PEA,TRADING,BUY,ETF,World,CW8,1,100,-100.00,0,0,EUR,,,,,bob-arch",
+    ]);
+    let bob_res = upload(
+        &bob,
+        &format!("/api/tr/accounts/{bob_cash}/transactions/import-csv"),
+        &bob_csv,
+    )
+    .await;
+    assert_eq!(bob_res.status, 200, "{}", bob_res.text());
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM \"transaction\" \
+             WHERE external_id IN ('bob-arch_cash', 'bob-arch_inv') AND category_id IS NULL"
+        )
+        .await,
+        2
+    );
+
+    // 3. Re-kinded `investissement` (EXPENSE instead of TRANSFER) for Carol also leaves legs uncategorized.
+    assert_eq!(carol.get("/api/categories").send().await.status, 200);
+    let carol_inv_cat: i64 = picsou::db::query_scalar(
+        "SELECT id FROM category WHERE member_id = $1 AND slug = 'investissement'",
+    )
+    .bind(carol_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        carol
+            .put(&format!("/api/categories/{carol_inv_cat}"))
+            .json(&json!({"name": "Investissement", "kind": "EXPENSE"}))
+            .send()
+            .await
+            .status,
+        200
+    );
+    let carol_accounts = upload(&carol, "/api/tr/import", accounts_csv).await;
+    let carol_cash = carol_accounts.json()[0]["id"].as_i64().unwrap();
+    let carol_csv = export(&[
+        "2025-11-15T10:00:00Z,2025-11-15,PEA,TRADING,BUY,ETF,World,CW8,1,100,-100.00,0,0,EUR,,,,,carol-exp",
+    ]);
+    let carol_res = upload(
+        &carol,
+        &format!("/api/tr/accounts/{carol_cash}/transactions/import-csv"),
+        &carol_csv,
+    )
+    .await;
+    assert_eq!(carol_res.status, 200, "{}", carol_res.text());
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM \"transaction\" \
+             WHERE external_id IN ('carol-exp_cash', 'carol-exp_inv') AND category_id IS NULL"
+        )
+        .await,
+        2
+    );
+    let old_categories = count(
+        &app,
+        "SELECT count(*) FROM category WHERE slug = 'investissement-titres'",
+    )
+    .await;
+    assert_eq!(old_categories, 0);
+}
+
+#[tokio::test]
+async fn csv_rejected_rows_cannot_abort_a_valid_cash_import() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    let accounts = upload(&client, "/api/tr/import", "Cash TR,CHECKING,10")
+        .await
+        .json();
+    let path = format!(
+        "/api/tr/accounts/{}/transactions/import-csv",
+        accounts[0]["id"]
+    );
+    // PostgreSQL cannot bind a NUL in a text array. None of the rejected
+    // rows should send its id to the database, even for deduplication.
+    let cash =
+        "2024-03-01T10:00:00Z,2024-03-01,DEFAULT,CASH,INTEREST,,,,,,1.10,0,0,EUR,,,,Interest,valid";
+    let invalid = cash.replace(",valid", ",bad\0id");
+    let csv = export(&[
+        &invalid.replace(",EUR,", ",USD,"),
+        &invalid.replace(",INTEREST,", ",TRANSFER_OUT,"),
+        &invalid.replace(",1.10,", ",invalid,"),
+        &invalid.replace(",2024-03-01,", ",invalid,"),
+        cash,
+    ]);
+    let response = upload(&client, &path, &csv).await;
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(
+        response.json(),
+        json!({"inserted": 1, "skipped": 0, "nonEur": 1})
+    );
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM \"transaction\" WHERE external_id = 'valid_cash'"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn csv_replay_recognizes_a_retained_leg_if_its_account_is_deleted_mid_import() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    let accounts = upload(
+        &client,
+        "/api/tr/import",
+        "Cash TR,CHECKING,10\nCTO TR,COMPTE_TITRES,50",
+    )
+    .await
+    .json();
+    let path = format!(
+        "/api/tr/accounts/{}/transactions/import-csv",
+        accounts[0]["id"]
+    );
+    let trade = "2024-03-01T10:00:00Z,2024-03-01,DEFAULT,TRADING,BUY,STOCK,Acme,ACM,1,100,-100,0,0,EUR,,,,,old";
+    let first = upload(&client, &path, &export(&[trade])).await;
+    assert_eq!(first.json()["inserted"], 2);
+
+    // Reproduce the tombstone between account selection and the second lookup
+    // without depending on the scheduling of a concurrent delete.
+    let db = &app.state.db;
+    let delete = "UPDATE account SET deleted_at = updated_at WHERE id = \
+                  (SELECT account_id FROM \"transaction\" WHERE external_id = 'old_inv')";
+    let trigger = if db.is_sqlite() {
+        format!(
+            "CREATE TRIGGER remove_titres AFTER INSERT ON \"transaction\" \
+             WHEN NEW.external_id = 'interest_cash' BEGIN {delete}; END;"
+        )
+    } else {
+        format!(
+            "CREATE FUNCTION remove_titres() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN {delete}; RETURN NEW; END $$; \
+             CREATE TRIGGER remove_titres AFTER INSERT ON \"transaction\" \
+             FOR EACH ROW WHEN (NEW.external_id = 'interest_cash') EXECUTE FUNCTION remove_titres();"
+        )
+    };
+    db.execute_batch(&trigger).await.unwrap();
+    let cash = "2024-03-02T10:00:00Z,2024-03-02,DEFAULT,CASH,INTEREST,,,,,,1.10,0,0,EUR,,,,Interest,interest";
+    let mut batch = vec![cash; 256];
+    batch.push(trade);
+    let replay = upload(&client, &path, &export(&batch)).await;
+    assert_eq!(replay.status, 200, "{}", replay.text());
+    assert_eq!(
+        replay.json(),
+        json!({"inserted": 1, "skipped": 256, "nonEur": 0})
+    );
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM \"transaction\" t JOIN account a ON a.id = t.account_id \
+             WHERE t.external_id = 'old_inv' AND a.deleted_at IS NOT NULL"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn crypto_replay_recognizes_an_older_titres_leg_across_batches() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    let accounts = upload(
+        &client,
+        "/api/tr/import",
+        "Cash TR,CHECKING,10\nCTO TR,COMPTE_TITRES,50",
+    )
+    .await
+    .json();
+    let path = format!(
+        "/api/tr/accounts/{}/transactions/import-csv",
+        accounts[0]["id"]
+    );
+    let trade = "2024-03-01T10:00:00Z,2024-03-01,CRYPTO,TRADING,BUY,COIN,Bitcoin,BTC,1,100,-100,0,0,EUR,,,,,old";
+    let first = upload(&client, &path, &export(&[trade])).await.json();
+    assert_eq!(first["inserted"], 2);
+    let crypto = upload(&client, "/api/tr/import", "Crypto TR,CRYPTO,100")
+        .await
+        .json();
+    assert_eq!(crypto[0]["type"], "CRYPTO");
+
+    let new = trade.replace(",old", ",new");
+    let mut batch = vec![new.as_str(); 257];
+    batch.push(trade);
+    // A new trade after the chunk boundary must still classify both legs as transfers.
+    let later = trade.replace(",old", ",later");
+    batch.push(&later);
+    let replay = upload(&client, &path, &export(&batch)).await.json();
+    assert_eq!(replay, json!({"inserted": 4, "skipped": 257, "nonEur": 0}));
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM \"transaction\" WHERE external_id = 'old_inv'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(count(&app, &format!("SELECT count(*) FROM \"transaction\" WHERE external_id = 'new_inv' AND account_id = {}", crypto[0]["id"])).await, 1);
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM \"transaction\" t JOIN category c ON c.id = t.category_id \
+             WHERE t.external_id IN ('later_cash', 'later_inv') \
+             AND c.kind = 'TRANSFER' AND c.slug = 'investissement'"
+        )
+        .await,
+        2
+    );
 }
 
 #[tokio::test]
@@ -1636,10 +1986,11 @@ async fn sync_zeroes_legacy_duplicate_pea_accounts_preserving_past_snapshots_and
     .execute(&app.state.db)
     .await
     .unwrap();
+    // The member edited this one's provider: it is still a duplicate.
     let pea3_id: i64 = picsou::db::query_scalar(
         "INSERT INTO account (member_id, name, type, provider, currency, current_balance, cash_balance, \
          external_account_id, is_manual, color, created_at, updated_at) VALUES ($1, 'TR PEA 3', 'PEA', \
-         'Trade Republic', 'EUR', 1730, 80, 'tr_pea_3', false, '#10b981', now(), now()) RETURNING id",
+         'My label', 'EUR', 1730, 80, 'tr_pea_3', false, '#10b981', now(), now()) RETURNING id",
     )
     .bind(member_id)
     .fetch_one(&app.state.db)

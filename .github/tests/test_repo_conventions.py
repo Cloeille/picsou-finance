@@ -16,6 +16,70 @@ def tracked(*patterns):
     return [line for line in out.stdout.splitlines() if line]
 
 
+def module_level_test_functions(tree):
+    """Names of `test_*` functions defined at module level, also under a module-level if/try/with."""
+    names = []
+    pending = list(tree.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith("test_"):
+                names.append(node.name)
+        elif not isinstance(node, ast.ClassDef):
+            for field in ("body", "orelse", "finalbody"):
+                pending.extend(getattr(node, field, []))
+            for handler in getattr(node, "handlers", []):
+                pending.extend(handler.body)
+    return sorted(names)
+
+
+# A quoted word right after a column name is a type, not a value: `(amount 'REAL'`, `, amount 'REAL'`,
+# `ADD [COLUMN] amount 'REAL'`. SQLite gives it the affinity of the bare word.
+COLUMN_NAME_BEFORE_TYPE = re.compile(
+    r"""(?:[(,]|\bADD(?:\s+COLUMN)?)\s*(?:\w+|"[^"]*"|`[^`]*`|\[[^\]]*\])\s*$""", re.I)
+
+
+def strip_sql_noise(sql):
+    """Drop string literals, block comments and line comments in one left-to-right scan.
+
+    A dropped string or block comment becomes one space so the tokens around it stay apart.
+    A quoted type declaration after a column name is kept, unquoted, between spaces.
+    """
+    out = []
+    i, n = 0, len(sql)
+    while i < n:
+        if sql[i] == "'":
+            declares_type = COLUMN_NAME_BEFORE_TYPE.search("".join(out[-200:])) is not None
+            i += 1
+            literal = []
+            while i < n:
+                if sql.startswith("''", i):
+                    literal.append("'")
+                    i += 2
+                elif sql[i] == "'":
+                    i += 1
+                    break
+                else:
+                    literal.append(sql[i])
+                    i += 1
+            out.append(" " + "".join(literal) + " " if declares_type else " ")
+        elif sql.startswith("/*", i):
+            end = sql.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            out.append(" ")
+        elif sql.startswith("--", i):
+            end = sql.find("\n", i)
+            i = n if end == -1 else end
+        else:
+            out.append(sql[i])
+            i += 1
+    return "".join(out)
+
+
+def declares_float_type(sql):
+    return re.search(r"\b(REAL|FLOAT|DOUBLE|NUMERIC|DECIMAL)\b", strip_sql_noise(sql), re.I) is not None
+
+
 class AgentInstructionsTest(unittest.TestCase):
     def test_agents_md_is_the_same_file_as_claude_md(self):
         # One set of instructions for every agent: a copy would drift.
@@ -87,8 +151,12 @@ class SidecarTestLayoutTest(unittest.TestCase):
         self.assertEqual([n for n in tracked("services/*/tests/*")], [])
 
     def test_sidecar_tests_use_unittest_not_pytest(self):
-        offenders = [str(p.relative_to(ROOT)) for p in self.sidecar_tests()
-                     if re.search(r"^\s*(import pytest|from pytest\b)", p.read_text(encoding="utf-8"), re.M)]
+        # unittest discover skips a bare module-level test function, so it would never run.
+        offenders = []
+        for p in self.sidecar_tests():
+            text = p.read_text(encoding="utf-8")
+            if re.search(r"^\s*(import pytest|from pytest\b)", text, re.M) or module_level_test_functions(ast.parse(text)):
+                offenders.append(str(p.relative_to(ROOT)))
         self.assertEqual(offenders, [])
 
     def test_only_live_scripts_edit_sys_path(self):
@@ -109,13 +177,80 @@ class SidecarTestLayoutTest(unittest.TestCase):
 
 class SqliteMigrationTest(unittest.TestCase):
     def test_sqlite_migrations_store_numbers_as_text(self):
-        # Money is exact: a NUMERIC column is TEXT on SQLite, never a binary float.
+        # Money is exact: a PostgreSQL NUMERIC column is TEXT on SQLite. NUMERIC and DECIMAL get
+        # numeric affinity there and round like a float.
         offenders = []
         for name in tracked("backend-rs/src/db/sqlite/migrations/*.sql"):
-            sql = re.sub(r"--[^\n]*", "", (ROOT / name).read_text(encoding="utf-8"))
-            if re.search(r"\b(REAL|FLOAT|DOUBLE)\b", sql, re.I):
+            if declares_float_type((ROOT / name).read_text(encoding="utf-8")):
                 offenders.append(name)
         self.assertEqual(offenders, [])
+
+
+class RuleHelpersTest(unittest.TestCase):
+    def test_module_level_test_functions_finds_nested_definitions(self):
+        source = "\n".join([
+            "def test_a(): pass",
+            "async def test_b(): pass",
+            "def helper(): pass",
+            "if True:",
+            "    def test_c(): pass",
+            "else:",
+            "    def test_d(): pass",
+            "try:",
+            "    pass",
+            "except ImportError:",
+            "    def test_e(): pass",
+            "finally:",
+            "    def test_f(): pass",
+            "class Case:",
+            "    def test_method(self): pass",
+            "def outer():",
+            "    def test_inner(): pass",
+            'TEXT = "def test_in_string(): pass"',
+        ])
+        self.assertEqual(module_level_test_functions(ast.parse(source)),
+                         ["test_a", "test_b", "test_c", "test_d", "test_e", "test_f"])
+
+    def test_strip_sql_noise(self):
+        cases = {
+            "a REAL -- note\nb": "a REAL \nb",
+            "x 'a -- b' y": "x   y",
+            "x 'NUMERIC' y": "x   y",
+            "x 'it''s DECIMAL' y": "x   y",
+            "x /* FLOAT\nDECIMAL */ y": "x   y",
+            "x /* a */ y -- b\nz": "x   y \nz",
+            "x -- 'open\ny": "x \ny",
+            "x 'open": "x  ",
+            "x /* open": "x  ",
+            "DEFAULT '--' REAL": "DEFAULT   REAL",
+            "(a 'REAL', b)": "(a  REAL , b)",
+            "VALUES ('REAL')": "VALUES ( )",
+        }
+        for sql, expected in cases.items():
+            with self.subTest(sql=sql):
+                self.assertEqual(strip_sql_noise(sql), expected)
+
+    def test_float_type_guard_rejects_quoted_declarations_but_not_values(self):
+        # SQLite accepts a quoted type name and gives it the same affinity as the bare one.
+        cases = {
+            "CREATE TABLE demo(amount 'REAL');": True,
+            "CREATE TABLE demo(id INTEGER, amount 'NUMERIC(20,8)');": True,
+            "CREATE TABLE demo(id INTEGER,\n  amount  'it''s DECIMAL' NOT NULL);": True,
+            'CREATE TABLE demo("amount" \'REAL\');': True,
+            "ALTER TABLE demo ADD COLUMN amount 'REAL';": True,
+            "ALTER TABLE demo ADD amount 'FLOAT';": True,
+            "CREATE TABLE demo(amount REAL);": True,
+            "INSERT INTO labels VALUES ('decimal');": False,
+            "INSERT INTO labels(a, b) VALUES ('x', 'decimal'), ('real', 'y');": False,
+            "CREATE TABLE demo(amount TEXT DEFAULT 'real');": False,
+            "CREATE TABLE demo(amount DEFAULT 'real');": False,
+            "CREATE TABLE demo(kind TEXT CHECK (kind IN ('REAL', 'NUMERIC')));": False,
+            "CREATE TABLE demo(kind TEXT CHECK (kind = 'DECIMAL'));": False,
+            "CREATE TABLE demo(amount TEXT); -- 'REAL'": False,
+        }
+        for sql, expected in cases.items():
+            with self.subTest(sql=sql):
+                self.assertEqual(declares_float_type(sql), expected)
 
 
 if __name__ == "__main__":

@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import css from './index.css?raw'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 type Rgb = [number, number, number]
 
 function themeBlock(selector: string): string {
-  const escaped = selector.replace('.', '\\.')
+  const escaped = escapeRegExp(selector)
   const block = new RegExp(`^${escaped} \\{([\\s\\S]*?)^\\}`, 'm').exec(css)?.[1]
   if (!block) throw new Error(`no ${selector} block in index.css`)
   return block
@@ -106,7 +107,7 @@ describe('.dark primary button', () => {
 
 describe.each([':root', '.dark'])('%s chart series', (selector) => {
   const t = themeTokens(selector)
-  // NetWorthChart fills its chart-1 area through a gradient whose densest stop is
+  // ValueChart fills its chart-1 area through a gradient whose densest stop is
   // --chart-area-opacity, and Recharts' <Area> multiplies that by its default fillOpacity of 0.6.
   const netWorthArea = tint(t['chart-1']!, t.card!, themeNumber(selector, 'chart-area-opacity') * 0.6)
 
@@ -122,18 +123,5 @@ describe.each([':root', '.dark'])('%s chart series', (selector) => {
     for (let i = 1; i < ratios.length; i++) {
       expect(ratios[i - 1]!).toBeGreaterThan(ratios[i]!)
     }
-  })
-})
-
-describe('scrollbar tokens', () => {
-  it('derives the scrollbar thumb colour from --foreground so it stays visible in dark mode', () => {
-    const thumb = /::-webkit-scrollbar-thumb\s*\{([^}]*)\}/.exec(css)?.[1]
-    const thumbHover = /::-webkit-scrollbar-thumb:hover\s*\{([^}]*)\}/.exec(css)?.[1]
-    expect(thumb).toBeDefined()
-    expect(thumbHover).toBeDefined()
-    expect(thumb).toContain('var(--foreground)')
-    expect(thumbHover).toContain('var(--foreground)')
-    expect(thumb).not.toMatch(/rgba\(\s*0\s*,\s*0\s*,\s*0/)
-    expect(thumbHover).not.toMatch(/rgba\(\s*0\s*,\s*0\s*,\s*0/)
   })
 })

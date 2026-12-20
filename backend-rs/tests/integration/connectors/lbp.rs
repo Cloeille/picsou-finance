@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::support::{admin, answer, app_with_sidecar, count, d, fail, member, n, settle};
+use super::support::{
+    admin, answer, app_with_sidecar, balances, count, d, fail, member, n, seed_relabelled, settle,
+};
 
 const URL: &str = "LBP_AUTH_URL";
 const KEYS: [&str; 10] = ["5", "3", "9", "8", "6", "1", "0", "7", "2", "4"];
@@ -57,6 +59,108 @@ async fn sync(app: &picsou::testing::TestApp, client: &picsou::testing::Client) 
     assert_eq!(queued.status, 202, "{}", queued.text());
     settle(app).await;
     status(client).await
+}
+
+#[tokio::test]
+async fn renewed_cookies_survive_a_failed_read_and_the_next_scheduled_import() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let jar = |value: &str| {
+        json!({"cookies": [{"name": "S", "value": value,
+            "domain": "voscomptesenligne.labanquepostale.fr", "path": "/"}]})
+        .to_string()
+    };
+    store_lbp_session(&app, member_id, &jar("initial")).await;
+    let stored = || async {
+        let encrypted: String =
+            picsou::db::query_scalar("SELECT session_state FROM lbp_session WHERE member_id = $1")
+                .bind(member_id)
+                .fetch_one(&app.state.db)
+                .await
+                .unwrap();
+        app.state.crypto.decrypt(&encrypted).unwrap()
+    };
+
+    for rejected in [
+        json!({"sessionState": jar("anonymous"), "detail": "SESSION_EXPIRED"}),
+        json!({"sessionState": jar("untrusted"), "collectionError": "SESSION_EXPIRED"}),
+        json!({"sessionState": jar("mixed"), "collectionError": "UPSTREAM_FORMAT_CHANGED", "accounts":[]}),
+        json!({"sessionState": jar("other").replace("labanquepostale.fr", "outside.invalid"), "accounts":[]}),
+    ] {
+        answer(&sidecar, "/accounts", rejected).await;
+        lbp::resync_reporting(&app.state, member_id).await;
+        settle(&app).await;
+        assert_eq!(stored().await, jar("initial"));
+        assert_eq!(
+            status(&client).await["lastSyncError"],
+            "UPSTREAM_UNAVAILABLE"
+        );
+        sidecar.reset().await;
+    }
+
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({
+            "sessionState": jar("renewed"), "collectionError": "UPSTREAM_FORMAT_CHANGED"
+        }),
+    )
+    .await;
+    let failed = sync(&app, &client).await;
+    assert_eq!(failed["syncStatus"], "FAILED");
+    assert_eq!(failed["lastSyncError"], "UPSTREAM_FORMAT_CHANGED");
+    assert_eq!(failed["isActive"], true);
+    assert_eq!(stored().await, jar("renewed"));
+
+    sidecar.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(wiremock::matchers::body_json(
+            json!({"sessionState": jar("renewed")}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "accounts": [acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "10")],
+            "sessionState": jar("latest")
+        })))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    app.clock.advance(Duration::from_secs(86_400));
+    lbp::resync_reporting(&app.state, member_id).await;
+    settle(&app).await;
+    assert_eq!(stored().await, jar("latest"));
+    assert_eq!(
+        status(&app.login_admin().await).await["syncStatus"],
+        "SUCCESS"
+    );
+}
+
+#[tokio::test]
+async fn an_unreadable_session_requires_login_on_the_first_and_later_runs() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let id = store_lbp_session(&app, member_id, "stored-session").await;
+    picsou::db::query(
+        "UPDATE lbp_session SET session_state = 'unreadable' WHERE id = $1 AND member_id = $2",
+    )
+    .bind(id)
+    .bind(member_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    // The first pass fails while decrypting. Subsequent passes see an inactive row.
+    for _ in 0..2 {
+        let result = lbp::resync_reporting(&app.state, member_id).await;
+        assert_eq!(result.status, SyncStatus::NeedsReauth);
+        assert_eq!(result.message, "INVALID_SESSION_STATE");
+    }
+    let after = status(&client).await;
+    assert_eq!(after["isActive"], false);
+    assert_eq!(after["lastSyncError"], "INVALID_SESSION_STATE");
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -617,4 +721,81 @@ async fn invalid_snapshots_fail_whole_and_recovery_marks_in_flight_failed() {
         .and(path("/unused"))
         .respond_with(ResponseTemplate::new(200));
     let _ = n("0");
+}
+
+#[tokio::test]
+async fn last_successful_sync_survives_expiry_without_leaking_to_another_member() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    let (other, second) = member(&app, "another").await;
+    store_lbp_session(&app, owner, "saved").await;
+    store_lbp_session(&app, second, "second").await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({
+            "accounts":[acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "10")], "unsupported":[]
+        }),
+    )
+    .await;
+    let first = sync(&app, &client).await;
+    assert_eq!(first["syncStatus"], "SUCCESS");
+    assert!(first["lastSuccessfulSyncAt"].is_string());
+    assert_eq!(first["lastSuccessfulSyncAt"], first["lastSyncCompletedAt"]);
+
+    app.clock.advance(Duration::from_secs(120));
+    sidecar.reset().await;
+    fail(
+        &sidecar,
+        "/accounts",
+        401,
+        json!({"detail":"SESSION_EXPIRED"}),
+    )
+    .await;
+    let expired = sync(&app, &client).await;
+    assert_eq!(expired["isActive"], false);
+    assert_eq!(
+        expired["lastSuccessfulSyncAt"],
+        first["lastSuccessfulSyncAt"]
+    );
+    assert_ne!(expired["lastSyncCompletedAt"], first["lastSyncCompletedAt"]);
+    let failed_first_import = sync(&app, &other).await;
+    assert_eq!(failed_first_import["syncStatus"], "FAILED");
+    assert!(failed_first_import.get("lastSuccessfulSyncAt").is_none());
+}
+
+#[tokio::test]
+async fn an_unlisted_account_closes_at_zero_whatever_its_provider_label() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "10.00")], "unsupported": [] }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    seed_relabelled(&app, member_id, "lbp_gone", "Livret", "SAVINGS", false).await;
+    seed_relabelled(
+        &app,
+        member_id,
+        "lbp_kept_by_hand",
+        "Prêt",
+        "PEER_LOAN",
+        true,
+    )
+    .await;
+
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("lbp_1001".into(), d("10")),
+            ("lbp_gone".into(), d("0")),
+            ("lbp_kept_by_hand".into(), d("50")),
+        ]
+    );
 }

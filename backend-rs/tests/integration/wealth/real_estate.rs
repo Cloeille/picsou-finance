@@ -95,6 +95,42 @@ async fn the_summary_weighs_properties_loans_and_scpi_by_the_members_share() {
 }
 
 #[tokio::test]
+async fn each_linked_loan_keeps_its_own_visibility_and_ownership() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let member = admin_member(&app).await;
+    let (_, other) = app.create_member("other", "password-1234").await;
+    let property = account(
+        &app,
+        NewAccount::new(member, "House", AccountType::RealEstate),
+    )
+    .await
+    .id;
+    let db = &app.state.db;
+    for (owner, name, share) in [
+        (member, "First", None),
+        (other, "Shared", Some(25i32)),
+        (other, "Private", None),
+    ] {
+        let mut loan = NewAccount::new(owner, name, AccountType::Loan);
+        loan.current_balance = d("200");
+        let id = account(&app, loan).await.id;
+        picsou::db::query("INSERT INTO debt (member_id, account_id, linked_account_id, borrowed_amount) VALUES ($1, $2, $3, 200)")
+            .bind(owner).bind(id).bind(property).execute(db).await.unwrap();
+        if let Some(percent) = share {
+            picsou::db::query("INSERT INTO account_ownership (account_id, member_id, share_percent) VALUES ($1, $2, $3)")
+                .bind(id).bind(member).bind(percent).execute(db).await.unwrap();
+        }
+    }
+    let body = admin.get("/api/real-estate/summary").send().await.json();
+    let loans = &body["properties"][0]["loans"];
+    assert_eq!(loans.as_array().unwrap().len(), 2);
+    assert_eq!(loans[0]["name"], "First");
+    assert_eq!(loans[1]["name"], "Shared");
+    assert_eq!(body["outstandingDebt"].to_string(), "250.00");
+}
+
+#[tokio::test]
 async fn the_valuation_history_is_newest_first() {
     let app = TestApp::with_admin().await;
     let admin = app.login_admin().await;
@@ -118,6 +154,9 @@ async fn the_valuation_history_is_newest_first() {
         .await
         .unwrap();
     }
+    let summary = admin.get("/api/real-estate/summary").send().await.json();
+    assert_eq!(summary["properties"][0]["lastValuedAt"], "2025-06-01");
+    assert_eq!(summary["properties"][0]["lastConfidence"], "MEDIUM");
     let body = admin
         .get(&format!("/api/real-estate/{flat}/valuations"))
         .send()

@@ -1,12 +1,13 @@
 # Feature: Security Insight (asset type + ETF composition)
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-17
 
 ## Context
 
-The holding detail drawer (`HoldingDetailSheet`) shows an **Insight** section: the asset type of a security
-(ETF / stock / crypto) and, for ETFs, its composition by companies, countries, and
-sectors. It answers "what am I actually holding?" without leaving the dashboard or account page.
+The holding detail panel (`HoldingDetailSheet`) names a security's kind among the position's
+facts ("Kind": ETF, share, crypto) and, for a fund, shows a **Composition** section: its companies,
+countries and sectors. It answers "what am I actually holding?" without leaving the dashboard or
+account page.
 
 ## How it works
 
@@ -20,7 +21,16 @@ Boursorama + justETF, then caches the result in memory for a few days.
   (`ETF`/`MUTUALFUND` → `ETF`, `EQUITY` → `STOCK`, `CRYPTOCURRENCY` → `CRYPTO`, else
   `UNKNOWN`). When `assetType` is `UNKNOWN` and an ISIN is known (or the ticker itself has ISIN
   shape, which Yahoo's chart endpoint rejects), `get_insight` still queries the ETF composition
-  providers and upgrades `assetType` to `ETF` if a composition or fund facts come back.
+  providers and upgrades `assetType` to `ETF` if a composition or fund facts come back. When
+  that still leaves `UNKNOWN` and an ISIN is known (the line's own, or the ticker itself), the
+  type is the `quoteType` Yahoo's search gives the listings it indexes under that ISIN, mapped the
+  same way: a share held under its ISIN, or under a ticker Yahoo does not chart, is a `STOCK`.
+  Only an ISIN whose check digit holds (`normalize_isin`) is searched, so a 12-character symbol
+  is never taken for one. Yahoo files an exchange-traded commodity as `EQUITY` on some exchanges,
+  so a fund type on any listing wins (an `ETF` without a composition), and `EQUITY` alone is
+  believed only when a listing carries a sector, as a share's does; that sector travels with the
+  insight (`listing_sector`, not serialised) for the profile refresh. Otherwise the type stays
+  `UNKNOWN`.
 - **Composition** — the service iterates the registered `EtfCompositionProvider`s; the
   first whose `supports(ticker, name)` matches and whose `fetch(...)` returns a
   composition with **any** data supplies the breakdown, while fund facts come from whichever
@@ -83,17 +93,17 @@ Backend:
 - `backend-rs/src/accounts/analysis/seams.rs` — port: `supports(ticker, name)` + `fetch(ticker, name) → Optional<EtfComposition>`.
 - `backend-rs/src/market/boursorama.rs` — **the** composition adapter (symbol resolution → composition page → parse). WebClient with `followRedirect(false)` and a 16 MB in-memory limit.
 - `backend-rs/src/market/boursorama.rs` — FR→key maps for ~11 sectors and the common countries; accent-insensitive normalisation; verbatim passthrough on miss.
-- `backend-rs/src/market/yahoo.rs` — `getInstrumentType(ticker)` + `instrumentType` on the `Meta` record.
+- `backend-rs/src/market/yahoo.rs` — `getInstrumentType(ticker)` + `instrumentType` on the `Meta` record; `isin_listing(isin)` reads the search quotes' `quoteType` and sector for a line held under its ISIN.
 - `backend-rs/src/accounts/security.rs`, `EtfComposition.java` (adds `source` + `asOf`), `WeightedSlice.java`.
 
 Frontend:
 - `frontend/src/components/ui/partition-bar.tsx` — partition-bar primitive (proportional flex segments).
-- `frontend/src/components/shared/HoldingInsightSection.tsx` — type badge + three breakdowns (Companies / Countries / Sectors), with a **view toggle** (segmented control, default **line**) switching all three between two renderings sharing the same `SLICE_PALETTE` / `OTHERS_SLICE_COLOR` CSS color tokens (`style.backgroundColor`):
+- `frontend/src/components/shared/HoldingInsightSection.tsx` — the **Composition** section of a fund: three breakdowns (Companies / Countries / Sectors), with a **view toggle** (Astryx `SegmentedControl` named "View", default **line**) switching all three between two renderings sharing the same slice ramp (`sliceColor()`, the green `--slice-1..10` from the largest slice down, never cycled) and `OTHERS_SLICE_COLOR` (`style.backgroundColor`):
   - **block** — a responsive wrapping grid of proportional-fill cards (`minmax(8.5rem, 1fr)`), one per slice, showing the full label, tabular Ledger Ink percentage, and an `h-2` pill progress bar so 10+ countries/sectors stay legible inside the side drawer and on mobile.
   - **line** — a slim `PartitionBar` above a **wrapping legend** (swatch + label + %) for a compact overview.
 
-  Both share the `Others` remainder; both translate country/sector keys (`labelNs`) and render company names verbatim. A `source · asOf` footnote sits below. View state is component-local (resets when the drawer closes).
-- `frontend/src/components/shared/HoldingDetailSheet.tsx` — renders `<HoldingInsightSection>` after the stats grid; gated on the drawer being open.
+  Both share the `Others` remainder; both translate country/sector keys (`labelNs`) and render company names verbatim. A `source · asOf` footnote sits below. View state is component-local (resets when the panel closes). A share, an unknown ticker and a fund still loading render nothing: most lines are shares, and a placeholder would only make the panel jump when it went away.
+- `frontend/src/components/shared/HoldingDetailSheet.tsx` — reads the same query for the "Kind" fact, then renders `<HoldingInsightSection>` after the facts; gated on the panel being open.
 - `frontend/src/features/accounts/api.ts` (`securityInsight`) and `frontend/src/features/accounts/hooks.ts` (`useSecurityInsight`).
 - `frontend/src/i18n/locales/{en,fr}.json` — `holdings.insight.sectorNames` + `holdings.insight.countryNames` key maps.
 - `frontend/src/demo/index.ts` — mock handlers for the demo holdings (stocks, crypto, and two ETFs whose countries/sectors use the same keys, `source: 'Boursorama'`).
@@ -107,10 +117,12 @@ HoldingDetailSheet (open)
        → SecurityInsightService.getInsight()
           ├─ cache hit (by uppercased ticker)? → return
           ├─ classify(): CoinGecko? → CRYPTO | Yahoo instrumentType → ETF/STOCK/CRYPTO/UNKNOWN
-          └─ if ETF: first supporting EtfCompositionProvider.fetch() → pre-aggregated EtfComposition
-                      └─ Boursorama: /recherche → 302 /cours/{SYMBOL}/ → composition page → parse
+          ├─ if ETF: first supporting EtfCompositionProvider.fetch() → pre-aggregated EtfComposition
+          │           └─ Boursorama: /recherche → 302 /cours/{SYMBOL}/ → composition page → parse
+          └─ still UNKNOWN and an ISIN is known: Yahoo search quoteType of that ISIN's listing
        → cache + return SecurityInsightResponse
-  → HoldingInsightSection: type badge (+ 3 breakdowns for ETF, line or block view, Others remainder, source/asOf)
+  → HoldingDetailSheet: the "Kind" fact (unless UNKNOWN)
+  → HoldingInsightSection: for a fund, 3 breakdowns (line or block view, Others remainder, source/asOf)
 ```
 
 ## Technical choices
@@ -152,7 +164,7 @@ HoldingDetailSheet (open)
   breakdown comes back empty (fail-soft, acceptable).
 - **The query is gated on the modal being open** (`enabled`), so it doesn't fire for every
   rendered (but closed) modal.
-- **Shared composition math and slice palette:** `CompositionBar` computes `labelOf`, the `Others` remainder, and the `SLICE_PALETTE` / `OTHERS_SLICE_COLOR` assignments once and passes `items` to both `BlockView` (wrapping card grid) and `LineView` (`PartitionBar` + wrapping legend), applying CSS color values via `style={{ backgroundColor }}` (not `className`). The toggle drives all three breakdowns together via one component-local `view` state (resets on drawer close — per [ADR 2026-04-05](../decisions/2026-04-05-component-local-state-for-ui-filters.md)).
+- **Shared composition math and slice palette:** `CompositionBar` computes `labelOf`, the `Others` remainder, and the `sliceColor()` / `OTHERS_SLICE_COLOR` assignments once and passes `items` to both `BlockView` (wrapping card grid) and `LineView` (`PartitionBar` + wrapping legend), applying CSS color values via `style={{ backgroundColor }}` (not `className`). The toggle drives all three breakdowns together via one component-local `view` state (resets on drawer close — per [ADR 2026-04-05](../decisions/2026-04-05-component-local-state-for-ui-filters.md)).
 - **Demo mode keys on the exact path** (`GET /securities/{ticker}/insight`, query
   stripped); unmatched tickers fall through to `{}`, which the UI treats as "no insight"
   and renders nothing.
@@ -169,11 +181,15 @@ HoldingDetailSheet (open)
 - `SecurityInsightServiceTest` — crypto/equity/unknown classification, ETF composition via
   the provider, null composition when no provider resolves data, non-ETF skips the
   provider, caching.
+- `tests/integration/accounts/security.rs` — a share asked by its ISIN is a `STOCK` (a quote
+  Yahoo does not index itself is ignored); an ISIN with a fund listing, or filed as `EQUITY`
+  without a sector, is not.
 - `HoldingInsightSection.test.tsx` — three breakdowns from a mock ETF composition, the `Others`
   remainder, country/sector key translation (with verbatim fallback), the **block/line view
   toggle** (three `PartitionBar`s in line view vs three card grids in block view, CSS palette
   colors applied via `style.backgroundColor`, clamping/zero-slice/tiny-remainder edge cases),
-  stock fallback (badge only), unavailable ETF note, empty-response no-render, loading spinner.
+  nothing for a share, unavailable ETF note, empty-response no-render, nothing while loading.
+  `HoldingDetailSheet.test.tsx` checks the "Kind" fact.
 
 ## What builds on this
 

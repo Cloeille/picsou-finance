@@ -247,7 +247,7 @@ fn all_17_connector_controllers_are_fully_covered() {
                 .then(|| (method.to_owned(), normalize(path)))
         })
         .collect();
-    assert_eq!(expected.len(), 93);
+    assert_eq!(expected.len(), 91);
 
     let routes = picsou::routes::all();
     let served: BTreeSet<(String, String)> = routes
@@ -300,4 +300,144 @@ async fn startup_recovery_fails_the_in_flight_sync_of_every_bank() {
         stuck.is_empty(),
         "still in flight after a restart: {stuck:?}"
     );
+}
+
+#[tokio::test]
+async fn scheduled_read_budget_is_per_bank_and_excludes_session_renewal() {
+    use super::support::{settle, store_session};
+    use picsou::ledger::sidecar::SidecarBank as Bank;
+
+    // Each synthetic session names its bank. A single outage hits every bank on
+    // the same tick, so replaying the whole member sync would exceed these budgets.
+    let cases = [
+        (Bank::Amex, "AMEX_AUTH_URL", "/accounts", 2),
+        (Bank::Amundi, "AMUNDI_AUTH_URL", "/positions", 2),
+        (Bank::BourseDirect, "BOURSE_DIRECT_AUTH_URL", "/accounts", 2),
+        (Bank::Bourso, "BOURSO_AUTH_URL", "/accounts", 2),
+        (Bank::Cic, "CIC_AUTH_URL", "/accounts/listing", 2),
+        (Bank::Cmes, "CMES_AUTH_URL", "/positions", 2),
+        (Bank::Corum, "CORUM_AUTH_URL", "/portfolio", 2),
+        (Bank::Fortuneo, "FORTUNEO_AUTH_URL", "/accounts", 2),
+        (Bank::Sofidy, "SOFIDY_AUTH_URL", "/positions", 2),
+        (Bank::Bnp, "BNP_AUTH_URL", "/accounts", 1),
+        (Bank::Bricks, "BRICKS_AUTH_URL", "/portfolio", 1),
+        (Bank::Natixis, "NATIXIS_AUTH_URL", "/positions", 1),
+        (
+            Bank::PremiereBrique,
+            "PREMIERE_BRIQUE_AUTH_URL",
+            "/portfolio",
+            1,
+        ),
+        (Bank::TradeRepublic, "TR_AUTH_URL", "/session", 1),
+    ];
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(504)
+                .insert_header("X-Picsou-Upstream-Transient", "1")
+                .set_body_json(json!({"detail":"UPSTREAM_UNAVAILABLE"})),
+        )
+        .mount(&sidecar)
+        .await;
+    let mut builder = picsou::testing::TestApp::builder().with_admin();
+    for (_, url, _, _) in cases {
+        builder = builder.env(url, sidecar.uri());
+    }
+    let app = builder.spawn().await;
+    let (client, owner) = admin(&app).await;
+    for (bank, _, _, _) in cases {
+        store_session(&app, bank, owner, bank.source()).await;
+    }
+
+    picsou::sync::member_sync::resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    let calls = sidecar.received_requests().await.unwrap();
+    for (bank, _, route, attempts) in cases {
+        let calls_for_bank = calls
+            .iter()
+            .filter(|r| {
+                r.url.path() == route
+                    && r.body_json::<serde_json::Value>().unwrap()["sessionState"] == bank.source()
+            })
+            .count();
+        assert_eq!(calls_for_bank, attempts, "{bank:?}");
+        let route = match bank {
+            Bank::TradeRepublic => "tr",
+            _ => bank.source(),
+        };
+        let after = client
+            .get(&format!("/api/{route}/status"))
+            .send()
+            .await
+            .json();
+        assert_eq!(after["syncStatus"], "FAILED", "{bank:?}");
+        assert_eq!(after["isActive"], true, "{bank:?}");
+    }
+    assert_eq!(calls.len(), cases.iter().map(|case| case.3).sum::<usize>());
+}
+
+#[tokio::test]
+async fn every_status_preserves_the_last_successful_sync_during_recovery() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    let (other, _) = super::support::member(&app, "another").await;
+    let previous = app.state.clock.now() - chrono::Duration::days(1);
+    let encrypted = app.state.crypto.encrypt("fixture").unwrap();
+    // Interrupted imports touch both session tables, including the connectors
+    // with bespoke status DTOs. None may use the recovery time as a success.
+    for &bank in SidecarBank::ALL {
+        if bank == SidecarBank::Lbp {
+            picsou::db::query(
+                "INSERT INTO lbp_session (member_id, session_state, is_active, sync_status, last_successful_sync_at) \
+                 VALUES ($1, $2, true, 'RUNNING', $3)",
+            )
+            .bind(owner)
+            .bind(&encrypted)
+            .bind(previous)
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+        } else {
+            let region =
+                (bank == SidecarBank::BanquePopulaire).then_some("ALSACE_LORRAINE_CHAMPAGNE");
+            picsou::db::query(
+                "INSERT INTO sidecar_session (bank, member_id, session_state, region, last_successful_sync_at, \
+                 is_active, sync_status, updated_at) VALUES ($1, $2, $3, $4, $5, true, 'RUNNING', $5)",
+            )
+            .bind(bank.as_str())
+            .bind(owner)
+            .bind(&encrypted)
+            .bind(region)
+            .bind(previous)
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+        }
+    }
+    picsou::connectors::recover_interrupted_syncs(&app.state)
+        .await
+        .unwrap();
+    for &bank in SidecarBank::ALL {
+        let route = if bank == SidecarBank::TradeRepublic {
+            "tr"
+        } else {
+            bank.source()
+        };
+        let path = format!("/api/{route}/status");
+        let body = client.get(&path).send().await.json();
+        assert_eq!(body["syncStatus"], "FAILED", "{bank:?}");
+        assert_eq!(body["lastSuccessfulSyncAt"], json!(previous), "{bank:?}");
+        assert_ne!(body["lastSyncCompletedAt"], json!(previous), "{bank:?}");
+        assert!(
+            other
+                .get(&path)
+                .send()
+                .await
+                .json()
+                .get("lastSuccessfulSyncAt")
+                .is_none(),
+            "{bank:?}"
+        );
+    }
 }

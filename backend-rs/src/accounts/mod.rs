@@ -3,6 +3,7 @@
 pub mod analysis;
 pub mod classification;
 pub mod connection;
+pub mod crowdfunding_loans;
 pub mod dashboard;
 pub mod dto;
 pub mod history;
@@ -13,6 +14,7 @@ pub mod jdecimal;
 pub mod meta;
 pub mod ownership;
 pub mod positions;
+pub mod price_alias;
 pub mod query;
 pub mod realized_pnl;
 pub mod scale;
@@ -29,12 +31,14 @@ use crate::routes::Routes;
 pub fn register(routes: &mut Routes) {
     holdings::register(routes);
     classification::register(routes);
+    price_alias::register(routes);
     analysis::register(routes);
     security::register(routes);
     instrument_logo::register(routes);
     institution_logo::register(routes);
     positions::register(routes);
     realized_pnl::register(routes);
+    crowdfunding_loans::register(routes);
     routes
         .get("/api/accounts", service::find_all)
         .post("/api/accounts", service::create)

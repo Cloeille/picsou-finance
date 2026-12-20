@@ -67,12 +67,13 @@ describe('SetupStepLbp', () => {
     expect(screen.getByRole('button', { name: 'setup.lbp.cta' })).toBeEnabled()
   })
 
-  it('disables both actions while the acknowledgement is pending', () => {
+  it('shows the acknowledgement under way and holds both actions meanwhile', () => {
     mocks.ack.isPending = true
 
     render(<SetupStepLbp />)
 
-    expect(screen.getByRole('button', { name: 'setup.lbp.skip' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'setup.lbp.cta' })).toBeDisabled()
+    // Astryx keeps a held button focusable but inert: aria-disabled, not the disabled attribute.
+    expect(screen.getByRole('button', { name: 'setup.lbp.skip' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('button', { name: /setup\.lbp\.cta/ })).toHaveAttribute('aria-disabled', 'true')
   })
 })

@@ -8,22 +8,15 @@ use serde::Serialize;
 
 use super::cycle::{self, CashflowPeriod, CycleRange};
 use super::params::Params;
-use super::repo::{self, Refs};
+use super::repo::{self, Selection};
 use super::{jdec, settings};
 use crate::AppState;
 use crate::auth::Auth;
 use crate::error::AppResult;
-use crate::ledger::model::{CategoryKind, Transaction};
 use crate::routes::Routes;
 
 pub fn register(routes: &mut Routes) {
     routes.get("/api/cashflow", cashflow);
-}
-
-/// A row categorized as TRANSFER: money moved between the member's own accounts.
-pub fn is_transfer(refs: &Refs, tx: &Transaction) -> bool {
-    refs.category(tx)
-        .is_some_and(|c| c.kind == CategoryKind::Transfer)
 }
 
 #[serde_with::skip_serializing_none]
@@ -79,12 +72,10 @@ pub async fn compute(
             expense: Decimal::ZERO,
         })
         .collect();
-    let mut rows = repo::member_between(&state.db, member_id, from, to).await?;
-    repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
-    let refs = Refs::load(&state.db, &rows).await?;
+    let (rows, refs) = repo::movements(state, member_id, from, to, Selection::All).await?;
     for tx in rows
         .iter()
-        .filter(|tx| refs.account(tx).is_some() && !is_transfer(&refs, tx))
+        .filter(|tx| refs.accounts.contains_key(&tx.account_id) && !tx.is_transfer(&refs))
     {
         let cycle = cycle::cycle_for(tx.date, day);
         let index = match buckets.iter().position(|b| b.cycle.start == cycle.start) {

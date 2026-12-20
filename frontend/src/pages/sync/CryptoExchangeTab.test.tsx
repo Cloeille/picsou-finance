@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
+import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
 
 const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -61,6 +62,14 @@ function renderTab() {
   render(<CryptoExchangeTab />, { wrapper: Wrapper })
 }
 
+/** The exchange list: its trigger is named by the field's label and the exchange it shows. */
+const exchangeTrigger = () => screen.getByRole('combobox', { name: /^sync\.exchanges\.type/ })
+const regionTrigger = () => screen.getByRole('combobox', { name: /^sync\.exchanges\.region/ })
+
+async function chooseExchange(name: string) {
+  await chooseSelectorOption(exchangeTrigger, name)
+}
+
 async function openAddForm() {
   renderTab()
   // With no exchange connected, the empty state offers the same action as the toolbar button.
@@ -84,10 +93,12 @@ describe('CryptoExchangeTab credential fields', () => {
   it('offers every supported exchange', async () => {
     await openAddForm()
 
-    expect(screen.getByRole('button', { name: 'BINANCE' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'KRAKEN' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'MERIA' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'OKX' })).toBeInTheDocument()
+    // Shown by the names they go by, not the API's codes.
+    expect(exchangeTrigger()).toHaveTextContent('Binance')
+    const list = await openSelector(exchangeTrigger)
+    expect(within(list).getAllByRole('option').map(option => option.textContent)).toEqual([
+      'Binance', 'Kraken', 'Meria', 'OKX',
+    ])
   })
 
   it('asks for a secret for Binance and hides it for Meria', async () => {
@@ -96,7 +107,7 @@ describe('CryptoExchangeTab credential fields', () => {
     expect(screen.getByLabelText('sync.exchanges.apiSecret')).toBeRequired()
     expect(screen.queryByText('sync.exchanges.apiKeyOnly')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'MERIA' }))
+    await chooseExchange('Meria')
 
     expect(screen.queryByLabelText('sync.exchanges.apiSecret')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('sync.exchanges.apiPassphrase')).not.toBeInTheDocument()
@@ -107,7 +118,7 @@ describe('CryptoExchangeTab credential fields', () => {
   it('submits a Meria connection with the API key alone', async () => {
     await openAddForm()
 
-    fireEvent.click(screen.getByRole('button', { name: 'MERIA' }))
+    await chooseExchange('Meria')
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiKey'), {
       target: { value: 'meria-key' },
     })
@@ -133,13 +144,13 @@ describe('CryptoExchangeTab credential fields', () => {
       target: { value: 'left-over-secret' },
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'MERIA' }))
+    await chooseExchange('Meria')
 
     // Cleared, not merely hidden: coming back shows an empty field.
-    fireEvent.click(screen.getByRole('button', { name: 'BINANCE' }))
+    await chooseExchange('Binance')
     expect(screen.getByLabelText('sync.exchanges.apiSecret')).toHaveValue('')
 
-    fireEvent.click(screen.getByRole('button', { name: 'MERIA' }))
+    await chooseExchange('Meria')
     fireEvent.click(screen.getByText('sync.exchanges.connect'))
 
     await waitFor(() => expect(apiPost).toHaveBeenCalled())
@@ -160,8 +171,8 @@ describe('CryptoExchangeTab credential fields', () => {
   it('describes the OKX region picker and requires and submits all four connection fields', async () => {
     await openAddForm()
     expect(screen.queryByLabelText('sync.exchanges.apiPassphrase')).not.toBeInTheDocument()
-    expect(screen.queryByRole('combobox', { name: 'sync.exchanges.region' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'OKX' }))
+    expect(screen.queryByRole('combobox', { name: /^sync\.exchanges\.region/ })).not.toBeInTheDocument()
+    await chooseExchange('OKX')
     const key = screen.getByLabelText('sync.exchanges.apiKey')
     const secret = screen.getByLabelText('sync.exchanges.apiSecret')
     expect(key).toBeRequired()
@@ -175,21 +186,26 @@ describe('CryptoExchangeTab credential fields', () => {
     expect(passphrase).toHaveAttribute('maxlength', '200')
     fireEvent.change(passphrase, { target: { value: 'test-passphrase' } })
 
-    const region = screen.getByRole('combobox', { name: 'sync.exchanges.region' })
     const connect = screen.getByRole('button', { name: 'sync.exchanges.connect' })
-    expect(region).toBeRequired()
-    expect(region).toHaveTextContent('sync.exchanges.regionPlaceholder')
-    expect(region).toHaveAccessibleDescription('sync.exchanges.okxRegionHelp')
-    expect(connect).toBeDisabled()
+    expect(regionTrigger()).toHaveTextContent('sync.exchanges.regionPlaceholder')
+    expect(regionTrigger()).toHaveAccessibleDescription(/sync\.exchanges\.okxRegionHelp/)
+    // The list is no native field: a press of Connect says a region is missing under it, and
+    // Enter in a field submits nothing either.
+    expect(connect).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(connect)
+    expect(screen.getAllByText('sync.field.chooseOne').length).toBeGreaterThan(0)
     fireEvent.submit(connect.closest('form')!)
     expect(apiPost).not.toHaveBeenCalled()
 
-    fireEvent.keyDown(region, { key: 'ArrowDown' })
-    const options = screen.getAllByRole('option')
-    expect(options.map(option => option.textContent)).toEqual([
+    const list = await openSelector(regionTrigger)
+    expect(within(list).getAllByRole('option').map(option => option.textContent)).toEqual([
       'sync.exchanges.regions.GLOBAL', 'sync.exchanges.regions.EEA', 'sync.exchanges.regions.US',
     ])
-    fireEvent.click(options[1])
+    // The list is open already: a second click on its trigger would close it.
+    await act(async () => {
+      fireEvent.click(within(list).getByRole('option', { name: 'sync.exchanges.regions.EEA' }))
+    })
+    expect(connect).not.toHaveAttribute('aria-disabled', 'true')
     fireEvent.click(connect)
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/crypto/exchange', {
@@ -210,23 +226,41 @@ describe('CryptoExchangeTab credential fields', () => {
       },
     })
     await openAddForm()
-    fireEvent.click(screen.getByRole('button', { name: 'OKX' }))
+    await chooseExchange('OKX')
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiKey'), { target: { value: 'test-key' } })
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiSecret'), { target: { value: 'test-secret' } })
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiPassphrase'), { target: { value: 'test-passphrase' } })
-    fireEvent.keyDown(screen.getByRole('combobox', { name: 'sync.exchanges.region' }), { key: 'ArrowDown' })
-    fireEvent.click(screen.getByRole('option', { name: 'sync.exchanges.regions.EEA' }))
+    await chooseSelectorOption(regionTrigger, 'sync.exchanges.regions.EEA')
     fireEvent.click(screen.getByRole('button', { name: 'sync.exchanges.connect' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(expected)
   })
 
-  it('shows the stored region on the connection card without duplicating the exchange name badge', async () => {
+  it('shows the stored region on the connection row, the exchange named once', async () => {
     apiGet.mockResolvedValue({ data: [{ id: 1, exchangeType: 'OKX', status: 'CONNECTED', region: 'EEA' }] })
     renderTab()
 
     expect(await screen.findByText(/sync\.exchanges\.regions\.EEA/)).toBeInTheDocument()
     expect(screen.getAllByText('OKX')).toHaveLength(1)
+    // Connected is the normal state: no word for it on the row.
+    expect(screen.queryByText(/sync\.connectionStatus\.CONNECTED/)).not.toBeInTheDocument()
+  })
+
+  it('says a connection that is not working, by its name rather than its code', async () => {
+    apiGet.mockResolvedValue({ data: [{ id: 1, exchangeType: 'KRAKEN', status: 'ERROR', region: null }] })
+    renderTab()
+
+    const row = (await screen.findByText('Kraken')).closest('li')!
+    expect(row).toHaveTextContent('sync.connectionStatus.ERROR')
+    expect(screen.queryByText('KRAKEN')).not.toBeInTheDocument()
+  })
+
+  it('puts the focus on the exchange list when the form opens, and back on Add once it closes', async () => {
+    await openAddForm()
+    await waitFor(() => expect(exchangeTrigger()).toHaveFocus())
+
+    fireEvent.click(screen.getByText('common.cancel'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'sync.exchanges.add' })).toHaveFocus())
   })
 
 })

@@ -1,12 +1,15 @@
 import { useMemo, useState, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
-import { MagnifyingGlass, X } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { useTablist } from '@/hooks/use-tablist'
-import { cn } from '@/lib/utils'
+import { Button } from '@astryxdesign/core/Button'
+import { EmptyState } from '@astryxdesign/core/EmptyState'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Tab, TabList } from '@astryxdesign/core/TabList'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { MagnifyingGlass } from '@phosphor-icons/react'
 import { IntegrationCard } from './components/IntegrationCard'
+import { SetupHeader } from './components/SetupHeader'
 import {
   BitcoinLogo,
   BnpParibasLogo,
@@ -111,6 +114,7 @@ const CATALOG: CatalogEntry[] = [
 ]
 
 const CATEGORIES: CategoryKey[] = ['all', 'banks', 'brokerage', 'wealth']
+const PANEL_ID = 'setup-integrations-panel'
 
 function normalize(value: string): string {
   return value
@@ -144,21 +148,6 @@ export function SetupStepIntegrations() {
     })
   }, [category, query, t])
 
-  const selectedCountByCategory = useMemo(() => {
-    const counts: Record<CategoryKey, number> = {
-      all: selected.length,
-      banks: 0,
-      brokerage: 0,
-      wealth: 0,
-    }
-    for (const item of CATALOG) {
-      if (selected.includes(item.key)) {
-        counts[item.category] += 1
-      }
-    }
-    return counts
-  }, [selected])
-
   /**
    * Determine which screen to push to next. The `CATALOG` array is the
    * canonical ordering — we find the first selected entry in that order,
@@ -167,142 +156,85 @@ export function SetupStepIntegrations() {
    */
   const handleContinue = () => {
     const firstSelected = CATALOG.find((c) => selected.includes(c.key))
-    if (firstSelected) {
-      navigate(firstSelected.route)
-    } else {
-      navigate('/setup/done')
-    }
+    navigate(firstSelected ? firstSelected.route : '/setup/done')
   }
 
   const hintKey = count === 0 ? 'setup.integrations.hint.none' : 'setup.integrations.hint.some'
-  const tablist = useTablist({ ids: CATEGORIES, activeId: category, onChange: setCategory })
 
   return (
-    <div className="space-y-6">
-      <div className="space-y-2 text-center">
-        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
-          {t('setup.integrations.title')}
-        </h1>
-        <p className="mx-auto max-w-md text-sm text-muted-foreground">
-          {t('setup.integrations.subtitle')}
-        </p>
-      </div>
+    <div className="flex flex-col gap-6">
+      <SetupHeader title={t('setup.integrations.title')}>{t('setup.integrations.subtitle')}</SetupHeader>
 
-      <div className="space-y-3">
-        <div className="relative">
-          <MagnifyingGlass
-            className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t('setup.integrations.searchPlaceholder')}
-            aria-label={t('setup.integrations.searchPlaceholder')}
-            className="h-10 rounded-lg pl-10 pr-10"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              aria-label={t('setup.integrations.clearSearch')}
-              className="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <X className="size-4" aria-hidden="true" />
-            </button>
-          )}
-        </div>
-
-        <div
+      <div className="flex flex-col gap-3">
+        <TextInput
+          type="search"
+          label={t('setup.integrations.searchLabel')}
+          isLabelHidden
+          placeholder={t('setup.integrations.searchPlaceholder')}
+          startIcon={<Icon icon={MagnifyingGlass} />}
+          value={query}
+          onChange={setQuery}
+          hasClear
+          width="100%"
+        />
+        {/* The four kinds as tabs over one list: they scroll sideways when a phone is too
+            narrow for them, rather than cutting their names short. */}
+        <TabList
           role="tablist"
           aria-label={t('setup.integrations.categoriesLabel')}
-          className="flex w-full flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
+          value={category}
+          onChange={(value) => setCategory(value as CategoryKey)}
+          hasDivider
         >
-          {CATEGORIES.map((cat, index) => {
-            const active = category === cat
-            const badgeCount = cat === 'all' ? 0 : selectedCountByCategory[cat]
-            return (
-              <button
-                key={cat}
-                role="tab"
-                type="button"
-                {...tablist.getTabProps(cat, index)}
-                className={cn(
-                  'inline-flex h-8 flex-auto items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium whitespace-nowrap transition-[background-color,color] sm:text-sm',
-                  active
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-              >
-                <span>{t(`setup.integrations.categories.${cat}`)}</span>
-                {badgeCount > 0 && (
-                  <span
-                    className={cn(
-                      'inline-flex h-5 min-w-5 items-center justify-center rounded px-1 text-xs font-semibold tabular-nums',
-                      active
-                        ? 'bg-primary-foreground/20 text-primary-foreground'
-                        : 'bg-muted text-foreground'
-                    )}
-                  >
-                    {badgeCount}
-                  </span>
-                )}
-              </button>
-            )
-          })}
-        </div>
+          {CATEGORIES.map((cat) => (
+            <Tab key={cat} value={cat} label={t(`setup.integrations.categories.${cat}`)} panelId={PANEL_ID} />
+          ))}
+        </TabList>
       </div>
 
-      {filteredCatalog.length > 0 ? (
-        <div {...tablist.getPanelProps()} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {filteredCatalog.map(({ key, icon }) => (
-            <IntegrationCard
-              key={key}
-              icon={icon}
-              title={t(`setup.integrations.cards.${key}.title`)}
-              description={t(`setup.integrations.cards.${key}.description`)}
-              checked={selected.includes(key)}
-              onToggle={() => toggle(key)}
-            />
-          ))}
-        </div>
-      ) : (
-        <div
-          {...tablist.getPanelProps()}
-          className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border/70 bg-card/50 px-4 py-8 text-center"
-        >
-          <p className="text-sm text-muted-foreground">
-            {t('setup.integrations.empty')}
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              setQuery('')
-              setCategory('all')
-            }}
-            className="h-9 rounded-lg px-4 text-xs"
-          >
-            {t('setup.integrations.resetFilter')}
-          </Button>
-        </div>
-      )}
+      <div id={PANEL_ID} role="tabpanel" aria-label={t(`setup.integrations.categories.${category}`)}>
+        {filteredCatalog.length > 0 ? (
+          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {filteredCatalog.map(({ key, icon }) => (
+              <li key={key} className="min-w-0">
+                <IntegrationCard
+                  icon={icon}
+                  title={t(`setup.integrations.cards.${key}.title`)}
+                  description={t(`setup.integrations.cards.${key}.description`)}
+                  checked={selected.includes(key)}
+                  onToggle={() => toggle(key)}
+                />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <EmptyState
+            isCompact
+            title={t('setup.integrations.empty')}
+            actions={
+              <Button
+                label={t('setup.integrations.resetFilter')}
+                variant="secondary"
+                onClick={() => {
+                  setQuery('')
+                  setCategory('all')
+                }}
+              />
+            }
+          />
+        )}
+      </div>
 
-      <div className="space-y-3 pt-1">
-        <p
-          className="text-center text-sm text-muted-foreground"
-          aria-live="polite"
-        >
+      <div className="flex flex-col gap-3">
+        <Text color="secondary" className="text-center" aria-live="polite">
           {t(hintKey, { count })}
-        </p>
-
+        </Text>
         <Button
+          label={count === 0 ? t('setup.integrations.skipAll') : t('setup.integrations.continue')}
+          variant="primary"
           onClick={handleContinue}
-          className="w-full rounded-lg"
-        >
-          {count === 0 ? t('setup.integrations.skipAll') : t('setup.integrations.continue')}
-        </Button>
+          className="w-full"
+        />
       </div>
     </div>
   )

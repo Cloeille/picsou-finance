@@ -1,0 +1,55 @@
+//! Place this test in tests/integration/connectors/@key@.rs after registration.
+use picsou::ledger::sidecar::SidecarBank;
+use serde_json::json;
+use wiremock::MockServer;
+
+use super::support::{admin, answer, app_with_sidecar, count, fail, member, settle, sync_stored};
+
+#[tokio::test]
+async fn connector_starter_preserves_success_after_an_outage() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar("@env@_AUTH_URL", &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    let (other, _) = member(&app, "another").await;
+    let base = "/api/@slug@";
+    answer(
+        &sidecar,
+        "/positions",
+        json!([{
+            "externalId": "p1", "name": "Plan", "balanceEur": "30",
+            "snapshotComplete": true, "positions": [{
+                "label": "Fund", "fundCode": "F1", "quantity": "3",
+                "unitValue": "10", "valueEur": "30"
+            }]
+        }]),
+    )
+    .await;
+    let first = sync_stored(&app, &client, SidecarBank::@type@, owner, base).await;
+    assert_eq!(first["syncStatus"], "SUCCESS");
+    assert!(first["lastSuccessfulSyncAt"].is_string());
+    let status = format!("{base}/status");
+    assert_eq!(other.get(&status).send().await.json()["isActive"], false);
+
+    sidecar.reset().await;
+    fail(
+        &sidecar,
+        "/positions",
+        503,
+        json!({"detail":"UPSTREAM_UNAVAILABLE"}),
+    )
+    .await;
+    app.clock.advance(std::time::Duration::from_secs(60));
+    assert_eq!(
+        client.post(&format!("{base}/sync")).send().await.status,
+        202
+    );
+    settle(&app).await;
+    let after = client.get(&status).send().await.json();
+    assert_eq!(after["lastSyncError"], "UPSTREAM_UNAVAILABLE");
+    assert_eq!(after["isActive"], true);
+    assert_eq!(after["lastSuccessfulSyncAt"], first["lastSuccessfulSyncAt"]);
+    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 1);
+    let calls = sidecar.received_requests().await.unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].url.path(), "/positions");
+}

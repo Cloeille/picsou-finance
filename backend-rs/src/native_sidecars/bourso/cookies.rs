@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
+use crate::clock::{Clock, SystemClock};
 use crate::native_sidecars::NativeError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,7 +148,7 @@ fn json_field_as_string(value: Option<&Value>, default: &str) -> String {
 
 impl CookieStore for SessionCookieJar {
     fn set_cookies(&self, cookie_headers: &mut dyn Iterator<Item = &HeaderValue>, url: &Url) {
-        self.set_cookies_at(cookie_headers, url, Utc::now());
+        self.set_cookies_at(cookie_headers, url, SystemClock.now());
     }
 
     fn cookies(&self, url: &Url) -> Option<HeaderValue> {

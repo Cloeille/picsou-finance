@@ -1,6 +1,6 @@
 # Feature: Natixis Interépargne sync
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-15
 
 ## Context
 
@@ -21,11 +21,10 @@ ends the session.
   and fund lines, and reconciles them.
 - `services/natixis-auth/fixtures.py` and `op_fixtures.py`: synthetic responses
   shaped after the real API, with no value from a real account.
-- `NatixisAdapter.java`: the sidecar client, a concrete
-  component with no port.
-- `backend-rs/src/connectors/natixis/mod.rs`: the login hand-off, the job queue,
-  the reconciliation and account writes, and `resyncReporting`.
-- `backend-rs/src/connectors/natixis/mod.rs`: `/api/natixis` with
+- `backend-rs/src/native_sidecars/natixis/mod.rs` implements the same protocol in Rust.
+- `backend-rs/src/connectors/sidecar/template.rs` saves renewed sessions before import.
+- `backend-rs/src/connectors/natixis/mod.rs` handles jobs, reconciliation,
+  account writes, `resync_reporting` and the routes under `/api/natixis` including
   `/auth/initiate`, `/auth/complete`, `/sync`, `GET /status` and `DELETE /session`.
 - `backend-rs/src/connectors/sidecar/session.rs` (`bank = 'NATIXIS'`) and
   `backend-rs/migrations/V146__natixis_sidecar_session.sql`: one `sidecar_session` row per member,
@@ -52,8 +51,10 @@ backend stores sessionState = {refreshToken, deviceId, employeeId} (encrypted), 
 sync (manual or the 08:00 daily job) ──▶ sidecar /positions {sessionState}
         refresh-token grant → savings + products (+ one fund detail per fund for its AMF code)
         → reconcile → {plans, sessionState}
+        → changed token + allowed collection error → {sessionState, collectionError}
+        → refused grant or 401 reading savings or products → 401 {detail: SESSION_EXPIRED}
 backend stores the returned sessionState, re-checks plan totals and writes one
-EMPLOYEE_SAVINGS account per plan with its fund holdings
+EMPLOYEE_SAVINGS account per plan with its fund holdings on successful reads only
 ```
 
 ### Operations history
@@ -130,9 +131,18 @@ spending. The rows stay visible on the account page and in exports.
 - **The refresh token's lifetime is unknown.** When Natixis refuses it, the result
   is `SESSION_EXPIRED`: the session becomes inactive, the daily job reports
   `NEEDS_REAUTH`, and the saver reconnects from the Natixis tab with a new code.
-- **The session state is replaced after every successful `/positions`**, even when
-  the backend then rejects the plans as incomplete. Natixis does not rotate refresh
-  tokens today, but if it starts, the old token may already be spent.
+- **A renewal can survive a failed read.** Both adapters keep a changed
+  refresh token only for `UPSTREAM_UNAVAILABLE` (including the positions
+  deadline), `UPSTREAM_FORMAT_CHANGED`, `PORTFOLIO_INCOMPLETE`, `RATE_LIMITED`,
+  `INVALID_DATA` or `INTERNAL_ERROR` during collection. They return only
+  `sessionState` and `collectionError` on HTTP 200. A 401 on a required read
+  of savings or products returns `SESSION_EXPIRED` without a replacement,
+  even after rotation.
+  For a renewal, Picsou verifies the employee, device, session version and changed token,
+  encrypts the session and marks the import failed with the original code.
+  The last successful sync time, plans and history stay intact. The next
+  scheduled sync uses that session. On a complete response Picsou still
+  saves the returned session before decoding amounts.
 - **The SAML response carries no `relayState`.** The SPA posts the literal string
   `"undefined"`, and the sidecar does the same. Do not "fix" this to an empty value
   without checking against the live site.
@@ -168,7 +178,10 @@ spending. The rows stay visible on the account page and in exports.
   left (an empty list, and a products total of 0) is a valid portfolio, and their
   old accounts close.
 - **A plan at 0 €** (an empty PERCO) is still listed and gets an account at 0. A
-  plan Natixis stops listing is closed at zero, as with CMES.
+  plan Natixis stops listing is closed at zero, as with CMES, whatever provider label
+  the member gave it, unless they converted it to a manual account. That holds only
+  while Natixis no longer lists the plan: a listed plan is synced again and its
+  account stops being manual.
 - **A login slot is reserved before Natixis sends the code.** A full pending store
   (16 attempts) refuses the login before any code goes out. `POST /cancel
   {processId}` frees an abandoned attempt at once; the backend calls it when a
@@ -181,10 +194,9 @@ spending. The rows stay visible on the account page and in exports.
   refused refresh grant means `SESSION_EXPIRED`. A 403 is `UPSTREAM_FORMAT_CHANGED`,
   so a missing scope never forces the saver to type a new code. A refused
   authorization code during login is `AUTH_ATTEMPT_EXPIRED`.
-- **A rotated refresh token is lost if the read then fails.** The `{"detail"}` error
-  contract carries no session state. Natixis does not rotate today; if it starts, a
-  failed read means a new code at the next sync, and the sidecar logs a warning when
-  this happens.
+- **Delivery still matters.** A lost response or a failed session write
+  can leave Picsou with a token the bank has replaced. A new code may then
+  be necessary. Never replay the grant automatically after an uncertain result.
 - **Timeouts.** The login routes (`/initiate`, `/complete`) give up after 40 s,
   under the backend's 45 s adapter timeout, so a slow Natixis never leaves a code sent
   that the backend has stopped waiting for. `/positions` gives up
@@ -208,6 +220,11 @@ spending. The rows stay visible on the account page and in exports.
   sidecars answer `401 INVALID_CREDENTIALS` instead of `MFA_TYPE_UNSUPPORTED`. When `companyNumber`
   is absent, the backend omits it from the sidecar payload so older external sidecar containers keep
   working unchanged.
+- **Caisse d’Épargne partner portal:** the generic portal returns `REDIRECT` during
+  login-mode discovery for some accounts. Both sidecars restart OAuth/SAML once when
+  Natixis names the exact Caisse d’Épargne portal. The retry starts with fresh cookies,
+  CSRF state and PKCE parameters. The partner redirect URI is kept through code exchange.
+  Other destinations and redirect loops fail before password submission.
 - **Accounts without a password login** (passkey only), or without an SMS, e-mail or
   voice channel, get `MFA_TYPE_UNSUPPORTED`.
 - **Natixis can ask a new device to register a passkey** after the password and the code:

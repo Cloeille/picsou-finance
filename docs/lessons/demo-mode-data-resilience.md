@@ -63,8 +63,8 @@ the code has blind spots; a second pass by a different observer finds them.
   mockAccounts = mockAccounts.map(a => a.id === id ? { ...a, name: newName } : a);
   ```
 - **When adding a demo handler for a new route:** immediately verify in the browser, not
-  just in unit tests. Check the Network tab for `{}` responses (or add a dev warning in
-  `createDemoAdapter` for unmatched routes).
+  just in unit tests. Check the Network tab for `{}` responses and the console for
+  `[demo] no handler registered` warnings (`createDemoAdapter` in `frontend/src/demo/index.ts`).
 - **Smoke test discipline:** the validator must exercise the full user flow (open → interact
   → save → confirm result), not just initial page load. Builder ≠ validator.
 

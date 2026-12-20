@@ -37,11 +37,12 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
         let token = generate_token();
         crate::db::query(
             "UPDATE app_user SET activation_token = $2, activation_token_expires = $3, is_activated = false, \
-             token_version = token_version + 1, updated_at = now() WHERE id = $1",
+             token_version = token_version + 1, updated_at = $4 WHERE id = $1",
         )
         .bind(id)
         .bind(&token)
         .bind(state.clock.now() + chrono::Duration::hours(TOKEN_TTL_HOURS))
+        .bind(state.clock.now())
         .execute(&state.db)
         .await?;
         let separator = "============================================================";

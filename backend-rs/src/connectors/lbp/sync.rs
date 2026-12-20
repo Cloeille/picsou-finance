@@ -1,6 +1,6 @@
 //! LbpSyncService and LbpAdapter: the keypad login (identifier, clicked positions, approval in
 //! the bank's mobile app), the queued import and its all-or-nothing write. No password ever
-//! reaches Picsou and the sync is on demand: an expired session is renewed by the user only.
+//! reaches Picsou. Only the member can renew the session after expiry.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use super::session::{self, LbpSession};
 use crate::AppState;
+use crate::connectors::sidecar::cookie_renewal::account_renewal;
 use crate::connectors::sidecar::jobs::Pool;
 use crate::connectors::sidecar::keypad::{Keypad, RawKeypad, safe_keypad};
 use crate::connectors::sidecar::{
@@ -31,13 +32,15 @@ use crate::ledger::{members, transactions};
 
 const BANK: SidecarBank = SidecarBank::Lbp;
 pub const PROVIDER: &str = "La Banque Postale";
-const SOURCE: &str = "lbp";
+const SOURCE: &str = BANK.source();
 const EXTERNAL_ID_PREFIX: &str = "lbp_";
 const MAX_EXTERNAL_ID_LENGTH: usize = 100;
 const MAX_UNSUPPORTED: usize = 100;
 /// How long the user has to approve on the phone once the keypad was submitted.
 const APPROVAL_WINDOW: chrono::Duration = chrono::Duration::seconds(180);
 const INITIATE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Columns of the shuffled keypad this bank shows.
+const KEYPAD_COLUMNS: i32 = 5;
 /// The sidecar gives /keypad 60 s (clicks, Valider, the mobile-approval page): stay above it.
 const KEYPAD_TIMEOUT: Duration = Duration::from_secs(70);
 /// The sidecar waits up to 150 s for the human to approve on the phone: stay above it.
@@ -150,6 +153,7 @@ pub struct SessionStatusResponse {
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     pub unsupported: Vec<UnsupportedProduct>,
     pub unsupported_count: usize,
@@ -164,6 +168,7 @@ impl SessionStatusResponse {
             sync_status: SidecarSyncStatus::Idle,
             last_sync_started_at: None,
             last_sync_completed_at: None,
+            last_successful_sync_at: None,
             last_sync_error: None,
             unsupported: Vec::new(),
             unsupported_count: 0,
@@ -179,6 +184,7 @@ fn to_status(state: &AppState, session: &LbpSession) -> SessionStatusResponse {
         sync_status: session.sync_status,
         last_sync_started_at: session.last_sync_started_at,
         last_sync_completed_at: session.last_sync_completed_at,
+        last_successful_sync_at: session.last_successful_sync_at,
         last_sync_error: session.last_sync_error,
         unsupported_count: unsupported.len(),
         unsupported,
@@ -314,19 +320,60 @@ async fn auth_post<T: DeserializeOwned>(
         .ok_or_else(|| client.coded(SidecarErrorCode::UpstreamUnavailable, message))
 }
 
-async fn fetch_accounts(
-    state: &AppState,
-    plain_state: &str,
-) -> Result<AccountsSnapshot, SyncError> {
-    SidecarClient::new(state, BANK, SidecarErrorCode::SessionExpired)
+async fn fetch_accounts(state: &AppState, job: &SyncJob) -> JobResult<AccountsSnapshot> {
+    let message = "Could not fetch La Banque Postale accounts";
+    let payload: Value = SidecarClient::new(state, BANK, SidecarErrorCode::SessionExpired)
         .post(
             "/accounts",
-            &json!({ "sessionState": plain_state }),
+            &json!({ "sessionState": job.plain_state }),
             ACCOUNTS_TIMEOUT,
-            "Could not fetch La Banque Postale accounts",
+            message,
             Some(SidecarErrorCode::SessionExpired),
         )
-        .await
+        .await?;
+    let invalid = || error(SidecarErrorCode::UpstreamUnavailable, message);
+    let object = payload.as_object().ok_or_else(invalid)?;
+    if object.contains_key("detail") {
+        return Err(invalid().into());
+    }
+    if object.contains_key("collectionError")
+        || object.get("sessionState").is_some_and(|v| !v.is_null())
+    {
+        let (plain, failure) =
+            account_renewal(BANK, &job.plain_state, &payload).ok_or_else(invalid)?;
+        save_renewal(state, job, plain).await?;
+        if let Some(code) = failure {
+            return Err(error(code, message).into());
+        }
+    }
+    Ok(serde_json::from_value(payload).map_err(|_| invalid())?)
+}
+
+/// LBP has its own session table. As in the shared template, commit the
+/// rotation before processing balances and discard a superseded job.
+async fn save_renewal(state: &AppState, job: &SyncJob, plain: &str) -> JobResult<()> {
+    let encrypted = state.crypto.encrypt(plain)?;
+    let mut tx = state.db.begin().await?;
+    let mut current =
+        session::find_by_id_and_member_for_update(&mut tx, job.session_id, job.member_id)
+            .await?
+            .filter(|s| {
+                s.active
+                    && s.sync_status == SidecarSyncStatus::Running
+                    && s.session_state == job.encrypted_state
+            })
+            .ok_or_else(|| {
+                error(
+                    SidecarErrorCode::UpstreamUnavailable,
+                    "La Banque Postale session changed",
+                )
+            })?;
+    let now = state.clock.now();
+    current.session_state = encrypted;
+    current.last_validated_at = Some(now);
+    session::save(&mut tx, &current, now).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 // --- login ---------------------------------------------------------------------------
@@ -367,7 +414,7 @@ pub async fn initiate_auth(
         )
         .into());
     };
-    let keypad = safe_keypad(&raw_keypad).ok_or_else(|| {
+    let keypad = safe_keypad(&raw_keypad, KEYPAD_COLUMNS).ok_or_else(|| {
         error(
             SidecarErrorCode::KeypadChanged,
             "La Banque Postale changed its login page. Nothing was sent.",
@@ -549,6 +596,7 @@ struct SyncJob {
     session_id: i64,
     member_id: i64,
     plain_state: String,
+    encrypted_state: String,
 }
 
 /// Queues an import of the stored session; one already in flight is left alone.
@@ -597,6 +645,7 @@ pub async fn queue_sync(state: &AppState, member_id: i64) -> AppResult<SessionSt
             session_id: current.id,
             member_id,
             plain_state,
+            encrypted_state: current.session_state,
         },
     )
     .await?;
@@ -647,7 +696,7 @@ async fn execute(state: &AppState, job: SyncJob) {
         }
     }
     let outcome = JobError::caught(async {
-        let fetched = fetch_accounts(state, &job.plain_state).await?;
+        let fetched = fetch_accounts(state, &job).await?;
         let prepared = prepare(fetched)?;
         commit(state, &job, &prepared).await
     })
@@ -899,8 +948,12 @@ async fn commit(state: &AppState, job: &SyncJob, prepared: &Prepared) -> JobResu
     }
     let synced_at = state.clock.now();
     // Read before the upserts: only what a previous sync imported can be closed.
-    let imported =
-        accounts::find_all_by_member_and_provider(&mut tx, job.member_id, PROVIDER).await?;
+    let imported = accounts::find_all_by_member_and_external_id_prefix(
+        &mut tx,
+        job.member_id,
+        EXTERNAL_ID_PREFIX,
+    )
+    .await?;
     let mut saved = Vec::new();
     for data in &prepared.accounts {
         if let Some(account) =
@@ -1027,7 +1080,7 @@ async fn close_unlisted_accounts(
             .external_account_id
             .as_deref()
             .is_some_and(|id| id.starts_with(EXTERNAL_ID_PREFIX) && !listed.contains(id));
-        if !in_scope || account.current_balance.is_zero() {
+        if !in_scope || account.is_manual || account.current_balance.is_zero() {
             continue;
         }
         tracing::info!(
@@ -1199,10 +1252,9 @@ pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncRes
         let status = get_status(state, member_id).await?;
         if !status.is_active {
             return Ok(match status.last_sync_error {
-                Some(
-                    code
-                    @ (SidecarErrorCode::SessionExpired | SidecarErrorCode::InvalidCredentials),
-                ) => result(SyncStatus::NeedsReauth, code.as_str()),
+                Some(code) if BANK.needs_reauth(code) => {
+                    result(SyncStatus::NeedsReauth, code.as_str())
+                }
                 Some(code) => result(SyncStatus::Failed, code.as_str()),
                 None => result(SyncStatus::SkippedNotConnected, "No active session"),
             });

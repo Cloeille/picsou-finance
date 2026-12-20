@@ -1,33 +1,38 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { useForm, useWatch, Controller } from 'react-hook-form'
+import { useForm, useWatch, Controller, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useTranslation } from 'react-i18next'
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
+import { DateField } from '@/components/shared/DateField'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { Field } from '@astryxdesign/core/Field'
+import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import type { ISODateString } from '@astryxdesign/core/utils'
 import type { Account, AccountType } from '@/types/api'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { NumericInput } from '@/components/shared/NumericInput'
-import { DateInput } from '@/components/shared/DateInput'
-import { NativeSelect } from '@/components/shared/NativeSelect'
-import { Label } from '@/components/ui/label'
-import { ColorPicker } from '@/components/shared/ColorPicker'
+import { DialogForm } from '@/components/shared/DialogForm'
+import { NumericField } from '@/components/shared/NumericInput'
 import { LogoPicker } from '@/components/shared/LogoPicker'
 import { BankPicker } from '@/components/shared/BankPicker'
+import { ASSET_GROUP_OF, ASSET_GROUP_ORDER, assetGroupLabelKey } from '@/features/accounts/asset-groups'
 import { INSURER_ACCOUNT_TYPES } from '@/lib/provider-logos'
-import { parseAmount, getLocale } from '@/lib/utils'
+import { editableAmount, getLocale, localeFromLanguage, parseAmount } from '@/lib/utils'
 import { ACCOUNT_TYPES, NON_LEDGER_ACCOUNT_TYPES, SUPPORTED_CURRENCIES } from '@/lib/constants'
 
-/** RHF setValueAs: empty → undefined (optional), else comma-tolerant number. */
-const toOptionalNumber = (v: unknown): number | undefined =>
-  v === '' || v == null ? undefined : parseAmount(String(v))
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+/**
+ * An amount field: the text typed, read like every amount in Picsou (a comma or a point), and
+ * blank for no value. The form holds the text so a half-typed "12," stays on screen.
+ */
+const amount = (schema: z.ZodNumber) =>
+  z.preprocess(
+    (v) => (v === '' || v == null ? undefined : typeof v === 'number' ? v : parseAmount(String(v))),
+    schema.optional(),
+  )
+
+/** The linked-property Selector's value for no property: Astryx options need one. */
+const NO_PROPERTY = 'none'
 
 const MANUAL_ONLY_TYPES: readonly AccountType[] = ['REAL_ESTATE', 'LOAN', 'SCPI', 'PEER_LOAN']
 
@@ -41,20 +46,23 @@ const accountSchema = z.object({
   ]),
   provider: z.string().max(100).optional(),
   currency: z.string().min(1),
-  currentBalance: z.number().finite().min(0).optional(),
+  currentBalance: amount(z.number().finite().min(0)),
   isManual: z.boolean(),
+  // Carried from the stored account, with no field: accounts are drawn in neutral tones now, so a
+  // colour picked here would change nothing on screen.
   color: z.string(),
   ticker: z.string().max(20).optional(),
   logoKey: z.string().optional(),
   // Not an account field: the id of the bank picked in BankPicker, forwarded to the backend
   // once so it can resolve that bank's logo server-side. Undefined for a hand-typed name.
   institutionId: z.string().optional(),
-  // Loan-only fields (validated as numbers but optional at the form level — required-ness is enforced at submit when type=LOAN)
-  borrowedAmount: z.number().finite().min(0).optional(),
-  interestRatePct: z.number().finite().min(0).max(100).optional(),
-  monthlyPayment: z.number().finite().min(0).optional(),
-  insuranceMonthly: z.number().finite().min(0).optional(),
-  fileFees: z.number().finite().min(0).optional(),
+  // Loan-only fields, all optional: the callers save a loan's terms only when it has a borrowed
+  // amount, so a loan entered without them is a balance and nothing more.
+  borrowedAmount: amount(z.number().finite().min(0)),
+  interestRatePct: amount(z.number().finite().min(0).max(100)),
+  monthlyPayment: amount(z.number().finite().min(0)),
+  insuranceMonthly: amount(z.number().finite().min(0)),
+  fileFees: amount(z.number().finite().min(0)),
   startDate: z.string().optional(),
   endDate: z.string().optional(),
   // Ties a mortgage to the property it finances, which is what makes gross vs net
@@ -74,7 +82,15 @@ const accountSchema = z.object({
  */
 const OPENING_DATE_TYPES: AccountType[] = ['PEA', 'ASSURANCE_VIE', 'PER']
 
-export type AccountFormData = z.infer<typeof accountSchema>
+/** What the form hands its caller: amounts as numbers. */
+export type AccountFormData = z.output<typeof accountSchema>
+
+/** The amount fields, held as the text typed while the form is open. */
+const AMOUNT_FIELDS = [
+  'currentBalance', 'borrowedAmount', 'interestRatePct', 'monthlyPayment', 'insuranceMonthly', 'fileFees',
+] as const
+type AmountField = typeof AMOUNT_FIELDS[number]
+type AccountFormValues = Omit<AccountFormData, AmountField> & Partial<Record<AmountField, string>>
 
 interface AccountFormProps {
   open: boolean
@@ -85,6 +101,8 @@ interface AccountFormProps {
   canTakeOver?: boolean
   title?: string
   loading?: boolean
+  /** What a failed save said; the form stays open on it so the member can retry. */
+  error?: string | null
   /**
    * The caller's account list, used to offer a property to link a loan to.
    *
@@ -117,51 +135,58 @@ const EMPTY_DEFAULTS: AccountFormData = {
   endDate: '',
 }
 
-export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, canTakeOver, title, loading, accounts = [] }: AccountFormProps) {
-  const { t } = useTranslation()
-
+export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, canTakeOver, title, loading, error, accounts = [] }: AccountFormProps) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{title ?? t('accounts.addAccount')}</DialogTitle>
-          <DialogDescription />
-        </DialogHeader>
-        {/* Mount the form only while open so initial values come straight from props —
-            a background account refetch while editing cannot reset unsaved fields. */}
-        {open && (
-          <AccountFormBody
-            onOpenChange={onOpenChange}
-            onSubmit={onSubmit}
-            defaultValues={defaultValues}
-            canTakeOver={canTakeOver}
-            loading={loading}
-            accounts={accounts}
-          />
-        )}
-      </DialogContent>
+    <Dialog isOpen={open} onOpenChange={onOpenChange} width={640} padding={6} purpose="form">
+      {/* Mount the form only while open so initial values come straight from props —
+          a background account refetch while editing cannot reset unsaved fields. */}
+      {open && (
+        <AccountFormBody
+          title={title}
+          onOpenChange={onOpenChange}
+          onSubmit={onSubmit}
+          defaultValues={defaultValues}
+          canTakeOver={canTakeOver}
+          loading={loading}
+          error={error}
+          accounts={accounts}
+        />
+      )}
     </Dialog>
   )
 }
 
 interface AccountFormBodyProps {
+  title?: string
   onOpenChange: (open: boolean) => void
   onSubmit: (data: AccountFormData) => void
   defaultValues?: Partial<AccountFormData>
   canTakeOver?: boolean
   loading?: boolean
+  error?: string | null
   accounts: Account[]
 }
 
-function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, loading, accounts }: AccountFormBodyProps) {
-  const { t } = useTranslation()
+/** The stored values as the fields show them: amounts in the member's notation. */
+function formValues(values: AccountFormData, locale: string): AccountFormValues {
+  const out = { ...values } as AccountFormValues
+  for (const key of AMOUNT_FIELDS) {
+    const value = values[key]
+    out[key] = value == null ? '' : editableAmount(value, locale)
+  }
+  return out
+}
+
+function AccountFormBody({ title, onOpenChange, onSubmit, defaultValues, canTakeOver, loading, error, accounts }: AccountFormBodyProps) {
+  const { t, i18n } = useTranslation()
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const propertyAccounts = accounts.filter(a => a.type === 'REAL_ESTATE')
-  const { register, handleSubmit, setValue, control, formState: { errors } } = useForm<AccountFormData>({
-    resolver: zodResolver(accountSchema),
-    defaultValues: { ...EMPTY_DEFAULTS, ...defaultValues },
+  const { handleSubmit, setValue, control, formState: { errors } } = useForm<AccountFormValues, unknown, AccountFormData>({
+    // The schema reads the typed text into numbers; the form keeps the text.
+    resolver: zodResolver(accountSchema) as unknown as Resolver<AccountFormValues, unknown, AccountFormData>,
+    defaultValues: formValues({ ...EMPTY_DEFAULTS, ...defaultValues }, locale),
   })
 
-  const selectedColor = useWatch({ control, name: 'color' })
   // Doubles as the "does this account get a logo choice at all" test: only an on-chain wallet
   // is created with a key (WalletSyncService), and the picker only ever swaps one key for
   // another, so an account that has none never grows one here.
@@ -170,11 +195,20 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
   const selectedProvider = useWatch({ control, name: 'provider' })
   const selectedCurrency = useWatch({ control, name: 'currency' })
 
+  // The types grouped as the Accounts page groups them, so a member finds "Livret A" under
+  // savings books rather than in a list of twenty-three.
+  const typeOptions = useMemo<SelectorOptionType[]>(() => ASSET_GROUP_ORDER.flatMap((group) => {
+    const options = ACCOUNT_TYPES
+      .filter((at) => ASSET_GROUP_OF[at.value] === group)
+      .map((at) => ({ value: at.value, label: t(at.labelKey) }))
+    return options.length > 0 ? [{ type: 'section' as const, title: t(assetGroupLabelKey(group)), options }] : []
+  }), [t])
+
   // Build the currency dropdown options. Labels are resolved live via Intl.DisplayNames
   // (locale-aware, e.g. "EUR — Euro"). If the account being edited carries a code not in
   // the curated list (a legacy or previously-invalid value), prepend it so opening the
   // form for edit never silently rewrites the account's currency — issue #9.
-  const currencyOptions = useMemo(() => {
+  const currencyOptions = useMemo<SelectorOptionType[]>(() => {
     const codes =
       selectedCurrency && !(SUPPORTED_CURRENCIES as readonly string[]).includes(selectedCurrency)
         ? [selectedCurrency, ...SUPPORTED_CURRENCIES]
@@ -187,16 +221,22 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
       } catch {
         name = undefined
       }
-      return { code, label: name && name !== code ? `${code} — ${name}` : code }
+      return { value: code, label: name && name !== code ? `${code} — ${name}` : code }
     })
   }, [selectedCurrency])
+
+  const propertyOptions = useMemo<SelectorOptionType[]>(() => [
+    { value: NO_PROPERTY, label: t('debt.noLinkedAsset') },
+    { type: 'divider' },
+    ...propertyAccounts.map((property) => ({ value: String(property.id), label: property.name })),
+  ], [propertyAccounts, t])
 
   // Zod runs before submit. A negative balance left in a now-hidden field would block the
   // save, and a non-euro currency would be converted a second time on the withdrawal value.
   const previousType = useRef(selectedType)
   useEffect(() => {
     if ((selectedType === 'SCPI' || selectedType === 'PEER_LOAN') && previousType.current !== selectedType) {
-      setValue('currentBalance', undefined, { shouldValidate: true })
+      setValue('currentBalance', '', { shouldValidate: true })
       setValue('currency', 'EUR', { shouldValidate: true })
     }
     previousType.current = selectedType
@@ -235,278 +275,230 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
     onSubmit(data)
   }
 
-  const firstErrorField = Object.keys(errors)[0] as keyof AccountFormData | undefined
+  const amountStatus = (field: AmountField) => {
+    if (!errors[field]) return undefined
+    return {
+      type: 'error' as const,
+      message: field === 'interestRatePct' ? t('accounts.form.rateInvalid') : t('accounts.form.amountInvalid'),
+    }
+  }
+
+  /** An amount field bound to the form: the text it shows, and the check it failed. */
+  const amountField = (field: AmountField, label: string, extra?: { isOptional?: boolean }) => (
+    <Controller
+      name={field}
+      control={control}
+      render={({ field: f }) => (
+        <NumericField
+          ref={f.ref}
+          label={label}
+          value={f.value ?? ''}
+          onChange={f.onChange}
+          onBlur={f.onBlur}
+          isOptional={extra?.isOptional}
+          status={amountStatus(field)}
+        />
+      )}
+    />
+  )
+
+  const dateField = (name: 'openedAt' | 'startDate' | 'endDate', label: string, extra?: { description?: string }) => (
+    <Controller
+      name={name}
+      control={control}
+      render={({ field }) => (
+        <DateField
+          label={label}
+          value={(field.value || undefined) as ISODateString | undefined}
+          onChange={(value) => field.onChange(value ?? '')}
+          description={extra?.description}
+          isOptional
+          width="100%"
+        />
+      )}
+    />
+  )
+
+  const isPeerLoan = selectedType === 'PEER_LOAN'
+  const balanceLabel = selectedType === 'LOAN'
+    ? t('debt.remaining')
+    : selectedType === 'CREDIT_CARD' ? t('accounts.currentDebt') : t('accounts.balance')
 
   return (
-    <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="name">
-              {selectedType === 'PEER_LOAN' ? t('accounts.beneficiary') : t('accounts.accountName')}
-            </Label>
-            <Input
-              id="name"
-              aria-invalid={Boolean(errors.name)}
-              {...register('name')}
-              placeholder={selectedType === 'PEER_LOAN'
-                ? t('accounts.beneficiaryPlaceholder')
-                : 'PEA Boursorama'}
-            />
-            {errors.name && (
-              <p role="alert" className="text-sm text-destructive">{t('common.error')}</p>
-            )}
-          </div>
+    <DialogForm
+      title={title ?? t('accounts.addAccount')}
+      onClose={() => onOpenChange(false)}
+      onSubmit={handleSubmit(handleFormSubmit)}
+      submitLabel={t('common.save')}
+      submitting={loading}
+      error={error}
+    >
+      <Controller
+        name="name"
+        control={control}
+        render={({ field }) => (
+          <TextInput
+            ref={field.ref}
+            label={isPeerLoan ? t('accounts.beneficiary') : t('accounts.accountName')}
+            value={field.value}
+            onChange={field.onChange}
+            onBlur={field.onBlur}
+            placeholder={isPeerLoan ? t('accounts.beneficiaryPlaceholder') : 'PEA Boursorama'}
+            autoComplete="off"
+            status={errors.name
+              ? {
+                  type: 'error',
+                  message: errors.name.type === 'too_big' ? t('accounts.form.nameTooLong') : t('accounts.form.nameRequired'),
+                }
+              : undefined}
+          />
+        )}
+      />
 
-          <div className="space-y-2">
-            <Label htmlFor="type">{t('accounts.accountType')}</Label>
+      <Controller
+        name="type"
+        control={control}
+        render={({ field }) => (
+          <Selector
+            label={t('accounts.accountType')}
+            options={typeOptions}
+            value={field.value}
+            onChange={(value) => field.onChange(value as AccountType)}
+            hasSearch
+            searchPlaceholder={t('common.search')}
+            presentation="adaptive"
+            width="100%"
+          />
+        )}
+      />
+
+      {!isPeerLoan && (
+        <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+          <Controller
+            name="currency"
+            control={control}
+            render={({ field }) => (
+              <Selector
+                label={t('common.currency')}
+                options={currencyOptions}
+                value={field.value}
+                onChange={field.onChange}
+                hasSearch
+                searchPlaceholder={t('common.search')}
+                presentation="adaptive"
+                width="100%"
+                isDisabled={selectedType === 'SCPI'}
+                description={selectedType === 'SCPI' ? t('accounts.form.scpiInEuros') : undefined}
+              />
+            )}
+          />
+          {selectedType !== 'SCPI' && amountField('currentBalance', balanceLabel)}
+        </div>
+      )}
+
+      {isPeerLoan && <Text type="supporting" color="secondary">{t('accounts.peerLoanSetupHint')}</Text>}
+
+      {OPENING_DATE_TYPES.includes(selectedType)
+        && dateField('openedAt', t('accounts.openedAt'), { description: t('accounts.openedAtHint') })}
+
+      {selectedType !== 'REAL_ESTATE' && selectedType !== 'LOAN' && selectedType !== 'SCPI' && !isPeerLoan && (
+        <>
+          <BankPicker
+            label={t('accounts.provider')}
+            isOptional
+            value={selectedProvider ?? ''}
+            accountType={selectedType}
+            placeholder={INSURER_ACCOUNT_TYPES.has(selectedType) ? t('accounts.insurerPlaceholder') : 'Boursorama'}
+            onChange={handleBankChange}
+          />
+          {/* Half a row, on the form's two columns. */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Controller
-              name="type"
+              name="ticker"
               control={control}
               render={({ field }) => (
-                <NativeSelect
-                  id="type"
-                  value={field.value}
-                  onChange={(e) => field.onChange(e.target.value)}
-                >
-                  {ACCOUNT_TYPES.map((at) => (
-                    <option key={at.value} value={at.value}>
-                      {t(at.labelKey)}
-                    </option>
-                  ))}
-                </NativeSelect>
+                <TextInput
+                  label={t('accounts.ticker')}
+                  isOptional
+                  value={field.value ?? ''}
+                  onChange={field.onChange}
+                  placeholder="BTC"
+                  autoComplete="off"
+                  hasSpellCheck={false}
+                />
               )}
             />
           </div>
+        </>
+      )}
 
-          {selectedType !== 'PEER_LOAN' && (
-            <div className="grid items-end grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="currency">{t('common.currency')}</Label>
-                <Controller
-                  name="currency"
-                  control={control}
-                  render={({ field }) => (
-                    <NativeSelect
-                      id="currency"
-                      value={field.value}
-                      onChange={(e) => field.onChange(e.target.value)}
-                      disabled={selectedType === 'SCPI'}
-                    >
-                      {currencyOptions.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                  )}
+      {selectedType === 'LOAN' && (
+        <>
+          <BankPicker
+            label={t('debt.lenderName')}
+            isOptional
+            value={selectedProvider ?? ''}
+            placeholder="Crédit Agricole"
+            onChange={handleBankChange}
+          />
+          {propertyAccounts.length > 0 && (
+            <Controller
+              name="linkedAccountId"
+              control={control}
+              render={({ field }) => (
+                <Selector
+                  label={t('debt.linkedAccount')}
+                  description={t('debt.linkedAssetHint')}
+                  isOptional
+                  options={propertyOptions}
+                  value={field.value != null ? String(field.value) : NO_PROPERTY}
+                  onChange={(value) => field.onChange(value === NO_PROPERTY ? undefined : Number(value))}
+                  presentation="adaptive"
+                  width="100%"
                 />
-              </div>
-              {selectedType !== 'SCPI' && (
-                <div className="space-y-2">
-                  <Label htmlFor="balance">
-                    {selectedType === 'LOAN'
-                      ? t('debt.remaining')
-                      : selectedType === 'CREDIT_CARD' ? t('accounts.currentDebt') : t('accounts.balance')}
-                  </Label>
-                  <NumericInput
-                    id="balance"
-                    aria-invalid={Boolean(errors.currentBalance)}
-                    {...register('currentBalance', { setValueAs: toOptionalNumber })}
-                  />
-                  {errors.currentBalance && (
-                    <p role="alert" className="text-sm text-destructive">{t('common.error')}</p>
-                  )}
-                </div>
               )}
-            </div>
+            />
           )}
-
-          {selectedType === 'PEER_LOAN' && (
-            <p className="text-sm text-muted-foreground">{t('accounts.peerLoanSetupHint')}</p>
-          )}
-
-          {OPENING_DATE_TYPES.includes(selectedType) && (
-            <div className="space-y-2">
-              <Label htmlFor="openedAt">{t('accounts.openedAt')}</Label>
-              <Controller
-                name="openedAt"
-                control={control}
-                render={({ field }) => (
-                  <DateInput id="openedAt" value={field.value ?? ''} onChange={field.onChange} />
-                )}
-              />
-              <p className="text-sm text-muted-foreground">{t('accounts.openedAtHint')}</p>
-            </div>
-          )}
-
-          {selectedType !== 'REAL_ESTATE' && selectedType !== 'LOAN' && selectedType !== 'SCPI'
-            && selectedType !== 'PEER_LOAN' && (
-            <div className="grid items-end grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="min-w-0 space-y-2">
-                <Label htmlFor="provider">{t('accounts.provider')}</Label>
-                <BankPicker
-                  id="provider"
-                  value={selectedProvider ?? ''}
-                  accountType={selectedType}
-                  placeholder={INSURER_ACCOUNT_TYPES.has(selectedType) ? t('accounts.insurerPlaceholder') : 'Boursorama'}
-                  onChange={handleBankChange}
-                />
-              </div>
-              <div className="min-w-0 space-y-2">
-                <Label htmlFor="ticker">{t('accounts.ticker')}</Label>
-                <Input id="ticker" {...register('ticker')} placeholder="BTC" />
-              </div>
-            </div>
-          )}
-
-          {selectedType === 'LOAN' && (
-            <>
-              <div className="space-y-2">
-                <Label htmlFor="provider">{t('debt.lenderName')}</Label>
-                <BankPicker
-                  id="provider"
-                  value={selectedProvider ?? ''}
-                  placeholder={t('debt.lenderName')}
-                  onChange={handleBankChange}
-                />
-              </div>
-              {propertyAccounts.length > 0 && (
-                <div className="space-y-2">
-                  <Label htmlFor="linkedAccountId">{t('debt.linkedAccount')}</Label>
-                  <Controller
-                    name="linkedAccountId"
-                    control={control}
-                    render={({ field }) => (
-                      <NativeSelect
-                        id="linkedAccountId"
-                        value={field.value != null ? String(field.value) : ''}
-                        onChange={(e) =>
-                          field.onChange(e.target.value === '' ? undefined : Number(e.target.value))
-                        }
-                      >
-                        <option value="">{t('debt.noLinkedAsset')}</option>
-                        {propertyAccounts.map(property => (
-                          <option key={property.id} value={property.id}>{property.name}</option>
-                        ))}
-                      </NativeSelect>
-                    )}
-                  />
-                  <p className="text-sm text-muted-foreground">{t('debt.linkedAssetHint')}</p>
-                </div>
-              )}
-              <div className="grid items-end grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="borrowedAmount">{t('debt.borrowedAmount')}</Label>
-                  <NumericInput
-                    id="borrowedAmount"
-                    {...register('borrowedAmount', { setValueAs: toOptionalNumber })}
-                    placeholder="100000"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="interestRatePct">{t('debt.interestRate')} (%)</Label>
-                  <NumericInput
-                    id="interestRatePct"
-                    {...register('interestRatePct', { setValueAs: toOptionalNumber })}
-                    placeholder="1.5"
-                  />
-                </div>
-              </div>
-              <div className="grid items-end grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="monthlyPayment">{t('debt.monthlyPayment')}</Label>
-                  <NumericInput
-                    id="monthlyPayment"
-                    {...register('monthlyPayment', { setValueAs: toOptionalNumber })}
-                    placeholder="394.40"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="insuranceMonthly">{t('debt.insuranceMonthly')}</Label>
-                  <NumericInput
-                    id="insuranceMonthly"
-                    {...register('insuranceMonthly', { setValueAs: toOptionalNumber })}
-                    placeholder="0"
-                  />
-                </div>
-              </div>
-              <div className="grid items-end grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="fileFees">{t('debt.fileFees')}</Label>
-                  <NumericInput
-                    id="fileFees"
-                    {...register('fileFees', { setValueAs: toOptionalNumber })}
-                    placeholder="0"
-                  />
-                </div>
-                <div className="space-y-2">
-                  {/* spacer to keep grid aligned */}
-                </div>
-              </div>
-              <div className="grid items-end grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="startDate">{t('debt.startDate')}</Label>
-                  <Controller
-                    control={control}
-                    name="startDate"
-                    render={({ field }) => (
-                      <DateInput id="startDate" value={field.value ?? ''} onChange={field.onChange} />
-                    )}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="endDate">{t('debt.endDate')}</Label>
-                  <Controller
-                    control={control}
-                    name="endDate"
-                    render={({ field }) => (
-                      <DateInput id="endDate" value={field.value ?? ''} onChange={field.onChange} />
-                    )}
-                  />
-                </div>
-              </div>
-            </>
-          )}
-
-          <div className="space-y-2">
-            <Label>{t('accounts.color')}</Label>
-            <ColorPicker value={selectedColor} onChange={(c) => setValue('color', c)} />
+          <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+            {amountField('borrowedAmount', t('debt.borrowedAmount'), { isOptional: true })}
+            {amountField('interestRatePct', `${t('debt.interestRate')} (%)`, { isOptional: true })}
+            {amountField('monthlyPayment', t('debt.monthlyPayment'), { isOptional: true })}
+            {amountField('insuranceMonthly', t('debt.insuranceMonthly'), { isOptional: true })}
+            {amountField('fileFees', t('debt.fileFees'), { isOptional: true })}
           </div>
+          <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+            {dateField('startDate', t('debt.startDate'))}
+            {dateField('endDate', t('debt.endDate'))}
+          </div>
+        </>
+      )}
 
-          {/* Also gated on the type: AccountService keeps a key only on a crypto account that
-              already stores one, so the picker has to disappear the moment the type changes
-              rather than offer a choice the save is about to discard. */}
-          {selectedLogoKey && selectedType === 'CRYPTO' && (
-            <div className="space-y-2">
-              <Label>{t('accounts.logo')}</Label>
-              <LogoPicker value={selectedLogoKey} onChange={(k) => setValue('logoKey', k)} />
-            </div>
+      {/* Also gated on the type: AccountService keeps a key only on a crypto account that
+          already stores one, so the picker has to disappear the moment the type changes
+          rather than offer a choice the save is about to discard. */}
+      {selectedLogoKey && selectedType === 'CRYPTO' && (
+        <Field label={t('accounts.logo')} inputID="account-logo" labelID="account-logo-label" isGroupLabel>
+          <div id="account-logo" role="group" aria-labelledby="account-logo-label">
+            <LogoPicker value={selectedLogoKey} onChange={(k) => setValue('logoKey', k)} />
+          </div>
+        </Field>
+      )}
+
+      {showManualToggle && (
+        <Controller
+          name="isManual"
+          control={control}
+          render={({ field }) => (
+            <CheckboxInput
+              label={t('accounts.manual')}
+              value={field.value}
+              onChange={field.onChange}
+              // A synced Enable Banking cash account ticked manual is taken over by hand (#560).
+              description={showTakeOver ? t('accounts.takeOverHint') : undefined}
+            />
           )}
-
-          {showManualToggle && (
-            <div className="space-y-1">
-              <div className="flex min-h-10 items-center gap-2">
-                <input id="isManual" type="checkbox" {...register('isManual')} className="h-5 w-5 rounded accent-primary" />
-                <Label htmlFor="isManual">{t('accounts.manual')}</Label>
-              </div>
-              {/* A synced Enable Banking cash account ticked manual is taken over by hand (#560). */}
-              {showTakeOver && (
-                <p className="text-sm text-muted-foreground">{t('accounts.takeOverHint')}</p>
-              )}
-            </div>
-          )}
-
-          {firstErrorField && firstErrorField !== 'name' && firstErrorField !== 'currentBalance' && (
-            <p role="alert" className="text-sm text-destructive">{t('common.error')}</p>
-          )}
-
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" disabled={loading}>
-              {loading ? t('common.loading') : t('common.save')}
-            </Button>
-          </DialogFooter>
-    </form>
+        />
+      )}
+    </DialogForm>
   )
 }

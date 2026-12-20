@@ -3,7 +3,8 @@ name: CI
 on:
   pull_request:
     # ready_for_review: a draft runs the light selection (sidecars.py DRAFT_SKIPPED),
-    # so marking it ready starts the full run.
+    # so marking it ready starts the full run. Not `edited`: a title or description edit would
+    # cancel the run in progress (the concurrency group below); pr-rules.yml rechecks the title.
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main, 'release/**']
@@ -27,10 +28,17 @@ jobs:
     outputs:
       # The jobs to run, as a JSON list; `all` is 'true' when the filter did not run.
       all: ${{ steps.filter.outcome == 'skipped' }}
+      # Use the final selection, after draft and deleted-connector filtering.
+      wide: >-
+        ${{ steps.filter.outcome == 'skipped' ||
+        (contains(fromJSON(steps.sidecars.outputs.jobs), 'backend-rs') &&
+        contains(fromJSON(steps.sidecars.outputs.jobs), 'sidecar')) }}
       jobs: ${{ steps.sidecars.outputs.jobs }}
       sidecar-matrix: ${{ steps.sidecars.outputs.matrix }}
       # The release smoke case ids, one release-deployment leg each.
       release-cases: ${{ steps.release.outputs.release-cases }}
+      # The BuildKit layer caches, one `<this>-<scope>` tag each (docs/decisions/2026-12-14-buildkit-layer-cache-in-ghcr.md).
+      buildcache: ${{ steps.buildcache.outputs.ref }}
     steps:
       # &name defines a step that later jobs reuse as *name.
       - &checkout
@@ -45,13 +53,10 @@ jobs:
             workflows: &workflows ['.github/workflows/ci.yml', '.github/scripts/sidecars.py',
                                    '.github/scripts/release_cases.py', '.github/scripts/backend_shards.py',
                                    '.github/scripts/vitest_coverage.py', 'Makefile']
-            # Not a job: a change to the dependencies the release image downloads
-            # makes the release smoke build refresh its cache.
-            release-deps: &release-deps ['backend-rs/Cargo.toml', 'backend-rs/Cargo.lock', 'backend-rs/macros/**',
-                                         'frontend/package.json', 'frontend/bun.lock']
             # On pull requests, run the release smoke test only when packaging, dependencies,
             # migrations or the release CLI/schema contract change; every push to main runs it.
-            release-deployment: [*workflows, *release-deps, 'docker/**', '.dockerignore',
+            release-deployment: [*workflows, 'backend-rs/Cargo.toml', 'backend-rs/Cargo.lock', 'backend-rs/macros/**',
+                                 'frontend/package.json', 'frontend/bun.lock', 'docker/**', '.dockerignore',
                                  'backend-rs/migrations/**', 'backend-rs/src/main.rs',
                                  'backend-rs/src/db/release_cli.rs', 'backend-rs/src/db/flyway.rs',
                                  'backend-rs/src/db/schema.rs', 'backend-rs/src/db/schema.tsv']
@@ -95,15 +100,33 @@ jobs:
       # Cheap, and a fragment-only change selects no other job.
       - name: Check the changelog fragments
         run: python3 .github/scripts/changelog.py check
+      # Also cheap and needs no PyYAML: a docs-only change selects no job, so the docs
+      # rules (links, INDEX.md, English) run here instead of waiting for workflow-inventory.
+      - name: Check the docs links, index and language
+        run: python3 -m unittest discover -s .github/tests -p test_repo_conventions.py -k DocsTest -v
       - name: List the release smoke cases
         id: release
         run: python3 .github/scripts/release_cases.py >> "$GITHUB_OUTPUT"
+      # Tags of the public app package, so a pull request from a fork reads them without a token.
+      # An image reference must be lowercase; the owner and repository names need not be.
+      - name: Name the layer caches
+        id: buildcache
+        run: echo "ref=ghcr.io/${GITHUB_REPOSITORY,,}:buildcache" >> "$GITHUB_OUTPUT"
+
+  # On a full run 28 jobs become eligible together. Two sidecar slots and four
+  # pairs bring that to 20 (17 on tags alongside the three signed builds).
+  # Each shared group must have at most two members: GitHub keeps one running
+  # and one pending. Never share across runs, or between two integration shards.
   release-deployment:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-release-${{ matrix.task }}
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'release-deployment')
     name: release-deployment (${{ matrix.task }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # packages: write for the http leg's cache export on main. A pull request from a fork or
+    # Dependabot gets a read-only token whatever this says, and no other leg logs in.
+    permissions: {contents: read, packages: write}
     # `unit` runs the script checks; every other leg builds the image and runs one case.
     strategy:
       fail-fast: false
@@ -137,14 +160,23 @@ jobs:
       - name: Set up Docker Buildx
         if: matrix.task != 'unit'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GHCR to export the layer cache
+        if: matrix.task == 'http' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       # A cold build downloads every crate and bun dependency. Reusing the layers of the
-      # release build (docker.yml, scope `app`) and of earlier smoke builds keeps registries
+      # release build (docker.yml, tag `buildcache-app`) and of earlier smoke builds keeps registries
       # out of the run unless the backend's manifests or macros crate, frontend/package.json or
-      # frontend/bun.lock changed, or the cached layers are missing (evicted or cache unavailable).
+      # frontend/bun.lock changed. The layers live in the registry, not the Actions cache: GitHub
+      # evicted the blobs the cache indexes still listed (docs/decisions/2026-12-14-buildkit-layer-cache-in-ghcr.md).
       # mode=max is required: the dependency layers live in the build stages, not the
       # final image. ignore-error keeps a cache export failure from failing the job.
-      # Only the http leg exports, on branch pushes (never tags) and on a pull request only
-      # when those files changed: the export costs 20-60 s and a pull request's cache is invisible to main.
+      # Only the http leg exports, on pushes to main: a tag has no branch scope, so a pull request
+      # or a release branch would overwrite main's layers (a fork's token is read-only anyway).
+      # The export costs 20-60 s.
       - name: Build the real release image for migration smoke tests
         if: matrix.task != 'unit'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -154,12 +186,11 @@ jobs:
           tags: picsou-release-smoke:test
           load: true
           cache-from: |
-            type=gha,scope=release-smoke
-            type=gha,scope=app
+            type=registry,ref=${{ needs.changes.outputs.buildcache }}-release-smoke
+            type=registry,ref=${{ needs.changes.outputs.buildcache }}-app
           cache-to: >-
-            ${{ matrix.task == 'http' && ((github.event_name == 'push' && github.ref_type == 'branch')
-            || (github.event_name == 'pull_request' && contains(fromJSON(needs.changes.outputs.jobs), 'release-deps')))
-            && 'type=gha,mode=max,scope=release-smoke,ignore-error=true' || '' }}
+            ${{ matrix.task == 'http' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+            && format('type=registry,ref={0}-release-smoke,mode=max,ignore-error=true', needs.changes.outputs.buildcache) || '' }}
       # A skipped case reports green: require the one selected case to pass.
       - name: Exercise packaged CLI, repeat deployment, and incompatible-schema isolation
         if: matrix.task != 'unit'
@@ -175,6 +206,7 @@ jobs:
 
   docker-compose:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-${{ needs.changes.outputs.wide == 'true' && 'release-unit' || 'compose' }}
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'docker-compose')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -195,6 +227,7 @@ jobs:
   # every test once (docs/decisions/2026-11-24-rust-ci-cache-and-shards.md).
   backend-rs:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-backend-${{ matrix.task }}
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'backend-rs')
     name: backend-rs (${{ matrix.task }})
     runs-on: ubuntu-latest
@@ -254,6 +287,8 @@ jobs:
   frontend:
     name: frontend (${{ matrix.task }})
     needs: changes
+    # Only the two lints share a slot, and only alongside the sidecar matrix.
+    concurrency: ci-${{ github.run_id }}-${{ matrix.task == 'lint' && needs.changes.outputs.wide == 'true' && 'backend' || 'frontend' }}-${{ matrix.task }}
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'frontend')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -285,9 +320,10 @@ jobs:
       - name: Lint and typecheck
         if: matrix.task == 'lint'
         run: make lint-frontend
+      # The budget caps what the first page load fetches (frontend/scripts/bundle-budget.mjs).
       - name: Build production bundle
         if: matrix.task == 'lint'
-        run: cd frontend && bun run build
+        run: cd frontend && bun run build && bun run budget
       - name: Unit tests (shard ${{ matrix.shard }}/${{ matrix.total }})
         if: matrix.task != 'lint'
         run: make unit-frontend SHARD=${{ matrix.shard }}/${{ matrix.total }} VITEST_JSON=${{ runner.temp }}/vitest-${{ matrix.task }}.json
@@ -299,6 +335,7 @@ jobs:
   # services/base tests. The Camoufox target inherits the python one, so it runs them all.
   sidecar-base:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-base
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'sidecar-base')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -318,21 +355,23 @@ jobs:
           target: camoufox
           tags: picsou-sidecar-camoufox
           load: true
-          cache-from: type=gha,scope=sidecar-camoufox
+          cache-from: type=registry,ref=${{ needs.changes.outputs.buildcache }}-sidecar-camoufox
       - name: Run the shared package, installer and entrypoint tests in the Camoufox base
         run: make test-sidecar-base SKIP_BASE_BUILD=1
 
-  # One job per services/*-auth folder (.github/scripts/sidecars.py), plus a native
-  # ARM64 one for Camoufox sidecars. Each sidecar keeps its tests as test_*.py stdlib
-  # unittest modules next to main.py; `make test-sidecar` builds the image and runs them.
+  # Load each base once per batch. Camoufox still runs on both native architectures.
+  # Each connector has its own image and disposable test containers.
   sidecar:
     needs: changes
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'sidecar')
-    name: sidecar (${{ matrix.service }}, ${{ matrix.arch }})
+    name: sidecar (${{ join(matrix.services, ', ') }}, ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      # Let service-only PRs use all six batches. With Rust in the mix, keep
+      # capacity for its five integration shards from the start.
+      max-parallel: ${{ needs.changes.outputs.wide == 'true' && 2 || 6 }}
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.sidecar-matrix) }}
     steps:
@@ -346,11 +385,21 @@ jobs:
           target: ${{ matrix.base }}
           tags: picsou-sidecar-${{ matrix.base }}
           load: true
-          cache-from: type=gha,scope=sidecar-${{ matrix.base }}
-      # Builds the image on the prebuilt base; checks it runs main.py non-root on its
-      # base (Camoufox ones also start the browser offline), then runs the tests in it.
-      - name: Build and test the ${{ matrix.service }} image
-        run: make test-sidecar SIDECAR=${{ matrix.service }} ARCH=${{ matrix.arch }} SKIP_BASE_BUILD=1
+          cache-from: type=registry,ref=${{ needs.changes.outputs.buildcache }}-sidecar-${{ matrix.base }}
+      # Match fail-fast: false within the batch too. A later pass must never mask a failure.
+      - name: Build and test each image
+        env:
+          SERVICES: ${{ join(matrix.services, ' ') }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          test -n "$SERVICES"
+          failed=0
+          for service in $SERVICES; do
+            echo "::group::$service ($ARCH)"
+            make test-sidecar SIDECAR="$service" ARCH="$ARCH" SKIP_BASE_BUILD=1 || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
 
   # The desktop shell (#235): the supervisor's unit tests and a locked release build.
   # Not in ci-ok: a crates.io or apt outage must not hold back the image publish.
@@ -532,6 +581,7 @@ jobs:
         with:
           name: picsou-windows-installer
           path: desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
@@ -629,11 +679,13 @@ jobs:
         with:
           name: picsou-macos-dmg
           path: desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
   compose-sidecar-build:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-${{ needs.changes.outputs.wide == 'true' && 'base' || 'compose-build' }}
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'compose-sidecar-build')
     # The Compose wiring (build-only bases, `additional_contexts: service:`)
     # as users run it, not only as YAML assertions.
@@ -654,7 +706,7 @@ jobs:
           target: python
           tags: picsou-sidecar-python
           load: true
-          cache-from: type=gha,scope=sidecar-python
+          cache-from: type=registry,ref=${{ needs.changes.outputs.buildcache }}-sidecar-python
       - name: Warm the shared chromium base cache
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -662,7 +714,7 @@ jobs:
           target: chromium
           tags: picsou-sidecar-chromium
           load: true
-          cache-from: type=gha,scope=sidecar-chromium
+          cache-from: type=registry,ref=${{ needs.changes.outputs.buildcache }}-sidecar-chromium
       - name: Warm the shared camoufox base cache
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -670,7 +722,7 @@ jobs:
           target: camoufox
           tags: picsou-sidecar-camoufox
           load: true
-          cache-from: type=gha,scope=sidecar-camoufox
+          cache-from: type=registry,ref=${{ needs.changes.outputs.buildcache }}-sidecar-camoufox
       - name: Resolve the published Compose files and build one sidecar per base through it
         run: |
           docker compose version
@@ -688,6 +740,7 @@ jobs:
 
   workflow-inventory:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-inventory
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'workflow-inventory')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -735,6 +788,7 @@ jobs:
 
   e2e:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-${{ needs.changes.outputs.wide == 'true' && 'inventory' || 'browser' }}
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'e2e')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -744,11 +798,15 @@ jobs:
       - *bun-cache
       - *bun-cache-restore
       - *bun-install
-      - name: Cache Playwright browsers
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: {path: ~/.cache/ms-playwright, key: "playwright-${{ runner.os }}-${{ hashFiles('frontend/bun.lock') }}"}
+      # Only the headless shell runs here. Unrelated bun.lock updates keep its cache warm.
+      - name: Restore Playwright Chromium
+        id: browsers
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/node_modules/playwright-core/browsers.json') || hashFiles('frontend/bun.lock') }}
       - name: Install Playwright Chromium
-        run: cd frontend && bunx playwright install chromium
+        run: cd frontend && bunx playwright install --only-shell chromium
       - name: Probe a headless Chromium launch
         id: chromium-probe
         continue-on-error: true
@@ -762,7 +820,14 @@ jobs:
         run: |
           echo "::notice title=e2e-deps-fallback::Chromium could not start; installing its system libraries"
           cd frontend && bunx playwright install-deps chromium
+      - name: Save Playwright Chromium
+        if: github.event_name == 'push' && github.ref_type == 'branch' && steps.browsers.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.browsers.outputs.cache-primary-key }}
       - name: Run E2E (demo mode)
+        env: {PLAYWRIGHT_READY: '1'}
         run: make test-e2e
       - name: Upload Playwright report
         if: failure()

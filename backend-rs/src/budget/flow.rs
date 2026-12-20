@@ -8,18 +8,17 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::Serialize;
 
-use super::cashflow::is_transfer;
 use super::categories::require;
 use super::cycle::{self, CashflowPeriod};
 use super::params::Params;
-use super::repo::{self, Refs};
+use super::repo::{self, Movement, Refs, Selection};
 use super::{jdec, settings};
 use crate::AppState;
 use crate::auth::Auth;
 use crate::error::AppResult;
 use crate::http::json::Path;
 use crate::ledger::manual_transactions::TransactionResponse;
-use crate::ledger::model::{Account, AssetClass, Category, Transaction};
+use crate::ledger::model::{Account, AssetClass, Category};
 use crate::routes::Routes;
 
 /// Beyond this many expense bands the Sankey tail rolls into one "more" node.
@@ -213,7 +212,7 @@ fn negative(value: Decimal) -> bool {
 }
 
 /// The stem of a Trade Republic external id ending in the suffix (abc_cash -> abc).
-fn trade_republic_stem<'a>(tx: &'a Transaction, suffix: &str) -> Option<&'a str> {
+fn trade_republic_stem<'a>(tx: &'a Movement, suffix: &str) -> Option<&'a str> {
     let id = tx.external_id.as_deref()?;
     if !id.ends_with(suffix) || id.len() == suffix.len() {
         return None;
@@ -223,18 +222,19 @@ fn trade_republic_stem<'a>(tx: &'a Transaction, suffix: &str) -> Option<&'a str>
 
 type PairKey = (String, NaiveDate, Decimal);
 
-/// The Trade Republic cash legs that are not transfers: a mirrored investment leg of the same
-/// trade is not money moving between accounts, so it is left out of the transfer tally.
-fn trade_republic_cash_legs(rows: &[Transaction], refs: &Refs) -> HashMap<PairKey, usize> {
+/// Both legs normally count as transfers and cancel in the external total.
+/// If the member reclassifies the cash leg, exclude its investment mirror
+/// from the transfer tally so the trade is counted only once.
+fn trade_republic_cash_legs(rows: &[Movement], refs: &Refs) -> HashMap<PairKey, usize> {
     let mut legs = HashMap::new();
     for tx in rows {
-        let Some(account) = refs.account(tx) else {
+        let Some(account) = refs.accounts.get(&tx.account_id) else {
             continue;
         };
         let Some(stem) = trade_republic_stem(tx, "_cash") else {
             continue;
         };
-        if is_transfer(refs, tx)
+        if tx.is_transfer(refs)
             || account.provider.as_deref() != Some(TRADE_REPUBLIC)
             || AssetClass::of(account.account_type).tracks_contributions()
         {
@@ -248,7 +248,7 @@ fn trade_republic_cash_legs(rows: &[Transaction], refs: &Refs) -> HashMap<PairKe
 }
 
 fn consume_mirrored_leg(
-    tx: &Transaction,
+    tx: &Movement,
     account: &Account,
     legs: &mut HashMap<PairKey, usize>,
 ) -> bool {
@@ -286,13 +286,11 @@ async fn transfers(
     to: NaiveDate,
     mut cash_legs: HashMap<PairKey, usize>,
 ) -> AppResult<Transfers> {
-    let mut rows = repo::member_transfers_between(&state.db, member_id, from, to).await?;
-    repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
-    let refs = Refs::load(&state.db, &rows).await?;
+    let (rows, refs) = repo::movements(state, member_id, from, to, Selection::Transfers).await?;
     let mut tracked: Vec<(Account, Decimal)> = Vec::new();
     let mut all_legs = Decimal::ZERO;
     for tx in &rows {
-        let Some(account) = refs.account(tx) else {
+        let Some(account) = refs.accounts.get(&tx.account_id) else {
             continue;
         };
         let tracked_account = AssetClass::of(account.account_type).tracks_contributions();
@@ -318,18 +316,16 @@ pub async fn flow(
 ) -> AppResult<CashflowFlowResponse> {
     let day = settings::cycle_start_day(&state.db, member_id).await?;
     let (from, to) = cycle::range(period, today, day);
-    let mut rows = repo::member_between(&state.db, member_id, from, to).await?;
-    repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
-    let refs = Refs::load(&state.db, &rows).await?;
+    let (rows, refs) = repo::movements(state, member_id, from, to, Selection::All).await?;
     let mut income = Tally::default();
     let mut expense = Tally::default();
     let mut total_income = Decimal::ZERO;
     let mut total_expense = Decimal::ZERO;
     for tx in rows
         .iter()
-        .filter(|tx| refs.account(tx).is_some() && !is_transfer(&refs, tx))
+        .filter(|tx| refs.accounts.contains_key(&tx.account_id) && !tx.is_transfer(&refs))
     {
-        let category = refs.category(tx);
+        let category = tx.category(&refs);
         if negative(tx.amount) {
             let magnitude = jdec::negate(tx.amount);
             total_expense += magnitude;
@@ -561,18 +557,19 @@ pub async fn spending_by_category(
 ) -> AppResult<SpendingByCategoryResponse> {
     let day = settings::cycle_start_day(&state.db, member_id).await?;
     let (from, to) = cycle::range(period, today, day);
-    let mut rows = repo::member_between(&state.db, member_id, from, to).await?;
-    repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
-    let refs = Refs::load(&state.db, &rows).await?;
+    let (rows, refs) = repo::movements(state, member_id, from, to, Selection::All).await?;
     let mut expense = Tally::default();
     let mut total = Decimal::ZERO;
     for tx in &rows {
-        if refs.account(tx).is_none() || is_transfer(&refs, tx) || !negative(tx.amount) {
+        if !refs.accounts.contains_key(&tx.account_id)
+            || tx.is_transfer(&refs)
+            || !negative(tx.amount)
+        {
             continue;
         }
         let magnitude = jdec::negate(tx.amount);
         total += magnitude;
-        expense.add(refs.category(tx), magnitude);
+        expense.add(tx.category(&refs), magnitude);
     }
     let mut categories: Vec<CategorySpend> = expense
         .in_java_order()

@@ -1,6 +1,6 @@
 # Feature: Finary Import
 
-> Last updated: 2026-12-10
+> Last updated: 2026-12-20
 
 ## Context
 
@@ -22,7 +22,7 @@ The user exports their Finary data as an xlsx file and uploads it via the API. T
 Authenticates directly with Finary via Clerk (their auth provider) and fetches accounts + transactions through the Finary API.
 
 - **Login checks the credentials**: `POST /api/finary/login` runs the Clerk sign-in (environment, client, sign_ins) before it stores anything. Credentials Clerk refuses answer 422 "Invalid Finary credentials…" and leave no session, so the login form stays on screen with the error. A sign-in that stops at `needs_second_factor` has accepted the password: the credentials are stored and the TOTP is asked at preview time. Clerk is unreachable → 502, nothing stored. Before 2026-12-10 login stored unchecked credentials and reported the session as connected, which hid the login form behind a session that could never sync.
-- **Refused credentials are forgotten**: a Clerk 401, or a 422 whose error code is `form_password_incorrect` or `form_identifier_not_found`, is `Failure::InvalidCredentials`. When a preview or an auto-sync meets it with stored credentials (password changed on Finary, or saved before login checked them), the session is deleted and the 422 is returned; the frontend re-reads `/api/finary/status` and shows the login form again. Any other failure keeps the session. Clerk's 422 codes are read from the error body, which never reaches the message (it can hold auth material).
+- **Refused credentials are forgotten**: on the password step (POST `sign_ins`) only, a Clerk 401, or a 422 whose error code is `form_password_incorrect` or `form_identifier_not_found`, is `Failure::InvalidCredentials`. A 401 on a later step (second factor, session touch, tokens) is about Clerk's sign-in or session: it still answers 422 "Invalid Finary credentials…" but keeps the stored credentials. When a preview or an auto-sync meets it with stored credentials (password changed on Finary, or saved before login checked them), the session is deleted and the 422 is returned; the frontend re-reads `/api/finary/status` and shows the login form again. Any other failure keeps the session. Clerk's 422 codes are read from the error body, which never reaches the message (it can hold auth material).
 - **Authentication**: `FinaryApiClient.authenticate()` performs a 6-step Clerk OAuth flow: GET environment, GET client, POST sign_ins, (optionally POST TOTP), POST session touch, POST tokens. Returns a JWT for API calls.
 - **TOTP/2FA handling**: When Clerk returns `needs_second_factor`, the backend throws `TotpRequiredException` → HTTP 403. The frontend detects 403 on the preview mutation, shows a TOTP input field, then retries with `?totp={code}` as query parameter.
 - **Preview**: `preview(totp)` authenticates, fetches accounts from all 10 portfolio categories **plus the dedicated `/loans` endpoint** (loans are not exposed as a portfolio category), fetches transactions (paginated, 200 per page), caches everything with a `syncToken`, returns previews.
@@ -82,6 +82,32 @@ Possible status values: `OK`, `NEEDS_MAPPING`, `TOTP_REQUIRED`, `NOT_CONNECTED`.
 
 **Frontend:** The "Sync Finary" button in `FinaryTab` calls `POST /api/finary/api-sync/auto`. On `OK` it shows a success toast. On `NEEDS_MAPPING` it falls through to the full preview+mapping wizard. On `TOTP_REQUIRED` it shows the TOTP input and the user retries via the preview endpoint.
 
+### Screens
+
+The Sync page (`FinaryTab`) and the add-account dialog (`FinaryWizard`) draw the same steps from
+`FinaryImportSteps.tsx`, in Astryx:
+
+- **Steps.** An Astryx `Stepper` (Sign-in, Mapping, Result). The dialog hides its own stepper on
+  Finary, so there is one row of steps.
+- **Sign-in.** E-mail and password fields with an eye button beside the password, the `.xlsx` drop
+  zone under an "or". The dialog focuses the e-mail field; the page does not, as the other
+  connectors. The dialog waits for `GET /finary/status` before drawing anything, so the sign-in
+  form never flashes before the Sync button of a signed-in member.
+- **Code.** While Finary waits for a two-step code (the session's `TOTP_REQUIRED`, or a 403 on the
+  preview), the code field and its Validate button take the place of Sync: Validate is the sync,
+  and a second Sync would only be answered with the same request. The page does not focus the field
+  when it opens on that state, so a phone keyboard does not cover the page.
+- **Mapping.** One row per Finary account: its name, the institution, Picsou's name for its type
+  (never Finary's category code) and its number of transactions, then a segmented control Skip /
+  Match / Create. Match opens a picker of Picsou accounts, each with its type and balance on a
+  second line; Create opens name, type, institution, currency and colour. Import pressed while
+  every row is skipped or a row is incomplete (`incompleteMapping`: a match without an account, a
+  new account without a name), which the backend would refuse, imports nothing and says why.
+- **Result.** The four counts in one ink, then the imported accounts with their colour, type in
+  words and balance.
+
+Errors show in the connector error card (`ConnectorErrorCard`) on both screens.
+
 ### Key files
 
 - `backend-rs/src/transfer/finary/` -- XLSX file import (Apache POI parsing, two-phase flow)
@@ -98,6 +124,11 @@ Possible status values: `OK`, `NEEDS_MAPPING`, `TOTP_REQUIRED`, `NOT_CONNECTED`.
 - `backend-rs/src/sync/finary/upstream.rs` -- the shapes of the Finary API responses (loans included)
 - `SyncSessionData.java` -- Cache record for API sync session
 - `backend-rs/src/sync/finary/api.rs` -- Response DTO for `/api/finary/api-sync/auto`
+- `frontend/src/components/sync/FinaryImportSteps.tsx` -- the steps both screens share: stepper, sign-in, code, drop zone, mapping, result
+- `frontend/src/components/shared/FileDropZone.tsx` -- the drop zone with its file button, shared with the HomeBank import
+- `frontend/src/pages/sync/FinaryTab.tsx` -- the Sync page panel: status, auto-sync, disconnect
+- `frontend/src/features/sync/use-finary-import.ts` -- the wizard state both screens drive
+- `frontend/src/features/sync/finary-mappings.ts` -- initial mappings, the targets a row may still take, and when a row is complete
 
 ### Flow
 
@@ -240,6 +271,10 @@ POST /api/finary/api-sync/auto
 - `FinaryAccountHoldingsDtoTest` -- Jackson parse of `display_balance` + nested positions
 - `FinaryApiSyncServiceTest` -- preview and execute agree on the balance with and without a proven EUR display currency (a too-small EUR witness proves nothing), transactions keep their own currency (the account's native one when they omit it, rejected when neither names one), connector-owned accounts keep their id and holdings, shared targets are rejected (upserts included), `autoSync` stays transactional
 - `FinaryPersistenceHelperTest` -- rebuilt history records each day's end-of-day balance, in EUR, and aborts on a missing rate
+- `frontend/src/components/sync/FinaryImportSteps.test.tsx` -- the target picker's balance in its own currency and masked, the type in words, the action control, Import held with its reason
+- `frontend/src/pages/sync/FinaryTab.test.tsx` -- auto-mapped sync through the API endpoint, native currency, a target taken by another row, the password eye, the code in place of Sync without focus
+- `frontend/src/features/sync/finary-mappings.test.ts` -- suggestions, available targets, incomplete rows
+- `frontend/src/components/shared/AddAccountModal.test.tsx` -- the dialog's Finary cases, its wait for the status, one Back during mapping
 - Manual integration testing with real Finary accounts
 
 ## Links

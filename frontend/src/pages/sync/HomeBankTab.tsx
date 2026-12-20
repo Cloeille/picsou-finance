@@ -1,19 +1,31 @@
 import { useRef, useState } from 'react'
-import { NativeSelect } from '@/components/shared/NativeSelect'
 import { useTranslation } from 'react-i18next'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Field } from '@astryxdesign/core/Field'
+import { FieldStatus } from '@astryxdesign/core/FieldStatus'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Icon } from '@astryxdesign/core/Icon'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Selector } from '@astryxdesign/core/Selector'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { ArrowLeft, FileText } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
-import { ACCOUNT_COLORS, ACCOUNT_TYPES, NON_LEDGER_ACCOUNT_TYPES, SUPPORTED_CURRENCIES } from '@/lib/constants'
+import { ACCOUNT_COLORS, ACCOUNT_TYPES, NON_LEDGER_ACCOUNT_TYPES, SUPPORTED_CURRENCIES, accountTypeLabelKey } from '@/lib/constants'
 import { formatDate } from '@/lib/utils'
 import { extractErrorMessage } from '@/lib/errors'
-import { Button } from '@/components/ui/button'
-import { AlertBanner } from '@/components/shared/AlertBanner'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Card, CardContent } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { CheckCircle, CircleNotch, UploadSimple, X } from '@phosphor-icons/react'
+import { FileDropZone } from '@/components/shared/FileDropZone'
 import { useImportHomeBank, usePreviewHomeBank } from '@/features/homebank/hooks'
-import type { HomeBankAccountMapping, HomeBankCategoryMapping, HomeBankCategoryPreview, HomeBankPreviewResponse } from '@/features/homebank/types'
+import type {
+  HomeBankAccountMapping,
+  HomeBankAccountMappingAction,
+  HomeBankAccountPreview,
+  HomeBankCategoryMapping,
+  HomeBankCategoryPreview,
+  HomeBankPreviewResponse,
+} from '@/features/homebank/types'
 import type { AccountType } from '@/types/api'
 
 const allowedAccountTypes = ACCOUNT_TYPES.filter(({ value }) => !NON_LEDGER_ACCOUNT_TYPES.includes(value))
@@ -24,14 +36,29 @@ function isValidCurrencyCode(code: string) {
   return validCurrencyCodes.has(code)
 }
 
+const ACCOUNT_ACTIONS: { value: HomeBankAccountMappingAction; labelKey: string }[] = [
+  { value: 'SKIP', labelKey: 'sync.homebank.skip' },
+  { value: 'MAP_EXISTING', labelKey: 'sync.homebank.mapExisting' },
+  { value: 'CREATE_NEW', labelKey: 'sync.homebank.createNew' },
+]
+
+/** What a new account starts as when the member picks Create: the file's own name and kind. */
+function newAccountFor(account: HomeBankAccountPreview, color?: string): NonNullable<HomeBankAccountMapping['newAccount']> {
+  const type = allowedAccountTypes.some(item => item.value === account.suggestedType) ? account.suggestedType : 'OTHER'
+  return { name: account.name, type, provider: account.institution || undefined, currency: account.currency, color }
+}
+
 export function HomeBankTab() {
   const { t } = useTranslation()
   const money = useMoney()
   const previewMutation = usePreviewHomeBank()
   const importMutation = useImportHomeBank()
-  const fileInputRef = useRef<HTMLInputElement>(null)
   const previewInFlightRef = useRef(false)
   const [file, setFile] = useState<File | null>(null)
+  // Preview and Import are never greyed out for something missing: a press says what, under
+  // the file for the first, over the buttons for the second.
+  const [fileAttempted, setFileAttempted] = useState(false)
+  const [importAttempted, setImportAttempted] = useState(false)
   const [password, setPassword] = useState('')
   const [currency, setCurrency] = useState('')
   const [preview, setPreview] = useState<HomeBankPreviewResponse | null>(null)
@@ -40,12 +67,15 @@ export function HomeBankTab() {
   const [error, setError] = useState<string | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [result, setResult] = useState<Awaited<ReturnType<typeof importMutation.mutateAsync>> | null>(null)
-  const [dragOver, setDragOver] = useState(false)
 
   async function handlePreview() {
     const isQif = file?.name.toLowerCase().endsWith('.qif') ?? false
     const normalizedCurrency = currency.trim().toUpperCase()
-    if (!file || (isQif && !isValidCurrencyCode(normalizedCurrency)) || previewInFlightRef.current || previewMutation.isPending) return
+    if (previewInFlightRef.current || previewMutation.isPending) return
+    if (!file || (isQif && !isValidCurrencyCode(normalizedCurrency))) {
+      setFileAttempted(true)
+      return
+    }
     previewInFlightRef.current = true
     setError(null)
     try {
@@ -59,10 +89,9 @@ export function HomeBankTab() {
       setPassword('')
       setAccountMappings(data.accounts.map((account, index) => {
         const exact = data.existingAccounts.find(item => item.name === account.name && item.currency === account.currency && isLedgerType(item.type))
-        const safeType = allowedAccountTypes.some(item => item.value === account.suggestedType) ? account.suggestedType : 'OTHER'
         return exact
           ? { sourceId: account.sourceId, action: 'MAP_EXISTING', targetAccountId: exact.id }
-          : { sourceId: account.sourceId, action: 'CREATE_NEW', newAccount: { name: account.name, type: safeType, provider: account.institution || undefined, currency: account.currency, color: ACCOUNT_COLORS[index % ACCOUNT_COLORS.length] } }
+          : { sourceId: account.sourceId, action: 'CREATE_NEW', newAccount: newAccountFor(account, ACCOUNT_COLORS[index % ACCOUNT_COLORS.length]) }
       }))
       setCategoryMappings(data.categories.map(category => {
         const parent = data.categories.find(item => item.sourceId === category.parentSourceId)
@@ -85,6 +114,14 @@ export function HomeBankTab() {
 
   function updateAccount(index: number, patch: Partial<HomeBankAccountMapping>) {
     setAccountMappings(current => current.map((mapping, itemIndex) => itemIndex === index ? { ...mapping, ...patch } : mapping))
+  }
+
+  function setAccountAction(index: number, account: HomeBankAccountPreview, action: HomeBankAccountMappingAction) {
+    const mapping = accountMappings[index]
+    if (action === 'SKIP') updateAccount(index, { action, targetAccountId: undefined, newAccount: undefined })
+    else if (action === 'MAP_EXISTING') updateAccount(index, { action, newAccount: undefined })
+    // Back to Create keeps what was typed for this account before, if anything.
+    else updateAccount(index, { action, targetAccountId: undefined, newAccount: mapping.newAccount ?? newAccountFor(account) })
   }
 
   function updateCategory(index: number, patch: Partial<HomeBankCategoryMapping>) {
@@ -116,6 +153,8 @@ export function HomeBankTab() {
 
   function resetWizard() {
     if (previewInFlightRef.current || importMutation.isPending) return
+    setFileAttempted(false)
+    setImportAttempted(false)
     previewMutation.reset()
     importMutation.reset()
     setFile(null)
@@ -127,7 +166,6 @@ export function HomeBankTab() {
     setResult(null)
     setError(null)
     setConfirmOpen(false)
-    if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
   function selectFile(selected: File | undefined) {
@@ -150,53 +188,329 @@ export function HomeBankTab() {
   const mappingsValid = accountMappings.every(mapping => mapping.action === 'SKIP' || (mapping.action === 'MAP_EXISTING' ? mapping.targetAccountId != null : !!mapping.newAccount?.name.trim()))
     && categoryMappings.every(mapping => mapping.action === 'UNCATEGORIZED' || (mapping.action === 'MAP_EXISTING' ? mapping.targetCategoryId != null : !!mapping.name?.trim() && !hasParentKindMismatch(mapping.sourceId)))
 
+  const held = !hasWork || !mappingsValid
+  // The reason shown under the review, most specific first: a flagged category left on Create is
+  // fixed differently from a missing choice.
+  const heldReason = !hasWork
+    ? 'sync.homebank.nothingToImport'
+    : categoryMappings.some(mapping => mapping.action === 'CREATE_NEW' && hasParentKindMismatch(mapping.sourceId))
+      ? 'sync.homebank.kindMismatchPending'
+      : 'sync.homebank.incomplete'
+
   return (
-    <div className="space-y-6">
-      {error && <AlertBanner variant="roomy" role="alert" icon={<X className="size-4 shrink-0" />}>{error}</AlertBanner>}
+    <div className="flex flex-col gap-5">
+      {error && <Banner status="error" role="alert" title={error} />}
 
-      {!preview && !result && <div className="mx-auto max-w-xl space-y-4">
-        <div className={`flex flex-col items-center justify-center gap-4 rounded-xl border-2 border-dashed p-10 text-center ${dragOver ? 'border-primary bg-primary/5' : 'border-muted-foreground/25'}`}
-          onDragOver={event => { event.preventDefault(); setDragOver(true) }} onDragLeave={() => setDragOver(false)}
-          onDrop={event => { event.preventDefault(); setDragOver(false); if (!busy) selectFile(event.dataTransfer.files[0]) }}>
-          <UploadSimple className="size-6 text-muted-foreground" /><div><p className="font-medium">{t('sync.homebank.upload')}</p><p className="mt-1 text-sm text-muted-foreground">{t('sync.homebank.uploadHint')}</p></div>
-          <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={busy}><UploadSimple />{t('sync.homebank.chooseFile')}</Button>
-          <input ref={fileInputRef} aria-label={t('sync.homebank.file')} type="file" accept=".hbk,.hbexport,.qif" className="hidden" disabled={busy} onChange={event => selectFile(event.target.files?.[0])} />
+      {!preview && !result && (
+        <div className="flex flex-col gap-4">
+          <FileDropZone
+            title={t('sync.homebank.upload')}
+            hint={t('sync.homebank.uploadHint')}
+            chooseLabel={t('sync.homebank.chooseFile')}
+            accept=".hbk,.hbexport,.qif"
+            inputLabel={t('sync.homebank.file')}
+            disabled={busy}
+            onFile={selectFile}
+          />
+          {file && (
+            <span className="flex min-w-0 items-center gap-2">
+              <span aria-hidden className="flex shrink-0 text-muted-foreground"><Icon icon={FileText} size="sm" /></span>
+              <Text maxLines={1}>{file.name}</Text>
+            </span>
+          )}
+          {fileAttempted && !file && (
+            <FieldStatus type="error" variant="detached" message={t('sync.fileMissing')} />
+          )}
+          {/* A QIF names no currency, so it is asked for; an iOS backup may be locked by a password. */}
+          {isQif ? (
+            <>
+              <TextInput
+                {...({ maxLength: 3 } as Record<string, unknown>)}
+                id="homebank-currency"
+                label={t('sync.homebank.currency')}
+                isRequired
+                autoComplete="off"
+                autoCapitalize="characters"
+                placeholder={t('sync.homebank.currencyPlaceholder')}
+                value={currency}
+                onChange={(value) => setCurrency(value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3))}
+                status={fileAttempted && !qifCurrencyValid
+                  ? { type: 'error', message: t('sync.homebank.currencyInvalid') }
+                  : undefined}
+              />
+              <Text type="supporting" color="secondary">{t('sync.homebank.qifLimitations')}</Text>
+            </>
+          ) : (
+            <TextInput
+              id="homebank-password"
+              type="password"
+              label={t('sync.homebank.password')}
+              // Only a locked backup has one: Astryx says so beside the label.
+              isOptional
+              autoComplete="new-password"
+              value={password}
+              onChange={setPassword}
+            />
+          )}
+          <Button
+            label={t('sync.homebank.preview')}
+            variant="primary"
+            width="100%"
+            isLoading={previewMutation.isPending}
+            isDisabled={busy}
+            onClick={() => void handlePreview()}
+          />
         </div>
-        {file && <p className="text-sm text-muted-foreground">{file.name}</p>}
-        {isQif ? <><div className="space-y-2"><Label htmlFor="homebank-currency">{t('sync.homebank.currency')}</Label><Input id="homebank-currency" aria-label={t('sync.homebank.currency')} required maxLength={3} autoComplete="off" placeholder={t('sync.homebank.currencyPlaceholder')} value={currency} onChange={event => setCurrency(event.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3))} /></div><p className="rounded-lg bg-muted px-4 py-3 text-sm text-muted-foreground">{t('sync.homebank.qifLimitations')}</p></> : <div className="space-y-2"><Label htmlFor="homebank-password">{t('sync.homebank.password')}</Label><Input id="homebank-password" type="password" autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} /></div>}
-        <Button className="w-full" onClick={handlePreview} disabled={!file || busy || (isQif && !qifCurrencyValid)}>{previewMutation.isPending && <CircleNotch className="size-4 animate-spin" />}{t('sync.homebank.preview')}</Button>
-      </div>}
+      )}
 
-      {preview && !result && <div className="space-y-5">
-        <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between"><p className="text-sm text-muted-foreground">{t('sync.homebank.previewSummary', { accounts: preview.accounts.length, categories: preview.categories.length, transactions: preview.totalTransactions })}</p><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={resetWizard} disabled={busy}>{t('sync.homebank.restart')}</Button><Button onClick={() => setConfirmOpen(true)} disabled={busy || !hasWork || !mappingsValid}>{t('sync.homebank.import')}</Button></div></div>
-        {preview.forecastTransactions > 0 && <p role="status" className="rounded-lg bg-muted px-4 py-3 text-sm">{t('sync.homebank.forecastsSkipped', { count: preview.forecastTransactions })}</p>}
-        <section className="space-y-3"><h3 className="font-semibold">{t('sync.homebank.accounts')}</h3>
-          {preview.accounts.map((account, index) => {
-            const mapping = accountMappings[index]
-            const compatible = preview.existingAccounts.filter(item => item.currency === account.currency && isLedgerType(item.type))
-            return <Card key={account.sourceId} size="sm"><CardContent className="space-y-3 pt-0">
-              <div className="flex items-center justify-between gap-3"><div className="min-w-0"><p className="truncate font-medium">{account.name}</p><p className="text-sm text-muted-foreground">{account.institution} · {account.currency} · {account.transactionCount} {t('sync.homebank.transactions')}</p></div><div className="shrink-0 text-right"><p className="text-sm">{money.amount(account.balance, account.currency)}</p><p className="text-xs text-muted-foreground">{t('common.labelColon', { label: t('sync.homebank.initialBalance') })} {money.amount(account.initialBalance, account.currency)}</p></div></div>
-              <div className="flex flex-wrap gap-2">{(['SKIP', 'MAP_EXISTING', 'CREATE_NEW'] as const).map(action => <Button key={action} size="sm" variant={mapping.action === action ? 'default' : 'outline'} onClick={() => updateAccount(index, action === 'SKIP' ? { action, targetAccountId: undefined, newAccount: undefined } : action === 'MAP_EXISTING' ? { action, newAccount: undefined } : { action, targetAccountId: undefined, newAccount: mapping.newAccount ?? { name: account.name, type: allowedAccountTypes.some(type => type.value === account.suggestedType) ? account.suggestedType : 'OTHER', provider: account.institution || undefined, currency: account.currency } })}>{t(`sync.homebank.${action === 'SKIP' ? 'skip' : action === 'MAP_EXISTING' ? 'mapExisting' : 'createNew'}`)}</Button>)}</div>
-              {mapping.action === 'MAP_EXISTING' && <NativeSelect aria-label={t('sync.homebank.targetAccount', { name: account.name })} className="h-10 w-full rounded-lg border border-input bg-background px-4 text-sm" value={mapping.targetAccountId ?? ''} onChange={event => updateAccount(index, { targetAccountId: event.target.value ? Number(event.target.value) : undefined })}><option value="">{t('sync.homebank.chooseAccount')}</option>{compatible.map(item => <option key={item.id} value={item.id}>{item.name} ({item.currency})</option>)}</NativeSelect>}
-              {mapping.action === 'CREATE_NEW' && mapping.newAccount && <div className="grid gap-3 sm:grid-cols-2"><div className="space-y-1"><Label>{t('sync.homebank.accountName')}</Label><Input value={mapping.newAccount.name} onChange={event => updateAccount(index, { newAccount: { ...mapping.newAccount!, name: event.target.value } })} /></div><div className="space-y-1"><Label>{t('sync.homebank.accountType')}</Label><NativeSelect className="h-10 w-full rounded-lg border border-input bg-background px-4 text-sm" value={mapping.newAccount.type} onChange={event => updateAccount(index, { newAccount: { ...mapping.newAccount!, type: event.target.value as AccountType } })}>{allowedAccountTypes.map(type => <option key={type.value} value={type.value}>{t(type.labelKey)}</option>)}</NativeSelect></div></div>}
-            </CardContent></Card>
-          })}
-        </section>
-        <section className="space-y-3"><h3 className="font-semibold">{t('sync.homebank.categories')}</h3>
-          {preview.categories.map((category, index) => <Card key={category.sourceId} size="sm"><CardContent className="space-y-3 pt-0">
-            <div className="flex items-center justify-between gap-3"><div><p className="font-medium">{category.name}</p><p className="text-sm text-muted-foreground">{t(category.income ? 'sync.homebank.income' : 'sync.homebank.expense')} · {category.transactionCount} {t('sync.homebank.transactions')}</p></div>{categoryMappings[index].action === 'CREATE_NEW' && <Input aria-label={t('sync.homebank.categoryName', { name: category.name })} value={categoryMappings[index].name ?? category.name} onChange={event => updateCategory(index, { name: event.target.value })} />}</div>
-            {hasParentKindMismatch(category.sourceId) && <p role="alert" className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-foreground">{t('sync.homebank.categoryParentKindMismatch', { parent: preview.categories.find(item => item.sourceId === category.parentSourceId)?.name })}</p>}
-            <div className="grid gap-2 sm:grid-cols-2"><NativeSelect aria-label={t('sync.homebank.categoryAction', { name: category.name })} className="h-10 w-full rounded-lg border border-input bg-background px-4 text-sm" value={categoryMappings[index].action} onChange={event => updateCategory(index, { action: event.target.value as HomeBankCategoryMapping['action'], targetCategoryId: undefined, name: event.target.value === 'CREATE_NEW' ? categoryMappings[index].name ?? category.name : undefined })}><option value="CREATE_NEW">{t('sync.homebank.createCategory')}</option><option value="MAP_EXISTING">{t('sync.homebank.mapExistingCategory')}</option><option value="UNCATEGORIZED">{t('sync.homebank.uncategorized')}</option></NativeSelect>
-              {categoryMappings[index].action === 'MAP_EXISTING' && <NativeSelect aria-label={t('sync.homebank.targetCategory', { name: category.name })} className="h-10 w-full rounded-lg border border-input bg-background px-4 text-sm" value={categoryMappings[index].targetCategoryId ?? ''} onChange={event => updateCategory(index, { targetCategoryId: event.target.value ? Number(event.target.value) : undefined })}><option value="">{t('sync.homebank.chooseCategory')}</option>{preview.existingCategories.filter(item => kindAccepts(category, item.kind) && !item.archived).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</NativeSelect>}
-            </div>
-          </CardContent></Card>)}
-        </section>
-        <section className="space-y-3"><h3 className="font-semibold">{t('sync.homebank.sampleTransactions')}</h3>{preview.sampleTransactions.map(transaction => <Card key={transaction.sourceId} size="sm"><CardContent className="grid gap-1 pt-0 sm:grid-cols-[1fr_auto]"><div><p className="font-medium">{transaction.payee || t('sync.homebank.noPayee')}</p>{transaction.notes && <p className="text-sm text-muted-foreground">{transaction.notes}</p>}<p className="text-xs text-muted-foreground">{formatDate(transaction.date)} · {transaction.currency}{transaction.transfer ? ` · ${t('sync.homebank.transfer')}` : ''}</p></div><p className="text-sm sm:text-right">{money.amount(transaction.amount, transaction.currency)}</p></CardContent></Card>)}</section>
-      </div>}
+      {preview && !result && (
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-1">
+            <Text>{t('sync.homebank.summary', { count: preview.totalTransactions })}</Text>
+            {preview.forecastTransactions > 0 && (
+              <p role="status">
+                <Text type="supporting" color="secondary">
+                  {t('sync.homebank.forecastsSkipped', { count: preview.forecastTransactions })}
+                </Text>
+              </p>
+            )}
+          </div>
 
-      {result && <div className="mx-auto max-w-lg space-y-5"><div className="grid grid-cols-2 gap-3">{(['accountsCreated', 'accountsMapped', 'accountsSkipped', 'categoriesCreated', 'transactionsImported', 'transactionsSkipped'] as const).map(key => <div key={key} className="rounded-xl bg-muted/50 p-4 text-center"><p className="text-2xl font-semibold">{result[key]}</p><p className="mt-1 text-sm text-muted-foreground">{t(`sync.homebank.${key}`)}</p></div>)}</div><div className="flex justify-center"><Button onClick={resetWizard}><CheckCircle />{t('sync.homebank.done')}</Button></div></div>}
+          <section aria-labelledby="homebank-accounts" className="flex flex-col gap-3">
+            <Heading level={2} id="homebank-accounts">{t('sync.homebank.accounts')}</Heading>
+            <Text color="secondary">{t('sync.homebank.accountsIntro')}</Text>
+            <ul className="flex flex-col divide-y divide-border">
+              {preview.accounts.map((account, index) => {
+                const mapping = accountMappings[index]
+                const compatible = preview.existingAccounts.filter(item => item.currency === account.currency && isLedgerType(item.type))
+                const actionId = `homebank-action-${index}`
+                return (
+                  <li key={account.sourceId} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        {/* Two lines before the cut: the name is what tells the rows apart. */}
+                        <Text weight="medium" display="block" maxLines={2}>{account.name}</Text>
+                        <Text type="supporting" color="secondary" display="block">
+                          {[account.institution, account.currency, t('sync.homebank.operations', { count: account.transactionCount })]
+                            .filter(Boolean).join(' · ')}
+                        </Text>
+                        {/* Under the name rather than beside the balance, so a phone leaves the
+                            name the width it needs. */}
+                        <Text type="supporting" color="secondary" display="block" hasTabularNumbers>
+                          {t('common.labelColon', { label: t('sync.homebank.initialBalance') })} {money.amount(account.initialBalance, account.currency)}
+                        </Text>
+                      </div>
+                      <Text weight="semibold" hasTabularNumbers className="shrink-0">{money.amount(account.balance, account.currency)}</Text>
+                    </div>
 
-      <ConfirmDialog open={confirmOpen} onOpenChange={setConfirmOpen} title={t('sync.homebank.confirmTitle')} description={t('sync.homebank.confirmDescription')} confirmLabel={t('common.confirm')} onConfirm={executeImport} loading={importMutation.isPending} variant="default" />
+                    <Field
+                      label={t('sync.homebank.accountAction', { name: account.name })}
+                      isLabelHidden
+                      inputID={actionId}
+                      labelID={`${actionId}-label`}
+                      isGroupLabel
+                    >
+                      <SegmentedControl
+                        id={actionId}
+                        label={t('sync.homebank.accountAction', { name: account.name })}
+                        value={mapping.action}
+                        onChange={(value) => setAccountAction(index, account, value as HomeBankAccountMappingAction)}
+                        layout="fill"
+                      >
+                        {ACCOUNT_ACTIONS.map(({ value, labelKey }) => (
+                          <SegmentedControlItem key={value} value={value} label={t(labelKey)} />
+                        ))}
+                      </SegmentedControl>
+                    </Field>
+
+                    {mapping.action === 'MAP_EXISTING' && (
+                      <Selector
+                        id={`homebank-target-${index}`}
+                        label={t('sync.homebank.targetAccount')}
+                        placeholder={t('sync.homebank.chooseAccount')}
+                        options={compatible.map(item => ({
+                          value: String(item.id),
+                          label: item.name,
+                          // On a line of its own: the kind and the balance tell apart two accounts
+                          // of the same name, and a phone would cut a long line.
+                          description: `${t(accountTypeLabelKey(item.type))} · ${money.amount(item.currentBalance, item.currency)}`,
+                        }))}
+                        value={mapping.targetAccountId != null ? String(mapping.targetAccountId) : undefined}
+                        onChange={(value) => updateAccount(index, { targetAccountId: value ? Number(value) : undefined })}
+                        presentation="adaptive"
+                        width="100%"
+                      />
+                    )}
+
+                    {mapping.action === 'CREATE_NEW' && mapping.newAccount && (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <TextInput
+                          id={`homebank-new-name-${index}`}
+                          label={t('sync.homebank.accountName')}
+                          value={mapping.newAccount.name}
+                          onChange={(value) => updateAccount(index, { newAccount: { ...mapping.newAccount!, name: value } })}
+                        />
+                        <Selector
+                          id={`homebank-new-type-${index}`}
+                          label={t('sync.homebank.accountType')}
+                          options={allowedAccountTypes.map(type => ({ value: type.value, label: t(type.labelKey) }))}
+                          value={mapping.newAccount.type}
+                          onChange={(value) => updateAccount(index, { newAccount: { ...mapping.newAccount!, type: value as AccountType } })}
+                          presentation="adaptive"
+                          width="100%"
+                        />
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+
+          <section aria-labelledby="homebank-categories" className="flex flex-col gap-3">
+            <Heading level={2} id="homebank-categories">{t('sync.homebank.categories')}</Heading>
+            <Text color="secondary">{t('sync.homebank.categoriesIntro')}</Text>
+            <ul className="flex flex-col divide-y divide-border">
+              {preview.categories.map((category, index) => {
+                const mapping = categoryMappings[index]
+                return (
+                  <li key={category.sourceId} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <Text weight="medium" display="block" maxLines={2}>{category.name}</Text>
+                      <Text type="supporting" color="secondary" display="block">
+                        {t(category.income ? 'sync.homebank.income' : 'sync.homebank.expense')} · {t('sync.homebank.operations', { count: category.transactionCount })}
+                      </Text>
+                    </div>
+                    {/* Only while the row still says Create: once the member has chosen another
+                        way, the warning has done its job. */}
+                    {mapping.action === 'CREATE_NEW' && hasParentKindMismatch(category.sourceId) && (
+                      <Banner
+                        status="warning"
+                        role="alert"
+                        title={t('sync.homebank.categoryParentKindMismatchTitle')}
+                        description={t('sync.homebank.categoryParentKindMismatch', { parent: preview.categories.find(item => item.sourceId === category.parentSourceId)?.name })}
+                      />
+                    )}
+                    {/* The row names the category: its fields need no visible label of their own. */}
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Selector
+                        id={`homebank-category-action-${index}`}
+                        label={t('sync.homebank.categoryAction', { name: category.name })}
+                        isLabelHidden
+                        options={[
+                          { value: 'CREATE_NEW', label: t('sync.homebank.createCategory') },
+                          { value: 'MAP_EXISTING', label: t('sync.homebank.mapExistingCategory') },
+                          { value: 'UNCATEGORIZED', label: t('sync.homebank.uncategorized') },
+                        ]}
+                        value={mapping.action}
+                        onChange={(value) => updateCategory(index, {
+                          action: value as HomeBankCategoryMapping['action'],
+                          targetCategoryId: undefined,
+                          name: value === 'CREATE_NEW' ? mapping.name ?? category.name : undefined,
+                        })}
+                        presentation="adaptive"
+                        width="100%"
+                      />
+                      {mapping.action === 'CREATE_NEW' && (
+                        <TextInput
+                          id={`homebank-category-name-${index}`}
+                          label={t('sync.homebank.categoryName', { name: category.name })}
+                          isLabelHidden
+                          value={mapping.name ?? category.name}
+                          onChange={(value) => updateCategory(index, { name: value })}
+                        />
+                      )}
+                      {mapping.action === 'MAP_EXISTING' && (
+                        <Selector
+                          id={`homebank-category-target-${index}`}
+                          label={t('sync.homebank.targetCategory', { name: category.name })}
+                          isLabelHidden
+                          placeholder={t('sync.homebank.chooseCategory')}
+                          options={preview.existingCategories
+                            .filter(item => kindAccepts(category, item.kind) && !item.archived)
+                            .map(item => ({ value: String(item.id), label: item.name }))}
+                          value={mapping.targetCategoryId != null ? String(mapping.targetCategoryId) : undefined}
+                          onChange={(value) => updateCategory(index, { targetCategoryId: value ? Number(value) : undefined })}
+                          presentation="adaptive"
+                          width="100%"
+                        />
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+
+          <section aria-labelledby="homebank-samples" className="flex flex-col gap-3">
+            <Heading level={2} id="homebank-samples">{t('sync.homebank.sampleTransactions')}</Heading>
+            <ul className="flex flex-col divide-y divide-border">
+              {preview.sampleTransactions.map(transaction => (
+                <li key={transaction.sourceId} className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                  <div className="min-w-0">
+                    <Text weight="medium" display="block">{transaction.payee || t('sync.homebank.noPayee')}</Text>
+                    {transaction.notes && <Text type="supporting" color="secondary" display="block">{transaction.notes}</Text>}
+                    <Text type="supporting" color="secondary" display="block">
+                      {formatDate(transaction.date)} · {transaction.currency}{transaction.transfer ? ` · ${t('sync.homebank.transfer')}` : ''}
+                    </Text>
+                  </div>
+                  <Text hasTabularNumbers className="shrink-0">{money.amount(transaction.amount, transaction.currency)}</Text>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          {/* What holds the import back, said once Import is pressed, where the member looks. */}
+          {importAttempted && held && <FieldStatus type="error" variant="detached" message={t(heldReason)} />}
+
+          {/* After the review, where it ends, as the Finary import. */}
+          <div className="flex justify-between gap-2">
+            <Button
+              label={t('sync.homebank.restart')}
+              icon={<Icon icon={ArrowLeft} />}
+              variant="secondary"
+              isDisabled={busy}
+              onClick={resetWizard}
+            />
+            <Button
+              label={t('sync.homebank.import')}
+              variant="primary"
+              isDisabled={busy}
+              onClick={() => (held ? setImportAttempted(true) : setConfirmOpen(true))}
+            />
+          </div>
+        </div>
+      )}
+
+      {result && (
+        <div className="flex flex-col gap-5">
+          {/* Counts, not money: one ink for all, the labels say which is which. Rows rather than
+              tiles, so a label that wraps on a phone never pushes its number out of line. */}
+          <dl className="flex flex-col divide-y divide-border">
+            {(['accountsCreated', 'accountsMapped', 'accountsSkipped', 'categoriesCreated', 'transactionsImported', 'transactionsSkipped'] as const).map(key => (
+              <div key={key} className="flex items-baseline justify-between gap-3 py-2 first:pt-0">
+                <dt><Text color="secondary">{t(`sync.homebank.${key}`)}</Text></dt>
+                <dd><Text weight="semibold" hasTabularNumbers>{result[key]}</Text></dd>
+              </div>
+            ))}
+          </dl>
+          <div>
+            <Button label={t('sync.homebank.done')} variant="primary" onClick={resetWizard} />
+          </div>
+        </div>
+      )}
+
+      {/* The button names what it does, as the one that opened the dialog. */}
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={t('sync.homebank.confirmTitle')}
+        description={t('sync.homebank.confirmDescription')}
+        confirmLabel={t('sync.homebank.import')}
+        onConfirm={executeImport}
+        loading={importMutation.isPending}
+        variant="default"
+      />
     </div>
   )
 }

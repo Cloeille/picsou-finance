@@ -27,6 +27,14 @@ never guessed.
    table (bank `BNP`, `brand` carried in the jar). No password, key position, SMS code or customer number is
    stored. A session that expires is renewed by a new login; there is no unattended re-login.
 
+When `/accounts` returns a new cookie jar, Picsou stores it before it checks
+the accounts. Once the bank confirms the member is signed in, the adapter
+captures changed cookies before loading the accounts. A later collection
+failure can return those cookies and the error code together. The original
+brand, landing host and cookie scope must match. A failed login check,
+expired session or blocked browser request cannot renew the session.
+The bank's idle timeout still applies to both BNP Paribas and Hello bank!.
+
 One attempt only: a refused password is never retried, because a wrong attempt counts against the bank's
 lock-out limit.
 
@@ -38,7 +46,7 @@ lock-out limit.
 | `BnpAdapter` | Typed client of the sidecar; maps sidecar HTTP errors to `SidecarErrorCode`. |
 | `BnpSyncService` | `SidecarSyncTemplate` job: queued -> running -> success/failed, startup recovery, IBAN adoption, balance and transaction import, fail-closed rules. |
 | `BnpController` | `/api/bnp/{auth/initiate,auth/keypad,auth/complete,sync,status,session}`, per-IP rate limits (3 logins / 15 min, 5 keypad steps / 15 min, 10 SMS codes / 15 min; each in its own bucket, so a spent keypad budget never refuses a code the bank already sent). |
-| Frontend | `BnpPanel` (Sync tab and Add account), keypad pop-up with ten key buttons, approval/code panel, `BnpTab`. |
+| Frontend | `BnpPanel` (Sync tab and Add account): brand choice, the keypad's ten key buttons in place of the form (`ConnectorKeypad`), approval/code step, `BnpTab`. |
 | Migration `V150` | Adds `BNP` and its error codes to the two CHECK constraints of `sidecar_session`, rebuilt from V149 (Banque Populaire and Trade Republic kept). |
 
 Security properties: strict host policy checked on every request and on every redirect hop (see
@@ -182,21 +190,28 @@ title as a length, form ids and field names and types, a few element ids. Names 
   Enable Banking links deduplicate overlapping rows without duplicating them.
 - An incomplete snapshot (`snapshotComplete: false`) fails the whole sync and keeps the previous data:
   nothing is imported and nothing is closed.
-- On a complete snapshot, an imported account (`bnp_` external id, same provider: BNP Paribas and Hello
+- On a complete snapshot, an imported account (`bnp_` external id, same bank: BNP Paribas and Hello
   bank! never close each other's) that the bank no longer lists is closed at zero: balance and cash set to
   0, holdings deleted, a zero balance snapshot written. It is not soft-deleted, which would read as removed
-  by the member and block an account that reopens. A manual account, an Enable Banking link without the
+  by the member and block an account that reopens. A manual account (only while the bank no longer lists
+  it: a listed one is synced again and stops being manual), an Enable Banking link without the
   `bnp_` id, an account already at zero, and a product listed as unsupported (still held, only not read)
   are left as they were; so is everything when the unsupported list hit its 100-entry cap, as it may then
   hide a product. A closed loan is dropped by the sidecar (the bank sends only nulls), so it is closed at
   zero too.
-- Two known limits of these rules:
+- The provider is the only record of an account's bank, so editing a synced `bnp_` account keeps it,
+  unless the edit converts the account to an SCPI or a peer loan. The edit form still offers the field
+  and the change is dropped without a message.
+- Three known limits of these rules:
   - The account id comes from the IBAN when the RIB list gives one, and from the masked number otherwise.
     An account whose IBAN appears or disappears between two syncs therefore gets a new id: it is imported
     as a new account and the old one is closed at zero. Net worth stays right, the history is split. A
     field that stays the same across sessions has not been verified yet.
   - Closing is per provider, so reconnecting under the other brand leaves the first brand's accounts at
     their last balance. Delete them by hand.
+  - An account given another provider before edits kept it, and no longer listed, is not found. Set its
+    provider back to the bank's name and the next complete sync closes it. One labelled with the other
+    bank's name cannot be set back: delete it by hand.
 
 ## Operating it
 

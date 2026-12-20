@@ -41,6 +41,53 @@ function sourceOf(relPath: string): string {
   return found
 }
 
+const NEUTRAL_PALETTE_RX =
+  /\b(?:text|bg|border|ring|divide|fill|stroke|from|via|to|outline|placeholder|decoration|accent|caret)(?:-(?:[trblxyse]|offset|inset))?-(?:gray|slate|zinc|neutral|stone)-\d/
+
+const RAW_ERROR_RX =
+  /\b(?:err|error|e)\??\.message\b(?![\w(])|\(\s*(?:err|error|e)\s+as\s+[^()]*(?:\([^()]*\)[^()]*)*\)!?\??\.message\b(?![\w(])|\bresponse\??\.data\??\.detail\b/
+
+const RE_PILLED_RX = /\brounded-(?:full|xl|2xl|3xl)\b/
+
+/**
+ * The className values of every `<Tag ...>` opening element, scanned instead of matched with a
+ * regex: a `>` inside an attribute expression (`onClick={() => go()}`) does not end the element,
+ * and an element nested in an attribute (`icon={<X className="..." />}`) is not the tag's own.
+ */
+function jsxClassNames(source: string, tags: readonly string[]): Array<{ index: number; value: string }> {
+  const found: Array<{ index: number; value: string }> = []
+  // Comments render nothing: blank them (same length, newlines kept) so a commented-out element is never scanned.
+  const content = source.replace(/\/\*[\s\S]*?\*\/|(?<=^|\s)\/\/[^\n]*/g, (comment) => comment.replace(/[^\n]/g, ' '))
+  const opening = new RegExp(`<(?:${tags.join('|')})\\b`, 'g')
+  const skipQuoted = (from: number): number => {
+    const quote = content[from]
+    let i = from + 1
+    while (i < content.length && content[i] !== quote) i += content[i] === '\\' ? 2 : 1
+    return i
+  }
+  const skipBraces = (from: number): number => {
+    let depth = 0
+    for (let i = from; i < content.length; i++) {
+      const ch = content[i]
+      if (ch === '"' || ch === "'" || ch === '`') i = skipQuoted(i)
+      else if (ch === '{') depth++
+      else if (ch === '}' && --depth === 0) return i
+    }
+    return content.length
+  }
+  for (const start of content.matchAll(opening)) {
+    for (let i = start.index + start[0].length; i < content.length; i++) {
+      const ch = content[i]
+      if (ch === '>') break
+      if (ch !== '"' && ch !== "'" && ch !== '{') continue
+      const end = ch === '{' ? skipBraces(i) : skipQuoted(i)
+      if (/(?<![-:.])\b\w*[cC]lassName\s*=\s*$/.test(content.slice(start.index, i))) found.push({ index: start.index, value: content.slice(i, end + 1) })
+      i = end
+    }
+  }
+  return found
+}
+
 /**
  * Blocking UI & copy guardrails enforced in CI (`make test-frontend`).
  * Every rule below mirrors CONTRIBUTING.md ("UI, Design & Copy Standards") and DESIGN.md
@@ -48,14 +95,14 @@ function sourceOf(relPath: string): string {
  * z-index stacking, color restraint, or French copy standards.
  */
 describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () => {
-  it('bundles exactly Libre Franklin for headings and DM Sans for everything else with no remote fonts', () => {
+  it('bundles exactly Libre Franklin for headings and figures and Hubot Sans for text with no remote fonts', () => {
     const fontsourceImports = [...indexCss.matchAll(/@import\s+["'](@fontsource[^"']+)["']/g)]
       .map((m) => m[1])
       .sort()
     expect(
       fontsourceImports,
-      'Picsou bundles exactly two font families: DM Sans and Libre Franklin (see DESIGN.md §3)',
-    ).toEqual(['@fontsource-variable/dm-sans', '@fontsource-variable/libre-franklin'])
+      'Picsou bundles exactly two font families: Hubot Sans and Libre Franklin (see DESIGN.md §3)',
+    ).toEqual(['@fontsource-variable/hubot-sans', '@fontsource-variable/libre-franklin'])
 
     const pkg = JSON.parse(frontendPackageJson) as {
       dependencies?: Record<string, string>
@@ -66,11 +113,11 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       .sort()
     expect(
       fontsourceDeps,
-      'frontend/package.json must list only @fontsource-variable/dm-sans and @fontsource-variable/libre-franklin',
-    ).toEqual(['@fontsource-variable/dm-sans', '@fontsource-variable/libre-franklin'])
+      'frontend/package.json must list only @fontsource-variable/hubot-sans and @fontsource-variable/libre-franklin',
+    ).toEqual(['@fontsource-variable/hubot-sans', '@fontsource-variable/libre-franklin'])
 
-    expect(indexCss, '--font-sans must stay set to DM Sans Variable').toMatch(
-      /--font-sans:\s*'DM Sans Variable',\s*sans-serif;/,
+    expect(indexCss, '--font-sans must stay the Picsou Text composite, then Hubot Sans Variable').toMatch(
+      /--font-sans:\s*'Picsou Text',\s*'Hubot Sans Variable',\s*sans-serif;/,
     )
     expect(indexCss, '--font-heading must stay set to Libre Franklin Variable').toMatch(
       /--font-heading:\s*'Libre Franklin Variable',\s*sans-serif;/,
@@ -94,8 +141,25 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     expect(sourceOf('components/ui/dialog.tsx'), 'DialogTitle must carry font-heading').toContain('font-heading')
     expect(sourceOf('components/ui/sheet.tsx'), 'SheetTitle must carry font-heading').toContain('font-heading')
 
-    expect(indexCss, 'Do not declare ad-hoc @font-face rules in index.css').not.toContain('@font-face')
-    const rawFontFamilies = [...indexCss.matchAll(/font-family:\s*([^;]+);/g)].map((m) => m[1].trim())
+    // The only @font-face rules are the two halves of "Picsou Text", each pointing at a file the
+    // @fontsource packages above already bundle: Hubot Sans letters, Libre Franklin figures.
+    const fontFaces = [...indexCss.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((m) => m[1])
+    expect(fontFaces, 'index.css declares exactly the two Picsou Text @font-face rules').toHaveLength(2)
+    for (const face of fontFaces) {
+      expect(face, 'an @font-face in index.css may only build Picsou Text').toMatch(/font-family:\s*'Picsou Text';/)
+      expect(face, 'Picsou Text only reuses the bundled @fontsource files').toMatch(
+        /src:\s*url\('\.\.\/node_modules\/@fontsource-variable\/(?:hubot-sans|libre-franklin)\/files\/[\w-]+\.woff2'\)/,
+      )
+    }
+    expect(fontFaces[0], 'Picsou Text letters come from Hubot Sans').toContain('hubot-sans-latin-wght-normal.woff2')
+    expect(fontFaces[1], 'Picsou Text figures come from Libre Franklin, declared last so they win').toContain(
+      'libre-franklin-latin-wght-normal.woff2',
+    )
+    expect(fontFaces[1], 'Picsou Text takes only figures, %, +, minus and € from Libre Franklin').toMatch(
+      /unicode-range:\s*U\+0030-0039, U\+0025, U\+002B, U\+2212, U\+20AC;/,
+    )
+    const cssOutsideFontFaces = indexCss.replace(/@font-face\s*\{[^}]*\}/g, '')
+    const rawFontFamilies = [...cssOutsideFontFaces.matchAll(/font-family:\s*([^;]+);/g)].map((m) => m[1].trim())
     for (const family of rawFontFamilies) {
       expect(
         ['var(--font-sans)', 'var(--font-heading)'].includes(family),
@@ -126,7 +190,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       ).not.toMatch(forbiddenFontClassRx)
     }
 
-    expect(desktopSplashCss, 'desktop/ui/style.css body must use DM Sans Variable').toContain('"DM Sans Variable"')
+    expect(desktopSplashCss, 'desktop/ui/style.css body must use Hubot Sans Variable').toContain('"Hubot Sans Variable"')
     expect(desktopSplashCss, 'desktop/ui/style.css h1 must use Libre Franklin Variable').toContain(
       '"Libre Franklin Variable"',
     )
@@ -176,7 +240,6 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
 
   it('forbids yellow/amber/orange/violet/purple Tailwind chrome classes outside the narrow semantic status dots', () => {
     const allowlist = new Set([
-      'components/loan/LoanMonthlyBreakdownCard.tsx',
       'components/shared/PriceFreshnessDot.tsx',
       'pages/setup/SetupStepAdmin.tsx',
     ])
@@ -652,6 +715,26 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     ).toEqual([])
   })
 
+  it('leaves the focus of an Astryx text field to the field itself', () => {
+    // The halo of the global :focus-visible rule outlives Astryx's own `outline: none` and draws a
+    // second box inside every Astryx TextInput and Selector search row.
+    expect(
+      indexCss.replace(/\s+/g, ' '),
+      'index.css must drop the global focus halo on text fields inside Astryx components',
+    ).toMatch(
+      /:where\(\[class\*="astryx-"\]\) :where\(input:not\(\[type="checkbox"\], \[type="radio"\]\), textarea\):focus-visible \{ box-shadow: none; \}/,
+    )
+  })
+
+  it('leaves the focus of an Astryx focus owner to the wrapper that rings it', () => {
+    // A Selector's button, a ListItem's invisible button and a clickable card carry the attribute;
+    // the global halo drew a second box inside the ring Astryx already draws around them.
+    expect(
+      indexCss.replace(/\s+/g, ' '),
+      'index.css must drop the global focus halo on the controls Astryx wrappers ring',
+    ).toMatch(/\[data-astryx-focus-owner=""\]:focus-visible \{ box-shadow: none; \}/)
+  })
+
   it('keeps the centralized :focus-visible outline intact on interactive primitives and custom controls', () => {
     expect(indexCss, 'index.css must keep the centralized :focus-visible outline').toMatch(
       /:where\([^)]+(?:\([^)]*\))*[^)]*\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ring\);[^}]*outline-offset:\s*2px;/,
@@ -843,5 +926,89 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       violations,
       'Avoid mix-blend-* utilities on repeating UI elements such as Avatar: they force GPU backdrop readbacks during scroll.',
     ).toEqual([])
+  })
+
+  it('forbids raw neutral palette classes (gray, slate, zinc, neutral, stone): they bypass the theme tokens and dark mode', () => {
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      for (const [idx, line] of content.split('\n').entries()) {
+        if (NEUTRAL_PALETTE_RX.test(line)) violations.push(`${file}:${idx + 1}: ${line.trim().slice(0, 100)}`)
+      }
+    }
+    expect(violations, 'Use semantic tokens (text-foreground, text-muted-foreground, bg-muted, border-border).').toEqual([])
+  })
+
+  it('never re-pills a text control: no rounded-full/xl/2xl/3xl className on the shadcn control primitives', () => {
+    // Tiles that are Buttons by role but cards by shape.
+    const allowlist = new Set(['components/shared/AddAccountModal.tsx'])
+    const tags = ['Button', 'TabsTrigger', 'TabsList', 'DropdownMenuItem', 'DropdownMenuContent', 'SelectTrigger', 'SelectContent', 'Input', 'Toggle', 'ToggleGroupItem']
+    const violations: string[] = []
+    for (const [file, content] of tsxEntries) {
+      if (file.startsWith('components/ui/') || allowlist.has(file)) continue
+      for (const { index, value } of jsxClassNames(content, tags)) {
+        if (RE_PILLED_RX.test(value)) violations.push(`${file}:${content.slice(0, index).split('\n').length}`)
+      }
+    }
+    expect(
+      violations,
+      'tailwind-merge keeps the last radius class, so a className overrides the primitive. Shape comes from --radius (docs/features/ui-control-shape-system.md).',
+    ).toEqual([])
+  })
+
+  it('never shows err.message or response.data.detail in pages and components: use formatApiError(err, t)', () => {
+    const violations: string[] = []
+    for (const [file, content] of tsxEntries) {
+      if (!/^(pages|components)\//.test(file) || file.startsWith('components/ui/')) continue
+      for (const [idx, line] of content.split('\n').entries()) {
+        if (RAW_ERROR_RX.test(line) && !/\be\.rowNumber\b/.test(line)) violations.push(`${file}:${idx + 1}: ${line.trim().slice(0, 100)}`)
+      }
+    }
+    expect(
+      violations,
+      'Axios err.message is "Request failed with status code N" and detail can leak backend internals (docs/conventions/error-handling.md).',
+    ).toEqual([])
+  })
+
+  it('matches what the guardrails are meant to catch, and accepts what they allow', () => {
+    for (const bad of ['border-t-gray-200', 'ring-offset-gray-200', 'border-x-slate-300', 'hover:ring-offset-zinc-100', 'text-gray-500', 'divide-neutral-200']) {
+      expect(NEUTRAL_PALETTE_RX.test(`className="${bad}"`), bad).toBe(true)
+    }
+    for (const ok of ['border-t-border', 'ring-offset-background', 'border-border', 'text-muted-foreground', 'bg-muted']) {
+      expect(NEUTRAL_PALETTE_RX.test(`className="${ok}"`), ok).toBe(false)
+    }
+
+    const pilled = (source: string) => jsxClassNames(source, ['Button', 'Input']).some(({ value }) => RE_PILLED_RX.test(value))
+    expect(pilled('<Button className="rounded-full">x</Button>')).toBe(true)
+    expect(pilled('<Button onClick={() => go()} className="rounded-full">x</Button>')).toBe(true)
+    expect(pilled('<Button onClick={() => { if (a > b) go() }} className={cn("p-2", on && "rounded-2xl")}>x</Button>')).toBe(true)
+    expect(pilled('<Input\n  onChange={(e) => set(e.target.value)}\n  className="rounded-xl"\n/>')).toBe(true)
+    expect(pilled('<Button onClick={() => go()} className="rounded-md">x</Button>')).toBe(false)
+    expect(pilled('<Button onClick={() => go()}>x</Button><div className="rounded-full" />')).toBe(false)
+    expect(pilled('<Button icon={<Dot className="rounded-full" />} className="p-2">x</Button>')).toBe(false)
+    expect(pilled('<Button title="a > b" className="rounded-3xl">x</Button>')).toBe(true)
+    expect(pilled('<Button className = "rounded-full">x</Button>')).toBe(true)
+    expect(pilled('<Button className =\n  {cn("p-2", "rounded-xl")}>x</Button>')).toBe(true)
+    expect(pilled('<Button data-className = "rounded-full" className="rounded-md" />')).toBe(false)
+    expect(pilled('<Button data-className="rounded-md" className="rounded-full" />')).toBe(true)
+    expect(pilled('<Button aria-className="rounded-full" className="rounded-md" />')).toBe(false)
+    expect(pilled('{/* <Button className = "rounded-full" /> */}')).toBe(false)
+    expect(pilled('{/*\n  <Button className="rounded-full" />\n*/}<Button className="rounded-md" />')).toBe(false)
+    expect(pilled('// <Button className="rounded-full" />\nconst a = 1')).toBe(false)
+    expect(pilled('{/* note */}<Button className="rounded-full" />')).toBe(true)
+    expect(pilled('<a href="https://x.test/p"></a><Button className="rounded-full" />')).toBe(true)
+
+    for (const bad of [
+      'toast.error(err.message)',
+      'toast.error((err as Error).message)',
+      'toast.error((error as { message: string }).message)',
+      'toast.error((e as unknown as Error)?.message)',
+      'toast.error((err as Error)!.message)',
+      'setError(error.response?.data?.detail)',
+    ]) {
+      expect(RAW_ERROR_RX.test(bad), bad).toBe(true)
+    }
+    for (const ok of ['toast.error(formatApiError(err, t))', 'log((err as Error).messageId)', 'toast.error(t(\'x\', { message }))']) {
+      expect(RAW_ERROR_RX.test(ok), ok).toBe(false)
+    }
   })
 })

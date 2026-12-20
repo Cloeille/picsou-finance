@@ -19,7 +19,7 @@ use super::csv;
 use crate::AppState;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
-    JobResult, SessionView, SidecarSession, SidecarSyncStatus, SyncJob, SyncStrategy, SyncTemplate,
+    JobResult, SidecarSession, SidecarSyncStatus, SyncJob, SyncStrategy, SyncTemplate,
 };
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
@@ -35,7 +35,6 @@ use crate::ledger::{holdings, members, transactions};
 
 const BANK: SidecarBank = SidecarBank::TradeRepublic;
 pub const PROVIDER: &str = "Trade Republic";
-const SOURCE: &str = "trade-republic";
 const FIRST_IMPORT_YEARS: u32 = 3;
 const OVERLAP_DAYS: u64 = 14;
 /// The longest window tr-auth's /transactions accepts (EXPORT_MAX_DAYS there).
@@ -55,6 +54,7 @@ pub struct SessionStatusResponse {
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     pub masked_phone: Option<String>,
 }
@@ -66,19 +66,10 @@ impl SessionStatusResponse {
             sync_status: SidecarSyncStatus::Idle,
             last_sync_started_at: None,
             last_sync_completed_at: None,
+            last_successful_sync_at: None,
             last_sync_error: None,
             masked_phone: None,
         }
-    }
-}
-
-impl SessionView for SessionStatusResponse {
-    fn is_active(&self) -> bool {
-        self.is_active
-    }
-
-    fn last_sync_error(&self) -> Option<SidecarErrorCode> {
-        self.last_sync_error
     }
 }
 
@@ -424,11 +415,7 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {
 
 /// The daily scheduler's entry (track T8).
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(member_id, SOURCE, get_status(state, member_id), || async {
-            queue_sync(state, member_id).await.map(|_| ())
-        })
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 fn to_status(state: &AppState, session: &SidecarSession) -> SessionStatusResponse {
@@ -437,6 +424,7 @@ fn to_status(state: &AppState, session: &SidecarSession) -> SessionStatusRespons
         sync_status: session.sync_status,
         last_sync_started_at: session.last_sync_started_at,
         last_sync_completed_at: session.last_sync_completed_at,
+        last_successful_sync_at: session.last_successful_sync_at,
         last_sync_error: session.last_sync_error,
         masked_phone: mask_phone(phone_of(state, session).as_deref()),
     }
@@ -674,7 +662,8 @@ async fn zero_legacy_duplicate_pea_accounts(
     synced_at: DateTime<Utc>,
 ) -> AppResult<()> {
     let candidates =
-        accounts::find_all_by_member_and_provider(&mut *conn, member_id, PROVIDER).await?;
+        accounts::find_all_by_member_and_external_id_prefix(&mut *conn, member_id, "tr_pea_")
+            .await?;
     let ctx = SnapshotContext {
         prices: &*state.ledger.prices,
         today: state.clock.today(),

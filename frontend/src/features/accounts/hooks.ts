@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useBudgetSettings } from '@/features/budget/hooks'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryKey } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { accountsApi, realEstateApi } from './api'
-import type { AccountRequest, Account, DebtRequest, HoldingResponse, OwnershipRequest, RealEstateMetadataRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
+import type { AccountRequest, Account, CrowdfundingLoan, DebtRequest, HoldingResponse, OwnershipRequest, RealEstateMetadataRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
 import { euroFundLabelKey, hasSyncedEuroFund } from './euro-fund'
-import { HOLDINGS_CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
+import { HOLDING_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
 
 export interface HoldingWithAccount extends HoldingResponse {
   accountName: string
@@ -24,17 +24,12 @@ export interface PortfolioLine {
   isin?: string | null
   /** Cash-only rows have a balance but no tradable unit-price detail view. */
   isCash?: boolean
-  /** The holding's mark, as in `HoldingResponse`. Absent on the aggregated cash row. */
+  /** The holding's mark, as in `HoldingResponse`. Absent on a euro fund. */
   logoUrl?: string | null
   logoUrlDark?: string | null
   quantity: number
-  /**
-   * Needed to classify the line: the write is authorised by the account it was reached through.
-   * Null on the aggregated cash row, which spans several accounts and belongs to no one of them.
-   */
-  accountId: number | null
-  /** Source accounts represented by an aggregate row whose singular accountId is null. */
-  accountIds?: number[]
+  /** Needed to classify the line: the write is authorised by the account it was reached through. */
+  accountId: number
   accountName: string
   accountType: Account['type']
   accountColor: string
@@ -136,12 +131,6 @@ function holdingsValueChanged(previous: HoldingResponse[], current: HoldingRespo
   })
 }
 
-function sameAccountIds(previous: number[] | undefined, current: number[] | undefined): boolean {
-  const left = previous ?? []
-  const right = current ?? []
-  return left.length === right.length && left.every(id => right.includes(id))
-}
-
 function portfolioValueChangedAccountIds(previous: PortfolioLine[], current: PortfolioLine[]): number[] {
   const previousById = new Map(previous.map(line => [line.id, line]))
   const currentById = new Map(current.map(line => [line.id, line]))
@@ -156,13 +145,10 @@ function portfolioValueChangedAccountIds(previous: PortfolioLine[], current: Por
       && currentLine
       && Object.is(previousLine.valueEur, currentLine.valueEur)
       && previousLine.accountId === currentLine.accountId
-      && sameAccountIds(previousLine.accountIds, currentLine.accountIds)
     ) continue
 
     for (const line of [previousLine, currentLine]) {
-      if (!line) continue
-      if (line.accountId !== null) affectedAccountIds.add(line.accountId)
-      for (const accountId of line.accountIds ?? []) affectedAccountIds.add(accountId)
+      if (line) affectedAccountIds.add(line.accountId)
     }
   }
 
@@ -310,36 +296,6 @@ export function usePortfolio() {
           priceStale: false,
         }
       })
-
-      // Cash accounts — aggregate into a single "Euros" line. Only bank and savings types:
-      // debts, property and SCPI are not cash. A pocket whose wallet is in the same cash list
-      // is left out, because the wallet's balance already carries it.
-      const cashTyped = accounts.filter(a => HOLDINGS_CASH_ACCOUNT_TYPES.includes(a.type))
-      const cashIds = new Set(cashTyped.map(a => a.id))
-      const cashAccounts = cashTyped.filter(
-        a => a.parentAccountId == null || !cashIds.has(a.parentAccountId),
-      )
-      if (cashAccounts.length > 0) {
-        enriched.push({
-          id: 'cash-aggregated',
-          name: 'Euros',
-          ticker: 'EUR',
-          isCash: true,
-          quantity: 0,
-          accountId: null,
-          accountIds: cashAccounts.map(a => a.id),
-          accountName: cashAccounts.map(a => a.name).join(', '),
-          accountType: cashAccounts[0].type,
-          accountColor: '#22c55e',
-          valueEur: cashAccounts.reduce((sum, a) => sum + a.currentBalanceEur, 0),
-          costBasisEur: null,
-          averageBuyIn: null,
-          quoteCurrency: 'EUR',
-          pnlEur: null,
-          pnlPercent: null,
-          priceUpdatedAt: null,
-        })
-      }
 
       return enriched
     },
@@ -737,15 +693,6 @@ export function useRealEstateSummary(enabled: boolean = true) {
   })
 }
 
-export function usePropertyValuations(accountId: number, enabled: boolean = true) {
-  return useQuery({
-    queryKey: ['real-estate', accountId, 'valuations'],
-    queryFn: () => realEstateApi.valuations(accountId),
-    staleTime: QUERY_STALE_TIMES.realEstate,
-    enabled: enabled && isValidAccountId(accountId),
-  })
-}
-
 /**
  * Triggers a fresh estimate.
  *
@@ -853,6 +800,75 @@ export function useExecuteImport(accountId: number) {
   })
 }
 
+/** The loans of a crowdfunding account, running and finished; empty for an account with none. */
+export function useCrowdfundingLoans(accountId: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'loans'],
+    queryFn: () => accountsApi.crowdfundingLoans(accountId),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    // A failed read falls back to the generic lines at once rather than after three retries.
+    retry: false,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
+/** One loan of a crowdfunding account with its whole schedule; idle until a loan is chosen. */
+export function useCrowdfundingLoan(accountId: number, loanId: number | null) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'loans', loanId],
+    queryFn: () => accountsApi.crowdfundingLoan(accountId, loanId as number),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    // As the loans list: a failed read says so at once rather than after three retries.
+    retry: false,
+    enabled: isValidAccountId(accountId) && loanId != null,
+  })
+}
+
+/** The instalments of a crowdfunding account due within `months`, the late loans' overdue ones included. */
+export function useUpcomingInstalments(accountId: number, months: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'instalments', 'upcoming', months],
+    queryFn: () => accountsApi.upcomingInstalments(accountId, months),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
+/** What a crowdfunding account's loans paid back, month by month: the months with a payment only. */
+export function useLoanRepayments(accountId: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'loans', 'repayments'],
+    queryFn: () => accountsApi.loanRepayments(accountId),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    retry: false,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
+/**
+ * The loans of several crowdfunding accounts, one request per account on the same cache as
+ * `useCrowdfundingLoans`, by account id. An account still loading or that failed is absent.
+ */
+export function useCrowdfundingLoansByAccount(accountIds: number[]): Map<number, CrowdfundingLoan[]> {
+  const data = useQueries({
+    queries: accountIds.map(id => ({
+      queryKey: ['accounts', id, 'loans'],
+      queryFn: () => accountsApi.crowdfundingLoans(id),
+      staleTime: QUERY_STALE_TIMES.accountDetail,
+      retry: false,
+    })),
+    combine: loansData,
+  })
+  // A stable map while nothing changed, so the rows that read it keep their memo.
+  return useMemo(() => new Map(data.flatMap((loans, i) =>
+    Array.isArray(loans) ? [[accountIds[i], loans] as const] : [])), [data, accountIds])
+}
+
+/** Module scope: a stable `combine` keeps its result's identity while the data stays the same. */
+function loansData(results: { data?: CrowdfundingLoan[] }[]): (CrowdfundingLoan[] | undefined)[] {
+  return results.map(result => result.data)
+}
+
 export function useRealizedPnl(accountId: number, enabled = true) {
   return useQuery({
     queryKey: ['accounts', accountId, 'realized-pnl'],
@@ -897,11 +913,17 @@ export function usePriceHistory(ticker: string | null, months: number, range: st
   })
 }
 
-export function useAllAccounts() {
+/**
+ * Every account, the hidden ones included. `refetchInterval` lets a screen poll while it waits
+ * for accounts a connection is still importing; the query is shared, so the poll refreshes every
+ * reader of the list.
+ */
+export function useAllAccounts({ refetchInterval }: { refetchInterval?: number | false } = {}) {
   return useQuery({
     queryKey: ['accounts', 'all'],
     queryFn: accountsApi.listAll,
     staleTime: QUERY_STALE_TIMES.accounts,
+    refetchInterval,
   })
 }
 

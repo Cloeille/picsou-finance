@@ -1,25 +1,21 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
-import { CircleNotch, DownloadSimple } from '@phosphor-icons/react'
-import { useMfaStatus } from '@/features/mfa/hooks'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Spinner } from '@astryxdesign/core/Spinner'
+import { Switch } from '@astryxdesign/core/Switch'
+import { Text } from '@astryxdesign/core/Text'
+import { DownloadSimple } from '@phosphor-icons/react'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import { useExportData } from '@/features/export/hooks'
+import { useMfaStatus } from '@/features/mfa/hooks'
 import { formatSsoApiError } from '@/features/sso/errors'
 import { useSignInMethods } from '@/features/sso/hooks'
 import { formatApiError, getErrorStatus } from '@/lib/errors'
 import { useAppStore } from '@/stores/app-store'
 import { ReauthPanel } from './ReauthPanel'
+import { SecurityDialog } from './SecurityDialog'
+import { CodeField, PasswordField } from '@/components/shared/AuthFields'
 
 /**
  * GDPR self-service data export. Asks the user for re-auth (TOTP if 2FA is
@@ -33,8 +29,7 @@ import { ReauthPanel } from './ReauthPanel'
  * and the dialog then asks for its credentials.
  *
  * On success the browser starts downloading a ZIP and the dialog closes.
- * The form fields are cleared after the close transition so re-opening
- * doesn't show stale credentials.
+ * Each opening starts from empty fields (SecurityDialog).
  */
 export function ExportDataDialog({
   open,
@@ -46,6 +41,14 @@ export function ExportDataDialog({
   /** Mounted on the way back from the IdP re-authentication (`resume=export`): skip the confirmation. */
   resumed?: boolean
 }) {
+  return (
+    <SecurityDialog open={open} onOpenChange={onOpenChange}>
+      <ExportDataForm resumed={resumed} close={() => onOpenChange(false)} />
+    </SecurityDialog>
+  )
+}
+
+function ExportDataForm({ resumed, close }: { resumed: boolean; close: () => void }) {
   const { t } = useTranslation()
   const { data: mfaStatus } = useMfaStatus()
   const signInMethods = useSignInMethods()
@@ -54,6 +57,7 @@ export function ExportDataDialog({
   const [password, setPassword] = useState('')
   const [totpCode, setTotpCode] = useState('')
   const [includeBalanceSnapshots, setIncludeBalanceSnapshots] = useState(false)
+  const snapshotsHintId = useId()
   const [error, setError] = useState<string | null>(null)
   const [reauthConfirmed, setReauthConfirmed] = useState(resumed)
   const [reauthExpired, setReauthExpired] = useState(false)
@@ -61,6 +65,10 @@ export function ExportDataDialog({
   const desktopUnlocked = useAppStore((s) => s.desktopMode && !s.desktopLockEnabled)
   const [windowRefused, setWindowRefused] = useState(false)
   const asksCredentials = !passwordless && !(desktopUnlocked && !windowRefused)
+  const usesCode = mfaStatus?.enabled === true
+  const ready = !asksCredentials || (usesCode ? totpCode.length === 6 : password.length > 0)
+  // The button is never greyed out: a press says under each field what is missing.
+  const [attempted, setAttempted] = useState(false)
   const step = signInMethods.isPending
     ? 'loading'
     : !signInMethods.data
@@ -69,32 +77,22 @@ export function ExportDataDialog({
         ? 'reauth'
         : 'form'
 
-  const reset = () => {
-    setPassword('')
-    setTotpCode('')
-    setIncludeBalanceSnapshots(false)
-    setError(null)
-    setReauthConfirmed(false)
-    setReauthExpired(false)
-    setWindowRefused(false)
-    exportMutation.reset()
-  }
-
-  const close = () => {
-    onOpenChange(false)
-    setTimeout(reset, 250)
-  }
+  const frame = { title: t('settings.exportTitle'), subtitle: t('settings.exportDesc'), onClose: close }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (exportMutation.isPending) return
+    if (!ready) {
+      setAttempted(true)
+      return
+    }
     setError(null)
     try {
       await exportMutation.mutateAsync({
         // Password-less: the proof cookie minted through ReauthPanel authorizes the export.
-        ...(asksCredentials ? { reAuth: mfaStatus?.enabled ? { totpCode } : { password } } : {}),
+        ...(asksCredentials ? { reAuth: usesCode ? { totpCode } : { password } } : {}),
         includeBalanceSnapshots,
-      })
-      close()
+      }, { onSuccess: close })
     } catch (err: unknown) {
       const status = getErrorStatus(err)
       if (status === 401 && passwordless) {
@@ -110,101 +108,84 @@ export function ExportDataDialog({
     }
   }
 
+  if (step === 'loading') {
+    return (
+      <DialogLayout {...frame}>
+        <div className="flex justify-center py-4">
+          <Spinner size="md" />
+        </div>
+      </DialogLayout>
+    )
+  }
+  if (step === 'error') return <DialogLayout {...frame} error={formatSsoApiError(signInMethods.error, t)}>{null}</DialogLayout>
+  if (step === 'reauth') {
+    return (
+      <ReauthPanel
+        {...frame}
+        action="export"
+        expired={reauthExpired}
+        onConfirmed={() => {
+          setReauthConfirmed(true)
+          setReauthExpired(false)
+        }}
+      />
+    )
+  }
+
   return (
-    <Dialog open={open} onOpenChange={v => (v ? onOpenChange(true) : close())}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t('settings.exportTitle')}</DialogTitle>
-          <DialogDescription>{t('settings.exportDesc')}</DialogDescription>
-        </DialogHeader>
-
-        {step === 'loading' && (
-          <div className="flex justify-center py-4">
-            <CircleNotch className="size-5 animate-spin text-muted-foreground" />
-          </div>
-        )}
-
-        {step === 'error' && (
-          <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {formatSsoApiError(signInMethods.error, t)}
-          </p>
-        )}
-
-        {step === 'reauth' && (
-          <ReauthPanel
-            action="export"
-            expired={reauthExpired}
-            onConfirmed={() => {
-              setReauthConfirmed(true)
-              setReauthExpired(false)
-            }}
+    // `contents`: the form draws no box, so the layout keeps its header and footer in place.
+    <form className="contents" noValidate onSubmit={handleSubmit}>
+      <DialogLayout
+        {...frame}
+        error={error}
+        footer={
+          <DialogActions>
+            <Button label={t('common.cancel')} variant="secondary" onClick={close} className="picsou-touch-hit" />
+            <Button
+              type="submit"
+              label={t('settings.exportDownload')}
+              icon={<Icon icon={DownloadSimple} />}
+              variant="primary"
+              isLoading={exportMutation.isPending}
+              className="picsou-touch-hit"
+            />
+          </DialogActions>
+        }
+      >
+        {asksCredentials && (usesCode ? (
+          <CodeField
+            value={totpCode}
+            onChange={setTotpCode}
+            autoFocus
+            error={attempted && totpCode.length !== 6 ? t('auth.mfaCodeMissing') : undefined}
           />
-        )}
-
-        {step === 'form' && (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {asksCredentials && (mfaStatus?.enabled ? (
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="export-totp">{t('auth.mfaCodeLabel')}</Label>
-                <Input
-                  id="export-totp"
-                  type="text"
-                  inputMode="numeric"
-                  pattern="\d{6}"
-                  maxLength={6}
-                  value={totpCode}
-                  onChange={e => setTotpCode(e.target.value)}
-                  autoComplete="one-time-code"
-                  required
-                  placeholder="123456"
-                  autoFocus
-                  className="text-center text-lg tracking-widest font-mono"
-                />
-              </div>
-            ) : (
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="export-pw">{t('settings.currentPassword')}</Label>
-                <Input
-                  id="export-pw"
-                  type="password"
-                  value={password}
-                  onChange={e => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                  required
-                  autoFocus
-                />
-              </div>
-            ))}
-
-            <div className="flex items-start gap-3 rounded-md border p-3">
-              <Switch
-                id="export-snapshots"
-                checked={includeBalanceSnapshots}
-                onCheckedChange={setIncludeBalanceSnapshots}
-              />
-              <Label htmlFor="export-snapshots" className="text-sm font-medium cursor-pointer">
-                {t('settings.exportIncludeSnapshots')}
-              </Label>
-            </div>
-
-            {error && <p className="text-sm text-destructive">{error}</p>}
-
-            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
-              <Button type="button" variant="ghost" onClick={close}>
-                {t('settings.mfaCancel')}
-              </Button>
-              <Button type="submit" disabled={exportMutation.isPending}>
-                {exportMutation.isPending ? (
-                  <CircleNotch size={14} className="animate-spin" />
-                ) : (
-                  <DownloadSimple size={14} />
-                )}
-                {t('settings.exportDownload')}
-              </Button>
-            </DialogFooter>
-          </form>
-        )}
-      </DialogContent>
-    </Dialog>
+        ) : (
+          <PasswordField
+            label={t('settings.currentPassword')}
+            value={password}
+            onChange={setPassword}
+            autoFocus
+            error={attempted && !password ? t('auth.passwordMissing') : undefined}
+          />
+        ))}
+        {/* The switch on the right, level with its label as in Appearance: Astryx's own
+            description would centre it on the label and hint together. */}
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex min-w-0 flex-col gap-1">
+            <Text weight="medium">{t('settings.exportIncludeSnapshots')}</Text>
+            <Text id={snapshotsHintId} type="supporting" color="secondary">
+              {t('settings.exportIncludeSnapshotsHint')}
+            </Text>
+          </div>
+          <Switch
+            label={t('settings.exportIncludeSnapshots')}
+            isLabelHidden
+            aria-describedby={snapshotsHintId}
+            value={includeBalanceSnapshots}
+            onChange={setIncludeBalanceSnapshots}
+          />
+        </div>
+      </DialogLayout>
+    </form>
   )
 }

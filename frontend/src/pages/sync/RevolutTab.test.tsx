@@ -57,7 +57,12 @@ describe('RevolutTab', () => {
   it('shows the phone and passcode form in Web/Docker mode', async () => {
     renderTab()
     expect(await screen.findByLabelText(/sync\.revolut\.phone/)).toBeInTheDocument()
-    expect(screen.getByLabelText(/sync\.revolut\.passcode/)).toBeInTheDocument()
+    const passcode = screen.getByLabelText(/sync\.revolut\.passcode/)
+    expect(passcode).toBeInTheDocument()
+    expect(passcode).toHaveAttribute('type', 'password')
+    expect(passcode).toHaveAttribute('inputmode', 'numeric')
+    fireEvent.change(passcode, { target: { value: '00x12' } })
+    expect(passcode).toHaveValue('0012')
     expect(screen.queryByText('sync.revolut.webview.connect')).toBeNull()
   })
 
@@ -176,11 +181,11 @@ describe('RevolutTab', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'sync.revolut.forget' }))
     expect(apiDelete).not.toHaveBeenCalled()
-    const dialog = screen.getByRole('dialog')
+    const dialog = screen.getByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'sync.revolut.forget' }))
 
     await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/revolut/session'))
-    expect(await screen.findByText('sync.revolut.notConnected')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('sync.revolut.connected')).toBeNull())
     expect(screen.getByRole('button', { name: 'sync.revolut.webview.connect' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'sync.revolut.sync' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'sync.revolut.webview.reconnect' })).toBeNull()
@@ -223,7 +228,7 @@ describe('RevolutTab', () => {
       await screen.findByText('sync.revolut.errors.authAttemptExpired', {}, { timeout: 5000 }),
     ).toBeInTheDocument()
     expect(screen.queryByText('Revolut sign-in attempt expired')).toBeNull()
-    expect(await screen.findByText('sync.revolut.notConnected')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('sync.revolut.connected')).toBeNull())
     expect(screen.getByRole('button', { name: 'sync.revolut.webview.connect' })).toBeInTheDocument()
   })
 
@@ -269,7 +274,7 @@ describe('RevolutTab', () => {
 
     expect(await screen.findByText('sync.revolut.errors.authAttemptExpired')).toBeInTheDocument()
     expect(screen.queryByText('Revolut sign-in attempt expired')).toBeNull()
-    expect(await screen.findByText('sync.revolut.notConnected')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('sync.revolut.connected')).toBeNull())
 
     fireEvent.click(screen.getByRole('button', { name: 'sync.revolut.webview.connect' }))
     expect(await screen.findByText('WebView bridge unavailable')).toBeInTheDocument()
@@ -332,6 +337,6 @@ describe('RevolutTab', () => {
     expect(
       await screen.findByText('sync.revolut.errors.sessionExpired', {}, { timeout: 5000 }),
     ).toBeInTheDocument()
-    expect(await screen.findByText('sync.revolut.notConnected')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('sync.revolut.connected')).toBeNull())
   })
 })

@@ -5,7 +5,7 @@ import {
   useImportFinary,
   useExecuteFinaryApiSync,
 } from '@/features/sync/hooks'
-import { initialFinaryMappings } from '@/features/sync/finary-mappings'
+import { incompleteMapping, initialFinaryMappings } from '@/features/sync/finary-mappings'
 import { getErrorStatus } from '@/lib/errors'
 import { ACCOUNT_COLORS } from '@/lib/constants'
 import type {
@@ -214,6 +214,7 @@ export function useFinaryImport({ errorMessage, onImported }: FinaryImportOption
     totpCode,
     setTotpCode,
     hasSkipAll: mappings.every((m) => m.action === 'SKIP'),
+    hasIncomplete: mappings.some(incompleteMapping),
     syncWithTotp,
     previewApiSync,
     uploadFile,

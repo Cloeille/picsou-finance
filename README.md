@@ -12,7 +12,7 @@ Track bank accounts, brokerage, crypto, and net worth — all in one place.
 
 [![License: Apache 2.0 + Commons Clause](https://img.shields.io/badge/License-Apache%202.0%20%2B%20Commons%20Clause-blue.svg)](LICENSE)
 
-[Download](#desktop-app) · [Getting started](#getting-started) · [Screenshots](#screenshots) · [Features](#features) · [Another machine](#another-machine) · [Development](#development) · [Security](SECURITY.md)
+[Download](#desktop-app) · [Web app](#install-the-web-app-on-iphone-or-windows) · [Getting started](#getting-started) · [Screenshots](#screenshots) · [Features](#features) · [Another machine](#another-machine) · [Development](#development) · [Security](SECURITY.md)
 
 </div>
 
@@ -29,7 +29,22 @@ Picsou is a personal finance dashboard. It shows your bank accounts, investments
 
 Use the download buttons above for macOS on Apple Silicon (Intel Macs are not supported), Windows 64-bit, or Linux x86_64 (AppImage).
 
-The desktop app serves one computer. For a family server, or to reach Picsou from your phone and other devices, [self-host it with Docker](#getting-started).
+## Install the web app on iPhone or Windows
+
+You can install [self-hosted Picsou](#getting-started) as a progressive web app (PWA).
+Open the same [HTTPS address](#3-https-decide-before-the-first-launch) on both devices.
+Check that the page opens without a certificate warning. `picsou.localhost` only works on the server itself.
+
+In **Settings**, select **Install Picsou**. The browser asks you to confirm or Picsou shows
+the steps for your device. You can also install it from the browser.
+
+- On **iPhone**, open Safari's **Share** menu and tap **Add to Home Screen**. Turn on **Open as Web App** if shown, then tap **Add**.
+- On **Windows**, select the **App available** icon in the Microsoft Edge address bar, then **Install**.
+
+Launch Picsou from the Home Screen or the Start menu. The web app opens in its own window and
+needs a connection to your server. The desktop app keeps a separate local database. To move it
+to a new server, [import an encrypted archive](docs/features/docker-desktop-archive.md#ui) during
+initial setup.
 
 ---
 
@@ -133,13 +148,14 @@ Picsou publishes pre-built, multi-arch (amd64/arm64) images to the GitHub Contai
 | `ghcr.io/cloeille/picsou-finance/bourso-auth` | BoursoBank login/2FA sidecar |
 | `ghcr.io/cloeille/picsou-finance/caisse-epargne-auth` | Caisse d'Epargne login (keypad + Sécur'Pass) and accounts sidecar |
 | `ghcr.io/cloeille/picsou-finance/banque-populaire-auth` | Banque Populaire login (keypad + Sécur'Pass) and accounts sidecar |
+| `ghcr.io/cloeille/picsou-finance/credit-agricole-auth` | Crédit Agricole login (keypad + SécuriPass) and balances sidecar, not wired into the app yet |
 | `ghcr.io/cloeille/picsou-finance/bnp-auth` | BNP Paribas and Hello bank! browser-login sidecar (accounts, savings, PEA/CTO, life insurance, loans) |
 | `ghcr.io/cloeille/picsou-finance/lbp-auth` | La Banque Postale browser-login sidecar (current account and livrets) |
 | `ghcr.io/cloeille/picsou-finance/fortuneo-auth` | Fortuneo login/2FA and portfolio sidecar |
 | `ghcr.io/cloeille/picsou-finance/cmes-auth` | Crédit Mutuel / CIC Épargne Salariale login/2FA and plans sidecar |
 | `ghcr.io/cloeille/picsou-finance/natixis-auth` | Natixis Interépargne login/2FA and plans sidecar |
 
-Bank connectors (the `*-auth` sidecars) are opt-in: with no profile, Compose pulls and runs only the app and the database. Pick the banks you sync through a comma-separated `COMPOSE_PROFILES` list, or use `all-connectors` for every one. Add `tls` to that same list when you use the bundled Caddy proxy. Connector profiles: `amex`, `amundi`, `banque-populaire`, `bourse-direct`, `bnp`, `bourso`, `caisse-epargne`, `cic`, `cmes`, `corum`, `degiro`, `fortuneo`, `lbp`, `natixis`, `revolut`, `sofidy`, and `tr` (Trade Republic). Louve Invest needs no profile: the app talks to Louve's official API itself, over HTTPS. The `tls` profile enables the bundled Caddy proxy. The app and the enabled connectors authenticate each other with one shared secret, `APP_SIDECAR_API_KEY`, required as soon as one connector is enabled; each connector refuses to start without it. Set the shared key before the first launch:
+Bank connectors (the `*-auth` sidecars) are opt-in: with no profile, Compose pulls and runs only the app and the database. Pick the banks you sync through a comma-separated `COMPOSE_PROFILES` list, or use `all-connectors` for every one. Add `tls` to that same list when you use the bundled Caddy proxy. Connector profiles: `amex`, `amundi`, `banque-populaire`, `bourse-direct`, `bnp`, `bourso`, `caisse-epargne`, `cic`, `cmes`, `corum`, `credit-agricole`, `degiro`, `fortuneo`, `lbp`, `natixis`, `revolut`, `sofidy`, and `tr` (Trade Republic). Louve Invest needs no profile: the app talks to Louve's official API itself, over HTTPS. The `tls` profile enables the bundled Caddy proxy. The app and the enabled connectors authenticate each other with one shared secret, `APP_SIDECAR_API_KEY`, required as soon as one connector is enabled; each connector refuses to start without it. Set the shared key before the first launch:
 
 ```bash
 [ -f docker/.env ] || cp docker/.env.example docker/.env
@@ -253,7 +269,7 @@ Choose one of two safe methods (and always back up `/data/.secrets/` alongside t
 
 **Required for bank sync.** Enable Banking rejects plain-HTTP callback URLs for PRODUCTION
 applications, and PRODUCTION is the only mode that lists real banks — so an HTTP-only install can
-never complete a bank connection. Everything else in Picsou works fine over HTTP.
+never complete a bank connection. Use HTTPS for [web app installation](#install-the-web-app-on-iphone-or-windows) on other devices too.
 
 The stack ships an optional [Caddy](https://caddyserver.com/) TLS terminator, **off by default** so
 it cannot collide with an ingress proxy you already run.
@@ -334,6 +350,15 @@ docker compose -f docker/docker-compose.yml cp \
 Install it per device: Keychain Access (macOS), Settings → Security → Encryption & credentials
 (Android), `update-ca-certificates` (Linux), certmgr.msc (Windows). Firefox keeps its own store —
 Settings → Privacy & Security → Certificates.
+
+On iPhone, only trust the root certificate you exported from your own Caddy server.
+
+1. Transfer `picsou-root-ca.crt` to your iPhone, for example via AirDrop from your Mac.
+   Open the file and allow the profile download if prompted.
+2. Open **Settings**, tap **Profile Downloaded**, then tap **Install** and follow
+   [Apple's profile installation steps](https://support.apple.com/en-us/102400).
+3. In **Settings**, open **General**, then **About**, then **Certificate Trust Settings**.
+   [Enable full trust](https://support.apple.com/en-us/102390) for your Caddy root certificate.
 
 Only *your* devices need this. Enable Banking never fetches the callback URL; the redirect happens
 entirely inside the user's browser, so an internal CA is perfectly sufficient for bank sync.
