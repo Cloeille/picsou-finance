@@ -769,7 +769,9 @@ async fn write_loan_data(
 /// provider label is the member's to edit. One the member turned manual, or retyped, is theirs:
 /// it is neither migrated nor deleted, with what its type carries (loan terms, a loan to a
 /// relative's settlement account, a liability). Its loan may then count next to the loans
-/// account's line: the member made it so.
+/// account's line: the member made it so. Read without a row lock: one the member makes manual
+/// meanwhile is still migrated by this import, but the DELETE that ends the migration only removes
+/// an account that is still not manual, else the import fails and rolls back, the migration with it.
 async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<Vec<Account>> {
     Ok(accounts::find_all_by_member_and_external_id_prefix(
         &mut *conn,
