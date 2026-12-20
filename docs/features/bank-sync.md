@@ -720,12 +720,12 @@ trade-republic.md:159; Wise, SimpleFIN, Finary, Louve, the exchanges and wallets
 sidecar banks not yet listed above) stays out of the sweeps until its doc proves a complete
 window — adding one is a one-line entry plus its proving doc line.
 
-Safety guards common to every reconstructed source, on both the cash and the securities path:
-derived days that already have a stored snapshot are reconciled against it within 0.01 EUR (a
-mismatch skips the whole account), the opening balance is checked against the last snapshot
-before the first movement, and backfill inserts never overwrite a stored snapshot
-(`ON CONFLICT DO NOTHING` — a same-day sync upsert can still update that day's stored row,
-only the backfill is fill-only).
+Safety guards: backfill inserts never overwrite a stored snapshot, on the cash and the securities
+path alike (`ON CONFLICT DO NOTHING` — a same-day sync upsert can still update that day's stored
+row, only the backfill is fill-only). Two further checks exist on the **cash path only**
+(`reconstruct.rs::cash`): derived days that already have a stored snapshot are reconciled against
+it within 0.01 EUR (a mismatch skips the whole account), and the opening balance is checked
+against the last snapshot before the first movement. The securities replay has neither check.
 
 ### Key files
 
