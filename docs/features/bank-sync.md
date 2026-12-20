@@ -709,8 +709,6 @@ proves it:
 - **BoursoBank** (`bourso_` prefix, per-job sweep): bourso-bank.md:34,59-60 — 90 days of
   transactions per account from its own `/mouvements` page; aggregated third-party accounts are
   excluded entirely, so they have no account row and no ledger to walk.
-- **American Express** (`amex_` prefix, per-job sweep): amex-sidecar.md:85 — full provider
-  history on connect, trailing 90-day window refreshed on routine syncs.
 - **Fortuneo**: its own post-commit pass (`ft_` prefix), scoped to accounts whose ledger was
   reconciled in full.
 - **IBKR**: excluded from the shared sweep; its guarded trade-history importer

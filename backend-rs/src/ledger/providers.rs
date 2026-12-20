@@ -48,8 +48,6 @@ pub const SIDECAR_ID_PREFIXES: &[&str] = &[
 /// that proves it. Trade Republic (`tr_`) is deliberately absent: trade-republic.md:159 calls
 /// its ledger "deliberately partial (TRANSFER_IN/OUT excluded)".
 pub const COMPLETE_LEDGER_PREFIXES: &[&str] = &[
-    // amex-sidecar.md:85 — full provider history on connect, trailing 90-day window on routine syncs
-    "amex_",
     // bourso-bank.md:34,59-60 — 90 days per account from its own /mouvements page; aggregated third-party accounts are excluded entirely
     "bourso_",
 ];
