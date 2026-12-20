@@ -4355,7 +4355,8 @@
       "none": "Aucun remboursement pour l'instant",
       "emptySince": "Aucun remboursement sur la période · dernier en {{month}}",
       "error": "Impossible de lire les remboursements.",
-      "interestSince": "d'intérêts depuis {{month}}"
+      "interestSince": "d'intérêts depuis {{month}}",
+      "partial": "partiel : un montant n'a pas été communiqué"
     }
   },
   "property": {

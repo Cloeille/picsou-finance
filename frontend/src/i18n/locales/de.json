@@ -3904,7 +3904,8 @@
       "none": "Noch keine Rückzahlung",
       "emptySince": "Keine Rückzahlung im Zeitraum · zuletzt im {{month}}",
       "error": "Die Rückzahlungen konnten nicht gelesen werden.",
-      "interestSince": "Zinsen seit {{month}}"
+      "interestSince": "Zinsen seit {{month}}",
+      "partial": "unvollständig: ein Betrag fehlt"
     }
   },
   "property": {

@@ -4355,7 +4355,8 @@
       "none": "No repayment yet",
       "emptySince": "No repayment over the period · last in {{month}}",
       "error": "Could not read the repayments.",
-      "interestSince": "in interest since {{month}}"
+      "interestSince": "in interest since {{month}}",
+      "partial": "partial: an amount was not given"
     }
   },
   "property": {

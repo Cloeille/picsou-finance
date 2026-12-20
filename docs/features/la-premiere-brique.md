@@ -165,7 +165,10 @@ details are older than the account's last import (not in that export, or its det
 `GET /api/accounts/{id}/loans/repayments` adds up the paid instalments by month of payment (of the
 due date when LPB gave no payment date), capital and gain (interest, bonus, penalty) apart, for the
 account page's repayments chart; only months with a payment appear, never one to come (a line paid
-ahead of a due date to come counts in the current month).
+ahead of a due date to come counts in the current month). A part a paid line left out (no capital,
+or no interest, bonus nor penalty) is never counted as 0: its month says `capitalPartial` or
+`gainPartial`, its bar is drawn faded with "partial" in its tooltip, and the interest over the period
+reads "—" when one of its months misses an interest amount.
 
 The loans account's page shows these loans in place of the generic lines
 (`frontend/src/components/crowdfunding/`): the running ones in a positions table (project, our state

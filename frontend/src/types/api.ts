@@ -2499,8 +2499,14 @@ export interface UpcomingCrowdfundingInstalment extends CrowdfundingInstalment {
 export interface LoanRepaymentMonth {
   /** `YYYY-MM`; only the months with a payment are listed. */
   month: string
+  /** The capital paid back that month: the known parts only when `capitalPartial`. */
   capitalEur: number
+  /** The gross gains of the month: the known parts only when `gainPartial`. */
   gainEur: number
+  /** A paid line of the month gave no capital (sent by the API; absent reads as known). */
+  capitalPartial?: boolean
+  /** A paid line of the month gave no interest, bonus nor penalty (`interestEur` unknown). */
+  gainPartial?: boolean
 }
 
 // --- Realized P&L (closed positions) ---
