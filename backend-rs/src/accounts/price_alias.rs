@@ -64,38 +64,56 @@ pub async fn all_targets<'e>(db: impl DbExec<'e>) -> sqlx::Result<Vec<String>> {
 }
 
 /// The instrument whose prices a line's chart borrows, for the price history routes: `key` is
-/// what the chart asks for (the line's ISIN, else its ticker). With an account, the alias is its
-/// owner's (the one that values the account) and is only read for a line the account holds, by
-/// ticker or ISIN, so a co-owner cannot probe the owner's other aliases; the line's ticker then
-/// resolves an alias keyed on it when the chart asks by ISIN, first, as valuation and the
-/// reconstruction key aliases on the line's ticker. Without one, the caller's own.
+/// what the chart asks for (the line's ISIN, else its ticker), `line` the ticker of the line the
+/// panel shows. The alias is the account owner's (the one that values the account) and is only
+/// read for a line the account holds, so a co-owner cannot probe the owner's other aliases. With
+/// `line`, that line and its own alias, as valuation and the reconstruction key it: two tickers
+/// of one account sharing an ISIN each chart their own. Without it, the lines held under `key`
+/// (ticker or ISIN). Without an account, none: a caller that cannot say which line it draws
+/// (an older panel) keeps the instrument's own prices.
 pub async fn followed_for_chart(
     conn: &mut db::DbHandle<'_>,
     member_id: i64,
     key: &str,
     account_id: Option<i64>,
+    line: Option<&str>,
 ) -> AppResult<Option<String>> {
-    let upper = java_trim(key).to_uppercase();
     let Some(account_id) = account_id else {
-        return Ok(find(&mut *conn, member_id, &upper).await?.map(|a| a.target));
+        return Ok(None);
     };
     let account = access::require_readable(conn, account_id, member_id).await?;
-    let tickers: Vec<String> = db::query_scalar(
-        "SELECT upper(ticker) FROM account_holding WHERE account_id = $1 \
-         AND (upper(ticker) = $2 OR upper(isin) = $2) ORDER BY id",
-    )
-    .bind(account.id)
-    .bind(&upper)
+    let upper = java_trim(key).to_uppercase();
+    let line = line
+        .map(|l| java_trim(l).to_uppercase())
+        .filter(|l| !l.is_empty());
+    let tickers: Vec<String> = match &line {
+        Some(line) => db::query_scalar(
+            "SELECT upper(ticker) FROM account_holding WHERE account_id = $1 \
+             AND upper(ticker) = $2 ORDER BY id",
+        )
+        .bind(account.id)
+        .bind(line),
+        None => db::query_scalar(
+            "SELECT upper(ticker) FROM account_holding WHERE account_id = $1 \
+             AND (upper(ticker) = $2 OR upper(isin) = $2) ORDER BY id",
+        )
+        .bind(account.id)
+        .bind(&upper),
+    }
     .fetch_all(&mut *conn)
     .await?;
     if tickers.is_empty() {
         return Ok(None);
     }
     let aliases = aliases_of(&mut *conn, account.member_id).await?;
-    Ok(tickers
+    let own = tickers
         .iter()
-        .find_map(|ticker| aliases.get(ticker).cloned())
-        .or_else(|| aliases.get(&upper).cloned()))
+        .find_map(|ticker| aliases.get(ticker).cloned());
+    Ok(if line.is_some() {
+        own
+    } else {
+        own.or_else(|| aliases.get(&upper).cloned())
+    })
 }
 
 async fn find<'e>(

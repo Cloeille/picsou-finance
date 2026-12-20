@@ -3,7 +3,7 @@ import { useBudgetSettings } from '@/features/budget/hooks'
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryKey } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
-import { accountsApi, realEstateApi } from './api'
+import { accountsApi, realEstateApi, type PriceLine } from './api'
 import type { AccountRequest, Account, CrowdfundingLoan, DebtRequest, HoldingResponse, OwnershipRequest, RealEstateMetadataRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
 import { euroFundLabelKey, hasSyncedEuroFund } from './euro-fund'
 import { HOLDING_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
@@ -898,17 +898,17 @@ export function useSecurityInsight(ticker: string | null, name: string | null, e
   })
 }
 
-/** A line's prices; with its account, the price it follows fills the days it has none of its own. */
-export function usePriceHistory(ticker: string | null, months: number, range: string, accountId: number | null = null) {
+/** A line's prices; with the line, the price it follows fills the days it has none of its own. */
+export function usePriceHistory(ticker: string | null, months: number, range: string, line: PriceLine | null = null) {
   const is24H = range === '24H'
   return useQuery({
-    queryKey: ['price-history', ticker, accountId, is24H ? 'intraday' : months],
+    queryKey: ['price-history', ticker, line?.accountId ?? null, line?.ticker ?? null, is24H ? 'intraday' : months],
     queryFn: async (): Promise<PricePoint[]> => {
       if (is24H) {
-        const data = await accountsApi.priceIntraday(ticker!, accountId)
+        const data = await accountsApi.priceIntraday(ticker!, line)
         return data.map(p => ({ date: p.timestamp, priceEur: p.priceEur, ...(p.followed ? { followed: p.followed } : {}) }))
       }
-      return accountsApi.priceHistory(ticker!, months, accountId)
+      return accountsApi.priceHistory(ticker!, months, line)
     },
     enabled: !!ticker,
     staleTime: 2 * 60 * 1000,

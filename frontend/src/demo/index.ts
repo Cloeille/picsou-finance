@@ -949,17 +949,19 @@ handlers.set(key('GET', '/prices'), (config) => {
 })
 
 // Both series end exactly on the live quote, so the chart's last point matches the table.
-// A line without a demo price of its own draws the one its alias follows (#1034), marked.
-function demoQuoteOf(ticker: string): { price: number; followed?: string } | null {
+// A line without a demo price of its own draws the one its alias follows (#1034), marked; only
+// for a request that names the line, as the backend does.
+function demoQuoteOf(ticker: string, line: unknown): { price: number; followed?: string } | null {
   const own = demoPrices[ticker]
   if (own != null) return { price: own }
-  const target = demoPriceAliases.get(ticker.toUpperCase())
+  if (typeof line !== 'string' || !line) return null
+  const target = demoPriceAliases.get(line.toUpperCase())
   const followed = target != null ? demoPrices[target] : undefined
   return target != null && followed != null ? { price: followed, followed: target } : null
 }
 
 handlers.set(key('GET', '/prices/:ticker/history'), (config, { ticker }) => {
-  const quote = demoQuoteOf(ticker)
+  const quote = demoQuoteOf(ticker, config.params?.line)
   if (quote == null) return []
   const days = Math.round((Number(config.params?.months) || 12) * 30.4)
   return Array.from({ length: days + 1 }, (_, i) => {
@@ -972,8 +974,8 @@ handlers.set(key('GET', '/prices/:ticker/history'), (config, { ticker }) => {
   })
 })
 
-handlers.set(key('GET', '/prices/:ticker/intraday'), (_config, { ticker }) => {
-  const quote = demoQuoteOf(ticker)
+handlers.set(key('GET', '/prices/:ticker/intraday'), (config, { ticker }) => {
+  const quote = demoQuoteOf(ticker, config.params?.line)
   if (quote == null) return []
   return Array.from({ length: 24 }, (_, i) => {
     const back = 23 - i

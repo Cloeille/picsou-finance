@@ -207,12 +207,12 @@ describe('HoldingDetailSheet', () => {
 
   it('requests price history by ISIN when present, and falls back to ticker otherwise', async () => {
     const first = renderSheet(makeLine({ isin: 'LU1829219390', ticker: 'MULYF' }))
-    await waitFor(() => expect(priceHistory).toHaveBeenCalledWith('LU1829219390', 12, 1))
+    await waitFor(() => expect(priceHistory).toHaveBeenCalledWith('LU1829219390', 12, { accountId: 1, ticker: 'MULYF' }))
     first.unmount()
 
     priceHistory.mockClear()
     renderSheet(makeLine({ id: '1-AAPL', name: 'Apple', isin: null, ticker: 'AAPL' }))
-    await waitFor(() => expect(priceHistory).toHaveBeenCalledWith('AAPL', 12, 1))
+    await waitFor(() => expect(priceHistory).toHaveBeenCalledWith('AAPL', 12, { accountId: 1, ticker: 'AAPL' }))
   })
 
   it('names the instrument whose price a followed line draws, under the curve, in both modes', async () => {
@@ -265,7 +265,7 @@ describe('HoldingDetailSheet', () => {
 
     fireEvent.click(await screen.findByRole('radio', { name: 'holdings.ranges.24H' }))
 
-    await waitFor(() => expect(priceIntraday).toHaveBeenCalledWith('LU1829219390', 1))
+    await waitFor(() => expect(priceIntraday).toHaveBeenCalledWith('LU1829219390', { accountId: 1, ticker: 'MULYF' }))
     expect(await screen.findByText('dashboard.marketsClosed')).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'holdings.ranges.1Y' })).toBeInTheDocument()
   })

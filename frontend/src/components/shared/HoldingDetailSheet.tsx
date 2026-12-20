@@ -103,11 +103,16 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
   const { data: insight } = useSecurityInsight(shown?.ticker ?? null, shown?.name ?? null, line != null)
 
   const is24H = range === '24H'
+  // The line drawn, so the price it follows is its own alias, not another line's sharing its ISIN.
+  const priceLine = useMemo(
+    () => (shown ? { accountId: shown.accountId, ticker: shown.ticker ?? null } : null),
+    [shown],
+  )
   const { data: rawHistory, isLoading } = usePriceHistory(
     shown?.isin ?? shown?.ticker ?? null,
     monthsFor(range, now),
     range,
-    shown?.accountId ?? null,
+    priceLine,
   )
 
   const quantity = shown?.quantity ?? 0

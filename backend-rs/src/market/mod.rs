@@ -247,7 +247,8 @@ async fn precious_metals(_auth: Auth) -> axum::Json<Vec<metals::ProductResponse>
 /// that follows another instrument's price (#1034) borrows the target's on the days it has no
 /// price of its own, one hop, as the securities reconstruction does; those points carry
 /// `followed`, the target, so the chart can say whose price it draws. `accountId` names the
-/// account the line is on, whose owner's alias applies.
+/// account the line is on, whose owner's alias applies, and `line` its ticker; without an
+/// account, only the instrument's own prices.
 async fn price_history_of(
     State(state): State<AppState>,
     auth: Auth,
@@ -256,6 +257,7 @@ async fn price_history_of(
 ) -> AppResult<axum::Json<Vec<Value>>> {
     let months: i32 = params::or_default(&query, "months", 12)?;
     let account_id: Option<i64> = params::optional(&query, "accountId")?;
+    let line: Option<String> = params::optional(&query, "line")?;
     let to = state.clock.today();
     let from = if months >= 0 {
         to.checked_sub_months(Months::new(months.unsigned_abs()))
@@ -270,6 +272,7 @@ async fn price_history_of(
         auth.member_id,
         &key,
         account_id,
+        line.as_deref(),
     )
     .await?;
     let mut keys = vec![key.clone()];
@@ -314,6 +317,7 @@ async fn intraday(
     query: Query,
 ) -> AppResult<axum::Json<Vec<Value>>> {
     let account_id: Option<i64> = params::optional(&query, "accountId")?;
+    let line: Option<String> = params::optional(&query, "line")?;
     let key = crate::ledger::sync_values::java_trim(&ticker).to_uppercase();
     // Resolved first, whatever the series: the account check must not depend on the market.
     let mut conn = state.db.pool_handle();
@@ -322,6 +326,7 @@ async fn intraday(
         auth.member_id,
         &key,
         account_id,
+        line.as_deref(),
     )
     .await?;
     let followed = match followed {

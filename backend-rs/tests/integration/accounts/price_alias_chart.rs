@@ -87,8 +87,11 @@ async fn a_line_that_follows_another_price_charts_it_and_its_own_price_wins() {
     ];
     for path in [
         format!("/api/prices/{LOYALTY}/history?accountId={pea}"),
-        // Without an account, the caller's own aliases.
-        format!("/api/prices/{}/history", LOYALTY.to_lowercase()),
+        format!(
+            "/api/prices/{}/history?accountId={pea}&line={}",
+            LOYALTY.to_lowercase(),
+            LOYALTY.to_lowercase()
+        ),
     ] {
         let history = get_json(&client, &path).await;
         let got: Vec<_> = points(&history)
@@ -103,6 +106,10 @@ async fn a_line_that_follows_another_price_charts_it_and_its_own_price_wins() {
             .collect();
         assert_eq!(got, expected, "{path}");
     }
+    // A request that does not name the account (an older panel) keeps the instrument's own.
+    let legacy = get_json(&client, &format!("/api/prices/{LOYALTY}/history")).await;
+    assert_eq!(points(&legacy).len(), 1);
+    assert_eq!(points(&legacy)[0].2, None);
     // The instrument followed charts its own prices, unmarked: one hop, not the other way.
     let ordinary = get_json(&client, &format!("/api/prices/{ORDINARY}/history")).await;
     assert!(points(&ordinary).iter().all(|(_, _, f)| f.is_none()));
@@ -133,6 +140,32 @@ async fn a_line_asked_by_its_isin_follows_the_alias_of_its_ticker() {
     .await;
     assert_eq!(history[0]["followed"], json!(ORDINARY));
     assert_eq!(history.as_array().unwrap().len(), 1);
+
+    // Another listing of the same security on the account, following another price: each
+    // panel names its line, and draws that line's alias, whatever their shared ISIN.
+    holding(&app, cto, "AIOTHER", "1", None).await;
+    sql(
+        &app,
+        &format!("UPDATE account_holding SET isin = '{LOYALTY}' WHERE ticker = 'AIOTHER'"),
+    )
+    .await;
+    alias(&app, alice, "AIOTHER", "PSZ").await;
+    priced(&app, "PSZ", &[("2026-01-14", "9")]).await;
+    for (line, target) in [("AIPRIME", ORDINARY), ("aiother", "PSZ")] {
+        let history = get_json(
+            &client,
+            &format!("/api/prices/{LOYALTY}/history?accountId={cto}&line={line}"),
+        )
+        .await;
+        assert_eq!(history[0]["followed"], json!(target), "{line}");
+    }
+    // A named line the account does not hold borrows nothing.
+    let absent = get_json(
+        &client,
+        &format!("/api/prices/{LOYALTY}/history?accountId={cto}&line=NOTHELD"),
+    )
+    .await;
+    assert_eq!(absent, json!([]));
 }
 
 #[tokio::test]
