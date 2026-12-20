@@ -87,12 +87,15 @@ pub async fn followed_for_chart(
         .map(|l| java_trim(l).to_uppercase())
         .filter(|l| !l.is_empty());
     let tickers: Vec<String> = match &line {
+        // The named line, and only if it is listed under the instrument charted: one line's
+        // alias never fills another instrument's curve.
         Some(line) => db::query_scalar(
             "SELECT upper(ticker) FROM account_holding WHERE account_id = $1 \
-             AND upper(ticker) = $2 ORDER BY id",
+             AND upper(ticker) = $2 AND (upper(ticker) = $3 OR upper(isin) = $3) ORDER BY id",
         )
         .bind(account.id)
-        .bind(line),
+        .bind(line)
+        .bind(&upper),
         None => db::query_scalar(
             "SELECT upper(ticker) FROM account_holding WHERE account_id = $1 \
              AND (upper(ticker) = $2 OR upper(isin) = $2) ORDER BY id",

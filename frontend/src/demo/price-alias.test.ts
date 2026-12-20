@@ -39,5 +39,6 @@ describe('price alias demo integration (#1034)', () => {
     expect(day.every(p => p.followed === 'BTC')).toBe(true)
     // A request that does not name the line keeps the instrument's own prices, as the backend.
     expect((await call(adapter, 'GET', '/prices/LOYALTY/history')).data).toEqual([])
+    expect((await call(adapter, 'GET', '/prices/LOYALTY/history', undefined, { line: 'LOYALTY' })).data).toEqual([])
   })
 })

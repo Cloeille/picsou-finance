@@ -64,20 +64,20 @@ sync day.
 - **Charts.** `GET /api/prices/{ticker}/history` and `/intraday` take optional `accountId` and
   `line`: the account the line is on and the line's ticker (the holding panel sends both; it asks
   for prices by ISIN when the line has one). The daily history then reads the target's prices on
-  the days the line has none of its own, as the reconstruction does (an own price wins, one
-  hop); the hourly series draws the target's only when the line has none at all: an ISIN, or a
-  ticker no price was ever recorded for. A priced line whose market is closed stays empty
-  ("markets closed"), and a line following an ISIN shows no day curve. Borrowed points carry
-  `followed`, the target. The alias is the account owner's and is only read for a line the
-  account holds. With `line`, that held line's own alias, as valuation and the reconstruction
-  key it, so two tickers of one account sharing an ISIN each draw their own; without it, the
-  lines held under the key (ticker or ISIN), their ticker's alias before one keyed on the ISIN
-  string. Without `accountId`, nothing is borrowed: a caller that does not say which line it
-  draws (an older panel still open during an upgrade) keeps the instrument's own prices. Keys are
-  trimmed; a malformed `accountId` is a 400, an account the caller cannot read a 404. The panel
-  writes "Price of <target>" under the curve when it draws a borrowed point, in the four locales.
-  Demo mode follows its in-memory aliases the same way (keyed by the line's ticker). Saving or
-  removing an alias refreshes the panel's curve.
+  the days the line has none of its own, as the reconstruction does (an own price wins, one hop);
+  the hourly series draws the target's only when the line has none at all: an ISIN, or a ticker no
+  price was ever recorded for. A priced line whose market is closed stays empty ("markets
+  closed"), and a line following an ISIN shows no day curve. Borrowed points carry `followed`, the
+  target. The alias is the account owner's and is only read for a line the account holds. With
+  `line`, that held line's own alias, if the line is listed under the key, as valuation and the
+  reconstruction key it, so two tickers of one account sharing an ISIN each draw their own;
+  without it, the lines held under the key (ticker or ISIN), their ticker's alias before one keyed
+  on the ISIN string. Without `accountId`, nothing is borrowed: a caller that does not say which
+  line it draws (an older panel still open during an upgrade) keeps the instrument's own prices.
+  Keys are trimmed; a malformed `accountId` is a 400, an account the caller cannot read a 404. The
+  panel writes "Price of <target>" under the curve when it draws a borrowed point, in the four
+  locales. Demo mode follows its in-memory aliases the same way, with an account and a line (keyed
+  by the line's ticker). Saving or removing an alias refreshes the panel's curve.
 - **UI.** On the holding detail panel of a PEA or securities line, behind its folded "Advanced"
   section (few lines need it), a "Follows the price of" field (Astryx `TextInput`, ISIN or ticker,
   one-to-one hint), in the four locales; read-only for a co-owner (`editable: false`), locked while
@@ -124,6 +124,7 @@ sync day.
   own by `line`, a line the account does not hold none; a co-owner charts the owner's alias only for a line the account holds,
   a stranger gets a 404, a malformed `accountId` a 400; the hourly series of a line without one
   is the target's.
-- `frontend/src/components/shared/HoldingPriceAliasField.test.tsx`, `HoldingDetailSheet.test.tsx`
+- `frontend/src/features/accounts/api.test.ts` (the chart requests name the line),
+  `frontend/src/components/shared/HoldingPriceAliasField.test.tsx`, `HoldingDetailSheet.test.tsx`
   (the panel sends its account, names the followed instrument under the curve in both modes,
   and says nothing when the curve is the line's own or there is no curve).

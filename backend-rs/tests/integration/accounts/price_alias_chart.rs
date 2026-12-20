@@ -245,6 +245,21 @@ async fn a_line_without_an_hourly_series_draws_the_one_it_follows() {
     assert_eq!(day.len(), 25);
     assert_eq!(day[0]["priceEur"].to_string(), "709.90");
     assert!(day.iter().all(|p| p["followed"] == "GOLD:NAPOLEON-20F"));
+    // The panel names its line: another held line, not listed under COIN, lends nothing.
+    holding(&app, cto, "STRAY", "1", None).await;
+    alias(&app, alice, "STRAY", "GOLD:NAPOLEON-20F").await;
+    let named = get_json(
+        &client,
+        &format!("/api/prices/COIN/intraday?accountId={cto}&line=coin"),
+    )
+    .await;
+    assert_eq!(named.as_array().unwrap().len(), 25);
+    let stray = get_json(
+        &client,
+        &format!("/api/prices/COIN/intraday?accountId={cto}&line=STRAY"),
+    )
+    .await;
+    assert_eq!(stray, json!([]));
     // A line without an alias still has no series.
     let none = get_json(&client, "/api/prices/OTHER/intraday").await;
     assert_eq!(none, json!([]));
