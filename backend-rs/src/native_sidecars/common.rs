@@ -567,7 +567,13 @@ pub fn unescape_html(input: &str) -> String {
 
 fn decode_entity(s: &str) -> Option<(String, usize)> {
     let rest = s.strip_prefix('&')?;
-    let semi = rest.find(';').filter(|&pos| pos > 0 && pos <= 16)?;
+    // An entity name has at most 16 characters: the `;` is never looked for further, so a page of
+    // bare `&` is decoded in linear time.
+    let semi = rest
+        .bytes()
+        .take(17)
+        .position(|b| b == b';')
+        .filter(|&pos| pos > 0)?;
     let entity = &rest[..semi];
     let consumed = semi + 2; // '&' + entity + ';'
 
@@ -768,6 +774,17 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+
+    #[test]
+    fn entities_are_decoded_in_linear_time() {
+        assert_eq!(unescape_html("caf&eacute; &amp; th&#233;"), "café & thé");
+        let long = format!("&{};", "a".repeat(17));
+        assert_eq!(unescape_html(&long), long);
+        let page = format!("{}x;", "&".repeat(400_000));
+        let started = std::time::Instant::now();
+        assert_eq!(unescape_html(&page), page);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
 
     struct DropFlag(Arc<AtomicBool>);
 

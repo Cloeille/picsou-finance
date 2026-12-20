@@ -1334,9 +1334,17 @@ static EMAIL_RE: LazyLock<Regex> =
 /// itself (`[password]ntactez`): a message holding one is withheld whole.
 const SHORTEST_MASKABLE: usize = 4;
 
+/// An entity reference left in decoded text (`&atilde;`, which `unescape_html` does not know): a
+/// typed value echoed through one cannot be found, so the message is withheld.
+static UNDECODED_ENTITY_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"&#?[A-Za-z0-9]{1,31};").expect("static regex"));
+
 /// A bank message fit for the log: the login and password the customer typed, e-mail addresses
 /// and every ASCII digit (a customer number) masked.
 fn mask_personal(text: &str, [login, password]: [&str; 2]) -> String {
+    if UNDECODED_ENTITY_RE.is_match(text) {
+        return "[withheld]".to_owned();
+    }
     let mut masked = text.to_owned();
     // Spaced the way page text is, so a typed value echoed in it is found.
     let normalize = |value: &str| value.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1507,6 +1515,17 @@ mod tests {
                 .unwrap_or_else(|e| panic!("poll {poll}: {e}"));
             assert_eq!(answer.text().await.expect("body"), "PENDING");
         }
+    }
+
+    #[test]
+    fn a_message_with_an_undecoded_entity_is_withheld() {
+        let typed = ["12345678", "S\u{e3}fe-Pass"];
+        let page = "<p>Mot de passe S&atilde;fe-Pass refus&eacute;.</p>";
+        assert_eq!(loggable(&text_segments(page), typed), "[withheld]");
+        assert_eq!(
+            loggable(&text_segments("<p>Mot de passe refus&eacute;.</p>"), typed),
+            "Mot de passe refusé."
+        );
     }
 
     #[test]
