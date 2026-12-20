@@ -170,9 +170,7 @@ async fn initiate_without_mfa_stores_the_session_with_its_credentials_and_import
     .await;
     Mock::given(method("POST"))
         .and(path("/accounts"))
-        .and(body_json(
-            json!({ "sessionState": "plain-state" }),
-        ))
+        .and(body_json(json!({ "sessionState": "plain-state" })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([checking("20810.50")])))
         .expect(1)
         .mount(&sidecar)
@@ -1041,9 +1039,7 @@ async fn store_session_with_credentials(app: &TestApp, member_id: i64) {
 async fn expired_accounts(sidecar: &MockServer) {
     Mock::given(method("POST"))
         .and(path("/accounts"))
-        .and(body_json(
-            json!({ "sessionState": "old-state" }),
-        ))
+        .and(body_json(json!({ "sessionState": "old-state" })))
         .respond_with(
             ResponseTemplate::new(401).set_body_json(json!({ "detail": "SESSION_EXPIRED" })),
         )
@@ -1068,9 +1064,7 @@ async fn an_expired_session_logs_in_again_once_and_keeps_the_fresh_state() {
         .await;
     Mock::given(method("POST"))
         .and(path("/accounts"))
-        .and(body_json(
-            json!({ "sessionState": "fresh-state" }),
-        ))
+        .and(body_json(json!({ "sessionState": "fresh-state" })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([checking("5")])))
         .expect(1)
         .mount(&sidecar)

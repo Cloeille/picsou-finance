@@ -1182,7 +1182,10 @@ mod tests {
             proxy_host("https://alice:secret@proxy.example"),
             Some("proxy.example".to_owned())
         );
-        assert_eq!(proxy_host("http://[::1]:8080"), Some("[::1]:8080".to_owned()));
+        assert_eq!(
+            proxy_host("http://[::1]:8080"),
+            Some("[::1]:8080".to_owned())
+        );
         assert_eq!(proxy_host("not a url"), None);
         assert_eq!(proxy_host("ftp://proxy.example"), None);
         assert_eq!(proxy_host("https://"), None);

@@ -1911,7 +1911,11 @@ mod proxy_tests {
 
     #[test]
     fn a_proxy_that_is_not_a_plain_http_url_is_refused() {
-        for proxy in ["ftp://proxy.example", "http:proxy.example", "http://proxy/path"] {
+        for proxy in [
+            "ftp://proxy.example",
+            "http:proxy.example",
+            "http://proxy/path",
+        ] {
             assert!(initiate(json!(proxy)).is_err(), "{proxy}");
             assert!(accounts(json!(proxy)).is_err(), "{proxy}");
         }
