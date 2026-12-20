@@ -33,7 +33,14 @@ SMS_CODE = "246801"
 STRUCTURE_ID = "99901"
 EC_STATE = "S" * 64
 AUTH_CODE = "fake-auth-code-0001"
-SECRETS = ("ec-xsrf-0001", "ec-xsrf-0002", "cac-xsrf-0001", "fake-maui-0001", "fake-session-live", "fake-pssid",
+DAV = "detail-dav.credit-agricole.fr"
+DAV_PAGE = f"https://{DAV}/ca-test/fe/"
+DAV_CLIENT = "dav-client-0001"
+DAV_STATE = "D" * 64
+DAV_CODE = "fake-dav-code-0001"
+CONTEXT_ID = "00000000-0000-4000-8000-0000000000c1"
+SECRETS = ("dav-xsrf-0001", "fake-dav-session",
+           "ec-xsrf-0001", "ec-xsrf-0002", "cac-xsrf-0001", "fake-maui-0001", "fake-session-live", "fake-pssid",
            "fake-refresh", "fake-browser")
 
 # A public file (CA-Connect's app-config.json), read without logging in; these entries are invented.
@@ -128,6 +135,46 @@ def number_body(family: str, items: list[dict], soldes: list[str]) -> bytes:
     return text.encode()
 
 
+# PROBE MOCK: the sitemap nesting was not posted from a live run; the walk accepts both forms.
+SITEMAP = [{"id_parcours": "DETAIL-COMPTE-DAV", "remote": {"url_parcours": DAV_PAGE}},
+           {"id_parcours": "TITR", "url_parcours": "https://titr.credit-agricole.fr/"}]
+
+# LIVE (shape): the flat journey config, `$1` standing for the first path segment, no `/api`.
+DAV_CONFIG = {"bffRootUrl": "https://detail-dav.credit-agricole.fr/$1/bff", "clientId": DAV_CLIENT,
+              "xConnectUrl": "https://client.ca-connect.credit-agricole.fr/authorize",
+              "redirectUrl": "https://detail-dav.credit-agricole.fr/$1/fe/", "userPath": "/security/user",
+              "loginPath": "/security/login", "logoutPath": "/security/standalonelogout",
+              "sessionWarningRatio": 0.85}  # invented: a float, as any config may hold
+
+
+def operation(ident: str, montant, label: str, when: str = "lundi 7 décembre 2026") -> dict:
+    """LIVE: the operation keys of `operations/imputees`; every value invented."""
+    return {"id": ident, "montant": montant, "codeFamilleOperation": 1, "codeTypeOperation": 2,
+            "libelleTypeOperation": "PRELEVEMENT", "libelleOperation": label, "libelleComplementaire": "REF 0001",
+            "libelleComplementaire2": "", "libelleEnrichi": None, "logoUrl": None, "adresseOperation": None,
+            "idCreancier": "FR00ZZZ000000", "idEmetteur": None, "referenceClient": "C-0001",
+            "referenceMandat": "M-0001", "dateOperationAffichee": when, "dateValeurAffichee": when,
+            "dateImputationAffichee": when + " à 14h05"}
+
+
+def operations_page(has_next: bool = False) -> dict:
+    """LIVE: one cumulative page of `operations/imputees`, blocks of one day each."""
+    first = [operation("00000000-0000-4000-8000-0000000000a1", -42.1, "PRLV SEPA EXEMPLE"),
+             dict(operation("00000000-0000-4000-8000-0000000000a2", 1500, "VIR SALAIRE EXEMPLE"),
+                  libelleEnrichi="Salaire Exemple")]
+    second = [operation("00000000-0000-4000-8000-0000000000a3", -3.99, "CB EXEMPLE", "vendredi 4 decembre 2026 à 9h30")]
+    return {"hasNext": has_next, "nombreOperations": 3, "operationBlocs": [
+        {"dateOperationAffichee": "lundi 7 décembre 2026", "nombreOperations": 2, "operationDetails": first},
+        {"dateOperationAffichee": "vendredi 4 décembre 2026", "nombreOperations": 1, "operationDetails": second},
+    ]}
+
+
+# LIVE: pending operations with null blocks.
+PENDING = {"hasError": False, "montant": -12.0, "nombreOperations": 2,
+           "carteDebitImmediat": {"nombreOperations": 1, "operationBlocs": None},
+           "autreOperation": {"nombreOperations": 1, "operationBlocs": None}}
+
+
 class FakeBank:
     """Plays both hosts. `scenario` picks the answer to the login; every call is recorded."""
 
@@ -151,6 +198,16 @@ class FakeBank:
         self.broken: dict[str, object] = {}
         self.cac_xsrf = "cac-xsrf-0001"  # the XSRF tokens the bank sets at authorize and at security/login
         self.ec_xsrf = "ec-xsrf-0002"
+        self.sitemap = SITEMAP
+        self.sso_status = 200
+        self.nav_context_id: str | None = None
+        self.dav_pages = [operations_page()]
+        self.dav_config = DAV_CONFIG
+        self.dav_authorize = "302"  # or "page" (silent SSO refused), "bad_state"
+        self.journey_elsewhere = False
+        self.logout_status = 200
+        self.on_imputees = None
+        self.dav_cookie: str | None = None  # another cookie the journey's login sets
 
     def paths(self, path: str) -> list[tuple]:
         return [c for c in self.calls if c[2] == path]
@@ -166,19 +223,33 @@ class FakeBank:
         query = parse_qs(url.query, keep_blank_values=True)
         body = json.loads(request.content) if request.content else None
         self.calls.append((request.method, url.hostname, url.path, query, dict(request.headers), body))
+        cookies = request.headers.get("cookie", "")
         if url.hostname == CAC:
-            return self.ca_connect(request, url.path, query, body)
+            return self.ca_connect(request, url.path, query, body, cookies)
         if url.hostname == EC:
-            return self.customer_space(request, url.path, query, request.headers.get("cookie", ""))
+            return self.customer_space(request, url.path, query, cookies)
+        if url.hostname == DAV:
+            return self.detail_dav(request, url.path, query, body, cookies)
+        if url.hostname == "autre.credit-agricole.fr":
+            return httpx.Response(200, headers=[("content-type", "text/html")], content=b"<html></html>")
         return httpx.Response(404)
 
-    def ca_connect(self, request, path, query, body) -> httpx.Response:
+    def ca_connect(self, request, path, query, body, cookies) -> httpx.Response:
         if path == "/fe/assets/configuration/app-config.json":
             return self.json(APP_CONFIG)
         if path == "/authorize":
             assert request.headers["accept"] == "*/*"  # LIVE: text/html gets a 406
             if "silent" in query:  # GUESSED: redirect_url answered through a 302
                 return httpx.Response(302, headers=[("location", self.callback())])
+            if query.get("client_id") == [DAV_CLIENT]:
+                # LIVE: the journey's silent authorize, 302 straight back with code and state.
+                assert "MAUI_J_SESSION_ID=fake-maui-0001" in cookies, "CA-Connect's session cookie"
+                assert query["redirect_uri"] == [DAV_PAGE] and query["state"] == [DAV_STATE], query
+                assert set(query) == {"client_id", "redirect_uri", "response_type", "scope", "marche_derive", "state"}
+                if self.dav_authorize == "page":
+                    return httpx.Response(200, headers=[("content-type", "text/html")], content=b"<html></html>")
+                state = "E" * 64 if self.dav_authorize == "bad_state" else DAV_STATE
+                return httpx.Response(302, headers=[("location", f"{DAV_PAGE}?code={DAV_CODE}&state={state}")])
             assert set(query) == {"client_id", "redirect_uri", "response_type", "scope", "marche_derive", "state",
                                   "structure_id", "nav_context"}, query
             assert query["state"] == [EC_STATE] and query["structure_id"] == [STRUCTURE_ID]
@@ -293,7 +364,7 @@ class FakeBank:
         return f"https://{EC}/?code={AUTH_CODE}&state={self.redirect_state}"
 
     def customer_space(self, request, path, query, cookies) -> httpx.Response:
-        assert request.method == "GET", "no write to the customer space"
+        assert request.method == "GET" or path == "/bff/api/context/sso/v1", "no other write to the customer space"
         assert request.headers.get("correlationid")
         live = "SESSION_ID=fake-session-live" in cookies and "PSSID=fake-pssid" in cookies
         if path == "/bff/api/security/user":
@@ -319,6 +390,17 @@ class FakeBank:
                 f"XSRF-TOKEN={self.ec_xsrf}; Path=/; Secure"))
         if not live:
             return httpx.Response(401)
+        if path == "/bff/api/navigation/sitemap":
+            return self.json(self.sitemap)
+        if path == "/bff/api/context/sso/v1":
+            body = json.loads(request.content)
+            assert set(body) == {"id_parcours", "nav_context"} and isinstance(body["nav_context"], str)
+            if self.sso_status == 403:  # LIVE: a pending interstitial blocks every journey
+                return httpx.Response(403, content=b"Interstitial block: you must complete required interstitial.")
+            context = {"context_id": CONTEXT_ID, "iidc": "00000000-0000-4000-8000-0000000000c2", "init_context": "x"}
+            if self.nav_context_id:  # not on the live account
+                context["nav_context_id"] = self.nav_context_id
+            return self.json(context)  # LIVE
         if path == "/bff/api/interstitials/post_authentication_journey_sequence":
             return self.json(self.interstitials)
         if path == "/bff/api/synthesis/contract/data":
@@ -328,4 +410,50 @@ class FakeBank:
             if isinstance(raw, int):
                 return httpx.Response(raw)
             return httpx.Response(200, headers=[("content-type", "application/json")], content=raw)
+        return httpx.Response(404)
+
+    def detail_dav(self, request, path, query, body, cookies) -> httpx.Response:
+        logged = "DAVSID=fake-dav-session" in cookies
+        if path == "/ca-test/fe/":
+            assert query["context_id"] == [CONTEXT_ID] and query["sso"] == ["AzCode"]
+            assert query.get("nav_context_id") == ([self.nav_context_id] if self.nav_context_id else None)
+            if self.journey_elsewhere:
+                return httpx.Response(302, headers=[("location", "https://autre.credit-agricole.fr/ca-test/fe/")])
+            return httpx.Response(200, headers=[("content-type", "text/html")],
+                                  content=b'<html><head><base href="/ca-test/fe/"></head></html>')
+        if path == "/ca-test/fe/assets/configuration/app-config.json":
+            return self.json(self.dav_config)
+        assert path.startswith("/ca-test/bff/"), path
+        endpoint = path.removeprefix("/ca-test/bff/")
+        if endpoint == "security/standalonelogout":
+            assert request.method == "POST"
+            return httpx.Response(self.logout_status, headers=[("set-cookie", "DAVSID=; Path=/; Max-Age=0")])
+        if endpoint == "security/user":
+            return self.json({"id": None, "state": DAV_STATE}, cookies=("XSRF-TOKEN=dav-xsrf-0001; Path=/; Secure",))
+        assert request.headers.get("x-xsrf-token") == "dav-xsrf-0001", "the journey's own XSRF token"
+        if endpoint == "security/login":
+            assert request.method == "POST" and body == {"code": DAV_CODE, "state": DAV_STATE, "redirectUrl": DAV_PAGE}
+            extra = (self.dav_cookie,) if self.dav_cookie else ()
+            return self.json({}, cookies=("DAVSID=fake-dav-session; Path=/; Secure", *extra))
+        if not logged:
+            return httpx.Response(401)
+        if endpoint == "context":
+            expected = {"contextId": [CONTEXT_ID]}
+            if self.nav_context_id:
+                expected["navContextId"] = [self.nav_context_id]
+            assert query == expected, query
+            return self.json({"codeCR": "99999", "marche": "particulier", "codeCharte": "V",
+                              "listeHabilitations": [], "navigation": None, "hasAlreadySession": False})
+        if endpoint in ("compte/detail", "operations/a-venir/information"):
+            # LIVE (shape): read before the operations; the sidecar uses only the status.
+            return self.json({"hasError": False, "nombreOperations": 2, "montant": -12.0})
+        if endpoint == "operations/imputees":
+            assert self.paths("/ca-test/bff/compte/detail"), "read in the probe's order"
+            assert self.paths("/ca-test/bff/operations/a-venir/information"), "read in the probe's order"
+            if self.on_imputees:
+                self.on_imputees()
+            served = len(self.paths("/ca-test/bff/operations/imputees")) - 1
+            return self.json(self.dav_pages[min(served, len(self.dav_pages) - 1)])
+        if endpoint == "operations/a-venir/detail":
+            return self.json(PENDING)
         return httpx.Response(404)

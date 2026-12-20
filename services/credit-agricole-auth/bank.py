@@ -26,6 +26,7 @@ from fastapi import HTTPException
 from picsou_sidecar import PendingStore, upstream_unavailable
 
 import accounts
+import dav
 
 log = logging.getLogger("credit-agricole-auth")
 
@@ -47,7 +48,6 @@ KEYPAD_COLUMNS = 4  # live: 4 x 3, backspace in the last two cells
 MAX_HOPS = 8
 MAX_STEPS = 60  # steps other than SécuriPass polls, which the approval deadline bounds
 MAX_COOKIES = 200
-CA_CONNECT_COOKIES = {"MAUI_J_SESSION_ID"}  # set on .credit-agricole.fr, so it would otherwise pass the host test
 BANKS_CACHE_SECONDS = 24 * 3600
 # The bank's own page polls SécuriPass after 10 s, then every 5 s (public JavaScript).
 SECURIPASS_FIRST_POLL_SECONDS = float(os.environ.get("CA_SECURIPASS_FIRST_POLL_SECONDS", "10"))
@@ -57,7 +57,7 @@ APPROVAL_SECONDS = float(os.environ.get("CA_APPROVAL_SECONDS", "150"))
 INITIATE_SECONDS = 60
 KEYPAD_SECONDS = 75
 COMPLETE_SECONDS = 175
-ACCOUNTS_SECONDS = 90
+ACCOUNTS_SECONDS = 165  # the balances, then the detail-dav hop (see dav.py) with what is left
 # A read /accounts can do without (interstitials, families only listed): at most this long, so the reads that
 # carry the balances keep their time.
 OPTIONAL_READ_SECONDS = 10
@@ -167,14 +167,20 @@ def header_safe(name: str, value: str) -> bool:
     return bool(_COOKIE_NAME.fullmatch(name) and _HEADER_VALUE.fullmatch(value))
 
 
+def _reaches(domain: str, host: str) -> bool:
+    domain = domain.lstrip(".")
+    return host == domain or host.endswith("." + domain)
+
+
 def dump_session(client: httpx.AsyncClient) -> str:
-    """The cookies the customer space reads. CA-Connect's session (`MAUI_J_SESSION_ID`) is left out: it would
-    open other journeys without the keypad, and nothing after the login needs it."""
+    """The cookies the customer space and CA-Connect read. CA-Connect's session (`MAUI_J_SESSION_ID`) is kept:
+    the detail-dav hop signs the journey in through a silent `authorize` (see dav.py). The journeys' own
+    cookies are left out: each hop logs in again."""
     cookies = [
         {"name": c.name, "value": c.value or "", "domain": c.domain, "path": c.path or "/", "expires": c.expires}
         for c in client.cookies.jar
-        if is_bank_url(f"https://{c.domain.lstrip('.')}/") and c.name not in CA_CONNECT_COOKIES
-        and (HOST_EC == c.domain.lstrip(".") or HOST_EC.endswith("." + c.domain.lstrip(".")))
+        if is_bank_url(f"https://{c.domain.lstrip('.')}/")
+        and (_reaches(c.domain, HOST_EC) or _reaches(c.domain, HOST_CAC))
     ]
     if not cookies or len(cookies) > MAX_COOKIES or not all(header_safe(c["name"], c["value"]) for c in cookies):
         # Never a session the next /accounts would refuse as INVALID_SESSION_STATE: the bank sent it.
@@ -713,17 +719,26 @@ async def _optional_get(client: httpx.AsyncClient, stage: str, path: str, until:
     if seconds <= 0:
         log.warning("Crédit Agricole %s skipped: no time left", stage)
         return None
-    # A cookie set or sent again is a new object in the jar. The old objects are held until the check is done: a
-    # cookie the answer deletes would be freed, and a new one could take its id().
-    before = {id(c): c for c in client.cookies.jar}
+    before = jar_snapshot(client)
     resp = await _optional_request(client, stage, path, seconds)
+    drop_unsendable(client, before, stage)
+    return resp
+
+
+def jar_snapshot(client: httpx.AsyncClient) -> dict[int, http.cookiejar.Cookie]:
+    """The jar's cookies by id(). A cookie set or sent again is a new object in the jar. The old objects are held
+    until `drop_unsendable` is done: a cookie an answer deletes would be freed, and a new one could take its id()."""
+    return {id(c): c for c in client.cookies.jar}
+
+
+def drop_unsendable(client: httpx.AsyncClient, before: dict[int, http.cookiejar.Cookie], stage: str) -> None:
+    """Drops the cookies set since `before` that could not be sent back (logged by name only)."""
     unsafe = [c for c in client.cookies.jar if id(c) not in before and not header_safe(c.name, c.value or "")]
     if unsafe:
         log.warning("Crédit Agricole %s set cookies that cannot be sent back (%s), dropped", stage,
                     ",".join(sorted({_enum(c.name) for c in unsafe})))
         for cookie in unsafe:
             client.cookies.jar.clear(cookie.domain, cookie.path, cookie.name)
-    return resp
 
 
 async def _optional_request(client: httpx.AsyncClient, stage: str, path: str, seconds: float) -> httpx.Response | None:
@@ -801,10 +816,14 @@ async def read_accounts(session_state: str) -> dict:
                 ",".join(complete_families) or "-")
         log.info("Crédit Agricole synthesis read: %d accounts, %d unsupported, actionRequired=%s",
                  len(found), len(unsupported), action or "-")
+        public = [accounts.public(row) for row in found]
+        complete = await dav.attach(client, found, public, until, action)
         return {
-            "accounts": found,
+            "accounts": public,
             "unsupported": unsupported,
             "actionRequired": action,
+            # True when a current account came back without `transactions` (not fetched).
+            "transactionsIncomplete": not complete,
             "listingComplete": listing_complete,
             "completeFamilies": complete_families,
             "sessionState": dump_session(client),

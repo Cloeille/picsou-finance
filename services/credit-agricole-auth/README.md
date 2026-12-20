@@ -1,7 +1,7 @@
 # credit-agricole-auth - Crédit Agricole sidecar
 
-> Status: **not wired into the app yet (#794).** It logs in and reads the synthesis balances;
-> transactions (`detail-dav`) and the backend and frontend wiring come in the next pull requests. See
+> Status: **not wired into the app yet (#794).** It logs in, reads the synthesis balances and the current
+> accounts' booked operations; the backend and frontend wiring come in the next pull request. See
 > [`docs/features/credit-agricole.md`](../../docs/features/credit-agricole.md) for what was seen live and what
 > comes from the bank's public JavaScript only.
 
@@ -18,7 +18,7 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
 | `POST /initiate` | `{customerId (6-16 digits), structureId}` | `{processId, keypad: {keys[10], columns: 4}, expiresInSeconds}` |
 | `POST /keypad` | `{processId, positions[6]}` (each 0..9) | `{processId, status: "AUTHENTICATED"\|"APPROVAL_PENDING"\|"CODE_REQUIRED"}` |
 | `POST /complete` | `{processId, code?}` (code only for `CODE_REQUIRED`) | `{sessionState}`, or `{processId, status}` when the bank asks for another factor |
-| `POST /accounts` | `{sessionState}` | `{accounts, unsupported, actionRequired, listingComplete, completeFamilies, sessionState}` |
+| `POST /accounts` | `{sessionState}` | `{accounts, unsupported, actionRequired, transactionsIncomplete, listingComplete, completeFamilies, sessionState}` |
 
 - `keypad.keys`: the ten digits in the bank's `keys_layout` order, a grid of 4 columns (live: 4 x 3, the bank's
   backspace filling the last two cells). A position is the index of the clicked digit in `keys`.
@@ -38,18 +38,19 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   refused or expired) answers `APP_VALIDATION_CANCELLED`: no push or SMS is ever re-requested unattended. Another
   method choice (a device validation after SécuriPass) goes on.
 - Worst-case durations, for the backend's timeouts: `/initiate` 70 s (10 s for a cold `/banks` cache), `/keypad`
-  75 s, `/complete` 175 s, `/accounts` 90 s. Each is a hard limit: every bank request, its body included, is cut
-  at what is left of the route's budget. A SécuriPass poll ends with the approval time. `COMPTES` and `EPARGNE`
-  are read first, then `PLACEMENTS`, tolerantly, with at most 20 s (a hung answer leaves the next reads their
-  time unless the reads before it were slow too); then the reads `/accounts` can do without
-  (the interstitials, the families only listed), each with at most 10 s of what is left. A failed tolerant or
-  optional read is skipped; a cookie it sets that cannot be sent back is dropped.
-- `sessionState`: the customer space's cookies as compact JSON. CA-Connect's session cookie is left out: it could
-  open other journeys without the keypad. It lasts about one hour; the bank's keep-alive does not extend it.
-- `accounts[]`: `{externalId, kind, family, name, balance, currency, cashBalance?}`, `family` the synthesis family
-  it was read in (`COMPTES`, `EPARGNE` or `PLACEMENTS`), `balance` a decimal string, from the
-  synthesis only (no transactions, no positions). Products are keyed by family and code, kinds named as the BNP
-  sidecar names them (parts sociales as the BPCE sidecars do):
+  75 s, `/complete` 175 s, `/accounts` 165 s (the balances, then the detail-dav hops with what is left). Each is
+  a hard limit: every bank request, its body included, is cut at what is left of the route's budget. A SécuriPass
+  poll ends with the approval time. `COMPTES` and `EPARGNE` are read first, then `PLACEMENTS`, tolerantly, with at
+  most 20 s (a hung answer leaves the next reads their time unless the reads before it were slow too); then the
+  reads `/accounts` can do without (the interstitials, the families only listed), each with at most 10 s of what
+  is left. A failed tolerant or optional read is skipped; a cookie it sets that cannot be sent back is dropped.
+- `sessionState`: the customer space's and CA-Connect's cookies as compact JSON. CA-Connect's session cookie is
+  kept: the detail-dav hop signs the journey in through a silent `authorize`. The journeys' own cookies are left
+  out (each hop logs in again). It lasts about one hour; the bank's keep-alive does not extend it.
+- `accounts[]`: `{externalId, kind, family, name, balance, currency, cashBalance?, transactions?}`, `family` the
+  synthesis family it was read in (`COMPTES`, `EPARGNE` or `PLACEMENTS`), `balance` a decimal string, from the
+  synthesis (no positions); `transactions` on current accounts only, below. Products are keyed by family and
+  code, kinds named as the BNP sidecar names them (parts sociales as the BPCE sidecars do):
 
   | family | code | product | `kind` | seen |
   |---|---|---|---|---|
@@ -89,6 +90,18 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   mapped products was listed unsupported, or when one of its items has an unreadable product code. `listingComplete` is true when all three are complete.
   `CREDITS` and `ASSURANCES` are read only to list their products: an unreadable answer there is logged and
   changes neither the balances nor completeness.
+- `accounts[].transactions` (current accounts only): the booked operations, read through the detail-dav journey
+  as the site opens it (single sign-on, then the journey's own silent login), one hop per account:
+  `{externalId, date (YYYY-MM-DD from the French date in words), description, amount (signed decimal string),
+  kind}`. `externalId` is a digest of the booked content plus the rank among identical operations: the bank's
+  operation uuid changes every session. Pending operations are counted in the log and not imported: their item
+  shape was never seen, and they would come back booked under another id. When the hop fails (a pending
+  interstitial answers 403, the journey is missing from the sitemap, a format change, a pending `actionRequired`,
+  which skips the hop), the account keeps its balance and has **no** `transactions` key (not fetched, unlike
+  `[]`), and `transactionsIncomplete` is true. It is also true, with the list kept, when the list is known to be
+  partial (more pages past the bound, the cap, a skipped operation, the bank's `hasError`, operations announced
+  but none read). `description` is `libelleEnrichi` or `libelleOperation`, then ` – libelleComplementaire` when
+  new. A cookie the hop sets that cannot be sent back is dropped.
 - `actionRequired`: `FIRST_VISIT_PENDING` or `ACTION_REQUIRED` when a post-login interstitial is pending, `null`
   when none is or the sequence could not be read. The balances are still returned; the sidecar never
   acknowledges an interstitial.

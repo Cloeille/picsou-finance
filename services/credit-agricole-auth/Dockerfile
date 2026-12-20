@@ -5,7 +5,7 @@ FROM ${SIDECAR_BASE}
 
 RUN groupadd -r creditagricole && useradd -r -g creditagricole creditagricole
 
-COPY main.py bank.py accounts.py ./
+COPY main.py bank.py accounts.py dav.py ./
 
 RUN chown -R creditagricole:creditagricole /app
 USER creditagricole

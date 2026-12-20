@@ -18,6 +18,9 @@ def session_state() -> str:
         {"name": "SESSION_ID", "value": "fake-session-live", "domain": EC, "path": "/", "expires": None},
         {"name": "PSSID", "value": "fake-pssid", "domain": "." + EC, "path": "/", "expires": None},
         {"name": "XSRF-TOKEN", "value": "ec-xsrf-0002", "domain": EC, "path": "/", "expires": None},
+        {"name": "XSRF-TOKEN", "value": "cac-xsrf-0001", "domain": fixtures.CAC, "path": "/", "expires": None},
+        {"name": "MAUI_J_SESSION_ID", "value": "fake-maui-0001", "domain": ".credit-agricole.fr", "path": "/",
+         "expires": None},
     ]})
 
 
@@ -49,7 +52,9 @@ class AccountsRouteTest(BankTestCase):
             return {"externalId": accounts.account_key(number), "kind": kind, "family": family.get(kind, "PLACEMENTS"),
                     "name": name, "balance": balance, "currency": "EUR", **extra}
 
-        self.assertEqual(body["accounts"], [
+        # The current account's operations are checked in test_operations.py.
+        balances = [{k: v for k, v in a.items() if k != "transactions"} for a in body["accounts"]]
+        self.assertEqual(balances, [
             account("00000000001", "CURRENT_ACCOUNT", "COMPTE DE DEPOT TEST", "1234.56"),
             account("00000000002", "LIVRET_A", "LIVRET A TEST", "10000.10"),
             account("00000000005", "CEL", "CEL TEST", "2500.00"),
@@ -66,8 +71,9 @@ class AccountsRouteTest(BankTestCase):
         self.assertIsNone(body["actionRequired"])
         self.assertIs(body["listingComplete"], True)
         self.assertEqual(body["completeFamilies"], ["COMPTES", "EPARGNE", "PLACEMENTS"])
-        self.assertEqual(set(body), {"accounts", "unsupported", "actionRequired", "listingComplete",
-                                     "completeFamilies", "sessionState"})
+        self.assertIs(body["transactionsIncomplete"], False)
+        self.assertEqual(set(body), {"accounts", "unsupported", "actionRequired", "transactionsIncomplete",
+                                     "listingComplete", "completeFamilies", "sessionState"})
         self.assertIn("SESSION_ID", body["sessionState"])
         text = "\n".join(logs.output)
         for secret in ("1234.56", "10000.10", "2500.00", "15.25", "8000.00", "1520.35", "3000.50", "120.25",
@@ -80,8 +86,13 @@ class AccountsRouteTest(BankTestCase):
         families = [c[3]["code_grande_famille"] for c in self.bank.paths("/bff/api/synthesis/contract/data")]
         # The families carrying balances first, then the families only listed.
         self.assertEqual(families, [["COMPTES"], ["EPARGNE"], ["PLACEMENTS"], ["CREDITS"], ["ASSURANCES"]])
-        # Interstitials are the member's to finish: never a POST, */done included.
-        self.assertEqual([c for c in self.bank.calls if c[0] != "GET"], [])
+        writes = sorted({(c[1], c[2]) for c in self.bank.calls if c[0] != "GET"})
+        # Only the journey hop writes: the customer space's SSO context and the journey's own login.
+        self.assertEqual(writes, [(fixtures.DAV, "/ca-test/bff/security/login"),
+                                  (fixtures.DAV, "/ca-test/bff/security/standalonelogout"),
+                                  (EC, "/bff/api/context/sso/v1")])
+        # Interstitials are the member's to finish: never */done.
+        self.assertFalse([c for c in self.bank.calls if c[2].endswith("/done")])
 
     def test_a_pending_first_visit_still_returns_the_balances(self):
         self.bank.interstitials = fixtures.FIRST_VISIT
@@ -425,8 +436,10 @@ class SynthesisParserTest(unittest.TestCase):
 
     def test_an_account_holds_only_what_the_backend_reads(self):
         found, _ = accounts.rows({"COMPTES": [synthesis_item("00001", "COMPTES", 42, 1)]})
-        self.assertEqual(found, [{"externalId": accounts.account_key("00000000001"), "kind": "CURRENT_ACCOUNT",
-                                  "family": "COMPTES", "name": "COMPTE TEST", "balance": "1", "currency": "EUR"}])
+        self.assertEqual(found[0]["numero_compte"], "00000000001")
+        self.assertEqual(accounts.public(found[0]), {
+            "externalId": accounts.account_key("00000000001"), "kind": "CURRENT_ACCOUNT", "family": "COMPTES",
+            "name": "COMPTE TEST", "balance": "1", "currency": "EUR"})
 
     def test_the_account_key_is_the_documented_digest(self):
         # README and feature note: "n" + the first 32 hex characters of SHA-256("credit-agricole:" + numero_compte).
