@@ -7,7 +7,7 @@ import PartitionBar, { PartitionBarSegment } from '@/components/ui/partition-bar
 import { useSecurityInsight } from '@/features/accounts/hooks'
 import type { WeightedSlice } from '@/types/api'
 import { formatDate, formatPercent, translateInsightLabel } from '@/lib/utils'
-import { OTHERS_SLICE_COLOR, SLICE_PALETTE } from '@/lib/chart-palette'
+import { OTHERS_SLICE_COLOR, sliceColor } from '@/lib/chart-palette'
 
 // Two ways to render a composition, switchable via the view toggle:
 //  - "block": a wrapping grid of cards, one per slice, each with its own proportional bar.
@@ -15,7 +15,6 @@ import { OTHERS_SLICE_COLOR, SLICE_PALETTE } from '@/lib/chart-palette'
 type CompositionView = 'block' | 'line'
 
 // Shared palette with the portfolio breakdown so the same data reads the same way.
-const PALETTE = SLICE_PALETTE
 const OTHERS_COLOR = OTHERS_SLICE_COLOR
 
 interface HoldingInsightSectionProps {
@@ -62,12 +61,17 @@ export function HoldingInsightSection({ ticker, name, open }: HoldingInsightSect
           <CompositionBar view={view} title={t('holdings.insight.companies')} slices={composition.companies} t={t} language={language} />
           <CompositionBar view={view} title={t('holdings.insight.countries')} slices={composition.countries} t={t} labelNs="holdings.insight.countryNames" language={language} />
           <CompositionBar view={view} title={t('holdings.insight.sectors')} slices={composition.sectors} t={t} labelNs="holdings.insight.sectorNames" language={language} />
+          {/* Where the breakdown comes from and how old it is, one a line: joined by « · », the
+              two read as one run. */}
           {(composition.source || composition.asOf) && (
-            <Text type="supporting" color="secondary">
-              {composition.source && t('holdings.insight.source', { source: composition.source })}
-              {composition.source && composition.asOf && ' · '}
-              {composition.asOf && t('holdings.insight.asOf', { date: formatDate(composition.asOf) })}
-            </Text>
+            <div className="flex flex-col">
+              {composition.source && (
+                <Text type="supporting" color="secondary">{t('holdings.insight.source', { source: composition.source })}</Text>
+              )}
+              {composition.asOf && (
+                <Text type="supporting" color="secondary">{t('holdings.insight.asOf', { date: formatDate(composition.asOf) })}</Text>
+              )}
+            </div>
           )}
         </div>
       ) : (
@@ -98,7 +102,7 @@ function CompositionBar({ view, title, slices, t, labelNs, language }: Compositi
   const items: CompositionItem[] = namedSlices.map((slice, i) => ({
     label: labelOf(slice.label),
     percent: slice.percent,
-    color: PALETTE[i % PALETTE.length],
+    color: sliceColor(i),
   }))
   if (others > 0.5) {
     items.push({ label: t('holdings.insight.others'), percent: others, color: OTHERS_COLOR })

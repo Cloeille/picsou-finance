@@ -1,6 +1,6 @@
 # Global Transaction View & Transaction Component
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Summary
 
@@ -56,7 +56,7 @@ and merchant separately. All matches stay mounted for keyboard and browser searc
 
 Refactored to use `TransactionRow` + `TransactionDetailSheet`. Removes the inline category picker that was previously embedded. Retains: date grouping, search bar, Card wrapper (Astryx `Card`, `Heading` and search `TextInput`). When the card is shown with no rows (an account without transactions, or a search that matches nothing) it renders an `EmptyState` instead of a blank body.
 
-On an account's own page it gets `singleAccount`: it opens on the latest month with a transaction, the month named once above its first day, and a "Show <month>" button adds the previous month that has one; a search still looks through every month. Its rows get `hideAccount`. `hidesTitle` leaves the card's title to a tab that already names it (a livret's).
+On an account's own page it gets `singleAccount`: it opens on the latest month with a transaction, the month named once above its first day, and a "Show <month>" button adds the previous month that has one; a search still looks through every month. Its rows get `hideAccount`. `hidesTitle` leaves the card's title to a tab that already names it (a livret's); its month headings then rise from level 3 to level 2, so the page's outline skips no level.
 
 ## Fix — CategoryDetailPage
 
@@ -113,17 +113,25 @@ except for Dates, the `PeriodNavigator`. Cycle and Year read the Budget's shared
 the browser by `cycleRange` (`period-navigator-helpers.ts`), on the same days as the server's
 `cycle_for`; until the member's start day has loaded the tab shows a skeleton and asks for nothing,
 and a settings read that fails falls back to the calendar month. Dates starts from the range on
-screen and shows two date fields; a bound moved past the other drags it along.
+screen and shows one Astryx `DateRangeInput` (a calendar for both bounds, a bottom sheet on a phone),
+which hands back a range in order and has nothing to clear, so the range is never half empty nor
+upside down.
 
 **Filters:** one line under it: the search (the displayed label, the bank wording and the merchant
 name), then an account `Selector` and a category `Selector` (with a search, in sections Spending,
-Income, Savings and transfers; a sub-category names its parent under it). Both open as a bottom
-sheet on a phone (`presentation="adaptive"`).
+Income, Savings and transfers; a sub-category names its parent under it). Below 36rem of tab width
+the search keeps its line beside a "Filters" button, which says how many filters are on
+("Filters (1)"), and the two selectors, labelled, wait in a sheet with "Show operations" and, when
+one is set, "Clear filters": side by side they left 167px each at 375px, where "Toutes les
+catégories" needs about 200, and on lines of their own they pushed the first operation below the
+fold. Both open as a bottom sheet on a phone (`presentation="adaptive"`).
 
-**Summary:** the card opens on the number of rows shown and what they add up to, money in and money
-out, one pair per currency (`currencyTotals`): an amount is in its row's `nativeCurrency`, and two
-currencies are never added together. With rows ticked, the same line (a `group` named "Actions on
-the selection") shows the count, the net total of the ticked rows, a "Move to…" `Selector` that
+**Summary:** the card opens on the number of rows shown, alone on its line, and closes, as a
+statement does, on what they add up to: money in over money out, each figure under the amounts it
+sums (a `group` named "Totals"), one pair per currency (`currencyTotals`): an amount is in its
+row's `nativeCurrency`, and two currencies are never added together. Beside the count, the two
+sums made one long run of figures. With rows ticked, the line above the rows (a `group` named
+"Actions on the selection") shows the count, a rule, the net total of the ticked rows, a "Move to…" `Selector` that
 files them all and "Unselect all"; it then sticks to the top of the scroll area, in the card's
 colour, with a drawn rule under it once rows pass beneath. Both states keep one height and the
 card's padding, so ticking a row moves nothing. It is not Astryx's `TableSelectionToolbar`: that
@@ -137,7 +145,7 @@ and amounts now line up with that text, on both sides.
 Date column on wide cards (the date joins the account under the name on medium ones), the operation
 (avatar, name as a button that opens `TransactionDetailSheet`, "Manual" badge, account), its
 category and its amount. Below 36rem the rows are a list of buttons: avatar, name, then category,
-date and account on one line that loses the account first, and the amount; a row opens the detail
+date and account, wrapping rather than cut, and the amount; a row opens the detail
 sheet, where the category changes. 200 rows are drawn at first, then "Show N more": the Table
 cannot window rows whose cells the caller renders, and the totals still cover every row.
 

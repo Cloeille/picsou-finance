@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cycleRange, yearRange } from './period-navigator-helpers'
+import { cycleRange, monthLabel, yearRange } from './period-navigator-helpers'
 
 // The Operations tab cuts the pay cycle in the browser; it must fall on the days the server's
 // `cycle_for` picks, or the tab and the This month tab would count different operations.
@@ -32,5 +32,14 @@ describe('cycleRange', () => {
 describe('yearRange', () => {
   it('is the whole calendar year, the days still ahead included', () => {
     expect(yearRange('2026-06-15')).toEqual({ from: '2026-01-01', to: '2026-12-31' })
+  })
+})
+
+describe('monthLabel', () => {
+  it('names a cycle after the month it starts in, capitalised', () => {
+    expect(monthLabel('2026-12-01', 'fr-FR')).toBe('Décembre 2026')
+    // A cycle from the 25th of December runs into January and keeps December's name.
+    expect(monthLabel('2026-12-25', 'fr-FR')).toBe('Décembre 2026')
+    expect(monthLabel('2027-01-01', 'en-GB')).toBe('January 2027')
   })
 })

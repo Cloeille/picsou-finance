@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DashboardData, GoalProgress } from '@/types/api'
 import { makeMoneyFormatter } from '@/lib/money'
 import { localeFromLanguage } from '@/lib/utils'
+import { escapeRegExp } from '@/test/escape-regexp'
 
 const allocationSpy = vi.hoisted(() => vi.fn())
 const wealthChartSpy = vi.hoisted(() => vi.fn())
@@ -17,13 +18,14 @@ const hooks = vi.hoisted(() => ({
   useHistory: vi.fn(),
   useBankSyncStatus: vi.fn(),
   useUncategorized: vi.fn(),
+  useRecurring: vi.fn(),
   useMonthOutlook: vi.fn(),
 }))
 
 vi.mock('@/features/dashboard/hooks', () => ({ useDashboard: hooks.useDashboard }))
 vi.mock('@/features/history/hooks', () => ({ useHistory: hooks.useHistory }))
 vi.mock('@/features/sync/hooks', () => ({ useBankSyncStatus: hooks.useBankSyncStatus }))
-vi.mock('@/features/budget/hooks', () => ({ useUncategorized: hooks.useUncategorized }))
+vi.mock('@/features/budget/hooks', () => ({ useUncategorized: hooks.useUncategorized, useRecurring: hooks.useRecurring }))
 vi.mock('@/pages/budget/month-outlook', () => ({ useMonthOutlook: hooks.useMonthOutlook }))
 // Keys stand for the copy; interpolated values follow them, so a test can read both.
 vi.mock('react-i18next', () => ({
@@ -78,7 +80,7 @@ const fr = makeMoneyFormatter({ hidden: false, locale: localeFromLanguage('fr') 
 const eur = (value: number, maximumFractionDigits?: number) =>
   fr.amount(value, undefined, maximumFractionDigits === undefined ? undefined : { maximumFractionDigits })
 // Intl separates groups and the currency with no-break spaces: match any space.
-const amount = (text: string) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s/g, '\\s'))
+const amount = (text: string) => new RegExp(escapeRegExp(text).replace(/\s/g, '\\s'))
 
 // Wednesday 16 December 2026, 10:00 local time.
 const NOW = new Date(2026, 11, 16, 10)
@@ -147,6 +149,7 @@ beforeEach(() => {
   hooks.useHistory.mockReturnValue({ data: [] })
   hooks.useBankSyncStatus.mockReturnValue({ data: [] })
   hooks.useUncategorized.mockReturnValue({ data: [] })
+  hooks.useRecurring.mockReturnValue({ data: [] })
   hooks.useMonthOutlook.mockReturnValue({ data: { income: 0, expense: 0, leftAtEnd: 0, to: '2026-12-31' }, isError: false })
   for (const spy of [allocationSpy, wealthChartSpy, favouritesSpy, syncModalSpy, addAccountModalSpy]) {
     spy.mockClear()
@@ -313,6 +316,16 @@ describe('DashboardPage to-do', () => {
     expect(screen.getByRole('link', { name: /dashboard\.todo\.review 2/ })).toHaveAttribute('href', '/budget/transactions?show=toReview')
     fireEvent.click(screen.getByRole('button', { name: /dashboard\.todo\.bank 1 Banque Exemple/ }))
     expect(await screen.findByTestId('sync-all-modal')).toHaveAttribute('data-open', 'true')
+  })
+
+  it('counts the recurring payments waiting for an answer and sends them to their page', () => {
+    // A followed or ignored series is answered already; only the suggestions count.
+    hooks.useRecurring.mockReturnValue({
+      data: [{ id: 1, status: 'SUGGESTED' }, { id: 2, status: 'SUGGESTED' }, { id: 3, status: 'CONFIRMED' }, { id: 4, status: 'IGNORED' }],
+    })
+    renderDashboard()
+
+    expect(screen.getByRole('link', { name: /dashboard\.todo\.recurring 2/ })).toHaveAttribute('href', '/budget/subscriptions')
   })
 
   it('links a card debit to its account and a late goal to its page', () => {

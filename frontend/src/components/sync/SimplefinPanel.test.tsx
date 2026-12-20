@@ -79,21 +79,23 @@ describe('SimplefinPanel', () => {
 
       renderPanel()
 
-      const link = await screen.findByRole('link', { name: 'sync.simplefin.createToken' })
+      const link = await screen.findByRole('link', { name: /^sync\.simplefin\.createToken/ })
       expect(link).toHaveAttribute('href', 'https://bridge.simplefin.org/simplefin/create')
     })
 
-    it('keeps Connect disabled for an empty or whitespace-only token', async () => {
+    it('says an empty or whitespace-only token is missing rather than greying Connect out', async () => {
       apiGet.mockResolvedValue(DISCONNECTED)
 
       renderPanel()
 
       const input = await screen.findByLabelText('sync.simplefin.token')
-      expect(connectButton()).toBeDisabled()
+      expect(connectButton()).not.toHaveAttribute('aria-disabled')
+      fireEvent.click(connectButton())
+      expect(screen.getAllByText('sync.field.missing').length).toBeGreaterThan(0)
 
       fireEvent.change(input, { target: { value: '   ' } })
-      expect(connectButton()).toBeDisabled()
-      // Enter-key submission bypasses the disabled button; the handler must still refuse.
+      fireEvent.click(connectButton())
+      // A submit that skips the browser's checks is still refused by the handler.
       fireEvent.submit(input.closest('form')!)
       expect(apiPost).not.toHaveBeenCalled()
     })
@@ -134,7 +136,7 @@ describe('SimplefinPanel', () => {
       expect(apiPost).toHaveBeenCalledTimes(1) // no sync after a failed claim
       expect(onConnected).not.toHaveBeenCalled()
       expect(input).toHaveValue('tok-used')
-      expect(connectButton()).toBeEnabled()
+      expect(connectButton()).not.toHaveAttribute('aria-disabled', 'true')
     })
 
     it('lands on the connected card with a retryable Sync when the claim works but the first sync fails', async () => {
@@ -152,7 +154,7 @@ describe('SimplefinPanel', () => {
       await submitToken('tok')
 
       expect(await screen.findByText('SimpleFIN Bridge is unreachable.')).toBeInTheDocument()
-      expect(await screen.findByRole('button', { name: 'sync.simplefin.sync' })).toBeEnabled()
+      expect(await screen.findByRole('button', { name: 'sync.simplefin.sync' })).not.toHaveAttribute('aria-disabled', 'true')
       expect(screen.queryByLabelText('sync.simplefin.token')).not.toBeInTheDocument()
       expect(onConnected).not.toHaveBeenCalled()
     })
@@ -167,7 +169,7 @@ describe('SimplefinPanel', () => {
       expect(await screen.findByText('sync.simplefin.connected')).toBeInTheDocument()
       expect(screen.getByText('••••1234')).toBeInTheDocument()
       expect(screen.getByText(/^sync\.simplefin\.lastSync: .*2026/)).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'sync.simplefin.sync' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'sync.simplefin.sync' })).not.toHaveAttribute('aria-disabled', 'true')
       expect(screen.queryByLabelText('sync.simplefin.token')).not.toBeInTheDocument()
     })
 
@@ -264,7 +266,7 @@ describe('SimplefinPanel', () => {
 
       expect(await screen.findByText('Could not delete the stored connection.')).toBeInTheDocument()
       await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
-      expect(screen.getByRole('button', { name: 'sync.simplefin.disconnect' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'sync.simplefin.disconnect' })).not.toHaveAttribute('aria-disabled', 'true')
     })
   })
 })

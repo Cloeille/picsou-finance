@@ -17,6 +17,7 @@ export function DetailPanel({
   subtitle,
   footer,
   width = 420,
+  phoneHeight = 'hug',
   children,
 }: {
   isOpen: boolean
@@ -28,6 +29,11 @@ export function DetailPanel({
   footer?: ReactNode
   /** The drawer's width from 768 px: 420 for a few facts, more for a chart. */
   width?: number
+  /**
+   * The sheet's height on a phone. `hug` fits a few facts; `tall` holds a long list at its full
+   * height, so the header and the footer stay pinned while the list scrolls between them.
+   */
+  phoneHeight?: 'hug' | 'tall'
   children: ReactNode
 }) {
   const isPhone = useIsMobile()
@@ -40,7 +46,7 @@ export function DetailPanel({
     />
   )
   return isPhone ? (
-    <BottomSheet isOpen={isOpen} onOpenChange={onOpenChange} label={title} height="hug" padding={6}>
+    <BottomSheet isOpen={isOpen} onOpenChange={onOpenChange} label={title} height={phoneHeight} padding={6}>
       {layout}
     </BottomSheet>
   ) : (

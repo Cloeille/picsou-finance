@@ -7,6 +7,7 @@ import { useToggleAccountVisibility } from './accounts/hooks'
 import {
   useArchiveCategory,
   useCategorize,
+  useUnarchiveCategory,
   useDeleteRecurring,
   useRecategorize,
   useUpdateCategory,
@@ -23,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   recategorize: vi.fn().mockResolvedValue(undefined),
   updateCategory: vi.fn().mockResolvedValue(undefined),
   archiveCategory: vi.fn().mockResolvedValue(undefined),
+  unarchiveCategory: vi.fn().mockResolvedValue(undefined),
   updateRecurring: vi.fn().mockResolvedValue(undefined),
   deleteRecurring: vi.fn().mockResolvedValue(undefined),
   setMonthOverride: vi.fn().mockResolvedValue(undefined),
@@ -43,6 +45,7 @@ vi.mock('./budget/api', () => ({
     recategorize: mocks.recategorize,
     updateCategory: mocks.updateCategory,
     archiveCategory: mocks.archiveCategory,
+    unarchiveCategory: mocks.unarchiveCategory,
     updateRecurring: mocks.updateRecurring,
     deleteRecurring: mocks.deleteRecurring,
   },
@@ -125,16 +128,19 @@ describe('cache invalidations across feature mutations', () => {
     expect(keys).toContainEqual(['sync'])
   })
 
-  it('recurring series mutations refresh the activity feed built from those series', async () => {
+  it('recurring series mutations refresh the list and the calendar projected from it', async () => {
     const { spy, wrapper } = createHarness()
     const { result: update } = renderHook(() => useUpdateRecurring(), { wrapper })
     await update.current.mutateAsync({ id: 3, data: { label: 'Gym', expectedAmount: -30, cadence: 'MONTHLY' } })
-    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'activity'])
+    // The list key also feeds the home page's "to confirm" line.
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'recurring'])
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'calendar'])
 
     spy.mockClear()
     const { result: remove } = renderHook(() => useDeleteRecurring(), { wrapper })
     await remove.current.mutateAsync(3)
-    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'activity'])
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'recurring'])
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'calendar'])
   })
 
   it('goal month overrides and manual contributions refresh goal summary, list, and dashboard', async () => {
@@ -184,6 +190,10 @@ describe('cache invalidations across feature mutations', () => {
 
     const { result: archiveCat } = renderHook(() => useArchiveCategory(), { wrapper })
     await checkInvalidatesTxOnly(() => archiveCat.current.mutateAsync(2))
+
+    // Undo after archiving: the ledgers showed the category archived and must show it back.
+    const { result: unarchiveCat } = renderHook(() => useUnarchiveCategory(), { wrapper })
+    await checkInvalidatesTxOnly(() => unarchiveCat.current.mutateAsync(2))
   })
 
   it('peer-loan mutations invalidate analysis, goals, and pnl', async () => {

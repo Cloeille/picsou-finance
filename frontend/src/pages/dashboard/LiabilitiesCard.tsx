@@ -4,15 +4,16 @@ import { List, ListItem } from '@astryxdesign/core/List'
 import { ProgressBar } from '@astryxdesign/core/ProgressBar'
 import { Text } from '@astryxdesign/core/Text'
 import { useMoney } from '@/hooks/use-money'
-import { formatLocalDate, formatPercent, toLocalIsoDate } from '@/lib/utils'
+import { formatPercent } from '@/lib/utils'
 import type { DashboardLiability } from '@/types/api'
 import { CardTitleRow } from '@/components/shared/CardTitleRow'
 
 /**
  * The member's debts, each with where it stands: a loan's repayment progress and monthly
- * payment, a credit card's next statement. Their totals sit in the wealth card's balance sheet
- * (owned, owed, repaid each month), so this card does not repeat them. Amounts are in neutral
- * ink: a mortgage being repaid is not an alarm.
+ * payment. A credit card shows its balance alone: its next statement is a task on the same page
+ * ("To do"), and the one already debited belongs to the card's own page. The totals sit in the
+ * wealth card's balance sheet (owned, owed, repaid each month), so this card does not repeat
+ * them. Amounts are in neutral ink: a mortgage being repaid is not an alarm.
  */
 export function LiabilitiesCard({ liabilities }: { liabilities: readonly DashboardLiability[] }) {
   const { t } = useTranslation()
@@ -21,7 +22,7 @@ export function LiabilitiesCard({ liabilities }: { liabilities: readonly Dashboa
   return (
     <Card padding={5} height="100%">
       <CardTitleRow title={t('dashboard.liabilities')} />
-      <List density="compact" edge="outset" hasDividers>
+      <List density="compact" edge="outset" hasDividers className="picsou-list-ends-card">
         {liabilities.map(liability => (
           <ListItem
             key={liability.accountId}
@@ -39,9 +40,7 @@ export function LiabilitiesCard({ liabilities }: { liabilities: readonly Dashboa
                 </span>
               </span>
             }
-            description={liability.accountType === 'CREDIT_CARD'
-              ? <CardStatement liability={liability} />
-              : <LoanProgress liability={liability} />}
+            description={liability.accountType === 'CREDIT_CARD' ? undefined : <LoanProgress liability={liability} />}
           />
         ))}
       </List>
@@ -66,34 +65,17 @@ function LoanProgress({ liability }: { liability: DashboardLiability }) {
         value={Math.min(100, Math.max(0, percentPaid))}
         isLabelHidden
       />
-      <span>
-        {monthlyPayment == null
-          ? t('dashboard.debts.repaid', { share: repaid })
-          : t('dashboard.debts.repaidMonthly', {
-            share: repaid,
-            amount: money.amount(monthlyPayment, undefined, { maximumFractionDigits: 0 }),
-          })}
+      {/* Two facts, one at each end of the line under the bar: joined, they read as one run of
+          figures. */}
+      <span className="flex items-baseline justify-between gap-3">
+        <span>{t('dashboard.debts.repaid', { share: repaid })}</span>
+        {monthlyPayment != null && (
+          <span className="shrink-0">
+            {t('dashboard.debts.monthly', { amount: money.amount(monthlyPayment, undefined, { maximumFractionDigits: 0 }) })}
+          </span>
+        )}
       </span>
     </span>
   )
 }
 
-/** A card has no amortisation: what matters is the next statement, when the provider knows it. */
-function CardStatement({ liability }: { liability: DashboardLiability }) {
-  const { t } = useTranslation()
-  const money = useMoney()
-  const { paymentDueAmountEur, paymentDueDate, cardNature } = liability
-
-  if (paymentDueAmountEur == null && !paymentDueDate) return null
-  // A due date already behind us is the last statement, already debited: say so, not "due".
-  // Debited on its date: from that day on it is the last statement (as the sync counts it).
-  const settled = cardNature === 'DEFERRED_DEBIT'
-    && paymentDueDate != null && paymentDueDate <= toLocalIsoDate()
-  const parts = [
-    paymentDueAmountEur != null
-      && `${t(settled ? 'dashboard.lastStatement' : 'dashboard.amountDue')} ${money.amount(paymentDueAmountEur)}`,
-    paymentDueDate && t(settled ? 'dashboard.debitedOn' : 'dashboard.dueOn', { date: formatLocalDate(paymentDueDate) }),
-  ].filter(Boolean)
-
-  return <span>{parts.join(' · ')}</span>
-}

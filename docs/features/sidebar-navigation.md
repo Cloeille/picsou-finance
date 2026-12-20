@@ -1,6 +1,6 @@
 # Feature: Navigation (app frame, menu and tab bar)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-20
 
 ## Context
 
@@ -40,12 +40,14 @@ anchor.
   Accounts, Budget, Goals (`TAB_BAR_ITEMS`, the first four `NAV_ITEMS`), each with its icon
   and its visible name, then **More**. A tab is at least 56 px tall; on a tablet the five sit
   in a centred `max-w-xl` row. The current tab is drawn in the accent colour with the filled
-  glyph and carries `aria-current="page"`. More is lit while its menu is open and on any page
-  the four tabs do not hold (Analysis, Family, Settings, Admin), so the bar always says
-  where you are. A destination also covers the pages listed in its `nested` paths: Accounts
+  glyph and carries `aria-current="page"`. More is lit while its menu is open and on a page
+  its menu leads to (`MORE_MENU_ITEMS`: Analysis, Family, Settings, Admin), so the bar always
+  says where you are; an address none of them holds, such as an error page, lights nothing. A destination also covers the pages listed in its `nested` paths: Accounts
   stays current on the connections page, which keeps its `/sync` address for the providers'
   OAuth callbacks. The tabs are plain links with their own `aria-current`, since a `NavLink`
   only knows its own path. The bar pads itself by `env(safe-area-inset-bottom)` for the home indicator.
+  `frontend/index.html` opts the page into the full screen with `viewport-fit=cover`; without it
+  iOS reports every `env(safe-area-inset-*)` as 0 and the bar sits under the home indicator.
 - **Drawer**: More opens AppShell's mobile navigation (`mobileNav={ breakpoint: 'lg',
   hasToggle: false, isOpen, onOpenChange }`), a modal dialog from the right that holds the same
   `AppSidebar`. It closes on Escape, on its close button, and when a row navigates; focus
@@ -208,8 +210,8 @@ The app shell scrolls one element: AppShell's main region (`role="main"`,
   Sync row, Accounts current on `/sync`, the eye (toggle, persistence) and the shortcut (ignored in a field
   and with other modifiers).
 - `frontend/src/components/layout/MobileBottomNav.test.tsx` — the four tabs and More, the current
-  tab on sub-paths and Accounts on the connections page, More lit on a page the tabs do not hold and while the menu is open, More
-  opening the menu.
+  tab on sub-paths and Accounts on the connections page, More lit on a page the tabs do not hold and while the menu is open, nothing lit on an
+  error page or an unknown address, More opening the menu.
 - `frontend/src/features/desktop/desktop-mode.test.tsx` — Administration and Sign out in the
   account menu by desktop mode, lock and advanced mode.
 - `frontend/src/components/layout/SidebarWhatsNewCard.test.tsx` covers opening the dialog, closing the card for this version only, its return with the next one, and the reduced-motion path. `src/test/setup.ts` stands in for the `<dialog>` methods jsdom lacks; the top layer and focus trap are the browser's and are left to e2e.

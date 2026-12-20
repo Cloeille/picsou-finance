@@ -1,5 +1,4 @@
 import '@testing-library/jest-dom/vitest'
-import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { PeriodNavigator } from './PeriodNavigator'
@@ -28,39 +27,13 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
 
-// Mock getLocale for deterministic en-US output; cn simplified (Button still works).
+// Mock getLocale for deterministic en-US output.
 vi.mock('@/lib/utils', () => ({
   getLocale: () => 'en-US',
   capitalizeFirst: (v: string, locale = 'en-US') => {
     const [first = '', ...rest] = Array.from(v)
     return first.toLocaleUpperCase(locale) + rest.join('')
   },
-  cn: (...classes: unknown[]) => classes.filter(Boolean).join(' '),
-}))
-
-// Flatten the dropdown so items render immediately — no jsdom portal / animation issues.
-// Note: shadcn's real DropdownMenu uses a Radix portal; items would not be queryable in jsdom
-// without this mock. Prev/Next behavior and disabled-state tests are portal-independent.
-vi.mock('@/components/ui/dropdown-menu', () => ({
-  DropdownMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuTrigger: ({
-    children,
-  }: {
-    children: React.ReactNode
-    asChild?: boolean
-  }) => <div>{children}</div>,
-  DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuItem: ({
-    children,
-    onSelect,
-  }: {
-    children: React.ReactNode
-    onSelect?: () => void
-  }) => (
-    <button role="menuitem" onClick={onSelect}>
-      {children}
-    </button>
-  ),
 }))
 
 // ─── Typing helper ────────────────────────────────────────────────────────────
@@ -69,6 +42,12 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
 type AnchorSpy = ReturnType<typeof vi.fn>
 function cb(spy: AnchorSpy): (anchorIso: string) => void {
   return spy as unknown as (anchorIso: string) => void
+}
+
+// The label is the menu's trigger; the menu lists the periods to jump to.
+function openPeriods(label: RegExp): HTMLElement[] {
+  fireEvent.click(screen.getByRole('button', { name: label }))
+  return screen.getAllByRole('menuitemradio')
 }
 
 // ─── Helper: today as YYYY-MM-DD (mirrors component logic) ────────────────────
@@ -111,7 +90,7 @@ describe('PeriodNavigator', () => {
           onAnchorChange={cb(spy)}
         />,
       )
-      expect(screen.getByRole('button', { name: 'budget.period.next' })).not.toBeDisabled()
+      expect(screen.getByRole('button', { name: 'budget.period.next' })).not.toHaveAttribute('aria-disabled', 'true')
     })
 
     it('click Next → onAnchorChange("2024-04-01")', () => {
@@ -153,7 +132,7 @@ describe('PeriodNavigator', () => {
           onAnchorChange={cb(spy)}
         />,
       )
-      expect(screen.getByRole('button', { name: 'budget.period.next' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'budget.period.next' })).toHaveAttribute('aria-disabled', 'true')
     })
 
     it('Next is disabled when to is undefined (period not yet resolved)', () => {
@@ -165,7 +144,7 @@ describe('PeriodNavigator', () => {
           onAnchorChange={cb(spy)}
         />,
       )
-      expect(screen.getByRole('button', { name: 'budget.period.next' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'budget.period.next' })).toHaveAttribute('aria-disabled', 'true')
     })
   })
 
@@ -231,9 +210,10 @@ describe('PeriodNavigator', () => {
           onAnchorChange={cb(spy)}
         />,
       )
-      // With the mocked dropdown, all items are always visible (no open/close interaction needed)
-      const items = screen.getAllByRole('menuitem')
+      const items = openPeriods(/march 2024/i)
       expect(items).toHaveLength(24)
+      // The list covers the last 24 months: March 2024 is older, so no row is checked.
+      expect(items.filter((item) => item.getAttribute('aria-checked') === 'true')).toHaveLength(0)
 
       // Click the first item (most recent month)
       fireEvent.click(items[0])
@@ -241,6 +221,13 @@ describe('PeriodNavigator', () => {
       // cycleStartDay=1 → anchor ends in "-01"
       expect(emitted).toMatch(/^\d{4}-\d{2}-01$/)
     })
+  })
+
+  it('checks the month on screen in the menu', () => {
+    render(<PeriodNavigator period="CYCLE" from="2026-05-01" to="2026-05-31" onAnchorChange={cb(vi.fn())} />)
+    openPeriods(/may 2026/i)
+    expect(screen.getByRole('menuitemradio', { name: 'May 2026' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('menuitemradio', { name: 'June 2026' })).toHaveAttribute('aria-checked', 'false')
   })
 
   // ── 5. Jump dropdown — YTD (6 year items) ───────────────────────────────────
@@ -255,8 +242,9 @@ describe('PeriodNavigator', () => {
           onAnchorChange={cb(spy)}
         />,
       )
-      const items = screen.getAllByRole('menuitem')
+      const items = openPeriods(/^2024$/)
       expect(items).toHaveLength(6)
+      expect(screen.getByRole('menuitemradio', { name: '2024' })).toHaveAttribute('aria-checked', 'true')
 
       // First item = current year → yearAnchor(currentYear, currentYear, todayIso) = todayIso
       fireEvent.click(items[0])
@@ -286,14 +274,17 @@ describe('PeriodNavigator', () => {
         />,
       )
       const todayIso = getTodayIso()
-      const items = screen.getAllByRole('menuitem')
+      const count = openPeriods(/march 2024/i).length
 
-      // Every item must emit an anchor that is not in the future.
-      items.forEach((item, idx) => {
-        fireEvent.click(item)
-        const emitted = spy.mock.calls[idx]?.[0] as string
+      // Every item must emit an anchor that is not in the future. A pick closes the menu, so it
+      // opens again before each one.
+      for (let idx = 0; idx < count; idx++) {
+        if (idx > 0) openPeriods(/march 2024/i)
+        fireEvent.click(screen.getAllByRole('menuitemradio')[idx])
+        const emitted = spy.mock.calls.at(-1)?.[0] as string
         expect(emitted <= todayIso).toBe(true)
-      })
+      }
+      expect(spy.mock.calls.length).toBeGreaterThan(0)
     })
   })
 })

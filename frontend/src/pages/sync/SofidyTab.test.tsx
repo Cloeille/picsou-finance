@@ -98,9 +98,11 @@ describe('SofidyTab', () => {
     const otp = await screen.findByLabelText('sync.sofidy.otpCode')
     expect(otp).toHaveAttribute('autocomplete', 'one-time-code')
     fireEvent.change(otp, { target: { value: '00123' } })
-    expect(screen.getByText('sync.sofidy.validate')).toBeDisabled()
+    // Never greyed out: a short code is refused under the field, and nothing is sent.
+    fireEvent.click(screen.getByRole('button', { name: 'sync.sofidy.validate' }))
+    expect(screen.getAllByText('sync.field.digitsExact').length).toBeGreaterThan(0)
     fireEvent.change(otp, { target: { value: '001234' } })
-    expect(screen.getByText('sync.sofidy.validate')).toBeEnabled()
+    expect(otp).not.toHaveAttribute('aria-invalid', 'true')
     expect(apiPost).toHaveBeenCalledTimes(1)
   })
 

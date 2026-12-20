@@ -62,6 +62,17 @@ describe('MobileBottomNav', () => {
     expect(lit(more(bar))).toBe(true)
   })
 
+  it.each(['/does-not-exist', '/error/500'])('lights nothing on %s, which no tab or menu entry leads to', (path) => {
+    const bar = renderAt(path)
+
+    expect(within(bar).queryAllByRole('link', { current: 'page' })).toEqual([])
+    expect(lit(more(bar))).toBe(false)
+  })
+
+  it('lights More on Administration, reached from the account menu', () => {
+    expect(lit(more(renderAt('/admin')))).toBe(true)
+  })
+
   it('opens the menu from More, and says when it is open', () => {
     const onOpenMenu = vi.fn()
     const bar = renderAt('/', { onOpenMenu })

@@ -8,7 +8,7 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
 import { useDashboard } from '@/features/dashboard/hooks'
 import { useBankSyncStatus } from '@/features/sync/hooks'
-import { useUncategorized } from '@/features/budget/hooks'
+import { useRecurring, useUncategorized } from '@/features/budget/hooks'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { lazyWithRetry } from '@/lib/chunk-reload'
@@ -57,6 +57,8 @@ export function DashboardPage() {
   const { data, isLoading, isError, refetch } = useDashboard()
   const { data: bankConnections } = useBankSyncStatus()
   const { data: uncategorized } = useUncategorized()
+  // The whole list, the query the Recurring page reads, so answering there updates this line.
+  const { data: recurring } = useRecurring()
 
   const holdingAccountIds = useMemo(
     () => new Set(data?.assets.filter(d => d.hasHoldings).map(d => d.accountId) ?? []),
@@ -138,6 +140,7 @@ export function DashboardPage() {
   const todo = buildTodo({
     banks: bankConnections,
     uncategorizedCount: uncategorized?.length,
+    recurringToConfirm: recurring?.filter((s) => s.status === 'SUGGESTED').length,
     liabilities: data.liabilities,
     goals: data.goalSummaries,
     today: toLocalIsoDate(now),

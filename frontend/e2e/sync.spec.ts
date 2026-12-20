@@ -61,37 +61,42 @@ test.describe('Connections page', () => {
     })
 
     const previewButton = page.getByRole('button', { name: "Prévisualiser l'import" })
-    const currencyInput = page.getByLabel('Devise du QIF (ISO 4217)')
+    const currencyInput = page.getByLabel('Devise du compte')
     await expect(currencyInput).toBeVisible()
-    await expect(page.getByLabel('Mot de passe du fichier (si nécessaire)')).toHaveCount(0)
-    await expect(previewButton).toBeDisabled()
+    await expect(page.getByLabel('Mot de passe du fichier')).toHaveCount(0)
+    // Never greyed out: pressed without a valid currency, it says so under the field.
+    // Within the page: Astryx also speaks the message through a hidden live region on <body>.
+    const currencyMessage = page.getByRole('main').getByText('Saisissez un code de devise à trois lettres, comme EUR.')
+    await previewButton.click()
+    await expect(currencyMessage).toBeVisible()
 
     await currencyInput.fill('ABC')
-    await expect(previewButton).toBeDisabled()
+    await previewButton.click()
+    await expect(currencyMessage).toBeVisible()
     await currencyInput.fill('EUR')
-    await expect(previewButton).toBeEnabled()
+    await expect(currencyMessage).toHaveCount(0)
 
     await fileInput.setInputFiles({
       name: 'sample.hbexport',
       mimeType: 'application/octet-stream',
       buffer: Buffer.from('synthetic HomeBank backup fixture'),
     })
-    await expect(page.getByLabel('Mot de passe du fichier (si nécessaire)')).toBeVisible()
-    await expect(page.getByLabel('Devise du QIF (ISO 4217)')).toHaveCount(0)
+    await expect(page.getByLabel('Mot de passe du fichier')).toBeVisible()
+    await expect(page.getByLabel('Devise du compte')).toHaveCount(0)
 
     await fileInput.setInputFiles({
       name: 'sample.qif',
       mimeType: 'text/plain',
       buffer: qif,
     })
-    await expect(page.getByLabel('Devise du QIF (ISO 4217)')).toHaveValue('')
-    await expect(page.getByLabel('Mot de passe du fichier (si nécessaire)')).toHaveCount(0)
+    await expect(page.getByLabel('Devise du compte')).toHaveValue('')
+    await expect(page.getByLabel('Mot de passe du fichier')).toHaveCount(0)
   })
 
   test('should show the disconnected Fortuneo panel without a contract error', async ({ page }) => {
     await page.getByRole('link', { name: 'Fortuneo', exact: true }).click()
 
-    await expect(page.getByText('Aucune session active')).toBeVisible()
+    // With no session the panel opens on its sign-in form, which says so: no "no session" line.
     await expect(page.getByLabel('Identifiant')).toBeVisible()
     await expect(page.getByText(/Invalid input|syncStatus|ZodError/)).toHaveCount(0)
   })
@@ -101,7 +106,6 @@ test.describe('Connections page', () => {
 
     await expect(page.locator('#lbp-customer-id')).toBeVisible()
     await expect(page.getByLabel('Identifiant', { exact: true })).toBeVisible()
-    await expect(page.getByText('Aucune session active')).toBeVisible()
   })
 
   // Each connector is a page of its own: its address names it, and Back returns to the list.
@@ -130,7 +134,9 @@ test.describe('Connections page', () => {
   test('should open the Actual Budget page and show the file import', async ({ page }) => {
     await page.getByRole('link', { name: 'Actual Budget', exact: true }).click()
     await expect(page.getByText('Importer un export Actual Budget')).toBeVisible()
-    await expect(page.getByRole('button', { name: "Prévisualiser l'import" })).toBeDisabled()
+    // Never greyed out: pressed with no file, it says one is needed.
+    await page.getByRole('button', { name: "Prévisualiser l'import" }).click()
+    await expect(page.getByRole('main').getByText("Choisissez d'abord un fichier.")).toBeVisible()
   })
 
   test('should open a connector directly via the ?tab= query param', async ({ page }) => {

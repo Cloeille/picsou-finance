@@ -4,11 +4,5 @@ import { ErrorScreen } from './ErrorScreen'
 
 export function NotFoundPage() {
   const { t } = useTranslation()
-  return (
-    <ErrorScreen
-      icon={<FileDashed className="size-12 text-muted-foreground" />}
-      code="404"
-      message={t('error.notFound')}
-    />
-  )
+  return <ErrorScreen icon={FileDashed} title={t('error.notFoundTitle')} message={t('error.notFound')} />
 }

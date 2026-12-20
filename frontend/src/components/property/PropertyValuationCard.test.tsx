@@ -54,7 +54,7 @@ async function refreshWith(outcome: PropertyValuation) {
   mutate.mockImplementation((_id: number, opts: { onSuccess: (r: PropertyValuation) => void }) => {
     opts.onSuccess(outcome)
   })
-  fireEvent.click(screen.getByRole('button', { name: /property.valuation.refresh/ }))
+  fireEvent.click(screen.getByRole('button', { name: /property\.valuation\.(refresh|estimateNow)/ }))
 }
 
 describe('PropertyValuationCard', () => {
@@ -62,12 +62,21 @@ describe('PropertyValuationCard', () => {
     mutate.mockReset()
   })
 
+  it('says a property just added has no estimate yet, and offers the first one', () => {
+    render(<PropertyValuationCard accountId={8} metadata={metadata()} confidence={null} />)
+
+    expect(screen.getByText('property.valuation.never')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'property.valuation.estimateNow' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'property.valuation.refresh' })).not.toBeInTheDocument()
+  })
+
   it('says when the value was last estimated and how reliably, without repeating it', () => {
     render(<PropertyValuationCard accountId={8} metadata={metadata({ lastValuedAt: '2026-12-01' })} confidence="MEDIUM" />)
 
     // The value is the page's figure, above this card: here only how it was obtained.
-    expect(screen.getByText(/^property\.valuation\.lastValued \S+ · property\.valuation\.confidence\.MEDIUM$/))
-      .toBeInTheDocument()
+    // Two facts, one a line.
+    expect(screen.getByText(/^property\.valuation\.lastValued \S+$/)).toBeInTheDocument()
+    expect(screen.getByText('property.valuation.confidence.MEDIUM')).toBeInTheDocument()
     expect(screen.queryByText(/412/)).not.toBeInTheDocument()
   })
 
@@ -81,7 +90,8 @@ describe('PropertyValuationCard', () => {
       expect(screen.getByText('property.valuation.applied')).toBeInTheDocument()
     })
     expect(screen.queryByText('property.valuation.estimate')).not.toBeInTheDocument()
-    expect(screen.getByText(/^property\.valuation\.confidence\.HIGH · property\.valuation\.range /)).toBeInTheDocument()
+    expect(screen.getByText(/^property\.valuation\.range /)).toBeInTheDocument()
+    expect(screen.getByText('property.valuation.confidence.HIGH')).toBeInTheDocument()
   })
 
   it('shows an estimate it did not apply, to compare with the value', async () => {

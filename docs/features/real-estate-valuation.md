@@ -65,17 +65,34 @@ Daily snapshot job (unchanged) picks up the new balance -> gain curve for free
 - `backend-rs/migrations/V66__real_estate_valuation_and_ownership.sql`
 
 **Frontend**
-- `lib/property-icons.ts` — `PROPERTY_KIND_ICONS`, one lucide glyph per `PropertyKind`,
+- `lib/property-icons.ts` — `PROPERTY_KIND_ICONS`, one Phosphor icon per `PropertyKind`,
   shared by the add-property picker and the account card
 - `components/property/PropertyDetailSection.tsx` — mounted from `AccountDetailPage` on
-  `type === 'REAL_ESTATE'`
-- `components/property/PropertyMetadataForm.tsx` — RHF + zod, five sections
-- `components/property/AddressAutocomplete.tsx` — debounced, proxied through the backend
-- `components/property/PropertyValuationCard.tsx` — how the value is obtained (manual, or the
-  last estimate's date and confidence), "Re-estimate", then the new estimate's band, details and
-  method; an estimate the server applied is announced, not shown again under the page's figure
-- `components/property/PropertyFinancingCard.tsx` — the linked loans, each a link; a balance
-  only when there are several
+  `type === 'REAL_ESTATE'`; the "Caractéristiques" card, whose "Modifier" (or "Décrire le bien",
+  for a property never described) opens `EditPropertyDialog`
+- `components/property/property-draft.ts` — the description as the member types it: read from
+  the saved metadata (by `propertyKind`, keeping a kind the server could not read as typed),
+  checked field by field against the server's limits (lengths, whole numbers for the counts the
+  database keeps as `SMALLINT`, a purchase price), and turned back into a request that leaves
+  out what the kind does not have (land for a house only; floor and lift for a flat only).
+  Address and living area are required exactly when the estimate would run (`needsPlaceAndArea`:
+  a house or a flat, valued automatically)
+- `components/property/PropertyFields.tsx` — the Astryx fields both dialogs share: kind cards,
+  category, address with postcode and town, size, details, amenities, cost, valuation mode
+- `components/property/AddPropertyModal.tsx` — three steps (the property, address and area,
+  purchase price) in one dialog of fixed height; creates the account once, so a refused
+  description retried completes the same property, then asks for the first estimate
+- `components/property/EditPropertyDialog.tsx` — the whole description in one dialog, by section
+- `components/property/AddressAutocomplete.tsx` — an ARIA combobox over the national address
+  base, proxied through the backend; picking a suggestion fills the street alone, the postcode
+  and the town (`streetOf` strips them from the BAN label, which carries all three)
+- `components/property/PropertyValuationCard.tsx` — how the value is obtained (manual, "not
+  estimated yet" with an "Estimate" button, or the last estimate's date and confidence, one a
+  line),
+  "Re-estimate", then the new estimate's band, details and method; an estimate the server
+  applied is announced, not shown again under the page's figure
+- `components/property/PropertyFinancingCard.tsx` — the linked loans, each a link, its lender and
+  end month one a line; a balance only when there are several
 - `pages/accounts/account-facts.ts` (`propertyFacts`) — the property page's figures under its
   estimated value, from its summary line: the gain, still owed, net value, rent, a co-owned share.
   The page draws one curve, the account's balance history; the chart of monthly valuations
@@ -221,7 +238,15 @@ account card (see [accounts-overview.md](./accounts-overview.md#account-card-ana
 - `RealEstateValuationMigrationTest` — Testcontainers; existing properties survive V66
 - `PropertyValuationCard.test.tsx` — the last estimate's date and confidence without the value,
   an applied estimate announced rather than repeated, one not applied shown to compare, status
-  rendering, manual mode, method disclosure
+  rendering, manual mode, method disclosure, a property never estimated
+- `AddPropertyModal.test.tsx` — each step's refusals, a plot of land going on without address or
+  area, decimal room counts refused, the street kept apart from the town, a refused description
+  retried on the same account
+- `PropertyDetailSection.test.tsx` — the dialog opening on the saved description, the fields of
+  another kind left out of the request, an unread kind sent back, the address asked only while
+  the estimate would run, a refused save kept in the dialog, the "Décrire le bien" path
+- `demo/add-account.test.ts` — the demo stores a property's description and answers 404 for an
+  account it does not hold
 - `account-facts.test.ts` (`propertyFacts`) — the facts without the value, a co-owned share and its
   note, no gain without a purchase price
 

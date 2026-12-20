@@ -39,6 +39,19 @@ export function parseAmount(value: string | null | undefined): number {
   return parseFloat(normalizeDecimal(value))
 }
 
+/**
+ * A stored number as a field shows it for editing: the locale's decimal separator, no grouping
+ * (a typed space is dropped as it comes), up to 8 decimals (a small crypto price) and never an
+ * exponent, so that `parseAmount` reads it back as the same number. The minus is a plain hyphen:
+ * some locales write U+2212, which the numeric fields drop.
+ */
+export function editableAmount(value: number | null | undefined, locale: string): string {
+  if (value == null || !Number.isFinite(value)) return ''
+  const digits = getCachedNumberFormat(locale, 'editable', { useGrouping: false, maximumFractionDigits: 8 })
+    .format(Math.abs(value))
+  return value < 0 && digits !== '0' ? `-${digits}` : digits
+}
+
 export function getLocale(): string {
   try {
     // <html lang> is kept in sync with the active i18next language (see i18n/index.ts).
@@ -388,16 +401,36 @@ export function ageAt(birthDate: string, at: string): number | null {
   return year - bornYear - (hadBirthday ? 0 : 1)
 }
 
-export function formatTimeAgo(dateStr: string | null | undefined, locale = getLocale()): string {
+/**
+ * When something last happened, to follow a verb: "il y a 3 heures", "hier", then past a week the
+ * date itself, "le 15 mars" ("le 15 mars 2025" in another year). A count of days stops being read
+ * past a week: "il y a 641 jours" said nothing a member could place. `t` supplies the word before
+ * the date (`common.onDate`), which each language puts differently.
+ */
+export function formatSince(
+  dateStr: string | null | undefined,
+  t: TFunction,
+  locale = getLocale(),
+  now = Date.now(),
+): string {
   if (!dateStr) return '—'
-  const diff = Date.now() - new Date(dateStr).getTime()
-  const minutes = Math.floor(diff / 60_000)
-  if (minutes < 1) return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(0, 'minute')
-  if (minutes < 60) return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(-minutes, 'minute')
+  const date = new Date(dateStr)
+  const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+  const minutes = Math.floor((now - date.getTime()) / 60_000)
+  if (minutes < 1) return relative.format(0, 'minute')
+  if (minutes < 60) return relative.format(-minutes, 'minute')
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(-hours, 'hour')
+  if (hours < 24) return relative.format(-hours, 'hour')
   const days = Math.floor(hours / 24)
-  return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(-days, 'day')
+  if (days <= 7) return relative.format(-days, 'day')
+  const sameYear = date.getFullYear() === new Date(now).getFullYear()
+  const formatted = new Intl.DateTimeFormat(locale, {
+    day: 'numeric',
+    month: 'long',
+    year: sameYear ? undefined : 'numeric',
+  }).format(date)
+  // "15 mars 2025" stays on one line: a date cut between its month and its year reads as two.
+  return t('common.onDate', { date: formatted.replace(/ /g, '\u00a0') })
 }
 
 export type FreshnessLevel = 'fresh' | 'recent' | 'stale' | 'old' | 'unknown'

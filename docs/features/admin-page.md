@@ -1,6 +1,6 @@
 # Feature: Admin Page (instance settings)
 
-> Last updated: 2026-11-30 (preserve unsaved edits across `adminKeys.settings()` refetches)
+> Last updated: 2026-12-17 (automatic categorisation as a summary and a dialog, the request logs in a side panel, the telemetry switch)
 
 ## Context
 
@@ -10,13 +10,15 @@ toggle integrations on/off without editing rows in `app_setting` by hand. The Ad
 page exposes those same `SetupService` writers behind a role-gated `/admin` route so
 a self-host admin can reconfigure the instance from the browser.
 
-The page also surfaces a **Members** section that lets the admin **create a user**
-(name field + "Create user" button — provisions a managed profile *and* its login
-in one step, then shows the activation link to share), see every family member with
-their display name and login (username), invite a managed profile via a one-shot
-activation link, reset an active user's password by sending the same
-`/activate/{token}` link with a fresh token, and delete a non-activated managed
-profile. The actions reuse `FamilyService` writers behind the existing
+The page also surfaces a **Members** section. « Ajouter un membre » opens a dialog that
+asks for a name and whether the member gets **their own access** (a managed profile *and*
+its login in one step, then a window with the activation link to pass on) or stays a
+**profile managed by the administrator** (no login, one can be created later). Each member
+row says who they are and how they reach Picsou (login, the sign-in methods with the
+provider's own name, two-factor, or why there is no access), and a menu per member
+creates or renews the activation link, resets a password by sending the same
+`/activate/{token}` link with a fresh token, turns off two-factor, unlinks the provider
+account and deletes a managed profile. The actions reuse `FamilyService` writers behind the existing
 `/api/family/**` admin gate (`requireAdmin()`).
 
 The login **username is derived from the display name** ("Jean Dupont" →
@@ -65,23 +67,53 @@ Backend:
   line 186, `INTEGRATIONS` constant line 37).
 
 Frontend:
-- `frontend/src/pages/admin/AdminPage.tsx` — page shell, single
-  `useAdminSettings()` query, sections aligned with the main app column rather
-  than centered in a narrow wrapper.
-- `frontend/src/pages/admin/sections/SecuritySection.tsx` — RHF +
-  `useFieldArray` for CORS origins, `Controller` + `Switch` for the secure-cookie
-  flag, Zod schema requires at least one origin.
-- `frontend/src/pages/admin/sections/EnableBankingSection.tsx` — RHF over a
-  `FIELDS` array, Zod with `.url()` on `redirectUri`.
+- `frontend/src/pages/admin/sections/SyncScheduleSection.tsx` — the daily sync times, shown in
+  Settings → Synchronisation to administrators (their one place, no longer under Banks and
+  integrations): Astryx `TimeInput`s on a 24-hour clock and the server's zone as a city and a zone
+  name (`readableTimeZone` in `lib/time-zone.ts`).
+- `frontend/src/pages/admin/AdminSettingsSection.tsx` — Administration's four
+  sections of Settings (Members and access, Banks and integrations, AI and
+  categorisation, Diagnostics), one `useAdminSettings()` query; see
+  [settings-page.md](./settings-page.md).
+- `frontend/src/pages/admin/AdminPage.tsx` — `/admin` kept as an address: turns
+  advanced mode on, then redirects `?tab=` to the section each former tab became.
+- `frontend/src/pages/admin/sections/SecuritySection.tsx` — « Accès au site », Astryx: one
+  field per allowed address (CORS origin) with « Ajouter une adresse », the « Session réservée
+  au HTTPS » switch (secure cookie) and one save. Each address is saved as the origin a browser
+  sends (`toOrigin` in `frontend/src/features/admin/origin.ts`: trimmed, path and trailing slash
+  dropped, duplicates merged); an address without `http(s)://` or with `*` is refused before
+  the request. A warning shows when HTTPS-only is on while this page itself is served over plain
+  HTTP from another machine. Reloading the list from `ALLOWED_ORIGINS` is behind « Avancé ».
+- `frontend/src/pages/admin/sections/EnableBankingSection.tsx` — Astryx, a readiness banner then
+  a vertical `Stepper` of two steps that each save on their own, checked from the stored
+  settings: the application (ID and return address, with the Control Panel link and the
+  Production / « Activate by linking accounts » instructions) and its key. Choosing the key
+  file Enable Banking downloaded imports it at once; pasting it, or letting the server make a
+  key whose public part goes to Enable Banking, is behind « Avancé ». The restricted-mode note
+  closes the card.
+- `frontend/src/pages/admin/sections/AiCategorizationSection.tsx` — « Catégorisation
+  automatique », Astryx: the saved service as a summary with its test, edit and removal, or a
+  line and « Choisir un service »; the choice happens in a dialog whose address and parallel
+  requests sit behind « Avancé ». See [ai-categorization.md](./ai-categorization.md).
+- `frontend/src/pages/admin/sections/AiActivitySection.tsx` — « Journal des demandes » (advanced
+  mode): the categorisation calls in a `DetailPanel`, fifty at a time with Astryx `Pagination`.
+  On a phone a log that holds calls takes the sheet's full height (`phoneHeight="tall"`), so its
+  header and footer stay pinned while the list scrolls; an empty one hugs its text.
+- `frontend/src/pages/admin/sections/EnableBankingDebugSection.tsx` — « Journal Enable Banking »
+  (advanced mode), the same panel for the raw bank exchanges: see
+  [Enable Banking call log](#enable-banking-call-log).
+- `frontend/src/pages/admin/sections/TelemetrySection.tsx` — « Aider à améliorer Picsou », the
+  instance-wide telemetry switch: see [telemetry.md](./telemetry.md).
 - `frontend/src/pages/admin/sections/IntegrationsSection.tsx` — five hardcoded keys
   (`enablebanking, boursobank, traderepublic, finary, crypto`) toggled via
   `useToggleIntegration`.
-- `frontend/src/pages/admin/sections/MembersSection.tsx` — create-user form (name
-  + "Create user" button) on top, then the list of family members with avatar,
-  display name, login, derived status; per-member actions: create / regenerate
-  activation link, reset password, reset 2FA, delete. Generated/activation link is
-  shown inline with a copy button; no email is sent (self-hosted, admin transmits
-  manually).
+- `frontend/src/pages/admin/sections/MembersSection.tsx` — Astryx card whose header holds
+  « Ajouter un membre »; the add dialog (`DialogForm`, a `RadioList` for own access vs
+  managed profile); one row per member (`MemberSummary`: avatar, name, status badge, login,
+  sign-in methods, two-factor) with a `MoreMenu` of the actions the member allows (none on
+  oneself, removals after a divider in red); the link window (`CopyValue`, the full URL to
+  pass on, valid 7 days); confirmations named after the member. No email is sent
+  (self-hosted, the admin transmits the link).
 - `frontend/src/features/family/hooks.ts` — `useCreateUserWithLogin` chains
   `createMember` + `generateActivationLink` (one loading/error state, returns the
   activation link); plus `useFamilyMembers`, `useDeleteMember`,
@@ -95,27 +127,27 @@ Frontend:
 - `frontend/src/features/auth/guards.tsx` — appended `RequireAdmin`
   (`user.role !== 'ADMIN'` → `/error/403`).
 - `frontend/src/app/routes.tsx` — lazy route
-  `{ path: 'admin', element: <SuspensePage><RequireAdmin><AdminPage /></RequireAdmin></SuspensePage> }`.
+  `{ path: 'admin', element: <SuspensePage><RequireAdmin><AdminPage /></RequireAdmin></SuspensePage> }`,
+  now the redirect.
 - `frontend/src/components/layout/AppSidebar.tsx` — admin-only `DropdownMenuItem`
-  with the `Shield` icon, before Logout.
-- `frontend/src/pages/settings/SettingsPage.tsx` — admin-only "Admin" section
-  card after Family.
-- `frontend/src/i18n/locales/{fr,en}.json` — `admin.*` namespace + `nav.admin`,
-  `settings.adminSection*`.
+  with the `Shield` icon, before Logout, opening Settings → Members and access.
+- `frontend/src/pages/settings/settings-sections.ts` — Administration's sections
+  in the Settings list, for an administrator in advanced mode.
+- `frontend/src/i18n/locales/{fr,en,de,es}.json` — `admin.*` namespace + `nav.admin`.
 
 ### Flow
 
 ```
-User clicks "Admin" (sidebar dropdown OR Settings page card)
+User opens an Administration section (Settings list, or the account menu's "Admin")
     │
     ▼
-RequireAdmin guard (user.role === 'ADMIN' ?)  ── no ──► /error/403
-    │ yes
+visibleSections: role ADMIN and advanced mode ?  ── no ──► the address falls back
+    │ yes                                               (a direct API call answers 403)
     ▼
-AdminPage mounts → useAdminSettings() → GET /api/admin/settings
+AdminSettingsSection mounts → useAdminSettings() → GET /api/admin/settings
     │
     ▼
-Render { SecuritySection, EnableBankingSection, IntegrationsSection }
+Render the section's blocks (e.g. EnableBankingSection)
     │
     ▼
 On submit / toggle ──► PUT or PATCH ──► invalidate adminKeys.settings()
@@ -124,10 +156,14 @@ On submit / toggle ──► PUT or PATCH ──► invalidate adminKeys.setting
 
 ## Enable Banking call log
 
-The admin page's "Diagnostic API Enable Banking" card (`EnableBankingDebugSection.tsx`) opens
-the raw HTTP exchanges with Enable Banking, so a maintainer can ask a user for the provider's
-actual answers when a sync goes wrong (`GET` / `DELETE /api/admin/enablebanking/call-log`,
-admin role only).
+In advanced mode, Settings → Diagnostics shows the « Journal Enable Banking » card
+(`EnableBankingDebugSection.tsx`). « Ouvrir le journal » opens the raw HTTP exchanges with Enable
+Banking in a side panel (a sheet on a phone), so a maintainer can ask a user for the provider's
+actual answers when a sync goes wrong (`GET` / `DELETE /api/admin/enablebanking/call-log`, admin
+role only). Each exchange shows its method and path, its date and time to the second, and the
+status code (red from 300 up); opening one shows the whole address and the bodies, mounted only
+while open. The panel's footer holds « Vider » apart on the left, then refresh and « Exporter »,
+so they stay at hand below a long list; the log is read only while the panel is open.
 
 - **Recording is always on.** Every request to Enable Banking goes through one function, `call`
   in `backend-rs/src/sync/enable_banking/connector.rs`, which records each response it receives
@@ -143,7 +179,7 @@ admin role only).
   send one, and the responses are what diagnose a sync.
 - **Raw, not masked.** IBANs, holder names, balances, transactions and session ids stay as the
   bank sent them, because they are what is being debugged (matching a card to its account needs
-  the IBAN). The dialog states it, and the `.txt` export (`ebCallLogExport.ts`) opens with an
+  the IBAN). The panel states it in a warning above the calls, and the `.txt` export (`ebCallLogExport.ts`) opens with an
   English warning to review the file before sharing it publicly. Both name the session ids: the
   server log only ever shows their fingerprint, the call log shows them whole.
 
@@ -156,7 +192,8 @@ admin role only).
 | Single `GET /settings` aggregating all three sections | Page renders from one query, one cache key, trivial invalidation. | Three separate endpoints (`/security`, `/enablebanking`, `/integrations`) — more calls, three cache keys to invalidate. |
 | `PATCH /settings/integrations/{key}?enabled=bool` | Each toggle is independent; matches the per-integration mental model. | A single `PUT` accepting the full integrations map (a stale UI state could clobber another concurrent change). |
 | Frontend `RequireAdmin` mirrors the backend gate | Admin link must not show for non-admins, even if they could be tricked into navigating. | Pure backend gate with a 403 page — UI shows a dead link. |
-| `useFieldArray` for CORS origins | The wizard's Security step also takes a list; UX consistency, plus easy add/remove without manual array splice. | Comma-separated text input (parses ambiguously, no per-row validation feedback). |
+| One field per CORS origin | The wizard's Security step also takes a list; each address gets its own error state and remove button. | Comma-separated text input (parses ambiguously, no per-row validation feedback). |
+| Enable Banking in two steps that save apart | The ID and address are typed, the key is a file: each is done at a different moment in the Control Panel, and a check per step says which one the server still lacks. | One form saving everything (a missing key file blocked saving the ID). |
 
 ## Gotchas / Pitfalls
 
@@ -210,16 +247,23 @@ admin role only).
   (`updateDisplayName`) does **not** change an already-issued login username; that's
   intentional (a login identifier is stable). The slug uses only `[a-z0-9.]`, a
   subset of the `[A-Za-z0-9._-]` setup pattern, so it's always a legal username.
-- **"Create user" is two chained requests, not atomic.** If the second call
-  (`/activate`) fails after the profile is created, you get a managed profile with no
-  login — recoverable from the same screen via the per-member "Create login" button.
+- **Adding a member with their own access is two chained requests, not atomic.** If the
+  second call (`/activate`) fails after the profile is created, you get a managed profile
+  with no login — recoverable from the same screen via the member's « Créer un accès ».
   No new backend endpoint was added precisely to reuse this idempotent recovery path.
 - **Shared `adminKeys.settings()` query must not wipe dirty forms.** Because every admin
   mutation (keypair generate/import, sync schedule, AI settings, telemetry) invalidates
   `adminKeys.settings()` — and TanStack Query also refetches on reconnect or after its
-  60 s `staleTime` — `EnableBankingSection` and `SecuritySection` only sync incoming
-  `settings` props when the form is pristine (`!formState.isDirty`) and values actually
-  changed, and call `reset(...)` explicitly after a successful save or CORS env reload.
+  60 s `staleTime` — `EnableBankingSection` and `SecuritySection` take in new `settings`
+  props, while rendering, only when the values changed and nothing is being edited; a save or
+  the CORS env reload sets the saved values itself, so the form sleeps again at once.
+- **The admin « make a key » never replaces a key.** `POST /admin/settings/enablebanking/keypair`
+  returns the stored pair's public part when one exists (`regenerated: false`), so the button
+  reads « Afficher la partie publique de la clé » once a key is there. Importing another key
+  hides a public part shown earlier, which no longer matches.
+- **An import error names the file to choose, not the parser's reason.** The server's 422
+  detail is about PKCS#8; the step says to choose (or paste) the file downloaded when the
+  application was created.
 
 ## Tests
 
@@ -244,13 +288,29 @@ admin role only).
   pins the connector's wiring against a local HTTP server, successful and failed answers alike.
   The writer was once dropped by a merge conflict resolution, and was missing again in the Rust
   port: the panel stayed empty without a failing test.
-- `frontend/src/pages/admin/sections/EnableBankingDebugSection.test.tsx` — the raw-data warning
-  in the dialog and at the top of the export.
-- `frontend/src/pages/admin/sections/EnableBankingSection.test.tsx` and
-  `frontend/src/pages/admin/sections/SecuritySection.test.tsx` — verify dirty forms keep
-  unsaved edits across `settings` refetches, pristine forms sync external updates, saves
-  reset dirty state only on success, and reloading CORS from env updates origins while
-  preserving an unsaved `secureCookies` toggle.
+- `frontend/src/pages/admin/sections/MembersSection.test.tsx` — the rows name the sign-in
+  methods with the provider (and fall back to "SSO"), no actions on oneself, adding with an
+  access shows the full link while a managed profile mints none, creating access and
+  resetting a password show their links, a managed profile deletes after a plain
+  confirmation while a member who signed in needs their name typed, and the unlink flows.
+- `frontend/src/pages/admin/sections/EnableBankingDebugSection.test.tsx` — the log is read only
+  once open and counted, the raw-data warning in the panel and at the top of the export, each call
+  by its path and status, one call open at a time with its address and answer, refresh and clear,
+  the empty and error states.
+- `frontend/src/pages/admin/sections/EnableBankingSection.test.tsx` — the step to do and the
+  readiness banner follow the stored settings; dirty fields survive a refetch while pristine
+  ones take it in; the save trims, says so and sleeps, refuses an empty ID or an address
+  without scheme, and keeps the edits when it fails; a chosen key file imports at once, a wrong
+  one names the file to choose; a pasted key imports behind Advanced; the server key shows its
+  public part, never a new key once one is stored, and an import hides it.
+- `frontend/src/pages/admin/sections/SecuritySection.test.tsx` and
+  `frontend/src/features/admin/origin.test.ts` — dirty edits survive a refetch, pristine
+  updates are taken in without rebuilding the fields, saves send normalized deduplicated
+  origins and sleep, an address without scheme is refused, a failed save keeps the edits, the
+  env reload behind Advanced keeps a pending HTTPS choice, and the plain-HTTP warning.
+- `frontend/src/pages/admin/AdminSettingsSection.test.tsx` — each section's blocks, the desktop
+  app's single member, the retry; `frontend/src/pages/admin/AdminPage.test.tsx` — the `/admin`
+  redirect and the state it keeps.
 - Other admin sections: `make test-frontend` plus their own Vitest files where present.
 
 ## Links

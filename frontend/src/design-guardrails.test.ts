@@ -726,6 +726,15 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     )
   })
 
+  it('leaves the focus of an Astryx focus owner to the wrapper that rings it', () => {
+    // A Selector's button, a ListItem's invisible button and a clickable card carry the attribute;
+    // the global halo drew a second box inside the ring Astryx already draws around them.
+    expect(
+      indexCss.replace(/\s+/g, ' '),
+      'index.css must drop the global focus halo on the controls Astryx wrappers ring',
+    ).toMatch(/\[data-astryx-focus-owner=""\]:focus-visible \{ box-shadow: none; \}/)
+  })
+
   it('keeps the centralized :focus-visible outline intact on interactive primitives and custom controls', () => {
     expect(indexCss, 'index.css must keep the centralized :focus-visible outline').toMatch(
       /:where\([^)]+(?:\([^)]*\))*[^)]*\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ring\);[^}]*outline-offset:\s*2px;/,

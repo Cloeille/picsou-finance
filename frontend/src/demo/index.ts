@@ -1,5 +1,6 @@
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import type {
+  Account,
   CicSessionStatus,
   DeletedAccount,
   PeerLoanDetail,
@@ -13,6 +14,9 @@ import type {
   PeerLoanSimulationResponse,
   PeerLoanTermsRequest,
   PreciousMetalProduct,
+  PropertyKind,
+  RealEstateMetadata,
+  RealEstateMetadataRequest,
   ScpiPosition,
   ScpiPositionRequest,
 } from '@/types/api'
@@ -35,10 +39,10 @@ import { holdingsValue, holdingsValueHoursAgo, mockHoldings, quoteDaysAgo, quote
 import { ageFromBirthDate, mockMemberProfile, netIncome } from './data/profile'
 import { mockTransactions } from './data/transactions'
 import { mockExchangeStatuses, mockWalletStatuses, mockRequisitions } from './data/sync-status'
+import { DEMO_EVERYTHING, everything } from './everything'
 import {
   categorizeDemoTransaction,
   previewDemoRule,
-  mockActivity,
   mockAllocation,
   mockBudgetSettings,
   mockBudgets,
@@ -56,9 +60,13 @@ import {
   mockUncategorized,
 } from './data/budget'
 import { mockUpcomingDividends } from './data/dividends'
-import type { CashflowPeriod, CategorizeRequest, RulePreviewRequest, Transaction } from '@/types/api'
+import type { CashflowPeriod, CategorizeRequest, GoalMonthEntry, RulePreviewRequest, Transaction } from '@/types/api'
+import {
+  DEMO_CROWDFUNDING_ACCOUNT_ID, demoCrowdfundingLoan, demoCrowdfundingLoans, demoLoanRepayments, demoUpcomingInstalments,
+} from './data/crowdfunding'
 import { demoLoanSchedule } from './data/loans'
 import { demoPeerLoans } from './data/peer-loans'
+import { DEMO_MFA_QR_URI, DEMO_MFA_SECRET, demoRecoveryCodes } from './data/mfa'
 
 function randomDelay(): number {
   return 200 + Math.random() * 400
@@ -116,69 +124,35 @@ const demoUser = { username: 'demo', role: 'ADMIN', memberId: 1, displayName: 'D
 handlers.set(key('POST', '/auth/login'), () => demoUser)
 handlers.set(key('POST', '/auth/refresh'), () => demoUser)
 
-// Persistent sessions — demo shows one current desktop session
-handlers.set(key('GET', '/auth/sessions'), () => [
-  {
-    id: 1,
-    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-    ipPrefix: '192.168.1',
-    createdAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
-    lastUsedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-    trustedFor2fa: true,
-    current: true,
-  },
-])
-handlers.set(key('DELETE', '/auth/sessions'), () => null)
-// SSO is never configured in the demo; the sign-in methods are password-only.
-handlers.set(key('GET', '/auth/sso'), () => ({ enabled: false, providerName: 'SSO' }))
+// Persistent sessions: served under "Settings — security" below.
+// SSO is not configured in the demo, so the sign-in methods are password-only, unless everything
+// is on (everything.ts): then a single sign-on identity is linked too.
+handlers.set(key('GET', '/auth/sso'), () => (DEMO_EVERYTHING ? { ...everything.sso } : { enabled: false, providerName: 'SSO' }))
+// The password and the linked accounts change with the card's actions, until reload. Linking a
+// new account leaves for the provider, which the demo does not have.
+let demoHasPassword = true
+let demoIdentities = DEMO_EVERYTHING ? everything.ssoIdentities.map((identity) => ({ ...identity })) : []
 handlers.set(key('GET', '/auth/sign-in-methods'), () => ({
-  hasPassword: true, mfaEnabled: false, identities: [], ssoEnabled: false, providerName: 'SSO', adminGroupManaged: false,
+  hasPassword: demoHasPassword,
+  mfaEnabled: demoMfa.enabled,
+  identities: demoIdentities.map((identity) => ({ ...identity })),
+  ssoEnabled: DEMO_EVERYTHING,
+  providerName: DEMO_EVERYTHING ? everything.sso.providerName : 'SSO',
+  adminGroupManaged: false,
 }))
-
-// Access keys — demo shows one active key (read-only)
-handlers.set(key('GET', '/access-keys'), () => [
-  {
-    id: 1,
-    name: 'Demo key',
-    keyPrefix: 'psk_demo',
-    scopes: ['accounts:read', 'transactions:read'],
-    lastUsedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-    expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-    revokedAt: null,
-    createdAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
-  },
-])
-handlers.set(key('POST', '/access-keys'), (config) => {
-  const body = JSON.parse(config.data || '{}')
-  const secret = 'psk_demo_' + Math.random().toString(36).slice(2, 14)
-  return {
-    secret,
-    key: {
-      id: Date.now(),
-      name: body.name ?? 'New key',
-      keyPrefix: secret.slice(0, 12),
-      scopes: body.scopes ?? [],
-      lastUsedAt: null,
-      expiresAt: body.expiresAt ?? null,
-      revokedAt: null,
-      createdAt: new Date().toISOString(),
-    },
-  }
+handlers.set(key('POST', '/auth/reauth'), () => null)
+handlers.set(key('DELETE', '/auth/password'), () => {
+  demoHasPassword = false
+  return null
 })
-for (const id of [1]) {
-  handlers.set(key('DELETE', `/access-keys/${id}`), () => ({}))
-  handlers.set(key('DELETE', `/auth/sessions/${id}`), () => ({}))
-}
-
-// Family — the sidebar profile switcher fetches members on every authenticated
-// route, so an unhandled call here (which would fall back to `{}`) breaks the
-// whole shell via `members.filter`. Return a small, realistic family: the demo
-// admin (not switchable) plus one managed member the admin can impersonate.
-handlers.set(key('GET', '/family/members'), () => [
-  { id: 1, displayName: 'Demo', avatarColor: '#6366f1', managed: false, hasLogin: true, activated: true, loginName: 'demo', mfaEnabled: false, hasPassword: true, ssoLinked: false },
-  { id: 2, displayName: 'Léa', avatarColor: '#ec4899', managed: true, hasLogin: false, activated: false, loginName: null, mfaEnabled: false, hasPassword: false, ssoLinked: false },
-])
+handlers.set(key('PUT', '/auth/password'), () => {
+  demoHasPassword = true
+  return null
+})
+handlers.set(key('DELETE', '/auth/identities/:id'), (_config, { id }) => {
+  demoIdentities = demoIdentities.filter((identity) => String(identity.id) !== id)
+  return null
+})
 
 // Dashboard
 handlers.set(key('GET', '/dashboard'), () => mockDashboard(_demoAccounts))
@@ -386,46 +360,102 @@ handlers.set(key('PUT', '/accounts/display-order'), (config) => {
 // SCPI funds seen by a sync: the demo has no CORUM/Sofidy/Louve Invest connection.
 handlers.set(key('GET', '/scpi/funds'), () => [])
 
-// Account CRUD
-for (const account of mockAccounts.filter(account => account.type === 'SCPI')) {
-  handlers.set(key('PUT', `/accounts/${account.id}/scpi`), config => {
-    const data: ScpiPositionRequest = JSON.parse(config.data || '{}')
-    const current = _demoAccounts.find(a => a.id === account.id)!
-    const withdrawalValue = data.withdrawalPriceEur == null ? null : data.shareCount * data.withdrawalPriceEur
-    const scpi: ScpiPosition = {
-      isin: data.isin?.trim() || null,
-      managementCompany: data.managementCompany?.trim() || null,
-      corumFundCode: data.corumFundCode == null ? current.scpi?.corumFundCode ?? null : data.corumFundCode.trim() || null,
-      sofidyFundCode: data.sofidyFundCode == null ? current.scpi?.sofidyFundCode ?? null : data.sofidyFundCode.trim() || null,
-      louveFundCode: data.louveFundCode == null ? current.scpi?.louveFundCode ?? null : data.louveFundCode.trim() || null,
-      shareCount: data.shareCount,
-      subscriptionPriceEur: data.subscriptionPriceEur ?? null,
-      withdrawalPriceEur: data.withdrawalPriceEur ?? null,
-      withdrawalValueEur: withdrawalValue,
-      dividendPolicy: data.dividendPolicy ?? 'CASH',
-      jouissanceDate: data.jouissanceDate ?? null,
-      // Fund-code rule: a missing field leaves the stored value.
-      // Null clears, because a number has no blank string the way a fund code does.
-      annualDistributionPerShareEur: data.annualDistributionPerShareEur === undefined
-        ? current.scpi?.annualDistributionPerShareEur ?? null
-        : data.annualDistributionPerShareEur,
-      distributionFrequency: data.distributionFrequency === undefined
-        ? current.scpi?.distributionFrequency ?? null
-        : data.distributionFrequency,
-      valuationStatus: withdrawalValue == null ? 'PRICE_INCOMPLETE' : 'OK',
-    }
-    _demoAccounts = _demoAccounts.map(a => a.id === account.id ? {
-      ...a, scpi,
-      currentBalance: withdrawalValue ?? a.currentBalance,
-      currentBalanceEur: withdrawalValue ?? a.currentBalanceEur,
-    } : a)
-    return scpi
-  })
-}
+const DEMO_PROPERTY_KINDS: readonly string[] = ['HOUSE', 'APARTMENT', 'BUILDING', 'LAND', 'PARKING', 'COMMERCIAL'] satisfies PropertyKind[]
 
+// A property's description, the fixture's or one added by hand, is kept until reload. The demo
+// geocodes nothing: an address it has not seen before stays without its INSEE code.
+handlers.set(key('PUT', '/accounts/:id/real-estate'), (config, { id }) => {
+  const data: RealEstateMetadataRequest = JSON.parse(config.data || '{}')
+  const current = _demoAccounts.find(a => a.id === Number(id) && a.type === 'REAL_ESTATE') ?? demoAccountNotFound()
+  const previous = current.realEstate
+  const samePlace = previous != null
+    && previous.address === (data.address ?? null)
+    && previous.postalCode === (data.postalCode ?? null)
+    && previous.city === (data.city ?? null)
+  const fees = (data.agencyFees ?? 0) + (data.notaryFees ?? 0) + (data.worksCost ?? 0)
+  const realEstate: RealEstateMetadata = {
+    purchasePrice: data.purchasePrice,
+    purchaseDate: data.purchaseDate ?? null,
+    agencyFees: data.agencyFees ?? null,
+    notaryFees: data.notaryFees ?? null,
+    worksCost: data.worksCost ?? null,
+    costBasis: data.purchasePrice + fees,
+    propertyType: data.propertyType ?? null,
+    propertyKind: DEMO_PROPERTY_KINDS.includes(data.propertyType ?? '') ? data.propertyType as PropertyKind : null,
+    category: data.category ?? null,
+    description: data.description ?? null,
+    address: data.address ?? null,
+    postalCode: data.postalCode ?? null,
+    city: data.city ?? null,
+    country: data.country ?? 'FR',
+    inseeCode: samePlace ? previous.inseeCode : null,
+    latitude: samePlace ? previous.latitude : null,
+    longitude: samePlace ? previous.longitude : null,
+    geocodeScore: samePlace ? previous.geocodeScore : null,
+    geocodedAt: samePlace ? previous.geocodedAt : null,
+    surfaceArea: data.surfaceArea ?? null,
+    landArea: data.landArea ?? null,
+    constructionYear: data.constructionYear ?? null,
+    rooms: data.rooms ?? null,
+    bedrooms: data.bedrooms ?? null,
+    bathrooms: data.bathrooms ?? null,
+    floorNumber: data.floorNumber ?? null,
+    floorsTotal: data.floorsTotal ?? null,
+    hasElevator: data.hasElevator ?? null,
+    garageCount: data.garageCount ?? null,
+    parkingCount: data.parkingCount ?? null,
+    hasGarden: data.hasGarden ?? null,
+    hasTerrace: data.hasTerrace ?? null,
+    hasBalcony: data.hasBalcony ?? null,
+    energyClass: data.energyClass ?? null,
+    valuationMode: data.valuationMode ?? 'ESTIMATED',
+    lastValuedAt: previous?.lastValuedAt ?? null,
+    rentalIncome: data.rentalIncome ?? null,
+  }
+  _demoAccounts = _demoAccounts.map(a => a.id === current.id ? { ...a, realEstate } : a)
+  return realEstate
+})
+
+// Account CRUD. Any SCPI account, the fixture's or one added by hand, takes a position.
+handlers.set(key('PUT', '/accounts/:id/scpi'), (config, { id }) => {
+  const data: ScpiPositionRequest = JSON.parse(config.data || '{}')
+  const current = _demoAccounts.find(a => a.id === Number(id) && a.type === 'SCPI')
+  if (!current) return {}
+  const withdrawalValue = data.withdrawalPriceEur == null ? null : data.shareCount * data.withdrawalPriceEur
+  const scpi: ScpiPosition = {
+    isin: data.isin?.trim() || null,
+    managementCompany: data.managementCompany?.trim() || null,
+    corumFundCode: data.corumFundCode == null ? current.scpi?.corumFundCode ?? null : data.corumFundCode.trim() || null,
+    sofidyFundCode: data.sofidyFundCode == null ? current.scpi?.sofidyFundCode ?? null : data.sofidyFundCode.trim() || null,
+    louveFundCode: data.louveFundCode == null ? current.scpi?.louveFundCode ?? null : data.louveFundCode.trim() || null,
+    shareCount: data.shareCount,
+    subscriptionPriceEur: data.subscriptionPriceEur ?? null,
+    withdrawalPriceEur: data.withdrawalPriceEur ?? null,
+    withdrawalValueEur: withdrawalValue,
+    dividendPolicy: data.dividendPolicy ?? 'CASH',
+    jouissanceDate: data.jouissanceDate ?? null,
+    // Fund-code rule: a missing field leaves the stored value.
+    // Null clears, because a number has no blank string the way a fund code does.
+    annualDistributionPerShareEur: data.annualDistributionPerShareEur === undefined
+      ? current.scpi?.annualDistributionPerShareEur ?? null
+      : data.annualDistributionPerShareEur,
+    distributionFrequency: data.distributionFrequency === undefined
+      ? current.scpi?.distributionFrequency ?? null
+      : data.distributionFrequency,
+    valuationStatus: withdrawalValue == null ? 'PRICE_INCOMPLETE' : 'OK',
+  }
+  _demoAccounts = _demoAccounts.map(a => a.id === current.id ? {
+    ...a, scpi,
+    currentBalance: withdrawalValue ?? a.currentBalance,
+    currentBalanceEur: withdrawalValue ?? a.currentBalanceEur,
+  } : a)
+  return scpi
+})
+
+// An account made by hand joins the list, so the page the form opens next can read it back.
 handlers.set(key('POST', '/accounts'), (config) => {
   const body = JSON.parse(config.data || '{}')
-  return {
+  const account = {
     id: Date.now(),
     name: body.name ?? 'New Account',
     type: body.type ?? 'CHECKING',
@@ -437,8 +467,14 @@ handlers.set(key('POST', '/accounts'), (config) => {
     isManual: body.isManual ?? true,
     color: body.color ?? '#6366f1',
     ticker: body.ticker ?? null,
+    logoUrl: null,
+    logoKey: null,
     createdAt: new Date().toISOString(),
-  }
+    isOwner: true,
+    hidden: false,
+  } as Account
+  _demoAccounts = [..._demoAccounts, account]
+  return account
 })
 handlers.set(key('PUT', '/accounts/1'), (config) => {
   const body = JSON.parse(config.data || '{}')
@@ -475,6 +511,21 @@ const demoExchangePositions = (() => {
 })()
 handlers.set(key('GET', '/accounts/6/positions'), () => demoExchangePositions)
 handlers.set(key('GET', '/accounts/:id/positions'), () => [])
+
+// Crowdfunding loans: only the La Première Brique account (`data/crowdfunding.ts`) has any.
+const isCrowdfundingAccount = (id: string) => Number(id) === DEMO_CROWDFUNDING_ACCOUNT_ID
+handlers.set(key('GET', '/accounts/:id/loans'), (_config, { id }) =>
+  isCrowdfundingAccount(id) ? demoCrowdfundingLoans() : [])
+handlers.set(key('GET', '/accounts/:id/loans/repayments'), (_config, { id }) =>
+  isCrowdfundingAccount(id) ? demoLoanRepayments() : [])
+// A loan is found by its id alone: the demo has one loans account, and its ids are its own.
+handlers.set(key('GET', '/accounts/:id/loans/:loanId'), (_config, { loanId }) => {
+  const loan = demoCrowdfundingLoan(Number(loanId))
+  if (!loan) throw new Error('Loan not found')
+  return loan
+})
+handlers.set(key('GET', '/accounts/:id/instalments/upcoming'), (config, { id }) =>
+  isCrowdfundingAccount(id) ? demoUpcomingInstalments(Number(config.params?.months ?? 12)) : [])
 
 // Peer loans: accounts 16 and 17 carry the configured fixtures. The demo keeps a mutable
 // copy so Save, a repayment, Simulate and close behave like the API instead of falling
@@ -599,8 +650,15 @@ function demoTransactionById(transactionId: number) {
     .find((transaction) => transaction.id === transactionId)
 }
 
+/** The server's answer to an account it does not hold, thrown so the adapter rejects with it. */
+function demoAccountNotFound(): never {
+  throw Object.assign(new Error('Account not found'), { response: { status: 404, data: { message: 'Account not found' } } })
+}
+
+// An id the demo does not hold answers as the server does, with a 404: an account added by hand
+// is gone after a reload, and its page said "Autre, NaN €" from an empty object.
 handlers.set(key('GET', '/accounts/:id'), (_config, { id }) =>
-  _demoAccounts.find((account) => account.id === Number(id)) ?? {})
+  _demoAccounts.find((candidate) => candidate.id === Number(id)) ?? demoAccountNotFound())
 
 handlers.set(key('GET', '/accounts/:id/peer-loan'), (_config, { id }) =>
   demoPeerLoanDetail(Number(id)))
@@ -913,8 +971,12 @@ handlers.set(key('GET', '/prices/:ticker/intraday'), (_config, { ticker }) => {
   })
 })
 
-// Account details: transactions for all accounts
-for (let i = 1; i <= mockAccounts.length; i++) {
+// An account the demo did not ship (one added by hand) has no ledger yet: an empty list, not
+// the adapter's {} fallback, which the ledger cannot iterate.
+handlers.set(key('GET', '/accounts/:id/transactions'), () => [])
+
+// Account details: transactions for all accounts, by id (the ids are not contiguous)
+for (const { id: i } of mockAccounts) {
   handlers.set(key('GET', `/accounts/${i}/transactions`), (config) =>
     withPeerLoanLinks(i === mockAccounts.find((account) => account.type === 'CHECKING')?.id
       ? mockTransactionSearch({ ...config.params, accountId: i })
@@ -1191,6 +1253,26 @@ handlers.set(key('GET', '/real-estate/summary'), () => ({
   }],
 }))
 
+// A property added by hand has no price data in the demo: the estimate says its source is out of
+// reach, which is the truth here, rather than an error the member could not act on.
+handlers.set(key('POST', '/accounts/:id/valuation/refresh'), () => ({
+  status: 'PROVIDER_UNAVAILABLE',
+  mode: 'ESTIMATED',
+  appliedToBalance: false,
+  estimatedValue: null,
+  lowValue: null,
+  highValue: null,
+  pricePerSqm: null,
+  sampleSize: null,
+  confidence: null,
+  sourceYear: null,
+  provider: null,
+  scale: null,
+  valuedAt: null,
+  reindexRatio: null,
+  adjustments: [],
+}))
+
 handlers.set(key('POST', '/accounts/11/valuation/refresh'), () => ({
   status: 'OK',
   mode: 'ESTIMATED',
@@ -1298,9 +1380,52 @@ handlers.set(key('GET', '/history/net-worth/intraday'), (config) => {
 handlers.set(key('GET', '/goals'), () => _demoGoals)
 const demoGoal = (id: string) => _demoGoals.find(g => g.id === Number(id))
 handlers.set(key('GET', '/goals/:id'), (_config, { id }) => demoGoal(id))
-handlers.set(key('GET', '/goals/:id/months'), (_config, { id }) => mockGoalMonths[Number(id)] ?? [])
-handlers.set(key('POST', '/goals/:id/history/extend'), (_config, { id }) => demoGoal(id))
-handlers.set(key('POST', '/goals/:id/history/extend/month'), (_config, { id }) => demoGoal(id))
+// A goal's months, corrected and extended in memory as the backend would: each change answers a
+// new array, so TanStack Query sees it changed (see the pocket state above).
+const _demoGoalMonths: Record<number, GoalMonthEntry[]> = { ...mockGoalMonths }
+handlers.set(key('GET', '/goals/:id/months'), (_config, { id }) => _demoGoalMonths[Number(id)] ?? [])
+/** `YYYY-MM` one month earlier. */
+const previousMonth = (ym: string) => {
+  const [y, m] = ym.split('-').map(Number)
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`
+}
+/** Adds `count` months before a goal's first, with nothing known in them, as a backfill does. */
+function prependDemoMonths(id: string, count: number) {
+  const months = _demoGoalMonths[Number(id)] ?? []
+  const added: GoalMonthEntry[] = []
+  let ym = months[0]?.yearMonth ?? new Date().toISOString().slice(0, 7)
+  for (let i = 0; i < count; i++) {
+    ym = previousMonth(ym)
+    added.unshift({ yearMonth: ym, objective: months[0]?.objective ?? 0, actual: null, manualActual: null, override: null, effective: null })
+  }
+  _demoGoalMonths[Number(id)] = [...added, ...months]
+  return demoGoal(id)
+}
+handlers.set(key('POST', '/goals/:id/history/extend'), (_config, { id }) => prependDemoMonths(id, 12))
+handlers.set(key('POST', '/goals/:id/history/extend/month'), (_config, { id }) => prependDemoMonths(id, 1))
+/** Applies one month's correction; `objective` and `effective` follow as GoalService computes them. */
+function correctDemoMonth(id: string, ym: string, change: Partial<Pick<GoalMonthEntry, 'override' | 'manualActual'>>) {
+  const goal = demoGoal(id)
+  const months = _demoGoalMonths[Number(id)] ?? []
+  let updated: GoalMonthEntry | undefined
+  _demoGoalMonths[Number(id)] = months.map((entry) => {
+    if (entry.yearMonth !== ym) return entry
+    const next = { ...entry, ...change }
+    updated = {
+      ...next,
+      objective: next.override ?? goal?.monthlyNeeded ?? entry.objective,
+      effective: next.manualActual ?? next.actual,
+    }
+    return updated
+  })
+  return updated ?? {}
+}
+const demoAmount = (config: InternalAxiosRequestConfig) =>
+  Number((typeof config.data === 'string' ? JSON.parse(config.data) : {}).amount)
+handlers.set(key('PUT', '/goals/:id/months/:ym'), (config, { id, ym }) => correctDemoMonth(id, ym, { override: demoAmount(config) }))
+handlers.set(key('DELETE', '/goals/:id/months/:ym'), (_config, { id, ym }) => correctDemoMonth(id, ym, { override: null }))
+handlers.set(key('PUT', '/goals/:id/months/:ym/manual'), (config, { id, ym }) => correctDemoMonth(id, ym, { manualActual: demoAmount(config) }))
+handlers.set(key('DELETE', '/goals/:id/months/:ym/manual'), (_config, { id, ym }) => correctDemoMonth(id, ym, { manualActual: null }))
 /** The holding name behind a ticker in a demo account, for the split's display. */
 function demoHoldingName(accountId: number | undefined, ticker: string): string | null {
   if (accountId == null) return null
@@ -1387,7 +1512,26 @@ const DEMO_INSTITUTIONS = [
   { id: 'Deutsche Bank::DE::personal', name: 'Deutsche Bank', bic: 'DEUTDEFF', logoUrl: null, country: 'DE', psuType: 'personal' },
   { id: 'LHV Pank::EE::personal', name: 'LHV Pank', bic: 'LHVBEE22', logoUrl: null, country: 'EE', psuType: 'personal' },
 ]
-handlers.set(key('GET', '/sync/status'), () => mockRequisitions)
+// With everything on, a second connection has failed: retrying it fails again, as an expired
+// consent does, reconnecting sends to the bank, and deleting it takes it off the list.
+let demoFailedConnectionShown = DEMO_EVERYTHING
+handlers.set(key('GET', '/sync/status'), () =>
+  demoFailedConnectionShown ? [...mockRequisitions, { ...everything.failedRequisition }] : mockRequisitions)
+if (DEMO_EVERYTHING) {
+  const id = everything.failedRequisition.id
+  handlers.set(key('POST', `/sync/${id}/retry`), () => {
+    // Shaped like the error axios raises on a 409 with no message, so the screen words it itself.
+    throw Object.assign(new Error('Request failed with status code 409'), { response: { status: 409, data: {} } })
+  })
+  handlers.set(key('POST', `/sync/${id}/reconnect`), () => ({
+    requisitionId: 'demo-req-reconnect-2',
+    authLink: 'https://demo.enablebanking.com/auth?demo=true',
+  }))
+  handlers.set(key('DELETE', `/sync/${id}`), () => {
+    demoFailedConnectionShown = false
+    return null
+  })
+}
 handlers.set(key('GET', '/sync/institutions'), (config) => {
   const params = (config.params ?? {}) as { query?: string; country?: string }
   const country = params.country || 'FR'
@@ -1399,7 +1543,11 @@ handlers.set(key('GET', '/sync/institutions'), (config) => {
 handlers.set(key('GET', '/sync/countries'), () => ['FR', 'DE', 'EE'])
 
 // Crypto exchange
-handlers.set(key('GET', '/crypto/exchange/status'), () => mockExchangeStatuses)
+handlers.set(key('GET', '/crypto/exchange/status'), () =>
+  DEMO_EVERYTHING
+    ? mockExchangeStatuses.map((exchange) =>
+      exchange.id === everything.failingExchangeId ? { ...exchange, status: 'ERROR' } : exchange)
+    : mockExchangeStatuses)
 
 // Crypto wallet
 handlers.set(key('GET', '/crypto/wallet'), () => mockWalletStatuses)
@@ -1957,25 +2105,82 @@ handlers.set(key('POST', '/crypto/wallet/1/sync'), () => [])
 // Crypto wallet - remove
 handlers.set(key('DELETE', '/crypto/wallet/1'), () => null)
 
-// Admin settings
+// Admin settings. Enable Banking and the categorisation service keep what the demo saves, so
+// their setup can be walked.
+// With everything on, both start configured.
+const demoAi: { provider: string; model: string; baseUrl: string; apiKeyPresent: boolean; maxConcurrency: number } =
+  DEMO_EVERYTHING
+    ? { ...everything.ai }
+    : { provider: 'none', model: '', baseUrl: '', apiKeyPresent: false, maxConcurrency: 4 }
+const demoEnableBanking: { applicationId: string; redirectUri: string; privateKeyPresent: boolean } =
+  DEMO_EVERYTHING ? { ...everything.enableBanking } : { applicationId: '', redirectUri: '', privateKeyPresent: false }
+type DemoConsent = 'ENABLED' | 'DISABLED' | 'UNSET'
+// The one demo answer kept across reloads: the rest resets, but a consent dialog that came back
+// on every refresh would read as a bug in a review.
+const DEMO_CONSENT_KEY = 'picsou-demo-telemetry-consent'
+const savedConsent = DEMO_EVERYTHING ? (localStorage.getItem(DEMO_CONSENT_KEY) as DemoConsent | null) : null
+const demoTelemetry: { available: boolean; consent: DemoConsent } = DEMO_EVERYTHING
+  ? { ...everything.telemetry, consent: savedConsent ?? everything.telemetry.consent }
+  : { available: false, consent: 'UNSET' }
+// Not a usable key: a placeholder shaped like the public part the server hands back.
+const DEMO_PUBLIC_PEM = '-----BEGIN PUBLIC KEY-----\nDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOU\nxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREALxKEYxDEMOxPICSOUxNOTxAxREAL\n-----END PUBLIC KEY-----\n'
 handlers.set(key('GET', '/admin/settings'), () => ({
   security: { allowedOrigins: ['http://localhost:5173'], secureCookies: false },
-  enableBanking: { applicationId: '', redirectUri: '', privateKeyPresent: false },
+  enableBanking: { ...demoEnableBanking },
   integrations: {},
-  ai: { provider: 'none', model: '', baseUrl: '', apiKeyPresent: false, maxConcurrency: 4 },
-  telemetry: { available: false, consent: 'UNSET' },
-  syncSchedule: { times: ['08:00'], timezone: 'Europe/Paris' },
+  ai: { ...demoAi },
+  telemetry: { ...demoTelemetry },
+  syncSchedule: { times: DEMO_EVERYTHING ? ['08:00', '19:00'] : ['08:00'], timezone: 'Europe/Paris' },
 }))
 handlers.set(key('PUT', '/admin/settings/sync-schedule'), () => ({}))
-handlers.set(key('PUT', '/admin/settings/telemetry'), () => ({}))
-// Demo never reports anything, whatever the toggle says.
+// With everything on, reporting is offered and the answer sticks, so the consent dialog and the
+// toggle can be walked. The demo still never reports: there is no address to send to.
+handlers.set(key('PUT', '/admin/settings/telemetry'), (config) => {
+  const body: { enabled?: boolean } = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  if (demoTelemetry.available) {
+    demoTelemetry.consent = body.enabled ? 'ENABLED' : 'DISABLED'
+    localStorage.setItem(DEMO_CONSENT_KEY, demoTelemetry.consent)
+  }
+  return {}
+})
 handlers.set(key('GET', '/telemetry/config'), () => ({
-  available: false, consent: 'UNSET', enabled: false, dsn: null, environment: 'demo', release: 'demo',
+  ...demoTelemetry, enabled: false, dsn: null, environment: 'demo', release: 'demo',
 }))
 handlers.set(key('POST', '/telemetry/tunnel'), () => null)
 handlers.set(key('PUT', '/admin/settings/security'), () => ({}))
-handlers.set(key('PUT', '/admin/settings/enablebanking'), () => ({}))
-handlers.set(key('PUT', '/admin/settings/ai'), () => ({}))
+handlers.set(key('PUT', '/admin/settings/enablebanking'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  demoEnableBanking.applicationId = body.applicationId ?? ''
+  demoEnableBanking.redirectUri = body.redirectUri ?? ''
+  return null
+})
+handlers.set(key('POST', '/admin/settings/enablebanking/keypair'), () => {
+  demoEnableBanking.privateKeyPresent = true
+  return { publicKeyPem: DEMO_PUBLIC_PEM, regenerated: false }
+})
+handlers.set(key('POST', '/admin/settings/enablebanking/keypair/import'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  // Like the server, refuse what is not a private key in PEM form.
+  if (!String(body.privatePem ?? '').includes('PRIVATE KEY')) {
+    throw Object.assign(new Error('Invalid key'), { response: { status: 422, data: { detail: 'Invalid PKCS#8 key' } } })
+  }
+  demoEnableBanking.privateKeyPresent = true
+  return { publicKeyPem: DEMO_PUBLIC_PEM, regenerated: false }
+})
+handlers.set(key('PUT', '/admin/settings/ai'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const provider = body.provider ?? 'none'
+  // Like the server: a typed key replaces the saved one, a blank one keeps it for the same service.
+  const keyKept = demoAi.apiKeyPresent && provider === demoAi.provider
+  Object.assign(demoAi, {
+    provider,
+    model: body.model ?? '',
+    baseUrl: body.baseUrl ?? '',
+    apiKeyPresent: provider !== 'none' && (Boolean(body.apiKey) || keyKept),
+    maxConcurrency: body.maxConcurrency ?? 4,
+  })
+  return null
+})
 handlers.set(key('POST', '/admin/settings/ai/test'), () => ({ ok: true, message: 'Demo mode' }))
 handlers.set(key('POST', '/admin/settings/ai/models'), (config) => {
   const body: { provider?: string } =
@@ -1996,91 +2201,169 @@ handlers.set(key('POST', '/admin/settings/ai/models'), (config) => {
   }
 })
 
-// Admin AI call log
-handlers.set(key('GET', '/admin/ai-calls'), () => ({
-  items: [
-    {
-      id: 1,
-      createdAt: new Date(Date.now() - 60_000).toISOString(),
-      memberId: 1,
-      transactionId: 42,
-      merchantLabel: 'LIDL',
-      batchId: 'batch-001',
-      provider: 'anthropic',
-      model: 'claude-haiku-4-5',
-      prompt: 'Categorize the following transaction:\nMerchant: LIDL\nAmount: -45.20\nDate: 2026-06-26',
-      response: '{"slug":"groceries","confidence":0.97}',
-      promptTokens: 38,
-      completionTokens: 12,
-      totalTokens: 50,
-      latencyMs: 320,
-      status: 'OK',
-      error: null,
-      chosenSlug: 'groceries',
-      confidence: 0.97,
-      applied: true,
-    },
-    {
-      id: 2,
-      createdAt: new Date(Date.now() - 3_600_000).toISOString(),
-      memberId: 1,
-      transactionId: 37,
-      merchantLabel: 'UNKNOWN TRANSFER',
-      batchId: 'batch-001',
-      provider: 'anthropic',
-      model: 'claude-haiku-4-5',
-      prompt: 'Categorize the following transaction:\nMerchant: UNKNOWN TRANSFER\nAmount: -200.00\nDate: 2026-06-25',
-      response: null,
-      promptTokens: 42,
-      completionTokens: null,
-      totalTokens: null,
-      latencyMs: null,
-      status: 'ERROR',
-      error: 'Rate limit exceeded',
-      chosenSlug: null,
-      confidence: null,
-      applied: false,
-    },
-  ],
-  total: 2,
-  totalTokens: 50,
-}))
+// Admin AI call log: 64 synthetic requests, newest first, so the log shows every outcome and a
+// second page. Merchants are generic labels; the prompt follows the shape the server sends.
+const DEMO_AI_MERCHANTS: Array<[string, string | null, 'OK' | 'EMPTY' | 'ERROR', boolean]> = [
+  ['SUPERMARCHE DU CENTRE', 'groceries', 'OK', true],
+  ['BOULANGERIE DES HALLES', 'groceries', 'OK', true],
+  ['PHARMACIE DE LA GARE', 'health', 'OK', false],
+  ['VIR SEPA RECU', null, 'EMPTY', false],
+  ['STATION SERVICE A6', 'fuel', 'OK', true],
+  ['CINEMA LE PALACE', 'entertainment', 'OK', false],
+  ['PRLV SEPA ABONNEMENT', null, 'ERROR', false],
+  ['LIBRAIRIE DU PORT', 'shopping', 'OK', true],
+]
+const demoAiCalls = Array.from({ length: 64 }, (_, i) => {
+  const [merchant, slug, status, applied] = DEMO_AI_MERCHANTS[i % DEMO_AI_MERCHANTS.length]
+  const amount = (12.4 + ((i * 7.3) % 90)).toFixed(2)
+  const failed = status === 'ERROR'
+  const confidence = slug ? (applied ? 0.94 : 0.62) : null
+  return {
+    id: 64 - i,
+    createdAt: new Date(Date.now() - (i + 1) * 47 * 60_000).toISOString(),
+    memberId: 1,
+    transactionId: 400 - i,
+    merchantLabel: merchant,
+    batchId: `batch-${String(Math.floor(i / 16) + 1).padStart(3, '0')}`,
+    provider: 'anthropic',
+    model: 'claude-haiku-4-5',
+    prompt: `Categorize this bank transaction.\nMerchant: ${merchant}\nAmount: -${amount}\nCategories: groceries, health, fuel, entertainment, shopping, housing, transport`,
+    response: failed ? null : JSON.stringify({ slug: slug ?? 'unknown', confidence: confidence ?? 0.2 }),
+    promptTokens: 182 + (i % 5) * 3,
+    completionTokens: failed ? null : 14,
+    totalTokens: failed ? null : 196 + (i % 5) * 3,
+    latencyMs: failed ? null : 420 + (i % 7) * 35,
+    status,
+    error: failed ? 'Rate limit exceeded, retry later.' : null,
+    chosenSlug: slug,
+    confidence,
+    applied,
+  }
+})
+handlers.set(key('GET', '/admin/ai-calls'), (config) => {
+  const limit = Number(config.params?.limit) || 50
+  const offset = Number(config.params?.offset) || 0
+  return {
+    items: demoAiCalls.slice(offset, offset + limit),
+    total: demoAiCalls.length,
+    totalTokens: demoAiCalls.reduce((sum, c) => sum + (c.totalTokens ?? 0), 0),
+  }
+})
 
-handlers.set(key('GET', '/admin/instance-status'), () => ({
-  currentVersion: 'demo', update: null, issues: [],
-}))
+handlers.set(key('GET', '/admin/instance-status'), () =>
+  DEMO_EVERYTHING
+    ? {
+      ...everything.instanceStatus,
+      update: { ...everything.instanceStatus.update },
+      issues: everything.instanceStatus.issues.map((issue) => ({ ...issue })),
+    }
+    : { currentVersion: 'demo', update: null, issues: [] })
 // The demo never reaches Enable Banking, so there is no call to log.
-handlers.set(key('GET', '/admin/enablebanking/call-log'), () => [])
-handlers.set(key('DELETE', '/admin/enablebanking/call-log'), () => null)
+// A synthetic sync's exchanges, newest first, so the Enable Banking log can be read and cleared.
+// Every identifier and figure is made up; request bodies are not captured, as on a real server.
+function demoEbCallLog() {
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
+  const base = 'https://api.enablebanking.com'
+  const ok = (minutesAgo: number, method: string, path: string, body: unknown) => ({
+    timestamp: at(minutesAgo), method, url: base + path, requestBody: '', responseStatus: 200, responseBody: JSON.stringify(body),
+  })
+  return [
+    {
+      timestamp: at(2), method: 'GET', url: `${base}/accounts/demo-account-2/transactions?date_from=2026-11-01`,
+      requestBody: '', responseStatus: 429, responseBody: JSON.stringify({ message: 'Too many requests', code: 429 }),
+    },
+    ok(2, 'GET', '/accounts/demo-account-1/transactions?date_from=2026-11-01', {
+      transactions: [
+        { transaction_amount: { amount: '42.10', currency: 'EUR' }, credit_debit_indicator: 'DBIT', remittance_information: ['SUPERMARCHE DU CENTRE'], booking_date: '2026-12-14' },
+        { transaction_amount: { amount: '1850.00', currency: 'EUR' }, credit_debit_indicator: 'CRDT', remittance_information: ['VIR SEPA RECU'], booking_date: '2026-12-01' },
+      ],
+      continuation_key: null,
+    }),
+    ok(3, 'GET', '/accounts/demo-account-1/balances', {
+      balances: [{ balance_amount: { amount: '2431.57', currency: 'EUR' }, balance_type: 'CLBD', reference_date: '2026-12-16' }],
+    }),
+    ok(3, 'GET', '/accounts/demo-account-1/details', {
+      account_id: { iban: 'FR0000000000000000DEMO00001' }, name: 'Compte courant', currency: 'EUR', cash_account_type: 'CACC',
+    }),
+    ok(4, 'POST', '/sessions', { session_id: 'demo-session-0000', accounts: ['demo-account-1', 'demo-account-2'] }),
+    ok(5, 'POST', '/auth', { url: 'https://tilisy.enablebanking.com/demo-authorisation' }),
+    ok(6, 'GET', '/aspsps?country=FR', { aspsps: [{ name: 'Banque de démonstration', country: 'FR' }] }),
+  ]
+}
+let demoEbCalls = demoEbCallLog()
+handlers.set(key('GET', '/admin/enablebanking/call-log'), () => demoEbCalls)
+handlers.set(key('DELETE', '/admin/enablebanking/call-log'), () => {
+  demoEbCalls = []
+  return null
+})
 
 // Desktop Mode lock (not active in web demo)
 handlers.set(key('GET', '/desktop/lock'), () => ({ enabled: false }))
 handlers.set(key('PUT', '/desktop/lock'), () => ({ enabled: false }))
 
 // Finary - configured
-// Settings — security (2FA off in demo, one active session)
-handlers.set(key('GET', '/auth/mfa/status'), () => ({
-  enabled: false,
-  enrolledAt: null,
-  remainingRecoveryCodes: 0,
-}))
-handlers.set(key('GET', '/auth/sessions'), () => ([
+// Settings — security: 2FA starts off (on with everything on) and can be walked through; one
+// active session.
+// The state lives in memory and resets on reload, like the rest of the demo's changes.
+let demoMfa: { enabled: boolean; enrolledAt: string | null; remainingRecoveryCodes: number } = DEMO_EVERYTHING
+  ? { ...everything.mfa }
+  : { enabled: false, enrolledAt: null, remainingRecoveryCodes: 0 }
+// A new object at each change: TanStack Query keeps the old reference otherwise.
+handlers.set(key('GET', '/auth/mfa/status'), () => demoMfa)
+handlers.set(key('POST', '/auth/mfa/enroll/init'), () => ({ qrCodeDataUri: DEMO_MFA_QR_URI, secret: DEMO_MFA_SECRET }))
+handlers.set(key('POST', '/auth/mfa/enroll/verify'), () => {
+  const recoveryCodes = demoRecoveryCodes()
+  demoMfa = { enabled: true, enrolledAt: new Date().toISOString(), remainingRecoveryCodes: recoveryCodes.length }
+  return { recoveryCodes }
+})
+handlers.set(key('POST', '/auth/mfa/recovery-codes/regenerate'), () => {
+  const recoveryCodes = demoRecoveryCodes()
+  demoMfa = { ...demoMfa, remainingRecoveryCodes: recoveryCodes.length }
+  return { recoveryCodes }
+})
+handlers.set(key('POST', '/auth/mfa/disable'), () => {
+  demoMfa = { enabled: false, enrolledAt: null, remainingRecoveryCodes: 0 }
+  return null
+})
+// This computer and a phone kept signed in, so a visitor can sign the phone out. A new array at
+// each change: TanStack Query keeps the old reference otherwise.
+let demoSessions = [
   {
     id: 1,
-    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Demo Browser',
-    ipPrefix: '192.168.1.x',
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+    // As the server sends it: the first three bytes and their dot; the list adds the "*".
+    ipPrefix: '192.168.1.',
     createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
     lastUsedAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 87 * 86_400_000).toISOString(),
     trustedFor2fa: false,
     current: true,
   },
-]))
+  {
+    id: 2,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+    ipPrefix: '192.168.1.',
+    createdAt: new Date(Date.now() - 12 * 86_400_000).toISOString(),
+    lastUsedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+    expiresAt: new Date(Date.now() + 78 * 86_400_000).toISOString(),
+    // Trust skips the code of two-factor authentication, which the demo starts without.
+    trustedFor2fa: false,
+    current: false,
+  },
+]
+handlers.set(key('GET', '/auth/sessions'), () => demoSessions)
+handlers.set(key('DELETE', '/auth/sessions/:id'), (_config, params) => {
+  demoSessions = demoSessions.filter(session => String(session.id) !== params.id)
+  return null
+})
+handlers.set(key('DELETE', '/auth/sessions'), () => {
+  demoSessions = demoSessions.filter(session => session.current)
+  return null
+})
 
-// Settings — access keys (MCP). One mutable array backs list/create/revoke so
-// the UI's refetch after a mutation actually reflects it (in-memory only,
-// resets on reload — fine for the demo).
-const demoAccessKeys: {
+// Settings — access keys (MCP). One list backs list/create/revoke, replaced on each change, so
+// the UI's refetch after a mutation reflects it (in memory only, reset on reload).
+let demoAccessKeys: {
   id: number
   name: string
   keyPrefix: string
@@ -2092,9 +2375,10 @@ const demoAccessKeys: {
 }[] = [
   {
     id: 1,
-    name: 'Demo MCP key',
-    keyPrefix: 'pk_demo_a1b2',
-    scopes: ['accounts_read', 'dashboard_read'],
+    name: 'Claude Code',
+    keyPrefix: 'psk_demo_a1b2',
+    // The server's scope ids, which the page turns into words.
+    scopes: ['accounts:read', 'dashboard:read'],
     lastUsedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
     expiresAt: null,
     revokedAt: null,
@@ -2107,25 +2391,21 @@ handlers.set(key('POST', '/access-keys'), (config) => {
   const newKey = {
     id: Math.max(0, ...demoAccessKeys.map((k) => k.id)) + 1,
     name: body.name ?? 'Demo key',
-    keyPrefix: 'pk_demo_c3d4',
+    keyPrefix: 'psk_demo_c3d4',
     scopes: body.scopes ?? [],
     lastUsedAt: null,
     expiresAt: body.expiresAt ?? null,
     revokedAt: null,
     createdAt: new Date().toISOString(),
   }
-  demoAccessKeys.push(newKey)
-  return { secret: 'pk_demo_secret_shown_once_0000000000000000', key: newKey }
+  demoAccessKeys = [...demoAccessKeys, newKey]
+  return { secret: 'psk_demo_secret_shown_once_0000000000000000', key: newKey }
 })
-// Routes are exact-match (no dynamic segments), so revocation is wired for the
-// first few ids — enough for a demo session.
-for (const id of [1, 2, 3, 4, 5]) {
-  handlers.set(key('DELETE', `/access-keys/${id}`), () => {
-    const k = demoAccessKeys.find((x) => x.id === id)
-    if (k) k.revokedAt = new Date().toISOString()
-    return null
-  })
-}
+handlers.set(key('DELETE', '/access-keys/:id'), (_config, { id }) => {
+  // A new object for the revoked key: the cached list keeps the previous one untouched.
+  demoAccessKeys = demoAccessKeys.map((k) => (String(k.id) === id ? { ...k, revokedAt: new Date().toISOString() } : k))
+  return null
+})
 
 // Settings — one MCP client approved through the consent screen. Mutable so a revoke sticks
 // until reload instead of reappearing on the refetch.
@@ -2150,8 +2430,39 @@ handlers.set(key('GET', '/oauth2/consent-info'), (config) => {
     state: config.params?.state ?? null,
   }
 })
-// Family (solo demo profile: no managed members, a small shared view)
-handlers.set(key('GET', '/family/members'), () => [])
+// Family: the demo administrator and one profile they keep, so Members and access has rows to act
+// on. One list backs list/create/delete, replaced on each change (in memory, reset on reload).
+type DemoMember = {
+  id: number; displayName: string; avatarColor: string; managed: boolean; hasLogin: boolean
+  activated: boolean; loginName: string | null; mfaEnabled: boolean; hasPassword: boolean; ssoLinked: boolean
+}
+let demoMembers: DemoMember[] = [
+  { id: 1, displayName: 'Demo', avatarColor: '#10b981', managed: false, hasLogin: true, activated: true, loginName: 'demo', mfaEnabled: false, hasPassword: true, ssoLinked: false },
+  { id: 2, displayName: 'Jane Doe', avatarColor: '#10b981', managed: true, hasLogin: false, activated: false, loginName: null, mfaEnabled: false, hasPassword: false, ssoLinked: false },
+]
+handlers.set(key('GET', '/family/members'), () => demoMembers)
+handlers.set(key('POST', '/family/members'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const member: DemoMember = {
+    id: Math.max(0, ...demoMembers.map((m) => m.id)) + 1,
+    displayName: String(body.displayName ?? ''),
+    avatarColor: '#10b981',
+    managed: true, hasLogin: false, activated: false, loginName: null,
+    mfaEnabled: false, hasPassword: false, ssoLinked: false,
+  }
+  demoMembers = [...demoMembers, member]
+  return member
+})
+// The links a real server would mint: the activation page with a token that never activates.
+handlers.set(key('POST', '/family/members/:id/activate'), (_config, { id }) => {
+  demoMembers = demoMembers.map((m) => (String(m.id) === id ? { ...m, hasLogin: true } : m))
+  return { activationLink: '/activate/demo-activation-token' }
+})
+handlers.set(key('POST', '/family/members/:id/reset-password'), () => ({ resetLink: '/activate/demo-reset-token' }))
+handlers.set(key('DELETE', '/family/members/:id'), (_config, { id }) => {
+  demoMembers = demoMembers.filter((m) => String(m.id) !== id)
+  return null
+})
 // Read from the same fixtures as every other page, so a shared account keeps its name and balance.
 handlers.set(key('GET', '/family/dashboard'), () => {
   const sharedAccounts = _demoAccounts.filter(a => a.id === 1 || a.id === 2).map(a => ({
@@ -2168,13 +2479,28 @@ handlers.set(key('GET', '/family/dashboard'), () => {
     totalSharedNetWorth: sharedAccounts.reduce((sum, a) => sum + a.balanceEur, 0),
   }
 })
+// Sharing per kind of resource, replaced on each save so the refetch after it shows the choice
+// rather than undoing it (in memory, reset on reload).
+type DemoSharing = { sharingLevel: 'NONE' | 'ALL' | 'MANUAL'; sharedResourceIds: number[] }
+let demoSharing: Record<string, DemoSharing> = {
+  ACCOUNT: { sharingLevel: 'ALL', sharedResourceIds: [-1] },
+  GOAL: { sharingLevel: 'ALL', sharedResourceIds: [-1] },
+}
 handlers.set(key('GET', '/family/sharing'), (config) => {
-  const params = (config.params ?? {}) as { resourceType?: string }
-  return {
-    resourceType: params.resourceType ?? 'ACCOUNT',
-    sharingLevel: 'ALL',
-    sharedResourceIds: [],
+  const resourceType = String((config.params as { resourceType?: string } | undefined)?.resourceType ?? 'ACCOUNT')
+  return { resourceType, ...(demoSharing[resourceType] ?? { sharingLevel: 'NONE', sharedResourceIds: [] }) }
+})
+handlers.set(key('PUT', '/family/sharing'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const level = body.sharingLevel as DemoSharing['sharingLevel']
+  demoSharing = {
+    ...demoSharing,
+    [body.resourceType]: {
+      sharingLevel: level,
+      sharedResourceIds: level === 'ALL' ? [-1] : level === 'MANUAL' ? [...(body.sharedResourceIds ?? [])] : [],
+    },
   }
+  return null
 })
 
 handlers.set(key('GET', '/finary/configured'), () => true)
@@ -2392,7 +2718,6 @@ handlers.set(key('POST', '/recurring'), (config) => {
     categoryName: cat?.name ?? null, categoryColor: cat?.color ?? null, categoryIcon: null,
   }
 })
-handlers.set(key('GET', '/recurring/activity'), () => mockActivity)
 for (const s of mockRecurring) {
   handlers.set(key('POST', `/recurring/${s.id}/confirm`), () => ({ ...s, status: 'CONFIRMED' }))
   handlers.set(key('POST', `/recurring/${s.id}/ignore`), () => ({ ...s, status: 'IGNORED' }))

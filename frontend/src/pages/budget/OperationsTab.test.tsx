@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
+import { chooseSelectorOption } from '@/test/astryx-selector'
 import type { Category, Transaction } from '@/types/api'
 import { BudgetPeriodProvider } from './BudgetPeriodContext'
 import { OperationsTab } from './OperationsTab'
@@ -49,7 +50,6 @@ vi.mock('@/features/peer-loans/hooks', () => ({
   useAssignPeerLoanRepayment: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 
-vi.mock('@/hooks/use-touch-device', () => ({ useIsTouchDevice: () => false }))
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('sonner', () => ({ toast }))
@@ -142,16 +142,22 @@ describe('OperationsTab period', () => {
     renderTab()
     fireEvent.click(screen.getByRole('radio', { name: 'budget.period.dates' }))
     expect(lastRange()).toEqual({ from: '2026-06-01', to: '2026-06-30' })
-    expect(screen.getByLabelText('transactions.filterFrom')).toBeInTheDocument()
-    expect(screen.getByLabelText('transactions.filterTo')).toBeInTheDocument()
+    // One field holds both bounds; its calendar opens from it.
+    expect(screen.getByRole('button', { name: /^budget\.operations\.dates/ })).toBeInTheDocument()
   })
 })
 
 describe('OperationsTab totals and search', () => {
-  it('counts the rows and adds money in and out', () => {
+  it('counts the rows above them and adds money in and out under them', () => {
     renderTab()
-    expect(screen.getByText('budget.operations.count:3')).toBeInTheDocument()
-    expect(screen.getAllByText('budget.cashflow.income')).toHaveLength(1)
+    const count = screen.getByText('budget.operations.count:3')
+    // The count stands alone: beside it, the two sums made one long line of figures.
+    expect(count.parentElement).not.toHaveTextContent('budget.cashflow')
+    const totals = screen.getByRole('group', { name: 'budget.operations.totals' })
+    expect(within(totals).getByText('budget.cashflow.income')).toBeInTheDocument()
+    expect(within(totals).getByText('budget.cashflow.expense')).toBeInTheDocument()
+    // After the rows, as on a statement.
+    expect(screen.getAllByRole('row').at(-1)!.compareDocumentPosition(totals) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getAllByRole('row')).toHaveLength(ROWS.length + 1)
   })
 
@@ -171,6 +177,25 @@ describe('OperationsTab totals and search', () => {
 })
 
 describe('OperationsTab categories', () => {
+  it('shows the Budget category the server sends, not the bank text kept from the import', () => {
+    // As the API sends a row: `category` is the bank's text, the Budget's is `categoryName`.
+    state.rows = [
+      row({ id: 1, merchantLabel: 'Carrefour', category: null, categoryId: 4, categoryName: 'Food' }),
+      row({ id: 2, merchantLabel: 'Netflix', category: 'LOISIRS', categoryId: null }),
+      // No `categoryId`, as the API sends an uncategorized row, and bank text equal to a category name.
+      row({ id: 3, merchantLabel: 'Picard', category: 'Food', categoryId: undefined }),
+    ]
+    renderTab()
+    const carrefour = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Carrefour')) as HTMLElement
+    const netflix = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Netflix')) as HTMLElement
+    expect(carrefour).toHaveTextContent('Food')
+    expect(carrefour).not.toHaveTextContent('budget.transactions.toReview')
+    expect(netflix).toHaveTextContent('budget.transactions.toReview')
+    expect(netflix).not.toHaveTextContent('LOISIRS')
+    const picard = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Picard')) as HTMLElement
+    expect(picard).toHaveTextContent('budget.transactions.toReview')
+  })
+
   it('files a row from its own cell and puts it back with Undo', async () => {
     renderTab()
     const netflix = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Netflix')) as HTMLElement
@@ -235,6 +260,22 @@ describe('OperationsTab categories', () => {
     expect(screen.getByText(/^budget\.operations\.count/)).toBeInTheDocument()
   })
 
+  it('files a row whose bank text reads like the category chosen, and Undo sends it back to classify', async () => {
+    state.rows = [row({ id: 3, merchantLabel: 'Picard', category: 'Food', categoryId: undefined })]
+    renderTab()
+    const picard = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Picard')) as HTMLElement
+    fireEvent.click(within(picard).getByRole('button', { name: /budget\.operations\.categoryOf/ }))
+    const trigger = within(picard).getByRole('button', { name: /budget\.operations\.categoryOf/ })
+    await act(async () => {
+      fireEvent.click(within(listboxOf(trigger)).getByRole('option', { name: 'Food' }))
+    })
+
+    expect(state.mutateAsync).toHaveBeenCalledWith([{ id: 3, categoryId: 4 }])
+    const [, options] = toast.success.mock.calls[0]
+    await act(async () => options.action.onClick())
+    expect(state.mutateAsync).toHaveBeenLastCalledWith([{ id: 3, categoryId: null }])
+  })
+
   it('leaves a row alone when it already has the category chosen', async () => {
     renderTab()
     const carrefour = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Carrefour')) as HTMLElement
@@ -245,5 +286,30 @@ describe('OperationsTab categories', () => {
     })
     expect(state.mutateAsync).not.toHaveBeenCalled()
     expect(toast.success).not.toHaveBeenCalled()
+  })
+})
+
+describe('OperationsTab filters on a phone', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('keeps the account and the category in a sheet behind Filters, which counts what is chosen', async () => {
+    // A phone's tab: 343px leaves the narrow tier, where two selectors side by side were cut.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      { width: 343, height: 0, top: 0, left: 0, right: 343, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect,
+    )
+    renderTab()
+    // A selector with a search is a button named by its label and its value, not a combobox.
+    expect(screen.queryByRole('button', { name: /common\.category/ })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'budget.operations.filters' }))
+    const sheet = await screen.findByRole('dialog', { name: 'budget.operations.filters' })
+    await chooseSelectorOption(() => within(sheet).getByRole('button', { name: /common\.category/ }), 'Food')
+
+    expect(state.useTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ categoryId: 4 }))
+    expect(screen.getByRole('button', { name: 'budget.operations.filtersCount:1' })).toBeInTheDocument()
+    fireEvent.click(within(sheet).getByRole('button', { name: 'budget.operations.clearFilters' }))
+    expect(state.useTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ categoryId: undefined }))
   })
 })

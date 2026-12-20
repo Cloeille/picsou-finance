@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { useAppStore } from '@/stores/app-store'
+import { useAuthStore } from '@/stores/auth-store'
 import de from '@/i18n/locales/de.json'
 import en from '@/i18n/locales/en.json'
 import es from '@/i18n/locales/es.json'
@@ -75,14 +76,18 @@ function renderTab(props: { onOpenWiseJars?: () => void } = {}) {
 }
 
 function retryButton(bankName: string) {
-  const row = screen.getByText(bankName).closest('[data-slot="card"]') as HTMLElement
-  return within(row).getByTitle('sync.banks.retry')
+  const row = screen.getByText(bankName).closest('li') as HTMLElement
+  return within(row).getByRole('button', { name: 'sync.banks.retry' })
 }
 
 function reconnectButton(bankName: string) {
-  const row = screen.getByText(bankName).closest('[data-slot="card"]') as HTMLElement
-  return within(row).getByTitle('sync.banks.reconnect')
+  const row = screen.getByText(bankName).closest('li') as HTMLElement
+  return within(row).getByRole('button', { name: 'sync.banks.reconnect' })
 }
+
+/** Astryx keeps a held button focusable and says it is off with aria-disabled. */
+const off = (button: HTMLElement) => expect(button).toHaveAttribute('aria-disabled', 'true')
+const on = (button: HTMLElement) => expect(button).not.toHaveAttribute('aria-disabled', 'true')
 
 describe('BankSyncTab retries', () => {
   beforeEach(() => {
@@ -109,30 +114,55 @@ describe('BankSyncTab retries', () => {
 
     fireEvent.click(retryButton('Bank A'))
     await waitFor(() => {
-      expect(retryButton('Bank A')).toBeDisabled()
-      expect(reconnectButton('Bank A')).toBeDisabled()
-      expect(retryButton('Bank B')).toBeEnabled()
-      expect(reconnectButton('Bank B')).toBeEnabled()
+      off(retryButton('Bank A'))
+      off(reconnectButton('Bank A'))
+      on(retryButton('Bank B'))
+      on(reconnectButton('Bank B'))
     })
 
     fireEvent.click(retryButton('Bank B'))
     await waitFor(() => {
-      expect(retryButton('Bank A')).toBeDisabled()
-      expect(retryButton('Bank B')).toBeDisabled()
+      off(retryButton('Bank A'))
+      off(retryButton('Bank B'))
     })
 
     await act(async () => retryA.resolve({ data: [] }))
     await waitFor(() => {
-      expect(retryButton('Bank A')).toBeEnabled()
-      expect(reconnectButton('Bank A')).toBeEnabled()
-      expect(retryButton('Bank B')).toBeDisabled()
+      on(retryButton('Bank A'))
+      on(reconnectButton('Bank A'))
+      off(retryButton('Bank B'))
     })
 
     await act(async () => retryB.resolve({ data: [] }))
     await waitFor(() => {
-      expect(retryButton('Bank B')).toBeEnabled()
-      expect(reconnectButton('Bank B')).toBeEnabled()
+      on(retryButton('Bank B'))
+      on(reconnectButton('Bank B'))
     })
+  })
+})
+
+describe('BankSyncTab expired consent', () => {
+  it('offers to sign in again, and neither a retry nor a report', async () => {
+    apiGet.mockReset()
+    apiPost.mockReset()
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/sync/status') {
+        return Promise.resolve({ data: [{ id: 5, institutionId: 'BANK_E::FR', institutionName: 'Bank E', status: 'EXPIRED', lastSyncedAt: null }] })
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`))
+    })
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/sync/5/reconnect') return Promise.resolve({ data: { requisitionId: 'auth-5', authLink: '' } })
+      return Promise.reject(new Error(`Unexpected POST ${url}`))
+    })
+
+    renderTab()
+    const row = (await screen.findByText('Bank E')).closest('li') as HTMLElement
+
+    expect(within(row).queryByRole('button', { name: 'sync.banks.retry' })).not.toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'sync.reportProblem.action' })).not.toBeInTheDocument()
+    fireEvent.click(within(row).getByRole('button', { name: 'sync.banks.reconnect' }))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/sync/5/reconnect'))
   })
 })
 
@@ -354,13 +384,13 @@ describe('BankSyncTab Enable Banking auth launch (desktop vs web)', () => {
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith('open_enable_banking_auth', { authLink: AUTH_LINK })
-      expect(reconnectButton('Bank A')).toBeDisabled()
+      off(reconnectButton('Bank A'))
     })
     expect(assignedHref).toBeNull()
 
     await act(async () => authWindow.resolve({ status: 'cancelled' }))
     await waitFor(() => {
-      expect(reconnectButton('Bank A')).toBeEnabled()
+      on(reconnectButton('Bank A'))
     })
     expect(apiPost).not.toHaveBeenCalledWith('/sync/complete', expect.anything())
   })
@@ -385,7 +415,7 @@ describe('BankSyncTab Enable Banking auth launch (desktop vs web)', () => {
     const connectBtn = await screen.findByRole('button', { name: 'sync.banks.connect' })
     fireEvent.click(connectBtn)
 
-    expect(await screen.findByText('sync.banks.callbackError: Bank cancelled')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('common.labelColon Bank cancelled')
     expect(apiPost).not.toHaveBeenCalledWith('/sync/complete', expect.anything())
   })
 
@@ -455,11 +485,11 @@ describe('BankSyncTab authorized empty session (#752)', () => {
     renderTab()
 
     const label = await screen.findByText('Test Bank')
-    const card = label.closest('[data-slot="card"]') as HTMLElement
+    const card = label.closest('li') as HTMLElement
 
     expect(within(card).getByText('sync.connectionStatus.NO_ACCOUNTS')).toBeInTheDocument()
-    expect(within(card).getByRole('alert')).toHaveTextContent('sync.banks.noAccountsError')
-    expect(within(card).queryByTitle('sync.banks.retry')).not.toBeInTheDocument()
+    expect(within(card).getByRole('alert')).toHaveTextContent('sync.banks.noAccountsShort')
+    expect(within(card).queryByRole('button', { name: 'sync.banks.retry' })).not.toBeInTheDocument()
 
     fireEvent.click(within(card).getByRole('button', { name: 'sync.banks.reconnect' }))
     await waitFor(() => {
@@ -471,6 +501,17 @@ describe('BankSyncTab authorized empty session (#752)', () => {
     const parsed = new URL(href)
     expect(parsed.searchParams.get('title')).toBe('Broken bank connector: enable-banking (ENABLE_BANKING_NO_ACCOUNTS)')
     expect(decodeURIComponent(href)).not.toContain('Test Bank')
+  })
+
+  it('tells the administrator why no account came, restricted mode and all', async () => {
+    useAuthStore.getState().login({ username: 'admin', role: 'ADMIN', memberId: 1, displayName: 'Admin' })
+    try {
+      renderTab()
+      const card = (await screen.findByText('Test Bank')).closest('li') as HTMLElement
+      expect(within(card).getByRole('alert')).toHaveTextContent('sync.banks.noAccountsError')
+    } finally {
+      useAuthStore.getState().logout()
+    }
   })
 
   it('shows the translated restricted-mode error when the OAuth callback returns ENABLE_BANKING_NO_ACCOUNTS', async () => {
@@ -491,10 +532,12 @@ describe('BankSyncTab authorized empty session (#752)', () => {
       </MemoryRouter>,
     )
 
-    const bannerText = await screen.findByText('sync.banks.callbackError: sync.banks.noAccountsError')
-    expect(bannerText).toBeInTheDocument()
-    const bannerContent = bannerText.closest('[data-slot="card-content"]')
-    expect(bannerContent).toHaveClass('flex-col', 'sm:flex-row')
+    // The connection row's own note is an alert too: the callback's card is the one that says so.
+    const alert = (await screen.findByText('common.labelColon sync.banks.noAccountsShort')).closest('[role="alert"]') as HTMLElement
+    expect(alert).toBeInTheDocument()
+    // Trying again clears the card and leaves the search to start over.
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(screen.queryByText('common.labelColon sync.banks.noAccountsShort')).not.toBeInTheDocument()
     expect(screen.queryByText('addAccount.chooseAccounts.title')).not.toBeInTheDocument()
   })
 

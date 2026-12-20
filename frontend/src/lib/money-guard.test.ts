@@ -73,12 +73,8 @@ describe('nothing bypasses the masked formatter', () => {
 
   it('lets nobody spell out a currency symbol in JSX', () => {
     const allowed = [
-      // Two static input adornments, not amounts: the € sits beside the field, never in it.
-      'src/pages/goals/GoalCalendarPage.tsx',
       // Asserts the formatter put the symbol there; renders nothing.
       'src/lib/money-axis.test.tsx',
-      // Same: asserts the donut total carries the formatter's symbol; renders nothing.
-      'src/pages/budget/AllocationTab.test.tsx',
     ]
     const offenders = files((s, path) => path.endsWith('.tsx') && s.includes('€'))
       .filter((f) => !allowed.includes(f))

@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next'
 import { describe, expect, it } from 'vitest'
-import type { CashflowFlowResponse } from '@/types/api'
+import type { CashflowFlowResponse, FlowNode } from '@/types/api'
 import {
   FLOW_FALLBACK_COLOR,
   flowNodeColor,
@@ -9,6 +9,7 @@ import {
   flowWithoutTransfers,
   hasTransferMovements,
   isUnspentFromTransfers,
+  sankeyGraph,
 } from './flow-utils'
 
 // A stub translator that echoes the key, so we can assert which key was looked up.
@@ -434,5 +435,44 @@ describe('flowWithoutTransfers', () => {
       '__expense_more__',
     ])
     expect(projected.links.map((l) => l.value)).toEqual([2000, 1000, 300, 700])
+  })
+})
+
+describe('sankeyGraph', () => {
+  const node = (key: string, type: FlowNode['type']): FlowNode => ({ key, label: key, color: null, type })
+
+  // The bug: a lone income ran into the hub as a flat ribbon as tall as itself, a block across
+  // half the diagram.
+  it('lets a single income feed each outflow itself, without the hub', () => {
+    const graph = sankeyGraph({
+      nodes: [node('salary', 'INCOME'), node('__hub__', 'HUB'), node('rent', 'EXPENSE'), node('pea', 'SAVINGS')],
+      links: [
+        { source: 0, target: 1, value: 1300 },
+        { source: 1, target: 2, value: 900 },
+        { source: 1, target: 3, value: 400 },
+      ],
+    })
+
+    expect(graph.nodes.map((n) => n.key)).toEqual(['salary', 'rent', 'pea'])
+    expect(graph.links).toEqual([
+      { source: 0, target: 1, value: 900 },
+      { source: 0, target: 2, value: 400 },
+    ])
+  })
+
+  it('keeps the hub where two incomes meet', () => {
+    const flow = {
+      nodes: [node('salary', 'INCOME'), node('rent-in', 'INCOME'), node('__hub__', 'HUB'), node('food', 'EXPENSE')],
+      links: [
+        { source: 0, target: 2, value: 1000 },
+        { source: 1, target: 2, value: 200 },
+        { source: 2, target: 3, value: 1200 },
+      ],
+    }
+    const graph = sankeyGraph(flow)
+
+    expect(graph).toEqual(flow)
+    // Copies, since Recharts lays its data out in place.
+    expect(graph.nodes[0]).not.toBe(flow.nodes[0])
   })
 })

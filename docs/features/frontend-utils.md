@@ -1,6 +1,6 @@
 # Feature: Frontend utility library (`frontend/src/lib/utils.ts`)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17 (DateField replaces DateInput)
 
 ## Context
 
@@ -55,7 +55,16 @@ Shared formatting functions used across the frontend. Centralised in one file to
 - **controlled-string forms** — `value`/`onChange` reading `e.target.value`, then `parseAmount(...)` at submit;
 - **react-hook-form** — `register(name, { setValueAs: v => parseAmount(v) })` (RHF also reads the sanitized `e.target.value`). Relies on React 19 treating `ref` as a regular prop, so no `forwardRef` is needed.
 
-All numeric inputs across Picsou (account balances & loan fields, goal target, month override/manual contribution, transaction qty/price/amount, holding qty/buy-in, month-end balances) use `NumericInput` + `parseAmount`.
+`NumericField`, in the same file, is its Astryx form: an Astryx `TextInput` with the same
+keypad and sanitizing, whose `onChange` receives the cleaned string. Dialogs moved to Astryx
+(transaction qty/price/amount, holding qty/buy-in, month-end balances, the CSV import) use it;
+the others (account balances & loan fields, goal target, month override/manual contribution)
+still use `NumericInput`. Both read back with `parseAmount`.
+
+A stored amount is written into a field with `editableAmount(value, locale)`: the locale's
+decimal separator, no grouping, up to eight decimals so a coin priced at `0.00000012` keeps its
+digits, never an exponent (`String(1.2e-7)` is `"1.2e-7"`, which the sanitizer would cut to
+`1.27`), and a plain hyphen for a negative, the only minus the sanitizer keeps.
 
 ### Page header
 
@@ -70,42 +79,16 @@ starts at the same place on every top-level page.
 every language change, so lower-level helpers and charts that call `getLocale()`
 inherit the same language as the visible app.
 
-### Date input — `DateInput` (hybrid native/desktop)
+### Date input — `DateField`
 
-`frontend/src/components/shared/DateInput.tsx` is the shared date-entry component.
-Its external contract is **always an ISO `yyyy-MM-dd` string** (`{ value, onChange:
-(iso) => void, id?, required?, disabled?, className? }`), regardless of how it's
-displayed. It exists because a native `<input type="date">` always renders in the
-OS/browser locale and **cannot** be coerced to honour the in-app `dateFormat`
-setting (`dd/mm/yyyy` vs `dd-mm-yyyy`):
+`frontend/src/components/shared/DateField.tsx` wraps Astryx's `DateInput` and passes the calendar
+week of the language Picsou renders (`resolveLocale(language).weekStartsOn`): Astryx starts every
+week on Sunday unless told otherwise. Every form date goes through it. A range of dates, the
+Operations tab's own period, is one Astryx `DateRangeInput` given the same week start. The value
+is always an ISO `yyyy-MM-dd` string.
 
-- **Touch devices** (`useIsTouchDevice()` → `matchMedia('(pointer: coarse)')`,
-  `frontend/src/hooks/use-touch-device.ts`) render the native `<input type="date">`
-  — the OS picker is the best mobile experience and already speaks ISO.
-- **Desktop** renders a text field that *displays* `formatDate(value)` and *parses*
-  typed text back to ISO with `parseDate`. It only emits `onChange` once the text
-  parses to a real date (or `''` when cleared), so a half-typed value never
-  propagates a garbage ISO upstream. A `common.dateHint` placeholder shows the
-  expected shape, and `aria-invalid` flags an unparseable value after blur.
-
-It resyncs the visible text when the external `value` or the `dateFormat` setting
-changes, derived **during render** (tracking `lastValue`/`lastFormat` in state) to
-avoid a cascading re-render — the same "derive during render" pattern used in
-`ConfirmDialog`.
-
-**It deliberately does not resync from its own echo.** Every keystroke that happens
-to parse is emitted upstream and arrives straight back as a new `value`; rewriting
-the text from it overwrote what was still being typed. Entering a 1990s birth year
-meant typing `19`, watching the field become `…/2019` — `parseDate` expands a
-two-digit year to the 2000s — and then fighting the caret for the remaining digits.
-`lastEmitted` tells the echo apart from a genuine external change (a form reset, a
-key-remount seeding another entity), which still resyncs. The canonical formatting
-the resync used to apply incidentally now happens **on blur** instead, so
-`14.6.1990` still settles to `14/06/1990` once the field is left.
-
-Wired into the four date fields: `AddTransactionModal` (transaction date),
-`GoalsPage` (deadline), and `AccountForm` (loan start/end — via react-hook-form
-`<Controller>` so the ISO value flows through `value`/`onChange`).
+The hybrid `DateInput` it replaced (a native picker on touch screens, a typed text field on a
+desktop) was removed on 2026-12-17 with its last user, the Operations tab's two bounds.
 
 ## Gotchas / Pitfalls
 
@@ -128,8 +111,6 @@ Wired into the four date fields: `AddTransactionModal` (transaction date),
 - **Date-only values are anchored at local midnight** — `new Date("2026-04-08")` is specified to parse as *UTC* midnight, so west of UTC every backend `LocalDate` (transaction dates, goal deadlines, `priceAsOf`) rendered as the day before. `formatDate`, `formatDateTime` and `formatLocalDate` all route through a shared `toDate` helper that appends `T00:00:00` to a `yyyy-MM-dd` string and leaves anything carrying a time to `Date` untouched — there the offset is real information, not a parsing artefact. This gotcha used to advise reaching for `formatLocalDate` instead, which had the identical flaw; the choice between them is now purely about long-month vs compact output.
 - **Serialise a date-only value with `toLocalIsoDate`, never `toISOString().slice(0, 10)`** — `toISOString` converts to UTC first, so a local-midnight `Date` (a P&L range start) or a "today" read just after local midnight lands on the previous day east of UTC (France is UTC+1/+2), and a late-evening "today" on the next day west of UTC. `toLocalIsoDate(date = new Date())` builds `yyyy-MM-dd` from local parts; the demo fixtures use the equivalent `isoDate` in `demo/data/dates.ts`. Keep `toISOString()` where a timestamp is meant (`createdAt`, `lastSyncedAt`) and where a UTC day is deliberate (the access-key expiry in `AccessKeysSection`).
 - **`parseDate` is the strict inverse of `formatDate`** — the year is the last token in every shape we render (`dd-mm-yyyy`, `dd/mm/yyyy`, `mm/dd/yyyy`); only day/month order varies (`mm/dd` for **en-US in non-iso mode**, `dd/mm` otherwise). It accepts `/`, `-`, `.` separators interchangeably, expands 2-digit years to the 2000s, and round-trips impossible dates (e.g. `31/02`) to `null` by re-checking via `new Date`. When changing `formatDate`'s output shape, update `parseDate` and the round-trip test together.
-- **`DateInput` desktop branch never emits an invalid ISO** — `onChange` fires only when `parseDate` succeeds (or `''` on clear). Consumers therefore can't rely on `onChange` firing for every keystroke; the displayed text is internal state until it parses.
-- **`DateInput` does emit *intermediate* dates while a year is being typed.** `20/09/19` parses to `2019-09-20` and is emitted before the user reaches `1998`. Harmless for a form that saves on submit, which is every current consumer — but a consumer that acted on each `onChange` (a fetch, a navigation) would fire on a date the user never meant.
 - **`safeRedirect` is a security guard** — always use it before redirecting to a URL from query params to prevent open redirect attacks.
 - **Account-type labels are translation keys** — use `accountTypeLabelKey()` from `frontend/src/lib/constants.ts` with `t()`; the former hardcoded-French `accountTypeLabel` helper was removed (2026-07-07). New backend `AccountType` values need an `ACCOUNT_TYPES` entry plus `accountTypes.*` keys in all locale files.
 
@@ -138,5 +119,6 @@ Wired into the four date fields: `AddTransactionModal` (transaction date),
 - `frontend/src/components/shared/TransactionDetailSheet.test.tsx` — app locale changes on the
   mounted detail and calendar-day preservation west of UTC.
 - `frontend/src/components/shared/NumericInput.test.tsx` types amounts with thousands separators
-  into the field and checks the value it parses to.
-- `frontend/src/lib/utils.test.ts` — covers `cn`, `formatCurrency` including invalid currency/locale fallback, `formatDate`, `formatPercent` and `formatDecimal` in fr/de/es/en, `formatQuantity` keeping a 0.0001 holding, `parseAmount` (a lone separator, grouped thousands, slips), and `parseDate` (dd/mm vs mm/dd ordering, iso mode, mixed separators, 2-digit years, impossible-date rejection, malformed input, and the `formatDate`∘`parseDate` round-trip across both formats × both locales).
+  into the field and checks the value it parses to, and checks that `NumericField` keeps digits
+  only and opens the decimal keypad.
+- `frontend/src/lib/utils.test.ts` — covers `cn`, `formatCurrency` including invalid currency/locale fallback, `formatDate`, `formatPercent` and `formatDecimal` in fr/de/es/en, `formatQuantity` keeping a 0.0001 holding, `parseAmount` (a lone separator, grouped thousands, slips), `editableAmount` (the locale's separator, eight decimals with no exponent, a hyphen for a negative, each read back by `parseAmount`), and `parseDate` (dd/mm vs mm/dd ordering, iso mode, mixed separators, 2-digit years, impossible-date rejection, malformed input, and the `formatDate`∘`parseDate` round-trip across both formats × both locales).

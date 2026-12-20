@@ -66,7 +66,9 @@ export function WealthCard({ data, mode, onModeChange, range, now }: WealthCardP
   return (
     // The padding of every home card: stacked on a phone, their contents line up.
     <Card padding={5} height="100%">
-      <div className="flex flex-col gap-5">
+      {/* Full height, so the card's room left over by a taller column beside it goes to the
+          curve rather than under the balance sheet. */}
+      <div className="flex h-full flex-col gap-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 flex-col gap-1.5">
             <div className="flex items-center gap-1.5">
@@ -90,35 +92,44 @@ export function WealthCard({ data, mode, onModeChange, range, now }: WealthCardP
           </SegmentedControl>
         </div>
 
-        {points == null ? (
-          <Skeleton height={220} />
-        ) : points.length < 2 ? (
-          <div className="flex h-[220px] items-center justify-center">
-            <Text color="secondary">{t('dashboard.noHistoryForRange')}</Text>
-          </div>
-        ) : (
-          <ValueChart points={points} label={label} />
-        )}
+        {/* Grows from a zero basis: its own content never sets the card's height, only the
+            row does, and 220 px is the least the curve gets. */}
+        <div className="flex min-h-[220px] flex-1 basis-0 flex-col">
+          {points == null ? (
+            <Skeleton height="100%" />
+          ) : points.length < 2 ? (
+            <div className="flex flex-1 items-center justify-center">
+              <Text color="secondary">{t('dashboard.noHistoryForRange')}</Text>
+            </div>
+          ) : (
+            <ValueChart points={points} label={label} fillHeight />
+          )}
+        </div>
 
         {/* The balance sheet behind the figure, whatever the mode: shown only when there is
             debt, since without it "you own" repeats the net worth. */}
         {totalLiabilities > 0 && (
-          <div className="grid grid-cols-2 gap-x-8 gap-y-3 border-t border-border pt-4 sm:flex sm:flex-wrap">
-            <Metric
-              label={t('dashboard.owned')}
-              value={money.amount(data.totalNetWorth + totalLiabilities, undefined, { maximumFractionDigits: 0 })}
-            />
-            <Metric label={t('dashboard.owed')} value={money.amount(totalLiabilities, undefined, { maximumFractionDigits: 0 })} />
-            {data.totalMonthlyPayment != null && data.totalMonthlyPayment > 0 && (
+          // Thirds of the card once it is wide enough, like the month card's halves beside it:
+          // packed at the start, the three figures left most of the line empty. The columns
+          // follow the card's width, not the screen's, as the home grid does.
+          <div className="@container border-t border-border pt-4">
+            <div className="grid grid-cols-2 gap-x-8 gap-y-3 @xl:grid-cols-3">
               <Metric
-                // Its own row on a phone: in half the card, "1 337 € par mois" breaks in two.
-                className="col-span-2"
-                label={t('dashboard.repayments')}
-                value={t('dashboard.perMonth', {
-                  amount: money.amount(data.totalMonthlyPayment, undefined, { maximumFractionDigits: 0 }),
-                })}
+                label={t('dashboard.owned')}
+                value={money.amount(data.totalNetWorth + totalLiabilities, undefined, { maximumFractionDigits: 0 })}
               />
-            )}
+              <Metric label={t('dashboard.owed')} value={money.amount(totalLiabilities, undefined, { maximumFractionDigits: 0 })} />
+              {data.totalMonthlyPayment != null && data.totalMonthlyPayment > 0 && (
+                <Metric
+                  // Its own row in a narrow card: in half of it, "1 337 € par mois" breaks in two.
+                  className="col-span-2 @xl:col-span-1"
+                  label={t('dashboard.repayments')}
+                  value={t('dashboard.perMonth', {
+                    amount: money.amount(data.totalMonthlyPayment, undefined, { maximumFractionDigits: 0 }),
+                  })}
+                />
+              )}
+            </div>
           </div>
         )}
       </div>

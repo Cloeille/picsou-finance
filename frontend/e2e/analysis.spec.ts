@@ -12,17 +12,16 @@ test.describe('Analysis', () => {
     await expect(page.getByRole('heading', { name: 'Analyse' })).toBeVisible()
   })
 
-  test('should show the composition score and every tier', async ({ page }) => {
+  test('should explain the score and show every tier', async ({ page }) => {
     await page.goto('/analysis')
-    await expect(page.getByText('Score de composition')).toBeVisible()
-    // The cushion is measured in euros above the allocation bars, not as one of them. Scoped to
-    // its card because the sector breakdown further down has its own "Immobilier".
-    const allocation = page
-      .locator('[data-slot="card"]')
-      .filter({ hasText: "Répartition par classe d'actifs" })
-    await expect(allocation).toBeVisible()
+    const balance = page.getByRole('tabpanel', { name: 'Équilibre' })
+    await expect(balance.getByText(/^Note\s: \d+ sur 100/)).toBeVisible()
+    await balance.getByRole('button', { name: 'Comment la note est calculée' }).click()
+    await expect(balance.getByText(/compte pour 40\s%/)).toBeVisible()
+    // The cushion is measured in euros beside the allocation bars, not as one of them.
+    await expect(balance.getByText("Répartition par classe d'actifs")).toBeVisible()
     for (const tier of ['Immobilier', 'Actions et ETF', 'Crypto', 'Actifs alternatifs']) {
-      await expect(allocation.getByText(tier, { exact: true })).toBeVisible()
+      await expect(balance.getByText(tier, { exact: true })).toBeVisible()
     }
   })
 
@@ -40,18 +39,27 @@ test.describe('Analysis', () => {
   test('should refuse targets that do not add up to 100%', async ({ page }) => {
     await page.goto('/analysis')
     await page.getByRole('button', { name: 'Mes cibles' }).click()
-    await page.getByLabel('Crypto').fill('40')
-    await expect(page.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    // In the dialog: the allocation chart behind it names its slices too.
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('Crypto (%)').fill('40')
+    // Never greyed out: the total says what is over, and a press leaves the dialog open.
+    await expect(dialog.getByText(/de trop/)).toBeVisible()
+    await dialog.getByRole('button', { name: 'Enregistrer' }).click()
+    await expect(dialog).toBeVisible()
   })
 
   test('should show the sector and geographic breakdowns', async ({ page }) => {
     await page.goto('/analysis')
     await page.getByRole('tab', { name: 'Diversification' }).click()
-    await expect(page.getByText('Secteurs')).toBeVisible()
-    await expect(page.getByText('Zones géographiques')).toBeVisible()
+    // Each breakdown is a section named by its heading; the same words also name the tabs of the
+    // unclassified positions, so a bare text lookup would match those too.
+    const sectors = page.getByRole('region', { name: 'Secteurs' })
+    const zones = page.getByRole('region', { name: 'Zones géographiques' })
+    await expect(sectors).toBeVisible()
+    await expect(zones).toBeVisible()
     // Keys resolved through the labels the holding modal already ships.
-    await expect(page.getByText('Technologie')).toBeVisible()
-    await expect(page.getByText('États-Unis')).toBeVisible()
+    await expect(sectors.getByText('Technologie', { exact: true })).toBeVisible()
+    await expect(zones.getByText('États-Unis', { exact: true })).toBeVisible()
   })
 
   test('should state what the breakdown could not classify', async ({ page }) => {
@@ -59,7 +67,7 @@ test.describe('Analysis', () => {
     await page.getByRole('tab', { name: 'Diversification' }).click()
     // Coverage is stated rather than renormalised away — a bar over part of the portfolio must
     // not read as one over all of it.
-    await expect(page.getByText(/Cette répartition couvre \d+\s% de votre portefeuille/)).toBeVisible()
+    await expect(page.getByText(/Cette répartition couvre \d+\s% de vos actions et ETF/)).toBeVisible()
     const overallBadge = page.getByRole('button', {
       name: 'Voir le détail du montant non classé',
       exact: true,

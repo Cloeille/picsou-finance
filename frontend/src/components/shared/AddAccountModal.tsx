@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { Step, Stepper } from '@astryxdesign/core/Stepper'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { MagnifyingGlass } from '@phosphor-icons/react'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { DialogLayout } from '@/components/shared/DialogForm'
 import {
   BackButton,
   BankWizard,
@@ -16,6 +18,7 @@ import {
 } from '@/components/shared/AddAccountWizards'
 import { AddAccountSourceList } from '@/components/shared/AddAccountSourceList'
 import { AccountForm } from '@/components/shared/AccountForm'
+import { formatApiError } from '@/lib/errors'
 import { AddPropertyModal } from '@/components/property/AddPropertyModal'
 import { ChooseAccounts } from '@/components/sync/ChooseAccounts'
 import { BourseDirectPanel } from '@/components/sync/BourseDirectPanel'
@@ -98,9 +101,10 @@ function stepIndex(step: ModalStep, institution: PickedInstitution | null): numb
  * ways that are not a connection (a property, an account kept by hand, an import from another
  * app) open their own forms from the first.
  *
- * The shell stays a Radix dialog while the connector panels inside it open Radix selects,
- * tooltips and confirmations: Astryx's dialog is a modal `<dialog>`, which makes the page outside
- * it inert, and those layers render in the page.
+ * An Astryx dialog: a modal `<dialog>` that leaves the page around it inert. The connector panels
+ * inside it draw their steps in place (a bank's keypad included), and the Radix layers still left
+ * (a remote browser view, a shadcn list) open inside the dialog element through
+ * `PortalContainerContext`, not behind it.
  */
 export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: AddAccountModalProps) {
   const { t } = useTranslation()
@@ -109,13 +113,14 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
   const [step, setStep] = useState<ModalStep>('source')
   const [query, setQuery] = useState('')
   const [showManualForm, setShowManualForm] = useState(false)
+  const [manualError, setManualError] = useState<string | null>(null)
   const [showPropertyForm, setShowPropertyForm] = useState(false)
   const manualDefaults = useMemo(
     () => (defaultType ? { type: defaultType } : undefined),
     [defaultType],
   )
 
-  // The caller opens the dialog through `open`, which Radix never reports back through
+  // The caller opens the dialog through `open`, which the dialog never reports back through
   // onOpenChange: every opening starts from the source list, whatever step the last one closed on.
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
@@ -162,22 +167,36 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
       institutionId: data.institutionId,
       openedAt: data.openedAt || undefined,
     }
-    const created = await createAccount.mutateAsync(request)
+    setManualError(null)
+    let created
+    try {
+      created = await createAccount.mutateAsync(request)
+    } catch (err) {
+      // Said in the form, which stays open with what was typed, so the member can retry.
+      setManualError(formatApiError(err, t))
+      return
+    }
 
     if (data.type === 'LOAN' && data.borrowedAmount && data.borrowedAmount > 0) {
-      await updateDebt.mutateAsync({
-        id: created.id,
-        data: {
-          borrowedAmount: data.borrowedAmount,
-          interestRate: data.interestRatePct != null ? data.interestRatePct / 100 : undefined,
-          monthlyPayment: data.monthlyPayment,
-          insuranceMonthly: data.insuranceMonthly,
-          fileFees: data.fileFees,
-          lenderName: data.provider,
-          startDate: data.startDate || undefined,
-          endDate: data.endDate || undefined,
-        },
-      })
+      try {
+        await updateDebt.mutateAsync({
+          id: created.id,
+          data: {
+            borrowedAmount: data.borrowedAmount,
+            interestRate: data.interestRatePct != null ? data.interestRatePct / 100 : undefined,
+            monthlyPayment: data.monthlyPayment,
+            insuranceMonthly: data.insuranceMonthly,
+            fileFees: data.fileFees,
+            lenderName: data.provider,
+            startDate: data.startDate || undefined,
+            endDate: data.endDate || undefined,
+          },
+        })
+      } catch {
+        // The account exists by now: saving again from the form would create a second one. It
+        // closes, and the loan's page is where its terms can be entered again.
+        toast.error(t('addAccount.loanTermsFailed'))
+      }
     }
 
     setShowManualForm(false)
@@ -188,22 +207,17 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
 
   return (
     <>
-      <Dialog open={open && !defaultType} onOpenChange={onOpenChange}>
-        {/* sm:max-w-xl, not just max-w-xl: DialogContent's own `sm:max-w-sm` is a different
-            Tailwind variant, so tailwind-merge keeps it and an unprefixed max-w-xl silently has
-            no effect above 640px. One height for every step: a dialog sized to each would move
-            its title and its steps up and down the screen as the member goes through them. */}
-        <DialogContent
-          className="flex h-[min(640px,calc(100dvh-2rem))] max-w-xl flex-col gap-5 overflow-hidden sm:max-w-xl"
-          // The search takes focus where a keyboard is at hand. On a touch screen that focus
-          // opens the on-screen keyboard over half the list before the member has read it, so
-          // there the dialog itself takes focus and the keyboard waits for a tap on the search.
-          onOpenAutoFocus={(event) => {
-            if (!window.matchMedia('(pointer: coarse)').matches) return
-            event.preventDefault()
-            ;(event.currentTarget as HTMLElement | null)?.focus()
-          }}
-        >
+      {/* One height for every step: a dialog sized to each would move its title and its steps up
+          and down the screen as the member goes through them. */}
+      <Dialog
+        isOpen={open && !defaultType}
+        onOpenChange={onOpenChange}
+        width={576}
+        padding={6}
+        purpose="form"
+        className="h-[min(40rem,calc(100dvh-2rem))]"
+      >
+        {open && !defaultType && (
           <AddAccountSteps
             step={step}
             onStep={setStep}
@@ -221,7 +235,7 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
               setShowPropertyForm(true)
             }}
           />
-        </DialogContent>
+        )}
       </Dialog>
 
       {showPropertyForm && (
@@ -232,12 +246,13 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
         open={manualOpen}
         onOpenChange={(next) => {
           setShowManualForm(next)
+          setManualError(null)
           if (!next && defaultType) onOpenChange(false)
         }}
         onSubmit={handleManualSubmit}
         defaultValues={manualDefaults}
-        title={t('addAccount.manual')}
-        loading={createAccount.isPending}
+        loading={createAccount.isPending || updateDebt.isPending}
+        error={manualError}
       />
     </>
   )
@@ -286,13 +301,13 @@ function AddAccountSteps({ step, onStep, query, onQuery, onClose, onManual, onPr
         ? t('addAccount.chooseAccounts.title')
         : t(SOURCE_LABEL.get(step) ?? 'addAccount.title')
 
-  return (
-    <>
-      <DialogHeader className="shrink-0">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription />
-      </DialogHeader>
+  // The search takes the focus where a keyboard is at hand. On a touch screen that focus would
+  // open the on-screen keyboard over half the list before the member has read it, so there the
+  // dialog's title takes it, as Astryx does by default, and the keyboard waits for a tap.
+  const [coarsePointer] = useState(() => window.matchMedia('(pointer: coarse)').matches)
 
+  return (
+    <DialogLayout title={title} onClose={onClose} step={step} fill>
       {/* Finary's import counts its own three steps; a second row of steps over it would not
           say which to follow. */}
       {step !== 'finary' && (
@@ -313,6 +328,7 @@ function AddAccountSteps({ step, onStep, query, onQuery, onClose, onManual, onPr
             isLabelHidden
             placeholder={t('addAccount.searchPlaceholder')}
             startIcon={MagnifyingGlass}
+            hasAutoFocus={!coarsePointer}
             value={query}
             onChange={onQuery}
             hasClear
@@ -352,7 +368,7 @@ function AddAccountSteps({ step, onStep, query, onQuery, onClose, onManual, onPr
           )}
         </div>
       )}
-    </>
+    </DialogLayout>
   )
 }
 

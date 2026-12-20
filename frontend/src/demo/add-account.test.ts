@@ -48,3 +48,51 @@ describe('demo accounts added and hidden from Add account', () => {
     expect((await call<Account[]>('GET', '/accounts')).some((a) => a.id === first.id)).toBe(true)
   })
 })
+
+describe('demo account added by hand', () => {
+  it('keeps it, opens it on an empty ledger, and stores the SCPI position it is given', async () => {
+    const created = await call<Account>('POST', '/accounts', { data: { name: 'Example SCPI', type: 'SCPI', currency: 'EUR', isManual: true } })
+
+    expect((await call<Account[]>('GET', '/accounts')).some((a) => a.id === created.id)).toBe(true)
+    // The ledger iterates what it gets: the adapter's {} fallback crashed the account page.
+    expect(await call('GET', `/accounts/${created.id}/transactions`)).toEqual([])
+
+    await call('PUT', `/accounts/${created.id}/scpi`, { data: { shareCount: 10, withdrawalPriceEur: 880, dividendPolicy: 'CASH' } })
+    expect(await call<Account>('GET', `/accounts/${created.id}`)).toMatchObject({
+      currentBalanceEur: 8800,
+      scpi: { shareCount: 10, withdrawalPriceEur: 880, valuationStatus: 'OK' },
+    })
+  })
+})
+
+describe('demo property added by hand', () => {
+  it('stores its description, keeps the located town while the address holds, and adds the fees to its cost', async () => {
+    const created = await call<Account>('POST', '/accounts', { data: { name: 'Example house', type: 'REAL_ESTATE', currency: 'EUR', isManual: true } })
+    const description = {
+      propertyType: 'HOUSE', address: '1 rue Exemple', postalCode: '75001', city: 'Paris', surfaceArea: 95.5,
+      rooms: 4, purchasePrice: 320000, notaryFees: 24800, valuationMode: 'ESTIMATED',
+    }
+
+    await call('PUT', `/accounts/${created.id}/real-estate`, { data: description })
+    expect((await call<Account>('GET', `/accounts/${created.id}`)).realEstate).toMatchObject({
+      propertyType: 'HOUSE', propertyKind: 'HOUSE', surfaceArea: 95.5, rooms: 4, costBasis: 344800, country: 'FR',
+    })
+
+    // A kind the server cannot read is kept as typed, with no kind of its own.
+    await call('PUT', `/accounts/${created.id}/real-estate`, { data: { ...description, propertyType: 'Duplex' } })
+    expect((await call<Account>('GET', `/accounts/${created.id}`)).realEstate).toMatchObject({
+      propertyType: 'Duplex', propertyKind: null,
+    })
+  })
+
+  it('refuses to describe an account it does not hold', async () => {
+    await expect(call('PUT', '/accounts/987654321/real-estate', { data: { purchasePrice: 1 } }))
+      .rejects.toMatchObject({ response: { status: 404 } })
+  })
+})
+
+describe('demo account the demo does not hold', () => {
+  it('answers 404, as the server does, rather than an empty account the page cannot draw', async () => {
+    await expect(call('GET', '/accounts/987654321')).rejects.toMatchObject({ response: { status: 404 } })
+  })
+})

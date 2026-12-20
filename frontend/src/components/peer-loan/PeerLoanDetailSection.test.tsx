@@ -162,6 +162,25 @@ describe('PeerLoanDetailSection delete confirmation', () => {
   })
 })
 
+describe('PeerLoanDetailSection edit action', () => {
+  it('offers an edit on a repayment Picsou wrote', async () => {
+    detail.current = loan([row({ hasCashLeg: true, cashLegOwned: true })])
+    renderSection()
+
+    openRowMenu()
+    expect(await screen.findByRole('menuitem', { name: 'Edit' })).toBeInTheDocument()
+  })
+
+  it('offers none on a repayment linked to a transaction, which the server refuses to edit', async () => {
+    detail.current = loan([row({ hasCashLeg: true, cashLegOwned: false })])
+    renderSection()
+
+    openRowMenu()
+    expect(await screen.findByRole('menuitem', { name: 'Delete' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
+  })
+})
+
 describe('PeerLoanDetailSection on a closed loan', () => {
   it('adds nor edits nothing, but still lets a repayment be deleted', async () => {
     detail.current = {
@@ -191,6 +210,20 @@ describe('PeerLoanDetailSection on a closed loan', () => {
     expect(screen.getByText(/Abandon lors de la clôture/)).toBeInTheDocument()
     expect(screen.queryByText(/Closure write-off/)).not.toBeInTheDocument()
     delete overrides['peerLoan.ledger.closureWriteOffNote']
+  })
+})
+
+describe('PeerLoanDetailSection ledger rows', () => {
+  it('puts each fact of a repayment on a line of its own, and its interest under its amount', () => {
+    detail.current = loan([row({ note: 'After the holidays', interestPart: 7.24, hasCashLeg: false })])
+    renderSection()
+
+    const item = screen.getAllByRole('listitem')[0]
+    for (const line of ['Repayment', 'After the holidays', 'No cash movement']) {
+      expect(within(item).getByText(line)).toBeInTheDocument()
+    }
+    expect(within(item).getByText(/^of which .*7[.,]24.* interest$/)).toBeInTheDocument()
+    expect(item).not.toHaveTextContent('·')
   })
 })
 

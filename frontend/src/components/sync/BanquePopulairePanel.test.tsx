@@ -41,6 +41,8 @@ describe('BanquePopulairePanel', () => {
     renderPanel()
 
     expect(await screen.findByText('sync.banquePopulaire.scope')).toBeInTheDocument()
-    expect(screen.getByText('sync.banquePopulaire.noSession')).toBeInTheDocument()
+    // No "no session" badge: the sign-in form below says it, and only an open session is named.
+    expect(screen.queryByText('sync.banquePopulaire.noSession')).not.toBeInTheDocument()
+    expect(screen.queryByText('sync.banquePopulaire.sessionActive')).not.toBeInTheDocument()
   })
 })

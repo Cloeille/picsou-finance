@@ -1,13 +1,13 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Context
 
 Picsou tracked *net worth* (balances, goals) but did not pilot *spending*: Enable Banking
 synced only account balances, and `Transaction.category` was a free-form string filled by the
 Finary import alone. The Budget module turns categorized transactions into the pivot for the
-spending views — overview, spending flow, recurring charges, envelopes, and savings allocation —
+spending views — overview, spending flow, recurring charges, envelopes, and savings payments —
 fed by Enable Banking transaction ingestion with a 100% manual fallback (the module works with no
 synced bank at all).
 
@@ -99,14 +99,14 @@ over an `<Outlet/>` of nested routes (`app/routes.tsx`, tabs in `pages/budget/bu
 
 | Tab | Route | Page | Content |
 |-----|-------|------|---------|
-| This month | `/budget` (index) | `BudgetOverviewPage` | Under the period navigator, the amount left (`OverviewTab`, see [This month](#this-month)), the link to the operations to classify, the four most used envelopes and the cycle's next dues; then where the money went (`SpendingSection`): the ranked category breakdown with its Cycle / Year choice, then the flow diagram, folded until opened (Sankey in a card ≥ 640px, Flow Bars below) |
-| | `/budget/spending/:categoryId` | `CategoryDetailPage` | Per-category drill: transactions with `MerchantAvatar`; the This month tab stays current |
+| This month | `/budget` (index) | `BudgetOverviewPage` | Under the period navigator, the amount left (`OverviewTab`, see [This month](#this-month)), the link to the operations to classify, the four most used envelopes and the cycle's next dues; then where the money went (`SpendingSection`): the ranked category breakdown with its Cycle / Year choice, where the savings went (`SavingsCard`, its own Cycle / Year choice), then the flow diagram, folded until opened (Sankey in a card ≥ 640px, Flow Bars below) |
+| | `/budget/spending/:categoryId` | `CategoryDetailPage` | Per-category drill: the amount (a refund-netted total says so) with a Cycle/Year toggle, the sub-categories' shares, then the transactions with `MerchantAvatar`; the This month tab stays current |
 | Transactions | `/budget/transactions` | `BudgetTransactionsPage` | Every operation as a table (`OperationsTab`: cycle, year or dates, filters on one line, totals, the category changed in the row; see `transactions-global-view.md`), or with `?show=toReview` the ones still to categorize (`CategorizeTab`), chosen with a `SegmentedControl`; the tab carries their count |
-| Recurring | `/budget/subscriptions` | `SubscriptionsPage` | KPI strip (monthly recurring expenses / income, net of the next 30 days), recurring series **v2** with Detect / Add in the list header: auto-confirm note + runtime/price badges (`SubscriptionCard`), upcoming agenda, then the "recent changes" feed + undo (`ActivityFeed`) |
-| Envelopes | `/budget/envelopes` | `EnvelopesPage` | Envelopes + allocation; a parent envelope rolls up its whole subtree (M4) |
+| Recurring | `/budget/subscriptions` | `SubscriptionsPage` | Suggestions to confirm (only when some wait), then the followed series in two groups, expenses and income, each headed by its monthly total, the ignored ones folded under them, and the dues of the next 30 days (`RecurringTab`, `RecurringRow`) |
+| Envelopes | `/budget/envelopes` | `EnvelopesPage` | The cycle under way, named by its month, then one row per envelope, the most used first (`EnvelopesTab`, see [Envelopes](#envelopes)); a parent envelope rolls up its whole subtree (M4) |
 
 The budget's own settings (pay cycle, logos, AI categorization, rules, categories: `ManageTab`) are
-the **Budget** section of Settings, `/settings?tab=budget`.
+the **Budget** section of Settings, `/settings?tab=budget`; see [Budget settings](#budget-settings).
 
 The seven tabs of 1.1.0 became these four in the 2026-12 redesign. Their old addresses redirect,
 keeping any `#anchor` (`app/KeepHashRedirect.tsx`), so bookmarks and the links in older release notes
@@ -146,6 +146,61 @@ card reads the same `useMonthOutlook`, so both pages give one amount.
   they stay out of the amount left.
 - The savings stock and the 60-day capital income card of 1.3 are gone from this tab: the stock is a
   balance, not money of the month, and lives on Accounts; dividends have their line under the dues.
+- **Where the savings go** (`SavingsCard`, after the breakdown): what went into each savings and
+  investment account (`/allocation`), the largest first, each row opening its account. It follows
+  the navigator's cycle and has its own Cycle / Year choice, like the breakdown. Payments in only,
+  as the server counts them, so the cycle shows no total: the amount left already says what was
+  set aside, net. The year gives the total paid in since January.
+
+### Envelopes
+
+`/budget/envelopes` scores the cycle under way only: the API counts no other. So the page names it
+at the top, by its month (`monthLabel`, from the envelopes' `cycleStart`, or from the settings
+before the first envelope), with the days left and what was spent of the caps, and has no
+navigator.
+
+- Each envelope is one row (`EnvelopeRow`, an Astryx `ListItem` that opens the category's spending):
+  the category and what is left, or by how much it is overspent in red; a bar, green while the
+  envelope holds and red once overspent, with no grey step before; then what was spent of the cap,
+  and "Sub-categories included" for a parent at the other end of that line. The bar is hidden from screen readers: the row's
+  words already say it. The most used come first (`sortEnvelopes`), as on This month.
+- **Adding and editing** (`EnvelopeForm`): a category and a cap; editing changes the cap only, the
+  category being named in the title. The categories offered (`envelopeCategoryOptions`) are the
+  expense ones, each parent followed by its sub-categories, which name their parent. One that has
+  its envelope is left out; one the server would refuse, because its parent or one of its
+  sub-categories has an envelope, is listed greyed out with the reason, after the others. A cap of
+  zero is refused: every euro would read as overspent. With hidden amounts, the saved cap stays
+  masked until the eye beside it reveals it (`PrivateAmountField`, shared with the recurring form).
+- **Deleting** happens at once, with Undo in the notice for 10 seconds, which creates the envelope
+  again with its cap; its spending is read from the operations, so nothing is lost meanwhile.
+- The savings allocation that used to share this page has left it: its stock by asset class is on
+  the home page and in Analysis, and its payments in moved to This month.
+
+### Budget settings
+
+`ManageTab` stacks three Astryx cards, each owning its queries and dialogs:
+
+- **Preferences** (`BudgetPreferencesCard`): the pay day, a menu of 1 to 28 beside a sentence that
+  names the budget month under way; the logos switch; the AI categorization, with how it behaves and,
+  for « apply when sure », its confidence threshold. Each change saves at once. One request carries
+  every setting, so the controls are held while it runs, and a failure comes back as a notice. Without
+  a configured AI, the card says who can set one up; an administrator gets the button to it.
+- **Rules** (`RulesCard`, `RuleForm`): one row per rule, its text, how it is recognised and its
+  category. A text the bank stored in capitals reads in sentence case (`readablePattern`); the edit
+  field keeps it as saved, since matching ignores case. The form offers « Bénéficiaire » and
+  « Mot-clé », each explained; a multi-word rule made from an operation keeps its own type when
+  edited. A rule pointing at an archived category still names it at the top of the menu
+  (`ruleCategoryChoices`). Deleting happens at once, with Undo in the notice, which creates the rule
+  again with its priority.
+- **Categories** (`CategoriesCard`, `CategoryForm`): one list per kind (expenses, income, savings
+  and transfers), each parent followed by its sub-categories, indented (`categoryTree`). Archiving
+  happens at once, with Undo; the notice says how many sub-categories went with it. The archived ones
+  are folded at the bottom, each with Restore. The form picks a name, a kind, a parent among the
+  roots of that kind (`parentOptions`) and a colour; the kind is locked once the category exists,
+  and the parent once it has sub-categories, each with its reason under the field.
+
+`#rules` scrolls to the rules card once preferences and rules have loaded, so the links of older
+release notes still land on it.
 
 ### Zero-config categorization
 
@@ -303,10 +358,14 @@ left untouched.
   392px) gets `FlowBars` (envelope-style progress bars) instead; with less room than the label
   columns Recharts would lay the columns out right to left. Pure mapping logic lives in
   `components/shared/flow-utils.ts` (unit-tested), keeping the component files Fast-Refresh-clean.
-  Every Sankey node except the hub carries its name and amount. Recharts sizes nodes by
-  `(height − (n−1)·nodePadding) / total`, so the padding stays fixed at one label line (18px) and the
-  diagram grows 30px per node in its busiest column past a 360px minimum: a long sink list can't
-  squeeze the nodes, and the labels, to nothing. The `FlowBars` sink list is titled "Income allocation"
+  Every Sankey node except the hub carries its name and amount, in 12 px like the charts' axes.
+  A single income feeds each outflow itself (`sankeyGraph`): run into the hub, it drew a flat
+  ribbon as tall as itself across half the diagram, a block that said nothing its own node did not.
+  The hub is drawn only where two incomes or more meet. A ribbon takes the colour of where its money
+  goes. Recharts sizes nodes by `(height − (n−1)·nodePadding) / total`, so the padding stays fixed
+  at one label line (20px) and the diagram grows 36px per node in its busiest column past a 360px
+  minimum: a long sink list can't squeeze the nodes, and the labels, to nothing; at 30px a row the
+  50 € outflows were 2px slivers. The `FlowBars` sink list is titled "Income allocation"
   ("Répartition du revenu"), not "Out": it also holds savings, transfers and money left unspent, so it
   must not share a label with the expense KPI. When `hasTransferMovements(flow)` is true,
   `SpendingSection` shows a "Savings and transfers" switch in the diagram card header (default on);
@@ -314,18 +373,18 @@ left untouched.
   re-balanced with the backend's exact `net` via `SHORTFALL` or `UNSPENT` while preserving
   `__expense_more__` order) without refetching, and keeps the switch visible on transfers-only periods
   so the user can turn it back on.
-- **Narrow cards never cut a name or an amount.** An envelope card keeps the category name alone in
-  its header (up to two lines) and puts the remaining amount after the spent / limit pair under the
-  bar: side by side from a 23rem card, stacked below that, so every card of a grid row has the same
-  layout. A spending-breakdown row lets its transaction count drop under the name, and the allocation
-  legend puts share and amount under the asset class on a card narrower than 20rem. The allocation
-  donut, like the dashboard's, sets its radii as a share of the chart box, so a two-column card at
-  768px shrinks the ring instead of clipping it. Grids take their columns from the tab's width, not
+- **Narrow cards never cut a name or an amount.** An envelope row keeps the category name on up to
+  two lines beside what is left, which keeps to one line. A spending-breakdown row lets its
+  transaction count drop under the name, and a card's title row puts its link or period choice
+  under the title when both do not fit (`CardTitleRow`), rather than break the title. Grids take their columns from the tab's width, not
   the screen's, since the sidebar takes 300px of it: the parts of the amount left are a receipt (one
-  line each, amount at the end) below a 40rem card, three columns from there (two for four parts)
-  and one row from 56rem, on a subgrid so the amounts stay level when a label wraps; the envelopes
-  and dues cards sit side by side from 48rem; the recurring KPI strip three from 36rem (with "per month" wrapping under a
-  long amount), and a to-categorize row puts its controls beside the title only from a 54rem list.
+  line each between dividers, amount at the end) below a 40rem card; from there each is a block of
+  its own on a muted ground, all of one height, in rows that fill the card (five parts: three then
+  two; four: two by two) and in one row from 56rem. A part is a label and an amount, nothing more:
+  the count of dues under "Upcoming" broke the blocks' symmetry, and the dues card beside lists
+  them. The envelopes and dues cards sit side by side from 48rem; a recurring row narrower than
+  28rem puts its date on a line of its own under its details instead of under its amount, and a to-categorize row puts its controls beside
+  the title only from a 54rem list.
   `e2e/narrow-cards.spec.ts` checks these at 360, 768 and 1024px, with a check that no text in the
   page is cut by its card or drawn over other text.
 - **`MerchantAvatar`** (`components/shared/MerchantAvatar.tsx`) — initial monogram on a **neutral
@@ -365,8 +424,8 @@ after every member sync (`MemberSyncService`) and at the end of each Fortuneo an
 
 ### Period navigation
 
-All five period-aware budget views — Overview (cycle only), Cashflow/Spending flow, Allocation,
-Spending breakdown, and the per-category drill — expose a **`PeriodNavigator`** component. It sits
+All five period-aware budget views — Overview (cycle only), Cashflow/Spending flow, the savings
+payments (`SavingsCard`), Spending breakdown, and the per-category drill — expose a **`PeriodNavigator`** component. It sits
 next to the Cycle / Year toggle and lets the user step through past periods without leaving the page.
 
 **Backend: optional `anchor` query parameter**
@@ -393,8 +452,9 @@ label and step size from them rather than recomputing on the client.
 
 - **Label** — rendered from response `from`/`to` ("May 2026", "2024").
 - **Prev / Next arrows** — step to the immediately preceding or following cycle (month) or year.
-- **Jump dropdown** — lists a fixed set of recent months (cycle mode) or years (year mode) for
-  direct navigation without repeated clicking.
+- **Jump menu** — the label is an Astryx `DropdownMenu` listing the last 24 months (cycle mode)
+  or 6 years (year mode) as radio rows, the period on screen checked, for direct navigation
+  without repeated clicking. A period older than the list checks no row.
 - **No future periods** — the Next arrow is disabled when the current anchor is at or past the
   current period; the user cannot navigate into the future.
 - **Cycle↔Year reset** — switching the Cycle / Year toggle resets the anchor to today so the
@@ -423,10 +483,10 @@ Categories nest **one level deep** — a parent with leaf children (e.g. *Logeme
 *Énergie*). Transactions **only ever attach to a leaf**; a parent is a pure grouping node. That
 single rule is what keeps every total honest.
 
-- **Settings** (`pages/budget/ManageTab.tsx`) — `CategoryForm` carries a *parent* `<select>` listing
-  same-kind root categories; the list renders children indented under their parent with a
-  *sub-category* badge. The selector is **disabled once a category already has children** (a parent
-  can't become a child), mirroring the server's two-level cap.
+- **Settings** (`pages/budget/CategoriesCard.tsx`, `CategoryForm.tsx`) — the form's *parent* menu
+  lists same-kind root categories; the list renders children indented under their parent. The menu
+  is **disabled once a category already has children** (a parent can't become a child), mirroring
+  the server's two-level cap.
 - **Structural invariants** (enforced in `CategoryService`, test-locked in `CategoryServiceTest`):
   a parent and its children **share the same `kind`**; a category **cannot become its own ancestor**,
   and a parent that has children cannot itself be re-parented (so there are never grandchildren);
@@ -441,8 +501,12 @@ single rule is what keeps every total honest.
   the *one* spending path that sums a subtree: anchored on a single category, it queries
   `category_id IN (parent + children)` and returns a per-child rollup (`children: ChildSpend[]`) above
   the subtree-wide transaction list; each child row drills one level deeper. A leaf drill has no
-  children and falls back to the flat list.
-- **Parent envelopes roll up** (`BudgetService.toResponse`, badge in `EnvelopesTab.tsx`). `rollup` is
+  children and falls back to the flat list. The page shows spending as a positive amount, as the
+  list it is reached from does; a category that took in more than it spent reads as received,
+  signed and green. Operations filed on the parent itself get a grey row of their own, without a
+  link, so the sub-category rows add up to the total. The query keeps the previous figures only
+  while the same category changes period, never from another category.
+- **Parent envelopes roll up** (`BudgetService.toResponse`, a line in `EnvelopesTab.tsx`). `rollup` is
   **computed on read** (`!children.isEmpty()`), so an envelope on a parent automatically scores its
   whole subtree the moment a child exists — no stored flag. To stop a child's spend being counted
   twice, `assertNoEnvelopeOverlap` forbids a parent **and** any of its children both holding an
@@ -492,26 +556,39 @@ silently**, with a safety net so silent ≠ unexplained.
 - **Endpoints** (member-scoped): `GET /api/recurring` (now carries the v2 fields + runtime status),
   `GET /api/recurring/activity`, `POST /api/recurring/{id}/undo`, plus the existing
   detect/confirm/ignore/CRUD.
-- **Frontend**: `SubscriptionCard` renders the v2 signals (runtime chip, "variable amount" tag,
-  silent-auto-confirm note with the confidence %, price-from→to line) over the existing
-  confirm/ignore/delete actions; `ActivityFeed` renders the feed and **nothing at all when empty**
-  (Apple principle — no permanent review chore). Both are mobile-responsive via `flex-wrap`. New
-  TanStack hooks `useRecurringActivity` / `useUndoRecurring` invalidate `['budget','activity']`
-  (also swept by `useDetectRecurring`).
-- **Editing a series**: the card's overflow menu has **Edit**, which opens `RecurringForm` (the same
-  dialog as Add) filled with the series. Saving sends `PUT /api/recurring/{id}` with every editable
+- **Frontend**: the web page no longer shows the activity feed; what it said is on the rows
+  themselves (`RecurringRow`). Its details are two words, the cadence and the category, with the
+  next date beside them under the amount (on a line of its own in a narrow row); a range, the date
+  a late one was expected or a stale one last seen, and the bank's leftover wording each take a
+  line of their own. Since the 2026-12 redesign a series the detector confirmed no longer says
+  "Added automatically" on every row. A price step reads "Went from 10.99 € to 13.49 € on 13 Dec." under them until the
+  member picks "Stop showing this price change" (`useUndoRecurring`, which acknowledges the step).
+  Ignoring a followed series happens at once, with Undo in the notice for 10 seconds; an ignored
+  one can be followed again from its menu. The MCP tools still read `GET /api/recurring/activity`.
+- **Editing a series**: the row's menu has **Edit**, which opens `RecurringForm` (the same
+  dialog as Add) filled with the series. The list owns the dialog, since an Astryx dialog draws
+  where it is mounted. The form asks expense or income as a choice of its own, so the amount is
+  typed as the statement shows it, and names a missing name, a zero amount or text that is not a
+  date under its field when Save is pressed. Saving sends `PUT /api/recurring/{id}` with every editable
   field: the backend replaces label, counterparty, amount, cadence, next due date and category, so
   an emptied field is sent absent and cleared. The status is left as it was. The form is mounted
   only while open, so it always starts from the series as listed, and it keeps an archived
   category listed when the series still points at one. With hidden amounts, the edit dialog
   keeps the saved amount out of the input until you reveal it. You can edit other fields
   without revealing the amount. Closing the form resets the reveal for the next edit.
-- **Recurring page layout (1.2.2 redesign)**: a three-card KPI strip on top, computed client-side
-  by `pages/budget/recurring-summary.ts` — monthly totals normalise each cadence to a month and
-  count only `CONFIRMED` series that are not `STALE` (the same set the upcoming calendar projects);
-  the third card nets the calendar occurrences up to the 30th local day. Rows show a neutral
-  directional tile instead of the category-coloured `MerchantAvatar`, and a status badge only when it
-  is not `CONFIRMED`. Labels go through `lib/bank-label.ts` (`formatBankLabel`), which hides SEPA
+- **Recurring page layout (2026-12 redesign)**: `groupSeries` (`pages/budget/recurring-view.ts`)
+  gives each series one place. Suggestions sit in a "To confirm" card at the top, shown only when
+  some wait, with Confirm and Ignore on the row (no Undo: a series never goes back to suggested;
+  no delete, which detection would undo). The followed ones come in two groups, expenses then
+  income, heaviest monthly weight first, each headed by its monthly total from
+  `pages/budget/recurring-summary.ts`, which normalises each cadence to a month and counts only
+  `CONFIRMED` series that are not `STALE` (the same set the upcoming calendar projects). Under
+  them, the ignored series fold behind their count. A row gives its amount, then the next date
+  (`dueState`): "Late" with a red dot, "Inactive" for a stale series, which is greyed and left out
+  of the totals, a count of days within the week, else the date. The details name the cadence and
+  the category; the range of a variable amount, and the date a late payment was expected or a
+  stale one last seen, each take a line of their own. The last card lists the dues of the next 30 days with their total, and
+  the home page's "To do" card counts the suggestions with a link here. Labels go through `lib/bank-label.ts` (`formatBankLabel`), which hides SEPA
   creditor / mandate / reference noise and rewords French transfer labels for display only; the raw
   label stays in the `title` attribute, and any synthesized wording comes from
   `budget.recurring.labels.*`, so it follows the interface language.
@@ -576,11 +653,15 @@ runtime mapping), `backend-rs/src/budget/recurring.rs`; DTOs `RecurringSeriesRes
 
 **Envelopes / Allocation** (pre-1.1.0 logic under the new IA; parent-envelope subtree rollup +
 overlap guard added in M4): `Budget.java` + `BudgetService` + `BudgetController`;
-`backend-rs/src/budget/`; `backend-rs/src/budget/allocation.rs` + `AllocationController`.
+`backend-rs/src/budget/`; `backend-rs/src/budget/allocation.rs` + `AllocationController`. Frontend:
+`pages/budget/{EnvelopesTab,EnvelopeForm}.tsx` + `envelope-view.ts` (order, days left, the
+categories offered); `pages/budget/SavingsCard.tsx` and `ShareRow.tsx` (a breakdown row, shared
+with the spending breakdown); `pages/budget/CardHeader.tsx` (a card's title, hint and actions,
+shared with Recurring); `components/shared/PrivateAmountField.tsx`.
 
 **Sub-categories** (M4): `backend-rs/src/ledger/model.rs` (`parentId` self-FK), `CategoryService.java`
 (tree invariants, archive cascade), `CashflowFlowService` (leaf-based annotation + parent drill),
-`BudgetService` (rollup); frontend `pages/budget/{ManageTab,SpendingSection,CategoryDetailPage,EnvelopesTab}.tsx`.
+`BudgetService` (rollup); frontend `pages/budget/{CategoriesCard,SpendingSection,CategoryDetailPage,EnvelopesTab}.tsx`.
 
 **Opt-in logos** (M5): `MerchantLogoPort.java`, `DuckDuckGoLogoProvider.java`,
 `backend-rs/src/budget/logos.rs` (TTL cache), `backend-rs/src/budget/logos.rs`
@@ -590,11 +671,13 @@ overlap guard added in M4): `Budget.java` + `BudgetService` + `BudgetController`
 **Frontend:** `pages/budget/BudgetLayout.tsx` (mounts `BudgetPeriodProvider`) +
 `pages/budget/BudgetPeriodContext.tsx` (`BudgetPeriodProvider` / `useBudgetPeriod()`,
 `sessionStorage`-backed anchor, key `picsou_budget_anchor`) + `budget-nav.ts` + the nested pages above;
-`pages/budget/{RecurringTab,SubscriptionCard,ActivityFeed}.tsx` + `recurring-summary.ts` (KPI strip) +
-`budget-meta.ts` (runtime/activity lookups); `lib/bank-label.ts` (display-only label cleanup);
+`pages/budget/{RecurringTab,RecurringRow,RecurringForm}.tsx` + `recurring-view.ts` (groups, due
+state, price step) + `recurring-summary.ts` (monthly totals) + `budget-meta.ts` (cadence labels); `lib/bank-label.ts` (display-only label cleanup);
 `features/budget/{api,hooks}.ts` (TanStack Query, cascade invalidations rooted at `['budget']`);
 `components/shared/{MerchantAvatar,CashflowSankey,FlowBars,flow-utils}.ts(x)`;
-`pages/settings/SettingsPage.tsx` (the Budget section, hosting `ManageTab`);
+`pages/settings/SettingsPage.tsx` (the Budget section, hosting `ManageTab`) and its cards
+`pages/budget/{BudgetPreferencesCard,RulesCard,RuleForm,CategoriesCard,CategoryForm}.tsx` +
+`manage-view.ts` (readable rule text, the category tree, the menus' choices);
 `app/KeepHashRedirect.tsx` (the former tab addresses);
 `types/api.ts`; demo mocks in `demo/data/budget.ts` + `demo/index.ts`.
 
@@ -608,8 +691,8 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
                                                                       ▼
                   transaction (category_id, merchant_label, merchant_brand_id, counterparty)
                        │            │             │            │             │
-                   Overview      Spending      Envelopes   Allocation    Recurring
-                   (left to     (flow Sankey /  (cycle      (stock+flux)  (detect)
+                   Overview      Spending      Envelopes   Savings       Recurring
+                   (left to     (flow Sankey /  (cycle      (payments in) (detect)
                     spend)       Flow Bars)      spent)
 ```
 
@@ -628,7 +711,7 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 | Configurable `cycleStartDay` (1–28) | Budgets track the pay cycle, not the calendar month | Fixed calendar month |
 | `CategoryKind` pivot (INCOME/EXPENSE/TRANSFER) | Transfers between own accounts must not count as spend/income | Single flat list |
 | **Silent auto-confirm** of high-confidence recurring series | Zero-config "grandmother" UX — nothing to triage in the ideal case | Always leave detections as `SUGGESTED` for manual review |
-| Safety net: activity feed + per-item undo + price alerts | Silent ≠ unexplained; every silent action is reversible and surfaced | Trust the math with no recourse |
+| Safety net: a silent price step said on its row, every silent action reversible from the row and from the notice | Silent ≠ unexplained; every silent action is reversible where the series is. "Added automatically" on every row was dropped in the 2026-12 redesign: it repeated itself down the list | Trust the math with no recourse; a separate feed under the page, which repeated the rows (the MCP tools keep it) |
 | Recurring identity = `merchant_label` → `counterparty` → `merchants::normalize(description)` | Stable grouping for enriched rows, while unenriched imports/manual rows with only a `description` still detect and merge cleanly without grouping opaque dated rows | Group only on `merchant_label`/`counterparty` (drops unenriched rows) or on raw bank strings (drifts on dates/references) |
 | Runtime status (`LATE`/`DUE_SOON`/`STALE`) computed in the DTO | `recurring_status` is an append-only PG enum; transient states aren't persisted; `STALE` auto-reactivates without a DB write | Store every transient state as an enum value |
 | Opt-in logos via a **server-side proxy** (off by default) | Enabling logos never leaks the member's IP or the list of brands they spend at to a third party on every render; lets us cache, gate, and rate-limit centrally | Browser `<img>` straight to a logo CDN |
@@ -736,10 +819,18 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   `BudgetTransactionsPage.test.tsx`, the month page in `BudgetOverviewPage.test.tsx`,
   `OverviewTab.test.tsx` (the amount left and its parts, past cycles, dues, dividends line,
   envelopes), `month-outlook.test.ts` (the sum, the dues window, rounding) and
-  `SpendingSection.test.tsx` (breakdown first, one green for every category, Year without moving
-  the anchor, the diagram folded then remembered open, the year's totals on Year only), the role
+  `SpendingSection.test.tsx` (breakdown first, then the savings, one green for every category, Year
+  without moving the anchor, the diagram folded then remembered open, the year's totals on Year
+  only), `SavingsCard.test.tsx` (order, links, no total for the cycle, the year's total, empty and
+  error), the Envelopes tab in `EnvelopesTab.test.tsx` (the month, order, overspent in red, delete
+  and Undo), `EnvelopeForm.test.tsx` (missing fields, a zero cap, the categories refused, editing
+  the cap only, the masked cap) and `envelope-view.test.ts`, the Budget settings in
+  `ManageTab.test.tsx` (the month named beside the pay day, controls held while saving, the AI states,
+  rules in sentence case, delete and Undo, the archived category kept in the menu, the tree, archive
+  and Undo, the locked kind and parent) and `manage-view.test.ts`, the role
   colours in `flow-utils.test.ts`; in the browser,
-  `e2e/mobile-layout.spec.ts` keeps the current tab whole at 375px after the count arrives
+  `e2e/mobile-layout.spec.ts` keeps the current tab whole at 375px after the count arrives, and
+  checks the focus ring of the settings' Switch and Selector
 - **`BudgetSeedWriteOnReadPostgresTest`** — the one Testcontainers integration test (real Postgres
   16, self-skips without Docker): seeding/recategorizing from a read-only caller must escape via
   `REQUIRES_NEW`, a write-on-read trap H2 masks but Postgres rejects with SQLSTATE `25006`. See
