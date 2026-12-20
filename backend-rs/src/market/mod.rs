@@ -335,7 +335,6 @@ async fn intraday(
         }
         _ => None,
     };
-    drop(conn);
     let to = state.clock.local_now();
     let from = to - chrono::Duration::hours(24);
     let series = hourly(&state, followed.as_deref().unwrap_or(&key), from, to).await;
