@@ -49,6 +49,42 @@ fn checking(balance: &str, transactions: Vec<Value>) -> Value {
     })
 }
 
+fn loan(capital: &str, summary: Value) -> Value {
+    json!({
+        "externalId": "loan-1", "name": "Crédit immobilier", "type": "LOAN",
+        "balanceEur": n(capital), "cashBalance": 0, "positions": [], "transactions": [],
+        "loan": summary, "snapshotComplete": true
+    })
+}
+
+fn summary(rate: Option<&str>) -> Value {
+    json!({
+        "borrowedAmount": 120000, "interestRate": rate.map(n), "monthlyPayment": n("655.40"),
+        "durationMonths": 240, "endDate": "2045-03-05"
+    })
+}
+
+/// borrowed, rate, monthly payment, insurance, lender, start, end.
+type DebtRow = (
+    Decimal,
+    Option<Decimal>,
+    Option<Decimal>,
+    Option<Decimal>,
+    Option<String>,
+    Option<chrono::NaiveDate>,
+    Option<chrono::NaiveDate>,
+);
+
+async fn debt(s: &Synced) -> Option<DebtRow> {
+    picsou::db::query_as(
+        "SELECT borrowed_amount, interest_rate, monthly_payment, insurance_monthly, lender_name, \
+         start_date, end_date FROM debt",
+    )
+    .fetch_optional(&s.app.state.db)
+    .await
+    .unwrap()
+}
+
 fn tx(id: Option<&str>, date: &str, label: &str, amount: &str) -> Value {
     json!({ "externalId": id, "date": date, "label": label, "amount": n(amount) })
 }
@@ -1269,4 +1305,127 @@ async fn securities_reconstruction_ignores_an_exchange_cancelled_later() {
             .map(|n| (day(today, n), d("70")))
             .collect::<Vec<_>>()
     );
+}
+
+#[tokio::test]
+async fn a_home_loan_is_a_loan_account_holding_its_capital_with_its_debt() {
+    let s = Synced::new().await;
+
+    let after = s
+        .sync(json!([
+            checking("300", vec![]),
+            loan("116000", summary(Some("0.0315")))
+        ]))
+        .await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS");
+    let account: (String, String, Decimal, Decimal, String) = picsou::db::query_as(
+        "SELECT external_account_id, type::text, current_balance, cash_balance, color FROM account \
+         WHERE type::text = 'LOAN'",
+    )
+    .fetch_one(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        account,
+        (
+            "ft_loan-1".into(),
+            "LOAN".into(),
+            d("116000"),
+            d("0"),
+            "#64748b".into()
+        )
+    );
+    let snapshot: (Decimal, Decimal) = picsou::db::query_as(
+        "SELECT s.balance, s.invested_amount FROM balance_snapshot s \
+         JOIN account a ON a.id = s.account_id WHERE a.type::text = 'LOAN'",
+    )
+    .fetch_one(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(snapshot, (d("116000"), d("0")));
+    let date = |s: &str| s.parse::<chrono::NaiveDate>().unwrap();
+    assert_eq!(
+        debt(&s).await,
+        Some((
+            d("120000"),
+            Some(d("0.0315")),
+            Some(d("655.40")),
+            None,
+            Some("Fortuneo".into()),
+            Some(date("2025-03-05")),
+            Some(date("2045-03-05")),
+        ))
+    );
+}
+
+#[tokio::test]
+async fn a_resync_updates_the_capital_and_keeps_what_fortuneo_did_not_send() {
+    let s = Synced::new().await;
+    s.sync(json!([loan("116000", summary(Some("0.0315")))]))
+        .await;
+    picsou::db::query(
+        "UPDATE debt SET insurance_monthly = 12.5, file_fees = 900, lender_name = 'Fortuneo Banque'",
+    )
+    .execute(&s.app.state.db)
+    .await
+    .unwrap();
+
+    let after = s.sync(json!([loan("115500", summary(None))])).await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS");
+    let balance: Decimal =
+        picsou::db::query_scalar("SELECT current_balance FROM account WHERE type::text = 'LOAN'")
+            .fetch_one(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(balance, d("115500"));
+    let (_, rate, _, insurance, lender, _, _) = debt(&s).await.unwrap();
+    assert_eq!(rate, Some(d("0.0315")));
+    assert_eq!(insurance, Some(d("12.5")));
+    assert_eq!(lender, Some("Fortuneo Banque".into()));
+    let fees: Option<Decimal> = picsou::db::query_scalar("SELECT file_fees FROM debt")
+        .fetch_one(&s.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(fees, Some(d("900")));
+}
+
+#[tokio::test]
+async fn a_loan_without_a_usable_summary_is_imported_without_a_debt() {
+    let s = Synced::new().await;
+
+    let after = s
+        .sync(json!([loan(
+            "116000",
+            json!({ "borrowedAmount": -5, "interestRate": 3.15, "durationMonths": 0 })
+        )]))
+        .await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS");
+    assert_eq!(count(&s.app, "SELECT count(*) FROM account").await, 1);
+    assert_eq!(debt(&s).await, None);
+    let without: Value = json!([loan("116000", Value::Null)]);
+    assert_eq!(s.sync(without).await["syncStatus"], "SUCCESS");
+    assert_eq!(debt(&s).await, None);
+}
+
+#[tokio::test]
+async fn a_loan_without_its_capital_or_with_a_ledger_is_refused() {
+    let mut negative = loan("116000", Value::Null);
+    negative["balanceEur"] = json!(-1);
+    let mut missing = loan("116000", Value::Null);
+    missing["balanceEur"] = Value::Null;
+    let mut with_positions = loan("116000", Value::Null);
+    with_positions["positions"] = json!([position(None, "ACME", "1", "1")]);
+    let mut with_transactions = loan("116000", Value::Null);
+    with_transactions["transactions"] =
+        json!([tx(Some("t1"), "2026-01-05", "Echeance", "-655.40")]);
+
+    for body in [negative, missing, with_positions, with_transactions] {
+        let s = Synced::new().await;
+        let after = s.sync(json!([body])).await;
+        assert_eq!(after["lastSyncError"], "INVALID_DATA", "{after}");
+        assert_eq!(count(&s.app, "SELECT count(*) FROM account").await, 0);
+    }
 }
