@@ -82,6 +82,8 @@ class RfbWireTest(unittest.IsolatedAsyncioTestCase):
         self.path = os.path.join(self.dir.name, "v.sock")
         self.received = bytearray()
         received = self.received
+        self.drained = threading.Event()
+        drained = self.drained
 
         class Handler(socketserver.BaseRequestHandler):
             def handle(self):
@@ -96,6 +98,7 @@ class RfbWireTest(unittest.IsolatedAsyncioTestCase):
                 s.sendall(struct.pack(">HHBBBBHHHBBBxxx", 640, 480, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0) + struct.pack(">I", len(name)) + name)
                 while chunk := s.recv(4096):
                     received.extend(chunk)
+                drained.set()
 
         class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             daemon_threads = True
@@ -109,6 +112,8 @@ class RfbWireTest(unittest.IsolatedAsyncioTestCase):
         return None
 
     def events(self):
+        # The handler thread reads at its own pace: wait until it has seen the client close.
+        self.assertTrue(self.drained.wait(5), "the RFB handler never saw the client close")
         out, data = [], bytes(self.received)
         while data:
             if data[0] == 4:
@@ -125,13 +130,11 @@ class RfbWireTest(unittest.IsolatedAsyncioTestCase):
         client = await rfb.connect(self.path, self.sleep_none)
         self.assertEqual((client.width, client.height), (640, 480))
         await client.close()
-        await asyncio.sleep(0.2)
 
     async def test_shifted_characters_hold_shift_around_the_key(self):
         client = await rfb.connect(self.path, self.sleep_none)
         await client.type_text("aB!")
         await client.close()
-        await asyncio.sleep(0.2)
         self.assertEqual(self.events(), [
             ("key", ord("a"), True), ("key", ord("a"), False),
             ("key", 0xFFE1, True), ("key", ord("B"), True), ("key", ord("B"), False), ("key", 0xFFE1, False),
@@ -142,7 +145,6 @@ class RfbWireTest(unittest.IsolatedAsyncioTestCase):
         client = await rfb.connect(self.path, self.sleep_none)
         await client.click(300, 200)
         await client.close()
-        await asyncio.sleep(0.2)
         pointer = self.events()
         self.assertEqual(len(pointer), 10)
         self.assertEqual([e[3] for e in pointer], [0] * 8 + [1, 0])
