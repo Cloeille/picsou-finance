@@ -181,6 +181,13 @@ describe('LoanSheet', () => {
     expect(screen.queryByText('crowdfunding.instalment.scheduled')).not.toBeInTheDocument()
   })
 
+  it('reads a line with no status as upcoming, never as capitalised interest', () => {
+    loan = { ...DETAIL, instalments: [{ number: 1, status: '  ', paid: false, overdue: false, dueOn: '2020-01-01', extended: false, amountEur: 0 }] }
+    render(<LoanSheet accountId={3} loanId={12} open onClose={vi.fn()} />)
+    expect(screen.getByText('crowdfunding.instalment.scheduled')).toBeInTheDocument()
+    expect(screen.queryByText('crowdfunding.sheet.capitalized')).not.toBeInTheDocument()
+  })
+
   it('never calls a cancelled line capitalised interest, even past due at 0', () => {
     loan = { ...DETAIL, instalments: [{ number: 1, status: 'Programmation annulée', paid: false, overdue: false, dueOn: '2020-01-01', extended: false, amountEur: 0 }] }
     render(<LoanSheet accountId={3} loanId={12} open onClose={vi.fn()} />)

@@ -234,13 +234,13 @@ function ScheduleRow({ line, locale, capitalized }: { line: CrowdfundingInstalme
   const money = useMoney()
   // Our word for the instalment, not the platform's: late is the badge itself, and a past 0 € one
   // (LPB leaves an in-fine loan's interest scheduled) is capitalised interest. A line neither paid
-  // nor scheduled (a cancelled one) keeps the platform's own word, capitalised interest included;
-  // a line with no status reads as scheduled, as before.
+  // nor scheduled (a cancelled one) keeps the platform's own word. Only a "Programmée" line can be
+  // capitalised interest, as the API reads it; a line with no status reads "Upcoming".
   const status = line.status.trim()
-  const scheduled = status === '' || status.toLowerCase() === 'programmée'
+  const scheduled = status.toLowerCase() === 'programmée'
   const word = line.paid ? t('crowdfunding.instalment.paid')
-    : !scheduled ? status
-      : capitalized ? t('crowdfunding.sheet.capitalized') : t('crowdfunding.instalment.scheduled')
+    : scheduled && capitalized ? t('crowdfunding.sheet.capitalized')
+      : scheduled || status === '' ? t('crowdfunding.instalment.scheduled') : status
   return (
     <ListItem
       label={
