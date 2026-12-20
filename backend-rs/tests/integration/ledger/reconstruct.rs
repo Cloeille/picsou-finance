@@ -3942,6 +3942,56 @@ async fn enable_banking_rows_are_member_swept_and_sidecar_prefixes_are_not() {
 }
 
 #[tokio::test]
+async fn the_sweeps_follow_the_allow_list_by_id_prefix_and_provider_never_by_label() {
+    let (app, member) = app().await;
+    let mut ids = Vec::new();
+    // (name, provider label, external id): only the Bourso id prefix is job-swept, only the
+    // Revolut label is member-swept (see COMPLETE_LEDGER_PREFIXES / COMPLETE_LEDGER_PROVIDERS).
+    for (name, provider, external) in [
+        ("Bourso", Some("BoursoBank"), "bourso_chk"),
+        ("Trade Republic", Some("Trade Republic"), "tr_cash"),
+        ("Wise", Some("Wise"), "wise-1"),
+        // A user can relabel or clear `provider`: neither makes an account part of a sweep.
+        ("Relabelled", Some("BoursoBank"), "tr_other"),
+        ("Unlabelled", None, "bnp_9"),
+    ] {
+        let mut draft = synced_account(member, name, AccountType::Checking, "EUR");
+        draft.provider = provider.map(str::to_owned);
+        draft.external_account_id = Some(external.to_owned());
+        let account = insert_account(&app, &draft).await;
+        anchor(&app, account.id, today(), "100").await;
+        book_synced(&app, account.id, days_ago(2), "-10", "EUR").await;
+        ids.push(account.id);
+    }
+    let [bourso, tr, wise, relabelled, unlabelled] = ids[..] else {
+        unreachable!()
+    };
+
+    // The member sweep covers neither a Bourso id prefix nor Wise, nor an unlabelled account.
+    assert_eq!(
+        reconstruct_member_accounts(&app.state, member)
+            .await
+            .unwrap(),
+        0
+    );
+    for id in &ids {
+        assert_eq!(snapshots_of(&app, *id).await.len(), 1, "account {id}");
+    }
+
+    // The Bourso job sweep reconstructs `bourso_` accounts and nothing else, whatever the label.
+    assert_eq!(
+        reconstruct::reconstruct_provider_accounts(&app.state, member, "bourso_")
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(snapshots_of(&app, bourso).await.len(), 2);
+    for id in [tr, wise, relabelled, unlabelled] {
+        assert_eq!(snapshots_of(&app, id).await.len(), 1, "account {id}");
+    }
+}
+
+#[tokio::test]
 async fn reconstruct_accounts_scopes_to_requested_ids_and_owner_only() {
     let (app, alice) = app().await;
     let (_, bob) = app.create_member("bob", "pw-bob-123").await;

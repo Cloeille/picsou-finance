@@ -289,6 +289,42 @@ async fn separate_rate_limit_buckets_isolate_initiate_keypad_and_code() {
 }
 
 #[tokio::test]
+async fn a_bnp_ledger_is_not_back_propagated_because_the_feed_is_not_proven_complete() {
+    let mut account = acct("c1", "CURRENT_ACCOUNT", "Compte", "100", None, None, vec![]);
+    account["transactions"] = json!([
+        { "externalId": "op-1", "date": "2026-01-13", "description": "CB BOULANGERIE", "amount": n("-10") }
+    ]);
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "brand": "bnp", "accounts": [account], "unsupported": [] }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "plain-state").await;
+
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(
+        count(&app, "SELECT count(*) FROM \"transaction\"").await,
+        1,
+        "the movement is imported for Budget"
+    );
+    let dates: Vec<String> =
+        picsou::db::query_scalar("SELECT date::text FROM balance_snapshot ORDER BY date")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        dates,
+        vec!["2026-01-15".to_owned()],
+        "bnp_ is off the allow-list: only today's point is written"
+    );
+}
+
+#[tokio::test]
 async fn sync_imports_products_securities_rotates_jar_adopts_verified_iban_and_closes_removed() {
     let sidecar = MockServer::start().await;
     answer(
