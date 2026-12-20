@@ -64,7 +64,7 @@ describe('AddTransactionModal fees', () => {
 
   it('keeps an edited trade\'s quantity and total masked while amounts are hidden, and saves them as stored', async () => {
     useAppStore.setState({ hideAmounts: true })
-    onTestFinished(() => useAppStore.setState({ hideAmounts: false }))
+    onTestFinished(() => { useAppStore.setState({ hideAmounts: false }) })
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={2} accountType="PEA" onSubmit={onSubmit}
       initialValues={{ id: 7, date: '2026-10-01', description: 'AAPL', ticker: 'AAPL', txType: 'BUY', quantity: 37, pricePerUnit: 100, fees: 0, amount: -3700 }} />)
