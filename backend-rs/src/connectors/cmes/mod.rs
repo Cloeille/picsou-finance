@@ -556,13 +556,17 @@ async fn reauthenticate_and_fetch(
 }
 
 /// The site the running sync's plans are read from, said by its session's credentials. A session
-/// that is gone, replaced, or whose credentials name an unknown site is read from no site at all.
+/// that is gone, replaced, whose credentials name an unknown site or were cleared after a rejected
+/// password (the site went with them) is read from no site at all.
 async fn site_of(state: &AppState, job: &SyncJob) -> JobResult<Site> {
     let current = session::find(&state.db, BANK, job.member_id)
         .await?
         .filter(|s| s.id == job.session_id)
         .filter(|s| s.active && s.sync_status == SidecarSyncStatus::Running)
         .ok_or_else(|| expired("CMES session changed"))?;
+    if current.encrypted_credentials.is_none() {
+        return Err(expired("CMES session has no stored credentials").into());
+    }
     Ok(Site::of_session(state, &current)
         .ok_or_else(|| expired("Stored CMES credentials are unreadable"))?)
 }
