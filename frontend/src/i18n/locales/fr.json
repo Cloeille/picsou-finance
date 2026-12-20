@@ -2904,7 +2904,7 @@
         "invalidData": "American Express a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
         "serverError": "Impossible de joindre American Express. Veuillez réessayer."
       },
-      "historyLimit": "AMEX limite l'historique aux transactions exposées par son API ; les plus anciennes peuvent être indisponibles.",
+      "historyLimit": "AMEX limite l'historique aux transactions exposées par son API ; les plus anciennes peuvent être indisponibles.",
       "autoReconnect": {
         "label": "Reconnexion automatique",
         "login": "Identifiant American Express",
