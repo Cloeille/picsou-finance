@@ -12,6 +12,13 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
+// The applied estimate is announced in a toast: the value it moved is the page's own figure.
+const { toast } = vi.hoisted(() => ({ toast: vi.fn() }))
+vi.mock('sonner', () => ({ toast }))
+
+/** A fact's value: each is a `dt` holding its name, then the `dd` holding its value. */
+const value = (label: string) => screen.getByText(label).closest('dt')?.nextElementSibling
+
 const mutate = vi.fn()
 vi.mock('@/features/accounts/hooks', () => ({
   useRefreshValuation: () => ({
@@ -60,6 +67,7 @@ async function refreshWith(outcome: PropertyValuation) {
 describe('PropertyValuationCard', () => {
   beforeEach(() => {
     mutate.mockReset()
+    toast.mockReset()
   })
 
   it('says a property just added has no estimate yet, and offers the first one', () => {
@@ -74,9 +82,9 @@ describe('PropertyValuationCard', () => {
     render(<PropertyValuationCard accountId={8} metadata={metadata({ lastValuedAt: '2026-12-01' })} confidence="MEDIUM" />)
 
     // The value is the page's figure, above this card: here only how it was obtained.
-    // Two facts, one a line.
-    expect(screen.getByText(/^property\.valuation\.lastValued \S+$/)).toBeInTheDocument()
-    expect(screen.getByText('property.valuation.confidence.MEDIUM')).toBeInTheDocument()
+    // Two facts, one a line, each named once.
+    expect(value('property.valuation.lastValuedLabel')).toHaveTextContent(/\d/)
+    expect(value('property.valuation.confidenceLabel')).toHaveTextContent('property.valuation.confidenceLevel.MEDIUM')
     expect(screen.queryByText(/412/)).not.toBeInTheDocument()
   })
 
@@ -87,11 +95,11 @@ describe('PropertyValuationCard', () => {
 
     // Applied, the estimate is now the value at the head of the page.
     await waitFor(() => {
-      expect(screen.getByText('property.valuation.applied')).toBeInTheDocument()
+      expect(toast).toHaveBeenCalledWith('property.valuation.applied')
     })
     expect(screen.queryByText('property.valuation.estimate')).not.toBeInTheDocument()
-    expect(screen.getByText(/^property\.valuation\.range /)).toBeInTheDocument()
-    expect(screen.getByText('property.valuation.confidence.HIGH')).toBeInTheDocument()
+    expect(value('property.valuation.rangeLabel')).toHaveTextContent(/\d/)
+    expect(value('property.valuation.confidenceLabel')).toHaveTextContent('property.valuation.confidenceLevel.HIGH')
   })
 
   it('shows an estimate it did not apply, to compare with the value', async () => {

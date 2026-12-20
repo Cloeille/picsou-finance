@@ -134,7 +134,8 @@ describe('AiActivitySection', () => {
     openLog()
 
     expect(screen.queryByText('Categorize GROCER transaction')).not.toBeInTheDocument()
-    const [first, second] = screen.getAllByRole('button', { expanded: false })
+    // Each row's own toggle: the card title's info button is another collapsed button.
+    const [first, second] = screen.getAllByRole('listitem').map((row) => within(row).getByRole('button'))
     fireEvent.click(first)
     expect(first).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText('Categorize GROCER transaction')).toBeInTheDocument()

@@ -127,7 +127,7 @@ describe('OverviewTab amount left', () => {
     expect(fact('sentOut')).toBeNull()
     // 3200 − 2176 − 850 + 1950.
     expect(screen.getByText(/2\s?124/)).toBeInTheDocument()
-    expect(screen.getByText(`budget.outlook.leftBy ${formatLocalDate(END)}`)).toBeInTheDocument()
+    expect(screen.getByText(`budget.outlook.atDate ${formatLocalDate(END)}`)).toBeInTheDocument()
   })
 
   it('keeps money out in ink and only money in green', () => {
@@ -139,7 +139,7 @@ describe('OverviewTab amount left', () => {
   it('turns red and says what will be missing when the cycle ends short', () => {
     state.flow = flow({ income: 1000, expense: 1250, net: -250, saved: 0, withdrawn: 0 })
     render(<OverviewTab />)
-    expect(screen.getByText(`budget.outlook.shortBy ${formatLocalDate(END)}`)).toBeInTheDocument()
+    expect(screen.getByText(`budget.outlook.atDate ${formatLocalDate(END)}`)).toBeInTheDocument()
     expect(screen.getByText(/^-250/)).toHaveClass(NEGATIVE_AMOUNT_CLASS)
   })
 
@@ -157,7 +157,7 @@ describe('OverviewTab amount left', () => {
     render(<OverviewTab />)
 
     expect(screen.getByText('budget.outlook.titlePast')).toBeInTheDocument()
-    expect(screen.getByText(`budget.outlook.wasLeft ${formatLocalDate('2026-11-30')}`)).toBeInTheDocument()
+    expect(screen.getByText(`budget.outlook.cycleEnd ${formatLocalDate('2026-11-30')}`)).toBeInTheDocument()
     expect(fact('upcoming')).toBeNull()
     expect(screen.queryByText('budget.overview.dues')).not.toBeInTheDocument()
     expect(screen.queryByText('Loisirs')).not.toBeInTheDocument()
@@ -208,7 +208,8 @@ describe('OverviewTab dues', () => {
       dividend('Sanofi', 6, '2027-01-20'),
     ]
     render(<OverviewTab />)
-    expect(screen.getByText(new RegExp(`^budget\\.overview\\.dividendsAhead 34[,.]00\\s\\S+ ${formatLocalDate(END)}$`))).toBeInTheDocument()
+    expect(fact('dividends')?.querySelector('dt')).toHaveTextContent(/^budget\.overview\.dividendsLabel/)
+    expect(fact('dividends')?.querySelector('dd')).toHaveTextContent(/^34[,.]00\s\S+$/)
     expect(screen.queryByText('Danone')).not.toBeInTheDocument()
     expect(fact('upcoming')).toHaveTextContent('0')
   })

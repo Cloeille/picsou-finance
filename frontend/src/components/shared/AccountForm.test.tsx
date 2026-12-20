@@ -5,6 +5,8 @@ import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
 import { ACCOUNT_TYPES } from '@/lib/constants'
 import { StubImage } from '@/test/stubImage'
 import type { Account } from '@/types/api'
+import { AMOUNT_MASK } from '@/lib/money'
+import { useAppStore } from '@/stores/app-store'
 
 const { institutionSearch } = vi.hoisted(() => ({
   institutionSearch: { current: { data: undefined as unknown } },
@@ -425,6 +427,30 @@ describe('AccountForm bank field', () => {
     expect(await screen.findByText('accounts.form.amountInvalid')).toBeInTheDocument()
     expect(screen.getByLabelText('accounts.balance')).toHaveAttribute('aria-invalid', 'true')
     expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('keeps a saved balance masked while amounts are hidden, and saves it as stored', async () => {
+    institutionSearch.current = { data: undefined }
+    useAppStore.setState({ hideAmounts: true })
+    const onSubmit = vi.fn()
+    try {
+      const { container } = render(
+        <AccountForm
+          open
+          onOpenChange={vi.fn()}
+          onSubmit={onSubmit}
+          defaultValues={{ name: 'Livret', type: 'CHECKING', currentBalance: 8642.5, isManual: true }}
+        />,
+      )
+      expect(screen.getByLabelText('accounts.balance')).toHaveValue(AMOUNT_MASK)
+      expect(container.ownerDocument.body.innerHTML).not.toMatch(/8[\s\u00a0\u202f]?642/)
+
+      fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+      await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+      expect(onSubmit.mock.calls[0][0]).toMatchObject({ currentBalance: 8642.5 })
+    } finally {
+      useAppStore.setState({ hideAmounts: false })
+    }
   })
 
   it('reads a balance typed with a comma as a number', async () => {

@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { Link, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { Icon } from '@astryxdesign/core/Icon'
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
@@ -214,12 +214,9 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
               )}
             </div>
 
-            <MetadataList columns={2} label={{ position: 'top' }}>
-              <MetadataListItem label={t('holdings.quantity')}>
-                <span className="tabular-nums">{money.quantity(formatQuantity(shown.quantity))}</span>
-              </MetadataListItem>
-              <MetadataListItem label={t('holdings.capitalInvested')}>
-                {shown.costBasisEur != null ? (
+            <FactTable>
+              <FactRow label={t('holdings.quantity')} value={<><span className="tabular-nums">{money.quantity(formatQuantity(shown.quantity))}</span></>} />
+              <FactRow label={t('holdings.capitalInvested')} value={shown.costBasisEur != null ? (
                   <span className="flex flex-col">
                     <span className="tabular-nums">{money.amount(shown.costBasisEur)}</span>
                     {shown.averageBuyIn != null && (
@@ -228,23 +225,19 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
                       </Text>
                     )}
                   </span>
-                ) : '–'}
-              </MetadataListItem>
+                ) : '–'} />
               {/* Since the money went in, not over the period: named, and apart from the change
                   under the figure. Its share goes under it, as the price per share goes under
-                  what went in: a phone's half column cannot hold both on one line. */}
+                  what went in. */}
               {shown.pnlEur != null && (
-                <MetadataListItem label={t('accounts.unrealisedGain')}>
-                  <span className={cn('flex flex-col tabular-nums', signedAmountClass(shown.pnlEur))}>
+                <FactRow label={t('accounts.unrealisedGain')} value={<><span className={cn('flex flex-col tabular-nums', signedAmountClass(shown.pnlEur))}>
                     <span>{shown.pnlEur > 0 ? '+' : ''}{money.amount(shown.pnlEur)}</span>
                     {shown.pnlPercent != null && (
                       <span className="text-sm">{formatPercent(shown.pnlPercent, { signed: true })}</span>
                     )}
-                  </span>
-                </MetadataListItem>
+                  </span></>} />
               )}
-              <MetadataListItem label={t('holdings.account')}>
-                {canNavigateToAccount && accountPath ? (
+              <FactRow label={t('holdings.account')} value={canNavigateToAccount && accountPath ? (
                   <Link
                     to={accountPath}
                     state={buildBackState(location)}
@@ -253,17 +246,12 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
                   >
                     {shown.accountName}
                   </Link>
-                ) : shown.accountName}
-              </MetadataListItem>
+                ) : shown.accountName} />
               {insight?.assetType && insight.assetType !== 'UNKNOWN' && (
-                <MetadataListItem label={t('holdings.kind')}>
-                  {t(`holdings.insight.assetTypes.${insight.assetType}`)}
-                </MetadataListItem>
+                <FactRow label={t('holdings.kind')} value={t(`holdings.insight.assetTypes.${insight.assetType}`)} />
               )}
-              <MetadataListItem label={t('holdings.lastUpdated')}>
-                {shown.priceUpdatedAt ? formatDate(shown.priceUpdatedAt) : '–'}
-              </MetadataListItem>
-            </MetadataList>
+              <FactRow label={t('holdings.lastUpdated')} value={shown.priceUpdatedAt ? formatDate(shown.priceUpdatedAt) : '–'} />
+            </FactTable>
 
             <HoldingInsightSection ticker={shown.ticker} name={shown.name} open={line != null} />
 

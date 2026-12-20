@@ -13,6 +13,7 @@ import { TextArea } from '@astryxdesign/core/TextArea'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import type { ISODateString } from '@astryxdesign/core/utils'
 import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { PROPERTY_KIND_ICONS } from '@/lib/property-icons'
 import type { PropertyCategory, PropertyKind } from '@/types/api'
 import { AddressAutocomplete } from './AddressAutocomplete'
@@ -250,7 +251,7 @@ export function PropertyAmenityFields({ draft, onChange, errors }: PropertyField
 export function PropertyCostFields({ draft, onChange, errors, withRent = false }: PropertyFieldsProps & { withRent?: boolean }) {
   const { t } = useTranslation()
   const amount = (field: keyof PropertyDraft, label: string, optional = true) => (
-    <NumericField
+    <PrivateAmountField
       label={label}
       value={draft[field] as string}
       onChange={(value) => onChange({ [field]: value })}

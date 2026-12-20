@@ -163,7 +163,7 @@ export function GoalDetailPage({ initialSection = 'overview' }: { initialSection
 
   if (!hasValidGoalId) {
     return (
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col space-y-6">
         {header(t('goals.title'))}
         <ErrorState message={t('common.notFound')} />
       </div>
@@ -172,7 +172,7 @@ export function GoalDetailPage({ initialSection = 'overview' }: { initialSection
 
   if (goalLoading) {
     return (
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col space-y-6">
         {header(t('goals.title'))}
         <Card padding={5}>
           <div className="flex flex-col gap-3">
@@ -188,7 +188,7 @@ export function GoalDetailPage({ initialSection = 'overview' }: { initialSection
   if (isError || !goal) {
     const isNotFound = !isError || getErrorStatus(goalError) === 404
     return (
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col space-y-6">
         {header(t('goals.title'))}
         <ErrorState
           message={isNotFound ? t('common.notFound') : formatApiError(goalError, t)}
@@ -248,7 +248,7 @@ export function GoalDetailPage({ initialSection = 'overview' }: { initialSection
   )
 
   return (
-    <div className="@container flex flex-col gap-6">
+    <div className="@container flex flex-col space-y-6">
       {header(
         goal.name,
         <>

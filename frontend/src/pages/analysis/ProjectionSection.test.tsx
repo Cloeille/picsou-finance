@@ -5,6 +5,12 @@ import { MemoryRouter } from 'react-router'
 import { ProjectionSection } from './ProjectionSection'
 import type { Projection, ProjectionScenario } from '@/types/api'
 
+/** A fact's value, by the id its row carries: one fact a line, its name, then its value. */
+const fact = (id: string) => document.querySelector(`[data-fact="${id}"] dd`)
+
+/** An explanation kept behind an info icon: in the page, but in the tip's hidden text. */
+const behindInfoIcon = (text: string) => screen.getByText(text).closest('[hidden]')
+
 function renderProjection() {
   return render(
     <MemoryRouter>
@@ -88,33 +94,28 @@ describe('ProjectionSection', () => {
   it('gives the reference rate, what was paid in, and the range from the lowest to the highest scenario', () => {
     renderProjection()
 
-    // The paid-in total is known to the euro and keeps it; the two bounds are projections.
-    expect(
-      screen.getByText(/^analysis\.projection\.reference:6\.4%,168\s400\s\u20ac,342\s000\s\u20ac,641\s000\s\u20ac$/),
-    ).toBeInTheDocument()
+    // One fact a line. The paid-in total is known to the euro and keeps it; the two bounds are
+    // projections.
+    expect(fact('rate')).toHaveTextContent('analysis.projection.facts.rateValue:6.4%')
+    expect(fact('range')).toHaveTextContent(/^342\s000\s\u20ac\s–\s641\s000\s\u20ac$/)
+    expect(fact('contributed')).toHaveTextContent(/^168\s400\s\u20ac$/)
   })
 
   it('says what it projects from, and why that is not the net worth', () => {
     renderProjection()
 
-    expect(screen.getByText(/^analysis\.projection\.basis:96\s400\s\u20ac,300\s\u20ac/)).toBeInTheDocument()
-    expect(screen.getByText('analysis.projection.scope')).toBeInTheDocument()
+    expect(fact('base')).toHaveTextContent(/^96\s400\s\u20ac$/)
+    expect(fact('monthly')).toHaveTextContent(/^300\s\u20ac$/)
+    // Why it is not the net worth: behind the info icon by what is already invested.
+    expect(behindInfoIcon('analysis.projection.scope')).not.toBeNull()
   })
 
-  it('lists every scenario with the rate the backend sent, on demand', () => {
+  it('explains the method behind the rate, not in a paragraph or a list of scenarios', () => {
     renderProjection()
 
-    fireEvent.click(screen.getByText('analysis.projection.howTitle'))
-
-    // The rates are never restated client-side: a label that disagrees with the curve behind it
-    // is worse than no label. Payload order, not alphabetical.
-    const names = ['PESSIMISTIC', 'CAUTIOUS', 'REFERENCE', 'OPTIMISTIC'].map((key) =>
-      screen.getByText(`analysis.projection.scenarios.${key}`),
-    )
-    expect(names).toHaveLength(4)
-    expect(screen.getByText(/^analysis\.projection\.scenarioValue:342\s000\s\u20ac,4\.4%$/)).toBeInTheDocument()
-    expect(screen.getByText(/^analysis\.projection\.scenarioValue:417\s000\s\u20ac,5\.6%$/)).toBeInTheDocument()
-    expect(screen.getByText(/^analysis\.projection\.scenarioValue:641\s000\s\u20ac,8\.2%$/)).toBeInTheDocument()
+    // The range above already gives the lowest and highest scenarios; the method is one tap away.
+    expect(behindInfoIcon('analysis.projection.howBody')).not.toBeNull()
+    expect(screen.queryByText(/^analysis\.projection\.scenarios\./)).not.toBeInTheDocument()
   })
 
   it('names one reference curve and one range, not four lines to tell apart', () => {
@@ -125,7 +126,7 @@ describe('ProjectionSection', () => {
     const legend = screen.getByText('analysis.projection.series.reference').closest('ul')!
     expect(within(legend).queryByText(/6\.4%/)).not.toBeInTheDocument()
     expect(screen.getByText('analysis.projection.rangeLegend:4.4%,8.2%')).toBeInTheDocument()
-    expect(screen.getByText('analysis.projection.contributed')).toBeInTheDocument()
+    expect(within(legend).getByText('analysis.projection.contributed')).toBeInTheDocument()
     // No per-scenario switches any more: the range replaced the need to hide three curves to
     // compare two.
     expect(screen.queryByRole('button', { pressed: true })).not.toBeInTheDocument()
@@ -150,7 +151,8 @@ describe('ProjectionSection', () => {
     renderProjection()
 
     expect(screen.queryByText(/analysis\.projection\.nothingToProject/)).not.toBeInTheDocument()
-    expect(screen.getByText(/^analysis\.projection\.basisNoMonthly:96\s400\s\u20ac/)).toBeInTheDocument()
+    expect(fact('base')).toHaveTextContent(/^96\s400\s\u20ac$/)
+    expect(fact('monthly')).toHaveTextContent('analysis.projection.facts.noMonthly')
     expect(screen.getByRole('link', { name: 'analysis.projection.createRecurringLink' })).toHaveAttribute(
       'href',
       '/goals?create=recurring',
@@ -250,22 +252,18 @@ describe('ProjectionSection', () => {
     renderProjection()
 
     const input = screen.getByRole('textbox', { name: /analysis\.projection\.customRateLabel/ })
-    expect(screen.getByText('analysis.projection.customRateHint')).toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: '12,5' } })
     expect(screen.getByText('analysis.projection.series.custom')).toBeInTheDocument()
     expect(screen.getByText(/^analysis\.projection\.customRateResult:20,/)).toBeInTheDocument()
-    expect(screen.queryByText('analysis.projection.customRateHint')).not.toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: '150' } })
     expect(screen.getByText('analysis.projection.customRateInvalid')).toBeInTheDocument()
     expect(screen.queryByText('analysis.projection.series.custom')).not.toBeInTheDocument()
-    // The field's own message says what is wrong; the hint beside it would say something else.
-    expect(screen.queryByText('analysis.projection.customRateHint')).not.toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: '' } })
     expect(screen.queryByText('analysis.projection.series.custom')).not.toBeInTheDocument()
-    expect(screen.getByText('analysis.projection.customRateHint')).toBeInTheDocument()
+    expect(screen.queryByText('analysis.projection.customRateInvalid')).not.toBeInTheDocument()
   })
 
   it('offers no plan and no suggestion once recurring goals feed the projection', () => {

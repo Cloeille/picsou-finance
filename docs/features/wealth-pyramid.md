@@ -159,14 +159,15 @@ The tab is named **Équilibre** (Balance), not Pyramid: the word describes what 
 the pyramid is how Picsou sorts the accounts. It opens on **one sentence**, the most pressing fact
 first: no score yet, then a cushion short of its target (« Votre matelas de sécurité couvre 50 % de
 sa cible »), then money to move once `misplacedPercent` reaches 5, else « Votre patrimoine suit vos
-cibles ». The score sits under it as « Note : 91 sur 100 », nothing more: what it weighs is in the
-fold. Its parts
-(cushion, allocation, the crypto penalty and the leverage bonus when they bite) fold under
-« Comment la note est calculée », which also says the score cannot judge the targets themselves.
+cibles ». Under it, a table: the score (« 91 sur 100 », how it is computed behind its info icon,
+which also says the score cannot judge the targets themselves), then its parts, one a row
+(cushion, allocation, and the crypto penalty and the leverage bonus when they bite). The cushion
+card gives its amount alone in large, then its target, the excess (explained behind an info icon)
+and the money on current accounts as rows.
 
-Each tier is one green bar with its target marked on the same bar, the tier's value, its target
-in percent and in euros, and, past 5 points, the gap in euros (« 17 200 € en dessous de la
-cible »). Tiers carry no colour of their own: their names say which is which, and the app's one
+Each tier is one green bar with its target marked on the same bar, the tier's share, and one
+line under the bar: past 5 points, the gap in euros against the target (« 17 200 € en dessous de
+la cible de 50 % »), else the target alone. Tiers carry no colour of their own: their names say which is which, and the app's one
 saturated colour stays emerald. A cushion short of its target shows in amber, the colour of a risk
 to watch; red is kept for failures.
 
