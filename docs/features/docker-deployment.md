@@ -446,6 +446,11 @@ applies `X-Forwarded-Proto` and `X-Forwarded-Host` from any peer and takes the p
 forwarded host (bracketed IPv6 included), else a numeric `X-Forwarded-Port`, else the scheme
 default, as nginx did. A proxy left out of `PICSOU_PROXY_IP` therefore keeps HTTPS logins
 working; only the client address (rate limits, audit) shows the proxy instead of the browser.
+`X-Forwarded-Proto: wss` counts as `https` and `ws` as `http`: Traefik sends `wss` on a WebSocket
+upgrade, where nginx and Caddy send `https`. Without this, the AMEX remote browser behind Traefik
+stays on "Connection lost. Retrying soon…" and its WebSocket answers `403 Cross-origin request`;
+on a release older than this fix, force `X-Forwarded-Proto: "https"` with a Traefik `headers`
+middleware (`customRequestHeaders`) on the Picsou router, confirmed in #1400.
 
 Defaults in `docker/docker-compose.yml` are `PICSOU_PROXY_SUBNET=172.30.253.0/29`,
 `PICSOU_PROXY_IP=172.30.253.2` for Caddy, and `PICSOU_PROXY_IP_RANGE=172.30.253.4/30`

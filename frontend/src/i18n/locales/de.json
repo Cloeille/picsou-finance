@@ -298,7 +298,7 @@
     "priceLive": "Live-Kurs",
     "priceStale": "Kurs aktualisiert {{time}}",
     "priceAsOf": "Kurs vom {{date}} — der Kursanbieter hat nicht geantwortet",
-    "syncStale": "Synchronisiert {{time}}",
+    "syncedSince": "Synchronisiert {{time}}",
     "syncStaleTooltip": "Dieses Konto wurde seit längerer Zeit nicht synchronisiert. Starte eine Synchronisierung oder verbinde den Anbieter erneut.",
     "manual": "Manuell",
     "takeOverHint": "Aktivieren, um dieses Konto von Hand zu führen, wenn die Bank es nicht mehr aktualisiert. Der zuletzt importierte Saldo wird zum Ausgangspunkt, danach erfasste Buchungen kommen hinzu. Die Synchronisierung ändert dieses Konto nicht mehr.",
@@ -3904,7 +3904,8 @@
       "none": "Noch keine Rückzahlung",
       "emptySince": "Keine Rückzahlung im Zeitraum · zuletzt im {{month}}",
       "error": "Die Rückzahlungen konnten nicht gelesen werden.",
-      "interestSince": "Zinsen seit {{month}}"
+      "interestSince": "Zinsen seit {{month}}",
+      "partial": "unvollständig: ein Betrag fehlt"
     }
   },
   "property": {

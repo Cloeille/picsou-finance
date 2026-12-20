@@ -37,6 +37,23 @@ describe('LoanInterestChange', () => {
     expect(screen.getByTestId('change')).toHaveTextContent('60.5|crowdfunding.history.interestSince:June 2025')
   })
 
+  it('gives no sum when an interest amount in the period is unknown, never a partial one', () => {
+    repayments = { data: [...ROWS.slice(0, 2), { month: '2026-12', capitalEur: 0, gainEur: 12.5, gainPartial: true }], isLoading: false }
+    render(<LoanInterestChange accountId={3} period="3M" now={NOW} />)
+    expect(screen.queryByTestId('change')).not.toBeInTheDocument()
+    expect(screen.getByText(/\u2014/)).toHaveTextContent('crowdfunding.history.interestSince:September 2026')
+  })
+
+  it('reads a sum of 0 with a float residue as 0', () => {
+    repayments = { data: [
+      { month: '2026-10', capitalEur: 0, gainEur: 0.3 },
+      { month: '2026-11', capitalEur: 0, gainEur: -0.1 },
+      { month: '2026-12', capitalEur: 0, gainEur: -0.2 },
+    ], isLoading: false }
+    render(<LoanInterestChange accountId={3} period="3M" now={NOW} />)
+    expect(screen.getByTestId('change')).toHaveTextContent(/^0\|/)
+  })
+
   it('says nothing while the repayments load or cannot be read', () => {
     repayments = { data: undefined, isLoading: true }
     const { container, rerender } = render(<LoanInterestChange accountId={3} period="1Y" now={NOW} />)

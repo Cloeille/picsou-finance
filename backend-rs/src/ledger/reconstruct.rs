@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::db::{AsDbHandle, DbHandle, DbTx};
+use crate::db::{AsDbHandle, DbHandle};
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use chrono_tz::Tz;
 use http::StatusCode;
@@ -16,7 +16,7 @@ use unicode_normalization::UnicodeNormalization;
 use super::decimal::{HALF_UP, divide};
 use super::manual_ledger::to_eur_or_fail;
 use super::model::{Account, AccountHolding, AccountType, Transaction, TransactionType};
-use super::prices::PriceRead;
+use super::prices::{PriceNeeds, PriceRead};
 use super::snapshots::{self, NewSnapshot};
 use super::transactions;
 use crate::AppState;
@@ -64,6 +64,35 @@ pub async fn reconstruct_with_cash(
     zone: Tz,
     cash_by_day: &BTreeMap<NaiveDate, Decimal>,
 ) -> AppResult<usize> {
+    let ledger = transactions::find_synced_by_account(&mut *conn, account.id, None).await?;
+    reconstruct_with_ledger(
+        conn,
+        account,
+        prices,
+        &ledger,
+        balance_as_of_eur,
+        as_of,
+        now,
+        zone,
+        cash_by_day,
+    )
+    .await
+}
+
+/// [`reconstruct_with_cash`] with the synced ledger already fetched: the sweep loads the ledgers
+/// of all its accounts in one query instead of one query per account.
+#[allow(clippy::too_many_arguments)]
+async fn reconstruct_with_ledger(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+    prices: &dyn PriceRead,
+    ledger: &[Transaction],
+    balance_as_of_eur: Decimal,
+    as_of: NaiveDate,
+    now: DateTime<Utc>,
+    zone: Tz,
+    cash_by_day: &BTreeMap<NaiveDate, Decimal>,
+) -> AppResult<usize> {
     // Only a ledger-summed balance can be walked back from the anchor; position-valued accounts
     // are replayed from their trades (securities) or skipped entirely.
     let securities_replay = matches!(
@@ -77,7 +106,6 @@ pub async fn reconstruct_with_cash(
     {
         return Ok(0);
     }
-    let ledger = transactions::find_synced_by_account(&mut *conn, account.id, None).await?;
     if ledger.is_empty() {
         return Ok(0);
     }
@@ -86,7 +114,7 @@ pub async fn reconstruct_with_cash(
             conn,
             account,
             prices,
-            &ledger,
+            ledger,
             as_of,
             zone,
             cash_by_day,
@@ -95,7 +123,7 @@ pub async fn reconstruct_with_cash(
         .await?
         .days
     } else {
-        cash(conn, account, prices, &ledger, balance_as_of_eur, as_of).await?
+        cash(conn, account, prices, ledger, balance_as_of_eur, as_of).await?
     };
     persist(conn, account, &created, now).await
 }
@@ -232,23 +260,106 @@ impl PriceRead for FrozenRates {
     }
 }
 
-/// Rebuilds the history holes of every synced (non-manual) account of a member, anchored on each
-/// account's latest snapshot. Runs after an import, in its own transaction that takes the member
-/// row lock and, on PostgreSQL, runs at REPEATABLE READ so the anchor, existing snapshots and
-/// ledger are read from one consistent MVCC snapshot (no torn reads). Because PostgreSQL
-/// establishes a REPEATABLE READ snapshot before waiting on `FOR UPDATE`, callers should invoke
-/// the sweep after the sync transaction has committed. Each account is wrapped in a savepoint, so
-/// one account's failure rolls back only its own writes. Every FX rate the sweep can need is
-/// resolved before the write transaction opens and served from a frozen in-memory view, so no
-/// provider is awaited while the transaction is held. A failure is logged by the callers and
+/// Whether this account type can be reconstructed from a complete synced ledger: cash accounts
+/// whose balance is a ledger sum (excluding liabilities, whose rows include pending card lines)
+/// and securities wrappers (`Pea`, `CompteTitres`) replayed from their trade stream.
+fn is_reconstructable_type(account_type: AccountType) -> bool {
+    matches!(account_type, AccountType::Pea | AccountType::CompteTitres)
+        || (account_type.is_ledger() && !account_type.is_liability())
+}
+
+fn is_reconstructable_account(account: &Account) -> bool {
+    !account.is_manual && is_reconstructable_type(account.account_type)
+}
+
+/// Rebuilds the history holes of the given synced (non-manual) accounts of `member_id` (ids of
+/// other members' accounts are ignored), anchored on each account's latest snapshot. Runs after
+/// an import, in its own transaction under the same discipline as
+/// [`reconstruct_member_accounts`]: member row lock at `READ COMMITTED`, one savepoint per
+/// account, FX rates frozen before the transaction opens. A failure is logged by the callers and
 /// never fails the sync. Returns how many snapshots were created.
+pub async fn reconstruct_accounts(
+    state: &AppState,
+    member_id: i64,
+    account_ids: &[i64],
+) -> AppResult<usize> {
+    if account_ids.is_empty() {
+        return Ok(0);
+    }
+    sweep(state, member_id, Some(account_ids)).await
+}
+
+/// Whether the once-per-cycle member sweep covers this account — an affirmative allow-list,
+/// never a default: a feed that is not proven complete over its window must stay out, because
+/// a silently dropped row would offset every earlier day and `ON CONFLICT DO NOTHING` would
+/// keep the wrong days for good. Covered: Enable Banking accounts (requisition id; the feed
+/// is the maximum window, ≈90 days, of booked rows — bank-sync.md) and the allow-listed providers
+/// of [`super::providers::COMPLETE_LEDGER_PROVIDERS`]. An account with no provider label is never
+/// covered: no connector writes one, so only a user clearing the label of a synced account
+/// would reach it.
+/// Sidecar-bank accounts are swept by their own job when their prefix is in
+/// [`super::providers::COMPLETE_LEDGER_PREFIXES`], never twice here; Fortuneo and IBKR have
+/// their own guarded passes.
+fn kept_by_member_sweep(account: &Account, explicit_ids: bool) -> bool {
+    if explicit_ids {
+        return true;
+    }
+    if account.requisition_id.is_some() {
+        return true;
+    }
+    account
+        .provider
+        .as_deref()
+        .is_some_and(|p| super::providers::COMPLETE_LEDGER_PROVIDERS.contains(&p))
+}
+
+/// Rebuilds the history holes of every eligible synced (non-manual) account owned by `member_id`,
+/// anchored on each account's latest snapshot. Runs after an import, in its own transaction that
+/// takes the member row lock (`family_member FOR UPDATE`) at `READ COMMITTED` isolation: a waiting
+/// sweep blocks until any in-flight member-locking sync commits, then reads the freshly committed
+/// anchor and ledger while holding the lock through commit (under PostgreSQL `REPEATABLE READ`,
+/// the snapshot is fixed before waiting on `FOR UPDATE`, which would read stale pre-commit data).
+/// Each eligible account is wrapped in a savepoint, so one account's failure rolls back only its
+/// own writes. Every FX rate the sweep can need is resolved before the write transaction opens and
+/// served from a frozen in-memory view, so no provider is awaited while the transaction is held.
+/// A failure is logged by the callers and never fails the sync. Returns how many snapshots were
+/// created. Which accounts are eligible is decided by [`kept_by_member_sweep`].
 pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> AppResult<usize> {
+    sweep(state, member_id, None).await
+}
+
+/// Rebuilds the history holes of the accounts one bank's job wrote for `member_id`, after that
+/// job committed — scoped to the job's bank, not to every sidecar account of the member. The
+/// source identity is the `external_account_id` prefix (which also covers sibling brands on the
+/// same platform, e.g. Hello bank! under `bnp_`), never the user-editable `provider` label. Same
+/// transaction discipline as [`reconstruct_member_accounts`].
+pub async fn reconstruct_provider_accounts(
+    state: &AppState,
+    member_id: i64,
+    id_prefix: &str,
+) -> AppResult<usize> {
+    // `requisition_id IS NULL` keeps Enable Banking rows out: their ids are opaque bank ids and
+    // their `provider` holds the institution name.
+    let ids: Vec<i64> = crate::db::query_scalar(
+        "SELECT a.id FROM account a \
+         WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false \
+           AND a.requisition_id IS NULL \
+           AND substr(a.external_account_id, 1, length($2)) = $2",
+    )
+    .bind(member_id)
+    .bind(id_prefix)
+    .fetch_all(&mut state.db.pool_handle())
+    .await?;
+    reconstruct_accounts(state, member_id, &ids).await
+}
+
+async fn sweep(state: &AppState, member_id: i64, account_ids: Option<&[i64]>) -> AppResult<usize> {
     let today = state.clock.today();
     let now = state.clock.now();
     let zone = state.clock.zone();
-    // Resolve the rates of every account and transaction currency of the member first.
-    let needs =
-        super::valuation::currency_needs_of_member(&mut state.db.pool_handle(), member_id).await?;
+    // Resolve only the currencies of live, synced target accounts (and their synced rows) before
+    // opening the write transaction.
+    let needs = currency_needs(&mut state.db.pool_handle(), member_id, account_ids).await?;
     state.ledger.prices.prefetch(&needs, today).await;
     let mut rates = HashMap::new();
     for currency in needs.currencies() {
@@ -259,40 +370,56 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
         );
     }
     let prices = FrozenRates { rates };
+    // READ COMMITTED on purpose: under PostgreSQL REPEATABLE READ the snapshot is fixed before
+    // waiting on `FOR UPDATE`, which would read stale pre-commit data from a concurrent sync.
     let mut tx = state.db.begin().await?;
-    if matches!(tx, DbTx::Postgres(_)) {
-        crate::db::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            .execute(&mut tx.as_handle())
-            .await?;
-    }
     super::members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
-    let list = super::accounts::find_all_by_member(&mut tx.as_handle(), member_id).await?;
+    let list = match account_ids {
+        Some(ids) => {
+            super::accounts::find_by_ids_and_member(&mut tx.as_handle(), ids, member_id).await?
+        }
+        None => super::accounts::find_all_by_member(&mut tx.as_handle(), member_id).await?,
+    };
     let mut total = 0usize;
-    for account in list.iter().filter(|a| !a.is_manual) {
+    // Skip manual, liability and non-ledger accounts before opening savepoints or querying
+    // anchors, avoiding N+1 queries on accounts that reconstruct() would immediately ignore.
+    let eligible: Vec<&Account> = list
+        .iter()
+        .filter(|a| is_reconstructable_account(a) && kept_by_member_sweep(a, account_ids.is_some()))
+        .collect();
+    // One round-trip for every anchor and one for every ledger instead of two per account.
+    let eligible_ids: Vec<i64> = eligible.iter().map(|a| a.id).collect();
+    let anchors: HashMap<i64, super::model::BalanceSnapshot> =
+        snapshots::find_latest_on_or_before_many(&mut tx.as_handle(), &eligible_ids, today, None)
+            .await?
+            .into_iter()
+            .map(|s| (s.account_id, s))
+            .collect();
+    let mut ledgers: HashMap<i64, Vec<Transaction>> = HashMap::new();
+    for row in transactions::find_synced_by_accounts(&mut tx.as_handle(), &eligible_ids).await? {
+        ledgers.entry(row.account_id).or_default().push(row);
+    }
+    for account in eligible {
         // A nested savepoint per account: a failed account rolls back alone, the others keep
         // their results.
         let mut savepoint = tx.begin().await?;
         // Walk back from the anchor's own date and balance: movements after the anchor belong to
         // later snapshots, and counting them would understate every earlier hole.
         let outcome: AppResult<Option<usize>> = async {
-            let Some(anchor) = snapshots::find_latest_on_or_before(
-                &mut savepoint.as_handle(),
-                account.id,
-                today,
-                None,
-            )
-            .await?
-            else {
+            let Some(anchor) = anchors.get(&account.id) else {
                 return Ok(None);
             };
-            reconstruct(
+            let no_cash = BTreeMap::new();
+            reconstruct_with_ledger(
                 &mut savepoint.as_handle(),
                 account,
                 &prices,
+                ledgers.get(&account.id).map(Vec::as_slice).unwrap_or(&[]),
                 anchor.balance,
                 anchor.date,
                 now,
                 zone,
+                &no_cash,
             )
             .await
             .map(Some)
@@ -317,6 +444,69 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
     }
     tx.commit().await?;
     Ok(total)
+}
+
+async fn currency_needs(
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+    account_ids: Option<&[i64]>,
+) -> sqlx::Result<PriceNeeds> {
+    // Only account types the sweep can actually reconstruct: an excluded account must not add
+    // provider work to the FX prefetch.
+    let eligible_types: Vec<String> = AccountType::ALL
+        .iter()
+        .filter(|t| is_reconstructable_type(**t))
+        .map(|t| t.as_str().to_owned())
+        .collect();
+    let currencies: Vec<String> = match account_ids {
+        Some(ids) => {
+            crate::db::query_scalar(
+                "SELECT DISTINCT a.currency FROM account a \n                 WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false \
+                   AND a.id = ANY($2) AND a.type::text = ANY($3) \
+                 UNION SELECT DISTINCT t.native_currency FROM \"transaction\" t \
+                 JOIN account a ON a.id = t.account_id \
+                 WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false \
+                   AND a.id = ANY($2) AND a.type::text = ANY($3) \
+                   AND t.is_manual = false AND t.native_currency IS NOT NULL",
+            )
+            .bind(member_id)
+            .bind(ids)
+            .bind(&eligible_types)
+            .fetch_all(&mut *conn)
+            .await?
+        }
+        None => {
+            // Same affirmative rule as kept_by_member_sweep: Enable Banking rows (requisition
+            // id) and the allow-listed providers only.
+            let providers: Vec<String> = super::providers::COMPLETE_LEDGER_PROVIDERS
+                .iter()
+                .map(|p| p.to_string())
+                .collect();
+            let kept =
+                "AND (a.requisition_id IS NOT NULL OR a.provider = ANY($3))";
+            let query = format!(
+                "SELECT DISTINCT a.currency FROM account a \
+                 WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false \
+                   AND a.type::text = ANY($2) {kept} \
+                 UNION SELECT DISTINCT t.native_currency FROM \"transaction\" t \
+                 JOIN account a ON a.id = t.account_id \
+                 WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false \
+                   AND a.type::text = ANY($2) {kept} \
+                   AND t.is_manual = false AND t.native_currency IS NOT NULL"
+            );
+            crate::db::query_scalar(&query)
+                .bind(member_id)
+                .bind(&eligible_types)
+                .bind(&providers)
+                .fetch_all(&mut *conn)
+                .await?
+        }
+    };
+    let mut needs = PriceNeeds::default();
+    for currency in &currencies {
+        needs.currency(currency);
+    }
+    Ok(needs)
 }
 
 /// Net movement and positive/negative legs booked on one calendar day, in the walk's currency.
@@ -399,6 +589,30 @@ async fn cash(
     let Some(oldest) = daily_movement.keys().next().copied() else {
         return Ok(Vec::new());
     };
+    let anchor_walk0 = match rate {
+        Some(r) => divide(balance_as_of_eur, r, 8, HALF_UP),
+        None => balance_as_of_eur,
+    };
+    // Opening-balance guard: a stored snapshot dated before the first movement must match the
+    // implied opening balance (anchor minus every movement), or a movement missing from the
+    // ledger would silently shift every reconstructed day.
+    if let Some(pre) =
+        snapshots::find_latest_on_or_before(&mut *conn, account.id, oldest - Days::new(1), None)
+            .await?
+    {
+        let total: Decimal = daily_movement.values().map(|f| f.net).sum();
+        let implied = to_eur_pre(anchor_walk0 - total, rate);
+        if (implied - pre.balance).abs() > Decimal::new(1, 2) {
+            tracing::warn!(
+                "History reconstruction skipped account {}: its ledger does not reconcile with the snapshot of {} before the first movement (implied {}, stored {})",
+                account.id,
+                pre.date,
+                implied,
+                pre.balance
+            );
+            return Ok(Vec::new());
+        }
+    }
     let existing_snaps =
         snapshots::find_by_account_between(conn, account.id, oldest, as_of).await?;
     let mut existing: HashSet<NaiveDate> = existing_snaps.iter().map(|s| s.date).collect();
@@ -1555,6 +1769,14 @@ async fn existing_dates(
     )
 }
 
+/// Converts a walk-currency value to EUR at the anchor's rate basis.
+fn to_eur_pre(value: Decimal, rate: Option<Decimal>) -> Decimal {
+    match rate {
+        Some(r) => round8(value * r),
+        None => round8(value),
+    }
+}
+
 /// Rounds a derived EUR value to 8 places, the column's scale, so PostgreSQL and SQLite agree.
 fn round8(value: Decimal) -> Decimal {
     divide(value, Decimal::ONE, 8, HALF_UP)
@@ -1583,11 +1805,9 @@ async fn persist(
         return Ok(0);
     }
     // ON CONFLICT DO NOTHING: a concurrent sync may have written the same date first, and a plain
-    // INSERT conflict would abort the enclosing PostgreSQL transaction.
-    let mut written = 0u64;
-    for snapshot in created {
-        written += snapshots::insert_if_absent(&mut *conn, snapshot, now).await?;
-    }
+    // INSERT conflict would abort the enclosing PostgreSQL transaction; batching avoids one SQL
+    // round-trip per reconstructed day.
+    let written = snapshots::insert_if_absent_batch(&mut *conn, created, now).await?;
     tracing::info!(
         "Reconstructed {} balance snapshot(s) from the ledger (account={})",
         written,

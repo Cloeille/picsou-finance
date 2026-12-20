@@ -7,9 +7,9 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en', resolvedLanguage: 'en' } }),
 }))
 
-
 describe('RepaymentsChart', () => {
-  const quiet = [{ month: '2026-11', capital: 0, gain: 0 }, { month: '2026-12', capital: 0, gain: 0 }]
+  const bar = (month: string) => ({ month, capital: 0, gain: 0, capitalPartial: false, gainPartial: false })
+  const quiet = [bar('2026-11'), bar('2026-12')]
 
   it('says nothing was ever repaid rather than drawing empty bars', () => {
     render(<RepaymentsChart bars={quiet} lastPaidMonth={null} />)

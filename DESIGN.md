@@ -155,7 +155,7 @@ Shape, sizing and variants are defined in `frontend/src/components/ui/{button,ba
 - **Selects & Disclosures:** always Radix `Select` / `NativeSelect` and custom Phosphor `CaretDown` disclosure buttons — never OS-native `<select>` or `<details>` elements.
 - **Empty states:** framed inside a `Card` with compact `py-8` padding and no duplicate primary CTA when the page header already provides one.
 - **Progress bars:** unified `h-2 w-full rounded-full bg-muted` pill track (`Progress` default) across goals, envelopes, loans, liabilities, budget breakdown, and analysis panels. Only fixed viewport top-edge setup bars use `h-1 rounded-none`.
-- **Z-index tiers & popover containers:** `MobileBottomNav`, the phone tab bar (`z-40`) < `Dialog`/`Sheet` (`z-50`) < `DropdownMenu`/`Select` (`z-[60]`, `rounded-xl`, `collisionPadding={16}`) < `Tooltip` (`z-[70]`).
+- **Z-index tiers & popover containers:** `MobileBottomNav`, the phone tab bar (`z-40`) < `Dialog`/`Sheet` (`z-50`) < `DropdownMenu`/`Select` (`z-[60]`, `rounded-xl`, `collisionPadding={16}`) < `Tooltip` (`z-[70]`, `collisionPadding={12}`).
 
 ### Navigation
 - **Frame:** Astryx `AppShell` (`AppLayout`). From 1024 px, a full-height side menu (Astryx `SideNav`): the Picsou coin wordmark at top, Home, Accounts, Budget, Goals and Analysis, then a "Household" group (Family, Settings), and at the bottom the release card above the account row (account menu: profile switcher for admins, Sync, Administration, Sign out) and the privacy eye.
@@ -190,6 +190,12 @@ Shape, sizing and variants are defined in `frontend/src/components/ui/{button,ba
 - **Do** use only the two bundled typefaces — Libre Franklin Variable for the logo, headings and figures, Hubot Sans Variable for everything else — and build hierarchy from weight and size.
 - **Do** respect `prefers-reduced-motion` — it is enforced globally in the base stylesheet, and feature motion must work inside that net.
 - **Do** make charts distinguishable beyond hue: the Growth Green ramp steps lightness, never relying on hue alone.
+- **Do** write descriptions, hints, banners and form help text at `text-sm`. Keep `text-xs` for compact metadata: dates, counters, badges, table column headers.
+- **Do** keep icons in neutral containers neutral (`bg-muted text-foreground` or `text-muted-foreground`), never a saturated box inside a saturated card.
+- **Do** put every data `<table>` in an `overflow-x-auto` (or `overflow-auto`) wrapper, so a narrow viewport scrolls the table, not the page.
+- **Do** lay settings and management rows out as full-width cards: label on the left, compact control on the right. Save a single-field preference (cycle start day, a toggle) on selection, with no floating Save button.
+- **Do** write French copy in sentence case, with `et` instead of `&` and complete natural labels. `fr.json` is also checked for em dashes, arrows and the "IA" abbreviation.
+- **Do** keep the word "star" in the GitHub star label of every locale (`Laisser une star sur GitHub`, `Star on GitHub`, `Star auf GitHub geben`, `Dar una star en GitHub`).
 
 ### Don't:
 - **Don't** use violet gradients, neon accents, or flat-design illustrations — Picsou is not generic fintech flash.
@@ -202,5 +208,6 @@ Shape, sizing and variants are defined in `frontend/src/components/ui/{button,ba
 - **Don't** introduce a third typeface or load fonts from an external CDN. Libre Franklin for headings, logo and figures, Hubot Sans for everything else — weights and sizes carry the rest of the hierarchy.
 - **Don't** use yellow or amber UI chrome (banners, badges, alerts, cards, buttons) or bare `variant="link"` buttons.
 - **Don't** ship OS-native `<select>` popups, native `<details>` triangles, unframed full-height `EmptyState` voids, or permanent validation hints when a form is already valid.
+- **Don't** add clutter text: subtitles that repeat the card or dialog title, or filler disclaimers at the bottom of cards.
 - **Don't** enlarge card titles past 1rem. The grid of confident small labels is what makes the dashboard scannable.
 - **Don't** put Quiet Slate on critical figures. It is for supporting prose only.

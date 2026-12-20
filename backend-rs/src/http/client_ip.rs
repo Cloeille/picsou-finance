@@ -198,7 +198,7 @@ fn is_host_name(name: &str) -> bool {
     }
 }
 
-fn resolve_origin(headers: &HeaderMap) -> RequestOrigin {
+pub(crate) fn resolve_origin(headers: &HeaderMap) -> RequestOrigin {
     let proto = header(headers, "x-forwarded-proto");
     let forwarded_host = header(headers, "x-forwarded-host");
     let forwarded_port = header(headers, "x-forwarded-port");
@@ -213,10 +213,11 @@ fn resolve_origin(headers: &HeaderMap) -> RequestOrigin {
             port: port.and_then(valid_port).unwrap_or(80),
         };
     }
+    // Traefik forwards `wss` on a WebSocket upgrade where nginx and Caddy forward `https`.
     let https = proto.is_some_and(|p| {
         p.split(',')
             .map(str::trim)
-            .all(|v| v.eq_ignore_ascii_case("https"))
+            .all(|v| v.eq_ignore_ascii_case("https") || v.eq_ignore_ascii_case("wss"))
     });
     let forwarded = forwarded_host
         .map(split_host)
@@ -349,6 +350,22 @@ mod tests {
             resolve_origin(&headers).base_url(),
             "https://picsou.example"
         );
+    }
+
+    #[test]
+    fn a_websocket_forwarded_proto_maps_to_its_http_scheme() {
+        let origin = |proto: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert("host", "picsou.example".parse().unwrap());
+            headers.insert("x-forwarded-proto", proto.parse().unwrap());
+            let origin = resolve_origin(&headers);
+            (origin.scheme, origin.port)
+        };
+        assert_eq!(origin("wss"), ("https", 443));
+        assert_eq!(origin("WSS"), ("https", 443));
+        assert_eq!(origin("wss, https"), ("https", 443));
+        assert_eq!(origin("ws"), ("http", 80));
+        assert_eq!(origin("wss, http"), ("http", 80));
     }
 
     #[test]

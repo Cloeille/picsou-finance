@@ -1908,13 +1908,15 @@ platform gave no payment date), oldest first. Only months with a payment appear,
 one: a line paid ahead of a due date to come counts in the current month (the server's day). A
 scheduled instalment never counts, nor a paid one with neither date; the answer has no period
 limit (the screen filters it). `gainEur` counts interest, bonus and penalty, as `interestEur`
-does.
+does. A paid line the platform gave no capital for, or no interest, bonus nor penalty (its
+`interestEur` unknown), is never counted as 0: its month sets `capitalPartial` or `gainPartial`, and the sum counts the known parts
+only.
 
 **Response `200` — `MonthRepayment[]`:**
 ```json
 [
-  { "month": "2025-10", "capitalEur": 500.00, "gainEur": 63.00 },
-  { "month": "2025-11", "capitalEur": 400.00, "gainEur": 55.00 }
+  { "month": "2025-10", "capitalEur": 500.00, "gainEur": 63.00, "capitalPartial": false, "gainPartial": false },
+  { "month": "2025-11", "capitalEur": 400.00, "gainEur": 55.00, "capitalPartial": false, "gainPartial": false }
 ]
 ```
 
