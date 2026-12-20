@@ -16,15 +16,23 @@ import re
 from decimal import Decimal
 from typing import Any
 
-# Families whose products may become accounts; both must be readable. The other families are read only to
-# list their products as unsupported, so an unreadable one never fails the sync nor blocks closing.
-IMPORTED_FAMILIES = ("COMPTES", "EPARGNE")
-LISTED_FAMILIES = ("CREDITS", "PLACEMENTS", "ASSURANCES")
-# (family, product code) seen live (#794), kinds named as the BNP sidecar names them. Everything else, parts
-# sociales (00913) included, is listed as unsupported until a later pull request maps it.
+# Families whose products may become accounts. COMPTES and EPARGNE must be readable; PLACEMENTS is read
+# tolerantly (an unreadable answer only makes its family incomplete). The other families are read only to list
+# their products as unsupported, so an unreadable one never fails the sync nor blocks closing.
+REQUIRED_FAMILIES = ("COMPTES", "EPARGNE")
+IMPORTED_FAMILIES = (*REQUIRED_FAMILIES, "PLACEMENTS")
+LISTED_FAMILIES = ("CREDITS", "ASSURANCES")
+# (family, product code) seen live (#794), kinds named as the BNP sidecar names them. Parts sociales (00913,
+# posted in #794) are named as the BPCE sidecars name them; their family was never posted with the code: a live
+# run listed them in PLACEMENTS (#1415), EPARGNE is kept from the first fixture. Everything else is unsupported.
 PRODUCT_KINDS = {
     ("COMPTES", "00001"): "CURRENT_ACCOUNT",
     ("EPARGNE", "00371"): "LIVRET_A",
+    ("EPARGNE", "00913"): "COOPERATIVE_SHARES",
+    ("PLACEMENTS", "00913"): "COOPERATIVE_SHARES",
+    ("EPARGNE", "00009"): "CEL",
+    ("PLACEMENTS", "00011"): "PEL",
+    ("PLACEMENTS", "00026"): "COMPTE_TITRES",
 }
 FIRST_VISIT = "PREMIERE-CONNEXION"
 
@@ -66,13 +74,27 @@ def family_listed(family: str, content: bytes) -> bool:
     return isinstance(data, dict) and isinstance(data.get(family), list)
 
 
-def complete_families(listed: set[str], unsupported: list[dict]) -> list[str]:
+LISTED = "listed"  # the family answered a list, `[]` included
+EMPTY = "empty"  # an empty body or a `null` family
+UNREADABLE = "unreadable"  # another status or shape, or no answer
+
+
+def complete_families(answers: dict[str, str], unsupported: list[dict]) -> list[str]:
     """The imported families whose every account was read: the backend closes only those families' missing
-    accounts. A family must answer a list (`[]` included); a family with a mapped product listed as
-    unsupported (unreadable this time), or with an item whose product code is unreadable, is incomplete."""
+    accounts. COMPTES and EPARGNE must answer a list (`[]` included). An empty PLACEMENTS answer is a member
+    without placements (live, an empty family answers an empty body), trusted only when COMPTES listed its
+    accounts in the same read. A family with a mapped product listed as unsupported (unreadable this time), or
+    with an item whose product code is unreadable, is incomplete."""
     hidden = {u["family"] for u in unsupported
               if u["codeProduit"] is None or (u["family"], u["codeProduit"]) in PRODUCT_KINDS}
-    return [family for family in IMPORTED_FAMILIES if family in listed and family not in hidden]
+    complete = []
+    for family in IMPORTED_FAMILIES:
+        answer = answers.get(family, UNREADABLE)
+        listed = answer == LISTED or (family not in REQUIRED_FAMILIES and answer == EMPTY
+                                      and answers.get("COMPTES") == LISTED)
+        if listed and family not in hidden:
+            complete.append(family)
+    return complete
 
 
 def action_required(sequence: Any) -> str | None:

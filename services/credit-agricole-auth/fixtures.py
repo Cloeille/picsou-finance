@@ -3,8 +3,10 @@
 Shapes come from the shape-only reports in #794. Each body or field is marked:
   # LIVE            seen on a real account: login steps up to AUTHENTICATED, keys_layout, redirect_url,
                     security/user, the interstitial sequence, synthesis item keys, family-keyed answers,
-                    empty-body families, product codes 00001 and 00371, cookie names;
-  # POSTED          posted in #794 from a live run but not re-checked for this pull request (00913);
+                    empty-body families, product codes 00001 and 00371, cookie names, and the product codes
+                    posted in #794 on 2026-12-18 (00009, 00011, 00026);
+  # POSTED          posted in #794 from a live run on another account, not re-checked since: the code 00913,
+                    in PLACEMENTS as a live run on #1415 listed parts sociales (code not reported);
   # PUBLIC JS ONLY  read from the bank's public JavaScript, never seen live: af/* bodies,
                     error keys, STRUCTURE_CHOICE, STRONG_AUTHENTICATION_INITIATED,
                     NEW_DEVICE_STRONG_AUTHENTICATION_FINALIZED. The af/* URLs and their order were also seen
@@ -85,20 +87,32 @@ def keyed(family: str, items: list | None) -> bytes:
 def synthesis_bodies() -> dict[str, bytes]:
     current = synthesis_item("00001", "COMPTES", "ec-0001", None, "COMPTE DE DEPOT TEST")  # LIVE code
     livret = synthesis_item("00371", "EPARGNE", "ec-0002", None, "LIVRET A TEST", "00000000002")  # LIVE code
-    shares = synthesis_item("00913", "EPARGNE", "ec-0003", None, "PARTS SOCIALES TEST", "00000000003")  # POSTED
+    cel = synthesis_item("00009", "EPARGNE", "ec-0005", None, "CEL TEST", "00000000005")  # LIVE code
     other = synthesis_item("99991", "EPARGNE", "ec-0006", None, "EPARGNE TEST", "00000000006")  # INVENTED code
     return {
         "COMPTES": number_body("COMPTES", [current], ["1234.56"]),
-        "EPARGNE": number_body("EPARGNE", [livret, shares, other], ["10000.10", "15.25", "2500.00"]),
+        "EPARGNE": number_body("EPARGNE", [livret, cel, other], ["10000.10", "2500.00", "300.00"]),
         "CREDITS": b"",  # LIVE: an empty family can answer 200 with an empty body
-        "PLACEMENTS": number_body("PLACEMENTS", [placement()], ["8000.00"]),
+        "PLACEMENTS": number_body("PLACEMENTS", placements(), PLACEMENT_SOLDES),
         # POSTED: a non-life insurance contract comes back without a balance. INVENTED code.
         "ASSURANCES": keyed("ASSURANCES", [synthesis_item("99993", "ASSURANCES", "ec-0004", None, numero="00000000004")]),
     }
 
 
+def placements() -> list[dict]:
+    """LIVE (product codes): PEL and securities account. POSTED: parts sociales."""
+    return [
+        synthesis_item("00011", "PLACEMENTS", "ec-0007", None, "PEL TEST", "00000000007"),
+        synthesis_item("00026", "PLACEMENTS", "ec-0008", None, "COMPTE TITRES TEST", "00000000008"),
+        synthesis_item("00913", "PLACEMENTS", "ec-0003", None, "PARTS SOCIALES TEST", "00000000003"),
+    ]
+
+
+PLACEMENT_SOLDES = ["8000.00", "1520.35", "15.25"]
+
+
 def placement() -> dict:
-    return synthesis_item("99992", "PLACEMENTS", "ec-0007", None, "PLACEMENT TEST", "00000000007")  # INVENTED code
+    return synthesis_item("99992", "PLACEMENTS", "ec-0011", None, "PLACEMENT TEST", "00000000011")  # INVENTED code
 
 
 def number_body(family: str, items: list[dict], soldes: list[str]) -> bytes:
