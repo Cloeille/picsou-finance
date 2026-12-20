@@ -57,7 +57,8 @@ function Choices({ data, busy, failed, onSave }: ChoicesProps) {
     Object.fromEntries(data.accounts.map(a => [a.id, a.selected])))
   const choices = data.accounts.map(({ id }) => ({ id, selected: checked[id] ?? false }))
   // A pre-upgrade connection can opt in while keeping all of its current accounts.
-  const changed = data.revision === null || data.accounts.some(a => checked[a.id] !== a.selected)
+  const firstSave = data.revision == null
+  const changed = firstSave || data.accounts.some(a => checked[a.id] !== a.selected)
   const proposed = data.accounts.some(a => a.isNew)
 
   return (
@@ -67,7 +68,7 @@ function Choices({ data, busy, failed, onSave }: ChoicesProps) {
           {t('sync.cic.selection.title')} · {data.bank === 'CREDIT_MUTUEL' ? 'Crédit Mutuel' : 'CIC'}
         </Text>
         <ConnectorNote>{t('sync.cic.selection.hint')}</ConnectorNote>
-        {data.revision === null && <ConnectorNote>{t('sync.cic.selection.firstSave')}</ConnectorNote>}
+        {firstSave && <ConnectorNote>{t('sync.cic.selection.firstSave')}</ConnectorNote>}
         {proposed && <ConnectorNote>{t('sync.cic.selection.preview')}</ConnectorNote>}
       </div>
       <ul className="flex flex-col divide-y divide-border">

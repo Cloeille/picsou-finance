@@ -1667,7 +1667,7 @@ export type CicBank = 'CIC' | 'CREDIT_MUTUEL'
 
 export interface CicSelectionInput {
   bank: CicBank
-  revision: string | null
+  revision?: string
   accounts: { id: string; selected: boolean }[]
 }
 
@@ -1677,7 +1677,7 @@ export interface CicSelection extends CicSelectionInput {
     id: string
     selected: boolean
     name: string
-    lastFour: string | null
+    lastFour?: string
     balanceEur: number
     isNew: boolean
   }[]

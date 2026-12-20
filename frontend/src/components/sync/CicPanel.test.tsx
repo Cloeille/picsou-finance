@@ -119,13 +119,19 @@ describe('CicPanel account selection', () => {
 
   it('lets an existing connection keep every current account while opting into confirmation', async () => {
     apiGet.mockImplementation(async (url: string) => url === '/cic/selection'
-      ? { data: { ...listing, revision: null, accounts: listing.accounts.slice(0, 1) } }
+      ? { data: { bank: listing.bank, accounts: [
+        { id: 'account-7', name: 'Joint', balanceEur: 48, selected: true, isNew: false },
+      ] } }
       : { data: { ...status(false).data, canReconnect: true } })
     renderPanel()
     expect(await screen.findByRole('checkbox')).toBeChecked()
     expect(screen.getByRole('heading', { name: /Crédit Mutuel/ })).toBeInTheDocument()
+    expect(screen.getByText('sync.cic.selection.firstSave')).toBeInTheDocument()
+    expect(screen.queryByText(/••••/)).not.toBeInTheDocument()
     save()
-    await waitFor(() => expect(apiPut).toHaveBeenCalledOnce())
+    await waitFor(() => expect(apiPut).toHaveBeenCalledWith('/cic/selection', {
+      bank: listing.bank, accounts: [{ id: 'account-7', selected: true }],
+    }, { skipGlobalErrorRedirect: true }))
     expect(apiPost).not.toHaveBeenCalled()
   })
 

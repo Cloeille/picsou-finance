@@ -12,7 +12,11 @@ fn select(view: &Value, suffixes: &[&str]) -> Value {
     let accounts: Vec<_> = view["accounts"].as_array().unwrap().iter().map(|item| {
         json!({"id":item["id"], "selected":suffixes.contains(&item["lastFour"].as_str().unwrap())})
     }).collect();
-    json!({"bank":view["bank"], "revision":view["revision"], "accounts":accounts})
+    let mut payload = json!({"bank":view["bank"], "accounts":accounts});
+    if let Some(revision) = view.get("revision") {
+        payload["revision"] = revision.clone();
+    }
+    payload
 }
 
 async fn refresh(bank: &MockServer, app: &TestApp, client: &Client, accounts: Vec<Value>) {
@@ -37,6 +41,31 @@ fn current(id: &str, balance: &str) -> Value {
 async fn saved(app: &TestApp, member_id: i64) -> Vec<(i64, Decimal, bool)> {
     picsou::db::query_as("SELECT id, current_balance, hidden FROM account WHERE member_id = $1 AND deleted_at IS NULL ORDER BY id")
         .bind(member_id).fetch_all(&app.state.db).await.unwrap()
+}
+
+#[tokio::test]
+async fn the_first_selection_omits_absent_fields_and_accepts_unchanged_accounts() {
+    let bank = MockServer::start().await;
+    let app = app_with_sidecar(URL, &bank).await;
+    let (client, id) = admin(&app).await;
+    store_with_credentials(&app, id, "s").await;
+    seed_account(&app, id, "cic_0001", "Livret", "CHECKING", "CIC", false).await;
+    let before = saved(&app, id).await;
+    let view = choices(&client).await;
+    assert!(view.get("revision").is_none());
+    assert!(view.get("previewExpiresInMs").is_none());
+    let item = &view["accounts"][0];
+    assert!(item.get("lastFour").is_none());
+    assert_eq!(item["selected"], true);
+    let payload = json!({"bank":"CIC","accounts":[{"id":item["id"],"selected":true}]});
+    assert_eq!(
+        client.put(SELECTION).json(&payload).send().await.status,
+        204
+    );
+    assert!(choices(&client).await["revision"].is_string());
+    conflict(&client, &payload).await;
+    assert_eq!(saved(&app, id).await, before);
+    assert!(bank.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]

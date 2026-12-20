@@ -2749,22 +2749,23 @@ for an existing connection. Choices are separate for `CIC` and `CREDIT_MUTUEL`.
 #### `GET /api/cic/selection`
 
 Returns `200` with the current bank's selection, or `null` without a usable connection.
-The revision is `null` before opt-in. The optional `previewExpiresInMs` is the remaining
-lifetime of new proposals. A server restart discards them. Existing choices persist.
+The response omits `revision` before opt-in and `lastFour` when the account number
+cannot be safely shortened. The optional `previewExpiresInMs` is the remaining lifetime
+of new proposals. A server restart discards them. Existing choices persist.
 
 ```json
 {
   "bank": "CREDIT_MUTUEL", "revision": "example", "previewExpiresInMs": 600000,
   "accounts": [
     { "id": "account-7", "name": "Joint", "lastFour": "7801", "balanceEur": 48, "selected": true, "isNew": false },
-    { "id": "new-0", "name": "Livret A", "lastFour": null, "balanceEur": 30, "selected": false, "isNew": true }
+    { "id": "new-0", "name": "Livret A", "balanceEur": 30, "selected": false, "isNew": true }
   ]
 }
 ```
 
 #### `PUT /api/cic/selection`
 
-Return the bank, revision and every offered id once with its selection. Treat ids
+Return the bank, the revision if supplied and every offered id once with its selection. Treat ids
 as opaque and local to this listing. Saving does not contact the bank.
 
 ```json

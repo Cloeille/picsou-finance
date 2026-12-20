@@ -165,16 +165,17 @@ pub(super) async fn publish(
     Ok(())
 }
 
+#[serde_with::skip_serializing_none]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct View {
     bank: &'static str,
     revision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     preview_expires_in_ms: Option<i64>,
     accounts: Vec<Item>,
 }
 
+#[serde_with::skip_serializing_none]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Item {
