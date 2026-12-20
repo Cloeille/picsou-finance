@@ -29,7 +29,7 @@ use super::euro_info::{
     UpstreamError,
 };
 use super::{NativeSidecar, NativeSidecarError};
-use parser::{AccountsListing, Category, parse_accounts_listing};
+use parser::{AccountsFormatError, AccountsListing, Category, parse_accounts_listing};
 
 pub const DEFAULT_BASE_URL: &str = "https://www.cic.fr";
 pub const CREDIT_MUTUEL_BASE_URL: &str = "https://www.creditmutuel.fr";
@@ -156,8 +156,15 @@ impl NativeCic {
         .await
         .map_err(|_| unavailable())?
         .map_err(|error| {
-            tracing::warn!("{site} accounts rejected (code={FORMAT_CHANGED}): {error}");
-            UpstreamError::new(FORMAT_CHANGED, error.to_string()).into_sidecar_error()
+            // A bank can put a holder's name or account number in a table caption.
+            let reason = match error {
+                AccountsFormatError::UnknownCategory(_) => {
+                    "An account table has an unrecognized category".to_owned()
+                }
+                other => other.to_string(),
+            };
+            tracing::warn!("{site} accounts rejected (code={FORMAT_CHANGED}): {reason}");
+            UpstreamError::new(FORMAT_CHANGED, reason).into_sidecar_error()
         })
     }
 
@@ -191,11 +198,10 @@ impl NativeCic {
             categories_read,
         } = self.parse_listing(site, page).await?;
         if !skipped.is_empty() {
-            let bounded: Vec<String> = skipped
-                .iter()
-                .map(|c| c.chars().take(60).collect())
-                .collect();
-            tracing::info!("{site}: skipped out-of-scope categories {:?}", bounded);
+            tracing::info!(
+                count = skipped.len(),
+                "{site}: skipped out-of-scope categories"
+            );
         }
         if parsed.is_empty() {
             return Err(UpstreamError::new(

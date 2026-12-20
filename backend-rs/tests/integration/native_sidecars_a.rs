@@ -2187,6 +2187,61 @@ impl Respond for CicResponder {
 }
 
 #[tokio::test]
+async fn cic_diagnostics_never_log_skipped_or_rejected_bank_captions() {
+    #[derive(Clone, Default)]
+    struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Logs {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let bank = MockServer::start().await;
+    let sidecar = NativeCic::with_site(cic::default_site(bank.uri().parse().unwrap()));
+    let session = json!({"cookies":[{"name":"IdSes","value":"live","domain":"127.0.0.1"}]});
+    let body = json!({"sessionState":session.to_string()});
+    let logs = Logs::default();
+    let writer = logs.clone();
+    let _serial = crate::LOG_CAPTURE.lock().await;
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    for (caption, row) in [
+        ("private-skipped", "<tr><td>Offre</td></tr>"),
+        ("private-rejected", "<tr><td>1,00 EUR</td></tr>"),
+    ] {
+        bank.reset().await;
+        let table = cic_accounts_table(caption, row);
+        let page = cic_accounts_page().replace("</body>", &format!("{table}</body>"));
+        Mock::given(method("GET"))
+            .and(path(cic::ACCOUNTS_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_string(page))
+            .mount(&bank)
+            .await;
+        let result = sidecar
+            .call(Method::POST, "/accounts/listing", body.clone())
+            .await;
+        if caption == "private-skipped" {
+            assert_eq!(result.unwrap()["accounts"].as_array().unwrap().len(), 4);
+        } else {
+            assert_eq!(result.unwrap_err().detail, "UPSTREAM_FORMAT_CHANGED");
+        }
+    }
+    let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(text.contains("skipped") && text.contains("UPSTREAM_FORMAT_CHANGED"));
+    assert!(!text.contains("private-skipped"));
+    assert!(!text.contains("private-rejected"));
+}
+
+#[tokio::test]
 async fn cic_mobile_confirmation_authority_notice_poll_errors_and_remembered_device() {
     let bank = MockServer::start().await;
     let fake = Arc::new(CicFakeBank {

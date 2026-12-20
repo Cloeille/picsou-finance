@@ -34,7 +34,7 @@ pub struct AccountsListing {
     pub categories_read: Vec<Category>,
 }
 
-/// Errors may contain a bounded category name, never a row, holder, account number or balance.
+/// A bounded category name still contains bank-provided text. Keep it out of diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AccountsFormatError {
     #[error("Unreadable account balance")]

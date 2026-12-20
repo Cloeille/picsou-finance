@@ -1,6 +1,6 @@
 # Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-20
 
 ## Context
 
@@ -65,10 +65,9 @@ confirmation. Employee savings (`cmes-auth`) has a separate session and still us
   or a new `td` or `th` implicitly closes it. Empty balance cells remain
   account markers in supported
   tables and unrecognized table or row blocks, preserving strict completeness checks.
-  An unnamed or unrecognized table with a balance fails the whole page. Its error names the
-  normalized category, truncated to 60 characters. Skipped-category log entries use the same
-  60-character limit. Product titles are omitted because they
-  can contain holder names and balances that must stay out of logs. Balance
+  An unnamed or unrecognized table with a balance fails the whole page. Diagnostics report
+  a fixed reason for an unknown category and only a count for skipped categories. Captions
+  and product titles can contain holder names, account numbers or balances. Balance
   detection collects element class tokens, balance-element text, and text with and without
   titles in one HTML parse per fragment. Unknown rows also fail on visible French decimal
   amounts (a comma and two decimal digits) or a numeric amount followed by the whole currency
