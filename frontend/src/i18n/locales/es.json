@@ -298,7 +298,7 @@
     "priceLive": "Precio en directo",
     "priceStale": "Precio actualizado {{time}}",
     "priceAsOf": "Precio del {{date}} — el proveedor de precios no respondió",
-    "syncStale": "Sincronizado {{time}}",
+    "syncedSince": "Sincronizado {{time}}",
     "syncStaleTooltip": "Esta cuenta no se ha sincronizado recientemente. Inicia una sincronización o vuelve a conectar el proveedor.",
     "manual": "Manual",
     "takeOverHint": "Márcalo para llevar esta cuenta a mano cuando el banco ya no la actualiza. El último saldo importado pasa a ser el punto de partida y las transacciones que añadas después se suman a él. La sincronización ya no modificará esta cuenta.",

@@ -1,6 +1,6 @@
 # Feature: Accounts Overview (type tabs, summary card, grouped list)
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-20 (connected accounts show their sync line again, #1421)
 
 ## Context
 
@@ -42,7 +42,7 @@ column, it left the second one empty.
 | Name | `name`, wrapping instead of being cut, then a "Your share: 50 %" badge below 100 % and a "Closed" badge for a settled peer loan | same |
 | Subtitle | type (only in a group that mixes several), bank (left out when the name already contains it): two words at most, so the bridge behind a bank is left to the account's page | property kind and city, joined by ` · ` |
 | Amount | `listedAmount`: the member's share, a debt read positive under "Debts" | same |
-| Warning | only when the sync is `stale` or `old`, and only on a connected account | only when the valuation is `stale` or `old` |
+| Age | on a connected account, always: "Synced 3 hours ago" in muted ink, a `Warning` glyph once `stale` or `old` | only when the valuation is `stale` or `old` |
 
 A `LOAN` row adds what was borrowed under its subtitle, in whole euros, so how far along the
 loan is reads beside what is left. A `PEER_LOAN` row adds how much is repaid ("43 % repaid"),
@@ -54,9 +54,12 @@ own currency, and count nowhere in the group's total, since the parent's balance
 
 **Colour is not the signal.** The cards used to print every sync date in green, which said
 nothing until it went wrong; a group of categories told apart by hue said nothing to a
-colour-blind reader. The mark is neutral, the row shows no date while the figure is fresh, and
-a stale one gets a `Warning` glyph and a sentence ("Synced 9 days ago"). Red
-(`FRESHNESS_TEXT_CLASS.old`) is kept for that failure; a debt being repaid is never red.
+colour-blind reader. The mark is neutral. A connected account says when it last synced in muted
+ink beside an `ArrowsClockwise` glyph; a stale one swaps it for a `Warning` glyph in body ink
+("Synced 3 days ago"), red (`FRESHNESS_TEXT_CLASS.old`) past a week. 1.3.14 showed no line while
+the sync was fresh, so a healthy connected account read like a balance typed by hand and members
+could not tell which accounts sync (#1421). A manual account has no line: it has no session to
+lose. A debt being repaid is never red.
 
 The warning has no tooltip: the whole row is a link, and a tab stop inside a link is a second,
 nested control. The account's page, one click away, has the reconnect button.
@@ -67,8 +70,8 @@ cadences** — a scale that cries wolf is one users learn to ignore:
 
 | Level | `lastSyncedAt` (daily jobs) | `lastValuedAt` (monthly job) | Row |
 |---|---|---|---|
-| `fresh` | < 24 h | < 35 d | nothing |
-| `recent` | < 48 h | < 60 d | nothing |
+| `fresh` | < 24 h | < 35 d | sync: muted line; valuation: nothing |
+| `recent` | < 48 h | < 60 d | sync: muted line; valuation: nothing |
 | `stale` | < 7 d | < 90 d | warning, body ink |
 | `old` | beyond | beyond | warning, red |
 

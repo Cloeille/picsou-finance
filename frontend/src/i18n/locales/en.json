@@ -281,7 +281,7 @@
     "unrealisedLoss": "Unrealised loss",
     "unrealisedGainHelpLabel": "What is an unrealised gain?",
     "unrealisedGainHelp": "How much more your investments are worth than what you paid into them, since the start. It is only yours once you sell.",
-    "syncStale": "Synced {{time}}",
+    "syncedSince": "Synced {{time}}",
     "syncStaleTooltip": "This account has not synced recently. Run a sync or reconnect the provider.",
     "holdings": "Holdings",
     "transactions": "Transactions",
