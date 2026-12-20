@@ -1949,12 +1949,16 @@
       "disconnectConfirm": "Remove the stored Interactive Brokers connection?",
       "connected": "Connected",
       "statusError": "Last sync failed",
+      "statusTokenRefused": "Token expired or revoked",
+      "replaceTokenHint": "Interactive Brokers refused the stored Flex token: it has expired or was revoked. Generate a new one in Client Portal (Flex Web Service Configuration), then paste it here with the Flex Query ID to resume syncing.",
+      "replaceToken": "Replace the token",
       "lastSync": "Last sync",
       "neverSynced": "Never synced",
       "syncedToast": "Interactive Brokers synced: {{count}} account(s)",
       "errors": {
         "connectFailed": "Could not save the connection. Check the token and query id.",
         "syncFailed": "Interactive Brokers sync failed. Check your token or try again.",
+        "tokenRefused": "Interactive Brokers refused the Flex token: it has expired or was revoked. Generate a new one in Client Portal and paste it on this tab.",
         "disconnectFailed": "Could not remove the connection. Please try again."
       },
       "guide": {

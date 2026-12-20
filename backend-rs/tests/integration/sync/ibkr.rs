@@ -525,12 +525,65 @@ async fn an_expired_token_surfaces_ibkr_message_and_needs_reauth() {
         body["detail"],
         json!("Interactive Brokers: Token has expired. (code 1012)")
     );
-    assert_eq!(f.status().await["status"], json!("ERROR"));
+    // The code every connector gives a session only a new login clears.
+    assert_eq!(body["code"], json!("SESSION_EXPIRED"));
+    assert_eq!(f.status().await["status"], json!("REAUTH_REQUIRED"));
 
     let result = ibkr::resync_reporting(&f.app.state, f.member_id).await;
     assert_eq!(result.source, "ibkr");
     assert_eq!(result.status, SyncStatus::NeedsReauth);
     assert_eq!(result.message, "Reauthentication required");
+    assert_eq!(f.status().await["status"], json!("REAUTH_REQUIRED"));
+
+    // A new token clears it.
+    f.connect().await;
+    assert_eq!(f.status().await["status"], json!("CONNECTED"));
+}
+
+#[tokio::test]
+async fn a_token_pasted_while_the_old_one_is_refused_stays_connected() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    Mock::given(method("GET"))
+        .and(path("/SendRequest"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(
+                    "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1012</ErrorCode>\
+                     <ErrorMessage>Token has expired.</ErrorMessage></FlexStatementResponse>",
+                )
+                .set_delay(std::time::Duration::from_millis(800)),
+        )
+        .mount(&f.server)
+        .await;
+    // The sync is waiting on IBKR with the old token when the member pastes a new one.
+    let (sync, ()) = tokio::join!(f.sync(), async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        f.connect().await;
+    });
+    assert_eq!(sync.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(sync.1["code"], json!("SESSION_EXPIRED"));
+    assert_eq!(f.status().await["status"], json!("CONNECTED"));
+}
+
+#[tokio::test]
+async fn another_flex_refusal_is_an_uncoded_error() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    Mock::given(method("GET"))
+        .and(path("/SendRequest"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1014</ErrorCode>\
+             <ErrorMessage>Query is invalid.</ErrorMessage></FlexStatementResponse>",
+        ))
+        .mount(&f.server)
+        .await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.get("code").is_none(), "{body}");
+    assert_eq!(f.status().await["status"], json!("ERROR"));
+    let result = ibkr::resync_reporting(&f.app.state, f.member_id).await;
+    assert_eq!(result.status, SyncStatus::Failed);
 }
 
 #[tokio::test]
@@ -641,6 +694,8 @@ async fn a_statement_error_on_get_statement_is_reported() {
         body["detail"],
         json!("Interactive Brokers: Token is invalid. (code 1015)")
     );
+    assert_eq!(body["code"], json!("SESSION_EXPIRED"));
+    assert_eq!(f.status().await["status"], json!("REAUTH_REQUIRED"));
 }
 
 #[tokio::test]

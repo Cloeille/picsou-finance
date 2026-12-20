@@ -1118,13 +1118,8 @@ impl SourceSyncResult {
                 code == Some("SESSION_EXPIRED")
                     || (code.is_none() && message == Some("SESSION_EXPIRED"))
             }
-            "ibkr" => {
-                code.is_none()
-                    && (ends_with_provider_code(message, "1012")
-                        || ends_with_provider_code(message, "1015"))
-            }
             "louve" => matches!(code, Some("SESSION_EXPIRED" | "INVALID_SESSION_STATE")),
-            "simplefin" | "wise" => code == Some("SESSION_EXPIRED"),
+            "ibkr" | "simplefin" | "wise" => code == Some("SESSION_EXPIRED"),
             _ => SidecarBank::from_source(source).is_some_and(|bank| {
                 bank.parse(code)
                     .is_some_and(|error| bank.needs_reauth(error))
@@ -1141,8 +1136,4 @@ impl SourceSyncResult {
             message: message.to_owned(),
         }
     }
-}
-
-fn ends_with_provider_code(message: Option<&str>, code: &str) -> bool {
-    message.is_some_and(|m| m.ends_with(&format!("(code {code})")))
 }

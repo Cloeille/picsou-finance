@@ -529,6 +529,8 @@ export function useConnectIbkr() {
 export function useSyncIbkr() {
   return useInvalidatingMutation({
     mutationFn: ibkrApi.sync,
+    // A failed sync stores ERROR or REAUTH_REQUIRED on the connection: refresh either way.
+    when: 'settled',
     invalidates: [syncKeys.ibkr(), ...ACCOUNT_VIEWS],
   })
 }

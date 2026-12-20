@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use super::connection::{self, IbkrConnection};
 use super::flex::{self, IbkrAccountData, IbkrPosition, IbkrTrade};
 use super::response::IbkrConnectionStatusResponse;
-use super::{SOURCE, masked_account, sync_error, sync_error_message};
+use super::{SESSION_EXPIRED, SOURCE, masked_account, sync_error, sync_error_message};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
@@ -147,7 +147,9 @@ pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncRes
         Ok(false) => result(SyncStatus::SkippedNotConnected, "No connection"),
         Ok(true) => result(SyncStatus::Synced, ""),
         Err(error) => match sync_error_message(&error) {
-            Some(message) => SourceSyncResult::from_sync_exception(SOURCE, None, Some(message)),
+            Some((code, message)) => {
+                SourceSyncResult::from_sync_exception(SOURCE, code, Some(message))
+            }
             None => {
                 tracing::error!(
                     "IBKR scheduled sync failed unexpectedly for member {member_id}: {error}"
@@ -166,8 +168,8 @@ fn result(status: SyncStatus, message: &str) -> SourceSyncResult {
     }
 }
 
-/// Any failure leaves the connection in ERROR, written outside the sync's (rolled back)
-/// transaction, as IbkrStatusWriter's REQUIRES_NEW does.
+/// Any failure leaves the connection in ERROR, or REAUTH_REQUIRED when IBKR refused the token,
+/// written outside the sync's (rolled back) transaction, as IbkrStatusWriter's REQUIRES_NEW does.
 async fn sync_with_connection(
     state: &AppState,
     connection: &IbkrConnection,
@@ -176,19 +178,24 @@ async fn sync_with_connection(
     match do_sync(state, connection, member_id).await {
         Ok(responses) => Ok(responses),
         Err(error) => {
+            let status = match sync_error_message(&error) {
+                Some((Some(SESSION_EXPIRED), _)) => connection::STATUS_REAUTH_REQUIRED,
+                _ => connection::STATUS_ERROR,
+            };
             tracing::error!(
-                "IBKR sync failed for connection {}, marking ERROR status: {error}",
+                "IBKR sync failed for connection {}, marking {status} status: {error}",
                 connection.id
             );
-            match connection::mark_error(&state.db, connection.id, state.clock.now()).await {
+            let now = state.clock.now();
+            let generation = connection.credentials_generation;
+            match connection::mark_error(&state.db, connection.id, generation, status, now).await {
                 Ok(true) => {}
-                Ok(false) => tracing::error!(
-                    "Cannot mark IBKR connection {} as ERROR: row not found (connection deleted \
-                     mid-sync?), the user will not see an error status",
+                Ok(false) => tracing::warn!(
+                    "IBKR connection {} not marked {status}: deleted or reconnected mid-sync",
                     connection.id
                 ),
                 Err(write) => tracing::error!(
-                    "Cannot mark IBKR connection {} as ERROR: {write}",
+                    "Cannot mark IBKR connection {} as {status}: {write}",
                     connection.id
                 ),
             }

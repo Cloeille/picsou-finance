@@ -1949,12 +1949,16 @@
       "disconnectConfirm": "Supprimer la connexion Interactive Brokers enregistrée ?",
       "connected": "Connecté",
       "statusError": "Échec de la dernière synchronisation",
+      "statusTokenRefused": "Jeton expiré ou révoqué",
+      "replaceTokenHint": "Interactive Brokers a refusé le jeton Flex enregistré : il a expiré ou a été révoqué. Générez-en un nouveau dans Client Portal (Flex Web Service Configuration), puis collez-le ici avec l'identifiant de la Flex Query pour reprendre la synchronisation.",
+      "replaceToken": "Remplacer le jeton",
       "lastSync": "Dernière synchronisation",
       "neverSynced": "Jamais synchronisé",
       "syncedToast": "Interactive Brokers synchronisé : {{count}} compte(s)",
       "errors": {
         "connectFailed": "Impossible d'enregistrer la connexion. Vérifiez le jeton et l'ID de requête.",
         "syncFailed": "Échec de la synchronisation Interactive Brokers. Vérifiez votre jeton ou réessayez.",
+        "tokenRefused": "Interactive Brokers a refusé le jeton Flex : il a expiré ou a été révoqué. Générez-en un nouveau dans Client Portal et collez-le dans cet onglet.",
         "disconnectFailed": "Impossible de supprimer la connexion. Réessayez."
       },
       "guide": {

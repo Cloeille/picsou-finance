@@ -29,7 +29,8 @@ trusted for EUR valuation.
 - `backend-rs/src/sync/ibkr/` — `/api/ibkr/connect|status|sync|connection`
 - `backend-rs/src/sync/ibkr/` — connect/status/sync + position→holding mapping
   (lives in `com.picsou.service` with the other broker sync services)
-- `backend-rs/src/sync/ibkr/mod.rs` — persists the `ERROR` status in its own
+- `backend-rs/src/sync/ibkr/service.rs` (`sync_with_connection`) and `connection.rs`
+  (`mark_error`) — persist the `ERROR` (or `REAUTH_REQUIRED`) status in their own
   `REQUIRES_NEW` transaction so it survives the sync transaction's rollback
 - `backend-rs/src/sync/ibkr/` — Flex Web Service HTTP + XML parsing; nests `IbkrPosition` / `IbkrAccountData`
 - `backend-rs/src/sync/ibkr/connection.rs`, `backend-rs/src/sync/ibkr/connection.rs` — encrypted token + query id
@@ -227,12 +228,22 @@ See the [ADR](../decisions/2026-07-19-ibkr-flex-web-service.md) for the full API
 - **Async statement generation.** `GetStatement` can answer "still generating" (IBKR error
   code 1019); the client polls with backoff (matched on code *and* message text so a code
   change does not turn a transient wait into a hard failure).
-- **Token expiry.** Flex tokens live 6h–1y. On failure the connection status flips to
-  `ERROR`; the user regenerates the token and reconnects. `IbkrSyncService` is
+- **Token expiry.** Flex tokens live 6h–1y. IBKR answers an expired token with error code
+  1012 ("Token has expired.") and a revoked or unknown one with 1015 ("Token is invalid.").
+  Both fail the sync with the `SESSION_EXPIRED` code the other connectors use for a session
+  only a new login clears, and flip the connection to `REAUTH_REQUIRED`: the member-wide sync
+  reports `NeedsReauth`, the Sync All row says to reconnect and opens the IBKR tab, and the tab
+  shows "Token expired or revoked" with the form to paste a new token and query id
+  (`/api/ibkr/connect` sets the status back to `CONNECTED`). Any other failure flips it to
+  `ERROR`, with IBKR's message and code as the detail. The failure status is written only while
+  the connection keeps the credentials generation the sync started with, so a token pasted
+  during a failing sync stays `CONNECTED`. Only the positions request flips the status: a
+  token refused during the background trade-history import is logged and the history stops,
+  and the next sync reports it. `IbkrSyncService` is
   `@Transactional`, so a plain save-then-rethrow in the catch block would be rolled back
   on the manual sync path (the exception marks the transaction rollback-only before it
   reaches the controller) — `IbkrStatusWriter.markError` runs in its own `REQUIRES_NEW`
-  transaction instead, so the `ERROR` status commits independently of the outer
+  transaction instead, so the `ERROR` / `REAUTH_REQUIRED` status commits independently of the outer
   rollback on both the manual and scheduled paths.
 - **`GetStatement` `q` parameter.** Uses the **reference code** returned by `SendRequest`
   (not the query id). Confirmed against a live statement on 2026-07-21.
@@ -264,5 +275,6 @@ See the [ADR](../decisions/2026-07-19-ibkr-flex-web-service.md) for the full API
   live EUR valuation resolved via Yahoo, the daily `balance_snapshot` row was written,
   and an immediate re-sync was idempotent (same account row, still one holding, no
   duplicate snapshot thanks to the `(account_id, date)` unique constraint). Not yet
-  observed live: the 1019 "still generating" poll path and token-expiry `ERROR`
-  handling (fixture-tested only).
+  observed live: the 1019 "still generating" poll path (fixture-tested only). Token
+  expiry (1012) was seen in production on 2026-12-20, before it was mapped to
+  `REAUTH_REQUIRED`.
