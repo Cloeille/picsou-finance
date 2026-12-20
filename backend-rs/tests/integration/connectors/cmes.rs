@@ -1455,3 +1455,33 @@ async fn a_session_without_credentials_is_read_from_no_site() {
     );
     assert!(sidecar.received_requests().await.unwrap().is_empty());
 }
+
+/// Credentials that do not decrypt to JSON tell neither CIC nor Crédit Mutuel: the session's
+/// state is sent to no site.
+#[tokio::test]
+async fn unreadable_credentials_are_read_from_no_site() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let state = app.state.crypto.encrypt("state-1").unwrap();
+    let credentials = app.state.crypto.encrypt("not json").unwrap();
+    picsou::db::query(
+        "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials, \
+         last_validated_at, is_active, sync_status) VALUES ('CMES', $1, $2, $3, now(), true, 'IDLE')",
+    )
+    .bind(member_id)
+    .bind(state)
+    .bind(credentials)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    assert_eq!(client.post("/api/cmes/sync").send().await.status, 202);
+    settle(&app).await;
+
+    assert_eq!(
+        client.get("/api/cmes/status").send().await.json()["lastSyncError"],
+        "SESSION_EXPIRED"
+    );
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
+}

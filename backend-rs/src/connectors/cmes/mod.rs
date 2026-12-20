@@ -107,16 +107,14 @@ impl Site {
     }
 
     /// The site of a stored session, read from its credentials: Crédit Mutuel without any, as
-    /// before CIC. None when they name a site this version does not know.
+    /// before CIC. None when they cannot be read or name a site this version does not know: a
+    /// session's state is never used before its site is known.
     fn of_session(state: &AppState, session: &SidecarSession) -> Option<Self> {
-        let plain = session
-            .encrypted_credentials
-            .as_deref()
-            .and_then(|encrypted| state.crypto.decrypt(encrypted).ok());
-        match plain.and_then(|plain| serde_json::from_str::<Value>(&plain).ok()) {
-            Some(node) => Self::of_stored(&node),
-            None => Some(Self::CreditMutuel),
-        }
+        let Some(encrypted) = session.encrypted_credentials.as_deref() else {
+            return Some(Self::CreditMutuel);
+        };
+        let plain = state.crypto.decrypt(encrypted).ok()?;
+        Self::of_stored(&serde_json::from_str::<Value>(&plain).ok()?)
     }
 
     /// The site of stored credentials: CIC's sit under `cic`, Crédit Mutuel's at the top. A
