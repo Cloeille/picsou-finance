@@ -191,6 +191,8 @@ describe('CrowdfundingLoansSection', () => {
     const total = screen.getByTestId('finished-total')
     expect(total).not.toHaveTextContent('-')
     expect(total.className).not.toContain(NEGATIVE_AMOUNT_CLASS.split(' ')[0])
+    // Neither a gain nor a loss: no arrow.
+    expect(total.querySelector('svg')).toBeNull()
   })
 
   it('renders nothing without loans', () => {
