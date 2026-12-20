@@ -703,11 +703,13 @@ proves it:
 - **Enable Banking** (identified by the requisition id, never by the institution name in
   `provider`): bank-sync.md:28 — the first attach pulls the maximum available window (≈90 days)
   of booked rows, so the walk-back from today's balance is exact within that window. The first
-  connection and the scheduled cycle both reconstruct it the same way; days before the window
-  are never invented. Covered by the once-per-cycle member sweep (`member_sync::after_import`).
+  connection (callback, replayed callback, manual retry) and the scheduled cycle all reconstruct it
+  the same way; days before the window are never invented. Covered by the once-per-cycle member
+  sweep (`member_sync::after_import`).
 - **Revolut**: revolut-sidecar.md:96 — the bounded 90-day window is fetched for every real
   pocket; non-EUR pockets import no transactions at all, so their ledger is empty and nothing
-  is drawn for them. Covered by the member-wide sweep.
+  is drawn for them. Covered by the member-wide sweep, and right after a first import is
+  confirmed.
 - **BoursoBank** (`bourso_` prefix, per-job sweep): bourso-bank.md:34,59-60 — 90 days of
   transactions per account from its own `/mouvements` page; aggregated third-party accounts are
   excluded entirely, so they have no account row and no ledger to walk.
