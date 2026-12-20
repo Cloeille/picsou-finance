@@ -196,7 +196,7 @@
 | Docker deployment and migration-safe releases | 2026-12-14 | [docker-deployment.md](./features/docker-deployment.md) |
 | Production release backup, preflight, migration and rollback | 2026-10-08 | [release-deployment.md](./features/release-deployment.md) |
 | Kubernetes deployment (Helm chart) | 2026-11-30 | [helm-chart.md](./features/helm-chart.md) |
-| Navigation and web app installation | 2026-12-15 | [sidebar-navigation.md](./features/sidebar-navigation.md) |
+| Navigation and web app installation | 2026-12-20 | [sidebar-navigation.md](./features/sidebar-navigation.md) |
 | UI control shape (shadcn theme radius) | 2026-08-10 | [ui-control-shape-system.md](./features/ui-control-shape-system.md) |
 | Privacy mode (hiding amounts for demos) | 2026-12-16 | [privacy-mode.md](./features/privacy-mode.md) |
 | Multi-account family system | 2026-12-16 | [multi-account-family.md](./features/multi-account-family.md) |
