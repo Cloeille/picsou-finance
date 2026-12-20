@@ -583,6 +583,33 @@ async fn a_refusal_of_replaced_credentials_keeps_the_new_ones() {
 }
 
 #[tokio::test]
+async fn a_401_after_the_password_step_keeps_the_session() {
+    // Only the sign-in POST judges the password. A 401 on the second factor (or the session
+    // touch, or the tokens) is about Clerk's sign-in or session: the credentials stay stored.
+    let f = Finary::start().await;
+    f.connect().await;
+    f.server.reset().await;
+    f.clerk("needs_second_factor").await;
+    Mock::given(method("POST"))
+        .and(path("/v1/client/sign_ins/sia_1/attempt_second_factor"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({})))
+        .mount(&f.server)
+        .await;
+    let r = f
+        .admin
+        .post("/api/finary/api-sync/preview?totp=123456")
+        .send()
+        .await;
+    assert_eq!(r.status, 422, "{}", r.text());
+    assert_eq!(r.json()["detail"], INVALID);
+    assert_eq!(
+        f.admin.get("/api/finary/status").send().await.json()["connected"],
+        true,
+        "a refused second factor does not forget the password"
+    );
+}
+
+#[tokio::test]
 async fn a_failed_sync_for_another_reason_keeps_the_session() {
     let f = Finary::start().await;
     f.connect().await;
