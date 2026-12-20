@@ -121,7 +121,10 @@ async fn a_line_asked_by_its_isin_follows_the_alias_of_its_ticker() {
     )
     .await;
     alias(&app, alice, "AIPRIME", ORDINARY).await;
+    // An alias keyed on the ISIN string loses to the line's own: the one that values the line.
+    alias(&app, alice, LOYALTY, "PSY").await;
     priced(&app, ORDINARY, &[("2026-01-14", "182")]).await;
+    priced(&app, "PSY", &[("2026-01-14", "7")]).await;
 
     let history = get_json(
         &client,
@@ -212,4 +215,21 @@ async fn a_line_without_an_hourly_series_draws_the_one_it_follows() {
     // A line without an alias still has no series.
     let none = get_json(&client, "/api/prices/OTHER/intraday").await;
     assert_eq!(none, json!([]));
+    // A priced line whose market is closed stays empty: another market's day is not its own.
+    holding(&app, cto, "PRICED", "1", None).await;
+    alias(&app, alice, "PRICED", "GOLD:NAPOLEON-20F").await;
+    priced(&app, "PRICED", &[("2026-01-14", "12")]).await;
+    let closed = get_json(
+        &client,
+        &format!("/api/prices/PRICED/intraday?accountId={cto}"),
+    )
+    .await;
+    assert_eq!(closed, json!([]));
+    // The account is checked whatever the series: a stranger gets a 404.
+    let (_, carol) = signed_in(&app, "carol").await;
+    let stranger = carol
+        .get(&format!("/api/prices/OTHER/intraday?accountId={cto}"))
+        .send()
+        .await;
+    assert_eq!(stranger.status, 404);
 }

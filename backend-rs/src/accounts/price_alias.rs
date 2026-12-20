@@ -67,7 +67,8 @@ pub async fn all_targets<'e>(db: impl DbExec<'e>) -> sqlx::Result<Vec<String>> {
 /// what the chart asks for (the line's ISIN, else its ticker). With an account, the alias is its
 /// owner's (the one that values the account) and is only read for a line the account holds, by
 /// ticker or ISIN, so a co-owner cannot probe the owner's other aliases; the line's ticker then
-/// resolves an alias keyed on it when the chart asks by ISIN. Without one, the caller's own.
+/// resolves an alias keyed on it when the chart asks by ISIN, first, as valuation and the
+/// reconstruction key aliases on the line's ticker. Without one, the caller's own.
 pub async fn followed_for_chart(
     conn: &mut db::DbHandle<'_>,
     member_id: i64,
@@ -91,11 +92,10 @@ pub async fn followed_for_chart(
         return Ok(None);
     }
     let aliases = aliases_of(&mut *conn, account.member_id).await?;
-    Ok(aliases.get(&upper).cloned().or_else(|| {
-        tickers
-            .iter()
-            .find_map(|ticker| aliases.get(ticker).cloned())
-    }))
+    Ok(tickers
+        .iter()
+        .find_map(|ticker| aliases.get(ticker).cloned())
+        .or_else(|| aliases.get(&upper).cloned()))
 }
 
 async fn find<'e>(

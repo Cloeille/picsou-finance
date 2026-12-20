@@ -263,7 +263,7 @@ async fn price_history_of(
         to.checked_add_months(Months::new(months.unsigned_abs()))
     }
     .unwrap_or(to);
-    let key = ticker.to_uppercase();
+    let key = crate::ledger::sync_values::java_trim(&ticker).to_uppercase();
     let mut conn = state.db.pool_handle();
     let followed = crate::accounts::price_alias::followed_for_chart(
         &mut conn,
@@ -303,9 +303,10 @@ async fn price_history_of(
     ))
 }
 
-/// The provider's hourly prices of one ticker over the last 24 hours. A line without a series of
-/// its own that follows another instrument's price (#1034) draws the target's, each point
-/// carrying `followed`; `accountId` as for the daily history.
+/// The provider's hourly prices of one ticker over the last 24 hours. A line with no hourly
+/// series of its own (an ISIN, or a ticker no provider has ever priced) that follows another
+/// instrument's price (#1034) draws the target's, each point carrying `followed`; a priced line
+/// whose market is closed stays empty. `accountId` as for the daily history.
 async fn intraday(
     State(state): State<AppState>,
     auth: Auth,
@@ -313,25 +314,31 @@ async fn intraday(
     query: Query,
 ) -> AppResult<axum::Json<Vec<Value>>> {
     let account_id: Option<i64> = params::optional(&query, "accountId")?;
+    let key = crate::ledger::sync_values::java_trim(&ticker).to_uppercase();
+    // Resolved first, whatever the series: the account check must not depend on the market.
+    let mut conn = state.db.pool_handle();
+    let followed = crate::accounts::price_alias::followed_for_chart(
+        &mut conn,
+        auth.member_id,
+        &key,
+        account_id,
+    )
+    .await?;
+    let followed = match followed {
+        Some(target)
+            if has_no_hourly_series(&key)
+                || crate::ledger::prices::priced_tickers(&mut conn, std::slice::from_ref(&key))
+                    .await?
+                    .is_empty() =>
+        {
+            Some(target)
+        }
+        _ => None,
+    };
+    drop(conn);
     let to = state.clock.local_now();
     let from = to - chrono::Duration::hours(24);
-    let own = hourly(&state, &ticker, from, to).await;
-    let (series, followed) = if own.is_empty() {
-        let mut conn = state.db.pool_handle();
-        match crate::accounts::price_alias::followed_for_chart(
-            &mut conn,
-            auth.member_id,
-            &ticker,
-            account_id,
-        )
-        .await?
-        {
-            Some(target) => (hourly(&state, &target, from, to).await, Some(target)),
-            None => (own, None),
-        }
-    } else {
-        (own, None)
-    };
+    let series = hourly(&state, followed.as_deref().unwrap_or(&key), from, to).await;
     Ok(axum::Json(
         series
             .into_iter()
@@ -347,17 +354,20 @@ async fn intraday(
     ))
 }
 
-/// One instrument's hourly EUR prices; none for an ISIN, which has no hourly series (#702):
-/// asking Yahoo would treat it as a ticker.
+/// An ISIN has no hourly series (#702): asking Yahoo would treat it as a ticker.
+fn has_no_hourly_series(instrument: &str) -> bool {
+    crate::ledger::instrument::normalize_isin(instrument)
+        .is_some_and(|isin| !isin.starts_with("XF000"))
+}
+
+/// One instrument's hourly EUR prices; none for an ISIN.
 async fn hourly(
     state: &AppState,
     instrument: &str,
     from: chrono::NaiveDateTime,
     to: chrono::NaiveDateTime,
 ) -> Vec<(chrono::NaiveDateTime, Decimal)> {
-    if crate::ledger::instrument::normalize_isin(instrument)
-        .is_some_and(|isin| !isin.starts_with("XF000"))
-    {
+    if has_no_hourly_series(instrument) {
         return Vec::new();
     }
     state
