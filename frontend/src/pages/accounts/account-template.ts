@@ -10,13 +10,16 @@ import type { AccountType, Transaction } from '@/types/api'
 export type AccountTemplate = 'cash' | 'investment' | 'property' | 'scpi' | 'loan' | 'card' | 'peerLoan'
 
 export function accountTemplate(type: AccountType): AccountTemplate {
+  // Every account read through its lines, crowdfunding included: a crowdfunding account holds
+  // loans or contracts valued against what was invested, and its money moves in a wallet of its
+  // own, not on it.
   if (HOLDING_ACCOUNT_TYPES.includes(type)) return 'investment'
   if (type === 'REAL_ESTATE') return 'property'
   if (type === 'SCPI') return 'scpi'
   if (type === 'LOAN') return 'loan'
   if (type === 'CREDIT_CARD') return 'card'
   if (type === 'PEER_LOAN') return 'peerLoan'
-  // Current accounts, livrets, crowdfunding and "other": a balance and what moves it.
+  // Current accounts, livrets and "other": a balance and what moves it.
   return 'cash'
 }
 

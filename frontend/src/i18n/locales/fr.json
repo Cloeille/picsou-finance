@@ -377,6 +377,7 @@
       "CHECKING": "Comptes courants",
       "CRYPTO": "Crypto",
       "REAL_ESTATE": "Immobilier",
+      "CROWDFUNDING": "Financement participatif",
       "RECEIVABLES": "Créances",
       "DEBTS": "Dettes",
       "OTHER": "Autre"
@@ -2821,7 +2822,7 @@
       "clearSession": "Déconnecter",
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
-      "scope": "Synchronise vos prêts La Première Brique (capital restant dû, un compte par prêt), vos souscriptions à des projets encore en collecte et le solde de votre porte-monnaie. Un compte ouvert avec Google, Apple ou LinkedIn demande d'abord un mot de passe : créez-le avec « Mot de passe oublié » sur le site de La Première Brique.",
+      "scope": "Synchronise vos prêts La Première Brique (capital restant dû, une ligne par projet dans un seul compte), vos souscriptions à des projets encore en collecte et le solde de votre porte-monnaie. Un compte ouvert avec Google, Apple ou LinkedIn demande d'abord un mot de passe : créez-le avec « Mot de passe oublié » sur le site de La Première Brique.",
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
         "invalidCredentials": "Adresse e-mail ou mot de passe La Première Brique incorrect.",
@@ -4270,6 +4271,99 @@
     "proceeds": "Montant de la vente",
     "avgCost": "Prix moyen d'achat",
     "qtySold": "Quantité vendue"
+  },
+  "crowdfunding": {
+    "grossNote": "Avant impôts et prélèvements sociaux",
+    "project": "Projet",
+    "status": "Statut",
+    "rate": "Taux",
+    "invested": "Investi",
+    "capitalRepaid": "Capital rendu",
+    "remaining": "Restant dû",
+    "interest": "Intérêts reçus",
+    "gain": "Gain",
+    "gainPercent": "Gain %",
+    "late": "En retard",
+    "lateCount_one": "{{count}} prêt en retard",
+    "lateCount_other": "{{count}} prêts en retard",
+    "positions": {
+      "title": "Positions"
+    },
+    "finished": {
+      "title": "Prêts terminés",
+      "realized": "Réalisé",
+      "total": "Total réalisé"
+    },
+    "upcoming": {
+      "title": "Échéances à venir",
+      "error": "Impossible de lire les échéances.",
+      "interest": "intérêts",
+      "capital": "capital",
+      "showAll": "Tout afficher ({{total}})",
+      "showLess": "Réduire",
+      "showMore_one": "Voir la suivante",
+      "showMore_other": "Voir les {{count}} suivantes",
+      "lateLoans_one": "{{count}} prêt en retard",
+      "lateLoans_other": "{{count}} prêts en retard",
+      "unpaidSince_one": "{{count}} échéance impayée depuis {{since}}",
+      "unpaidSince_other": "{{count}} échéances impayées depuis {{since}}",
+      "lateSince": "En retard depuis {{since}}",
+      "late": "En retard",
+      "overMonths_one": "sur {{count}} mois",
+      "overMonths_other": "sur {{count}} mois",
+      "ofWhich": "dont",
+      "interestUnit": "d'intérêts",
+      "capitalUnit": "de capital",
+      "period": "Période",
+      "months_one": "{{count}} mois",
+      "months_other": "{{count}} mois",
+      "emptyMonths_one": "Aucune échéance dans le prochain mois",
+      "emptyMonths_other": "Aucune échéance dans les {{count}} prochains mois",
+      "widen_one": "Voir sur {{count}} mois",
+      "widen_other": "Voir sur {{count}} mois",
+      "extended": "Prolongée",
+      "dueOn": "Échéance"
+    },
+    "sheet": {
+      "title": "Prêt",
+      "collectedOn": "Collecte",
+      "maturityOn": "Échéance finale",
+      "capitalCurve": "Capital restant dû",
+      "schedule": "Échéancier",
+      "noSchedule": "Pas d'échéancier publié.",
+      "number": "nº {{number}}",
+      "extended": "Prolongation",
+      "ofWhichBonus": "dont bonus",
+      "ofWhichPenalty": "dont pénalités",
+      "capitalized": "Intérêts capitalisés",
+      "charts": "Graphiques du prêt"
+    },
+    "product": {
+      "OPERATION": "Opération",
+      "RENTAL": "Locatif"
+    },
+    "state": {
+      "COLLECTING": "En collecte",
+      "ONGOING": "En cours",
+      "LATE": "En retard",
+      "FINISHED": "Terminé"
+    },
+    "instalment": {
+      "paid": "Payée",
+      "scheduled": "À venir"
+    },
+    "otherLines": "Autres lignes",
+    "staleSince": "données du {{date}}",
+    "history": {
+      "repayments": "Remboursements",
+      "capital": "Capital remboursé",
+      "gain": "Gains bruts",
+      "total": "total",
+      "none": "Aucun remboursement pour l'instant",
+      "emptySince": "Aucun remboursement sur la période · dernier en {{month}}",
+      "error": "Impossible de lire les remboursements.",
+      "interestSince": "d'intérêts depuis {{month}}"
+    }
   },
   "property": {
     "kind": {

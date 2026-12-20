@@ -57,6 +57,7 @@ vi.mock('@/features/accounts/hooks', async (importOriginal) => {
     useAccountHistory: hooks.useAccountHistory,
     useHoldingsWithLivePrices: hooks.useHoldingsWithLivePrices,
     useAccountPositions: hooks.useAccountPositions,
+    useCrowdfundingLoans: () => ({ data: undefined, isLoading: false }),
     useAccountTransactions: hooks.useAccountTransactions,
     useAddTransaction: hooks.useAddTransaction,
     useDeleteTransaction: hooks.useDeleteTransaction,
@@ -349,6 +350,31 @@ describe('AccountDetailPage PER balance', () => {
     )
 
     expect(screen.queryByText('accounts.lifeContract.title')).not.toBeInTheDocument()
+  })
+
+  it('reads a crowdfunding account without lines as an investment: its value, a gain of 0, what it holds invested', () => {
+    // A Bricks contract: one account, no lines, the amount invested equal to the value.
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, type: 'CROWDFUNDING', provider: 'Bricks', cashBalance: null, currentBalance: 1500, currentBalanceEur: 1500 },
+      isLoading: false,
+    })
+    hooks.useHistory.mockReturnValue({
+      data: [{ date: '2026-08-19', total: 1500, invested: 1500, pnl: 0 }],
+    })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/accounts/42']}>
+          <Routes>
+            <Route path="/accounts/:id" element={<AccountDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(screen.getByText('portfolio.value')).toBeInTheDocument()
+    expect(fact('gain')).toHaveTextContent('0')
+    expect(fact('invested')).toHaveTextContent(/1\s?500/)
+    expect(fact('cash')).toBeNull()
   })
 
   it('forwards logoUrlFor from useMerchantLogoUrl to TransactionsList', () => {

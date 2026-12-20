@@ -1,6 +1,6 @@
 # Feature: Home page
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-19
 
 ## Context
 
@@ -32,7 +32,8 @@ queries): three columns from about 1040 px of content, two from about 670 px, on
   confirmed or ignored yet, as one count (links to `/budget/subscriptions`), each credit card's coming debit (links to the account), each savings goal off
   track with the monthly amount that would catch up (links to the goal). A due date already past
   is the statement a deferred-debit card has debited: it is left out. Each line starts with its
-  icon at the list's icon size (20 px), as in the Settings lists.
+  icon at the list's icon size (20 px), as in the Settings lists. A click anywhere on the row,
+  padding included, opens it.
 - **This month** (`MonthCard`). A table of three rows: money in and money out over the current
   budget cycle, then the amount left on the cycle's last day once the known dues are paid (« Restant
   au 31 décembre 2026 », « Manquant au … » when short): the Budget's figure (`useMonthOutlook`,

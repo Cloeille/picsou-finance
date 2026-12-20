@@ -1,6 +1,6 @@
 # Feature: Navigation (app frame, menu and tab bar)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-20
 
 ## Context
 
@@ -49,6 +49,8 @@ anchor.
   stays current on the connections page, which keeps its `/sync` address for the providers'
   OAuth callbacks. The tabs are plain links with their own `aria-current`, since a `NavLink`
   only knows its own path. The bar pads itself by `env(safe-area-inset-bottom)` for the home indicator.
+  `frontend/index.html` opts the page into the full screen with `viewport-fit=cover`; without it
+  iOS reports every `env(safe-area-inset-*)` as 0 and the bar sits under the home indicator.
 - **Drawer**: More opens AppShell's mobile navigation (`mobileNav={ breakpoint: 'lg',
   hasToggle: false, isOpen, onOpenChange }`), a modal dialog from the right that holds the same
   `AppSidebar`. It closes on Escape, on its close button, and when a row navigates; focus
