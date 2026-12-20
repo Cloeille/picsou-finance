@@ -124,6 +124,22 @@ describe('demo cross-account transaction search', () => {
     expect((await search({ from, to, categoryId: 2 })).map((r) => r.id)).not.toContain(row.id)
   })
 
+  it('puts a row back in the review inbox when its category is cleared', async () => {
+    const [row] = mockUncategorized()
+    const put = (categoryId: number | null) => adapter({
+      method: 'PUT',
+      url: `/transactions/${row.id}/category`,
+      headers: new AxiosHeaders(),
+      data: JSON.stringify({ categoryId, createRule: false }),
+    })
+
+    await put(7)
+    expect(mockUncategorized().map((r) => r.id)).not.toContain(row.id)
+    await put(null)
+    expect(mockUncategorized().map((r) => r.id)).toContain(row.id)
+    expect((await search({ from, to })).find((r) => r.id === row.id)).toMatchObject({ categoryId: null, category: null })
+  })
+
   it('keeps a prior cycle searchable and editable alongside current income and the inbox', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(2026, 9, 31, 12))

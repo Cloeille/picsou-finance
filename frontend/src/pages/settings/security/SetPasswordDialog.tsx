@@ -1,22 +1,14 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { Key, CircleNotch } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Button } from '@astryxdesign/core/Button'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import { formatSsoApiError } from '@/features/sso/errors'
 import { useSetPassword } from '@/features/sso/hooks'
 import { getErrorCode } from '@/lib/errors'
 import { ReauthPanel } from './ReauthPanel'
+import { SecurityDialog } from './SecurityDialog'
+import { PasswordField } from '@/components/shared/AuthFields'
 
 const MIN_PASSWORD_LENGTH = 8
 const MAX_PASSWORD_LENGTH = 128
@@ -29,49 +21,49 @@ interface SetPasswordDialogProps {
   providerName: string
 }
 
+/** Gives a password-less account a password, after the IdP confirmed who is asking. */
 export function SetPasswordDialog({ open, onOpenChange, resumed, providerName }: SetPasswordDialogProps) {
-  const { t } = useTranslation()
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t('settings.signInMethods.setPassword')}</DialogTitle>
-          <DialogDescription>
-            {t('settings.signInMethods.setPasswordDesc', { provider: providerName })}
-          </DialogDescription>
-        </DialogHeader>
-        <SetPasswordSteps resumed={resumed} onDone={() => onOpenChange(false)} />
-      </DialogContent>
-    </Dialog>
+    <SecurityDialog open={open} onOpenChange={onOpenChange}>
+      <SetPasswordSteps resumed={resumed} providerName={providerName} onDone={() => onOpenChange(false)} />
+    </SecurityDialog>
   )
 }
 
-function SetPasswordSteps({ resumed, onDone }: { resumed: boolean; onDone: () => void }) {
+function SetPasswordSteps({ resumed, providerName, onDone }: { resumed: boolean; providerName: string; onDone: () => void }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const save = useSetPassword()
-  const passwordId = useId()
-  const confirmationId = useId()
   const [confirmed, setConfirmed] = useState(resumed)
   const [expired, setExpired] = useState(false)
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
+  const [fieldError, setFieldError] = useState<{ field: 'password' | 'confirmation'; message: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const frame = {
+    title: t('settings.signInMethods.setPassword'),
+    subtitle: t('settings.signInMethods.setPasswordDesc', { provider: providerName }),
+    onClose: onDone,
+  }
 
   if (!confirmed) {
-    return <ReauthPanel action="set-password" expired={expired} onConfirmed={() => setConfirmed(true)} />
+    return <ReauthPanel {...frame} action="set-password" expired={expired} onConfirmed={() => setConfirmed(true)} />
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (save.isPending) return
+    // The same rules as the server's, said under the field before the round trip; the button is
+    // never greyed out, so an empty field lands here too.
     if (password.length < MIN_PASSWORD_LENGTH) {
-      setError(t('auth.validation.passwordTooShort'))
+      setFieldError({ field: 'password', message: t('auth.validation.passwordTooShort') })
       return
     }
     if (password !== confirmation) {
-      setError(t('settings.signInMethods.passwordMismatch'))
+      setFieldError({ field: 'confirmation', message: t('settings.signInMethods.passwordMismatch') })
       return
     }
+    setFieldError(null)
     setError(null)
     try {
       await save.mutateAsync(password)
@@ -89,46 +81,47 @@ function SetPasswordSteps({ resumed, onDone }: { resumed: boolean; onDone: () =>
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={passwordId}>{t('settings.newPassword')}</Label>
-        <Input
-          id={passwordId}
-          type="password"
+    <form className="contents" noValidate onSubmit={handleSubmit}>
+      <DialogLayout
+        {...frame}
+        error={error}
+        footer={
+          <DialogActions>
+            <Button label={t('common.cancel')} variant="secondary" onClick={onDone} className="picsou-touch-hit" />
+            <Button
+              type="submit"
+              label={t('settings.signInMethods.setPassword')}
+              variant="primary"
+              isLoading={save.isPending}
+              className="picsou-touch-hit"
+            />
+          </DialogActions>
+        }
+      >
+        <PasswordField
+          label={t('settings.newPassword')}
           value={password}
-          onChange={e => setPassword(e.target.value)}
+          onChange={(value) => {
+            setPassword(value)
+            setFieldError(null)
+          }}
           autoComplete="new-password"
           maxLength={MAX_PASSWORD_LENGTH}
-          required
           autoFocus
+          error={fieldError?.field === 'password' ? fieldError.message : undefined}
         />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={confirmationId}>{t('settings.confirmPassword')}</Label>
-        <Input
-          id={confirmationId}
-          type="password"
+        <PasswordField
+          label={t('settings.confirmPassword')}
           value={confirmation}
-          onChange={e => setConfirmation(e.target.value)}
+          onChange={(value) => {
+            setConfirmation(value)
+            setFieldError(null)
+          }}
           autoComplete="new-password"
           maxLength={MAX_PASSWORD_LENGTH}
-          required
+          error={fieldError?.field === 'confirmation' ? fieldError.message : undefined}
         />
-      </div>
-      {error && (
-        <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onDone}>
-          {t('common.cancel')}
-        </Button>
-        <Button type="submit" disabled={save.isPending}>
-          {save.isPending ? <CircleNotch className="animate-spin" /> : <Key />}
-          {t('settings.signInMethods.setPassword')}
-        </Button>
-      </DialogFooter>
+      </DialogLayout>
     </form>
   )
 }

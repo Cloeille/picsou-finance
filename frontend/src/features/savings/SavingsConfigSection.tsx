@@ -1,18 +1,23 @@
 import { useState } from 'react'
-import { NativeSelect } from '@/components/shared/NativeSelect'
 import { useTranslation } from 'react-i18next'
-import { useSetSavingsConfig, useDeleteSavingsConfig, useSavingsInterest } from './hooks'
-import type { SavingsProduct, RateBasis, SavingsConfig } from '@/types/api'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { NumericInput } from '@/components/shared/NumericInput'
-import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
-import { Info, CircleNotch } from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Heading } from '@astryxdesign/core/Heading'
+import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Selector } from '@astryxdesign/core/Selector'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { toast } from 'sonner'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { NumericField } from '@/components/shared/NumericInput'
+import { useWidthTier } from '@/hooks/use-width-tier'
 import { formatApiError } from '@/lib/errors'
-import { formatLocalDate, parseAmount } from '@/lib/utils'
+import { editableAmount, formatLocalDate, localeFromLanguage, parseAmount } from '@/lib/utils'
+import type { RateBasis, SavingsConfig, SavingsConfigRequest, SavingsProduct } from '@/types/api'
+import { useDeleteSavingsConfig, useSavingsInterest, useSetSavingsConfig } from './hooks'
 
+const PRODUCTS: SavingsProduct[] = ['LIVRET_A', 'LDDS', 'LEP', 'COMMERCIAL']
 const REGULATED: SavingsProduct[] = ['LIVRET_A', 'LDDS', 'LEP']
 
 const DEFAULT_RATES: Record<SavingsProduct, number> = {
@@ -22,6 +27,9 @@ const DEFAULT_RATES: Record<SavingsProduct, number> = {
   COMMERCIAL: 2.00,
 }
 
+/** One column of fields, each as wide as what it holds; a phone gives them its whole width. */
+const FIELD_WIDTH = 'min(100%, 16rem)'
+
 interface SavingsConfigSectionProps {
   accountId: number
   initialConfig?: SavingsConfig | null
@@ -30,254 +38,220 @@ interface SavingsConfigSectionProps {
   suggestedRate?: number | null
 }
 
+/**
+ * A livret's "Rate and interest" tab: what the saved rate is expected to pay this year, then the
+ * rate itself. The estimate comes first because it is what the member opens the tab for; the form
+ * below is filled once and rarely touched again.
+ */
 export function SavingsConfigSection({
   accountId, initialConfig, suggestedProduct, suggestedRate,
 }: SavingsConfigSectionProps) {
+  const hasSavedConfig = !!initialConfig
+  return (
+    <div className="flex flex-col gap-4">
+      {hasSavedConfig && <InterestCard accountId={accountId} />}
+      <RateCard
+        accountId={accountId}
+        initialConfig={initialConfig}
+        suggestedProduct={suggestedProduct}
+        suggestedRate={suggestedRate}
+      />
+    </div>
+  )
+}
+
+function InterestCard({ accountId }: { accountId: number }) {
   const { t } = useTranslation()
+  const [measure, tier] = useWidthTier<HTMLDivElement>()
+  const { data: interest, isLoading } = useSavingsInterest(accountId, true)
+  const year = new Date().getFullYear()
+
+  return (
+    <Card padding={5}>
+      <Heading level={2}>{t('savings.projectionTitle', { year })}</Heading>
+      <div ref={measure} className="mt-4">
+        {isLoading ? (
+          <div aria-busy="true">
+            <Skeleton height={48} />
+          </div>
+        ) : interest ? (
+          // Three facts side by side from a tablet; on a phone they stack. The label stays above
+          // its value in both: one column would put it beside the value, in a fixed-width column
+          // that leaves the amount a few letters wide.
+          <MetadataList columns={tier === 'narrow' ? 1 : 3} label={{ position: 'top' }}>
+            <MetadataListItem label={t('savings.projectionYtd')}>
+              {/* Interest already earned is growth: green, as every gain in Picsou. */}
+              <CurrencyDisplay value={interest.estimatedInterestYtd} colorBySign="inflow" />
+            </MetadataListItem>
+            <MetadataListItem label={t('savings.projectionFullYear')}>
+              <CurrencyDisplay value={interest.projectedInterestFullYear} />
+            </MetadataListItem>
+            <MetadataListItem label={t('savings.projectionNextCapitalization')}>
+              {formatLocalDate(interest.nextCapitalizationDate)}
+            </MetadataListItem>
+          </MetadataList>
+        ) : null}
+      </div>
+    </Card>
+  )
+}
+
+function RateCard({
+  accountId, initialConfig, suggestedProduct, suggestedRate,
+}: SavingsConfigSectionProps) {
+  const { t, i18n } = useTranslation()
+  // Rates and the ceiling are shown as the member types them: "2,4" in French, not "2.4".
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const setConfig = useSetSavingsConfig()
   const deleteConfig = useDeleteSavingsConfig()
 
   // A saved config wins; otherwise fall back to the detector suggestion, then a sane default.
   const initialProduct: SavingsProduct = initialConfig?.product ?? suggestedProduct ?? 'LIVRET_A'
   const [product, setProduct] = useState<SavingsProduct>(initialProduct)
-  const [annualRate, setAnnualRate] = useState<string>(
-    String(initialConfig?.annualRate ?? suggestedRate ?? DEFAULT_RATES[initialProduct])
+  const [annualRate, setAnnualRate] = useState<string>(() =>
+    editableAmount(initialConfig?.annualRate ?? suggestedRate ?? DEFAULT_RATES[initialProduct], locale)
   )
   const [rateBasis, setRateBasis] = useState<RateBasis>(initialConfig?.rateBasis ?? 'NET')
-  const [taxRatePct, setTaxRatePct] = useState<string>(
-    String(initialConfig?.taxRatePct ?? 30)
-  )
-  const [ceiling, setCeiling] = useState<string>(
-    initialConfig?.ceiling != null ? String(initialConfig.ceiling) : ''
-  )
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const [validationError, setValidationError] = useState<string | null>(null)
+  const [taxRatePct, setTaxRatePct] = useState<string>(() => editableAmount(initialConfig?.taxRatePct ?? 30, locale))
+  const [ceiling, setCeiling] = useState<string>(() => editableAmount(initialConfig?.ceiling, locale))
+  // Errors wait for the first press of Save, then follow each keystroke.
+  const [attempted, setAttempted] = useState(false)
 
   const isRegulated = REGULATED.includes(product)
+  const taxed = !isRegulated && rateBasis === 'GROSS'
 
-  const handleProductChange = (newProduct: SavingsProduct) => {
-    setProduct(newProduct)
-    // Reset rate to sensible default when switching products
-    setAnnualRate(String(DEFAULT_RATES[newProduct]))
-    // Regulated products are always NET — lock the basis
-    if (REGULATED.includes(newProduct)) setRateBasis('NET')
+  function changeProduct(next: SavingsProduct) {
+    setProduct(next)
+    // A product's usual rate replaces the one typed for another product.
+    setAnnualRate(editableAmount(DEFAULT_RATES[next], locale))
+    // Regulated products are always NET: the basis is not asked.
+    if (REGULATED.includes(next)) setRateBasis('NET')
   }
 
-  const hasSavedConfig = !!initialConfig
+  const rate = parseAmount(annualRate)
+  const tax = taxRatePct.trim() === '' ? 30 : parseAmount(taxRatePct)
+  const cap = ceiling.trim() === '' ? null : parseAmount(ceiling)
+  const errors = {
+    rate: !Number.isFinite(rate) || rate <= 0 || rate > 20 ? t('savings.errors.rate') : null,
+    tax: taxed && (!Number.isFinite(tax) || tax < 0 || tax > 100) ? t('savings.errors.tax') : null,
+    ceiling: cap != null && (!Number.isFinite(cap) || cap <= 0) ? t('savings.errors.ceiling') : null,
+  }
+  const status = (key: keyof typeof errors) =>
+    attempted && errors[key] ? { type: 'error' as const, message: errors[key] } : undefined
 
-  const { data: interest, isLoading: isInterestLoading } = useSavingsInterest(
-    accountId,
-    hasSavedConfig
-  )
-
-  const handleSave = () => {
-    const rate = parseAmount(annualRate)
-    if (!Number.isFinite(rate) || rate <= 0 || rate > 20) {
-      setValidationError(t('common.error'))
+  function save() {
+    if (Object.values(errors).some(Boolean)) {
+      setAttempted(true)
       return
     }
-    let resolvedTaxRate: number | null = null
-    if (!isRegulated && rateBasis === 'GROSS') {
-      const parsedTax = taxRatePct.trim() === '' ? 30 : parseAmount(taxRatePct)
-      if (!Number.isFinite(parsedTax) || parsedTax < 0 || parsedTax > 100) {
-        setValidationError(t('common.error'))
-        return
-      }
-      resolvedTaxRate = parsedTax
-    }
-    let resolvedCeiling: number | null = null
-    if (ceiling.trim() !== '') {
-      const parsedCeiling = parseAmount(ceiling)
-      if (!Number.isFinite(parsedCeiling) || parsedCeiling <= 0) {
-        setValidationError(t('common.error'))
-        return
-      }
-      resolvedCeiling = parsedCeiling
-    }
-    setValidationError(null)
-    setConfig.mutate({
-      accountId,
-      data: {
-        product,
-        annualRate: rate,
-        rateBasis: isRegulated ? 'NET' : rateBasis,
-        taxRatePct: resolvedTaxRate,
-        ceiling: resolvedCeiling,
+    setConfig.mutate(
+      {
+        accountId,
+        data: {
+          product,
+          annualRate: rate,
+          rateBasis: isRegulated ? 'NET' : rateBasis,
+          taxRatePct: taxed ? tax : null,
+          ceiling: cap,
+        },
       },
+      { onSuccess: () => toast(t('savings.saved')) },
+    )
+  }
+
+  // Removing the rate only stops the estimate, and the same rate can be put back: it goes at once,
+  // with Undo in the notice, rather than behind a confirmation.
+  function remove() {
+    if (!initialConfig) return
+    const previous: SavingsConfigRequest = { ...initialConfig }
+    deleteConfig.mutate(accountId, {
+      onSuccess: () =>
+        toast(t('savings.removed'), {
+          action: { label: t('common.undo'), onClick: () => setConfig.mutate({ accountId, data: previous }) },
+        }),
     })
   }
 
-  const handleDelete = () => {
-    if (!confirmDelete) { setConfirmDelete(true); return }
-    deleteConfig.mutate(accountId, { onSuccess: () => setConfirmDelete(false) })
-  }
-
-  const currentYear = new Date().getFullYear()
+  const serverError = setConfig.error ?? deleteConfig.error
 
   return (
-    <div className="space-y-4">
-      {/* Config card */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{t('savings.configSection')}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {/* Product */}
-          <div className="space-y-1.5">
-            <Label>{t('savings.product')}</Label>
-            <NativeSelect
-              value={product}
-              onChange={(e) => handleProductChange(e.target.value as SavingsProduct)}
-              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm transition-colors sm:w-64"
-            >
-              {(['LIVRET_A', 'LDDS', 'LEP', 'COMMERCIAL'] as SavingsProduct[]).map(p => (
-                <option key={p} value={p}>
-                  {t(`savings.products.${p}`)}
-                </option>
-              ))}
-            </NativeSelect>
-          </div>
+    <Card padding={5}>
+      <Heading level={2}>{t('savings.configSection')}</Heading>
+      <div className="mt-4 flex flex-col gap-4">
+        <Selector
+          label={t('savings.product')}
+          options={PRODUCTS.map((p) => ({ value: p, label: t(`savings.products.${p}`) }))}
+          value={product}
+          onChange={(value) => { if (value) changeProduct(value as SavingsProduct) }}
+          presentation="adaptive"
+          width={FIELD_WIDTH}
+        />
+        <NumericField
+          label={t('savings.annualRate')}
+          description={isRegulated ? t('savings.regulatedNet') : undefined}
+          value={annualRate}
+          onChange={setAnnualRate}
+          status={status('rate')}
+          width={FIELD_WIDTH}
+        />
 
-          {/* Annual rate */}
-          <div className="space-y-1.5">
-            <Label htmlFor="savings-annual-rate">{t('savings.annualRate')}</Label>
-            <NumericInput
-              id="savings-annual-rate"
-              value={annualRate}
-              onChange={(e) => setAnnualRate(e.target.value)}
-              className="w-full sm:w-32"
-            />
-          </div>
-
-          {/* Gross/Net toggle — only for COMMERCIAL */}
-          {!isRegulated && (
-            <div className="space-y-1.5">
-              <Label>{t('savings.rateBasis')}</Label>
-              <div className="flex gap-2">
-                {(['GROSS', 'NET'] as RateBasis[]).map(b => (
-                  <button
-                    key={b}
-                    type="button"
-                    onClick={() => setRateBasis(b)}
-                    className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                      rateBasis === b
-                        ? 'bg-primary text-primary-foreground'
-                        : 'text-muted-foreground hover:bg-muted'
-                    }`}
-                  >
-                    {t(`savings.${b.toLowerCase() as 'gross' | 'net'}`)}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Tax rate — only for COMMERCIAL + GROSS */}
-          {!isRegulated && rateBasis === 'GROSS' && (
-            <div className="space-y-1.5">
-              <Label htmlFor="savings-tax-rate">
-                {t('savings.taxRate')}
-                <span className="ml-1.5 text-xs text-muted-foreground">{t('savings.taxRateHint')}</span>
-              </Label>
-              <NumericInput
-                id="savings-tax-rate"
-                value={taxRatePct}
-                onChange={(e) => setTaxRatePct(e.target.value)}
-                className="w-full sm:w-32"
-              />
-            </div>
-          )}
-
-          {/* Regulated net note */}
-          {isRegulated && (
-            <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-              <Info size={12} />
-              {t('savings.regulatedNet')}
-            </p>
-          )}
-
-          {/* Ceiling — optional */}
-          <div className="space-y-1.5">
-            <Label htmlFor="savings-ceiling">
-              {t('savings.ceiling')}
-              <span className="ml-1.5 text-xs text-muted-foreground">{t('savings.ceilingOptional')}</span>
-            </Label>
-            <PrivateAmountInput
-              id="savings-ceiling"
-              value={ceiling}
-              onChange={(e) => setCeiling(e.target.value)}
-              className="w-full sm:w-48"
-            />
-          </div>
-
-          {(validationError || setConfig.error || deleteConfig.error) && (
-            <p role="alert" className="text-sm text-destructive">
-              {validationError ?? formatApiError(setConfig.error ?? deleteConfig.error, t, 'common.error')}
-            </p>
-          )}
-
-          {/* Actions */}
-          <div className="flex flex-wrap gap-2 pt-2">
-            <Button
+        {/* Only a bank's own livret is quoted before tax; a regulated one is always net. */}
+        {!isRegulated && (
+          <div className="flex flex-col gap-1">
+            {/* Drawn as an Astryx field label (medium, secondary) for the eye; the control carries the
+                same words for a screen reader. */}
+            <Text weight="medium" color="secondary" aria-hidden>{t('savings.rateBasis')}</Text>
+            <SegmentedControl
+              label={t('savings.rateBasis')}
+              value={rateBasis}
+              onChange={(value) => setRateBasis(value as RateBasis)}
               size="sm"
-              onClick={handleSave}
-              disabled={setConfig.isPending}
+              className="self-start"
             >
-              {setConfig.isPending && <CircleNotch size={14} className="animate-spin" />}
-              {t('savings.saveConfig')}
-            </Button>
-            {hasSavedConfig && (
-              <Button
-                size="sm"
-                variant={confirmDelete ? 'destructive' : 'outline'}
-                onClick={handleDelete}
-                disabled={deleteConfig.isPending}
-              >
-                {deleteConfig.isPending && <CircleNotch size={14} className="animate-spin" />}
-                {confirmDelete ? t('savings.deleteConfigConfirm') : t('savings.deleteConfig')}
-              </Button>
-            )}
+              <SegmentedControlItem value="GROSS" label={t('savings.gross')} />
+              <SegmentedControlItem value="NET" label={t('savings.net')} />
+            </SegmentedControl>
           </div>
-        </CardContent>
-      </Card>
+        )}
 
-      {/* Projection card — only when there is a saved config */}
-      {hasSavedConfig && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">
-              {t('savings.projectionTitle', { year: currentYear })}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {isInterestLoading ? (
-              <CircleNotch className="animate-spin text-muted-foreground" size={20} />
-            ) : interest ? (
-              <div className="space-y-3">
-                {/* Mobile-responsive grid */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div>
-                    <p className="text-xs text-muted-foreground">{t('savings.projectionYtd')}</p>
-                    <CurrencyDisplay
-                      value={interest.estimatedInterestYtd}
-                      colorBySign="inflow"
-                      className="text-lg font-semibold"
-                    />
-                  </div>
-                  <div>
-                    <p className="text-xs text-muted-foreground">{t('savings.projectionFullYear')}</p>
-                    <CurrencyDisplay value={interest.projectedInterestFullYear} className="text-lg font-semibold" />
-                  </div>
-                  <div>
-                    <p className="text-xs text-muted-foreground">{t('savings.projectionNextCapitalization')}</p>
-                    <p className="text-lg font-semibold">{formatLocalDate(interest.nextCapitalizationDate)}</p>
-                  </div>
-                </div>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-      )}
-    </div>
+        {taxed && (
+          <NumericField
+            label={t('savings.taxRate')}
+            description={t('savings.taxRateHint')}
+            value={taxRatePct}
+            onChange={setTaxRatePct}
+            status={status('tax')}
+            width={FIELD_WIDTH}
+          />
+        )}
+
+        <NumericField
+          label={t('savings.ceiling')}
+          isOptional
+          value={ceiling}
+          onChange={setCeiling}
+          status={status('ceiling')}
+          width={FIELD_WIDTH}
+        />
+
+        {serverError && (
+          <Text role="alert" color="inherit" className="text-destructive">
+            {formatApiError(serverError, t, 'common.error')}
+          </Text>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          <Button label={t('savings.saveConfig')} variant="primary" isLoading={setConfig.isPending} onClick={save} />
+          {initialConfig && (
+            <Button
+              label={t('savings.deleteConfig')}
+              variant="secondary"
+              isLoading={deleteConfig.isPending}
+              onClick={remove}
+            />
+          )}
+        </div>
+      </div>
+    </Card>
   )
 }

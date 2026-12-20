@@ -1,13 +1,11 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent } from '@/components/ui/card'
+import { Link } from '@astryxdesign/core/Link'
+import { Text } from '@astryxdesign/core/Text'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { ArrowsClockwise, SignOut, Key, Warning, CircleNotch } from '@phosphor-icons/react'
+import { ConnectorField, ConnectorNote, ConnectorSessionActions, ConnectorStatus, ConnectorSubmit } from './ConnectorControls'
+import { ConnectorErrorCard } from './ConnectorDiagnostic'
 import {
   useSimplefinStatus,
   useConnectSimplefin,
@@ -61,121 +59,56 @@ export function SimplefinPanel({ onConnected }: SimplefinPanelProps = {}) {
   }
 
   if (statusLoading) {
-    return <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+    return <Text type="supporting" color="secondary">{t('common.loading')}</Text>
   }
 
+  const connecting = connectMutation.isPending || syncMutation.isPending
+
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
       {isConnected && status && (
-        <Card size="sm">
-          <CardContent className="flex items-center justify-between">
-            <div className="flex flex-wrap items-center gap-3">
-              {isError ? (
-                <Badge className="bg-destructive/10 text-destructive">{t('sync.simplefin.statusError')}</Badge>
-              ) : (
-                <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                  {t('sync.simplefin.connected')}
-                </Badge>
-              )}
-              {status.maskedToken && (
-                <span className="text-sm text-muted-foreground">{status.maskedToken}</span>
-              )}
-              {status.lastSyncedAt ? (
-                <span className="text-xs text-muted-foreground">
-                  {t('common.labelColon', { label: t('sync.simplefin.lastSync') })} {formatDateTime(status.lastSyncedAt)}
-                </span>
-              ) : (
-                <span className="text-xs text-muted-foreground">{t('sync.simplefin.neverSynced')}</span>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+        <ConnectorStatus
+          connected
+          activeLabel={t('sync.simplefin.connected')}
+          attention={isError ? { label: t('sync.simplefin.statusError'), severity: 'error' } : undefined}
+        >
+          {status.maskedToken && <ConnectorNote>{status.maskedToken}</ConnectorNote>}
+          <ConnectorNote>
+            {status.lastSyncedAt
+              ? `${t('common.labelColon', { label: t('sync.simplefin.lastSync') })} ${formatDateTime(status.lastSyncedAt)}`
+              : t('sync.simplefin.neverSynced')}
+          </ConnectorNote>
+        </ConnectorStatus>
       )}
 
-      {error && (
-        <Card size="sm" className="border-destructive/30">
-          <CardContent className="flex items-center gap-3">
-            <Warning className="size-5 shrink-0 text-destructive" />
-            <p className="flex-1 text-sm text-destructive">{error}</p>
-          </CardContent>
-        </Card>
-      )}
+      {error && <ConnectorErrorCard message={error} />}
 
       {isConnected ? (
-        <div className="flex flex-wrap gap-3">
-          <Button
-            onClick={() => syncMutation.mutate(undefined, {
-              onSuccess: (accounts) => {
-                setError(null)
-                toast.success(t('sync.simplefin.syncedToast', { count: accounts.length }))
-              },
-              onError: (err: unknown) => setError(extractErrorMessage(err, t('sync.simplefin.errors.syncFailed'))),
-            })}
-            disabled={syncMutation.isPending}
-          >
-            {syncMutation.isPending ? (
-              <>
-                <CircleNotch className="size-4 animate-spin" />
-                {t('sync.simplefin.syncing')}
-              </>
-            ) : (
-              <>
-                <ArrowsClockwise className="size-4" />
-                {t('sync.simplefin.sync')}
-              </>
-            )}
-          </Button>
-          <Button
-            variant="destructive"
-            onClick={() => setShowDisconnectConfirm(true)}
-            disabled={disconnectMutation.isPending}
-          >
-            <SignOut className="size-4" />
-            {t('sync.simplefin.disconnect')}
-          </Button>
-        </div>
+        <ConnectorSessionActions
+          translationPrefix="sync.simplefin"
+          syncing={syncMutation.isPending}
+          disconnecting={disconnectMutation.isPending}
+          disconnectLabel={t('sync.simplefin.disconnect')}
+          onSync={() => syncMutation.mutate(undefined, {
+            onSuccess: (accounts) => {
+              setError(null)
+              toast.success(t('sync.simplefin.syncedToast', { count: accounts.length }))
+            },
+            onError: (err: unknown) => setError(extractErrorMessage(err, t('sync.simplefin.errors.syncFailed'))),
+          })}
+          onDisconnect={() => setShowDisconnectConfirm(true)}
+        />
       ) : (
-        <form onSubmit={handleConnect} className="mx-auto max-w-lg space-y-4">
-          <p className="text-sm text-muted-foreground">
+        <form onSubmit={handleConnect} className="flex flex-col gap-4">
+          <Text type="supporting" color="secondary">
             {t('sync.simplefin.setupHint')}{' '}
-            <a
-              href={CREATE_TOKEN_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="underline"
-            >
-              {t('sync.simplefin.createToken')}
-            </a>
-          </p>
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="simplefin-token">
-                  <Key className="mr-1 inline-block size-4" />
-                  {t('sync.simplefin.token')}
-                </Label>
-                <Input
-                  id="simplefin-token"
-                  type="password"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  placeholder={t('sync.simplefin.tokenPlaceholder')}
-                  autoComplete="off"
-                  required
-                />
-              </div>
-              <Button
-                type="submit"
-                disabled={connectMutation.isPending || syncMutation.isPending || !token.trim()}
-                className="w-full"
-              >
-                {(connectMutation.isPending || syncMutation.isPending) && (
-                  <CircleNotch className="size-4 animate-spin" />
-                )}
-                {t('sync.simplefin.connect')}
-              </Button>
-            </CardContent>
-          </Card>
+            <Link href={CREATE_TOKEN_URL} isExternalLink>{t('sync.simplefin.createToken')}</Link>
+          </Text>
+          <ConnectorField
+            id="simplefin-token" kind="token" label={t('sync.simplefin.token')}
+            placeholder={t('sync.simplefin.tokenPlaceholder')} value={token} onChange={setToken}
+          />
+          <ConnectorSubmit busy={connecting} label={t('sync.simplefin.connect')} />
         </form>
       )}
 

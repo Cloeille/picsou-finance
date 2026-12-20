@@ -230,7 +230,7 @@ describe("FortuneoTab authentication flow", () => {
 
     expect(
       await screen.findByRole("button", { name: "sync.fortuneo.syncing" })
-    ).toBeDisabled()
+    ).toHaveAttribute('aria-disabled', 'true')
     rejectSync({})
     expect(
       await screen.findByText("sync.fortuneo.errors.serverError")

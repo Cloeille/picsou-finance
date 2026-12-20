@@ -84,6 +84,7 @@ class FakeNatixis:
         self.idp_override = None
         self.expected_company_number = None
         self.mode_searches = []
+        self.redirect_uris = []
         self.requests = []
 
     def transport(self) -> httpx.MockTransport:
@@ -98,13 +99,16 @@ class FakeNatixis:
             query = parse_qs(url.query)
             self.oauth_state = query["state"][0]
             self.code_challenge = query["code_challenge"][0]
-            return httpx.Response(200, html=self.authorize_html)
+            self.redirect_uris.append(query["redirect_uri"][0])
+            if "oauth-attempt" in request.headers.get("cookie", ""):
+                return httpx.Response(400)
+            return httpx.Response(200, html=self.authorize_html, headers={"set-cookie": "oauth-attempt=1"})
         if route == ("POST", "auth-nie.natixis.com", "/auth/nie-gateway/saml2/idp/sso"):
             return httpx.Response(200, html=SSO_HTML)
         if url.hostname == "auth-nie.natixis.com" and url.path.startswith("/auth/v1/"):
             return self.idp(request, url.path)
         if route == ("POST", "nie-auth.api.natixis.com", "/api/oauth/authorize"):
-            location = f"https://epargnants.interepargne.natixis.fr/?code={AUTH_CODE}&state={self.oauth_state}"
+            location = f"{self.redirect_uris[-1]}?code={AUTH_CODE}&state={self.oauth_state}"
             return httpx.Response(302, headers={"location": location})
         if route == ("POST", "nie-auth.api.natixis.com", "/api/oauth/token"):
             form = parse_qs(request.content.decode())
@@ -112,7 +116,7 @@ class FakeNatixis:
                 # A real authorization server only honours the verifier the challenge was made from.
                 verifier = form.get("code_verifier", [""])[0]
                 digest = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-                if digest != self.code_challenge:
+                if digest != self.code_challenge or form.get("redirect_uri") != [self.redirect_uris[-1]]:
                     return httpx.Response(400, json={"error": "invalid_grant"})
                 self.exchanged_verifier = verifier
             if self.token_status != 200:
@@ -240,6 +244,46 @@ class SidecarTestCase(unittest.TestCase):
     def login(self):
         process_id = self.initiate().json()["processId"]
         return self.post("/complete", {"processId": process_id, "code": CODE})
+
+
+class PartnerPortalTest(SidecarTestCase):
+    def redirect_login_modes(self, target, *, always=False):
+        def override(request, path):
+            if not path.endswith("/authenticationModes/search"):
+                return None
+            if not always and self.fake.redirect_uris[-1] == main.CAISSE_EPARGNE_REDIRECT_URI:
+                return None
+            return httpx.Response(400, json={"errors": [{
+                "code": "REDIRECT",
+                "additionalInformation": {"redirectUri": target},
+            }]})
+
+        self.fake.idp_override = override
+
+    def test_partner_redirect_restarts_login_and_completes_sms(self):
+        self.redirect_login_modes(main.CAISSE_EPARGNE_REDIRECT_URI)
+        response = self.login()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.fake.redirect_uris, [main.REDIRECT_URI, main.CAISSE_EPARGNE_REDIRECT_URI])
+        self.assertEqual(sum(path == "/auth/v1/authenticate" for _, _, path in self.fake.requests), 1)
+        state = self.main.parse_session(response.json()["sessionState"])
+        self.assertEqual(state["refreshToken"], REFRESH_TOKEN)
+
+    def test_repeated_redirect_stops_before_password(self):
+        self.redirect_login_modes(main.CAISSE_EPARGNE_REDIRECT_URI, always=True)
+        response = self.initiate()
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json(), {"detail": "UPSTREAM_FORMAT_CHANGED"})
+        self.assertEqual(self.fake.redirect_uris, [main.REDIRECT_URI, main.CAISSE_EPARGNE_REDIRECT_URI])
+        self.assertFalse(any(path == "/auth/v1/authenticate" for _, _, path in self.fake.requests))
+
+    def test_untrusted_portal_is_not_used(self):
+        self.redirect_login_modes("https://epargnants.caisse-epargne.interepargne.natixis.fr.example.org/")
+        response = self.initiate()
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json(), {"detail": "UPSTREAM_FORMAT_CHANGED"})
+        self.assertEqual(self.fake.redirect_uris, [main.REDIRECT_URI])
+        self.assertFalse(any(path == "/auth/v1/authenticate" for _, _, path in self.fake.requests))
 
 
 class HappyPathTest(SidecarTestCase):

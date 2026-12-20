@@ -47,9 +47,6 @@ export const BudgetLayout = preloadable.lazy(() =>
 export const BudgetOverviewPage = preloadable.lazy(() =>
   import('@/pages/budget/BudgetOverviewPage').then((m) => ({ default: m.BudgetOverviewPage }))
 )
-export const SpendingPage = preloadable.lazy(() =>
-  import('@/pages/budget/SpendingPage').then((m) => ({ default: m.SpendingPage }))
-)
 export const CategoryDetailPage = lazy(() =>
   import('@/pages/budget/CategoryDetailPage').then((m) => ({ default: m.CategoryDetailPage }))
 )
@@ -58,12 +55,6 @@ export const SubscriptionsPage = preloadable.lazy(() =>
 )
 export const EnvelopesPage = preloadable.lazy(() =>
   import('@/pages/budget/EnvelopesPage').then((m) => ({ default: m.EnvelopesPage }))
-)
-export const ReviewPage = preloadable.lazy(() =>
-  import('@/pages/budget/ReviewPage').then((m) => ({ default: m.ReviewPage }))
-)
-export const BudgetSettingsPage = preloadable.lazy(() =>
-  import('@/pages/budget/BudgetSettingsPage').then((m) => ({ default: m.BudgetSettingsPage }))
 )
 export const BudgetTransactionsPage = preloadable.lazy(() =>
   import('@/pages/budget/BudgetTransactionsPage').then((m) => ({ default: m.BudgetTransactionsPage }))

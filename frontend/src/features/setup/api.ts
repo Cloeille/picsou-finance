@@ -112,6 +112,9 @@ const setupClient = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
+/** The connectors set up from Accounts after the wizard: their step only turns them on. */
+export type AcknowledgedIntegration = 'bnp' | 'traderepublic' | 'revolut' | 'finary' | 'boursedirect' | 'fortuneo' | 'lbp'
+
 export const setupApi = {
   getStatus: () => setupClient.get<SetupStatus>('/status').then(r => r.data),
 
@@ -144,7 +147,7 @@ export const setupApi = {
     setupClient.post<CryptoKeyGenerateResponse>('/integrations/crypto/generate-key')
       .then(r => r.data),
 
-  acknowledgeIntegration: (key: 'bnp' | 'traderepublic' | 'revolut' | 'finary' | 'boursedirect' | 'fortuneo' | 'lbp') =>
+  acknowledgeIntegration: (key: AcknowledgedIntegration) =>
     setupClient.post<void>(`/integrations/${key}/acknowledge`).then(r => r.data),
 
   complete: () => setupClient.post<void>('/complete').then(r => r.data),

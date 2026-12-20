@@ -62,8 +62,7 @@ export function retryChunkError(error: unknown): boolean {
  * Drop-in `React.lazy` wrapper that triggers a clean single reload when a lazy route chunk vanished
  * after an app/SPA update instead of crashing into a blank "Unexpected Application Error!" screen.
  */
-// Matches React.lazy's own generic signature (`ComponentType<any>`).
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- matches React.lazy's own generic signature (ComponentType<any>)
 export function lazyWithRetry<T extends ComponentType<any>>(
   factory: () => Promise<{ default: T }>,
 ) {

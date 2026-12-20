@@ -825,6 +825,84 @@ async fn manual_categorization_learns_a_rule_and_never_overrides_a_manual_choice
 }
 
 #[tokio::test]
+async fn a_null_category_puts_the_operation_back_among_the_ones_to_categorize() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let food = c.category("Food", "EXPENSE", None).await;
+    let id = c
+        .tx(&checking, "2026-01-02", "-12.00", "EPICERIE", None)
+        .await;
+    let put = |body: Value| {
+        let client = &c.client;
+        async move {
+            client
+                .put(&format!("/api/transactions/{id}/category"))
+                .json(&body)
+                .send()
+                .await
+        }
+    };
+    let inbox_ids = || async {
+        c.get("/api/transactions/uncategorized")
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(put(json!({"categoryId": food})).await.status, 204);
+    assert!(inbox_ids().await.is_empty());
+
+    assert_eq!(put(json!({"categoryId": null})).await.status, 204);
+    assert_eq!(inbox_ids().await, vec![id]);
+    let (category, manual) = picsou::db::query_as::<(Option<i64>, bool)>(
+        "SELECT category_id, category_manual FROM \"transaction\" WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&c.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        (category, manual),
+        (None, false),
+        "the rules may file it again"
+    );
+
+    // A rule needs a category; leaving the field out is still refused.
+    let r = put(json!({"categoryId": null, "createRule": true})).await;
+    assert_eq!(
+        r.json()["errors"],
+        json!({"categoryId": "must not be null"})
+    );
+    let r = put(json!({"createRule": false})).await;
+    assert_eq!(
+        r.json()["errors"],
+        json!({"categoryId": "must not be null"})
+    );
+    assert!(
+        c.get("/api/categorization-rules")
+            .await
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Another member cannot clear it.
+    assert_eq!(put(json!({"categoryId": food})).await.status, 204);
+    c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+    let r = bob
+        .put(&format!("/api/transactions/{id}/category"))
+        .json(&json!({"categoryId": null}))
+        .send()
+        .await;
+    assert_eq!(r.json()["detail"], "Transaction not found");
+    assert!(inbox_ids().await.is_empty());
+}
+
+#[tokio::test]
 async fn rules_crud_preview_and_recategorize() {
     let c = ctx().await;
     let checking = c.account("Courant", AccountType::Checking).await;

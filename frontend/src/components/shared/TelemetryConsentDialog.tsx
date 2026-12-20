@@ -1,14 +1,10 @@
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Button } from '@astryxdesign/core/Button'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Text } from '@astryxdesign/core/Text'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import { useUpdateTelemetry } from '@/features/admin/hooks'
 import { useTelemetryConsentPrompt } from '@/features/telemetry/hooks'
 import { useAppStore } from '@/stores/app-store'
@@ -29,48 +25,69 @@ export function TelemetryConsentDialog() {
   const dismiss = useAppStore((s) => s.dismissTelemetryConsent)
   const desktopMode = useAppStore((s) => s.desktopMode)
   const update = useUpdateTelemetry()
+  // Which answer is being saved, so only that button spins.
+  const [choice, setChoice] = useState<boolean | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   function choose(enabled: boolean) {
+    setChoice(enabled)
+    setError(null)
     update.mutate(enabled, {
-      onError: () => toast.error(t('telemetry.consent.error')),
+      // Said in the dialog, which stays open for another try; a toast behind it would be missed.
+      onError: () => setError(t('telemetry.consent.error')),
     })
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) dismiss() }}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{t('telemetry.consent.title')}</DialogTitle>
-          <DialogDescription>{t('telemetry.consent.intro')}</DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-4 text-sm">
-          <section>
-            <h3 className="mb-1 font-medium">{t('telemetry.consent.collectedTitle')}</h3>
-            <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-              {COLLECTED.map((k) => <li key={k}>{t(`telemetry.consent.${k}`)}</li>)}
-            </ul>
-          </section>
-          <section>
-            <h3 className="mb-1 font-medium">{t('telemetry.consent.neverTitle')}</h3>
-            <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-              {NEVER.map((k) => <li key={k}>{t(`telemetry.consent.${k}`)}</li>)}
-            </ul>
-          </section>
-          <p className="text-sm text-muted-foreground">
+    <Dialog isOpen={open} onOpenChange={(next) => { if (!next) dismiss() }} width={560} padding={6} purpose="info">
+      {open && (
+        <DialogLayout
+          title={t('telemetry.consent.title')}
+          onClose={dismiss}
+          error={error}
+          footer={
+            <DialogActions>
+              <Button
+                label={t('telemetry.consent.decline')}
+                variant="secondary"
+                isDisabled={update.isPending}
+                isLoading={update.isPending && choice === false}
+                onClick={() => choose(false)}
+                className="picsou-touch-hit"
+              />
+              <Button
+                label={t('telemetry.consent.enable')}
+                variant="primary"
+                isDisabled={update.isPending}
+                isLoading={update.isPending && choice === true}
+                onClick={() => choose(true)}
+                className="picsou-touch-hit"
+              />
+            </DialogActions>
+          }
+        >
+          <Text color="secondary">{t('telemetry.consent.intro')}</Text>
+          <ConsentList title={t('telemetry.consent.collectedTitle')} items={COLLECTED.map((k) => t(`telemetry.consent.${k}`))} />
+          <ConsentList title={t('telemetry.consent.neverTitle')} items={NEVER.map((k) => t(`telemetry.consent.${k}`))} />
+          <Text type="supporting" color="secondary">
             {desktopMode ? t('telemetry.consent.tunnelDesktop') : t('telemetry.consent.tunnel')}
-          </p>
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" disabled={update.isPending} onClick={() => choose(false)}>
-            {t('telemetry.consent.decline')}
-          </Button>
-          <Button disabled={update.isPending} onClick={() => choose(true)}>
-            {t('telemetry.consent.enable')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
+          </Text>
+        </DialogLayout>
+      )}
     </Dialog>
+  )
+}
+
+function ConsentList({ title, items }: { title: string; items: string[] }) {
+  const id = useId()
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-1.5">
+      <Heading level={3} id={id}>{title}</Heading>
+      <ul className="flex list-disc flex-col gap-1 pl-5 marker:text-[var(--color-icon-accent)]">
+        {items.map((item) => (
+          <li key={item}><Text>{item}</Text></li>
+        ))}
+      </ul>
+    </section>
   )
 }

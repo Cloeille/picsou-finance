@@ -8,21 +8,22 @@ test.describe('Accounts page', () => {
     await page.waitForURL('**/accounts')
   })
 
-  test('should show account cards grid', async ({ page }) => {
-    // Account grid should be visible
-    await expect(page.locator('.grid').first()).toBeVisible()
+  test('lists the accounts by type', async ({ page }) => {
+    await expect(page.getByRole('main').getByRole('heading', { name: 'Comptes courants', level: 2 })).toBeVisible()
   })
 
   test('should filter accounts by type', async ({ page }) => {
-    // Type filters are plain buttons now (no tablist)
-    await page.getByRole('button', { name: 'Actions et fonds' }).click()
-    // The total row should still be visible
-    await expect(page.getByText('Total').first()).toBeVisible()
+    const main = page.getByRole('main')
+    await main.getByRole('tab', { name: 'Actions et fonds' }).click()
+    await expect(main.getByRole('tab', { name: 'Actions et fonds' })).toHaveAttribute('aria-selected', 'true')
+    // One type: its total, and no family headings over a single list. Other level-2 headings
+    // stay (the positions card of an investment type loads in after the list).
+    await expect(main.getByRole('tabpanel').getByText('Total', { exact: true })).toBeVisible()
+    await expect(main.getByRole('heading', { level: 2, name: /^(Actions et fonds|Comptes courants)$/ })).toHaveCount(0)
 
-    // Reset with "Tout" — .first() because the chart's time-range selector
-    // also has a "Tout" button once it loads; the type filter row comes first in the DOM.
-    await page.getByRole('button', { name: 'Tout', exact: true }).first().click()
-    await expect(page.locator('.grid').first()).toBeVisible()
+    // The period control also offers "Tout": the type tab is the one with the tab role.
+    await main.getByRole('tab', { name: 'Tout', exact: true }).click()
+    await expect(main.getByRole('heading', { name: 'Comptes courants', level: 2 })).toBeVisible()
   })
 
   test('should open add account dialog', async ({ page }) => {
@@ -30,7 +31,34 @@ test.describe('Accounts page', () => {
     // Dialog should appear with the source choices
     await expect(page.getByRole('dialog')).toBeVisible()
     // Close via the dialog's close (X) button
-    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Fermer' }).click()
     await expect(page.getByRole('dialog')).not.toBeVisible()
+  })
+
+  test("a position's classification opens centred over its details, which stay open", async ({ page }) => {
+    await page.goto('/accounts/2')
+    await page.getByRole('main').getByText('NVIDIA Corp.', { exact: true }).click()
+    const details = page.getByRole('dialog', { name: 'NVIDIA Corp.' })
+    await expect(details).toBeVisible()
+
+    await details.getByRole('button', { name: 'Avancé' }).click()
+    await details.getByRole('button', { name: 'Classer' }).click()
+    const classify = page.getByRole('dialog', { name: 'Classer ce titre' })
+    await expect(classify).toBeVisible()
+    await expect(details).toBeVisible()
+
+    // The account page lays its children out with `space-y-*`; a modal is one of them in the
+    // DOM, and that spacing once took its auto margins, pinning it to the top of the screen.
+    // Measured once the opening animation has settled.
+    await expect.poll(async () => {
+      const box = await classify.boundingBox()
+      const viewport = page.viewportSize()
+      if (!box || !viewport) return Infinity
+      return Math.round(Math.abs(box.y - (viewport.height - box.height) / 2))
+    }).toBeLessThanOrEqual(1)
+
+    await classify.getByRole('button', { name: 'Annuler' }).click()
+    await expect(classify).toBeHidden()
+    await expect(details).toBeVisible()
   })
 })

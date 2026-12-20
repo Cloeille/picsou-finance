@@ -76,13 +76,15 @@ visual consistency across Picsou and **blocks merge** (both in automated CI via
 is rejected with the matching rule and expected pattern.
 
 ### 1. Typography & readable text sizes
-- **Two bundled font families (`Libre Franklin` + `DM Sans`)**: Picsou uses
+- **Two bundled font families (`Libre Franklin` + `Hubot Sans`)**: Picsou uses
   `'Libre Franklin Variable', sans-serif` (`--font-heading`, `@fontsource-variable/libre-franklin`)
   for the logo and all headings (`h1`–`h3`, `PageHeader`, `CardTitle`, `DialogTitle`, `SheetTitle`,
-  and section titles), and `'DM Sans Variable', sans-serif` (`--font-sans` and `--font-mono`,
-  `@fontsource-variable/dm-sans`) for all body text, tabular amounts, buttons, inputs, tables, and
-  charts (`frontend/src/index.css`). Hierarchy comes from weight and size: never introduce a third
-  font family and never load external CDN fonts. *(Enforced in CI.)*
+  and section titles), and `'Picsou Text', 'Hubot Sans Variable', sans-serif` (`--font-sans` and
+  `--font-mono`) for all body text, tabular amounts, buttons, inputs, tables, and charts. Picsou
+  Text is Hubot Sans (`@fontsource-variable/hubot-sans`) with Libre Franklin's figures, because
+  Hubot Sans slashes its zeros (`frontend/src/index.css`, DESIGN.md §3). Hierarchy comes from
+  weight and size: never introduce a third font family and never load external CDN fonts.
+  *(Enforced in CI.)*
 - **Body & description paragraphs**: always use `text-sm` (`0.875rem`), never `text-xs`, for
   descriptions, hints, scopes, banners, and form help text. Reserve `text-xs` strictly for compact
   metadata (dates, counters, badges, table column headers).
@@ -123,7 +125,7 @@ is rejected with the matching rule and expected pattern.
 
 ### 4. Tab bars & category filters
 - **Unified segmented tab bar**: all page-level tab bars (`BudgetLayout`, `AccountsPage`,
-  `AnalysisPage`, `SettingsPage`, `SyncPage`, `AccountDetailPage`, `HoldingsCard`, `TabsList`) use
+  `AnalysisPage`, `SettingsPage`, `SyncPage`, `AccountDetailPage`, `TabsList`) use
   the same full-width bordered container (`rounded-lg border border-border/60 bg-background/80 p-1`)
   with `bg-primary text-primary-foreground` on the active tab and `text-muted-foreground
   hover:text-foreground` on inactive tabs.

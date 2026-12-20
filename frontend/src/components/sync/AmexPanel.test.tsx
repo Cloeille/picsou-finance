@@ -31,6 +31,7 @@ vi.mock('@novnc/novnc', () => ({
 }))
 
 const { AmexPanel } = await import('./AmexPanel')
+const { PortalContainerContext } = await import('@/lib/portal-container')
 
 const DISCONNECTED = {
   isActive: false,
@@ -41,12 +42,17 @@ const DISCONNECTED = {
 }
 const ACTIVE = { ...DISCONNECTED, isActive: true }
 
-function renderPanel() {
+/** `portal`: the element of the dialog the panel sits in, as the add-account dialog provides it. */
+function renderPanel(portal: HTMLElement | null = null) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   function Wrapper({ children }: { children: ReactNode }) {
-    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    return (
+      <QueryClientProvider client={queryClient}>
+        <PortalContainerContext.Provider value={portal}>{children}</PortalContainerContext.Provider>
+      </QueryClientProvider>
+    )
   }
   return render(<AmexPanel />, { wrapper: Wrapper })
 }
@@ -134,6 +140,23 @@ describe('AmexPanel', () => {
     expect(screen.getByLabelText('sync.remoteView.input')).toBeInTheDocument()
     expect(screen.queryByText('sync.amex.webview.waiting')).toBeNull()
     expect(screen.getByText('common.cancel')).toBeInTheDocument()
+  })
+
+  it('draws the remote browser inside the dialog the panel sits in, not behind it', async () => {
+    // A modal <dialog> leaves the page around it inert: a remote view drawn in <body> would open
+    // behind the add-account dialog, out of reach of the clicks it needs.
+    const dialogElement = document.body.appendChild(document.createElement('div'))
+    apiGet.mockResolvedValue({ data: { ...DISCONNECTED, webviewLoginSupported: true } })
+    apiPost.mockResolvedValue({
+      data: { processId: 'rv-1', status: 'WAITING_LOGIN', remoteView: true },
+    })
+    renderPanel(dialogElement)
+
+    fireEvent.click(await screen.findByText('sync.amex.webview.connect'))
+
+    const remote = await screen.findByRole('dialog', { name: 'sync.amex.webview.remoteWaiting' })
+    expect(dialogElement).toContainElement(remote)
+    dialogElement.remove()
   })
 
   it('shows the spinner card without the remote browser when remoteView is absent', async () => {

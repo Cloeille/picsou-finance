@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Copy } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { CodeBlock } from '@astryxdesign/core/CodeBlock'
+import { Tab, TabList } from '@astryxdesign/core/TabList'
+import { Text } from '@astryxdesign/core/Text'
 import {
   buildMcpClientSnippet,
   DEFAULT_MCP_TOKEN_PLACEHOLDER,
@@ -14,10 +14,14 @@ interface McpQuickConnectProps {
   endpoint: string
   token?: string
   defaultClient?: McpClientId
-  /** Show the one-time secret dialog's quick-connect subtitle tailored to the active client. */
+  /** In the one-time key dialog: say whether the command already holds the key or reads it. */
   showTokenStatusHint?: boolean
 }
 
+/**
+ * The command that adds Picsou to an assistant, one tab per assistant. Only the chosen
+ * assistant's command is drawn, so its copy button copies exactly what is on screen.
+ */
 export function McpQuickConnect({
   endpoint,
   token = DEFAULT_MCP_TOKEN_PLACEHOLDER,
@@ -26,106 +30,49 @@ export function McpQuickConnect({
 }: McpQuickConnectProps) {
   const { t } = useTranslation()
   const [client, setClient] = useState<McpClientId>(defaultClient)
-  const [copied, setCopied] = useState(false)
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const panelId = useId()
 
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
-    }
-  }, [])
-
-  const currentClient = useMemo(
-    () => MCP_CLIENTS.find((c) => c.id === client) ?? MCP_CLIENTS[0],
-    [client],
-  )
-
-  const snippet = useMemo(
-    () => buildMcpClientSnippet(client, endpoint, token),
-    [client, endpoint, token],
-  )
-
-  function handleClientChange(next: string) {
-    setClient(next as McpClientId)
-    setCopied(false)
-    if (copyTimerRef.current) {
-      clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = null
-    }
-  }
-
-  async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(snippet)
-      setCopied(true)
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = setTimeout(() => {
-        setCopied(false)
-        copyTimerRef.current = null
-      }, 1500)
-    } catch {
-      /* clipboard may be unavailable over plain HTTP; the user can select-copy */
-    }
-  }
+  const current = MCP_CLIENTS.find((c) => c.id === client) ?? MCP_CLIENTS[0]
+  const snippet = useMemo(() => buildMcpClientSnippet(current.id, endpoint, token), [current.id, endpoint, token])
 
   return (
-    <div className="space-y-3">
-      {showTokenStatusHint && (
-        <p className="text-sm text-muted-foreground">
-          {currentClient.embedsToken
-            ? t('accessKeys.connectQuickHint')
-            : t('accessKeys.connectQuickEnvHint')}
-        </p>
-      )}
+    <div className="flex min-w-0 flex-col gap-3">
+      {/* Five assistants do not fit a phone's width: the strip scrolls, as the other tab strips do. */}
+      <TabList
+        value={current.id}
+        onChange={(next) => setClient(next as McpClientId)}
+        role="tablist"
+        edge="outsetStart"
+        aria-label={t('accessKeys.connectClientLabel')}
+      >
+        {MCP_CLIENTS.map((c) => (
+          <Tab key={c.id} value={c.id} label={c.label} panelId={panelId} />
+        ))}
+      </TabList>
 
-      <Tabs value={client} onValueChange={handleClientChange} className="gap-3">
-        <TabsList className="w-full" aria-label={t('accessKeys.connectClientLabel')}>
-          {MCP_CLIENTS.map((c) => (
-            <TabsTrigger key={c.id} value={c.id}>
-              {c.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-
-        {MCP_CLIENTS.map((c) => {
-          const panelLabel =
-            c.id === 'claude-desktop' ? t('accessKeys.connectSnippetLabel') : c.label
-          const panelSnippet = c.id === client ? snippet : buildMcpClientSnippet(c.id, endpoint, token)
-
-          return (
-            <TabsContent key={c.id} value={c.id} className="min-w-0 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-medium text-muted-foreground">{panelLabel}</p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="w-full shrink-0 sm:w-auto sm:min-w-32"
-                  onClick={handleCopy}
-                >
-                  {copied ? (
-                    <Check className="size-3.5" aria-hidden="true" />
-                  ) : (
-                    <Copy className="size-3.5" aria-hidden="true" />
-                  )}
-                  {copied ? t('accessKeys.copied') : t('accessKeys.copy')}
-                </Button>
-              </div>
-
-              <pre className="min-h-10 overflow-x-auto rounded-xl bg-background p-4 font-mono text-sm leading-relaxed">
-                {panelSnippet}
-              </pre>
-
-              {c.id === 'codex' && (
-                <p className="text-sm text-muted-foreground">{t('accessKeys.connectCodexHint')}</p>
-              )}
-              {c.id === 'claude-desktop' && (
-                <p className="text-sm text-muted-foreground">{t('accessKeys.connectDesktopHint')}</p>
-              )}
-            </TabsContent>
-          )
-        })}
-      </Tabs>
+      <div id={panelId} role="tabpanel" aria-label={current.label} className="flex min-w-0 flex-col gap-2">
+        {showTokenStatusHint && (
+          <Text type="supporting" color="secondary">
+            {current.embedsToken ? t('accessKeys.connectQuickHint') : t('accessKeys.connectQuickEnvHint')}
+          </Text>
+        )}
+        {/* Scrolled sideways, not wrapped: a wrapped command breaks after its "--" and inside its
+            quotes, and reads as several lines where the shell expects one. */}
+        <CodeBlock
+          code={snippet}
+          language={current.id === 'claude-desktop' ? 'json' : 'bash'}
+          hasLanguageLabel={false}
+          hasCopyButton
+          size="sm"
+          width="100%"
+        />
+        {current.id === 'codex' && (
+          <Text type="supporting" color="secondary">{t('accessKeys.connectCodexHint')}</Text>
+        )}
+        {current.id === 'claude-desktop' && (
+          <Text type="supporting" color="secondary">{t('accessKeys.connectDesktopHint')}</Text>
+        )}
+      </div>
     </div>
   )
 }

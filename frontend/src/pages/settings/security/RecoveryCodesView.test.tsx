@@ -13,7 +13,9 @@ it('clears the copy feedback timer when the recovery codes close', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
-  const { unmount } = render(<RecoveryCodesView codes={['example']} onSaved={vi.fn()} saveLabel="Done" />)
+  const setTimer = vi.spyOn(window, 'setTimeout')
+  const clearTimer = vi.spyOn(window, 'clearTimeout')
+  const { unmount } = render(<RecoveryCodesView title="Codes" codes={['example']} onSaved={vi.fn()} saveLabel="Done" />)
   const copy = screen.getByRole('button', { name: 'settings.mfaCopy' })
   await act(async () => { fireEvent.click(copy) })
   expect(writeText).toHaveBeenCalledWith('example')
@@ -22,6 +24,10 @@ it('clears the copy feedback timer when the recovery codes close', async () => {
   expect(copy.textContent).toBe('settings.mfaCopy')
 
   await act(async () => { fireEvent.click(copy) })
+  // The feedback's own timer: the buttons' library schedules others of its own.
+  const calls = setTimer.mock.calls.map(([, delay], index) => ({ delay, index }))
+  const feedback = calls.filter(({ delay }) => delay === 2000).at(-1)!.index
+  const feedbackTimer = setTimer.mock.results[feedback].value
   unmount()
-  expect(vi.getTimerCount()).toBe(0)
+  expect(clearTimer).toHaveBeenCalledWith(feedbackTimer)
 })

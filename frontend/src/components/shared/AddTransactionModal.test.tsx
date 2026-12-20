@@ -1,12 +1,11 @@
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, onTestFinished } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { chooseSelectOption, getSelectOptions } from '@/test/radix-select'
-import { AMOUNT_MASK } from '@/lib/money'
-import { useAppStore } from '@/stores/app-store'
+import { within } from '@testing-library/react'
+import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
 import { AddTransactionModal } from './AddTransactionModal'
 
-// jsdom lacks matchMedia, which DateInput probes for the touch/native date picker.
+// jsdom lacks matchMedia, which Astryx's DateInput probes for the touch/native date picker.
 beforeAll(() => {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
@@ -39,7 +38,7 @@ vi.mock('react-i18next', () => ({
 
 function fillInvestment({ qty, price, fees }: { qty: string; price: string; fees: string }) {
   fireEvent.change(screen.getByPlaceholderText('accounts.tickerOrIsinPlaceholder'), { target: { value: 'AAPL' } })
-  // NumericInput renders type="text" inputMode="decimal": quantity, unit price, fees in order.
+  // NumericField renders type="text" inputMode="decimal": quantity, unit price, fees in order.
   const numeric = document.querySelectorAll('input[inputmode="decimal"]')
   fireEvent.change(numeric[0], { target: { value: qty } })
   fireEvent.change(numeric[1], { target: { value: price } })
@@ -65,7 +64,7 @@ describe('AddTransactionModal fees', () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={2} accountType="PEA" onSubmit={onSubmit} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.sell' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'accounts.sell' }))
     fillInvestment({ qty: '10', price: '100', fees: '5' })
     fireEvent.click(screen.getByRole('button', { name: 'common.create' }))
 
@@ -92,6 +91,9 @@ describe('AddTransactionModal precious metals', () => {
     { ticker: 'GOLD:NAPOLEON-20F', name: 'Napoléon 20 F', unit: 'COIN' },
   ]
 
+  const product = () => screen.getByRole('combobox', { name: /accounts\.preciousMetalProduct/ })
+  const offered = async () => within(await openSelector(product)).getAllByRole('option')
+
   it('offers the catalogue instead of a free ticker, and submits the picked coin', async () => {
     usePreciousMetals.mockReturnValue({ data: catalogue })
     const onSubmit = vi.fn().mockResolvedValue(undefined)
@@ -101,7 +103,7 @@ describe('AddTransactionModal precious metals', () => {
     expect(screen.queryByPlaceholderText('accounts.tickerOrIsinPlaceholder')).not.toBeInTheDocument()
     expect(screen.getByText('holdings.quantity')).toBeInTheDocument()
 
-    chooseSelectOption(screen.getByLabelText('accounts.preciousMetalProduct'), 'GOLD:NAPOLEON-20F')
+    await chooseSelectorOption(product, 'Napoléon 20 F')
     expect(screen.getByText('accounts.quantityCoins')).toBeInTheDocument()
 
     const numeric = document.querySelectorAll('input[inputmode="decimal"]')
@@ -116,24 +118,23 @@ describe('AddTransactionModal precious metals', () => {
     }))
   })
 
-  it('labels the quantity in grams for the fine-gold product', () => {
+  it('labels the quantity in grams for the fine-gold product', async () => {
     usePreciousMetals.mockReturnValue({ data: catalogue })
     render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={9} accountType="PRECIOUS_METALS" onSubmit={vi.fn()} />)
 
-    chooseSelectOption(screen.getByLabelText('accounts.preciousMetalProduct'), 'GOLD:GRAM')
+    await chooseSelectorOption(product, 'Gold (fine gram)')
     expect(screen.getByText('accounts.quantityGrams')).toBeInTheDocument()
   })
 
-  it('shows a stored product under the catalogue spelling, whatever its case or padding', () => {
+  it('shows a stored product under the catalogue spelling, whatever its case or padding', async () => {
     usePreciousMetals.mockReturnValue({ data: catalogue })
     render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={9} accountType="PRECIOUS_METALS" onSubmit={vi.fn()}
       initialValues={{ id: 1, date: '2026-10-01', description: 'Buy', amount: -710, txType: 'BUY',
         ticker: ' gold:napoleon-20f ', quantity: 1, pricePerUnit: 710 }} />)
 
-    const select = screen.getByLabelText('accounts.preciousMetalProduct')
-    expect(select).toHaveAttribute('data-value', 'GOLD:NAPOLEON-20F')
+    expect(product()).toHaveTextContent('Napoléon 20 F')
     expect(screen.getByText('accounts.quantityCoins')).toBeInTheDocument()
-    expect(getSelectOptions(select)).toHaveLength(3)
+    expect(await offered()).toHaveLength(2)
   })
 
   it('keeps a stored product the catalogue no longer lists visible, as an extra option', async () => {
@@ -143,23 +144,33 @@ describe('AddTransactionModal precious metals', () => {
       initialValues={{ id: 1, date: '2026-10-01', description: 'Buy', amount: -710, txType: 'BUY',
         ticker: 'AAPL', quantity: 1, pricePerUnit: 710 }} />)
 
-    const select = screen.getByLabelText('accounts.preciousMetalProduct')
-    expect(select).toHaveAttribute('data-value', 'AAPL')
-    const options = getSelectOptions(select)
+    expect(product()).toHaveTextContent('AAPL')
+    const options = await offered()
     expect(options.map(o => o.textContent)).toContain('AAPL')
-    expect(options).toHaveLength(4)
-    fireEvent.keyDown(options[0] ?? select, { key: 'Escape' })
+    expect(options).toHaveLength(3)
+    fireEvent.keyDown(options[0], { key: 'Escape' })
 
     // The form still submits what it shows: the backend refuses it, and that error is displayed.
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ ticker: 'AAPL' })))
   })
 
-  it('adds no extra option on a blank new transaction', () => {
+  it('adds no extra option on a blank new transaction', async () => {
     usePreciousMetals.mockReturnValue({ data: catalogue })
     render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={9} accountType="PRECIOUS_METALS" onSubmit={vi.fn()} />)
 
-    expect(getSelectOptions(screen.getByLabelText('accounts.preciousMetalProduct'))).toHaveLength(3)
+    expect(await offered()).toHaveLength(2)
+  })
+
+  it('asks for a product before sending a precious-metal line', () => {
+    usePreciousMetals.mockReturnValue({ data: catalogue })
+    const onSubmit = vi.fn()
+    render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={9} accountType="PRECIOUS_METALS" onSubmit={onSubmit} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.create' }))
+
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(product()).toHaveAccessibleDescription(/accounts\.transactionForm\.productRequired/)
   })
 
   it('says the catalogue failed to load instead of "Loading", and retries it', () => {
@@ -167,7 +178,7 @@ describe('AddTransactionModal precious metals', () => {
     usePreciousMetals.mockReturnValue({ data: undefined, isError: true, refetch })
     render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={9} accountType="PRECIOUS_METALS" onSubmit={vi.fn()} />)
 
-    expect(screen.getByText('accounts.preciousMetalCatalogueError')).toBeInTheDocument()
+    expect(product()).toHaveAccessibleDescription(/accounts\.preciousMetalCatalogueError/)
     expect(screen.queryByText('accounts.preciousMetalCatalogueLoading')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
@@ -178,8 +189,8 @@ describe('AddTransactionModal precious metals', () => {
     usePreciousMetals.mockReturnValue({ data: undefined, isError: false })
     render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={9} accountType="PRECIOUS_METALS" onSubmit={vi.fn()} />)
 
-    expect(screen.getByLabelText('accounts.preciousMetalProduct')).toHaveTextContent('accounts.preciousMetalCatalogueLoading')
-    expect(screen.queryByText('accounts.preciousMetalCatalogueError')).not.toBeInTheDocument()
+    expect(product()).toHaveTextContent('accounts.preciousMetalCatalogueLoading')
+    expect(product()).not.toHaveAccessibleDescription(/accounts\.preciousMetalCatalogueError/)
     expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
   })
 
@@ -189,7 +200,7 @@ describe('AddTransactionModal precious metals', () => {
 
     expect(usePreciousMetals).toHaveBeenCalledWith(false)
     expect(screen.getByPlaceholderText('accounts.tickerOrIsinPlaceholder')).toBeInTheDocument()
-    expect(screen.queryByLabelText('accounts.preciousMetalProduct')).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: /accounts\.preciousMetalProduct/ })).not.toBeInTheDocument()
   })
 })
 
@@ -200,12 +211,12 @@ describe('AddTransactionModal account type forms', () => {
       const onSubmit = vi.fn().mockResolvedValue(undefined)
       render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={5} accountType={accountType} onSubmit={onSubmit} />)
 
-      expect(screen.getByRole('button', { name: 'accounts.buy' })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'accounts.sell' })).toBeInTheDocument()
+      expect(screen.getByRole('radio', { name: 'accounts.buy' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: 'accounts.sell' })).toBeInTheDocument()
       expect(screen.getByText('accounts.tickerOrIsin')).toBeInTheDocument()
       expect(screen.getByText('holdings.quantity')).toBeInTheDocument()
       expect(screen.getByText('holdings.unitPrice')).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: '+ accounts.deposit' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('radio', { name: 'accounts.deposit' })).not.toBeInTheDocument()
 
       fireEvent.change(screen.getByPlaceholderText('accounts.tickerOrIsinPlaceholder'), { target: { value: 'FR0010315770' } })
       const numeric = document.querySelectorAll('input[inputmode="decimal"]')
@@ -230,12 +241,12 @@ describe('AddTransactionModal account type forms', () => {
     (accountType) => {
       render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={5} accountType={accountType} onSubmit={vi.fn()} />)
 
-      expect(screen.getByRole('button', { name: '+ accounts.deposit' })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: '− accounts.withdrawal' })).toBeInTheDocument()
+      expect(screen.getByRole('radio', { name: 'accounts.deposit' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: 'accounts.withdrawal' })).toBeInTheDocument()
       expect(screen.getByText('accounts.description')).toBeInTheDocument()
       expect(screen.getByText('accounts.amount')).toBeInTheDocument()
       expect(screen.queryByPlaceholderText('accounts.tickerOrIsinPlaceholder')).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'accounts.buy' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('radio', { name: 'accounts.buy' })).not.toBeInTheDocument()
     },
   )
 
@@ -244,8 +255,8 @@ describe('AddTransactionModal account type forms', () => {
     render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={5} accountType="PER" onSubmit={onSubmit}
       initialValues={{ id: 1, date: '2026-10-01', description: 'Versement', amount: 200, txType: 'DEPOSIT' }} />)
 
-    expect(screen.getByRole('button', { name: '+ accounts.deposit' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'accounts.buy' })).not.toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'accounts.deposit' })).toBeChecked()
+    expect(screen.queryByRole('radio', { name: 'accounts.buy' })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
 
@@ -263,37 +274,62 @@ describe('AddTransactionModal account type forms', () => {
       render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={5} accountType="PER" onSubmit={vi.fn()}
         initialValues={{ id: 1, date: '2026-10-01', description: 'Ligne', amount: 12, txType }} />)
 
-      expect(screen.getByRole('button', { name: '+ accounts.deposit' })).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'accounts.buy' })).not.toBeInTheDocument()
+      expect(screen.getByRole('radio', { name: 'accounts.deposit' })).toBeInTheDocument()
+      expect(screen.queryByRole('radio', { name: 'accounts.buy' })).not.toBeInTheDocument()
     },
   )
 })
 
-describe('AddTransactionModal privacy mode', () => {
-  afterEach(() => {
-    useAppStore.setState({ hideAmounts: false })
+describe('AddTransactionModal checks', () => {
+  it('marks each missing cash field on itself and sends nothing', () => {
+    const onSubmit = vi.fn()
+    render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={1} accountType="CHECKING" onSubmit={onSubmit} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.create' }))
+
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox', { name: /accounts\.description/ })).toHaveAccessibleDescription(/descriptionRequired/)
+    expect(screen.getByRole('textbox', { name: /accounts\.amount/ })).toHaveAccessibleDescription(/amountInvalid/)
   })
 
-  it('masks a stored trade and its live total, and an unchanged save submits the stored figures', async () => {
-    useAppStore.setState({ hideAmounts: true })
-    const onSubmit = vi.fn().mockResolvedValue(undefined)
-    render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={2} accountType="PEA" onSubmit={onSubmit}
-      initialValues={{ id: 7, date: '2026-10-01', description: 'AAPL', amount: -1803, txType: 'BUY',
-        ticker: 'AAPL', quantity: 12, pricePerUnit: 150, fees: 3 }} />)
+  it("clears a field's mark as soon as it is typed in", () => {
+    render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={1} accountType="CHECKING" onSubmit={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'common.create' }))
+    const amount = screen.getByRole('textbox', { name: /accounts\.amount/ })
 
-    // The unit price is a public quote and stays legible; the quantity, the fees and the total
-    // computed from them do not.
-    expect(screen.getByDisplayValue('150')).toBeInTheDocument()
-    expect(screen.getAllByDisplayValue(AMOUNT_MASK)).toHaveLength(2)
-    expect(screen.getByText(/common\.labelColon/)).toHaveTextContent(AMOUNT_MASK)
-    expect(screen.queryByText(/1[,.\s]?800/)).not.toBeInTheDocument()
+    fireEvent.change(amount, { target: { value: '12' } })
+
+    expect(amount).not.toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('records a withdrawal as money out, under the chosen category', async () => {
+    useCategories.mockReturnValue({ data: [{ id: 7, name: 'Courses', kind: 'EXPENSE', sortOrder: 0, archived: false }] } as never)
+    onTestFinished(() => { useCategories.mockReturnValue({ data: undefined }) })
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={1} accountType="CHECKING" onSubmit={onSubmit} />)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'accounts.withdrawal' }))
+    fireEvent.change(screen.getByRole('textbox', { name: /accounts\.description/ }), { target: { value: '  Marché  ' } })
+    fireEvent.change(screen.getByRole('textbox', { name: /accounts\.amount/ }), { target: { value: '42,50' } })
+    await chooseSelectorOption(() => screen.getByRole('button', { name: /budget\.recurring\.category/ }), 'Courses')
+    fireEvent.click(screen.getByRole('button', { name: 'common.create' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      txType: 'WITHDRAWAL', description: 'Marché', amount: -42.5, categoryId: 7,
+    })))
+  })
+
+  it('shows what the server said under the fields and stays open', async () => {
+    const onOpenChange = vi.fn()
+    const onSubmit = vi.fn().mockRejectedValue(new Error('Refusé'))
+    render(<AddTransactionModal open onOpenChange={onOpenChange} accountId={1} accountType="CHECKING" onSubmit={onSubmit}
+      initialValues={{ id: 1, date: '2026-10-01', description: 'Ligne', amount: 12, txType: 'DEPOSIT' }} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
 
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
-      txType: 'BUY', quantity: 12, pricePerUnit: 150, fees: 3, amount: -1803,
-    }))
+    expect(await screen.findByText('Refusé')).toBeInTheDocument()
+    expect(screen.getByText('Refusé').closest('[role="alert"]')).not.toBeNull()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
   })
 })
 
@@ -324,9 +360,9 @@ describe('AddTransactionModal default local date', () => {
   it('localizes the cash category label and default option instead of hardcoding French', () => {
     render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={1} accountType="CHECKING" onSubmit={vi.fn()} />)
 
-    expect(screen.getByText('budget.recurring.category')).toBeInTheDocument()
-    expect(screen.getByText('(common.optional)')).toBeInTheDocument()
-    expect(screen.getAllByText('budget.recurring.noCategory').length).toBeGreaterThan(0)
+    // Astryx writes "optional" beside the label itself, in the app's language.
+    const category = screen.getByRole('button', { name: /budget\.recurring\.category/ })
+    expect(category).toHaveTextContent('budget.recurring.noCategory')
     expect(screen.queryByText(/Sans catégorie/)).not.toBeInTheDocument()
   })
 })

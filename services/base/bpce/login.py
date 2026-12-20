@@ -111,10 +111,11 @@ LAUNCH_ARGS: list[str] = []
 class LoginError(Exception):
     """An HTTP-mappable failure. `str(error)` is the code and nothing else."""
 
-    def __init__(self, status: int, code: str) -> None:
+    def __init__(self, status: int, code: str, *, cause: str | None = None) -> None:
         super().__init__(code)
         self.status = status
         self.code = code
+        self.cause = cause
 
 
 @dataclass
@@ -130,6 +131,8 @@ class _Session:
     authorize_requests: list[str] = field(default_factory=list, repr=False)
     slot_held: bool = True
     shutdown_requested: bool = False
+    stage: str = "launch"
+    blocked_requests: int = 0
 
 
 _pending: dict[str, _Session] = {}
@@ -289,30 +292,125 @@ def valid_positions(value: object) -> bool:
     return all(type(position) is int and 0 <= position < keypad_table.KEY_COUNT for position in value)
 
 
-def _to_login_error(exc: Exception) -> LoginError:
+def _set_stage(session: _Session | None, stage: str) -> None:
+    if session is not None:
+        session.stage = stage
+
+
+def _classify_url(site: Site, page: Any) -> tuple[str, str]:
+    """Classify the current page URL into fixed low-cardinality tokens (zero PII)."""
+    if page is None:
+        return "none", "none"
+    try:
+        url = page.url
+    except Exception:
+        return "none", "none"
+    if not isinstance(url, str) or not url:
+        return "none", "none"
+    if url.startswith("about:"):
+        return "blank", "blank"
+    host, path = _url_parts(url)
+    login_host, login_path = _url_parts(site.login_url)
+    if not host:
+        host_kind = "none"
+    elif host == login_host:
+        host_kind = "login"
+    elif host == site.client_host:
+        host_kind = "client"
+    elif _is_site_domain(site, host):
+        host_kind = "site"
+    elif host in site.extra_hosts:
+        host_kind = "extra"
+    else:
+        host_kind = "other"
+
+    clean_path = path.rstrip("/")
+    if SECURPASS_URL_MARKER in path:
+        path_kind = "securpass"
+    elif clean_path == KEYS_PATH:
+        path_kind = "keys"
+    elif path.startswith(ERROR_PATH_PREFIX) or "/erreur" in path:
+        path_kind = "error"
+    elif clean_path == login_path.rstrip("/"):
+        path_kind = "sso"
+    elif clean_path.startswith(("/se-connecter/identifier", "/se-connecter/icg/identifiant")):
+        path_kind = "identifier"
+    elif _on_client_space(site, url):
+        path_kind = "client_space"
+    else:
+        path_kind = "other"
+    return host_kind, path_kind
+
+
+def _needs_failure_log(exc: BaseException) -> bool:
+    if not isinstance(exc, Exception):
+        return False
+    if isinstance(exc, keypad_table.KeypadChanged):
+        return False
+    if isinstance(exc, LoginError):
+        return exc.status >= 500
+    return True
+
+
+def _snapshot(session: _Session) -> tuple[str, str, str, int]:
+    try:
+        host, path = _classify_url(session.site, session.page)
+    except Exception:
+        host, path = "none", "none"
+    return session.stage, host, path, session.blocked_requests
+
+
+def _log_failure(
+    code: str,
+    cause: str,
+    snapshot: tuple[str, str, str, int] | None,
+    *,
+    level: int = logging.WARNING,
+) -> None:
+    stage, host, path, blocked = snapshot or ("unknown", "none", "none", 0)
+    log.log(
+        level,
+        "login failed: %s stage=%s cause=%s host=%s path=%s blocked=%d",
+        code,
+        stage,
+        cause,
+        host,
+        path,
+        blocked,
+    )
+
+
+def _to_login_error(
+    exc: Exception, *, snapshot: tuple[str, str, str, int] | None = None
+) -> LoginError:
     """Map an internal failure to a coded error. Nothing of `exc` is kept."""
     if isinstance(exc, LoginError):
+        if exc.status >= 500:
+            _log_failure(exc.code, exc.cause or "unknown", snapshot)
         return exc
     if isinstance(exc, keypad_table.KeypadChanged):
         return LoginError(409, "KEYPAD_CHANGED")
     if isinstance(exc, PlaywrightTimeoutError):
+        _log_failure("UPSTREAM_FORMAT_CHANGED", "timeout", snapshot)
         return LoginError(502, "UPSTREAM_FORMAT_CHANGED")
     if isinstance(exc, TimeoutError):  # an overall deadline (asyncio.timeout)
-        log.warning("Login deadline reached")
+        _log_failure("UPSTREAM_UNAVAILABLE", "deadline", snapshot)
         return LoginError(502, "UPSTREAM_UNAVAILABLE")
     if isinstance(exc, PlaywrightError):
-        log.warning("Browser error during login (%s)", type(exc).__name__)
+        _log_failure("UPSTREAM_UNAVAILABLE", type(exc).__name__, snapshot)
         return LoginError(502, "UPSTREAM_UNAVAILABLE")
-    log.error("Unexpected login failure (%s)", type(exc).__name__)
+    _log_failure("INTERNAL_ERROR", type(exc).__name__, snapshot, level=logging.ERROR)
     return LoginError(500, "INTERNAL_ERROR")
 
 
-def _route_guard(site: Site):
+def _route_guard(site: Site, session: _Session | None = None):
     async def guard(route: Any) -> None:
         url = route.request.url
         if replay.is_allowed_url(site, url) or url.startswith("data:"):
             await route.continue_()
         else:
+            if session is not None:
+                session.blocked_requests += 1
             await route.abort()
 
     return guard
@@ -323,12 +421,14 @@ def _ws_as_https(url: str) -> str:
     return "https://" + url[len("wss://"):] if url.startswith("wss://") else url
 
 
-def _websocket_guard(site: Site):
+def _websocket_guard(site: Site, session: _Session | None = None):
     async def guard(ws: Any) -> None:
         """Connect a WebSocket to the real server only if its host is allow-listed."""
         if replay.is_allowed_url(site, _ws_as_https(ws.url)):
             ws.connect_to_server()
         else:
+            if session is not None:
+                session.blocked_requests += 1
             await ws.close()
 
     return guard
@@ -397,15 +497,17 @@ async def initiate(site: Site, customer_id: str, *, region: str | None = None) -
             session.context = await session.browser.new_context(
                 locale="fr-FR", service_workers="block"
             )
-            await session.context.route("**/*", _route_guard(site))
-            await session.context.route_web_socket("**/*", _websocket_guard(site))
+            await session.context.route("**/*", _route_guard(site, session))
+            await session.context.route_web_socket("**/*", _websocket_guard(site, session))
             session.page = await session.context.new_page()
             _watch_authorize(session, session.page)
 
+            session.stage = "open"
             await _open_identifier_page(site, session.page)
             if region_label is not None:
-                await _select_region(site, session.page, region_label)
-            await _submit_identifier(session.page, customer_id)
+                await _select_region(site, session.page, region_label, session=session)
+            await _submit_identifier(session.page, customer_id, session=session)
+            session.stage = "keypad_read"
             images, digests = await _read_pad(session.page)
 
         session.digests = digests
@@ -418,10 +520,11 @@ async def initiate(site: Site, customer_id: str, *, region: str | None = None) -
             "expiresInSeconds": KEYPAD_TTL_SECONDS,
         }
     except BaseException as exc:
+        snapshot = _snapshot(session) if _needs_failure_log(exc) else None
         await _dispose(session)
         if not isinstance(exc, Exception):
             raise  # cancellation: the slot and the browser are already released
-        raise _to_login_error(exc) from None
+        raise _to_login_error(exc, snapshot=snapshot) from None
 
 
 async def _open_identifier_page(site: Site, page: Any) -> None:
@@ -430,7 +533,7 @@ async def _open_identifier_page(site: Site, page: Any) -> None:
             site.login_url, wait_until="domcontentloaded", timeout=STEP_TIMEOUT_SECONDS * 1000
         )
     except PlaywrightTimeoutError:
-        raise LoginError(502, "UPSTREAM_UNAVAILABLE") from None
+        raise LoginError(502, "UPSTREAM_UNAVAILABLE", cause="timeout") from None
 
 
 async def _wait_for_count(locator: Any) -> int:
@@ -449,7 +552,15 @@ async def _dismiss_cookie_banner(site: Site, page: Any) -> None:
         await page.click(site.cookie_banner_button, timeout=STEP_TIMEOUT_SECONDS * 1000)
 
 
-async def _click_past_banner(site: Site, page: Any, target: Any, timeout_ms: float) -> None:
+async def _click_past_banner(
+    site: Site,
+    page: Any,
+    target: Any,
+    timeout_ms: float,
+    *,
+    session: _Session | None = None,
+    stage: str | None = None,
+) -> None:
     """Click `target`; if the consent banner showed up since it was checked and blocks
     the click, refuse the banner and click once more. No other retry: this only runs
     before the identifier is typed, so nothing reaches the bank twice.
@@ -465,7 +576,10 @@ async def _click_past_banner(site: Site, page: Any, target: Any, timeout_ms: flo
         return
     except PlaywrightTimeoutError:
         if await _visible(page, site.cookie_banner_button):
+            _set_stage(session, "cookie_banner")
             await _dismiss_cookie_banner(site, page)
+            if stage is not None:
+                _set_stage(session, stage)
             await target.click(timeout=timeout_ms)
         elif first_ms < timeout_ms:
             # No banner: the target is just slow. Wait out the rest of the step.
@@ -509,7 +623,9 @@ async def _matching_options(options: Any, label: str, timeout_ms: float) -> tupl
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
 
-async def _select_region(site: Site, page: Any, label: str) -> None:
+async def _select_region(
+    site: Site, page: Any, label: str, *, session: _Session | None = None
+) -> None:
     """Pick the establishment whose option text is `label` (Unicode form and spacing aside), then check it took.
 
     A missing picker, no option or several with that exact text, or a picker that
@@ -517,33 +633,46 @@ async def _select_region(site: Site, page: Any, label: str) -> None:
     with UPSTREAM_FORMAT_CHANGED and never picks another establishment.
     """
     timeout_ms = STEP_TIMEOUT_SECONDS * 1000
+    _set_stage(session, "region_picker")
     trigger = page.locator(REGION_TRIGGER)
     if await _wait_for_count(trigger) != 1:
         log.warning("Region picker not found")
-        raise LoginError(502, "UPSTREAM_FORMAT_CHANGED")
+        raise LoginError(502, "UPSTREAM_FORMAT_CHANGED", cause="picker_missing")
+    _set_stage(session, "cookie_banner")
     await _dismiss_cookie_banner(site, page)
-    await _click_past_banner(site, page, trigger.first, timeout_ms)
+    _set_stage(session, "region_open")
+    await _click_past_banner(site, page, trigger.first, timeout_ms, session=session, stage="region_open")
 
+    _set_stage(session, "region_option")
     options = page.locator(REGION_OPTION)
     count, matches = await _matching_options(options, label, timeout_ms)
     if len(matches) != 1:
         log.warning("Region option not found (options=%d, matching=%d)", count, len(matches))
-        raise LoginError(502, "UPSTREAM_FORMAT_CHANGED")
-    await _click_past_banner(site, page, options.nth(matches[0]), timeout_ms)
+        raise LoginError(502, "UPSTREAM_FORMAT_CHANGED", cause="option_missing")
+    _set_stage(session, "region_select")
+    await _click_past_banner(
+        site, page, options.nth(matches[0]), timeout_ms, session=session, stage="region_select"
+    )
 
+    _set_stage(session, "region_confirm")
     deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
     while not _shows(await trigger.first.inner_text(timeout=timeout_ms), label):
         if time.monotonic() >= deadline:
             log.warning("Region choice not shown by the picker")
-            raise LoginError(502, "UPSTREAM_FORMAT_CHANGED")
+            raise LoginError(502, "UPSTREAM_FORMAT_CHANGED", cause="choice_not_shown")
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
 
-async def _submit_identifier(page: Any, customer_id: str) -> None:
+async def _submit_identifier(
+    page: Any, customer_id: str, *, session: _Session | None = None
+) -> None:
     timeout_ms = STEP_TIMEOUT_SECONDS * 1000
+    _set_stage(session, "identifier_fill")
     await page.fill(IDENTIFIER_INPUT, customer_id, timeout=timeout_ms)
+    _set_stage(session, "identifier_submit")
     await page.click(NEXT_BUTTON, timeout=timeout_ms)
 
+    _set_stage(session, "keypad_wait")
     keys = page.locator(KEY_SELECTOR)
     count = 0
     deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
@@ -561,7 +690,7 @@ async def _submit_identifier(page: Any, customer_id: str) -> None:
     if count > 0:
         _log_keypad_refusal(count, 0, [])
         raise keypad_table.KeypadChanged()  # a pad that is not 10 keys
-    raise LoginError(502, "UPSTREAM_FORMAT_CHANGED")
+    raise LoginError(502, "UPSTREAM_FORMAT_CHANGED", cause="keys_not_reached")
 
 
 async def _read_pad(page: Any) -> tuple[list[str], list[str]]:
@@ -620,7 +749,7 @@ async def _expect_securpass(page: Any) -> None:
         if await _visible(page, ERROR_SELECTOR):
             raise LoginError(401, "INVALID_CREDENTIALS")
         if time.monotonic() >= deadline:
-            raise LoginError(502, "UPSTREAM_FORMAT_CHANGED")
+            raise LoginError(502, "UPSTREAM_FORMAT_CHANGED", cause="securpass_not_reached")
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
 
@@ -661,8 +790,11 @@ async def keypad(process_id: str, positions: object) -> dict[str, Any]:
         # Overall deadline (backend gives 70 s): on expiry the browser is closed and
         # the slot released below.
         async with asyncio.timeout(KEYPAD_DEADLINE_SECONDS):
+            session.stage = "keypad_click"
             await _click_positions(session.page, cast("list[int]", positions), session.digests)
+            session.stage = "keypad_submit"
             await _click_valider(session.page)
+            session.stage = "securpass_wait"
             await _expect_securpass(session.page)
         # The human wait starts now, not at /initiate: a fresh TTL for /complete.
         session.created_at = time.monotonic()
@@ -671,11 +803,12 @@ async def keypad(process_id: str, positions: object) -> dict[str, Any]:
             _pending[process_id] = session
         return {"processId": process_id, "status": "SECURPASS_PENDING"}
     except BaseException as exc:
+        snapshot = _snapshot(session) if _needs_failure_log(exc) else None
         _keypad_inflight.pop(process_id, None)
         await _dispose(session)
         if not isinstance(exc, Exception):
             raise
-        raise _to_login_error(exc) from None
+        raise _to_login_error(exc, snapshot=snapshot) from None
     finally:
         _keypad_tasks.pop(process_id, None)
 
@@ -709,13 +842,15 @@ async def complete(process_id: str) -> str:
         # Overall deadline (backend gives 170 s) around the human wait AND the
         # authorize capture/reload that follows it.
         async with asyncio.timeout(COMPLETE_DEADLINE_SECONDS) as deadline:
+            session.stage = "client_space_wait"
             await _wait_for_client_space(session.site, session.page)
             human_wait_over = True
             return await _collect_session_state(session, started + COMPLETE_DEADLINE_SECONDS)
     except Exception as exc:
         if isinstance(exc, TimeoutError) and deadline.expired() and not human_wait_over:
             raise LoginError(408, "APP_VALIDATION_TIMEOUT") from None
-        raise _to_login_error(exc) from None
+        snapshot = _snapshot(session) if _needs_failure_log(exc) else None
+        raise _to_login_error(exc, snapshot=snapshot) from None
     finally:
         await _dispose(session)
 
@@ -728,7 +863,7 @@ async def _wait_for_client_space(site: Site, page: Any) -> None:
         if _on_client_space(site, url):
             return
         if host == site.client_host and path.startswith(ERROR_PATH_PREFIX):
-            raise LoginError(502, "UPSTREAM_FORMAT_CHANGED")
+            raise LoginError(502, "UPSTREAM_FORMAT_CHANGED", cause="error_page")
         # No error-banner check here, on purpose: only the client-space URL or the
         # timeout decide while the human approves (see ERROR_SELECTOR).
         if time.monotonic() >= deadline:
@@ -753,18 +888,21 @@ async def _wait_for_authorize(session: _Session, deadline_at: float) -> str:
 
     if session.authorize_requests:
         return session.authorize_requests[0]
+    session.stage = "authorize_reload"
     await session.page.reload(
         wait_until="domcontentloaded",
         timeout=max(1.0, min(STEP_TIMEOUT_SECONDS, remaining()) * 1000),
     )
+    session.stage = "authorize_wait"
     url = await seen()
     if url is None:
-        raise LoginError(502, "UPSTREAM_FORMAT_CHANGED")
+        raise LoginError(502, "UPSTREAM_FORMAT_CHANGED", cause="authorize_missing")
     return url
 
 
 async def _collect_session_state(session: _Session, deadline_at: float) -> str:
     authorize_url = await _wait_for_authorize(session, deadline_at)
+    session.stage = "session_state"
     pairs = urllib.parse.parse_qsl(
         urllib.parse.urlsplit(authorize_url).query, keep_blank_values=True
     )
@@ -787,7 +925,7 @@ async def _collect_session_state(session: _Session, deadline_at: float) -> str:
     try:
         replay.parse_session_state(state)
     except replay.InvalidSessionState:
-        raise LoginError(502, "UPSTREAM_FORMAT_CHANGED") from None
+        raise LoginError(502, "UPSTREAM_FORMAT_CHANGED", cause="invalid_session_state") from None
     return state
 
 

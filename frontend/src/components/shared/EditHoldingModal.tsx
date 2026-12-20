@@ -1,14 +1,12 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { NumericInput } from '@/components/shared/NumericInput'
-import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
-import { Label } from '@/components/ui/label'
-import { parseAmount } from '@/lib/utils'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { Text } from '@astryxdesign/core/Text'
+import { DialogForm } from '@/components/shared/DialogForm'
+import { NumericField } from '@/components/shared/NumericInput'
+import { editableAmount, localeFromLanguage, parseAmount } from '@/lib/utils'
 import { formatApiError } from '@/lib/errors'
 import { totalFromAvg, avgFromTotal } from '@/features/accounts/cost-basis'
-import { CircleNotch } from '@phosphor-icons/react'
 import type { HoldingResponse } from '@/types/api'
 
 interface EditHoldingModalProps {
@@ -26,27 +24,19 @@ interface EditHoldingModalProps {
 }
 
 export function EditHoldingModal({ open, onOpenChange, holding, onSubmit, isLoading, quantityReadOnly }: EditHoldingModalProps) {
-  const { t } = useTranslation()
-
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{t('holdings.editTitle', { ticker: holding?.ticker ?? '' })}</DialogTitle>
-        </DialogHeader>
-        {/* Remount per holding so the form's initial values come straight from
-            props — no populate-on-open effect needed. */}
-        {open && holding && (
-          <HoldingForm
-            key={holding.ticker}
-            holding={holding}
-            onOpenChange={onOpenChange}
-            onSubmit={onSubmit}
-            isLoading={isLoading}
-            quantityReadOnly={quantityReadOnly}
-          />
-        )}
-      </DialogContent>
+    <Dialog isOpen={open} onOpenChange={onOpenChange} width={480} padding={6} purpose="form">
+      {/* Mounted per opening and per holding, so the fields start from the saved values. */}
+      {open && holding && (
+        <HoldingForm
+          key={holding.ticker}
+          holding={holding}
+          onOpenChange={onOpenChange}
+          onSubmit={onSubmit}
+          isLoading={isLoading}
+          quantityReadOnly={quantityReadOnly}
+        />
+      )}
     </Dialog>
   )
 }
@@ -59,17 +49,6 @@ interface HoldingFormProps {
   quantityReadOnly?: boolean
 }
 
-/**
- * Formats a derived value in FIXED notation (never scientific, which the numeric
- * input can't parse back), trimming only fractional trailing zeros. 8 decimals
- * matches the backend's `average_buy_in` scale, so a small per-unit price for a
- * micro-cap token isn't underflowed to "0" (which would zero the cost basis).
- */
-function fmt(n: number | null): string {
-  if (n == null || !Number.isFinite(n)) return ''
-  return n.toFixed(8).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
-}
-
 /** parseAmount but returns null instead of NaN for empty/invalid input. */
 function parseFinite(value: string): number | null {
   const n = parseAmount(value)
@@ -77,12 +56,19 @@ function parseFinite(value: string): number | null {
 }
 
 function HoldingForm({ holding, onOpenChange, onSubmit, isLoading, quantityReadOnly }: HoldingFormProps) {
-  const { t } = useTranslation()
-  const [quantity, setQuantity] = useState(() => String(holding.quantity))
-  const [averageBuyIn, setAverageBuyIn] = useState(() => (holding.averageBuyIn != null ? String(holding.averageBuyIn) : ''))
+  const { t, i18n } = useTranslation()
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
+  // Derived values carry up to 8 decimals, the backend's `average_buy_in` scale, so a small
+  // per-unit price for a micro-cap token is not rounded to "0" (which would zero the cost basis).
+  const fmt = (n: number | null) => editableAmount(n, locale)
+  const [quantity, setQuantity] = useState(() => editableAmount(holding.quantity, locale))
+  const [averageBuyIn, setAverageBuyIn] = useState(() => editableAmount(holding.averageBuyIn, locale))
   const [totalInvested, setTotalInvested] = useState(() =>
     fmt(totalFromAvg(holding.averageBuyIn, holding.quantity)),
   )
+  // A field's own mistake shows on that field; what the server said, under the fields.
+  const [quantityError, setQuantityError] = useState<string | null>(null)
+  const [costError, setCostError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   // The quantity used to keep the two cost-basis fields in sync. When it's
@@ -91,34 +77,36 @@ function HoldingForm({ holding, onOpenChange, onSubmit, isLoading, quantityReadO
 
   function onAvgChange(value: string) {
     setAverageBuyIn(value)
+    setCostError(null)
     setTotalInvested(fmt(totalFromAvg(parseFinite(value), effectiveQty)))
   }
 
   function onTotalChange(value: string) {
     setTotalInvested(value)
+    setCostError(null)
     setAverageBuyIn(fmt(avgFromTotal(parseFinite(value), effectiveQty)))
   }
 
   function onQuantityChange(value: string) {
     setQuantity(value)
+    setQuantityError(null)
     // Keep the average buy-in as the source of truth; refresh the total display.
     setTotalInvested(fmt(totalFromAvg(parseFinite(averageBuyIn), parseFinite(value))))
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
+  async function handleSubmit() {
     setError(null)
 
     // Validate before hitting the API: parseAmount returns NaN for empty/invalid,
     // which must never be sent to the backend as a quantity or cost basis.
     const qty = quantityReadOnly ? holding.quantity : parseFinite(quantity)
     if (qty == null || qty <= 0) {
-      setError(t('holdings.quantityInvalid'))
+      setQuantityError(t('holdings.quantityInvalid'))
       return
     }
     const avg = averageBuyIn ? parseFinite(averageBuyIn) : null
     if (averageBuyIn && (avg == null || avg < 0)) {
-      setError(t('holdings.costBasisInvalid'))
+      setCostError(t('holdings.costBasisInvalid'))
       return
     }
 
@@ -131,46 +119,43 @@ function HoldingForm({ holding, onOpenChange, onSubmit, isLoading, quantityReadO
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="space-y-1">
-        <Label>{t('holdings.quantity')}</Label>
-        <PrivateAmountInput
-          value={quantity}
-          onChange={e => onQuantityChange(e.target.value)}
-          disabled={quantityReadOnly}
-          required={!quantityReadOnly}
-        />
-        {quantityReadOnly && (
-          <p className="text-muted-foreground text-sm">{t('holdings.quantitySyncedHint')}</p>
-        )}
-      </div>
-      <div className="grid items-end gap-4 sm:grid-cols-2">
-        <div className="space-y-1">
-          <Label>{t('holdings.avgBuyIn')} <span className="text-muted-foreground text-xs">({t('common.optional')})</span></Label>
-          <NumericInput
+    <DialogForm
+      title={t('holdings.editTitle', { ticker: holding.ticker })}
+      subtitle={holding.name && holding.name !== holding.ticker ? holding.name : undefined}
+      onClose={() => onOpenChange(false)}
+      onSubmit={() => void handleSubmit()}
+      submitLabel={t('common.save')}
+      submitting={isLoading}
+      error={error}
+    >
+      <NumericField
+        label={t('holdings.quantity')}
+        value={quantity}
+        onChange={onQuantityChange}
+        // Read-only rather than disabled: the synced quantity stays legible at full contrast, on the
+        // tinted surface index.css gives read-only fields.
+        isReadOnly={quantityReadOnly}
+        description={quantityReadOnly ? t('holdings.quantitySyncedHint') : undefined}
+        status={quantityError ? { type: 'error', message: quantityError } : undefined}
+      />
+      <div className="flex flex-col gap-2">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <NumericField
+            label={t('holdings.avgBuyIn')}
             value={averageBuyIn}
-            onChange={e => onAvgChange(e.target.value)}
-            placeholder="—"
+            onChange={onAvgChange}
+            isOptional
+            status={costError ? { type: 'error', message: costError } : undefined}
           />
-        </div>
-        <div className="space-y-1">
-          <Label>{t('holdings.totalInvested')} <span className="text-muted-foreground text-xs">({t('common.optional')})</span></Label>
-          <PrivateAmountInput
+          <NumericField
+            label={t('holdings.totalInvested')}
             value={totalInvested}
-            onChange={e => onTotalChange(e.target.value)}
-            placeholder="—"
+            onChange={onTotalChange}
+            isOptional
           />
         </div>
+        <Text type="supporting" color="secondary">{t('holdings.costBasisHint')}</Text>
       </div>
-      <p className="text-muted-foreground text-sm">{t('holdings.costBasisHint')}</p>
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
-        <Button type="submit" disabled={isLoading}>
-          {isLoading && <CircleNotch className="h-4 w-4 animate-spin" />}
-          {t('common.save')}
-        </Button>
-      </DialogFooter>
-    </form>
+    </DialogForm>
   )
 }

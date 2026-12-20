@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { chooseSelectorOption } from '@/test/astryx-selector'
 import type { GoalProgress } from '@/types/api'
 
 beforeAll(() => {
@@ -32,7 +33,8 @@ const behindGoal: GoalProgress = {
   accounts: [],
   currentTotal: 1000,
   targetAmount: 10000,
-  deadline: '2027-12-31',
+  // Far from any real "today", so the card reads as running late rather than past due.
+  deadline: '2999-12-31',
   percentComplete: 10,
   monthlyNeeded: 600,
   avgMonthlyContribution: -3,
@@ -111,22 +113,20 @@ describe('GoalsPage goal cards', () => {
     useAccounts.mockReturnValue({ data: defaultAccounts })
     goalsData.mockReturnValue([behindGoal])
     allocationPicker.mockClear()
+    mutation.mutateAsync.mockReset()
   })
 
-  it('shows the goal summary without pacing figures or an on-track/behind tag', () => {
+  // The old card showed a bar and left the member to work out whether they were keeping up.
+  it('files each savings goal as a list item with its state, what is left and its actual pace', () => {
     render(<MemoryRouter><GoalsPage /></MemoryRouter>)
 
-    const link = screen.getByRole('link', { name: 'New car' })
-    const card = link.closest('[data-slot="card"]') as HTMLElement
-    expect(within(card).getByText('New car')).toBeInTheDocument()
-    expect(within(card).getByText(/1[,\s\u202f]000/)).toBeInTheDocument()
-    expect(within(card).getByRole('progressbar')).toBeInTheDocument()
-    expect(within(card).getByText(/10% dashboard\.achieved/)).toBeInTheDocument()
-    expect(within(card).getByText(/10[,\s\u202f]000/)).toBeInTheDocument()
-    expect(within(card).queryByText(/goals\.(behind|onTrack|waiting)/)).not.toBeInTheDocument()
-    expect(within(card).queryByText('goals.monthsLeft')).not.toBeInTheDocument()
-    expect(within(card).queryByText('goals.monthlyNeeded')).not.toBeInTheDocument()
-    expect(within(card).queryByText('goals.avgContribution')).not.toBeInTheDocument()
+    const card = screen.getByRole('link', { name: 'New car' }).closest('li') as HTMLElement
+    expect(card).not.toBeNull()
+    expect(within(card).getByRole('progressbar', { name: 'goals.card.progressLabel:New car' })).toBeInTheDocument()
+    expect(within(card).getByText('goals.card.state.late')).toBeInTheDocument()
+    expect(within(card).getByText('goals.card.remaining')).toBeInTheDocument()
+    expect(within(card).getByText('goals.card.paceNone')).toBeInTheDocument()
+    expect(within(card).getByText(/^10\s?%$/)).toBeInTheDocument()
   })
 
   it('links each savings goal card to /goals/:id without nesting interactive buttons', () => {
@@ -152,7 +152,7 @@ describe('GoalsPage goal cards', () => {
   it('exposes Calendar, Edit, and Delete in the GoalCard actions menu with a named delete confirmation', async () => {
     render(<MemoryRouter><GoalsPage /></MemoryRouter>)
 
-    const actionsBtn = screen.getByRole('button', { name: 'common.actions' })
+    const actionsBtn = screen.getByRole('button', { name: 'common.actionsFor:New car' })
     fireEvent.pointerDown(actionsBtn, { button: 0, ctrlKey: false })
     fireEvent.click(actionsBtn)
 
@@ -160,7 +160,7 @@ describe('GoalsPage goal cards', () => {
     expect(screen.getByRole('menuitem', { name: 'common.edit' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('menuitem', { name: 'common.delete' }))
 
-    const confirm = screen.getByRole('dialog')
+    const confirm = screen.getByRole('alertdialog')
     expect(within(confirm).getByText('goals.deleteGoal')).toBeInTheDocument()
     expect(within(confirm).getByText('goals.deleteGoalConfirm:New car')).toBeInTheDocument()
   })
@@ -196,13 +196,13 @@ describe('GoalsPage goal cards', () => {
 
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByLabelText('goals.monthlyAmount')).toHaveValue('200')
-    const accountCheckbox = within(dialog).getByRole('checkbox', { name: /PEA Synthetic/ })
-    expect(accountCheckbox).toBeChecked()
-    expect(within(dialog).getByRole('button', { name: 'common.save' })).toBeEnabled()
+    expect(within(dialog).getByRole('combobox', { name: /goals\.form\.fundedAccount/ })).toHaveTextContent('PEA Synthetic')
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'common.save' })).not.toHaveAttribute('aria-disabled', 'true')
     expect(allocationPicker).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: 2 }))
   })
 
-  it('drops an unknown accountId from URL prefill so AllocationPicker stays idle and Save stays disabled', () => {
+  it('drops an unknown accountId from URL prefill, so the picker stays idle and Save asks for an account', () => {
     render(
       <MemoryRouter initialEntries={['/goals?create=recurring&amount=200&accountId=999']}>
         <GoalsPage />
@@ -211,9 +211,13 @@ describe('GoalsPage goal cards', () => {
 
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByLabelText('goals.monthlyAmount')).toHaveValue('200')
-    expect(within(dialog).getByRole('checkbox', { name: /PEA Synthetic/ })).not.toBeChecked()
-    expect(within(dialog).getByRole('button', { name: 'common.save' })).toBeDisabled()
+    expect(within(dialog).getByRole('combobox', { name: /goals\.form\.fundedAccount/ })).not.toHaveTextContent('PEA Synthetic')
     expect(allocationPicker).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: null }))
+
+    fireEvent.change(within(dialog).getByLabelText(/goals\.form\.name/), { target: { value: 'Plan' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }))
+    expect(within(dialog).getByText('goals.form.fundedAccountRequired')).toBeInTheDocument()
+    expect(mutation.mutateAsync).not.toHaveBeenCalled()
   })
 
   it('ignores invalid query parameters and keeps prefilled accountId empty until accounts load', () => {
@@ -227,8 +231,54 @@ describe('GoalsPage goal cards', () => {
 
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByLabelText('goals.monthlyAmount')).toHaveValue('')
-    expect(within(dialog).getByRole('button', { name: 'common.save' })).toBeDisabled()
     expect(allocationPicker).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: null }))
+  })
+
+  // A greyed-out Save said nothing about what was missing; each field now says it under itself.
+  it('says under each field what a new savings goal still needs instead of greying Save out', () => {
+    render(<MemoryRouter><GoalsPage /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: 'goals.addGoal' }))
+    const dialog = screen.getByRole('dialog')
+    const save = within(dialog).getByRole('button', { name: 'common.save' })
+    expect(save).not.toHaveAttribute('aria-disabled', 'true')
+    expect(within(dialog).queryByText('goals.form.nameRequired')).not.toBeInTheDocument()
+
+    fireEvent.click(save)
+    expect(within(dialog).getByText('goals.form.nameRequired')).toBeInTheDocument()
+    expect(within(dialog).getByText('goals.form.amountInvalid')).toBeInTheDocument()
+    expect(within(dialog).getByText('goals.form.deadlineRequired')).toBeInTheDocument()
+    expect(within(dialog).getByText('goals.form.accountRequired')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText(/goals\.form\.name/)).toHaveAttribute('aria-invalid', 'true')
+    expect(mutation.mutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('offers one funded account to pick for a scheduled investment, and resets the split when it changes', async () => {
+    render(<MemoryRouter><GoalsPage /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: 'goals.addGoal' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('checkbox', { name: /PEA Synthetic/ })).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('radio', { name: /goals\.types\.RECURRING_INVESTMENT/ }))
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(allocationPicker).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: null }))
+
+    await chooseSelectorOption(() => within(dialog).getByRole('combobox', { name: /goals\.form\.fundedAccount/ }), /PEA Synthetic/)
+    expect(allocationPicker).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: 2, allocations: [] }))
+  })
+
+  it('leaves the goal type alone when editing: an existing goal keeps its shape', () => {
+    goalsData.mockReturnValue([{ ...behindGoal, accounts: [{ id: 2, name: 'PEA Synthetic', type: 'PEA', color: '#6366f1', currentBalanceEur: 5000 } as GoalProgress['accounts'][number]] }])
+    render(
+      <MemoryRouter initialEntries={['/goals?edit=1']}>
+        <GoalsPage />
+      </MemoryRouter>,
+    )
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).queryByRole('radio')).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('checkbox', { name: /PEA Synthetic/ })).toBeChecked()
   })
 })
 
@@ -236,6 +286,7 @@ describe('GoalsPage recurring plans', () => {
   beforeEach(() => {
     useAccounts.mockReturnValue({ data: defaultAccounts })
     goalsData.mockReturnValue([endedPlan, runningPlan])
+    mutation.mutateAsync.mockReset()
   })
 
   // A plan past its end date pays nothing and drops out of the projection; before, its card looked
@@ -246,15 +297,13 @@ describe('GoalsPage recurring plans', () => {
     const names = screen.getAllByText(/Monthly ETF|Old PEA plan/).map((el) => el.textContent)
     expect(names).toEqual(['Monthly ETF', 'Old PEA plan'])
     expect(screen.getByText('goals.planStatus.ended')).toBeInTheDocument()
-    expect(screen.getByText('goals.endedOn')).toBeInTheDocument()
-    expect(screen.getByText('goals.endedHint')).toBeInTheDocument()
+    expect(screen.getByText('goals.endedOn goals.endedHint')).toBeInTheDocument()
   })
 
   it('shows how far through its schedule a dated running plan is', () => {
     render(<MemoryRouter><GoalsPage /></MemoryRouter>)
 
-    expect(screen.getByRole('progressbar', { name: 'goals.schedule' })).toBeInTheDocument()
-    expect(screen.getByText('goals.until')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'goals.card.scheduleUntil' })).toBeInTheDocument()
   })
 
   it('opens the plan named by ?edit= and warns that its end date has passed', () => {
@@ -265,7 +314,7 @@ describe('GoalsPage recurring plans', () => {
     )
 
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByLabelText('goals.title')).toHaveValue('Old PEA plan')
+    expect(within(dialog).getByLabelText(/goals\.form\.name/)).toHaveValue('Old PEA plan')
     expect(within(dialog).getByText('goals.endDatePast')).toBeInTheDocument()
   })
 
@@ -286,8 +335,9 @@ describe('GoalsPage recurring plans', () => {
     const dialog = screen.getByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }))
 
-    const alert = await within(dialog).findByRole('alert')
-    expect(alert).toHaveTextContent('Goal update failed')
+    // Found by its text: the dialog also keeps an empty live region of its own with the same role.
+    const message = await within(dialog).findByText('Goal update failed')
+    expect(message.closest('[role="alert"]')).not.toBeNull()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
@@ -321,6 +371,6 @@ describe('GoalsPage recurring plans', () => {
     rejectSave?.(new Error('Stale failure'))
     await Promise.resolve()
     await Promise.resolve()
-    expect(within(createDialog).queryByRole('alert')).not.toBeInTheDocument()
+    expect(within(createDialog).queryByText('Stale failure')).not.toBeInTheDocument()
   })
 })
