@@ -41,15 +41,15 @@ The website shows a Friendly Captcha widget on its login page. Live, the usernam
 | Interstitials reported as `actionRequired`, never acknowledged | Finishing a bank step for the member is not the connector's call | POSTing `*/done` |
 | Parts sociales as `COOPERATIVE_SHARES`, keyed in `PLACEMENTS` and `EPARGNE` | The BPCE sidecars' kind for the same product, which the BPCE controller maps to `SAVINGS` (the Crédit Agricole controller will do the same); the family was seen live only once, without the code | A new account type for one product; one family only |
 | PEA-PME and its cash account as one `PEA` (`balance` the sum, `cashBalance` the cash) | Live, the PEA-PME's `solde` leaves the cash out; two accounts would split one envelope | Pairing several PEAs and cash accounts by guess |
-| A PEA whose cash cannot be added is unsupported, not imported alone | Its securities value alone would show a false dip; unsupported, it keeps its last balance | Importing it without the cash |
-| `PLACEMENTS` read tolerantly, capped at 20 s | Its balances are not worth failing the whole sync for; an unreadable or hung answer only makes it incomplete and leaves the interstitials their time | A required read like `COMPTES` |
+| A PEA whose cash cannot be added is unsupported, not imported alone; the same with no cash account but an unknown placement beside it (it could be its cash under another code) | Its securities value alone would show a false dip; unsupported, it keeps its last balance | Importing it without the cash |
+| `PLACEMENTS` read tolerantly, capped at 20 s | Its balances are not worth failing the whole sync for; an unreadable or hung answer only makes it incomplete and, unless the reads before it were slow, leaves the interstitials their time | A required read like `COMPTES` |
 
 ## Gotchas / Pitfalls
 
 - A pending interstitial (first visit, KYC) still lets the synthesis answer: balances come back with
   `actionRequired` set.
-- An empty family can answer 200 with an empty body: it lists nothing, so it never makes its family complete
-  (`PLACEMENTS` included: a member without placements has nothing there to close).
+- An empty family can answer 200 with an empty body: it lists nothing, so it never makes its family complete,
+  `PLACEMENTS` included. When a member's last placement ends, it stays at its last balance until removed by hand.
 - The securities account and the PEA-PME come with their synthesis balance only; `cashBalance` comes without
   positions, so a controller must not check positions plus cash against the balance.
 - The bank's keep-alive does not extend the session; there is no unattended login.

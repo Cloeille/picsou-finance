@@ -40,7 +40,8 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
 - Worst-case durations, for the backend's timeouts: `/initiate` 70 s (10 s for a cold `/banks` cache), `/keypad`
   75 s, `/complete` 175 s, `/accounts` 90 s. Each is a hard limit: every bank request, its body included, is cut
   at what is left of the route's budget. A SécuriPass poll ends with the approval time. `COMPTES` and `EPARGNE`
-  are read first, then `PLACEMENTS`, tolerantly, with at most 20 s; then the reads `/accounts` can do without
+  are read first, then `PLACEMENTS`, tolerantly, with at most 20 s (a hung answer leaves the next reads their
+  time unless the reads before it were slow too); then the reads `/accounts` can do without
   (the interstitials, the families only listed), each with at most 10 s of what is left. A failed tolerant or
   optional read is skipped; a cookie it sets that cannot be sent back is dropped.
 - `sessionState`: the customer space's cookies as compact JSON. CA-Connect's session cookie is left out: it could
@@ -64,9 +65,9 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   product (which could be another PEA), the PEA's `balance` is their sum and `cashBalance` the cash. Otherwise
   (several of either, an unknown placement, a cash account unreadable, in another currency or negative) the PEA
   is not imported at its securities value alone: it is listed unsupported with its cash account, keeps its last
-  balance, and `PLACEMENTS` is incomplete. A PEA without a cash account is imported as it is, unless an unknown
-  placement is listed beside it (it could be its cash account under another code); a cash account with no PEA is
-  only listed unsupported.
+  balance (a PEA never imported yet is simply not imported), and `PLACEMENTS` is incomplete. A PEA without a cash
+  account is imported as it is, unless an unknown placement is listed beside it (it could be its cash account under
+  another code); a cash account with no PEA is only listed unsupported.
 
   Parts sociales: the code was posted in #794 without its family. A live run on #1415 listed them unsupported in
   `PLACEMENTS` (code not reported), so the (`PLACEMENTS`, `00913`) pair is inferred, never seen; `EPARGNE`, where
@@ -80,10 +81,11 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   unsalted digest: the number is not stored in clear, but it is short enough to be found again from its digest.
 - `completeFamilies`: the imported families (`COMPTES`, `EPARGNE`, `PLACEMENTS`) that listed every account; the
   backend may close a missing account only when its family is in it. Each must answer a list (`[]` included):
-  an empty body or `null` says nothing (live, an empty family answers an empty body), so a member without
-  placements never has `PLACEMENTS` complete, and has nothing there to close. A family is incomplete when it could not be read (for `PLACEMENTS`, any status but 200, a transport error, a time-out or
-  another shape, none of which fails the call), when one of its mapped products was listed unsupported, or when
-  one of its items has an unreadable product code. `listingComplete` is true when all three are complete.
+  an empty body or `null` says nothing. Live, a family with no product answers an empty body, so `PLACEMENTS` is
+  never complete for a member without placements; when a member's last placement ends, it stays at its last
+  balance until the member removes it. A family is incomplete when it could not be read (for `PLACEMENTS`, any
+  status but 200, a transport error, a time-out or another shape, none of which fails the call), when one of its
+  mapped products was listed unsupported, or when one of its items has an unreadable product code. `listingComplete` is true when all three are complete.
   `CREDITS` and `ASSURANCES` are read only to list their products: an unreadable answer there is logged and
   changes neither the balances nor completeness.
 - `actionRequired`: `FIRST_VISIT_PENDING` or `ACTION_REQUIRED` when a post-login interstitial is pending, `null`

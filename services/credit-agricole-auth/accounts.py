@@ -86,8 +86,9 @@ UNREADABLE = "unreadable"  # another status or shape, or no answer
 
 def complete_families(answers: dict[str, str], unsupported: list[dict]) -> list[str]:
     """The imported families whose every account was read: the backend closes only those families' missing
-    accounts. Each must answer a list (`[]` included): an empty body or `null` says nothing, so a member without
-    placements simply never has PLACEMENTS complete, and has nothing there to close. A family with a mapped
+    accounts. Each must answer a list (`[]` included): an empty body or `null` says nothing. Live, a family with
+    no product answers an empty body, so PLACEMENTS is never complete for a member without placements; when a
+    member's last placement ends, it stays at its last balance until the member removes it. A family with a mapped
     product listed as unsupported (unreadable this time), or with an item whose product code is unreadable, is
     incomplete."""
     hidden = {u["family"] for u in unsupported
@@ -167,7 +168,7 @@ def _pair_pea_cash(rows: list[dict], unsupported: list[dict], peas: int, cash: l
     pea = [row for row in rows if row["kind"] == "PEA"]
     amount = _amount(cash[0].get("solde")) if cash else None
     if not cash:
-        problem = "unknown_placement" if unknown else None
+        problem = "unknown_placement" if unknown and pea else None
     else:
         problem = ("no_pea" if peas == 0
                    else "count" if peas != 1 or len(pea) != 1 or len(cash) != 1

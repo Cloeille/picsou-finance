@@ -779,8 +779,8 @@ async def read_accounts(session_state: str) -> dict:
 
         # The balances first: the optional reads (the interstitials, then the families only listed) get what is
         # left, so a slow one never costs them. PLACEMENTS carries balances too, read tolerantly and capped at
-        # PLACEMENTS_READ_SECONDS, so a hung answer only leaves its family incomplete and the interstitials still
-        # run.
+        # PLACEMENTS_READ_SECONDS: a hung answer only leaves its family incomplete and, unless the reads before it
+        # were slow too, leaves the interstitials their time.
         for family in accounts.REQUIRED_FAMILIES:
             await read_family(family, required=True)
         await read_family("PLACEMENTS", required=False, limit=PLACEMENTS_READ_SECONDS)
@@ -793,8 +793,12 @@ async def read_accounts(session_state: str) -> dict:
         complete_families = accounts.complete_families(answers, unsupported)
         listing_complete = len(complete_families) == len(accounts.IMPORTED_FAMILIES)
         if not listing_complete:
-            log.warning("Crédit Agricole account listing incomplete (complete: %s), no other account may be closed",
-                        ",".join(complete_families) or "-")
+            # Most members hold no placement, and an empty family answers an empty body: not worth a warning.
+            no_placements = (answers.get("PLACEMENTS") == accounts.EMPTY
+                             and set(accounts.IMPORTED_FAMILIES) - set(complete_families) == {"PLACEMENTS"})
+            (log.info if no_placements else log.warning)(
+                "Crédit Agricole account listing incomplete (complete: %s), no other account may be closed",
+                ",".join(complete_families) or "-")
         log.info("Crédit Agricole synthesis read: %d accounts, %d unsupported, actionRequired=%s",
                  len(found), len(unsupported), action or "-")
         return {
