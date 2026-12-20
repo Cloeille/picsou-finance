@@ -771,7 +771,7 @@ impl EuroInfoClient {
                     tracing::warn!(
                         "{}: login refused ({code}) without an error banner (the login form came back); new text: {}",
                         self.site.name,
-                        loggable(&new, typed)
+                        loggable(&response.text, &new, typed)
                     );
                     code
                 }
@@ -792,7 +792,11 @@ impl EuroInfoClient {
                     tracing::info!(
                         "{}: login refused without an error banner (sent back to the login form); new text: {}",
                         self.site.name,
-                        loggable(&new_text(&login_page.text, &landing.text), typed)
+                        loggable(
+                            &landing.text,
+                            &new_text(&login_page.text, &landing.text),
+                            typed
+                        )
                     );
                     "INVALID_CREDENTIALS"
                 }
@@ -1319,13 +1323,20 @@ fn new_text(login_page: &str, refused: &str) -> Vec<String> {
         .collect()
 }
 
-/// Text segments fit for the log, personal details masked.
-fn loggable(segments: &[String], typed: [&str; 2]) -> String {
+/// The new text segments of a refused page fit for the log, personal details masked. The whole
+/// page is checked first: filtering and deduplication can drop a piece of an echoed value
+/// (`Secret | Secret`), which the check on the remaining segments would then miss.
+fn loggable(refused: &str, segments: &[String], typed: [&str; 2]) -> String {
     if segments.is_empty() {
         return "none".to_owned();
     }
+    if mask_personal(&text_segments(refused).join(" | "), typed) == WITHHELD {
+        return WITHHELD.to_owned();
+    }
     safe_log(&mask_personal(&segments.join(" | "), typed), 300)
 }
+
+const WITHHELD: &str = "[withheld]";
 
 static EMAIL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[^\s@]+@[^\s@]+").expect("static regex"));
@@ -1337,7 +1348,7 @@ const SHORTEST_MASKABLE: usize = 4;
 /// An entity reference left in decoded text (`&atilde;`, which `unescape_html` does not know): a
 /// typed value echoed through one cannot be found, so the message is withheld.
 static UNDECODED_ENTITY_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"&#?[A-Za-z0-9]{1,31};").expect("static regex"));
+    LazyLock::new(|| Regex::new(r"&#?[A-Za-z0-9]+;").expect("static regex"));
 
 /// A bank message fit for the log: the login and password the customer typed, e-mail addresses
 /// and every ASCII digit (a customer number) masked.
@@ -1521,11 +1532,24 @@ mod tests {
     fn a_message_with_an_undecoded_entity_is_withheld() {
         let typed = ["12345678", "S\u{e3}fe-Pass"];
         let page = "<p>Mot de passe S&atilde;fe-Pass refus&eacute;.</p>";
-        assert_eq!(loggable(&text_segments(page), typed), "[withheld]");
+        assert_eq!(loggable(page, &text_segments(page), typed), "[withheld]");
+        let long = format!("<p>Mot de passe S&#x{}e3;fe-Pass</p>", "0".repeat(40));
+        assert_eq!(loggable(&long, &text_segments(&long), typed), "[withheld]");
+        let plain = "<p>Mot de passe refus&eacute;.</p>";
         assert_eq!(
-            loggable(&text_segments("<p>Mot de passe refus&eacute;.</p>"), typed),
+            loggable(plain, &text_segments(plain), typed),
             "Mot de passe refusé."
         );
+    }
+
+    #[test]
+    fn an_echo_cut_by_deduplication_is_withheld() {
+        let typed = ["12345678", "SecretSecret"];
+        let login_page = "<form name=\"bloc\"><p>Identifiant</p></form>";
+        let refused = "<p>Mot de passe <b>Secret</b><b>Secret</b> refus\u{e9}.</p>";
+        let new = new_text(login_page, refused);
+        assert_eq!(new, ["Mot de passe", "Secret", "refus\u{e9}."]);
+        assert_eq!(loggable(refused, &new, typed), "[withheld]");
     }
 
     #[test]

@@ -460,11 +460,19 @@ def _new_text(login_page: str, refused: str) -> list[str]:
     return new
 
 
-def _loggable(segments: list[str], typed: tuple[str, str]) -> str:
-    """Text segments fit for the log, personal details masked."""
+def _loggable(refused: str, segments: list[str], typed: tuple[str, str]) -> str:
+    """The new text segments of a refused page fit for the log, personal details
+    masked. The whole page is checked first: filtering and deduplication can drop
+    a piece of an echoed value ("Secret | Secret"), which the check on the
+    remaining segments would then miss."""
     if not segments:
         return "none"
+    if _mask_personal(" | ".join(_text_segments(refused)), typed) == _WITHHELD:
+        return _WITHHELD
     return safe(_mask_personal(" | ".join(segments), typed), 300)
+
+
+_WITHHELD = "[withheld]"
 
 
 # Below this many characters, masking each place a typed value occurs would show
@@ -526,7 +534,7 @@ async def _login(site: Site, client: httpx.AsyncClient, login: str, password: st
                 "%s: login refused (%s) without an error banner (the login form came back); new text: %s",
                 site.name,
                 code,
-                _loggable(new, typed),
+                _loggable(response.text, new, typed),
             )
         if code is None:
             diagnose(site, "login", response)
@@ -541,7 +549,7 @@ async def _login(site: Site, client: httpx.AsyncClient, login: str, password: st
             log.info(
                 "%s: login refused without an error banner (sent back to the login form); new text: %s",
                 site.name,
-                _loggable(_new_text(login_page.text, landing.text), typed),
+                _loggable(landing.text, _new_text(login_page.text, landing.text), typed),
             )
             code = "INVALID_CREDENTIALS"
         raise UpstreamError(code, "Login refused")

@@ -864,6 +864,14 @@ class PageTextTest(unittest.TestCase):
                 euro_client._text_segments(page)
                 self.assertLess(time.perf_counter() - started, 1)
 
+    def test_an_echo_cut_by_deduplication_is_withheld(self):
+        login_page = '<form name="bloc"><p>Identifiant</p></form>'
+        refused = "<p>Mot de passe <b>Secret</b><b>Secret</b> refusé.</p>"
+        new = euro_client._new_text(login_page, refused)
+        self.assertEqual(new, ["Mot de passe", "Secret", "refusé."])
+        self.assertEqual(euro_client._loggable(refused, new, ("12345678", "SecretSecret")), "[withheld]")
+        self.assertEqual(euro_client._loggable(refused, new, ("12345678", "Autre-Pass")), "Mot de passe | Secret | refusé.")
+
     def test_a_long_word_is_masked_quickly(self):
         for text in ("a" * 100_000, "a" * 100_000 + "@", "a@" * 50_000):
             with self.subTest(text=text[:24]):
