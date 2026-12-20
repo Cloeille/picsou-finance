@@ -39,6 +39,8 @@ const MAX_UNSUPPORTED: usize = 100;
 /// How long the user has to approve on the phone once the keypad was submitted.
 const APPROVAL_WINDOW: chrono::Duration = chrono::Duration::seconds(180);
 const INITIATE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Columns of the shuffled keypad this bank shows.
+const KEYPAD_COLUMNS: i32 = 5;
 /// The sidecar gives /keypad 60 s (clicks, Valider, the mobile-approval page): stay above it.
 const KEYPAD_TIMEOUT: Duration = Duration::from_secs(70);
 /// The sidecar waits up to 150 s for the human to approve on the phone: stay above it.
@@ -412,7 +414,7 @@ pub async fn initiate_auth(
         )
         .into());
     };
-    let keypad = safe_keypad(&raw_keypad).ok_or_else(|| {
+    let keypad = safe_keypad(&raw_keypad, KEYPAD_COLUMNS).ok_or_else(|| {
         error(
             SidecarErrorCode::KeypadChanged,
             "La Banque Postale changed its login page. Nothing was sent.",

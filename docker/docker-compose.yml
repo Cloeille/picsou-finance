@@ -135,7 +135,7 @@ services:
   # `--build` builds them before the sidecars (Compose v2.33+).
   sidecar-python:
     image: ghcr.io/cloeille/picsou-finance/sidecar-python:latest
-    profiles: ["amex", "bourso", "cmes", "degiro", "natixis", "sofidy", "all-connectors"]
+    profiles: ["amex", "bourso", "cmes", "credit-agricole", "degiro", "natixis", "sofidy", "all-connectors"]
     build:
       context: ../services/base
       target: python
@@ -231,6 +231,23 @@ services:
       # Diagnostics only, off unless set to 1: adds the bank's catalogue product name to the
       # log line of a contract Picsou does not import. See services/caisse-epargne-auth/README.md.
       CE_LOG_PRODUCT_DETAILS: ${CE_LOG_PRODUCT_DETAILS:-}
+
+  credit-agricole-auth:
+    image: ghcr.io/cloeille/picsou-finance/credit-agricole-auth:latest
+    profiles: ["credit-agricole", "all-connectors"]
+    build:
+      context: ../services/credit-agricole-auth
+      dockerfile: Dockerfile
+      args:
+        SIDECAR_BASE: sidecar-python
+      additional_contexts:
+        sidecar-python: service:sidecar-python
+    restart: unless-stopped
+    mem_limit: 256m
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
   bnp-auth:
     image: ghcr.io/cloeille/picsou-finance/bnp-auth:latest

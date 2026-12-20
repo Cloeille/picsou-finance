@@ -378,6 +378,7 @@
       "CHECKING": "Current accounts",
       "CRYPTO": "Crypto",
       "REAL_ESTATE": "Real estate",
+      "CROWDFUNDING": "Crowdfunding",
       "RECEIVABLES": "Receivables",
       "DEBTS": "Debts",
       "OTHER": "Other"
@@ -2828,7 +2829,7 @@
       "clearSession": "Disconnect",
       "noSession": "No active session",
       "sessionActive": "Session active",
-      "scope": "Syncs your La Première Brique loans (capital still owed, one account per loan), your subscriptions to projects still raising money, and your wallet balance. An account opened with Google, Apple or LinkedIn needs a password first: set one with \"Mot de passe oublié\" on the La Première Brique website.",
+      "scope": "Syncs your La Première Brique loans (capital still owed, one line per project in a single account), your subscriptions to projects still raising money, and your wallet balance. An account opened with Google, Apple or LinkedIn needs a password first: set one with \"Mot de passe oublié\" on the La Première Brique website.",
       "errors": {
         "tooManyAttempts": "Too many attempts. Please wait.",
         "invalidCredentials": "Wrong La Première Brique e-mail or password.",
@@ -4277,6 +4278,99 @@
     "proceeds": "Sale amount",
     "avgCost": "Avg buy-in",
     "qtySold": "Quantity sold"
+  },
+  "crowdfunding": {
+    "grossNote": "Before income tax and social levies",
+    "project": "Project",
+    "status": "Status",
+    "rate": "Rate",
+    "invested": "Invested",
+    "capitalRepaid": "Capital repaid",
+    "remaining": "Outstanding",
+    "interest": "Interest received",
+    "gain": "Gain",
+    "gainPercent": "Gain %",
+    "late": "Late",
+    "lateCount_one": "{{count}} loan late",
+    "lateCount_other": "{{count}} loans late",
+    "positions": {
+      "title": "Positions"
+    },
+    "finished": {
+      "title": "Finished loans",
+      "realized": "Realized",
+      "total": "Total realized"
+    },
+    "upcoming": {
+      "title": "Upcoming instalments",
+      "error": "The instalments could not be read.",
+      "interest": "interest",
+      "capital": "capital",
+      "showAll": "Show all ({{total}})",
+      "showLess": "Show less",
+      "showMore_one": "Show the next one",
+      "showMore_other": "Show the next {{count}}",
+      "lateLoans_one": "{{count}} loan late",
+      "lateLoans_other": "{{count}} loans late",
+      "unpaidSince_one": "{{count}} instalment unpaid since {{since}}",
+      "unpaidSince_other": "{{count}} instalments unpaid since {{since}}",
+      "lateSince": "Late since {{since}}",
+      "late": "Late",
+      "overMonths_one": "over {{count}} month",
+      "overMonths_other": "over {{count}} months",
+      "ofWhich": "of which",
+      "interestUnit": "interest",
+      "capitalUnit": "capital",
+      "period": "Period",
+      "months_one": "{{count}} month",
+      "months_other": "{{count}} months",
+      "emptyMonths_one": "No instalment in the next month",
+      "emptyMonths_other": "No instalment in the next {{count}} months",
+      "widen_one": "Show {{count}} month",
+      "widen_other": "Show {{count}} months",
+      "extended": "Extended",
+      "dueOn": "Due"
+    },
+    "sheet": {
+      "title": "Loan",
+      "collectedOn": "Funded",
+      "maturityOn": "Final maturity",
+      "capitalCurve": "Outstanding capital",
+      "schedule": "Schedule",
+      "noSchedule": "No schedule published.",
+      "number": "No. {{number}}",
+      "extended": "Extension",
+      "ofWhichBonus": "incl. bonus",
+      "ofWhichPenalty": "incl. penalty",
+      "capitalized": "Capitalised interest",
+      "charts": "Loan charts"
+    },
+    "product": {
+      "OPERATION": "Operation",
+      "RENTAL": "Rental"
+    },
+    "state": {
+      "COLLECTING": "Collecting",
+      "ONGOING": "Running",
+      "LATE": "Late",
+      "FINISHED": "Finished"
+    },
+    "instalment": {
+      "paid": "Paid",
+      "scheduled": "Upcoming"
+    },
+    "otherLines": "Other lines",
+    "staleSince": "data of {{date}}",
+    "history": {
+      "repayments": "Repayments",
+      "capital": "Capital repaid",
+      "gain": "Gross gains",
+      "total": "total",
+      "none": "No repayment yet",
+      "emptySince": "No repayment over the period · last in {{month}}",
+      "error": "Could not read the repayments.",
+      "interestSince": "in interest since {{month}}"
+    }
   },
   "property": {
     "kind": {

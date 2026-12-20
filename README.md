@@ -148,6 +148,7 @@ Picsou publishes pre-built, multi-arch (amd64/arm64) images to the GitHub Contai
 | `ghcr.io/cloeille/picsou-finance/bourso-auth` | BoursoBank login/2FA sidecar |
 | `ghcr.io/cloeille/picsou-finance/caisse-epargne-auth` | Caisse d'Epargne login (keypad + Sécur'Pass) and accounts sidecar |
 | `ghcr.io/cloeille/picsou-finance/banque-populaire-auth` | Banque Populaire login (keypad + Sécur'Pass) and accounts sidecar |
+| `ghcr.io/cloeille/picsou-finance/credit-agricole-auth` | Crédit Agricole login (keypad + SécuriPass) and balances sidecar, not wired into the app yet |
 | `ghcr.io/cloeille/picsou-finance/bnp-auth` | BNP Paribas and Hello bank! browser-login sidecar (accounts, savings, PEA/CTO, life insurance, loans) |
 | `ghcr.io/cloeille/picsou-finance/lbp-auth` | La Banque Postale browser-login sidecar (current account and livrets) |
 | `ghcr.io/cloeille/picsou-finance/fortuneo-auth` | Fortuneo login/2FA and portfolio sidecar |
@@ -156,7 +157,7 @@ Picsou publishes pre-built, multi-arch (amd64/arm64) images to the GitHub Contai
 
 CIC and Crédit Mutuel online banking run in the app by default. They need no Compose profile or sidecar key. On upgrade, remove `cic` from `COMPOSE_PROFILES`. Keep `cmes` for employee savings if you use that separate connector.
 
-Bank containers (the `*-auth` sidecars) are opt-in. With no profile, Compose runs only the app and the database. List the profiles you use in `COMPOSE_PROFILES`, separated by commas, or use `all-connectors`. Add `tls` to that list for the bundled Caddy proxy. The connector profiles are `amex`, `amundi`, `banque-populaire`, `bnp`, `bourse-direct`, `bourso`, `bricks`, `caisse-epargne`, `cmes`, `corum`, `degiro`, `fortuneo`, `lbp`, `natixis`, `premiere-brique`, `revolut`, `sofidy` and `tr` (Trade Republic). Louve Invest uses its official API directly. If you enable any sidecar, set `APP_SIDECAR_API_KEY` before the first launch so it can authenticate the app.
+Bank containers (the `*-auth` sidecars) are opt-in. With no profile, Compose runs only the app and the database. List the profiles you use in `COMPOSE_PROFILES`, separated by commas, or use `all-connectors`. Add `tls` to that list for the bundled Caddy proxy. The connector profiles are `amex`, `amundi`, `banque-populaire`, `bnp`, `bourse-direct`, `bourso`, `bricks`, `caisse-epargne`, `cmes`, `corum`, `credit-agricole`, `degiro`, `fortuneo`, `lbp`, `natixis`, `premiere-brique`, `revolut`, `sofidy` and `tr` (Trade Republic). Louve Invest uses its official API directly. If you enable any sidecar, set `APP_SIDECAR_API_KEY` before the first launch so it can authenticate the app.
 
 ```bash
 [ -f docker/.env ] || cp docker/.env.example docker/.env

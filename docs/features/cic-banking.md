@@ -231,7 +231,7 @@ The bank supplies the whole page. The choice controls what Picsou imports.
   invalidates the previous proposals. Changing sites, clearing a session or submitting
   an obsolete list cannot approve a different balance.
 
-PostgreSQL V173 and SQLite V20 add two empty tables. The policy belongs to one member
+PostgreSQL V174 and SQLite V21 add two empty tables. The policy belongs to one member
 and bank. Pauses refer to existing account ids. No account is rewritten during migration.
 See the [selection decision](../decisions/2026-12-19-cic-account-selection.md)
 and [API contract](../../backend-rs/docs/API.md#16g-cic-and-crédit-mutuel-account-selection).
