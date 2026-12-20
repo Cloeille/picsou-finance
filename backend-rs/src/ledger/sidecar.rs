@@ -329,9 +329,6 @@ impl SidecarBank {
         }
     }
 
-    /// The exact `account.provider` value this bank's connector writes on its accounts. Unlike
-    /// `label`, this identifies the connector, not the display name (an Enable Banking account at
-    /// the same institution carries the institution name, not this).
     /// The `external_account_id` prefix this bank's accounts carry: the stable source identity
     /// used to scope history reconstruction (e.g. `bnp_` covers Hello bank! too, same platform).
     pub fn id_prefix(self) -> &'static str {
@@ -352,27 +349,6 @@ impl SidecarBank {
             SidecarBank::PremiereBrique => "premiere_brique_",
             SidecarBank::Sofidy => "sofidy_",
             SidecarBank::TradeRepublic => "tr_",
-        }
-    }
-
-    pub fn provider(self) -> &'static str {
-        match self {
-            SidecarBank::Amex => "American Express",
-            SidecarBank::Amundi => "Amundi Épargne Salariale",
-            SidecarBank::BanquePopulaire => "Banque Populaire",
-            SidecarBank::Bnp => "BNP Paribas",
-            SidecarBank::BourseDirect => "Bourse Direct",
-            SidecarBank::Bourso => "BoursoBank",
-            SidecarBank::CaisseEpargne => "Caisse d'Epargne",
-            SidecarBank::Lbp => "La Banque Postale",
-            SidecarBank::Cic => "CIC",
-            SidecarBank::Cmes => "Crédit Mutuel Épargne Salariale",
-            SidecarBank::Corum => "CORUM",
-            SidecarBank::Fortuneo => "Fortuneo",
-            SidecarBank::Natixis => "Natixis Interépargne",
-            SidecarBank::PremiereBrique => "La Première Brique",
-            SidecarBank::Sofidy => "Sofidy",
-            SidecarBank::TradeRepublic => "Trade Republic",
         }
     }
 

@@ -668,7 +668,6 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                         state,
                         job.member_id,
                         self.bank.id_prefix(),
-                        self.bank.provider(),
                     )
                     .await
                 {

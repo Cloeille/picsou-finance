@@ -339,25 +339,23 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
 /// Rebuilds the history holes of the accounts one bank's job wrote for `member_id`, after that
 /// job committed — scoped to the job's bank, not to every sidecar account of the member. The
 /// source identity is the `external_account_id` prefix (which also covers sibling brands on the
-/// same platform, e.g. Hello bank! under `bnp_`); the provider label is only a fallback for rows
-/// without a prefixed id. Same transaction discipline as [`reconstruct_member_accounts`].
+/// same platform, e.g. Hello bank! under `bnp_`), never the user-editable `provider` label. Same
+/// transaction discipline as [`reconstruct_member_accounts`].
 pub async fn reconstruct_provider_accounts(
     state: &AppState,
     member_id: i64,
     id_prefix: &str,
-    provider: &str,
 ) -> AppResult<usize> {
-    // `requisition_id IS NULL` keeps Enable Banking rows out: their `provider` holds the
-    // institution name, which can coincide with a sidecar bank's display name.
+    // `requisition_id IS NULL` keeps Enable Banking rows out: their ids are opaque bank ids and
+    // their `provider` holds the institution name.
     let ids: Vec<i64> = crate::db::query_scalar(
         "SELECT a.id FROM account a \
          WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false \
            AND a.requisition_id IS NULL \
-           AND (substr(a.external_account_id, 1, length($2)) = $2 OR a.provider = $3)",
+           AND substr(a.external_account_id, 1, length($2)) = $2",
     )
     .bind(member_id)
     .bind(id_prefix)
-    .bind(provider)
     .fetch_all(&mut state.db.pool_handle())
     .await?;
     reconstruct_accounts(state, member_id, &ids).await
