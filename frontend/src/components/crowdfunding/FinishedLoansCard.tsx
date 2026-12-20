@@ -58,21 +58,18 @@ export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: Fi
     ariaSort,
     row: {
       // A press anywhere on a loan's row opens its sheet, except on a button of its own (the name).
-      transformBodyRow: (props, row) => {
-        const loanId = row.loan.id
-        return loanId == null ? props : {
-          ...props,
-          htmlProps: {
-            ...props.htmlProps,
-            className: 'cursor-pointer',
-            onClick: (event) => {
-              const target = event.target as HTMLElement
-              if (!event.currentTarget.contains(target) || target.closest('button')) return
-              onSelect(loanId)
-            },
-          } satisfies HTMLAttributes<HTMLTableRowElement>,
-        }
-      },
+      transformBodyRow: (props, row) => ({
+        ...props,
+        htmlProps: {
+          ...props.htmlProps,
+          className: 'cursor-pointer',
+          onClick: (event) => {
+            const target = event.target as HTMLElement
+            if (!event.currentTarget.contains(target) || target.closest('button')) return
+            onSelect(row.loan.id)
+          },
+        } satisfies HTMLAttributes<HTMLTableRowElement>,
+      }),
     } satisfies TablePlugin<Row>,
   }), [ariaSort, onSelect])
 
@@ -96,17 +93,13 @@ export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: Fi
       header: header('name', t('crowdfunding.project')),
       renderCell: ({ loan }) => (
         <>
-{onSelect ? (
-                <button
-                  type="button"
-                  onClick={() => onSelect(loan.id)}
-                  className="cursor-pointer break-words rounded-sm text-start font-medium hover:underline"
-                >
-                  {loan.name}
-                </button>
-              ) : (
-                <Text weight="medium" className="block break-words">{loan.name}</Text>
-              )}
+          <button
+            type="button"
+            onClick={() => onSelect(loan.id)}
+            className="cursor-pointer break-words rounded-sm text-start font-medium hover:underline"
+          >
+            {loan.name}
+          </button>
           {narrow && <Text type="supporting" color="secondary" className="block tabular-nums">{loanRate(loan)}</Text>}
         </>
       ),
