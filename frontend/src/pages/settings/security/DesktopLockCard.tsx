@@ -36,7 +36,7 @@ export function DesktopLockCard() {
 
   return (
     <Card padding={5}>
-      <CardHeader title={t('desktop.lock.title')} hint={t('desktop.lock.description')} />
+      <CardHeader title={t('desktop.lock.title')} help={t('desktop.lock.description')} />
       <div className="@container">
         <ActionRow
           icon={locked ? Lock : LockOpen}

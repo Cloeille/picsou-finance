@@ -162,7 +162,7 @@ export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapsh
   const podium = data.contributors.slice(0, 3)
 
   return (
-    <div className="@container flex flex-col gap-4">
+    <div className="@container flex flex-col space-y-4">
       <PageHeader
         back={{ to: '/settings?tab=system' }}
         surtitle={t('settings.contributors.updatedAt', { date: formatDate(data.generatedAt) })}

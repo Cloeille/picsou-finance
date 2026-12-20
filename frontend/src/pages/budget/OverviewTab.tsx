@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Card } from '@astryxdesign/core/Card'
 import { Icon } from '@astryxdesign/core/Icon'
@@ -10,6 +10,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { Tag } from '@phosphor-icons/react'
 import { CardLink, CardTitleRow } from '@/components/shared/CardTitleRow'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { useMoney } from '@/hooks/use-money'
 import { useBudgets, useUncategorized } from '@/features/budget/hooks'
@@ -37,20 +38,13 @@ interface Fact {
 }
 
 /**
- * The columns, out of six, a part's block takes before the parts share one row: five parts make
- * a row of three and a row of two, four make two rows of two, so every row fills the card.
- * Spelled out in full for Tailwind to find the classes.
- */
-function blockSpan(count: number, index: number): string {
-  if (count === 5) return index < 3 ? '@[40rem]:col-span-2' : '@[40rem]:col-span-3'
-  if (count === 3) return '@[40rem]:col-span-2'
-  return '@[40rem]:col-span-3'
-}
-
-/**
  * The amount left, and the parts it is the sum of. It replaces four tiles: a net with no word
  * on savings, a savings stock among the month's flows, and an "upcoming (30 d)" whose total mixed
  * the pay coming in with the bills going out.
+ *
+ * The parts read down a table, one a line, as a receipt: they used to stand side by side as five
+ * tiles, five different figures on one line. From 48rem the table stands beside the amount it
+ * adds up to, so a wide card holds no stretch of empty line between a label and its figure.
  */
 function OutlookCard({ outlook }: { outlook: MonthOutlook }) {
   const { t } = useTranslation()
@@ -77,57 +71,35 @@ function OutlookCard({ outlook }: { outlook: MonthOutlook }) {
 
   return (
     <Card padding={5}>
-      <div className="@container flex flex-col gap-5">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <div className="flex items-center gap-1.5">
-            <Text type="label" color="secondary">{t(outlook.current ? 'budget.outlook.title' : 'budget.outlook.titlePast')}</Text>
-            <InfoTip label={t('budget.outlook.helpLabel')} content={t('budget.outlook.help')} />
-          </div>
-          {/* Red only when the cycle ends short: spending past what came in is an overrun. */}
-          <Text type="display-1" weight="semibold" hasTabularNumbers>
-            <span className={cn(short && NEGATIVE_AMOUNT_CLASS)}>
-              {short ? '-' : ''}{money.amount(Math.abs(outlook.leftAtEnd))}
-            </span>
-          </Text>
-          <Text color="secondary">
-            {t(
-              outlook.current
-                ? short ? 'budget.outlook.shortBy' : 'budget.outlook.leftBy'
-                : short ? 'budget.outlook.wasShort' : 'budget.outlook.wasLeft',
-              { date },
-            )}
-          </Text>
-        </div>
-        {/* A receipt on a phone: each part on its line with its amount at the end, between
-            dividers, so the sum reads down. Wider, each part is a block of its own, all of one
-            height: in one row once each has room for its label, before that in rows that fill
-            the card (five parts: three then two; four: two by two), never with an orphan. The
-            blocks take the app's muted fill: Astryx's own muted is the dark card's colour, and
-            the blocks vanished in the dark theme. */}
-        <dl
-          className="grid grid-cols-1 divide-y divide-border border-t border-border @[40rem]:grid-cols-6 @[40rem]:gap-3 @[40rem]:divide-y-0 @[40rem]:border-t-0 @[56rem]:grid-cols-[repeat(var(--facts),minmax(0,1fr))]"
-          style={{ '--facts': facts.length } as CSSProperties}
-        >
-          {facts.map((fact, index) => (
-            <div
-              key={fact.id}
-              className={cn(
-                'flex items-baseline justify-between gap-4 py-3',
-                '@[40rem]:flex-col @[40rem]:items-start @[40rem]:justify-start @[40rem]:gap-1 @[40rem]:rounded-lg @[40rem]:bg-muted @[40rem]:p-4 @[56rem]:col-span-1',
-                blockSpan(facts.length, index),
-              )}
-              data-fact={fact.id}
-            >
-              <dt><Text type="supporting" color="secondary">{fact.label}</Text></dt>
-              <dd>
-                <Text weight="semibold" size="lg" hasTabularNumbers>
-                  {/* Money in is green; money out stays ink: spending is not an error. */}
-                  <CurrencyDisplay value={fact.value} showSign colorBySign="inflow" className="whitespace-nowrap" />
-                </Text>
-              </dd>
+      <div className="@container">
+        <div className="grid grid-cols-1 items-start gap-5 @[48rem]:grid-cols-2 @[48rem]:gap-10">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <Text type="label" color="secondary">{t(outlook.current ? 'budget.outlook.title' : 'budget.outlook.titlePast')}</Text>
+              <InfoTip label={t('budget.outlook.helpLabel')} content={t('budget.outlook.help')} />
             </div>
-          ))}
-        </dl>
+            {/* Red only when the cycle ends short: spending past what came in is an overrun. */}
+            <Text type="display-1" weight="semibold" hasTabularNumbers>
+              <span className={cn(short && NEGATIVE_AMOUNT_CLASS)}>
+                {short ? '-' : ''}{money.amount(Math.abs(outlook.leftAtEnd))}
+              </span>
+            </Text>
+            {/* The date alone: the help says how the amount is reached, the sign whether it is
+                left or missing. */}
+            <Text color="secondary">{t(outlook.current ? 'budget.outlook.atDate' : 'budget.outlook.cycleEnd', { date })}</Text>
+          </div>
+          <FactTable label={t(outlook.current ? 'budget.outlook.title' : 'budget.outlook.titlePast')}>
+            {facts.map((fact) => (
+              <FactRow
+                key={fact.id}
+                id={fact.id}
+                label={fact.label}
+                // Money in is green; money out stays ink: spending is not an error.
+                value={<CurrencyDisplay value={fact.value} showSign colorBySign="inflow" className="whitespace-nowrap" />}
+              />
+            ))}
+          </FactTable>
+        </div>
       </div>
     </Card>
   )
@@ -158,9 +130,15 @@ function EnvelopesCard() {
   } else {
     body = (
       <div className="flex flex-col gap-4">
-        <Text color="secondary">
-          {t('budget.overview.envelopesSpent', { spent: money.amount(spent), limit: money.amount(limit) })}
-        </Text>
+        {/* The cycle's total as a row of figures, not a sentence to read through. */}
+        <FactTable>
+          <FactRow
+            id="envelopesSpent"
+            label={t('budget.overview.spentThisCycle')}
+            value={money.amount(spent)}
+            detail={t('budget.overview.ofLimit', { limit: money.amount(limit) })}
+          />
+        </FactTable>
         {top.map((b) => (
           <ProgressBar
             key={b.id}
@@ -238,13 +216,16 @@ function UpcomingCard({ outlook }: { outlook: MonthOutlook }) {
           )}
         </>
       )}
+      {/* The same date bounds it as the dues above, so the label leaves it out. */}
       {dividends > 0 && (
-        <div className="mt-3 flex items-center gap-1.5 border-t border-border pt-3">
-          <Text type="supporting" color="secondary">
-            {t('budget.overview.dividendsAhead', { amount: money.amount(dividends), date })}
-          </Text>
-          <InfoTip label={t('budget.overview.dividendsHelpLabel')} content={t('budget.overview.dividendsHelp')} />
-        </div>
+        <FactTable className="mt-3 border-t border-border pt-3">
+          <FactRow
+            id="dividends"
+            label={t('budget.overview.dividendsLabel')}
+            help={{ label: t('budget.overview.dividendsHelpLabel'), content: t('budget.overview.dividendsHelp') }}
+            value={money.amount(dividends)}
+          />
+        </FactTable>
       )}
     </Card>
   )
