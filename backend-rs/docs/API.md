@@ -1853,6 +1853,112 @@ quantity`. The per-line figures therefore still add up to the holding's own cost
 
 ---
 
+#### `GET /api/accounts/{id}/loans`
+
+- **Auth:** Required
+
+The loans of a crowdfunding account, running and finished, as its platform last reported them
+(La Première Brique only, for now). **Empty** for an account with none. Every figure is gross of
+tax and computed on read from the stored loan and its schedule.
+
+**`interestEur` is always the total**, in every response of these three routes, for a loan as for
+an instalment: interest + bonus + late-payment penalty. `bonusEur` and `penaltyEur` are detail
+fields, already included in it; nothing needs adding up.
+
+**Response `200` — `LoanSummary[]`** (by name):
+```json
+[
+  { "id": 12, "provider": "PREMIERE_BRIQUE", "product": "OPERATION", "state": "LATE",
+    "ticker": "LPB-OPERATION-3F2A9C41D07B5E18", "name": "Projet Alpha",
+    "status": "Finalisée", "ratePercent": 10.5, "collectedOn": "2025-01-10",
+    "maturityOn": "2027-01-10", "investedEur": 1000.00, "capitalRepaidEur": 400.00,
+    "remainingEur": 600.00, "interestEur": 55.00, "bonusEur": 5.00, "penaltyEur": 0,
+    "gainEur": 55.00, "gainPercent": 5.50, "repaid": false, "late": true,
+    "lateSince": "2026-01-01", "overdueCount": 1, "nextDueOn": "2026-01-01", "stale": false, "lastSyncedAt": "2026-01-15T10:00:00Z" }
+]
+```
+
+`state` is where the loan stands, the one word to show: `FINISHED` once repaid, `LATE` when the
+import judged it late (`late`), `ONGOING` otherwise. `ticker` is the key of the account's line for the loan (`GET /api/accounts/{id}/holdings`),
+from the function that writes the line, present while the loan is not finished and capital is
+still owed: a loan is in the account's positions when its `ticker` is among the account's
+holdings. `stale` is true when the loan's details are older than the account's last import (the
+loan was not in that export, or the import could not read the loans' details): show it with its
+`lastSyncedAt`, do not drop it. `status`, `ratePercent`, `collectedOn`, `maturityOn` and `nextDueOn` are absent when the platform
+gives none (a loan may also have no schedule at all). `remainingEur` is invested − repaid capital (0 once repaid). Bonus and late-payment penalty count
+as interest: `interestEur` adds up the interest, bonus and penalty of the paid instalments,
+`bonusEur` and `penaltyEur` are the parts of it they make up, `gainEur` equals `interestEur` and
+`gainPercent` is (gain ÷ invested) × 100, in percent (absent when nothing was invested). `realizedEur`, on a
+repaid loan only and when at least one of its paid instalments was read, is repaid capital + `interestEur` − invested. `late` is set by the last import, as LPB's
+list of late loans has it: on that day, an instalment still scheduled was past due and the loan had
+gone into extension. On a late loan, `lateSince` is the due date of its oldest overdue instalment
+or, with none, of its first instalment in extension already due (else its oldest instalment past
+due): never a date to come, and `overdueCount` how many instalments are
+overdue; a loan that is not late has no `lateSince` and an `overdueCount` of 0. `nextDueOn` is the
+earliest instalment still to be paid: scheduled from today on, or overdue on a late loan, never a
+zero one.
+
+#### `GET /api/accounts/{id}/loans/repayments`
+
+- **Auth:** Required
+
+What the account's loans paid back, month by month, for the account page's repayments chart:
+the paid instalments added up by the month of their payment (`paidOn`, or `dueOn` when the
+platform gave no payment date), oldest first. Only months with a payment appear, up to the current
+one: a line paid ahead of a due date to come counts in the current month (the server's day). A
+scheduled instalment never counts, nor a paid one with neither date; the answer has no period
+limit (the screen filters it). `gainEur` counts interest, bonus and penalty, as `interestEur`
+does.
+
+**Response `200` — `MonthRepayment[]`:**
+```json
+[
+  { "month": "2025-10", "capitalEur": 500.00, "gainEur": 63.00 },
+  { "month": "2025-11", "capitalEur": 400.00, "gainEur": 55.00 }
+]
+```
+
+**Errors:** `404` for another member's account. Empty for an account with no loan.
+
+#### `GET /api/accounts/{id}/loans/{loanId}`
+
+- **Auth:** Required
+
+One loan: the `LoanSummary` fields above, plus `instalments`, its whole schedule by due date:
+
+```json
+{ "id": 12, "name": "Projet Alpha", "...": "...",
+  "instalments": [
+    { "number": 1, "status": "Payée", "paid": true, "overdue": false, "dueOn": "2025-11-01",
+      "paidOn": "2025-11-01", "amountEur": 455.00, "capitalOwedBeforeEur": 1000.00,
+      "capitalEur": 400.00, "interestEur": 55.00, "bonusEur": 5.00, "penaltyEur": 0,
+      "extended": false }
+  ] }
+```
+
+One line per rank: when two subscriptions to one project bring a part each for a rank, the parts
+with the same due date, status, payment date and extension are one line whose amounts
+(`amountEur`, `capitalOwedBeforeEur`, `capitalEur`, `interestEur`, `bonusEur`, `penaltyEur`) are
+their sums; parts that differ (one paid, the other not) are two lines of the same `number`. The
+same holds in `/instalments/upcoming`. An instalment's `interestEur` also includes its bonus and penalty (absent when it has none of
+the three). `overdue`: scheduled, past its due date and not zero, on a late loan.
+A zero instalment (amount, capital, interest, bonus and penalty all 0) is capitalised interest the
+platform does not ask for: it is never overdue, even on a late loan, and a past instalment of a loan
+that is not late is not overdue either. `extended`: the platform marked the instalment as
+falling in an extension of the loan. **Errors:** `404` for another member's account or a loan of
+another account.
+
+#### `GET /api/accounts/{id}/instalments/upcoming?months=12`
+
+- **Auth:** Required
+
+The account's instalments still to be paid due within `months` (1 to 120, default 12), by due
+date: the scheduled ones from today on, plus the overdue ones of late loans, never a zero one.
+Each is an instalment above with its `loanId`, `name` and `product`. A repaid loan's leftover
+schedule is left out, and so is any other past instalment. **Errors:** `400` for `months` out of range.
+
+---
+
 #### `GET /api/crypto/exchange/status`
 
 - **Auth:** Required
@@ -2510,8 +2616,9 @@ Wise failures), 429
 One session per member, kept by the `premiere-brique-auth` sidecar (Camoufox) as the browser's
 cookies, encrypted. Signing in is one call with the LPB e-mail and password; no password is
 stored, and nothing signs in again on its own (LPB's form carries a reCAPTCHA). An import writes
-one `CROWDFUNDING` account per loan still owing capital, one per subscription to a project still
-collecting, and the wallet as a `CHECKING` account. See
+one `CROWDFUNDING` account with a line per project still owing capital and per subscription to a
+project still collecting, and the wallet as a `CHECKING` account. A member who never lent,
+has nothing collecting and no older account per loan gets only the wallet: that is a full import. See
 [`docs/features/la-premiere-brique.md`](../../docs/features/la-premiere-brique.md).
 
 #### `POST /api/premiere-brique/auth`

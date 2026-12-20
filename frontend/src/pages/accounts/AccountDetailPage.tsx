@@ -3,7 +3,7 @@ import { toast } from 'sonner'
 import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import {
-  useAccount, useAccounts, useAccountDeletionImpact, useAccountHistory, useHoldingsWithLivePrices, useAccountPositions,
+  useAccount, useAccounts, useAccountDeletionImpact, useCrowdfundingLoans, useAccountHistory, useHoldingsWithLivePrices, useAccountPositions,
   useAccountTransactions, useAddTransaction, useDeleteTransaction,
   useUpdateTransaction, useUpdateHolding, useDeleteHolding, useImportTRTransactions,
   useUpdateAccount, useDeleteAccount, useUpdateDebtMetadata, useRealEstateSummary, useLoanSummary, holdingToPortfolioLine,
@@ -16,6 +16,10 @@ import { HoldingDetailSheet } from '@/components/shared/HoldingDetailSheet'
 import { HoldingClassificationModal } from '@/pages/analysis/HoldingClassificationModal'
 import { PositionsByProduct } from '@/components/shared/PositionsByProduct'
 import { RealizedPnlSection } from '@/components/shared/RealizedPnlSection'
+import { CrowdfundingLoansSection } from '@/components/crowdfunding/CrowdfundingLoansSection'
+import { LoanInterestChange } from '@/components/crowdfunding/LoanInterestChange'
+import { LoanRepaymentsView } from '@/components/crowdfunding/LoanRepaymentsView'
+import { isCollectingLine, loanForLine } from '@/components/crowdfunding/platform-line'
 import { TransactionsList } from '@/components/shared/TransactionsList'
 import { AddTransactionModal } from '@/components/shared/AddTransactionModal'
 import { AccountForm, type AccountFormData } from '@/components/shared/AccountForm'
@@ -38,7 +42,7 @@ import {
   useOpenPeerLoans,
   usePeerLoan,
 } from '@/features/peer-loans/hooks'
-import { extractErrorMessage, formatApiError, getErrorCode } from '@/lib/errors'
+import { formatApiError, getErrorCode, getErrorStatus } from '@/lib/errors'
 import { OwnershipEditor } from '@/components/property/OwnershipEditor'
 import { SavingsConfigSection } from '@/features/savings/SavingsConfigSection'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
@@ -90,15 +94,35 @@ export function AccountDetailPage() {
   const hasValidAccountId = Number.isFinite(accountId) && accountId > 0
   const activeSavingsTab = searchParams.get('tab') === 'config' ? 'config' : 'overview'
 
-  const { data: account, isLoading, isError, refetch } = useAccount(accountId)
+  const { data: account, isLoading, isError, error, refetch } = useAccount(accountId)
   const showHoldings = account ? HOLDING_ACCOUNT_TYPES.includes(account.type) : false
   const { data: accounts } = useAccounts()
   const updateAccount = useUpdateAccount()
   const updateDebt = useUpdateDebtMetadata()
   const deleteAccount = useDeleteAccount()
   const { data: history } = useAccountHistory(accountId)
+  // A crowdfunding account whose platform reports its loans shows them instead of the generic
+  // lines. One without any (entered by hand, or a failed read) keeps the holdings table.
+  const isCrowdfunding = account?.type === 'CROWDFUNDING'
+  const loansQuery = useCrowdfundingLoans(accountId, isCrowdfunding)
+  // Demo mode answers `{}` to an endpoint it does not know.
+  const loans = Array.isArray(loansQuery.data) ? loansQuery.data : []
+  const showLoans = isCrowdfunding && (loansQuery.isLoading || loans.length > 0)
+  const showGenericHoldings = showHoldings && !showLoans
   const { data: holdings } = useHoldingsWithLivePrices(accountId, showHoldings)
-  const { data: positions } = useAccountPositions(accountId, showHoldings)
+  const { data: positions } = useAccountPositions(accountId, showGenericHoldings)
+  // Lines no running loan stands for still count in the account's value: a subscription still in
+  // collection joins the positions, any other line stays under "Other lines", a repaid loan's
+  // leftover line (a default whose capital LPB still lists) included.
+  const runningLoans = loans.filter(loan => !loan.repaid)
+  const unmatched = showLoans && loans.length > 0 && holdings ? holdings.filter(h => !loanForLine(runningLoans, h)) : []
+  const collecting = unmatched.filter(isCollectingLine)
+    .map(h => ({ ticker: h.ticker, name: h.name ?? h.ticker, valueEur: h.currentValueEur ?? 0 }))
+  const otherHoldings = unmatched.filter(h => !isCollectingLine(h))
+  const lineTickers = useMemo(
+    () => (holdings ? new Set(holdings.map(h => h.ticker.trim().toUpperCase())) : undefined),
+    [holdings],
+  )
   const { data: transactions } = useAccountTransactions(accountId)
   const addTxMutation = useAddTransaction(accountId)
   const deleteTxMutation = useDeleteTransaction(accountId)
@@ -133,6 +157,7 @@ export function AccountDetailPage() {
 
   const [showHistory, setShowHistory] = useState(false)
   const [showEditForm, setShowEditForm] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [showAddTx, setShowAddTx] = useState(false)
   const { data: deletionImpact } = useAccountDeletionImpact(showDeleteConfirm ? accountId : null)
@@ -170,6 +195,7 @@ export function AccountDetailPage() {
 
   async function handleEditSubmit(data: AccountFormData) {
     if (!account) return
+    setEditError(null)
     const request: AccountRequest = {
       name: data.name,
       type: data.type,
@@ -203,7 +229,8 @@ export function AccountDetailPage() {
       }
       setShowEditForm(false)
     } catch (err) {
-      toast.error(
+      // Said in the form, which stays open with the edits, so the member can retry.
+      setEditError(
         getErrorCode(err) === 'ACCOUNT_TAKE_OVER_UNSUPPORTED'
           ? t('accounts.takeOverUnsupported')
           : formatApiError(err, t),
@@ -244,6 +271,7 @@ export function AccountDetailPage() {
     setPrevAccountId(accountId)
     setShowHistory(false)
     setShowEditForm(false)
+    setEditError(null)
     setShowDeleteConfirm(false)
     setDeleteAccountError(null)
     setSelectedTicker(null)
@@ -295,12 +323,15 @@ export function AccountDetailPage() {
   )
 
   if (!account && !isLoading) {
+    // A 404 is an account that is gone (deleted, or never this member's): trying again would not
+    // bring it back, so it is said as missing, without the retry a failed load gets.
+    const failed = isError && getErrorStatus(error) !== 404
     return (
       <div className="space-y-4">
         <PageHeader title={t('accounts.title')} back={{ to: '/accounts' }} />
         <ErrorState
-          message={isError ? t('common.error') : t('common.notFound')}
-          onRetry={isError ? () => void refetch() : undefined}
+          message={failed ? t('common.error') : t('common.notFound')}
+          onRetry={failed ? () => void refetch() : undefined}
         />
       </div>
     )
@@ -338,7 +369,8 @@ export function AccountDetailPage() {
   // basis apart from its value: anything else, an SCPI included, is its own basis, and a gain of
   // zero would be a figure that says nothing.
   const pnlLatest = pnlData && pnlData.length > 0 ? pnlData[pnlData.length - 1] : null
-  const position = showHoldings && pnlLatest && pnlLatest.invested != null && pnlLatest.invested > 0 && pnlLatest.pnl != null
+  // A loan's cost equals its value, so its gain reads zero: the loans' own gain is in their card.
+  const position = showGenericHoldings && pnlLatest && pnlLatest.invested != null && pnlLatest.invested > 0 && pnlLatest.pnl != null
     ? { invested: pnlLatest.invested, gain: pnlLatest.pnl }
     : null
 
@@ -542,6 +574,18 @@ export function AccountDetailPage() {
           footnote={'footnote' in summary ? summary.footnote : undefined}
           showsCurve={summary.showsCurve}
           now={now}
+          // Its value moves with the money lent, not with a gain: what its loans earned instead, and
+          // nothing while they load or when they cannot be read, decided on the type.
+          renderChange={isCrowdfunding
+            ? (loans.length > 0 ? (period) => <LoanInterestChange accountId={accountId} period={period} now={now} /> : () => null)
+            : undefined}
+          // A loan account's value barely moves (a loan is worth the capital it still owes): beside
+          // its curve, what its loans paid back each month, over the same period.
+          secondView={showLoans && loans.length > 0 ? {
+            label: t('crowdfunding.history.repayments'),
+            curveLabel: t('portfolio.value'),
+            render: (period) => <LoanRepaymentsView accountId={accountId} period={period} now={now} />,
+          } : undefined}
         />
       ) : null}
 
@@ -575,7 +619,32 @@ export function AccountDetailPage() {
           another account. This route keeps the same component across a change of :id, so without
           the key a sort chosen on one portfolio would silently carry over to the next. The prefix
           keeps it distinct from the realized P&L section's key: both are siblings here. */}
-      {showHoldings && (
+      {showLoans && (loans.length > 0 ? (
+        <CrowdfundingLoansSection key={`loans-${accountId}`} accountId={accountId} loans={loans} collecting={collecting} lineTickers={lineTickers} />
+      ) : (
+        <Card padding={5}>
+          <Skeleton height={128} />
+        </Card>
+      ))}
+
+      {showLoans && otherHoldings.length > 0 && (
+        <HoldingsTable
+          key={`other-holdings-${accountId}`}
+          title={t('crowdfunding.otherLines')}
+          holdings={otherHoldings}
+          // A crowdfunding account's lines: their buy-in and price are the member's own amounts.
+          privatePrices
+          onSelect={(h) => setSelectedTicker(h.ticker)}
+          onEdit={canManageHoldings ? setEditingHolding : undefined}
+          onClassify={canManageHoldings ? setClassifyingHolding : undefined}
+          onDelete={canManageHoldings ? (h) => {
+            setDeleteHoldingError(null)
+            setDeletingHolding(h)
+          } : undefined}
+        />
+      )}
+
+      {showGenericHoldings && (
         holdings ? (
           positions && positions.length > 0 ? (
             <PositionsByProduct key={`holdings-${accountId}`} positions={positions} />
@@ -584,6 +653,7 @@ export function AccountDetailPage() {
               key={`holdings-${accountId}`}
               holdings={holdings}
               countsInCoins={account != null && ASSET_GROUP_OF[account.type] === 'CRYPTO'}
+              privatePrices={account?.type === 'CROWDFUNDING'}
               onSelect={(h) => setSelectedTicker(h.ticker)}
               onEdit={canManageHoldings ? setEditingHolding : undefined}
               onClassify={canManageHoldings ? setClassifyingHolding : undefined}
@@ -613,7 +683,7 @@ export function AccountDetailPage() {
       )}
 
       {/* Realized P&L on closed positions (investment accounts only) */}
-      {showHoldings && <RealizedPnlSection key={`realized-${accountId}`} accountId={accountId} enabled={showHoldings} />}
+      {showGenericHoldings && <RealizedPnlSection key={`realized-${accountId}`} accountId={accountId} enabled={showGenericHoldings} />}
 
       {/* A livret's rate and interest are set once: they wait in a tab of their own, beside the
           ledger, instead of a form in the middle of the page. */}
@@ -768,16 +838,12 @@ export function AccountDetailPage() {
         onOpenChange={(open) => { if (!open) setPeerLoanTx(null) }}
         transaction={peerLoanTx}
         loading={createPeerLoan.isPending}
+        // A refusal rejects into the dialog, which says it and stays open.
         onSubmit={async (data) => {
-          try {
-            const created = await createPeerLoan.mutateAsync(data)
-            toast.success(t('peerLoan.fromTransaction.created'))
-            setPeerLoanTx(null)
-            navigate(`/accounts/${created.accountId}`, { state: buildBackState(location) })
-          } catch (err) {
-            toast.error(extractErrorMessage(err, t('common.error')))
-            throw err
-          }
+          const created = await createPeerLoan.mutateAsync(data)
+          toast.success(t('peerLoan.fromTransaction.created'))
+          setPeerLoanTx(null)
+          navigate(`/accounts/${created.accountId}`, { state: buildBackState(location) })
         }}
       />
 
@@ -788,15 +854,10 @@ export function AccountDetailPage() {
         loans={openLoans.data ?? []}
         loading={assignRepayment.isPending}
         onSubmit={async (loanAccountId, data) => {
-          try {
-            await assignRepayment.mutateAsync({ accountId: loanAccountId, data })
-            toast.success(t('peerLoan.assignRepayment.created'))
-            setRepaymentTx(null)
-            navigate(`/accounts/${loanAccountId}`, { state: buildBackState(location) })
-          } catch (err) {
-            toast.error(extractErrorMessage(err, t('common.error')))
-            throw err
-          }
+          await assignRepayment.mutateAsync({ accountId: loanAccountId, data })
+          toast.success(t('peerLoan.assignRepayment.created'))
+          setRepaymentTx(null)
+          navigate(`/accounts/${loanAccountId}`, { state: buildBackState(location) })
         }}
       />
 
@@ -813,8 +874,12 @@ export function AccountDetailPage() {
       <AccountForm
         key={account?.id}
         open={showEditForm}
-        onOpenChange={setShowEditForm}
+        onOpenChange={(next) => {
+          setShowEditForm(next)
+          setEditError(null)
+        }}
         onSubmit={handleEditSubmit}
+        error={editError}
         defaultValues={editDefaultValues}
         canTakeOver={account?.canTakeOver}
         accounts={accounts}

@@ -354,6 +354,14 @@ Rules:
   identifier, the positions, the key images or the cookies. Errors and logs
   carry codes, counts and exception types only (plus the masked diagnostic of an unsupported
   contract, see "Each unsupported contract").
+- When a browser login fails with a 5xx code (`UPSTREAM_FORMAT_CHANGED`,
+  `UPSTREAM_UNAVAILABLE`, `INTERNAL_ERROR`), `bpce.login` logs one structured line:
+  `login failed: <code> stage=<stage> cause=<cause> host=<login|client|site|extra|other|blank|none> path=<sso|identifier|keys|securpass|client_space|error|other|blank|none> blocked=<n>`.
+  Every field is a fixed token, exception class name, or integer count (`blocked` is the
+  number of off-allowlist HTTP/WebSocket requests aborted during the login); no URL,
+  query string, page text, region label, identifier, position, or cookie is ever logged.
+  Expected 4xx outcomes (`INVALID_CREDENTIALS`, `APP_VALIDATION_TIMEOUT`, `KEYPAD_CHANGED`)
+  do not emit this line (`KEYPAD_CHANGED` keeps its `Keypad refused (...)` warning).
 - The pad is typed once: a refusal never triggers a second attempt, here or
   anywhere in the stack (a wrong password costs a bank attempt).
 - Navigation is allow-listed: any request outside `https://*.caisse-epargne.fr`

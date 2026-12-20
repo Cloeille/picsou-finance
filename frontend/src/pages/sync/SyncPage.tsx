@@ -60,6 +60,17 @@ const PANELS: Record<Exclude<SyncConnectorId, 'banks'>, LazyExoticComponent<Comp
   actual: lazyWithRetry(() => import('./ActualBudgetTab').then((m) => ({ default: m.ActualBudgetTab }))),
 }
 
+/**
+ * Connectors whose page is one panel: a sign-in, or a file import (Actual Budget, Finary, HomeBank).
+ * The panel has no box of its own: on the page it sits in a card, as it sits in the add-account
+ * dialog, and keeps a form's width. The other pages are lists that bring their own cards.
+ */
+const SIGN_IN_PANELS = new Set<SyncConnectorId>([
+  'actual', 'amex', 'amundi', 'banque-populaire', 'bnp', 'bourse-direct', 'bourso', 'caisse-epargne', 'cic', 'cmes',
+  'corum', 'degiro', 'finary', 'fortuneo', 'homebank', 'ibkr', 'lbp', 'louve', 'natixis', 'premiere-brique', 'revolut',
+  'simplefin', 'sofidy', 'tr', 'wise', 'yomoni',
+])
+
 const BY_ID = new Map<string, SyncConnectorEntry>(CONNECTOR_CATALOG.map((c) => [c.id, c]))
 
 /**
@@ -125,6 +136,7 @@ function ConnectionList() {
             {groups.map(({ category, entries }) => (
               <Card key={category} padding={5}>
                 <List
+                  className="picsou-list-ends-card"
                   density="compact"
                   edge="outset"
                   hasDividers
@@ -193,7 +205,9 @@ function ConnectorPage({ entry }: { entry: SyncConnectorEntry }) {
         </Card>
       ) : (
         <Suspense fallback={<PanelFallback />}>
-          {Panel ? <Panel /> : <BankSyncTab onOpenWiseJars={() => navigate(connectorPath('wise'))} />}
+          {!Panel ? <BankSyncTab onOpenWiseJars={() => navigate(connectorPath('wise'))} />
+            : SIGN_IN_PANELS.has(entry.id) ? <Card padding={5} className="max-w-2xl"><Panel /></Card>
+              : <Panel />}
         </Suspense>
       )}
     </div>

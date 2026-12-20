@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowsClockwise, CaretDown, Info } from '@phosphor-icons/react'
+import { ArrowsClockwise } from '@phosphor-icons/react'
+import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
@@ -11,7 +13,7 @@ import { useMoney } from '@/hooks/use-money'
 import { useRefreshValuation } from '@/features/accounts/hooks'
 import { useWidthTier } from '@/hooks/use-width-tier'
 import { formatApiError } from '@/lib/errors'
-import { cn, formatDate, formatDecimal, formatNumber, formatPercent, localeFromLanguage } from '@/lib/utils'
+import { formatDate, formatDecimal, formatNumber, formatPercent, localeFromLanguage } from '@/lib/utils'
 import type { PropertyValuation, RealEstateMetadata, ValuationConfidence } from '@/types/api'
 
 interface PropertyValuationCardProps {
@@ -35,17 +37,21 @@ export function PropertyValuationCard({ accountId, metadata, confidence }: Prope
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const refresh = useRefreshValuation()
   const [result, setResult] = useState<PropertyValuation | null>(null)
-  const [showMethod, setShowMethod] = useState(false)
   // The estimate's four details: two by two on a phone, in one row wider.
   const [measure, tier] = useWidthTier<HTMLDivElement>()
 
   const isManual = metadata.valuationMode === 'MANUAL'
+  const valued = metadata.lastValuedAt != null
+  // A property just added has no estimate yet: the card says so, rather than a title alone. The
+  // date and the confidence are two facts, one a line: joined by « · », they read as one run.
   const status = isManual
-    ? t('property.valuation.manualMode')
-    : [
-        metadata.lastValuedAt ? t('property.valuation.lastValued', { date: formatDate(metadata.lastValuedAt, locale) }) : null,
-        confidence ? t(`property.valuation.confidence.${confidence}`) : null,
-      ].filter(Boolean).join(' · ')
+    ? [t('property.valuation.manualMode')]
+    : valued
+      ? [
+          t('property.valuation.lastValued', { date: formatDate(metadata.lastValuedAt!, locale) }),
+          confidence ? t(`property.valuation.confidence.${confidence}`) : null,
+        ].filter((line): line is string => line != null)
+      : [t('property.valuation.never')]
 
   const onRefresh = () => {
     refresh.mutate(accountId, { onSuccess: setResult })
@@ -56,10 +62,10 @@ export function PropertyValuationCard({ accountId, metadata, confidence }: Prope
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <Heading level={2}>{t('property.valuation.title')}</Heading>
-          {status && <Text type="supporting" color="secondary">{status}</Text>}
+          {status.map((line) => <Text key={line} type="supporting" color="secondary">{line}</Text>)}
         </div>
         <Button
-          label={t('property.valuation.refresh')}
+          label={valued ? t('property.valuation.refresh') : t('property.valuation.estimateNow')}
           variant="secondary"
           size="sm"
           icon={<Icon icon={ArrowsClockwise} />}
@@ -69,25 +75,25 @@ export function PropertyValuationCard({ accountId, metadata, confidence }: Prope
       </div>
 
       {refresh.isError && (
-        <p role="alert" className="mt-4 text-sm text-destructive">
-          {formatApiError(refresh.error, t, 'property.valuation.error')}
-        </p>
+        <div className="mt-4">
+          <Banner status="error" title={formatApiError(refresh.error, t, 'property.valuation.error')} role="alert" />
+        </div>
       )}
 
+      {/* Not a failure of the app: what kept the estimate from running, and what to do about it. */}
       {result && result.status !== 'OK' && (
-        <div role="alert" className="mt-4 flex gap-2 rounded-md bg-muted/50 p-3 text-sm">
-          <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <div>
-            <p>{t(`property.valuation.status.${result.status}`)}</p>
-            {result.status === 'UNSUPPORTED_AREA' && (
-              <p className="mt-1 text-muted-foreground">{t('property.valuation.status.UNSUPPORTED_AREA_hint')}</p>
-            )}
-          </div>
+        <div className="mt-4">
+          <Banner
+            status="info"
+            title={t(`property.valuation.status.${result.status}`)}
+            description={result.status === 'UNSUPPORTED_AREA' ? t('property.valuation.status.UNSUPPORTED_AREA_hint') : undefined}
+            role="status"
+          />
         </div>
       )}
 
       {result && result.status === 'OK' && (
-        <div className="mt-4 space-y-3">
+        <div className="mt-4 flex flex-col gap-3">
           {result.appliedToBalance ? (
             <Text>{t('property.valuation.applied')}</Text>
           ) : (
@@ -99,14 +105,16 @@ export function PropertyValuationCard({ accountId, metadata, confidence }: Prope
 
           {/* Said in words, without a colour: a low confidence is a caveat, not a failure. */}
           {(result.confidence || (result.lowValue != null && result.highValue != null)) && (
-            <Text type="supporting" color="secondary">
-              {[
-                result.confidence ? t(`property.valuation.confidence.${result.confidence}`) : null,
-                result.lowValue != null && result.highValue != null
-                  ? `${t('property.valuation.range')} ${money.amount(result.lowValue)} – ${money.amount(result.highValue)}`
-                  : null,
-              ].filter(Boolean).join(' · ')}
-            </Text>
+            <div className="flex flex-col gap-0.5">
+              {result.lowValue != null && result.highValue != null && (
+                <Text type="supporting" color="secondary">
+                  {`${t('property.valuation.range')} ${money.amount(result.lowValue)} – ${money.amount(result.highValue)}`}
+                </Text>
+              )}
+              {result.confidence && (
+                <Text type="supporting" color="secondary">{t(`property.valuation.confidence.${result.confidence}`)}</Text>
+              )}
+            </div>
           )}
 
           <MetadataList ref={measure} columns={tier === 'narrow' ? 2 : 4}>
@@ -133,47 +141,33 @@ export function PropertyValuationCard({ accountId, metadata, confidence }: Prope
           {isManual && <Text type="supporting" color="secondary">{t('property.valuation.manualNotApplied')}</Text>}
 
           {result.adjustments.length > 0 && (
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowMethod(v => !v)}
-                className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-                aria-expanded={showMethod}
-              >
-                <CaretDown className={cn('size-4 transition-transform', showMethod && 'rotate-180')} aria-hidden />
-                {t('property.valuation.method')}
-              </button>
-
-              {showMethod && (
-                <div className="mt-2 space-y-2 rounded-md border p-3">
-                  {/* Stated plainly: these coefficients encode market intuition, not a
-                      model fitted on the open data, which records none of these features. */}
-                  <p className="text-sm text-muted-foreground">{t('property.valuation.methodDisclaimer')}</p>
-                  <ul className="space-y-1 text-sm">
-                    {result.adjustments.map(adj => (
-                      <li key={adj.code} className="flex items-center justify-between gap-2">
-                        <span>{t(`property.adjustments.${adj.code}`, { defaultValue: adj.code })}</span>
-                        <span className="tabular-nums text-muted-foreground">
-                          {adj.factor != null
-                            ? formatPercent(adj.factor * 100, { signed: true }, locale)
-                            : adj.sqm != null
-                              ? `+${adj.sqm} m²`
-                              : ''}
-                        </span>
-                      </li>
-                    ))}
-                    {result.reindexRatio != null && (
-                      <li className="flex items-center justify-between gap-2 border-t pt-1">
-                        <span>{t('property.valuation.reindexed')}</span>
-                        <span className="tabular-nums text-muted-foreground">
-                          ×{formatDecimal(result.reindexRatio, 3, locale)}
-                        </span>
-                      </li>
-                    )}
-                  </ul>
-                </div>
-              )}
-            </div>
+            <Collapsible trigger={<Text type="supporting" color="secondary">{t('property.valuation.method')}</Text>}>
+              <div className="flex flex-col gap-2 pt-2">
+                {/* Stated plainly: these coefficients encode market intuition, not a model
+                    fitted on the open data, which records none of these features. */}
+                <Text type="supporting" color="secondary">{t('property.valuation.methodDisclaimer')}</Text>
+                <ul className="flex flex-col divide-y divide-border text-sm">
+                  {result.adjustments.map(adj => (
+                    <li key={adj.code} className="flex items-center justify-between gap-2 py-1.5">
+                      <Text>{t(`property.adjustments.${adj.code}`, { defaultValue: adj.code })}</Text>
+                      <Text color="secondary" hasTabularNumbers>
+                        {adj.factor != null
+                          ? formatPercent(adj.factor * 100, { signed: true }, locale)
+                          : adj.sqm != null
+                            ? `+${adj.sqm} m²`
+                            : ''}
+                      </Text>
+                    </li>
+                  ))}
+                  {result.reindexRatio != null && (
+                    <li className="flex items-center justify-between gap-2 py-1.5">
+                      <Text>{t('property.valuation.reindexed')}</Text>
+                      <Text color="secondary" hasTabularNumbers>×{formatDecimal(result.reindexRatio, 3, locale)}</Text>
+                    </li>
+                  )}
+                </ul>
+              </div>
+            </Collapsible>
           )}
         </div>
       )}

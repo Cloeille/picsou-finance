@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { StubImage } from '@/test/stubImage'
 import type { HoldingResponse } from '@/types/api'
+import { useAppStore } from '@/stores/app-store'
 
 vi.mock('react-i18next', () => ({
   // CurrencyDisplay reads i18n.resolvedLanguage to pick its number format.
@@ -224,12 +225,17 @@ describe('HoldingsTable logos', () => {
     expect(onDelete).toHaveBeenCalledWith(AAPL)
     expect(onSelect).toHaveBeenCalledTimes(1)
 
-    // Keyboard Enter/Space on the row itself opens detail, while Enter on the actions button does not.
-    const row = screen.getByText('Apple').closest('tr')!
-    fireEvent.keyDown(row, { key: 'Enter' })
+    // A keyboard reaches the position through its name, a button; a pointer anywhere on the row.
+    expect(screen.getByRole('button', { name: 'Apple' })).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Apple').closest('tr')!)
     expect(onSelect).toHaveBeenCalledTimes(2)
-    fireEvent.keyDown(actionsBtn, { key: 'Enter' })
-    expect(onSelect).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves the name as text, and the row inert, when there is nothing to open', () => {
+    const { container } = render(<HoldingsTable holdings={[AAPL]} />)
+
+    expect(screen.queryByRole('button', { name: 'Apple' })).not.toBeInTheDocument()
+    expect(container.querySelector('tr.cursor-pointer')).toBeNull()
   })
 })
 
@@ -297,5 +303,45 @@ describe('HoldingsTable columns by width', () => {
 
     expect(rowFor('Bitcoin').getByText(/^0[.,]5 BTC$/)).toBeInTheDocument()
     expect(screen.queryByText('BTC')).not.toBeInTheDocument()
+  })
+})
+
+describe('HoldingsTable in privacy mode', () => {
+  // A crowdfunding line: one unit whose buy-in and price are the amount the member lent.
+  const LOAN: HoldingResponse = holding({
+    ticker: 'LPB-LOAN-1', name: 'Le Projet', quantity: 1,
+    averageBuyIn: 987654, currentPrice: 987654, currentValueEur: 987654, costBasisEur: 987654,
+    pnlEur: 0, pnlPercent: 0,
+  })
+
+  function digits(): string {
+    return document.body.textContent!.replace(/\D/g, '')
+  }
+
+  beforeEach(() => { useAppStore.getState().setHideAmounts(true) })
+  afterEach(() => { useAppStore.getState().setHideAmounts(false) })
+
+  it('masks the buy-in and the price when they are the member own figures', () => {
+    render(<HoldingsTable holdings={[LOAN]} privatePrices />)
+
+    expect(digits()).not.toContain('987654')
+  })
+
+  it('keeps a public quote legible', () => {
+    render(<HoldingsTable holdings={[LOAN]} />)
+
+    expect(digits()).toContain('987654')
+  })
+})
+
+describe('HoldingsTable title', () => {
+  it('takes the title it is given, the holdings by default', () => {
+    const { unmount } = render(<HoldingsTable holdings={HOLDINGS} />)
+    expect(screen.getByText('accounts.holdings')).toBeInTheDocument()
+    unmount()
+
+    render(<HoldingsTable holdings={HOLDINGS} title="Other lines" />)
+    expect(screen.getByText('Other lines')).toBeInTheDocument()
+    expect(screen.queryByText('accounts.holdings')).not.toBeInTheDocument()
   })
 })

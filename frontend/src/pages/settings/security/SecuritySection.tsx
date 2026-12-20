@@ -1,44 +1,32 @@
 import { useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import { CircleNotch, ShieldCheck, ShieldSlash, Key, DownloadSimple } from '@phosphor-icons/react'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Key, ShieldCheck, ShieldSlash } from '@phosphor-icons/react'
+import { CardHeader } from '@/components/shared/CardHeader'
 import { useMfaStatus } from '@/features/mfa/hooks'
 import { ssoErrorMessage } from '@/features/sso/errors'
 import { useSignInMethods } from '@/features/sso/hooks'
 import { useAppStore } from '@/stores/app-store'
-import { MfaEnrollDialog } from './MfaEnrollDialog'
+import { ActionRow } from './ActionRow'
 import { MfaDisableDialog } from './MfaDisableDialog'
+import { MfaEnrollDialog } from './MfaEnrollDialog'
+import type { CredentialAction } from './ReauthPanel'
 import { RecoveryCodesDialog } from './RecoveryCodesDialog'
-import { SessionsList } from './SessionsList'
-import { ExportDataDialog } from './ExportDataDialog'
-import type { ReauthAction } from './ReauthPanel'
-import { LinkIdentityDialog, SignInMethodsCard } from './SignInMethodsCard'
 import { RemovePasswordDialog } from './RemovePasswordDialog'
+import { SessionsList } from './SessionsList'
 import { SetPasswordDialog } from './SetPasswordDialog'
+import { useReturnArrival } from './settings-return'
+import { LinkIdentityDialog, SignInMethodsCard } from './SignInMethodsCard'
 import { UnlinkIdentityDialog } from './UnlinkIdentityDialog'
 
-/** One-shot parameters the IdP round trips (re-authentication, linking) land back here with. */
-const RETURN_PARAMS = ['resume', 'ssoError', 'sso'] as const
-
-type Arrival =
-  | { kind: 'none' }
-  | { kind: 'ssoError'; code: string }
-  | { kind: 'linked' }
-  | { kind: 'resume'; action: ReauthAction }
-
-function readArrival(params: URLSearchParams): Arrival {
-  const code = params.get('ssoError')
-  // A refused round trip never resumes the action it was meant to unlock.
-  if (code) return { kind: 'ssoError', code }
-  if (params.get('sso') === 'linked') return { kind: 'linked' }
-  const action = parseResume(params.get('resume'))
-  return action ? { kind: 'resume', action } : { kind: 'none' }
-}
-
-function parseResume(value: string | null): ReauthAction | null {
+/** The actions Security resumes after an IdP re-authentication; the exports resume in Space and system. */
+function parseSecurityResume(value: string | null): CredentialAction | null {
   switch (value) {
-    case 'export':
     case 'remove-password':
     case 'set-password':
     case 'link':
@@ -49,178 +37,54 @@ function parseResume(value: string | null): ReauthAction | null {
 }
 
 interface OpenDialog {
-  action: ReauthAction
+  action: CredentialAction
   /** Reopened on the way back from the IdP re-authentication, so already confirmed. */
   resumed: boolean
 }
 
 /**
- * Top-level "Security" panel rendered as the contents of the SectionCard in
- * SettingsPage: sign-in methods, 2FA (password accounts only), the data
- * export and the persistent session list (Remember Me devices). Rows key
- * their layout to the card's width (container query) and stack when narrow.
+ * Security: how the member signs in, the two-factor authentication of a password account, and
+ * the devices that stay signed in, one card each. The data export moved to Space and system.
  */
-export function SecuritySection({ exportOnly = false }: { exportOnly?: boolean } = {}) {
+export function SecuritySection() {
   const { t } = useTranslation()
-  const [searchParams, setSearchParams] = useSearchParams()
-  const [arrival] = useState(() => readArrival(searchParams))
+  const arrival = useReturnArrival(parseSecurityResume)
   const [dialog, setDialog] = useState<OpenDialog | null>(() =>
     arrival.kind === 'resume' ? { action: arrival.action, resumed: true } : null,
   )
-  const { data: status, isLoading } = useMfaStatus()
+  const { data: status } = useMfaStatus()
   const { data: methods } = useSignInMethods()
-  const desktopMode = useAppStore((s) => s.desktopMode)
-  const desktopLockEnabled = useAppStore((s) => s.desktopLockEnabled)
-  const mfaRequiresDesktopLock = desktopMode && !desktopLockEnabled
-  const [enrollOpen, setEnrollOpen] = useState(false)
-  const [disableOpen, setDisableOpen] = useState(false)
-  const [regenerateOpen, setRegenerateOpen] = useState(false)
   const sectionRef = useRef<HTMLDivElement>(null)
 
-  // Drop the one-shot parameters once read, so a reload cannot replay them.
-  useEffect(() => {
-    if (!RETURN_PARAMS.some(name => searchParams.has(name))) return
-    setSearchParams(params => {
-      RETURN_PARAMS.forEach(name => params.delete(name))
-      return params
-    }, { replace: true })
-  }, [searchParams, setSearchParams])
-
-  // The section sits below the fold: bring the outcome of the round trip into view.
+  // The outcome of the round trip may sit below the fold on a phone: bring it into view.
   useEffect(() => {
     if (arrival.kind === 'ssoError' || arrival.kind === 'linked') {
       sectionRef.current?.scrollIntoView({ block: 'start' })
     }
   }, [arrival])
 
-  const openDialog = (action: ReauthAction) => setDialog({ action, resumed: false })
+  const openDialog = (action: CredentialAction) => setDialog({ action, resumed: false })
   const closeDialog = (open: boolean) => {
     if (!open) setDialog(null)
   }
-  const resumedFor = (action: ReauthAction) => dialog?.action === action && dialog.resumed
+  const resumedFor = (action: CredentialAction) => dialog?.action === action && dialog.resumed
   const unlinkTarget = methods?.identities.find(identity => dialog?.action === `unlink-${identity.id}`) ?? null
 
   return (
-    <div ref={sectionRef} className="@container space-y-6">
-      {arrival.kind === 'ssoError' && (
-        <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {ssoErrorMessage(t, arrival.code)}
-        </p>
-      )}
-      {arrival.kind === 'linked' && (
-        <p role="status" className="rounded-md bg-muted px-3 py-2 text-sm">
-          {t('settings.signInMethods.linked')}
-        </p>
-      )}
+    <div ref={sectionRef} className="flex flex-col gap-6">
+      {arrival.kind === 'ssoError' && <Banner status="error" title={ssoErrorMessage(t, arrival.code)} role="alert" />}
+      {arrival.kind === 'linked' && <Banner status="success" title={t('settings.signInMethods.linked')} role="status" />}
 
-      {/* ── Sign-in methods ──────────────────────────────────────────── */}
-      {!exportOnly && <SignInMethodsCard onAction={openDialog} />}
+      <SignInMethodsCard onAction={openDialog} />
 
-      {/* ── 2FA block: Picsou's TOTP only protects the password ──────── */}
-      {!exportOnly && methods?.hasPassword && (
-        <div className="space-y-3 border-t pt-4 first:border-t-0 first:pt-0">
-          <div className="flex flex-col gap-3 @xl:flex-row @xl:items-center @xl:justify-between">
-            <div className="flex items-center gap-2">
-              {status?.enabled ? (
-                <ShieldCheck className="size-5 text-emerald-700 dark:text-emerald-400" />
-              ) : (
-                <ShieldSlash className="size-5 text-muted-foreground" />
-              )}
-              <div>
-                <p className="text-sm font-medium">{t('settings.mfaStatus')}</p>
-                <p className="text-sm text-muted-foreground">
-                  {isLoading
-                    ? '...'
-                    : status?.enabled
-                      ? t('settings.mfaEnabled')
-                      : mfaRequiresDesktopLock
-                        ? t('desktop.lock.mfaRequiresLock')
-                        : t('settings.mfaDisabled')}
-                  {status?.enabled && (
-                    <>
-                      {' · '}
-                      {t('settings.mfaRecoveryCodesRemaining', {
-                        count: status.remainingRecoveryCodes,
-                      })}
-                    </>
-                  )}
-                </p>
-              </div>
-            </div>
+      {/* Picsou's own code only guards the password: an account without one has nothing to protect. */}
+      {methods?.hasPassword && <TwoFactorCard />}
 
-            {isLoading ? (
-              <CircleNotch size={16} className="animate-spin text-muted-foreground" />
-            ) : status?.enabled ? (
-              <Button variant="destructive" size="sm" onClick={() => setDisableOpen(true)}>
-                {t('settings.mfaDisable')}
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                disabled={mfaRequiresDesktopLock}
-                onClick={() => setEnrollOpen(true)}
-              >
-                {t('settings.mfaEnable')}
-              </Button>
-            )}
-          </div>
+      <Card padding={5}>
+        <CardHeader title={t('settings.sessions')} hint={t('settings.sessionsDescription')} />
+        <SessionsList />
+      </Card>
 
-          {status?.enabled && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setRegenerateOpen(true)}
-              className="w-full @xl:w-auto"
-            >
-              <Key size={14} />
-              {t('settings.mfaRegenerate')}
-            </Button>
-          )}
-        </div>
-      )}
-
-      {/* ── GDPR data export block ───────────────────────────────────── */}
-      <div className={exportOnly ? undefined : 'space-y-3 border-t pt-4'}>
-        {/* Alone, the card around it already carries this title and description. */}
-        {!exportOnly && (
-          <div className="space-y-1">
-            <p className="text-sm font-medium">{t('settings.exportTitle')}</p>
-            <p className="text-sm text-muted-foreground">
-              {t('settings.exportShortDesc')}
-            </p>
-          </div>
-        )}
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => openDialog('export')}
-        >
-          <DownloadSimple className="size-4" aria-hidden="true" />
-          {t('settings.exportButton')}
-        </Button>
-      </div>
-
-      {/* ── Persistent sessions block ────────────────────────────────── */}
-      {!exportOnly && (
-        <div className="space-y-2 pt-4 border-t">
-          <div>
-            <p className="text-sm font-medium">{t('settings.sessions')}</p>
-            <p className="text-sm text-muted-foreground">
-              {t('settings.sessionsDescription')}
-            </p>
-          </div>
-          <SessionsList />
-        </div>
-      )}
-
-      <MfaEnrollDialog open={enrollOpen && !mfaRequiresDesktopLock} onOpenChange={setEnrollOpen} />
-      <MfaDisableDialog open={disableOpen} onOpenChange={setDisableOpen} />
-      <RecoveryCodesDialog open={regenerateOpen} onOpenChange={setRegenerateOpen} />
-      <ExportDataDialog
-        open={dialog?.action === 'export'}
-        onOpenChange={closeDialog}
-        resumed={resumedFor('export')}
-      />
       {methods && (
         <>
           <RemovePasswordDialog
@@ -251,5 +115,79 @@ export function SecuritySection({ exportOnly = false }: { exportOnly?: boolean }
         </>
       )}
     </div>
+  )
+}
+
+/**
+ * Two-factor authentication: whether it is on, the recovery codes left, and the one action that
+ * matters now, turning it on being the screen's primary action while it is off.
+ */
+function TwoFactorCard() {
+  const { t } = useTranslation()
+  const { data: status, isLoading } = useMfaStatus()
+  const desktopMode = useAppStore((s) => s.desktopMode)
+  const desktopLockEnabled = useAppStore((s) => s.desktopLockEnabled)
+  // On the desktop app the code guards the lock's password: there is none to guard without it.
+  const requiresDesktopLock = desktopMode && !desktopLockEnabled
+  const [enrollOpen, setEnrollOpen] = useState(false)
+  const [disableOpen, setDisableOpen] = useState(false)
+  const [regenerateOpen, setRegenerateOpen] = useState(false)
+  const enabled = status?.enabled === true
+
+  return (
+    <Card padding={5}>
+      <CardHeader title={t('settings.mfaStatus')} hint={t('settings.mfaHint')} />
+      {isLoading ? (
+        <Skeleton height={44} />
+      ) : (
+        <div className="@container">
+          <ActionRow
+            icon={enabled ? ShieldCheck : ShieldSlash}
+            label={
+              <Badge
+                variant={enabled ? 'success' : 'neutral'}
+                label={enabled ? t('settings.mfaEnabled') : t('settings.mfaDisabled')}
+              />
+            }
+            description={enabled
+              ? t('settings.mfaRecoveryCodesRemaining', { count: status?.remainingRecoveryCodes ?? 0 })
+              : requiresDesktopLock ? t('desktop.lock.mfaRequiresLock') : undefined}
+          >
+            {enabled ? (
+              <>
+                <Button
+                  label={t('settings.mfaRegenerate')}
+                  icon={<Icon icon={Key} />}
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setRegenerateOpen(true)}
+                  className="picsou-touch-hit"
+                />
+                <Button
+                  label={t('settings.mfaDisable')}
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setDisableOpen(true)}
+                  className="picsou-touch-hit"
+                />
+              </>
+            ) : (
+              <Button
+                label={t('settings.mfaEnable')}
+                variant="primary"
+                size="sm"
+                isDisabled={requiresDesktopLock}
+                onClick={() => setEnrollOpen(true)}
+                className="picsou-touch-hit"
+              />
+            )}
+          </ActionRow>
+        </div>
+      )}
+
+      <MfaEnrollDialog open={enrollOpen && !requiresDesktopLock} onOpenChange={setEnrollOpen} />
+      <MfaDisableDialog open={disableOpen} onOpenChange={setDisableOpen} />
+      <RecoveryCodesDialog open={regenerateOpen} onOpenChange={setRegenerateOpen} />
+    </Card>
   )
 }

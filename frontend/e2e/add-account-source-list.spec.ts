@@ -47,6 +47,9 @@ for (const locale of LOCALES) {
       await page.getByRole('button', { name: ADD_BUTTON }).first().click()
       const dialog = page.getByRole('dialog')
       await expect(dialog).toBeVisible()
+      // The dialog scales in: measured mid-animation its box is a few percent short, and the
+      // height check below would compare a transformed box with a settled one.
+      await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       const height = (await dialog.boundingBox())!.height
 
       const rows = await measureRows(dialog)

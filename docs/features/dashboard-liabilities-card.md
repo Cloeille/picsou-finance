@@ -23,7 +23,7 @@ its owned / owed / repaid row ([home-page.md](./home-page.md)). The Liabilities 
 - Dashboard data is enriched server-side (Approach 2) rather than N+1 per-loan calls, to keep the dashboard a single round-trip.
 - The Liabilities card is shown only when at least one liability (`LOAN` or `CREDIT_CARD`) exists.
 - Loans without a `Debt` row (e.g., Finary-imported loans that have only a balance) display their balance with a subtle "parameters not configured" hint — no CTA button.
-- A credit card has no amortisation, so it never shows the repayment line or the hint. It shows its next statement instead (amount due, payment date) when the provider reports it, and nothing extra otherwise (issue #197). When the payment date is already past (a deferred-debit card between two statements), the same line reads as the last statement already debited ("Dernier relevé · Prélevé le …").
+- A credit card has no amortisation, so it never shows the repayment line or the hint. Since the 2026-12 redesign it shows its balance alone: its next statement (amount due, payment date, issue #197) is a task in the home page's "To do" card, and a figure appears once per screen; the statement already debited belongs to the card's own page.
 
 ## Changes
 
@@ -72,20 +72,16 @@ balance-sheet row shows what the member owes and repays each month.
 with the outstanding amount at the end in neutral ink (a mortgage being repaid is not an alarm).
 
 **Row detail, chosen by `accountType`:**
-- `CREDIT_CARD` → `CardStatement`:
-  ```
-  Name                                X €
-  Amount due 912,40 € · Debited on 5 November 2026
-  ```
-  Each half renders only when known; with neither, the row is the name and amount alone.
+- `CREDIT_CARD` → the name and amount alone.
 - Anything else → `LoanProgress`.
 - Configured loan (`percentPaid != null`):
   ```
   Name                                X €
   [====------]
-  32 % repaid · 1 050 € a month
+  32 % repaid                1 050 € a month
   ```
   - Progress bar: Astryx `ProgressBar`, its label naming the loan for screen readers
+  - The two facts sit at either end of the line under the bar, never joined into one run
   - The monthly payment only when the loan has one
 - Unconfigured loan:
   ```

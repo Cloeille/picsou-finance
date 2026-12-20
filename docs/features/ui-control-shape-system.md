@@ -1,6 +1,6 @@
 # Feature: UI control shape (shadcn theme radius)
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -46,6 +46,13 @@ code must not re-shape a control with a local `rounded-*` className.
 
 ## Gotchas / Pitfalls
 
+- **A Radix overlay opened inside an Astryx dialog draws inside it.** An Astryx `Dialog` is a modal
+  `<dialog>` in the browser's top layer: whatever is drawn in the page, z-index or not, sits behind
+  it and is inert. `DialogLayout` hands its `<dialog>` through `PortalContainerContext`
+  (`frontend/src/lib/portal-container.ts`), and the shadcn `Select`, `Tooltip`, `Dialog`, `Sheet`
+  and `DropdownMenu` portals draw there instead of in `<body>`: a connector panel's country list or
+  bank keypad stays reachable inside the add-account dialog. Outside an Astryx dialog nothing
+  changes. The shadcn close buttons say `common.close`, no longer a fixed English "Close".
 - **`rounded-full` on a `<Button>` className overrides the primitive.** tailwind-merge keeps the last
   radius class, so a page-level `className="… rounded-full"` silently re-pills a control even after
   `button.tsx` is correct. Fixing the primitive is not enough — the override must be removed too.
@@ -58,8 +65,8 @@ code must not re-shape a control with a local `rounded-*` className.
   match controls; cards are deliberately rounder than controls.
 - **The rule is honoured by the primitives, not yet by every call site.** Roughly 19 hardcoded
   `rounded-xl`/`rounded-2xl` controls predate the 2026-07-12 revert and are still there:
-  `AccountForm`, `AddAccountModal` and `FinaryTab` selects, `SettingsPage` controls, `AccessKeysSection` code
-  rows, and the setup layout. So `rounded-xl` on a select is what most of the app currently
+  `AddAccountModal` and `FinaryTab` selects, `SettingsPage` controls, and the setup layout
+  (`AccessKeysSection`'s code rows left the list when it moved to Astryx `CodeBlock`, 2026-12-17). So `rounded-xl` on a select is what most of the app currently
   *does*, while `rounded-lg` is what the charter *says* — copying a neighbouring form is how a
   new screen inherits the deviation, which is exactly how the property flow got it. Judge a new
   control against this document, not against the file next to it. Fixing the backlog is a
@@ -73,6 +80,7 @@ code must not re-shape a control with a local `rounded-*` className.
   - Compact `DialogContent` widths (banning `95vw`/`90vw`/`max-w-3xl`/`max-w-4xl`/`max-w-none` so wide detail views and inspectors live in `Sheet` drawers or dedicated routes).
   - `SheetContent` scroll containment (`overflow-y-auto`, `overscroll-contain`) and typed `size` presets (`sm` / `md` / `lg` / `wide`).
   - Sentence-case UI headings and labels (banning Tailwind `uppercase` utility classes in `.tsx` components).
+- `frontend/src/components/shared/DialogForm.test.tsx` — a Radix list and a Radix dialog opened inside an Astryx dialog draw inside its element; the close button is translated.
 - `frontend/src/components/layout/AppSidebar.test.tsx`, `frontend/src/components/ui/sheet.test.tsx`, and the Playwright E2E suite exercise the components that consume these primitives.
 
 ## Links

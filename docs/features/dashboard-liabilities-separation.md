@@ -44,7 +44,7 @@ data-model change — but the dashboard now separates four readings: **assets**,
   period, not a portfolio performance: the curve plots wealth. When there is
   debt, the card lists what the member owns, owes and repays each month
   ([home-page.md](./home-page.md)).
-- `NetWorthChart` (account pages): its tooltip's performance row reads the
+- `NetWorthChart` (account pages, removed on 2026-12-17 with the redesign, its curves now drawn by `ValueChart`): its tooltip's performance row read the
   backend `pnl` field of each `NetWorthPoint` instead of recomputing
   `total − invested` client-side, and displays only the signed, color-coded
   amount without a visible "Gain / Loss" label (keeping
@@ -70,7 +70,6 @@ data-model change — but the dashboard now separates four readings: **assets**,
   `DebtRepository` + `LoanAmortizationService`, and `totalMonthlyPayment` is summed
 - `frontend/src/pages/dashboard/WealthCard.tsx` — mode-dependent title, the
   owned / owed / repaid row; `DashboardPage.tsx` renders `LiabilitiesCard`
-- `frontend/src/components/shared/NetWorthChart.tsx` — tooltip reads row `pnl`
 - `frontend/src/pages/dashboard/LiabilitiesCard.tsx` — liabilities list
 - `frontend/src/demo/data/dashboard.ts` — demo mock ships one loan and the demo
   credit card so demo mode exercises both row kinds

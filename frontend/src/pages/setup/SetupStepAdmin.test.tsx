@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SetupSsoInfo, SetupStatus } from '@/features/setup/api'
@@ -113,10 +113,37 @@ describe('SetupStepAdmin', () => {
   ])('translates the %s refusal from the IdP round trip, never showing the raw code', (code, message) => {
     renderStep(SSO_ADMIN, `/setup/admin?ssoError=${code}`)
 
-    const alert = screen.getByRole('alert')
-    expect(alert).toHaveTextContent(message)
+    // Found by its text: Astryx keeps an empty live region with the alert role in the page.
+    const alert = screen.getByText(message).closest('[role="alert"]')
+    expect(alert).not.toBeNull()
     expect(alert).not.toHaveTextContent(code)
     expect(screen.getByRole('button', { name: 'Continue with Zitadel' })).toBeEnabled()
+  })
+
+  it('says under each field what keeps the account from being created, and sends nothing', () => {
+    renderStep(undefined)
+    fireEvent.change(screen.getByLabelText(en.setup.admin.username), { target: { value: 'al' } })
+    fireEvent.change(screen.getByLabelText(en.setup.admin.password), { target: { value: 'short' } })
+
+    fireEvent.click(screen.getByRole('button', { name: en.setup.admin.cta }))
+
+    expect(screen.getByLabelText(en.setup.admin.username)).toHaveAccessibleDescription(
+      expect.stringContaining(en.auth.validation.usernameTooShort),
+    )
+    expect(screen.getByLabelText(en.setup.admin.password)).toHaveAccessibleDescription(
+      expect.stringContaining(en.auth.validation.passwordTooShort),
+    )
+    expect(setup.submitAdmin).not.toHaveBeenCalled()
+  })
+
+  it('names each avatar colour and lets one be chosen', () => {
+    renderStep(undefined)
+
+    const blue = screen.getByRole('radio', { name: en.setup.admin.colors.blue })
+    fireEvent.click(blue)
+
+    expect(blue).toBeChecked()
+    expect(screen.getAllByRole('radio')).toHaveLength(6)
   })
 
   it('translates the SSO_ADMIN_REQUIRED refusal of a password admin', async () => {
@@ -129,12 +156,9 @@ describe('SetupStepAdmin', () => {
     renderStep(undefined)
     fireEvent.change(screen.getByLabelText(en.setup.admin.username), { target: { value: 'alice' } })
     fireEvent.change(screen.getByLabelText(en.setup.admin.password), { target: { value: 'correct-horse-1' } })
-    const submit = screen.getByRole('button', { name: en.setup.admin.cta })
-    await waitFor(() => expect(submit).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: en.setup.admin.cta }))
 
-    fireEvent.click(submit)
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(en.ssoErrors.SSO_ADMIN_REQUIRED)
+    expect((await screen.findByText(en.ssoErrors.SSO_ADMIN_REQUIRED)).closest('[role="alert"]')).not.toBeNull()
     expect(setup.submitAdmin).toHaveBeenCalledTimes(1)
   })
 })

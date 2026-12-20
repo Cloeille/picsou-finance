@@ -73,14 +73,20 @@ describe('buildTodo', () => {
     expect(items).toEqual([{ kind: 'goal', key: 'goal-3', goalId: 3, name: 'Voyage', monthlyNeeded: 250 }])
   })
 
-  it('orders the lines by urgency: bank, categorising, cards, goals', () => {
+  it('makes one line of the recurring payments to confirm', () => {
+    expect(buildTodo({ ...base, recurringToConfirm: 3 })).toEqual([{ kind: 'recurring', key: 'recurring', count: 3 }])
+    expect(buildTodo({ ...base, recurringToConfirm: 0 })).toEqual([])
+  })
+
+  it('orders the lines by urgency: bank, categorising, recurring payments, cards, goals', () => {
     const items = buildTodo({
       banks: [{ id: 1, institutionName: 'BNP', status: 'FAILED' }],
       uncategorizedCount: 2,
+      recurringToConfirm: 1,
       liabilities: [card()],
       goals: [goal()],
       today: '2026-12-16',
     })
-    expect(items.map((i) => i.kind)).toEqual(['bank', 'review', 'card', 'goal'])
+    expect(items.map((i) => i.kind)).toEqual(['bank', 'review', 'recurring', 'card', 'goal'])
   })
 })

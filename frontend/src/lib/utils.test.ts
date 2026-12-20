@@ -4,12 +4,14 @@ import {
   ageAt,
   cn,
   deriveMonogram,
+  editableAmount,
   formatDate,
   formatDecimal,
   formatLocalDate,
   formatNumber,
   formatPercent,
   formatQuantity,
+  formatSince,
   freshnessLevel,
   getCachedDateTimeFormat,
   getCachedNumberFormat,
@@ -221,6 +223,24 @@ describe('parseDate', () => {
       const displayed = formatDate(iso, locale, format)
       expect(parseDate(displayed, locale, format), `${locale}/${format} → ${displayed}`).toBe(iso)
     }
+  })
+})
+
+describe('editableAmount', () => {
+  it.each([
+    [1234.5, 'fr-FR', '1234,5'],
+    [1234.5, 'en-US', '1234.5'],
+    [0.00000012, 'fr-FR', '0,00000012'],
+    [-800, 'sv-SE', '-800'],
+    [-0.000000001, 'fr-FR', '0'],
+  ])('writes %s for %s as %s, which parseAmount reads back', (value, locale, shown) => {
+    expect(editableAmount(value, locale)).toBe(shown)
+    expect(parseAmount(shown)).toBeCloseTo(value, 8)
+  })
+
+  it('leaves the field empty for no value', () => {
+    expect(editableAmount(null, 'fr-FR')).toBe('')
+    expect(editableAmount(Number.NaN, 'fr-FR')).toBe('')
   })
 })
 
@@ -516,5 +536,27 @@ describe('Intl formatter & locale caches', () => {
       timeZone: 'UTC',
     })
     expect(formatter.format(new Date('2026-07-31T00:00:00Z'))).toBe('31/07/2026')
+  })
+})
+
+describe('formatSince', () => {
+  // The word before a date is the translation's: a stub shows where it goes.
+  const t = ((key: string, opts?: { date?: string }) => `${key}(${opts?.date})`) as unknown as Parameters<typeof formatSince>[1]
+  const now = new Date(2026, 11, 16, 12, 0).getTime()
+  const ago = (ms: number) => new Date(now - ms).toISOString()
+
+  it('counts minutes, hours and days for a week', () => {
+    expect(formatSince(ago(5 * 60_000), t, 'fr-FR', now)).toBe('il y a 5 minutes')
+    expect(formatSince(ago(3 * 3_600_000), t, 'fr-FR', now)).toBe('il y a 3 heures')
+    expect(formatSince(ago(7 * 86_400_000), t, 'fr-FR', now)).toBe('il y a 7 jours')
+  })
+
+  it('gives the date past a week, with the year only when it is another one', () => {
+    expect(formatSince(new Date(2026, 2, 15, 12).toISOString(), t, 'fr-FR', now)).toBe('common.onDate(15\u00a0mars)')
+    expect(formatSince(new Date(2025, 2, 15, 12).toISOString(), t, 'fr-FR', now)).toBe('common.onDate(15\u00a0mars\u00a02025)')
+  })
+
+  it('says a dash for a date that never was', () => {
+    expect(formatSince(null, t, 'fr-FR', now)).toBe('—')
   })
 })

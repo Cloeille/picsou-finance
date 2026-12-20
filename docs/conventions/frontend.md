@@ -169,7 +169,10 @@ shadcn screen goes.
 - **Theme.** `src/astryx/theme.ts` extends the neutral theme: the emerald accent, Picsou Text,
   Libre Franklin, and Phosphor for every icon slot (`src/astryx/icons.ts`). The app loads the
   compiled `src/astryx/picsou.{js,css}`: after changing the source, run `bun run theme` and
-  commit the outputs; `make lint-frontend` fails while they are stale.
+  commit the outputs; `make lint-frontend` fails while they are stale. The theme also pins the
+  status colours DESIGN.md allows: `info` and `warning` take neutral greys (no blue, no amber),
+  `success` the emerald, `error` the red. A `warning` banner or badge is therefore grey with its
+  icon; a delay, an overrun or a failure that must read as red is an `error`.
 - **Cascade layers.** `index.css` names them first (`reset, theme, base, astryx-base,
   astryx-theme, components, utilities`) and `main.tsx` imports it first; `astryx-setup.test.ts`
   checks both. A stylesheet imported without a layer beats every layer: never add one.
@@ -178,9 +181,38 @@ shadcn screen goes.
   for German and Spanish load with Picsou's bundle for that language (`i18n/astryx.ts`).
 - **Icons in Astryx slots** (`icon`, `startContent`, `endContent`) go through Astryx's `Icon`
   (`<Icon icon="close" />`), which takes the control's icon size and maps the name to the
-  Phosphor glyph in `src/astryx/icons.ts`. A bare Phosphor component there keeps its own size.
+  Phosphor glyph in `src/astryx/icons.ts`, or the glyph itself (`<Icon icon={Tag} />`). A bare
+  Phosphor component there takes the size of its text instead, and one wrapped in a box of its
+  own drew at that box's size: the home's to-do rows had 32 px icons where every list has 20 px.
 - **Touch targets.** A small Astryx button takes `picsou-touch-hit` (`index.css`): its drawn size
   stays, and a coarse pointer gets a 44 px hit area. Leave room around it for that area.
+- **List rows.** An Astryx `ListItem` keeps its action on an inner link or button around the
+  label. `index.css` stretches that control's hit area over the whole row, so a click on the
+  padding, the icon or the trailing figure activates the row. A nested control in the row
+  (Connect, a switch, a menu) stays above that hit area.
+- **Dialogs with a form** render `DialogForm` (`components/shared/DialogForm.tsx`) inside an
+  Astryx `Dialog` with `purpose="form"`: the title, the fields, which scroll between a fixed header
+  and footer, then Cancel and the one primary button, stacked full width on a phone. Enter
+  submits. A field the form cannot take gets `status={{ type: 'error', message }}` and the focus
+  goes to the first such field; what the server refused goes in the banner under the fields. A
+  dialog of several steps uses `DialogLayout` with its own footer and names each `step`, so the
+  focus returns to the title when the step changes. Mount the form inside the dialog only while
+  it is open, keyed by what it edits (see the key-remount rule above).
+- **A button is never greyed out for an entry.** Pressed with a field empty or wrong, it does
+  nothing but say what is missing, under that field, and move the focus there; the messages wait
+  for that first press. A greyed-out button gave no reason. It is disabled only for a state the
+  member cannot fix in the form: a save under way, nothing changed, nothing to act on, a lock.
+  A field the browser checks (`required`, `pattern`, a length) keeps its native check, and
+  `useNativeFieldError` (`hooks/use-native-field-error.ts`) writes what it found as the field's
+  Astryx status instead of the browser's bubble. Astryx also speaks each message through a live
+  region that keeps its text for a while, so a test that a message is gone queries with `SHOWN`
+  (`test/visible-text.ts`).
+- **Amounts in a form** go through `NumericField` (`components/shared/NumericInput.tsx`): an
+  Astryx `TextInput` with the decimal keypad, which takes a comma or a point and keeps digits
+  only. Seed it with `editableAmount(value, locale)` (`lib/utils.ts`), which writes the locale's
+  separator, no grouping and up to eight decimals, and read it back with `parseAmount`. Astryx's
+  `NumberInput` is not used: it shows `12.5` at rest in French and writes tiny values with an
+  exponent. A read-only field keeps its full contrast on a tinted surface (`index.css`).
 - **Screens not migrated yet** keep their look: `index.css` makes bare `p`, `small`, `h1`-`h6`,
   `code` and `pre` inherit instead of taking Astryx's prose type, and makes the root `Theme`
   wrapper inherit the page's type. Migrated screens set text with Astryx's `Text` and `Heading`.
@@ -219,7 +251,10 @@ Transitions name the animated properties (`layer-guardrails.test.ts` refuses `tr
 #### Focus styling
 
 Keyboard focus is the central `:focus-visible` ring of `index.css`; `layout-guardrails.test.ts`
-refuses one-off focus classes outside skip links.
+refuses one-off focus classes outside skip links. Inside Astryx components the ring is Astryx's:
+`index.css` drops the global halo on their text fields and on the controls an Astryx wrapper
+rings (`[data-astryx-focus-owner=""]`: a Selector's button, a list row, a clickable card), which
+would otherwise draw a second box inside the first (`design-guardrails.test.ts`).
 
 #### Page layout
 
@@ -235,7 +270,7 @@ All theme color tokens are defined in the `@theme` block of `frontend/src/index.
 
 ### Icons
 
-Use icons from `@phosphor-icons/react` as direct JSX components (e.g., `<PencilSimple className="size-4" />`). No other icon libraries; `design-guardrails.test.ts` refuses `lucide-react`. `ICON_DEFAULTS` (`lib/icon-defaults.ts`, applied in `app/providers.tsx`) sets the regular weight and `aria-hidden`: an icon that carries meaning on its own passes `aria-hidden={false}` and `alt`, and an icon-only button keeps its `aria-label`.
+Use icons from `@phosphor-icons/react` as direct JSX components (e.g., `<PencilSimple className="size-4" />`). No other icon libraries; `design-guardrails.test.ts` refuses `lucide-react`. `ICON_DEFAULTS` (`lib/icon-defaults.ts`, applied in `app/providers.tsx`) sets the regular weight, `aria-hidden` and Phosphor's own `1em` size (a context value replaces Phosphor's defaults, so without it a glyph with no size filled its box): an icon that carries meaning on its own passes `aria-hidden={false}` and `alt`, and an icon-only button keeps its `aria-label`.
 
 ## Internationalization
 
@@ -265,9 +300,9 @@ A value-over-time chart fits its Y axis to the range on screen (#1165): `fittedY
 
 Chart axes spread `AXIS_PROPS` (`lib/chart-axis.ts`: `tickLine={false} axisLine={false} tickMargin={8}`) instead of repeating the three props; `AXIS_PROPS_FLUSH` omits the margin. Keep `XAxis`/`YAxis` as direct children of the chart.
 
-A failed query on a tab renders `ErrorState`, and a destructive error banner goes through `AlertBanner` (`frontend/src/components/shared/ErrorState.tsx`, `frontend/src/components/shared/AlertBanner.tsx`), not hand-rolled markup.
+A failed query on a tab renders `ErrorState` (`frontend/src/components/shared/ErrorState.tsx`), and a banner is an Astryx `Banner`, not hand-rolled markup.
 
-A new native `<select>` goes through `NativeSelect` (`components/shared/NativeSelect.tsx`), which shares `Input`'s 40px height, border and fill. A date field goes through `DateInput`, which displays the user's date format. A range input takes the `range-input` class and sets `--range-fill` to its value's percentage.
+A choice from a list is an Astryx `Selector`, with `presentation="adaptive"` so a phone gets a bottom sheet. A date is a `DateField` (`components/shared/DateField.tsx`, the Astryx `DateInput` with the week starting on the locale's day), a period an Astryx `DateRangeInput`. `NativeSelect` has no caller left; the raw-`<select>` guard still names it until that guard is revised. A range input takes the `range-input` class and sets `--range-fill` to its value's percentage.
 
 ## Scripts
 

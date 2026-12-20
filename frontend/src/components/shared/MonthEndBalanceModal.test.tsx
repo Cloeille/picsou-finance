@@ -32,7 +32,7 @@ function renderModal(onClose = vi.fn()) {
 }
 
 function editFirstMonth(value = '1234') {
-  // NumericInput renders type="text" inputMode="decimal" (role "textbox"),
+  // NumericField renders type="text" inputMode="decimal" (role "textbox"),
   // not type="number" — so the month fields are textboxes, not spinbuttons.
   const input = screen.getAllByRole('textbox')[0]
   fireEvent.change(input, { target: { value } })
@@ -48,6 +48,19 @@ describe('MonthEndBalanceModal', () => {
     mutateAsync.mockReset()
   })
 
+  it('names each field after its month and counts the months to save', () => {
+    renderModal()
+    // Twelve months, the current one first, each the label of its own field.
+    expect(screen.getAllByRole('textbox')).toHaveLength(12)
+    expect(screen.getByRole('textbox', { name: /June 2026/ })).toBe(screen.getAllByRole('textbox')[0])
+    expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
+
+    editFirstMonth()
+
+    expect(saveButton()).toHaveAccessibleName(/addSnapshot \(1\)/)
+    expect(saveButton()).not.toHaveAttribute('aria-disabled', 'true')
+  })
+
   it('shows the server error message in the UI when a save fails', async () => {
     mutateAsync.mockRejectedValue({
       response: { data: { detail: "Method 'POST' is not supported." } },
@@ -61,7 +74,7 @@ describe('MonthEndBalanceModal', () => {
     expect(alert).toHaveTextContent("Method 'POST' is not supported.")
     // failure keeps the modal open and re-enables the save button (spinner cleared)
     expect(onClose).not.toHaveBeenCalled()
-    await waitFor(() => expect(saveButton()).not.toBeDisabled())
+    await waitFor(() => expect(saveButton()).not.toHaveAttribute('aria-disabled', 'true'))
   })
 
   it('closes the modal after a successful save', async () => {

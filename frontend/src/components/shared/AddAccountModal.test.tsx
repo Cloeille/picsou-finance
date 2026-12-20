@@ -1,6 +1,8 @@
 import '@testing-library/jest-dom/vitest'
-import { getSelectOptionValues } from '@/test/radix-select'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/i18n/locales/en.json'
 import { makeMoneyFormatter } from '@/lib/money'
@@ -253,11 +255,10 @@ function fillPhoneAndPin() {
 
 describe('AddAccountModal Trade Republic wizard', () => {
   beforeEach(() => {
-    // The OTP/PIN field (input-otp) schedules an internal setTimeout that it
-    // does not cancel on unmount. With real timers it can fire after jsdom is
-    // torn down, throwing "window is not defined" as an unhandled error that
-    // fails the whole vitest run (all assertions still pass). Fake timers keep
-    // that callback under our control so afterEach can drop it before teardown.
+    // A timer the wizard leaves behind (a field's focus or the app-confirmation
+    // countdown) can fire after jsdom is torn down, throwing "window is not
+    // defined" as an unhandled error that fails the whole vitest run. Fake
+    // timers keep it under the test's control so afterEach drops it first.
     vi.useFakeTimers({ shouldAdvanceTime: true })
     createAccount.mockReset()
     updateDebtMetadata.mockReset()
@@ -334,14 +335,14 @@ describe('AddAccountModal exchange wizard', () => {
     pickSource('sync.exchanges.title')
   }
 
-  it('asks Meria for an API key only, and posts no secret', () => {
+  it('asks Meria for an API key only, and posts no secret', async () => {
     // The backend rejects a stray secret for a single-key exchange with a 400, so hiding the
     // field is what keeps that error unreachable.
     openExchangeWizard()
 
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiKey'), { target: { value: 'k' } })
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiSecret'), { target: { value: 's' } })
-    fireEvent.click(screen.getByRole('button', { name: 'MERIA' }))
+    await chooseSelectorOption(() => screen.getByRole('combobox', { name: /^sync\.exchanges\.type/ }), 'Meria')
 
     expect(screen.queryByLabelText('sync.exchanges.apiSecret')).not.toBeInTheDocument()
 
@@ -504,6 +505,23 @@ describe('AddAccountModal Finary wizard', () => {
     finaryStatus.current = { data: { connected: false } }
   })
 
+  it('keeps one Back while matching accounts: the step own, not the way out to institutions', () => {
+    syncWithPreview(preview(false))
+
+    expect(screen.getByRole('button', { name: 'sync.finary.back' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.back' })).not.toBeInTheDocument()
+  })
+
+  it('waits for the Finary status before drawing the sign-in, so it never flashes before Sync', () => {
+    finaryStatus.current = { data: undefined, isLoading: true } as never
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    pickSource('sync.finary.title')
+
+    expect(screen.getByText('common.loading')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/sync\.finary\.email/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'sync.finary.sync' })).not.toBeInTheDocument()
+  })
+
   it('executes an auto-mapped API sync through the API endpoint, not the XLSX import', () => {
     syncWithPreview(preview(true))
 
@@ -521,16 +539,20 @@ describe('AddAccountModal Finary wizard', () => {
     expect(screen.queryByText(enMoney.amount(1234.5, 'EUR'))).not.toBeInTheDocument()
   })
 
-  it('does not offer a Picsou account that another Finary row already maps onto', () => {
+  it('does not offer a Picsou account that another Finary row already maps onto', async () => {
     syncWithPreview(preview(false))
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'sync.finary.mapExisting' })[1])
+    fireEvent.click(screen.getAllByRole('radio', { name: 'sync.finary.mapExisting' })[1])
 
-    const [ledgerPicker, courantPicker] = screen.getAllByRole('combobox')
-    const offered = (select: HTMLElement) =>
-      getSelectOptionValues(select).filter(Boolean)
-    expect(offered(ledgerPicker)).toEqual(['10', '20'])
-    expect(offered(courantPicker)).toEqual(['20'])
+    const pickers = () => screen.getAllByRole('combobox', { name: /^sync\.finary\.target/ })
+    const offered = async (trigger: () => HTMLElement) => {
+      const list = await openSelector(trigger)
+      const names = within(list).getAllByRole('option').map((option) => option.textContent ?? '')
+      fireEvent.keyDown(list, { key: 'Escape' })
+      return names
+    }
+    expect(await offered(() => pickers()[0])).toEqual([expect.stringMatching(/^Ledger/), expect.stringMatching(/^Courant/)])
+    expect(await offered(() => pickers()[1])).toEqual([expect.stringMatching(/^Courant/)])
   })
 })
 
@@ -674,16 +696,77 @@ describe('AddAccountModal source list', () => {
   })
 })
 
+describe('AddAccountModal manual entry', () => {
+  beforeEach(() => {
+    createAccount.mockReset()
+    updateDebtMetadata.mockReset()
+    institutionSearch.current = { data: undefined, isError: false, isLoading: false, error: null }
+  })
+
+  // The source list closes as the form opens, as it does in the app.
+  function Harness() {
+    const [open, setOpen] = useState(true)
+    return <AddAccountModal open={open} onOpenChange={setOpen} />
+  }
+
+  function openManualForm() {
+    render(<Harness />)
+    pickSource('addAccount.manualSource')
+  }
+
+  it('says a refused creation in the form, which keeps what was typed', async () => {
+    createAccount.mockRejectedValue({ response: { status: 400, data: { detail: 'Ce nom est déjà pris.' } } })
+    openManualForm()
+
+    fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Livret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    expect(await screen.findByText('Ce nom est déjà pris.')).toBeInTheDocument()
+    expect(screen.getByLabelText('accounts.accountName')).toHaveValue('Livret')
+  })
+
+  it('closes on a loan whose terms were not saved, and says where to enter them', async () => {
+    const toastError = vi.spyOn(toast, 'error')
+    createAccount.mockResolvedValue({ id: 5 })
+    updateDebtMetadata.mockRejectedValue(new Error('boom'))
+    openManualForm()
+
+    await chooseSelectorOption(() => screen.getByRole('button', { name: /accounts\.accountType/ }), 'accountTypes.loan')
+    fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Prêt immo' } })
+    fireEvent.change(screen.getByLabelText(/debt\.borrowedAmount/), { target: { value: '200000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('addAccount.loanTermsFailed'))
+    expect(updateDebtMetadata).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 5, data: expect.objectContaining({ borrowedAmount: 200000 }) }),
+    )
+    await waitFor(() => expect(screen.queryByLabelText('accounts.accountName')).not.toBeInTheDocument())
+  })
+})
+
 describe('AddAccountModal focus on open', () => {
   it('puts the cursor in the search with a mouse', () => {
     render(<AddAccountModal open onOpenChange={vi.fn()} />)
     expect(screen.getByRole('searchbox')).toHaveFocus()
   })
 
-  it('focuses the dialog itself on a phone, so the keyboard does not cover the list', () => {
+  it('leaves the focus in the bank search the next step opens on', () => {
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    pickSource('sync.banks.title')
+    expect(screen.getByPlaceholderText('sync.banks.searchPlaceholder')).toHaveFocus()
+  })
+
+  it('moves the focus to the title of a step with no field of its own', () => {
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    pickSource('sync.amundi.title')
+    expect(screen.getByRole('heading', { name: 'sync.amundi.title' })).toHaveFocus()
+  })
+
+  it('focuses the title on a phone, so the keyboard does not cover the list', async () => {
     pointer('coarse')
     render(<AddAccountModal open onOpenChange={vi.fn()} />)
-    expect(screen.getByRole('dialog')).toHaveFocus()
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'addAccount.title' })).toHaveFocus())
+    expect(screen.getByRole('searchbox')).not.toHaveFocus()
   })
 })
 

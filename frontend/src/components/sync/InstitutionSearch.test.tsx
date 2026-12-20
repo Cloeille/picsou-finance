@@ -62,7 +62,7 @@ describe('InstitutionSearch', () => {
     expect(screen.queryByText('sync.banks.countriesLoadError')).not.toBeInTheDocument()
     expect(screen.queryByText('sync.banks.restrictedModeNote')).not.toBeInTheDocument()
     const link = screen.getByRole('link', { name: 'sync.banks.configureEnableBanking' })
-    expect(link).toHaveAttribute('href', '/admin?tab=integrations')
+    expect(link).toHaveAttribute('href', '/settings?tab=integrations')
 
     // Typing a query should not stack a duplicate raw-English backend error banner.
     fireEvent.change(screen.getByPlaceholderText('sync.banks.searchPlaceholder'), {
@@ -170,6 +170,5 @@ describe('InstitutionSearch', () => {
     render(<InstitutionSearch layout="modal" initialQuery="zzz" onConnect={vi.fn()} connecting={false} />)
 
     expect(screen.getByText('sync.banks.noResults')).toBeInTheDocument()
-    expect(screen.queryByText('sync.banks.noConnections')).not.toBeInTheDocument()
   })
 })

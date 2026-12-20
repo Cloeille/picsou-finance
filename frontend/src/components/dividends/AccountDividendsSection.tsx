@@ -63,9 +63,10 @@ export function AccountDividendsSection({ accountId, holdings }: AccountDividend
             <CurrencyDisplay value={total} className="font-medium text-foreground" />
             {' '}
             {t('accounts.dividends.yearTotal')}
-            {allKept && <>{' · '}{t('accounts.dividends.keptInEnvelope')}</>}
           </Text>
         )}
+        {/* A fact of its own, so a line of its own: joined to the total by « · » it read as one run. */}
+        {allKept && <Text type="supporting" color="secondary">{t('accounts.dividends.keptInEnvelope')}</Text>}
       </div>
       {query.isLoading ? (
         <div className="mt-4 space-y-3" aria-busy>
@@ -109,7 +110,8 @@ export function AccountDividendsSection({ accountId, holdings }: AccountDividend
 
 /**
  * When the money comes: the payment date, "around" it when the date is the forecast's own guess,
- * and the ex-date when no payment date is known at all.
+ * and the ex-date when no payment date is known at all. "Detached on" says by itself that it is
+ * not the payment date: "payment date unknown" is said only when there is no date at all.
  */
 function whenPaid(row: UpcomingDividend, locale: string, t: TFunction) {
   if (row.paymentDate) {
@@ -118,10 +120,9 @@ function whenPaid(row: UpcomingDividend, locale: string, t: TFunction) {
       ? t('accounts.dividends.paidAround', { date })
       : t('accounts.dividends.paidOn', { date })
   }
-  const unknown = t('accounts.dividends.paymentDateUnknown')
   return row.exDate
-    ? `${t('accounts.dividends.detachedOn', { date: formatDate(row.exDate, locale) })} · ${unknown}`
-    : unknown
+    ? t('accounts.dividends.detachedOn', { date: formatDate(row.exDate, locale) })
+    : t('accounts.dividends.paymentDateUnknown')
 }
 
 function DividendRow({
@@ -155,8 +156,13 @@ function DividendRow({
       }
       // A node, not a string: Astryx cuts a string label on one line, and a name wraps instead.
       label={<span>{row.name}</span>}
-      // A node too: a date with its "payment date unknown" runs past a phone's line and must wrap.
-      description={<span>{saysEnvelope ? `${when} · ${t('budget.overview.staysInEnvelope')}` : when}</span>}
+      // The date, then the envelope on a line of its own: joined, the two read as one run.
+      description={
+        <span className="flex flex-col">
+          <span>{when}</span>
+          {saysEnvelope && <span>{t('budget.overview.staysInEnvelope')}</span>}
+        </span>
+      }
       endContent={
         <span className="flex flex-col items-end gap-0.5">
           <Text weight="medium" hasTabularNumbers>

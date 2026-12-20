@@ -35,6 +35,8 @@ const EMAIL: &str = "saver@example.org";
 const PASSWORD: &str = "pw-12345678";
 const CODE: &str = "424242";
 const CSRF: &str = "csrf-value-0123456789";
+const CAISSE_EPARGNE_REDIRECT_URI: &str =
+    "https://epargnants.caisse-epargne.interepargne.natixis.fr/";
 const SAML_VALUE: &str = "saml-response-value";
 const AUTH_CODE: &str = "authorization-code-value";
 const ACCESS_TOKEN: &str = "access-token-value";
@@ -1235,6 +1237,9 @@ struct FakeState {
     investment_demand: Value,
     returned_refresh_token: String,
     oauth_state: Option<String>,
+    redirect_uris: Vec<String>,
+    partner_redirect: Option<&'static str>,
+    repeat_partner_redirect: bool,
     requests: Vec<(String, String)>,
     require_sso_cookie: bool,
     cookie_counter: usize,
@@ -1276,6 +1281,9 @@ impl FakeState {
             investment_demand: fixture_investment_demand(),
             returned_refresh_token: REFRESH_TOKEN.to_owned(),
             oauth_state: None,
+            redirect_uris: Vec::new(),
+            partner_redirect: None,
+            repeat_partner_redirect: false,
             requests: Vec::new(),
             require_sso_cookie: false,
             cookie_counter: 0,
@@ -1310,7 +1318,12 @@ impl Respond for FakeResponder {
                     st.oauth_state = Some(v.into_owned());
                 } else if k == "code_challenge" {
                     st.code_challenge = Some(v.into_owned());
+                } else if k == "redirect_uri" {
+                    st.redirect_uris.push(v.into_owned());
                 }
+            }
+            if st.partner_redirect.is_some() && request.headers.contains_key("cookie") {
+                return ResponseTemplate::new(400);
             }
             let html = st.authorize_html.clone().unwrap_or_else(|| {
                 format!(
@@ -1364,6 +1377,18 @@ impl Respond for FakeResponder {
                 return ResponseTemplate::new(ov.status).set_body_json(ov.body.clone());
             }
             if path == "/auth/v1/authenticationModes/search" {
+                if let Some(target) = st.partner_redirect
+                    && (st.repeat_partner_redirect
+                        || st.redirect_uris.last().map(String::as_str)
+                            != Some(CAISSE_EPARGNE_REDIRECT_URI))
+                {
+                    return ResponseTemplate::new(400).set_body_json(json!({
+                        "errors": [{
+                            "code": "REDIRECT",
+                            "additionalInformation": { "redirectUri": target },
+                        }],
+                    }));
+                }
                 let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
                 st.recorded_mode_searches.push(body.clone());
                 if let Some(expected) = st.expected_company_number {
@@ -1454,7 +1479,11 @@ impl Respond for FakeResponder {
 
         if method == "POST" && path == "/api/oauth/authorize" {
             let state_val = st.oauth_state.clone().unwrap_or_default();
-            let location = format!("{DEFAULT_REDIRECT_URI}?code={AUTH_CODE}&state={state_val}");
+            let redirect_uri = st
+                .redirect_uris
+                .last()
+                .map_or(DEFAULT_REDIRECT_URI, String::as_str);
+            let location = format!("{redirect_uri}?code={AUTH_CODE}&state={state_val}");
             return ResponseTemplate::new(302).insert_header("location", location);
         }
 
@@ -1463,7 +1492,9 @@ impl Respond for FakeResponder {
             if form.get("grant_type").map(String::as_str) == Some("authorization_code") {
                 let verifier = form.get("code_verifier").cloned().unwrap_or_default();
                 let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-                if st.code_challenge.as_deref() != Some(digest.as_str()) {
+                if st.code_challenge.as_deref() != Some(digest.as_str())
+                    || form.get("redirect_uri") != st.redirect_uris.last()
+                {
                     return ResponseTemplate::new(400)
                         .set_body_json(json!({ "error": "invalid_grant" }));
                 }
@@ -1599,6 +1630,68 @@ impl Harness {
                 Some(json!({ "sessionState": session })),
             )
             .await
+    }
+}
+
+#[tokio::test]
+async fn partner_redirect_restarts_login_and_completes_sms() {
+    let h = Harness::start().await;
+    {
+        let mut st = h.state.lock().unwrap();
+        st.partner_redirect = Some(CAISSE_EPARGNE_REDIRECT_URI);
+        st.require_sso_cookie = true;
+    }
+
+    let response = h.login().await.unwrap();
+    let session = parse_session(response["sessionState"].as_str().unwrap()).unwrap();
+    assert_eq!(session.refresh_token, REFRESH_TOKEN);
+
+    let st = h.state.lock().unwrap();
+    assert_eq!(
+        st.redirect_uris,
+        [DEFAULT_REDIRECT_URI, CAISSE_EPARGNE_REDIRECT_URI]
+    );
+    assert_eq!(
+        st.requests
+            .iter()
+            .filter(|(_, path)| path == "/auth/v1/authenticate")
+            .count(),
+        1,
+    );
+    assert_eq!(st.seen_complete_cookies, ["SSO_SESSION=sess-2"]);
+}
+
+#[tokio::test]
+async fn partner_redirect_is_limited_to_one_retry_on_the_known_portal() {
+    for (target, expected_attempts) in [
+        (CAISSE_EPARGNE_REDIRECT_URI, 2),
+        (
+            "https://epargnants.caisse-epargne.interepargne.natixis.fr.example.org/",
+            1,
+        ),
+    ] {
+        let h = Harness::start().await;
+        {
+            let mut st = h.state.lock().unwrap();
+            st.partner_redirect = Some(target);
+            st.repeat_partner_redirect = true;
+        }
+
+        let error = h.initiate().await.unwrap_err();
+        assert_eq!(
+            error,
+            (
+                StatusCode::BAD_GATEWAY,
+                "UPSTREAM_FORMAT_CHANGED".to_owned()
+            )
+        );
+        let st = h.state.lock().unwrap();
+        assert_eq!(st.redirect_uris.len(), expected_attempts);
+        assert!(
+            st.requests
+                .iter()
+                .all(|(_, path)| path != "/auth/v1/authenticate")
+        );
     }
 }
 

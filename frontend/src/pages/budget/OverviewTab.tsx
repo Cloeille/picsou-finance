@@ -34,7 +34,17 @@ interface Fact {
   label: string
   /** Signed: what the part adds to or takes from the amount left. */
   value: number
-  detail?: string
+}
+
+/**
+ * The columns, out of six, a part's block takes before the parts share one row: five parts make
+ * a row of three and a row of two, four make two rows of two, so every row fills the card.
+ * Spelled out in full for Tailwind to find the classes.
+ */
+function blockSpan(count: number, index: number): string {
+  if (count === 5) return index < 3 ? '@[40rem]:col-span-2' : '@[40rem]:col-span-3'
+  if (count === 3) return '@[40rem]:col-span-2'
+  return '@[40rem]:col-span-3'
 }
 
 /**
@@ -62,7 +72,6 @@ function OutlookCard({ outlook }: { outlook: MonthOutlook }) {
       id: 'upcoming',
       label: t('budget.outlook.upcoming'),
       value: outlook.upcomingTotal,
-      detail: t('budget.outlook.upcomingCount', { count: outlook.upcoming.length, date }),
     })
   }
 
@@ -89,32 +98,33 @@ function OutlookCard({ outlook }: { outlook: MonthOutlook }) {
             )}
           </Text>
         </div>
-        {/* A receipt on a phone: each part on its line with its amount at the end, so the sum
-            reads down. Wider, the parts become columns on a subgrid, so the amounts share one line
-            even when a label wraps: three columns first (two for four parts, never three and an
-            orphan), then all of them in one row once each column has room for its label. */}
+        {/* A receipt on a phone: each part on its line with its amount at the end, between
+            dividers, so the sum reads down. Wider, each part is a block of its own, all of one
+            height: in one row once each has room for its label, before that in rows that fill
+            the card (five parts: three then two; four: two by two), never with an orphan. The
+            blocks take the app's muted fill: Astryx's own muted is the dark card's colour, and
+            the blocks vanished in the dark theme. */}
         <dl
-          className="grid grid-cols-1 gap-3 border-t border-border pt-4 @[40rem]:grid-cols-[repeat(var(--cols),minmax(0,1fr))] @[40rem]:gap-x-6 @[40rem]:gap-y-5 @[56rem]:grid-cols-[repeat(var(--facts),minmax(0,1fr))]"
-          style={{ '--facts': facts.length, '--cols': facts.length === 4 ? 2 : Math.min(facts.length, 3) } as CSSProperties}
+          className="grid grid-cols-1 divide-y divide-border border-t border-border @[40rem]:grid-cols-6 @[40rem]:gap-3 @[40rem]:divide-y-0 @[40rem]:border-t-0 @[56rem]:grid-cols-[repeat(var(--facts),minmax(0,1fr))]"
+          style={{ '--facts': facts.length } as CSSProperties}
         >
-          {facts.map((fact) => (
+          {facts.map((fact, index) => (
             <div
               key={fact.id}
-              className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 @[40rem]:row-span-3 @[40rem]:grid-cols-1 @[40rem]:grid-rows-subgrid @[40rem]:items-start @[40rem]:gap-y-0.5"
+              className={cn(
+                'flex items-baseline justify-between gap-4 py-3',
+                '@[40rem]:flex-col @[40rem]:items-start @[40rem]:justify-start @[40rem]:gap-1 @[40rem]:rounded-lg @[40rem]:bg-muted @[40rem]:p-4 @[56rem]:col-span-1',
+                blockSpan(facts.length, index),
+              )}
               data-fact={fact.id}
             >
-              <dt><Text type="supporting">{fact.label}</Text></dt>
-              <dd className="text-end @[40rem]:text-start">
+              <dt><Text type="supporting" color="secondary">{fact.label}</Text></dt>
+              <dd>
                 <Text weight="semibold" size="lg" hasTabularNumbers>
                   {/* Money in is green; money out stays ink: spending is not an error. */}
                   <CurrencyDisplay value={fact.value} showSign colorBySign="inflow" className="whitespace-nowrap" />
                 </Text>
               </dd>
-              {fact.detail && (
-                <dd className="col-span-full -mt-0.5 @[40rem]:mt-0">
-                  <Text type="supporting" color="secondary">{fact.detail}</Text>
-                </dd>
-              )}
             </div>
           ))}
         </dl>
@@ -135,8 +145,8 @@ function EnvelopesCard() {
 
   const status = (b: Budget) =>
     b.overBudget
-      ? t('budget.overview.envelopeOver', { amount: money.amount(Math.abs(b.remaining)) })
-      : t('budget.overview.envelopeLeft', { amount: money.amount(Math.max(b.remaining, 0)) })
+      ? t('budget.envelope.over', { amount: money.amount(Math.abs(b.remaining)) })
+      : t('budget.envelope.left', { amount: money.amount(Math.max(b.remaining, 0)) })
 
   let body: ReactNode
   if (budgetsQ.isError && !budgets) {
@@ -251,11 +261,7 @@ function ToReviewNudge() {
       <List density="compact">
         <ListItem
           href={TO_REVIEW_PATH}
-          startContent={
-            <span aria-hidden className="flex size-8 items-center justify-center rounded-full bg-muted text-lg">
-              <Tag />
-            </span>
-          }
+          startContent={<Icon icon={Tag} />}
           label={<Text weight="medium">{t('budget.overview.toCategorize', { count })}</Text>}
           endContent={<Icon icon="chevronRight" color="secondary" />}
         />

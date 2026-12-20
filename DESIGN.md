@@ -95,6 +95,7 @@ One deep emerald, honest neutrals, and a reserved growth ramp for charts. The pa
 ### Tertiary
 - **Alert Red** (`oklch(0.577 0.245 27.325)`): destruction and danger. Used sparingly and only where the user must feel a stop signal — delete confirmations, invalid states, loss indicators. Never decorative.
 - **Growth Green family** (`chart-1` through `chart-5`, `oklch(0.845→0.432 0.143→0.095 ~165)`): a five-step green ramp reserved for charts and positive-value visualization. Lightened for area fills, deepened for primary series. Hue is held near-constant so the family reads as one gesture; lightness does the differentiation, keeping the palette accessible beyond hue alone. Dark mode shifts `chart-2`…`chart-5` one emerald step lighter (`0.845→0.508`) so the darkest series still clears 3:1 against the dark card, and the net-worth area wash drops to `--chart-area-opacity: 0.08` so lines drawn over it keep that 3:1.
+- **Slice ramp** (`--slice-1..10`): the same green stretched to ten steps for the slices of one breakdown (donut, treemap, proportional bar), deepest on the largest slice and lightest first on dark, with the remainder in grey. Names carry each slice's identity; the ramp carries its rank. It jumps between the fourth and fifth steps so a label on a tile keeps 4.5:1, white on the four deepest and Forest ink on the six palest (`sliceInk()`), and it is never cycled: past ten, slices share the palest step (`sliceColor()`).
 
 ### Named Rules
 **The One Voice Rule.** Emerald (`#0B6B4F` light / `#49C89B` dark) is the only saturated color permitted on interactive chrome — no blue, indigo, sky, cyan, yellow, or amber chrome. It appears on ≤10% of any given screen. Its rarity is what makes it read as confidence rather than decoration.
@@ -122,7 +123,7 @@ Both families are licensed under the SIL Open Font License and bundled locally w
 - **Label** (Picsou Text 500, 0.875rem): button text, nav labels, form labels. Medium weight to read as an affordance without bulk.
 
 ### Named Rules
-**The Two-Family Rule.** Exactly two bundled typefaces: Libre Franklin for the logo, headings and figures (`--font-heading`, and the figures of Picsou Text), Hubot Sans for everything else (`--font-sans`, `--font-mono`, through Picsou Text). Hierarchy is built from weight and size, never from a third typeface, and no font is ever fetched from a remote CDN. One decorative exception exists: the setup wizard's "Hello" greeting (`HelloGreeting.tsx`, `.font-homemade` in `setup.css`) uses a handwritten face, self-hosted when `frontend/public/fonts/HomemadeApple-Regular.woff2` is present and a system cursive otherwise. It is never used for interface text.
+**The Two-Family Rule.** Exactly two bundled typefaces: Libre Franklin for the logo, headings and figures (`--font-heading`, and the figures of Picsou Text), Hubot Sans for everything else (`--font-sans`, `--font-mono`, through Picsou Text). Hierarchy is built from weight and size, never from a third typeface, and no font is ever fetched from a remote CDN. There is no exception: the setup wizard's greeting (`HelloGreeting.tsx`) is set in Libre Franklin too.
 
 **The Small-Bold Rule.** Card titles stay compact at 1rem / 600 weight (`cn-card-title`). Resist the urge to enlarge them. The grid of confident small labels is what makes the dashboard scannable; oversized titles fragment the rhythm.
 

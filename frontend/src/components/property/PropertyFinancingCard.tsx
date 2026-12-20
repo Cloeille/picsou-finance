@@ -26,31 +26,34 @@ export function PropertyFinancingCard({ line }: PropertyFinancingCardProps) {
 
   if (line.loans.length === 0) return null
   const showsBalances = line.loans.length > 1
-  // "jusqu'en août 2043": the month in letters reads inside the sentence. `toDate` keeps the
+  // « Jusqu'en août 2043 »: the month in letters reads as words. `toDate` keeps the
   // first of a month in that month whatever the time zone.
   const monthYear = getCachedDateTimeFormat(locale, 'month-year-long', { month: 'long', year: 'numeric' })
 
   return (
     <Card padding={5}>
       <List
+        className="picsou-list-ends-card"
         density="compact"
         edge="outset"
         hasDividers
         header={<Heading level={2}>{t('property.financing.title')}</Heading>}
       >
         {line.loans.map(loan => {
-          const description = [
+          // Who lent and until when: two facts, one a line. Joined by « · », they read as one run.
+          const lines = [
             loan.lenderName,
             loan.endDate ? t('property.financing.until', { date: monthYear.format(toDate(loan.endDate)) }) : null,
-          ].filter(Boolean).join(' · ')
+          ].filter((part): part is string => part != null && part !== '')
           return (
             <ListItem
               key={loan.accountId}
               href={`/accounts/${loan.accountId}`}
-              // Nodes rather than strings: a string is cut to one line, and a lender's name with
-              // the end date does not always fit a phone's width.
+              // Nodes rather than strings: a string is cut to one line.
               label={<span>{loan.name}</span>}
-              description={description ? <span>{description}</span> : undefined}
+              description={lines.length > 0 ? (
+                <span className="flex flex-col">{lines.map((part) => <span key={part}>{part}</span>)}</span>
+              ) : undefined}
               endContent={showsBalances ? (
                 <Text weight="medium" hasTabularNumbers>{money.amount(loan.outstandingBalance)}</Text>
               ) : undefined}

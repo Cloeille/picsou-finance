@@ -172,6 +172,47 @@ describe('TransactionDetailSheet surface, category and delete confirmation', () 
     expect(document.querySelector('.astryx-drawer')).not.toBeInTheDocument()
   })
 
+  it('shows the Budget category the server sends, not the bank text kept from the import', () => {
+    const tx = { ...transaction('2026-02-01'), category: 'CARTE', categoryId: 3, categoryName: 'Courses' }
+    render(
+      <TransactionDetailSheet
+        transaction={tx}
+        open
+        onClose={vi.fn()}
+        onCategorize={vi.fn()}
+        categories={[
+          { id: 3, name: 'Courses', kind: 'EXPENSE', color: null, icon: null, isDefault: true, archived: false, sortOrder: 1, parentId: null },
+        ]}
+      />,
+    )
+    const trigger = screen.getByRole('button', { name: /budget\.operations\.categoryOf/ })
+    expect(trigger).toHaveTextContent('Courses')
+    expect(trigger).not.toHaveTextContent('CARTE')
+  })
+
+  it('names the Budget category, not the bank text, when the category cannot be changed', () => {
+    const { rerender } = render(
+      <TransactionDetailSheet
+        transaction={{ ...transaction('2026-02-01'), category: 'CARTE', categoryId: 3, categoryName: 'Courses' }}
+        open
+        onClose={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('Courses')).toBeInTheDocument()
+    expect(screen.queryByText('CARTE')).not.toBeInTheDocument()
+
+    // No Budget category: no category line, whatever the bank wrote.
+    rerender(
+      <TransactionDetailSheet
+        transaction={{ ...transaction('2026-02-01'), category: 'CARTE', categoryId: null }}
+        open
+        onClose={vi.fn()}
+      />,
+    )
+    expect(screen.queryByText('CARTE')).not.toBeInTheDocument()
+    expect(screen.queryByText('common.category')).not.toBeInTheDocument()
+  })
+
   it('files the operation as soon as a category is chosen, with nothing to confirm', async () => {
     const onClose = vi.fn()
     const onCategorize = vi.fn()

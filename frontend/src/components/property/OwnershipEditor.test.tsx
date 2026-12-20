@@ -3,16 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { Ownership } from '@/types/api'
 
-const { mutate, ownership } = vi.hoisted(() => ({
+const { mutate, ownership, lang } = vi.hoisted(() => ({
   mutate: vi.fn(),
   ownership: { current: null as Ownership | null },
+  lang: { current: 'en' },
 }))
 
 // An interpolated percent is printed after its key, so the tests can read it.
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: { percent?: string }) => (opts?.percent ? `${key} ${opts.percent}` : key),
-    i18n: { language: 'en', resolvedLanguage: 'en' },
+    i18n: { language: lang.current, resolvedLanguage: lang.current },
   }),
 }))
 vi.mock('@/features/accounts/hooks', () => ({
@@ -35,6 +36,7 @@ const SPLIT: Ownership = {
 beforeEach(() => {
   mutate.mockReset()
   ownership.current = SPLIT
+  lang.current = 'en'
 })
 afterEach(cleanup)
 
@@ -76,10 +78,22 @@ describe('OwnershipEditor', () => {
     fireEvent.change(within(dialog).getByLabelText('Sam'), { target: { value: '50' } })
 
     expect(within(dialog).getByRole('alert')).toHaveTextContent('property.ownership.overAllocated')
+    // Save stays pressable, as everywhere: the message says why it sends nothing.
     const save = within(dialog).getByRole('button', { name: 'common.save' })
-    expect(save).toHaveAttribute('aria-disabled', 'true')
+    expect(save).not.toHaveAttribute('aria-disabled', 'true')
     fireEvent.click(save)
     expect(mutate).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('shows a share as the language types it', () => {
+    lang.current = 'fr'
+    ownership.current = { ...SPLIT, shares: [{ ...SPLIT.shares[0], sharePercent: 33.5 }] as Ownership['shares'] }
+    render(<OwnershipEditor accountId={11} canEdit />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'property.ownership.edit' }))
+    // A comma in French, as the member would type it, not the stored "33.5".
+    expect(within(screen.getByRole('dialog')).getByLabelText('Alex')).toHaveValue('33,5')
   })
 
   it('gives a co-owner the split to read and nothing to change', () => {

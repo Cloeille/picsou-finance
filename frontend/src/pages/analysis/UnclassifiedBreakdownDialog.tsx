@@ -1,20 +1,16 @@
-import { useId, useRef, type KeyboardEvent } from 'react'
+import { Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowsClockwise, Tag } from '@phosphor-icons/react'
 import { toast } from 'sonner'
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
-import { useIsMobile } from '@/hooks/use-mobile'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Tab, TabList } from '@astryxdesign/core/TabList'
+import { Text } from '@astryxdesign/core/Text'
+import { DetailPanel } from '@/components/shared/DetailPanel'
 import { useRefreshSecurityProfiles } from '@/features/analysis/hooks'
-import { cn, formatPercent } from '@/lib/utils'
+import { useMoney } from '@/hooks/use-money'
+import { formatPercent } from '@/lib/utils'
 import type { AxisUnclassifiedItem, Diversification } from '@/types/api'
 import {
   axisUnclassifiedItems,
@@ -22,6 +18,17 @@ import {
   type DiversificationAxis,
 } from './unclassified'
 
+// Aggregates of whole holdings: cents would only lengthen every amount on the tab.
+const WHOLE = { maximumFractionDigits: 0 }
+
+const PANEL_ID = 'unclassified-axis-panel'
+const AXES: DiversificationAxis[] = ['sectors', 'countries']
+
+/**
+ * The lines behind one axis's unclassified amount, in a side panel (a sheet on a phone): each
+ * says why it could not be placed, and offers Classify unless its fund published only part of
+ * its composition, where one hand-picked sector would overwrite the part that is known.
+ */
 export function UnclassifiedBreakdownDialog({
   open,
   axis,
@@ -38,231 +45,132 @@ export function UnclassifiedBreakdownDialog({
   onClose: () => void
 }) {
   const { t } = useTranslation()
-  const isMobile = useIsMobile()
+  const money = useMoney()
   const refresh = useRefreshSecurityProfiles()
-  const idBase = useId()
-  const tabRefs = useRef<Partial<Record<DiversificationAxis, HTMLButtonElement | null>>>({})
 
   const items = axisUnclassifiedItems(data, axis)
-  const unclassifiedValue = axisUnclassifiedValue(data, axis)
   const anyNoProfile = items.some((item) => item.reason === 'NO_PROFILE')
-
-  const tabs: Array<{ id: DiversificationAxis; label: string; count: number }> = [
-    {
-      id: 'sectors',
-      label: t('analysis.diversification.sectors'),
-      count: axisUnclassifiedItems(data, 'sectors').length,
-    },
-    {
-      id: 'countries',
-      label: t('analysis.diversification.countries'),
-      count: axisUnclassifiedItems(data, 'countries').length,
-    },
-  ]
-
-  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    let nextIndex: number | null = null
-    if (event.key === 'ArrowRight') {
-      nextIndex = (index + 1) % tabs.length
-    } else if (event.key === 'ArrowLeft') {
-      nextIndex = (index - 1 + tabs.length) % tabs.length
-    } else if (event.key === 'Home') {
-      nextIndex = 0
-    } else if (event.key === 'End') {
-      nextIndex = tabs.length - 1
-    }
-    if (nextIndex === null) return
-    event.preventDefault()
-    const nextAxis = tabs[nextIndex].id
-    onAxisChange(nextAxis)
-    tabRefs.current[nextAxis]?.focus()
-  }
+  const axisLabel = (a: DiversificationAxis) => t(`analysis.diversification.${a}`)
 
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
-      <SheetContent side={isMobile ? 'bottom' : 'right'} size="lg" className="p-0">
-        <div className="space-y-4 p-6">
-          <SheetHeader className="p-0 pr-8">
-            <SheetTitle>{t('analysis.diversification.unclassifiedDialogTitle')}</SheetTitle>
-            <SheetDescription>
-              {t('analysis.diversification.unclassifiedDialogDescription')}
-            </SheetDescription>
-          </SheetHeader>
-
-        <div
+    <DetailPanel
+      isOpen={open}
+      onClose={onClose}
+      title={t('analysis.diversification.unclassifiedDialogTitle')}
+      subtitle={t('analysis.diversification.unclassifiedDialogDescription')}
+      width={520}
+      phoneHeight={items.length > 2 ? 'tall' : 'hug'}
+      footer={
+        anyNoProfile ? (
+          <div className="flex w-full justify-end">
+            <Button
+              variant="secondary"
+              icon={<Icon icon={ArrowsClockwise} />}
+              label={t('analysis.classification.refresh')}
+              isLoading={refresh.isPending}
+              onClick={() =>
+                refresh.mutate(undefined, {
+                  onSuccess: (result) =>
+                    toast.success(
+                      result.alreadyRunning
+                        ? t('analysis.classification.refreshAlready')
+                        : t('analysis.classification.refreshQueued', { count: result.queuedTickers }),
+                    ),
+                })
+              }
+            />
+          </div>
+        ) : undefined
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <TabList
+          value={axis}
+          onChange={(v) => onAxisChange(v as DiversificationAxis)}
           role="tablist"
           aria-label={t('analysis.diversification.unclassifiedDialogTitle')}
-          className="flex w-full items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
+          // The first label lines up with the rows below rather than with its own padding.
+          edge="outsetStart"
+          hasDivider
         >
-          {tabs.map(({ id, label, count }, index) => {
-            const active = axis === id
+          {AXES.map((a) => {
+            const count = axisUnclassifiedItems(data, a).length
             return (
-              <button
-                key={id}
-                ref={(node) => {
-                  tabRefs.current[id] = node
-                }}
-                id={`${idBase}-tab-${id}`}
-                role="tab"
-                type="button"
-                tabIndex={active ? 0 : -1}
-                aria-selected={active}
-                aria-controls={`${idBase}-panel-${id}`}
-                onClick={() => onAxisChange(id)}
-                onKeyDown={(event) => handleTabKeyDown(event, index)}
-                className={cn(
-                  'inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap transition-[background-color,color]',
-                  active
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <span>{label}</span>
-                {count > 0 && (
-                  <span
-                    className={cn(
-                      'text-xs tabular-nums',
-                      active ? 'text-primary-foreground/80' : 'text-muted-foreground',
-                    )}
-                  >
-                    ({count})
-                  </span>
-                )}
-              </button>
+              <Tab
+                key={a}
+                value={a}
+                label={count > 0 ? t('analysis.diversification.axisCount', { label: axisLabel(a), count }) : axisLabel(a)}
+                panelId={PANEL_ID}
+              />
             )
           })}
-        </div>
+        </TabList>
 
-        <div
-          role="tabpanel"
-          id={`${idBase}-panel-${axis}`}
-          aria-labelledby={`${idBase}-tab-${axis}`}
-          className="space-y-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-baseline gap-2 text-sm text-muted-foreground">
-              <CurrencyDisplay
-                value={unclassifiedValue}
-                className="text-sm font-semibold tabular-nums text-foreground"
-              />
-              <span>{t('analysis.diversification.unclassified')}</span>
-            </div>
-
-            {anyNoProfile && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={refresh.isPending}
-                onClick={() =>
-                  refresh.mutate(undefined, {
-                    onSuccess: (result) =>
-                      toast.success(
-                        result.alreadyRunning
-                          ? t('analysis.classification.refreshAlready')
-                          : t('analysis.classification.refreshQueued', {
-                              count: result.queuedTickers,
-                            }),
-                      ),
-                  })
-                }
-              >
-                <ArrowsClockwise
-                  className={cn('size-4', refresh.isPending && 'animate-spin')}
-                  aria-hidden="true"
-                />
-                {t('analysis.classification.refresh')}
-              </Button>
-            )}
-          </div>
+        <div id={PANEL_ID} role="tabpanel" aria-label={axisLabel(axis)} className="flex flex-col gap-3">
+          <Text weight="semibold" hasTabularNumbers>
+            {t('analysis.diversification.unclassifiedAmount', { amount: money.amount(axisUnclassifiedValue(data, axis), undefined, WHOLE) })}
+          </Text>
 
           {items.length === 0 ? (
-            <p className="rounded-lg border border-border/60 bg-muted/30 px-4 py-6 text-center text-sm text-muted-foreground">
-              {t('analysis.diversification.unclassifiedDialogEmpty')}
-            </p>
+            <Text color="secondary">{t('analysis.diversification.unclassifiedDialogEmpty')}</Text>
           ) : (
-            <ul className="space-y-2.5">
+            <ul className="flex flex-col">
               {items.map((item) => {
                 const showIsin = Boolean(item.isin && item.isin !== item.ticker)
                 const isIncomplete = item.reason === 'INCOMPLETE_COMPOSITION'
                 const canClassify = item.accountId != null && !isIncomplete
-                const pct = formatPercent(item.unclassifiedPercent, {
+                const share = formatPercent(item.unclassifiedPercent, {
                   fractionDigits: item.unclassifiedPercent === 100 ? 0 : 1,
                 })
+                const meta = [item.ticker, showIsin ? item.isin : null, item.accountName].filter(Boolean)
                 return (
                   <li
                     key={item.ticker}
-                    className="flex flex-col gap-3 rounded-lg border border-border/60 bg-muted/40 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                    className="flex flex-col gap-2 border-b border-border py-3.5 first:pt-0 last:border-b-0 last:pb-0"
                   >
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-foreground">
-                          {item.name ?? item.ticker}
-                        </p>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                          <span>{item.ticker}</span>
-                          {showIsin && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>{item.isin}</span>
-                            </>
-                          )}
-                          {item.accountName && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="truncate">{item.accountName}</span>
-                            </>
-                          )}
-                        </div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <Text weight="medium" className="[overflow-wrap:anywhere]">{item.name ?? item.ticker}</Text>
+                        <Text type="supporting" color="secondary" className="[overflow-wrap:anywhere]">
+                          {meta.map((part, i) => (
+                            <Fragment key={i}>
+                              {i > 0 && ', '}
+                              <span>{part}</span>
+                            </Fragment>
+                          ))}
+                        </Text>
                       </div>
-
-                      <div>
-                        <Badge variant="secondary">
-                          {t(`analysis.diversification.unclassifiedReasons.${item.reason}`)}
-                        </Badge>
+                      <div className="flex shrink-0 flex-col items-end gap-0.5">
+                        <Text weight="medium" hasTabularNumbers>{money.amount(item.unclassifiedValueEur, undefined, WHOLE)}</Text>
+                        <Text type="supporting" color="secondary" hasTabularNumbers>
+                          {t('analysis.diversification.unclassifiedShare', { percent: share })}
+                        </Text>
                       </div>
-
-                      {isIncomplete && (
-                        <p className="text-sm text-muted-foreground">
-                          {t('analysis.diversification.incompleteCompositionHint')}
-                        </p>
-                      )}
                     </div>
-
-                    <div className="flex items-center justify-between gap-3 sm:justify-end">
-                      <div className="text-left tabular-nums sm:text-right">
-                        <CurrencyDisplay
-                          value={item.unclassifiedValueEur}
-                          className="block text-sm font-semibold text-foreground"
-                        />
-                        <span className="text-xs text-muted-foreground">
-                          {t('analysis.diversification.unclassifiedShare', { percent: pct })}
-                        </span>
-                      </div>
-
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge variant="neutral" label={t(`analysis.diversification.unclassifiedReasons.${item.reason}`)} />
                       {canClassify && (
                         <Button
-                          type="button"
-                          variant="outline"
+                          variant="secondary"
                           size="sm"
+                          icon={<Icon icon={Tag} />}
+                          label={t('analysis.classification.editAria', { ticker: item.ticker })}
                           onClick={() => onClassify(item)}
-                          aria-label={t('analysis.classification.editAria', {
-                            ticker: item.ticker,
-                          })}
                         >
-                          <Tag className="size-4" aria-hidden="true" />
                           {t('analysis.classification.action')}
                         </Button>
                       )}
                     </div>
+                    {isIncomplete && (
+                      <Text color="secondary">{t('analysis.diversification.incompleteCompositionHint')}</Text>
+                    )}
                   </li>
                 )
               })}
             </ul>
           )}
         </div>
-        </div>
-      </SheetContent>
-    </Sheet>
+      </div>
+    </DetailPanel>
   )
 }

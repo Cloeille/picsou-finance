@@ -1,6 +1,6 @@
 # Feature: Actual Budget import
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -32,7 +32,7 @@ Two phases, the same shape as the Finary XLSX and CSV importers:
    the warnings below and `largeDeletion`. It writes nothing and does not consume the token.
    The wizard calls it when the user clicks Import and shows the counts in the confirmation
    dialog. On a large deletion the dialog leads with a warning, turns destructive, and enables
-   Confirm only once the user types the deletion count.
+   its Import button only once the user types the deletion count.
 3. **Execute** (`POST /api/actual/import`). Every mapping and every row is validated, a large
    deletion without `acknowledgeLargeDeletion` is refused, then the
    token is consumed, then one transaction creates accounts and categories, deletes and moves
@@ -123,6 +123,32 @@ A budget is single-currency. When the file records no currency, the wizard asks 
 - **Transfers and starting balances** go to the member's default `virement-interne` category,
   or to an `actual-transfer` category created once.
 
+### The import on the page
+
+The import is one panel, in a card of a form's width on the Sync page, as the HomeBank and
+Finary imports are.
+
+- **Upload.** The dashed drop zone is the shared `FileDropZone`; on a phone its button opens
+  the file picker.
+- **Review.** A line counts the operations found, another the transfers and opening balances
+  kept neutral. The budget's currency is stated when the file records one, otherwise chosen
+  in a list. Each source account is a row with its operation count, its off-budget or closed
+  state, its balance and a segmented choice: Skip, Match or Create. Match opens a list of
+  compatible Picsou accounts, each with its kind and balance; the account an earlier import
+  created is pre-selected and said to be so. Each category row has a list (Create, Match,
+  Uncategorized) and, beside it, the new name or the target. Sample operations mark a
+  transfer or an opening balance with a badge.
+- **Import held.** Back and Import close the review. Import pressed while every account is
+  skipped, or while a match lacks its target or a creation its name, imports nothing and writes
+  the reason beside it. Preview pressed with no file says one is needed, under the drop zone.
+- **Confirmation.** The dialog's button is named Import, as the one that opened it. Its body is
+  laid out in parts: the large-deletion warning with a short title, then the dry run's counts.
+  The typed count follows them; the rows kept aside and the rules a re-import follows come
+  after the field, in smaller text, so on a phone the field sits under what it confirms. On a
+  touch screen the field does not take the focus, so the on-screen keyboard does not cover the
+  warning before it is read.
+- **Result.** The eight counters are rows, the warnings follow them.
+
 ### Key files
 
 - `backend-rs/src/transfer/actual/parser.rs` — signature
@@ -136,6 +162,9 @@ A budget is single-currency. When the file records no currency, the wizard asks 
   member scope, `syncBuckets` throttle.
 - `frontend/src/features/actual/{api,hooks,types}.ts` and
   `frontend/src/pages/sync/ActualBudgetTab.tsx` — the wizard on the sync page.
+- `frontend/src/components/shared/ConfirmDialog.tsx` — the confirmation: its `description`
+  takes either a sentence or several parts, and `details` draws what may be skipped after the
+  typed phrase.
 
 ### Flow
 
@@ -254,7 +283,9 @@ execute ─► validate mappings + sync plan ─► consume token ─► @Transa
   counts and warnings in the dialog and the result, a refused dry run opening no dialog, no
   `LOAN` type or target, currency choice, compatible targets, the previously imported account
   pre-selected over a same-name one, an imported account offered only to its own source, the typed confirmation of a large deletion and its acknowledgement flag, validation
-  gating, error display, demo-mode guard.
+  gating with its written reason (every account skipped), error display, demo-mode guard.
+- `ConfirmDialog.test.tsx` — the details drawn after the phrase field and outside the
+  description, and the field left without focus on a touch screen.
 - `e2e/sync.spec.ts` — the tab is listed and opens on its upload step.
 
 ## Links

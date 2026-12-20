@@ -1,6 +1,6 @@
 # Feature: Security Insight (asset type + ETF composition)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -98,7 +98,7 @@ Backend:
 
 Frontend:
 - `frontend/src/components/ui/partition-bar.tsx` — partition-bar primitive (proportional flex segments).
-- `frontend/src/components/shared/HoldingInsightSection.tsx` — the **Composition** section of a fund: three breakdowns (Companies / Countries / Sectors), with a **view toggle** (Astryx `SegmentedControl` named "View", default **line**) switching all three between two renderings sharing the same `SLICE_PALETTE` / `OTHERS_SLICE_COLOR` CSS color tokens (`style.backgroundColor`):
+- `frontend/src/components/shared/HoldingInsightSection.tsx` — the **Composition** section of a fund: three breakdowns (Companies / Countries / Sectors), with a **view toggle** (Astryx `SegmentedControl` named "View", default **line**) switching all three between two renderings sharing the same slice ramp (`sliceColor()`, the green `--slice-1..10` from the largest slice down, never cycled) and `OTHERS_SLICE_COLOR` (`style.backgroundColor`):
   - **block** — a responsive wrapping grid of proportional-fill cards (`minmax(8.5rem, 1fr)`), one per slice, showing the full label, tabular Ledger Ink percentage, and an `h-2` pill progress bar so 10+ countries/sectors stay legible inside the side drawer and on mobile.
   - **line** — a slim `PartitionBar` above a **wrapping legend** (swatch + label + %) for a compact overview.
 
@@ -164,7 +164,7 @@ HoldingDetailSheet (open)
   breakdown comes back empty (fail-soft, acceptable).
 - **The query is gated on the modal being open** (`enabled`), so it doesn't fire for every
   rendered (but closed) modal.
-- **Shared composition math and slice palette:** `CompositionBar` computes `labelOf`, the `Others` remainder, and the `SLICE_PALETTE` / `OTHERS_SLICE_COLOR` assignments once and passes `items` to both `BlockView` (wrapping card grid) and `LineView` (`PartitionBar` + wrapping legend), applying CSS color values via `style={{ backgroundColor }}` (not `className`). The toggle drives all three breakdowns together via one component-local `view` state (resets on drawer close — per [ADR 2026-04-05](../decisions/2026-04-05-component-local-state-for-ui-filters.md)).
+- **Shared composition math and slice palette:** `CompositionBar` computes `labelOf`, the `Others` remainder, and the `sliceColor()` / `OTHERS_SLICE_COLOR` assignments once and passes `items` to both `BlockView` (wrapping card grid) and `LineView` (`PartitionBar` + wrapping legend), applying CSS color values via `style={{ backgroundColor }}` (not `className`). The toggle drives all three breakdowns together via one component-local `view` state (resets on drawer close — per [ADR 2026-04-05](../decisions/2026-04-05-component-local-state-for-ui-filters.md)).
 - **Demo mode keys on the exact path** (`GET /securities/{ticker}/insight`, query
   stripped); unmatched tickers fall through to `{}`, which the UI treats as "no insight"
   and renders nothing.

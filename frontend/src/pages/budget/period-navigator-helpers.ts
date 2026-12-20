@@ -1,3 +1,5 @@
+import { capitalizeFirst } from '@/lib/utils'
+
 export function pad2(n: number): string {
   return String(n).padStart(2, '0')
 }
@@ -49,4 +51,16 @@ export function cycleRange(iso: string, cycleStartDay: number): { from: string; 
 export function yearRange(iso: string): { from: string; to: string } {
   const y = yearOf(iso)
   return { from: `${y}-01-01`, to: `${y}-12-31` }
+}
+
+/**
+ * A cycle's name: the month it starts in, "Décembre 2026". A cycle from the 25th is named after
+ * the month it starts in, as the navigator's menu lists it.
+ */
+export function monthLabel(iso: string, locale: string): string {
+  const [y, m] = iso.split('-').map(Number)
+  return capitalizeFirst(
+    new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, 1))),
+    locale,
+  )
 }

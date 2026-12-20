@@ -98,9 +98,7 @@ describe('ImportTransactionsModal', () => {
 
     expect(screen.getByText('import.field.debit')).toBeInTheDocument()
     expect(screen.getByText('import.field.credit')).toBeInTheDocument()
-    const cashHint = screen.getByText('import.cashHint')
-    expect(cashHint).toHaveClass('text-sm')
-    expect(cashHint).not.toHaveClass('text-xs')
+    expect(screen.getByText('import.cashHint')).toBeInTheDocument()
     expect(screen.queryByText('import.field.tickerOrIsin')).not.toBeInTheDocument()
     expect(screen.queryByText('import.feesIncluded')).not.toBeInTheDocument()
 
@@ -114,5 +112,43 @@ describe('ImportTransactionsModal', () => {
       mapping: expect.objectContaining({ date: 0, description: 1, debit: 2, credit: 3 }),
     }))
     expect(await screen.findByText('import.rowsDuplicate')).toBeInTheDocument()
+  })
+
+  it('says on the file field why the file could not be read, and keeps the first step', async () => {
+    previewMutate.mockRejectedValue({ response: { data: { detail: 'Fichier illisible' } } })
+    render(<ImportTransactionsModal open onOpenChange={vi.fn()} accountId={2} />)
+
+    uploadFile()
+
+    await waitFor(() => expect(previewMutate).toHaveBeenCalledOnce())
+    expect(await screen.findByText('Fichier illisible')).toBeInTheDocument()
+    expect(screen.queryByText('import.mapColumns')).not.toBeInTheDocument()
+  })
+
+  it('goes back to the file from the mapping', async () => {
+    previewMutate.mockResolvedValue(PREVIEW)
+    render(<ImportTransactionsModal open onOpenChange={vi.fn()} accountId={2} />)
+    uploadFile()
+    await screen.findByText('import.mapColumns')
+
+    fireEvent.click(screen.getByRole('button', { name: 'import.back' }))
+
+    expect(screen.queryByText('import.mapColumns')).not.toBeInTheDocument()
+    expect(document.querySelector('input[type="file"]')).toBeInTheDocument()
+  })
+
+  it('lists the rows it skipped, with their reason', async () => {
+    previewMutate.mockResolvedValue(PREVIEW)
+    executeMutate.mockResolvedValue({
+      imported: 1, skipped: 1, duplicates: 0, errors: [{ rowNumber: 4, message: 'Date illisible' }],
+    })
+    render(<ImportTransactionsModal open onOpenChange={vi.fn()} accountId={2} />)
+    uploadFile()
+    await screen.findByText('import.mapColumns')
+
+    fireEvent.click(screen.getByRole('button', { name: 'import.import' }))
+
+    expect(await screen.findByText('import.rowsSkipped')).toBeInTheDocument()
+    expect(screen.getByText(/Date illisible/)).toBeInTheDocument()
   })
 })

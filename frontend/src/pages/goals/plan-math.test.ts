@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GoalProgress } from '@/types/api'
-import { isActiveThisMonth, planSchedule, planStatus } from './plan-math'
+import { isActiveThisMonth, planSchedule, planStatus, savingsGoalState } from './plan-math'
 
 function plan(startDate: string | null, endDate: string | null): GoalProgress {
   return {
@@ -58,5 +58,35 @@ describe('planSchedule', () => {
   it('has no schedule without both dates', () => {
     expect(planSchedule(plan('2026-01-01', null), '2026-06-01')).toBeNull()
     expect(planSchedule(plan(null, '2027-01-01'), '2026-06-01')).toBeNull()
+  })
+})
+
+describe('savingsGoalState', () => {
+  const target = (partial: Partial<GoalProgress>): GoalProgress => ({
+    ...plan(null, null),
+    type: 'SAVINGS_TARGET',
+    monthlyAmount: null,
+    targetAmount: 1000,
+    currentTotal: 400,
+    deadline: '2027-06-30',
+    isOnTrack: true,
+    ...partial,
+  })
+
+  it('calls a goal reached once its total meets the target, whatever the date', () => {
+    expect(savingsGoalState(target({ currentTotal: 1000, deadline: '2020-01-31' }), '2026-08-19')).toBe('reached')
+  })
+
+  it('follows the pace until the deadline month, then calls an unreached goal late', () => {
+    expect(savingsGoalState(target({}), '2026-08-19')).toBe('onTrack')
+    expect(savingsGoalState(target({ isOnTrack: false }), '2026-08-19')).toBe('late')
+    // Still the deadline's month: the member has until its end.
+    expect(savingsGoalState(target({ deadline: '2026-08-01' }), '2026-08-19')).toBe('onTrack')
+    expect(savingsGoalState(target({ deadline: '2026-07-31' }), '2026-08-19')).toBe('late')
+  })
+
+  it('names no state for a goal with no deadline and nothing to measure against', () => {
+    expect(savingsGoalState(target({ deadline: null }), '2026-08-19')).toBeNull()
+    expect(savingsGoalState(target({ deadline: null, targetAmount: null, currentTotal: 5 }), '2026-08-19')).toBeNull()
   })
 })

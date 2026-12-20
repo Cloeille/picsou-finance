@@ -47,6 +47,8 @@ const MAX_UNSUPPORTED: usize = 100;
 const MAX_ATTEMPT_SECONDS: i32 = 600;
 const ACCOUNTS_TIMEOUT: Duration = Duration::from_secs(180);
 const INITIATE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Columns of the shuffled keypad this bank shows.
+const KEYPAD_COLUMNS: i32 = 5;
 const KEYPAD_TIMEOUT: Duration = Duration::from_secs(90);
 const COMPLETE_TIMEOUT: Duration = Duration::from_secs(200);
 const WEBVIEW_TIMEOUT: Duration = Duration::from_secs(30);
@@ -415,7 +417,7 @@ pub async fn initiate_auth(
         )
         .into());
     };
-    let keypad = safe_keypad(&raw_keypad).ok_or_else(|| {
+    let keypad = safe_keypad(&raw_keypad, KEYPAD_COLUMNS).ok_or_else(|| {
         error(
             SidecarErrorCode::KeypadChanged,
             "BNP Paribas changed its login page. Nothing was sent.",

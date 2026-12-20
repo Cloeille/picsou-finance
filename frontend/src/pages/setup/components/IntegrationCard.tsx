@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
-import { Check } from '@phosphor-icons/react'
-import { cn } from '@/lib/utils'
+import { SelectableCard } from '@astryxdesign/core/SelectableCard'
+import { Text } from '@astryxdesign/core/Text'
+import { CheckCircle, Circle } from '@phosphor-icons/react'
 
 interface IntegrationCardProps {
   icon: ComponentType<{ className?: string }>
@@ -8,70 +9,29 @@ interface IntegrationCardProps {
   description: string
   checked: boolean
   onToggle: () => void
-  disabled?: boolean
 }
 
 /**
- * Selection card used on the integration picker step. Designed to
- * double as a read-only "status card" in the post-install Settings →
- * Integrations page — pass {@code disabled} to lock the toggle there.
- *
- * The whole card is the hit target (not just the checkbox) so fat
- * fingers on mobile work. We still render a semantic {@code button}
- * with {@code role="switch"} for keyboard + screen-reader users.
+ * One service on the integration picker: its logo, its name and what it brings. The whole card
+ * is the checkbox (Astryx keeps a real one inside it); the mark on the right says ticked or not
+ * without relying on the card's tint alone.
  */
-export function IntegrationCard({
-  icon: Icon,
-  title,
-  description,
-  checked,
-  onToggle,
-  disabled = false,
-}: IntegrationCardProps) {
+export function IntegrationCard({ icon: Logo, title, description, checked, onToggle }: IntegrationCardProps) {
+  const Mark = checked ? CheckCircle : Circle
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-disabled={disabled}
-      disabled={disabled}
-      onClick={onToggle}
-      className={cn(
-        'flex h-full w-full flex-col rounded-xl border p-3.5 text-left transition-[border-color,background-color,box-shadow,opacity]',
-        checked
-          ? 'border-primary bg-primary/5 ring-1 ring-primary/20'
-          : 'border-border/70 bg-card hover:border-primary/40 hover:bg-muted/20',
-        disabled && 'cursor-not-allowed opacity-60'
-      )}
-    >
-      <div className="flex w-full items-center gap-3">
-        <span
-          className={cn(
-            'inline-flex size-9 shrink-0 items-center justify-center rounded-lg transition-colors',
-            checked ? 'text-foreground' : 'text-foreground/75'
-          )}
+    <SelectableCard label={title} isSelected={checked} onChange={onToggle} padding={4} height="100%">
+      <div className="flex items-start gap-3">
+        <Logo className="mt-0.5 size-6 shrink-0 text-foreground" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <Text weight="medium">{title}</Text>
+          <Text type="supporting" color="secondary">{description}</Text>
+        </div>
+        <Mark
+          weight={checked ? 'fill' : 'regular'}
+          className={checked ? 'size-5 shrink-0 text-primary' : 'size-5 shrink-0 text-muted-foreground/50'}
           aria-hidden="true"
-        >
-          <Icon className="size-5" />
-        </span>
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold leading-tight text-foreground">
-          {title}
-        </span>
-        <span
-          className={cn(
-            'inline-flex size-5 shrink-0 items-center justify-center rounded-md border transition-colors',
-            checked
-              ? 'border-primary bg-primary text-primary-foreground'
-              : 'border-muted-foreground/35 bg-background'
-          )}
-          aria-hidden="true"
-        >
-          {checked && <Check className="size-3.5" weight="bold" />}
-        </span>
+        />
       </div>
-      <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
-        {description}
-      </p>
-    </button>
+    </SelectableCard>
   )
 }
