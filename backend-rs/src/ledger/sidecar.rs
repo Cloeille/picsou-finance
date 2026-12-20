@@ -345,6 +345,7 @@ impl SidecarBank {
             SidecarBank::BanquePopulaire => "bp_",
             SidecarBank::Bnp => "bnp_",
             SidecarBank::BourseDirect => "bd_",
+            SidecarBank::Bricks => "bricks_",
             SidecarBank::Bourso => "bourso_",
             SidecarBank::CaisseEpargne => "ce_",
             SidecarBank::Lbp => "lbp_",
