@@ -207,6 +207,8 @@ def _row(item: dict, kind: str, family: str, seen: set[str]) -> dict | None:
     return {
         "externalId": external_id,
         "kind": kind,
+        # The family it was read in: parts sociales may sit in two, and closing is per family.
+        "family": family,
         "name": _text(item.get("libelle_produit_commercial"), 200) or _text(item.get("libelle"), 200)
         or "Crédit Agricole",
         "balance": balance,

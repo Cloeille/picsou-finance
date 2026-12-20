@@ -46,7 +46,8 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   optional read is skipped; a cookie it sets that cannot be sent back is dropped.
 - `sessionState`: the customer space's cookies as compact JSON. CA-Connect's session cookie is left out: it could
   open other journeys without the keypad. It lasts about one hour; the bank's keep-alive does not extend it.
-- `accounts[]`: `{externalId, kind, name, balance, currency, cashBalance?}`, `balance` a decimal string, from the
+- `accounts[]`: `{externalId, kind, family, name, balance, currency, cashBalance?}`, `family` the synthesis family
+  it was read in (`COMPTES`, `EPARGNE` or `PLACEMENTS`), `balance` a decimal string, from the
   synthesis only (no transactions, no positions). Products are keyed by family and code, kinds named as the BNP
   sidecar names them (parts sociales as the BPCE sidecars do):
 
@@ -80,7 +81,7 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   `numero_compte`, stable across logins by construction (`id_element_contrat` was never shown to be). It is an
   unsalted digest: the number is not stored in clear, but it is short enough to be found again from its digest.
 - `completeFamilies`: the imported families (`COMPTES`, `EPARGNE`, `PLACEMENTS`) that listed every account; the
-  backend may close a missing account only when its family is in it. Each must answer a list (`[]` included):
+  backend may close a missing account only when the family it was last read in is in it. Each must answer a list (`[]` included):
   an empty body or `null` says nothing. Live, a family with no product answers an empty body, so `PLACEMENTS` is
   never complete for a member without placements; when a member's last placement ends, it stays at its last
   balance until the member removes it. A family is incomplete when it could not be read (for `PLACEMENTS`, any

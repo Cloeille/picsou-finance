@@ -50,6 +50,10 @@ The website shows a Friendly Captcha widget on its login page. Live, the usernam
   `actionRequired` set.
 - An empty family can answer 200 with an empty body: it lists nothing, so it never makes its family complete,
   `PLACEMENTS` included. When a member's last placement ends, it stays at its last balance until removed by hand.
+- Closing is per family: a controller must keep each account's `family` and close a missing account only when
+  that family is in `completeFamilies`. After a sidecar downgrade, a family can look complete while it lists, as
+  unsupported, a product an earlier version imported (a CEL read by #1415's sidecar): a family with unsupported
+  items should close nothing.
 - The securities account and the PEA-PME come with their synthesis balance only; `cashBalance` comes without
   positions, so a controller must not check positions plus cash against the balance.
 - The bank's keep-alive does not extend the session; there is no unattended login.

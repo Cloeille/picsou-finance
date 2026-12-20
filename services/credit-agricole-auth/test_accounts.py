@@ -43,9 +43,11 @@ class AccountsRouteTest(BankTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
 
+        family = {"CURRENT_ACCOUNT": "COMPTES", "LIVRET_A": "EPARGNE", "CEL": "EPARGNE"}
+
         def account(number, kind, name, balance, **extra):
-            return {"externalId": accounts.account_key(number), "kind": kind, "name": name, "balance": balance,
-                    "currency": "EUR", **extra}
+            return {"externalId": accounts.account_key(number), "kind": kind, "family": family.get(kind, "PLACEMENTS"),
+                    "name": name, "balance": balance, "currency": "EUR", **extra}
 
         self.assertEqual(body["accounts"], [
             account("00000000001", "CURRENT_ACCOUNT", "COMPTE DE DEPOT TEST", "1234.56"),
@@ -301,6 +303,13 @@ class SynthesisParserTest(unittest.TestCase):
         self.assertEqual(unsupported, [{"family": "COMPTES", "codeProduit": "00371"},
                                        {"family": "EPARGNE", "codeProduit": "00001"}])
 
+    def test_each_account_carries_the_family_it_was_read_in(self):
+        # Parts sociales are keyed in two families: only the row's family tells where to close.
+        for family in ("EPARGNE", "PLACEMENTS"):
+            with self.subTest(family=family):
+                found, _ = accounts.rows({family: [synthesis_item("00913", family, 5, 1)]})
+                self.assertEqual([(row["kind"], row["family"]) for row in found], [("COOPERATIVE_SHARES", family)])
+
     def test_the_savings_and_placements_are_keyed_by_family_and_code(self):
         found, unsupported = accounts.rows({
             "EPARGNE": [synthesis_item("00913", "EPARGNE", "a", 1, numero="1"),
@@ -417,7 +426,7 @@ class SynthesisParserTest(unittest.TestCase):
     def test_an_account_holds_only_what_the_backend_reads(self):
         found, _ = accounts.rows({"COMPTES": [synthesis_item("00001", "COMPTES", 42, 1)]})
         self.assertEqual(found, [{"externalId": accounts.account_key("00000000001"), "kind": "CURRENT_ACCOUNT",
-                                  "name": "COMPTE TEST", "balance": "1", "currency": "EUR"}])
+                                  "family": "COMPTES", "name": "COMPTE TEST", "balance": "1", "currency": "EUR"}])
 
     def test_the_account_key_is_the_documented_digest(self):
         # README and feature note: "n" + the first 32 hex characters of SHA-256("credit-agricole:" + numero_compte).
