@@ -40,6 +40,8 @@ fn synced_account(member: i64, name: &str, kind: AccountType, currency: &str) ->
     let mut account = NewAccount::new(member, name, kind);
     account.is_manual = false;
     account.currency = currency.to_owned();
+    // An allow-listed provider (COMPLETE_LEDGER_PROVIDERS): the member sweep skips unlabelled ones.
+    account.provider = Some("Revolut".to_owned());
     account
 }
 
