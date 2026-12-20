@@ -12,6 +12,7 @@ import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { DateField } from '@/components/shared/DateField'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { extractErrorMessage } from '@/lib/errors'
 import { getLocale, parseAmount } from '@/lib/utils'
 import type {
@@ -181,7 +182,7 @@ function ProfileForm({
 
       <ProfileGroup title={t('settings.profile.groups.taxAndIncome')}>
         <div className={FIELDS}>
-          <NumericField
+          <PrivateAmountField
             label={t('settings.profile.annualGrossIncome')}
             value={annualGrossIncome}
             onChange={setAnnualGrossIncome}
@@ -204,7 +205,7 @@ function ProfileForm({
           </Text>
         </div>
         <div className={FIELDS}>
-          <NumericField
+          <PrivateAmountField
             label={t('settings.profile.monthlyNetBeforeTax')}
             value={netBeforeTax}
             onChange={setNetBeforeTax}
@@ -230,7 +231,7 @@ function ProfileForm({
 
       <ProfileGroup title={t('settings.profile.groups.investing')}>
         <div className={FIELDS}>
-          <NumericField
+          <PrivateAmountField
             label={t('settings.profile.savingsCapacity')}
             value={savingsCapacity}
             onChange={setSavingsCapacity}

@@ -11,6 +11,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { toast } from 'sonner'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { useWidthTier } from '@/hooks/use-width-tier'
 import { formatApiError } from '@/lib/errors'
 import { editableAmount, formatLocalDate, localeFromLanguage, parseAmount } from '@/lib/utils'
@@ -225,7 +226,7 @@ function RateCard({
           />
         )}
 
-        <NumericField
+        <PrivateAmountField
           label={t('savings.ceiling')}
           isOptional
           value={ceiling}
