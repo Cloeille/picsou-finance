@@ -219,7 +219,11 @@ class Attempts:
         """Starts an attempt. With `credentials` (login, password) it is a relogin: an accessible display and a typist."""
         # One start at a time: the cap and the one-attempt-per-profile rule would race otherwise.
         async with self._start_lock, self._profile_lock(profile_key):
-            for previous in self._live_for(profile_key):
+            live = self._live_for(profile_key)
+            if credentials is not None and any(a.filler is None for a in live):
+                # The member is signing in by hand: that attempt wins, the relogin does not start.
+                raise HTTPException(status_code=503, detail="UPSTREAM_UNAVAILABLE")
+            for previous in live:
                 await self._end(previous, CANCELLED)
             await self._settle(profile_key)
             if sum(1 for a in self.items.values() if a.live) >= MAX_LIVE_ATTEMPTS:

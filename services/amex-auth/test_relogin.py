@@ -125,6 +125,7 @@ class RfbWireTest(unittest.IsolatedAsyncioTestCase):
         client = await rfb.connect(self.path, self.sleep_none)
         self.assertEqual((client.width, client.height), (640, 480))
         await client.close()
+        await asyncio.sleep(0.2)
 
     async def test_shifted_characters_hold_shift_around_the_key(self):
         client = await rfb.connect(self.path, self.sleep_none)
@@ -303,6 +304,21 @@ class AttemptReloginTest(AttemptTestCase):
             self.assertLess(asyncio.get_running_loop().time(), deadline)
             await asyncio.sleep(0.01)
         self.assertIn(("type", LOGIN), self.typed)
+
+    async def test_a_relogin_leaves_a_live_manual_sign_in_alone(self):
+        manual = await self.attempts.start("member-1", 412, 860)
+        with self.assertRaises(remote.HTTPException) as caught:
+            await self.attempts.start("member-1", 1280, 900, (LOGIN, PASSWORD))
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertEqual((await self.attempts.status(manual.process_id))["status"], "WAITING_LOGIN")
+        self.assertEqual(len(self.launcher.displays), 1)
+        self.assertEqual(self.typed, [])
+
+    async def test_a_manual_sign_in_replaces_a_live_relogin(self):
+        auto = await self.attempts.start("member-1", 1280, 900, (LOGIN, PASSWORD))
+        manual = await self.attempts.start("member-1", 412, 860)
+        self.assertEqual((await self.attempts.status(auto.process_id))["status"], "CANCELLED")
+        self.assertEqual((await self.attempts.status(manual.process_id))["status"], "WAITING_LOGIN")
 
     async def test_a_plain_start_is_not_accessible_and_has_no_typist(self):
         attempt = await self.attempts.start("member-1", 412, 860)
