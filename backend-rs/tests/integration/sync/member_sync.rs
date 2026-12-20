@@ -154,7 +154,7 @@ async fn resync_scheduled_runs_every_connected_source_in_canonical_order() {
 
     let sources: Vec<&str> = results.iter().map(|r| r.source.as_str()).collect();
     assert_eq!(sources, CANONICAL_ORDER);
-    assert_eq!(results.len(), 29);
+    assert_eq!(results.len(), 30);
 
     // Revolut precedes Enable Banking; Saxo is last.
     assert_eq!(results[0].source, "revolut");
@@ -162,9 +162,9 @@ async fn resync_scheduled_runs_every_connected_source_in_canonical_order() {
     assert_eq!(results[2].source, "enable-banking-retry");
     assert_eq!(results[16].source, "degiro");
     assert_eq!(results[16].status, SyncStatus::Synced);
-    assert_eq!(results[26].source, "sofidy");
-    assert_eq!(results[27].source, "louve");
-    assert_eq!(results[28].source, "saxo");
+    assert_eq!(results[27].source, "sofidy");
+    assert_eq!(results[28].source, "louve");
+    assert_eq!(results[29].source, "saxo");
 
     assert_eq!(
         sidecars.calls(),
@@ -185,6 +185,7 @@ async fn resync_scheduled_runs_every_connected_source_in_canonical_order() {
             "banque-populaire",
             "lbp",
             "bnp",
+            "bricks",
             "premiere-brique",
             "sofidy",
             "saxo",
@@ -240,7 +241,7 @@ async fn resync_for_user_includes_degiro_and_filters_in_canonical_order() {
     let mid = member_id(&app).await;
 
     let full = member_sync::resync_for_user(&app.state, mid, None).await;
-    assert_eq!(full.len(), 29);
+    assert_eq!(full.len(), 30);
     let degiro = full.iter().find(|r| r.source == "degiro").unwrap();
     assert_eq!(degiro.status, SyncStatus::Synced);
     assert!(sidecars.calls().contains(&"degiro"));

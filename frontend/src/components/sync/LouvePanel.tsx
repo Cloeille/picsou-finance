@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import { Warning, Buildings, CircleNotch, SignOut, ArrowsClockwise } from '@phosphor-icons/react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { SignOut } from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Text } from '@astryxdesign/core/Text'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
+import { ConnectorNote, ConnectorSessionActions, ConnectorStatus } from './ConnectorControls'
+import { ConnectorErrorCard } from './ConnectorDiagnostic'
 import { ScpiSyncSummary } from '@/components/scpi/ScpiSyncSummary'
 import {
   useCompleteLouveConnection,
@@ -147,7 +149,7 @@ export function LouvePanel({ onConnected }: LouvePanelProps = {}) {
   }
 
   if (status.isLoading) {
-    return <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+    return <Text type="supporting" color="secondary">{t('common.loading')}</Text>
   }
 
   const current = status.data
@@ -160,82 +162,73 @@ export function LouvePanel({ onConnected }: LouvePanelProps = {}) {
   const running = sync.isPending
   const completing = complete.isPending
 
-  return (
-    <div className="space-y-6">
-      <p className="mx-auto max-w-lg text-sm text-muted-foreground">{t('sync.louve.intro')}</p>
+  const disconnect = () => setConfirmDisconnect(true)
 
-      <Card size="sm">
-        <CardContent className="flex flex-wrap items-center gap-3">
-          <Buildings className="size-5 text-muted-foreground" />
-          {isActive ? (
-            <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">{t('sync.louve.connected')}</Badge>
-          ) : needsReconnect ? (
-            <Badge className="bg-destructive/10 text-destructive">{t('sync.louve.needsReconnect')}</Badge>
-          ) : (
-            <Badge variant="outline">{t('sync.louve.notConnected')}</Badge>
-          )}
-          {isActive && (
-            <span className="text-xs text-muted-foreground">
-              {current?.lastSyncedAt
-                ? `${t('common.labelColon', { label: t('sync.louve.lastSync') })} ${formatDateTime(current.lastSyncedAt)}`
-                : t('sync.louve.neverSynced')}
-            </span>
-          )}
-        </CardContent>
-      </Card>
+  return (
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus
+        connected={isActive}
+        activeLabel={t('sync.louve.connected')}
+        attention={needsReconnect ? { label: t('sync.louve.needsReconnect'), severity: 'warning' } : undefined}
+        scope={t('sync.louve.intro')}
+      >
+        {isActive && (
+          <ConnectorNote>
+            {current?.lastSyncedAt
+              ? `${t('common.labelColon', { label: t('sync.louve.lastSync') })} ${formatDateTime(current.lastSyncedAt)}`
+              : t('sync.louve.neverSynced')}
+          </ConnectorNote>
+        )}
+      </ConnectorStatus>
 
       {isActive && !lastFailed && current?.lastSyncedAt && (
         <ScpiSyncSummary provider="LOUVE" completedAt={current.lastSyncedAt} />
       )}
 
       {(error || needsReconnect || lastFailed) && (
-        <Card size="sm" className="border-destructive/30">
-          <CardContent className="flex items-center gap-3">
-            <Warning className="size-5 shrink-0 text-destructive" />
-            <p className="flex-1 text-sm text-destructive">
-              {error ?? t(needsReconnect ? 'sync.louve.errors.sessionExpired' : 'sync.louve.errors.lastSyncFailed')}
-            </p>
-          </CardContent>
-        </Card>
+        <ConnectorErrorCard
+          message={error ?? t(needsReconnect ? 'sync.louve.errors.sessionExpired' : 'sync.louve.errors.lastSyncFailed')}
+        />
       )}
 
-      <div className="flex flex-wrap gap-3">
-        {isActive ? (
-          <>
+      {isActive ? (
+        <ConnectorSessionActions
+          translationPrefix="sync.louve"
+          syncing={running}
+          disconnecting={clear.isPending}
+          disconnectLabel={t('sync.louve.disconnect')}
+          onSync={() => sync.mutate(undefined, {
+            onSuccess: () => setError(null),
+            onError: (err: unknown) => setError(messageOf(err, 'sync.louve.errors.syncFailed')),
+          })}
+          onDisconnect={disconnect}
+        />
+      ) : (
+        // No form: Louve's own consent page asks for the sign-in, so connecting is one button.
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            label={completing
+              ? t('sync.louve.completing')
+              : needsReconnect ? t('sync.louve.reconnect') : t('sync.louve.connect')}
+            variant="primary"
+            isLoading={start.isPending || completing}
+            onClick={handleConnect}
+          />
+          {needsReconnect && (
             <Button
-              onClick={() => sync.mutate(undefined, {
-                onSuccess: () => setError(null),
-                onError: (err: unknown) => setError(messageOf(err, 'sync.louve.errors.syncFailed')),
-              })}
-              disabled={running}
-            >
-              {running ? <CircleNotch className="size-4 animate-spin" /> : <ArrowsClockwise className="size-4" />}
-              {running ? t('sync.louve.syncing') : t('sync.louve.sync')}
-            </Button>
-            <Button variant="destructive" onClick={() => setConfirmDisconnect(true)} disabled={clear.isPending}>
-              <SignOut className="size-4" />
-              {t('sync.louve.disconnect')}
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button onClick={handleConnect} disabled={start.isPending || completing}>
-              {(start.isPending || completing) && <CircleNotch className="size-4 animate-spin" />}
-              {completing
-                ? t('sync.louve.completing')
-                : needsReconnect ? t('sync.louve.reconnect') : t('sync.louve.connect')}
-            </Button>
-            {needsReconnect && (
-              <Button variant="destructive" onClick={() => setConfirmDisconnect(true)} disabled={clear.isPending}>
-                <SignOut className="size-4" />
-                {t('sync.louve.disconnect')}
-              </Button>
-            )}
-          </>
-        )}
-      </div>
+              type="button"
+              label={t('sync.louve.disconnect')}
+              icon={<Icon icon={SignOut} />}
+              variant="secondary"
+              isDisabled={clear.isPending}
+              onClick={disconnect}
+            />
+          )}
+        </div>
+      )}
 
-      <p className="mx-auto max-w-lg text-sm text-muted-foreground">{t('sync.louve.scope')}</p>
+      <Text type="supporting" color="secondary">{t('sync.louve.scope')}</Text>
 
       <ConfirmDialog
         open={confirmDisconnect}

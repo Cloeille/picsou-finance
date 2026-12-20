@@ -39,6 +39,8 @@ export interface AccountImpact {
 export interface GoalImpact {
   goalId: number
   name: string
+  /** Already at its target today: `beforeMonth` is then this month, not a date the goal is due. */
+  reached: boolean
   /** `yyyy-MM`, or null when the goal cannot be reached at its current pace. */
   beforeMonth: string | null
   afterMonth: string | null
@@ -105,6 +107,16 @@ export function classOfAccountType(type: AccountType): ShockClass | null {
       return null
   }
 }
+
+/**
+ * How the scenario list groups the presets. Every preset must sit in one group, or it would vanish
+ * from the list: a test checks it, so a preset added to `PRESETS` cannot be forgotten here.
+ */
+export const PRESET_GROUPS: readonly { id: 'markets' | 'pastCrises' | 'economy'; presets: readonly string[] }[] = [
+  { id: 'markets', presets: ['equity20', 'equity35', 'equity50', 'cryptoCrash'] },
+  { id: 'pastCrises', presets: ['like2008', 'like2020'] },
+  { id: 'economy', presets: ['risingRates', 'inflation', 'incomeLoss'] },
+]
 
 export const MAX_INCOME_LOSS_MONTHS = 120
 
@@ -302,6 +314,7 @@ function goalImpacts(
     out.push({
       goalId: goal.id,
       name: goal.name,
+      reached: before === 0,
       beforeMonth: before == null ? null : addMonths(today, before),
       afterMonth: after == null ? null : addMonths(today, after),
       slipMonths: before == null || after == null ? null : after - before,

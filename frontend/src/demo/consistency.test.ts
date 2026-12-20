@@ -7,6 +7,7 @@ import type {
   BudgetSettings,
   CashflowResponse,
   LoanScheduleResponse,
+  RulePreviewResponse,
   CashflowFlowResponse,
   HoldingResponse,
   DashboardData,
@@ -286,13 +287,55 @@ describe.each([
   })
 })
 
-async function categorize(id: number | string, categoryId: unknown) {
+async function categorize(id: number | string, categoryId: unknown, rule?: Record<string, unknown>) {
   const { createDemoAdapter } = await import('./index')
   await createDemoAdapter()({
     method: 'PUT', url: `/transactions/${id}/category`, headers: new AxiosHeaders(),
-    data: JSON.stringify({ categoryId, createRule: false }),
+    data: JSON.stringify({ categoryId, createRule: false, ...rule }),
   })
 }
+
+async function previewRule(matchType: string, pattern: string): Promise<RulePreviewResponse> {
+  const { createDemoAdapter } = await import('./index')
+  const response = await createDemoAdapter()({
+    method: 'POST', url: '/categorization-rules/preview', headers: new AxiosHeaders(),
+    data: JSON.stringify({ matchType, pattern }),
+  })
+  return response.data as RulePreviewResponse
+}
+
+describe('demo rule preview', () => {
+  let get: Get
+
+  beforeEach(async () => {
+    get = await demoAt(new Date(2026, 9, 31, 12))
+  })
+
+  it('lists the ledger rows a rule would file, leaves out the ones filed by hand, and files the ones kept', async () => {
+    const ledger = await get<Transaction[]>('/transactions')
+    const sncf = ledger.filter(tx => /sncf/i.test(`${tx.merchantLabel ?? ''} ${tx.description}`))
+    expect(sncf.length).toBeGreaterThan(2)
+
+    const before = await previewRule('KEYWORDS_ALL', 'sncf')
+    expect(before.matchCount).toBe(sncf.length)
+    expect(before.transactions.map(tx => tx.id)).toEqual(sncf.map(tx => tx.id))
+    expect(await previewRule('KEYWORDS_ALL', 'sncf nowhere')).toEqual({ matchCount: 0, transactions: [] })
+    expect((await previewRule('KEYWORDS_ANY', 'sncf nowhere')).matchCount).toBe(sncf.length)
+
+    // The inbox row is filed by hand: the rule would not move it, so it leaves the preview.
+    const [kept, left] = sncf.filter(tx => tx.id !== 9002)
+    await categorize(9002, 12, { createRule: true, rulePattern: 'sncf', ruleMatchType: 'KEYWORDS_ALL', applyToTransactionIds: [kept.id] })
+    const after = await previewRule('KEYWORDS_ALL', 'sncf')
+    expect(after.transactions.map(tx => tx.id)).not.toContain(9002)
+    expect(after.matchCount).toBe(sncf.length - 1)
+
+    const filed = await get<Transaction[]>('/transactions')
+    expect(filed.find(tx => tx.id === kept.id)?.categoryId).toBe(12)
+    expect(filed.find(tx => tx.id === left.id)?.categoryId).toBe(left.categoryId)
+    // Filed by the rule, not by hand: a later rule may still move it.
+    expect(after.transactions.map(tx => tx.id)).toContain(kept.id)
+  })
+})
 
 describe('demo categorization updates every budget view', () => {
   let get: Get

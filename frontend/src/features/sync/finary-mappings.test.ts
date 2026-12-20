@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { availableTargets, initialFinaryMappings, typesCompatible } from './finary-mappings'
+import { availableTargets, incompleteMapping, initialFinaryMappings, typesCompatible } from './finary-mappings'
 import type {
   Account,
   FinaryAccountMapping,
@@ -234,5 +234,21 @@ describe('typesCompatible', () => {
     expect(typesCompatible('investments', 'PEA')).toBe(true)
     expect(typesCompatible('savings', 'LIVRET_A')).toBe(true)
     expect(typesCompatible('checkings', 'CRYPTO')).toBe(false)
+  })
+})
+
+describe('incompleteMapping', () => {
+  const base = { finaryId: 'f1', finaryName: 'Livret', finaryCategory: 'savings' }
+
+  it('holds back a match with no account picked, and a new account with no name', () => {
+    expect(incompleteMapping({ ...base, action: 'MAP_EXISTING' })).toBe(true)
+    expect(incompleteMapping({ ...base, action: 'MAP_EXISTING', targetAccountId: 4 })).toBe(false)
+    const newAccount = { name: '  ', type: 'SAVINGS' as const, currency: 'EUR', color: '#000000' }
+    expect(incompleteMapping({ ...base, action: 'CREATE_NEW', newAccount })).toBe(true)
+    expect(incompleteMapping({ ...base, action: 'CREATE_NEW', newAccount: { ...newAccount, name: 'Livret' } })).toBe(false)
+  })
+
+  it('lets a skipped row through', () => {
+    expect(incompleteMapping({ ...base, action: 'SKIP' })).toBe(false)
   })
 })

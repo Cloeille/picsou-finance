@@ -1,29 +1,29 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ArrowsClockwise, Plus, Trash } from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Icon } from '@astryxdesign/core/Icon'
+import { List, ListItem } from '@astryxdesign/core/List'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
 import {
   useCryptoWallets,
   useRemoveCryptoWallet,
   useSyncCryptoWallet,
 } from '@/features/sync/hooks'
+import { CHAIN_NAMES } from '@/features/sync/crypto-names'
 import { formatDate } from '@/lib/utils'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { CryptoWalletForm } from '@/components/sync/CryptoWalletForm'
-import { Skeleton } from '@/components/ui/skeleton'
-import { Card, CardContent } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import {
-  Plus,
-  ArrowsClockwise,
-  Trash,
-} from '@phosphor-icons/react'
+import { useInlineFormFocus } from '@/hooks/use-inline-form-focus'
 import { extractErrorMessage, formatApiError } from '@/lib/errors'
 
+/** Enough of an address to tell two apart, short enough for a phone's row. */
 function truncateAddress(address: string): string {
   if (address.length <= 12) return address
-  return `${address.slice(0, 8)}...${address.slice(-4)}`
+  return `${address.slice(0, 8)}…${address.slice(-4)}`
 }
 
 export function CryptoWalletTab() {
@@ -34,6 +34,7 @@ export function CryptoWalletTab() {
 
   const [showAddForm, setShowAddForm] = useState(false)
   const [removingId, setRemovingId] = useState<number | null>(null)
+  const { openerRef, formRef } = useInlineFormFocus(showAddForm)
 
   function handleRemove() {
     if (removingId == null) return
@@ -44,21 +45,8 @@ export function CryptoWalletTab() {
 
   if (isLoading) {
     return (
-      <div className="space-y-4">
-        {Array.from({ length: 2 }).map((_, i) => (
-          <Card key={i} size="sm">
-            <CardContent className="flex items-center justify-between">
-              <div className="space-y-2">
-                <Skeleton className="h-4 w-36" />
-                <Skeleton className="h-3 w-52" />
-              </div>
-              <div className="flex gap-2">
-                <Skeleton className="size-8" />
-                <Skeleton className="size-8" />
-              </div>
-            </CardContent>
-          </Card>
-        ))}
+      <div role="status" aria-label={t('common.loading')} className="max-w-2xl">
+        <Skeleton height={136} />
       </div>
     )
   }
@@ -70,100 +58,96 @@ export function CryptoWalletTab() {
   }
 
   return (
-    <div className="space-y-4">
-      {/* Add wallet */}
-      {!showAddForm ? (
-        <Button onClick={() => setShowAddForm(true)}>
-          <Plus />
-          {t('sync.wallets.add')}
-        </Button>
-      ) : (
-        <Card size="sm">
-          <CardContent className="space-y-4">
+    <div className="flex max-w-2xl flex-col gap-4">
+      {showAddForm ? (
+        <Card padding={5}>
+          <div ref={formRef}>
             <CryptoWalletForm
               variant="page"
               onSuccess={() => setShowAddForm(false)}
               onCancel={() => setShowAddForm(false)}
             />
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Wallet list */}
-      {!wallets || wallets.length === 0 ? (
-        <Card>
-          <CardContent>
-            <EmptyState
-              className="py-8"
-              title={t('sync.wallets.noWallets')}
-            />
-          </CardContent>
+          </div>
         </Card>
       ) : (
-        <div className="space-y-3">
-          {wallets.map(wallet => (
-            <Card key={wallet.id} size="sm">
-              <CardContent className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      {wallet.label && (
-                        <span className="font-medium">{wallet.label}</span>
-                      )}
-                      <Badge variant="secondary">
-                        {wallet.chain}
-                      </Badge>
-                    </div>
-                    <p className="font-mono text-xs text-muted-foreground">
-                      {truncateAddress(wallet.address)}
-                    </p>
-                    {wallet.lastSyncedAt && (
-                      <p className="text-xs text-muted-foreground">
-                        {t('common.labelColon', { label: t('sync.wallets.lastSync') })} {formatDate(wallet.lastSyncedAt)}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t('sync.wallets.sync')}
-                      onClick={() => syncMutation.mutate(wallet.id)}
-                      // Disables EVERY row while any sync is in flight, deliberately. One
-                      // shared mutation drives all rows, so starting a second sync before
-                      // the first settles overwrites `variables` -- and the error block
-                      // below keys on it, so wallet A's failure would surface under wallet
-                      // B. Scoping this per-row reads tidier and reintroduces that bug.
-                      disabled={syncMutation.isPending}
-                    >
-                      <ArrowsClockwise />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t('sync.wallets.remove')}
-                      onClick={() => setRemovingId(wallet.id)}
-                    >
-                      <Trash />
-                    </Button>
-                  </div>
-                </div>
-
-                {/* Both conditions are required: `variables` holds the last-synced id and
-                    survives until reset, so isError alone would mark every row. */}
-                {syncMutation.isError && syncMutation.variables === wallet.id && (
-                  <p role="alert" className="text-sm text-destructive">
-                    {formatApiError(syncMutation.error, t, 'sync.wallets.syncError')}
-                  </p>
-                )}
-              </CardContent>
-            </Card>
-          ))}
+        <div>
+          <Button
+            ref={openerRef}
+            label={t('sync.wallets.add')}
+            variant="primary"
+            icon={<Icon icon={Plus} />}
+            onClick={() => setShowAddForm(true)}
+          />
         </div>
       )}
 
-      {/* Remove confirmation */}
+      <Card padding={5}>
+        {!wallets || wallets.length === 0 ? (
+          <Text type="supporting" color="secondary">{t('sync.wallets.noWallets')}</Text>
+        ) : (
+          <List density="compact" edge="outset" hasDividers>
+            {wallets.map(wallet => {
+              const chain = CHAIN_NAMES[wallet.chain] ?? wallet.chain
+              const details = [
+                // Without a label of its own the row is named by its network, said once.
+                wallet.label ? chain : null,
+                truncateAddress(wallet.address),
+                wallet.lastSyncedAt
+                  ? `${t('common.labelColon', { label: t('sync.wallets.lastSync') })} ${formatDate(wallet.lastSyncedAt)}`
+                  : null,
+              ].filter(Boolean).join(' · ')
+              // Both conditions are required: `variables` holds the last-synced id and survives
+              // until reset, so isError alone would mark every row.
+              const syncFailed = syncMutation.isError && syncMutation.variables === wallet.id
+              return (
+                <ListItem
+                  key={wallet.id}
+                  label={wallet.label || chain}
+                  // A node, not a string: Astryx cuts a string to one line, and a failed sync
+                  // adds its reason under the address.
+                  description={
+                    <span className="flex flex-col gap-0.5">
+                      <span>{details}</span>
+                      {syncFailed && (
+                        <span role="alert" className="text-destructive">
+                          {formatApiError(syncMutation.error, t, 'sync.wallets.syncError')}
+                        </span>
+                      )}
+                    </span>
+                  }
+                  endContent={
+                    <div className="flex items-center gap-1">
+                      <Button
+                        label={t('sync.wallets.sync')}
+                        icon={<Icon icon={ArrowsClockwise} />}
+                        isIconOnly
+                        variant="ghost"
+                        size="sm"
+                        isLoading={syncMutation.isPending && syncMutation.variables === wallet.id}
+                        // Every row waits while any sync is in flight, deliberately. One shared
+                        // mutation drives all rows, so starting a second sync before the first
+                        // settles overwrites `variables` -- and the error above keys on it, so
+                        // wallet A's failure would surface under wallet B.
+                        isDisabled={syncMutation.isPending}
+                        onClick={() => syncMutation.mutate(wallet.id)}
+                      />
+                      <Button
+                        label={t('sync.wallets.remove')}
+                        icon={<Icon icon={Trash} />}
+                        isIconOnly
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setRemovingId(wallet.id)}
+                      />
+                    </div>
+                  }
+                />
+              )
+            })}
+          </List>
+        )}
+      </Card>
+
       <ConfirmDialog
         open={removingId != null}
         // ConfirmDialog renders `error` and stays open; per its contract the parent owns

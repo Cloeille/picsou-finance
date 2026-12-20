@@ -125,7 +125,7 @@ is rejected with the matching rule and expected pattern.
 
 ### 4. Tab bars & category filters
 - **Unified segmented tab bar**: all page-level tab bars (`BudgetLayout`, `AccountsPage`,
-  `AnalysisPage`, `SettingsPage`, `SyncPage`, `AccountDetailPage`, `HoldingsCard`, `TabsList`) use
+  `AnalysisPage`, `SettingsPage`, `SyncPage`, `AccountDetailPage`, `TabsList`) use
   the same full-width bordered container (`rounded-lg border border-border/60 bg-background/80 p-1`)
   with `bg-primary text-primary-foreground` on the active tab and `text-muted-foreground
   hover:text-foreground` on inactive tabs.

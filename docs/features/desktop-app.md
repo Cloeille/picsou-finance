@@ -1,6 +1,6 @@
 # Feature: Desktop app
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-16
 
 ## Opening the unsigned desktop app (macOS Gatekeeper & Windows SmartScreen)
 
@@ -292,8 +292,10 @@ every 6 h, and offers "Install Picsou x.y.z" in the tray **and** inside the main
   return `enabled: false`, `install_desktop_update` returns an error, and the background watcher is
   not started. When `update::enabled` is true, the shell also emits `desktop-update-status` to the
   `main` window whenever the background watcher or an install changes state. When a newer release
-  is available, a quiet banner (`DesktopUpdateBanner`) appears at the top of the main content area
-  on every page with an Install action and a close button; dismissing it persists the version in
+  is available, a quiet banner (`DesktopUpdateBanner`, an Astryx `Banner` on the neutral wash)
+  appears at the top of the main content area on every page with an Install action and a close
+  button. The close button leaves while the installer runs, so the banner, the only sign of it,
+  cannot be hidden then. Dismissing it persists the version in
   `useAppStore` so the banner stays hidden for that version and returns only for a newer one. In
   **Settings → System**, "Check for updates" runs `check_desktop_update` (instead of the Docker
   backend instance-status check) and shows either "Up to date" or the available version with an

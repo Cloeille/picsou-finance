@@ -1,13 +1,12 @@
 /**
- * Slice-and-dice treemap layout: proportional rectangles in a 0–100 coordinate space.
+ * Squarified treemap layout (Bruls, Huizing and van Wijk): proportional rectangles in a 0–100
+ * coordinate space, as close to squares as the values allow.
  *
- * Extracted from `DistributionPie`, where it was written against that component's own item
- * shape, once a second chart needed it. Generic over anything carrying a value, so the account
- * distribution and the diversification breakdown lay out through one implementation rather than
- * two that drift.
+ * Generic over anything carrying a value. Written for the dashboard's former account treemap,
+ * it now lays out the diversification breakdown.
  *
- * Percentage units rather than pixels: the caller positions absolutely and the layout stays
- * correct at any container size, with no measurement and no resize observer.
+ * Percentage units rather than pixels: the caller positions absolutely, and only the box's
+ * shape (`aspect`, its width over its height) enters the layout, not its size.
  */
 export interface TreemapRect<T> {
   x: number
@@ -17,68 +16,85 @@ export interface TreemapRect<T> {
   item: T
 }
 
+interface Cell<T> {
+  item: T
+  area: number
+}
+
 /**
- * Lays items out largest-first, alternating split direction.
- *
- * At each step it picks the split point giving the least-elongated rectangles, which is what
- * keeps small items readable instead of reducing them to slivers.
+ * The longest side over the shortest of the most elongated tile a row of `areas` makes when laid
+ * along a side of length `side`: the number the layout keeps low.
  */
-export function squarify<T>(items: T[], valueOf: (item: T) => number): TreemapRect<T>[] {
-  if (items.length === 0) return []
+function worstRatio(areas: number[], side: number): number {
+  const sum = areas.reduce((s, a) => s + a, 0)
+  const max = Math.max(...areas)
+  const min = Math.min(...areas)
+  const side2 = side * side
+  return Math.max((side2 * max) / (sum * sum), (sum * sum) / (side2 * min))
+}
 
-  const sorted = [...items].sort((a, b) => valueOf(b) - valueOf(a))
+/**
+ * Lays items out largest-first in a box `aspect` times wider than it is tall.
+ *
+ * Each row runs along the box's shorter side and takes items while that makes its worst tile
+ * squarer; then the row is set down and the rest fill what is left. The former slice-and-dice
+ * split a square in alternate directions whatever the box's shape: drawn 2.5 times wider than
+ * tall, its last items became 4px slivers along the edges.
+ *
+ * Items worth nothing take no tile.
+ */
+export function squarify<T>(items: T[], valueOf: (item: T) => number, aspect = 1): TreemapRect<T>[] {
+  const sorted = [...items].filter((i) => valueOf(i) > 0).sort((a, b) => valueOf(b) - valueOf(a))
   const total = sorted.reduce((s, i) => s + valueOf(i), 0)
-  if (total <= 0) return []
+  if (sorted.length === 0 || total <= 0 || !(aspect > 0)) return []
 
-  const rects: TreemapRect<T>[] = []
+  // Laid out in a box of the real shape, 100 tall, then its x and widths are brought back to 0–100.
+  let x = 0
+  let y = 0
+  let w = 100 * aspect
+  let h = 100
+  const cells: Cell<T>[] = sorted.map((item) => ({ item, area: (valueOf(item) / total) * w * h }))
+  const placed: TreemapRect<T>[] = []
 
-  function sliceAndDice(
-    slice: T[],
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    horizontal: boolean,
-  ) {
-    if (slice.length === 0 || w <= 0 || h <= 0) return
-    if (slice.length === 1) {
-      rects.push({ x, y, w, h, item: slice[0] })
-      return
-    }
-
-    const sliceTotal = slice.reduce((s, i) => s + valueOf(i), 0)
-    if (sliceTotal <= 0) return
-
-    let bestSplit = 1
-    let bestRatio = Infinity
-    let runningSum = 0
-    for (let i = 0; i < slice.length - 1; i++) {
-      runningSum += valueOf(slice[i])
-      const ratio = runningSum / sliceTotal
-      const rw = horizontal ? w * ratio : w
-      const rh = horizontal ? h : h * ratio
-      const r = Math.max(rw / rh, rh / rw)
-      if (r < bestRatio) {
-        bestRatio = r
-        bestSplit = i + 1
+  const setDown = (row: Cell<T>[]) => {
+    const sum = row.reduce((s, c) => s + c.area, 0)
+    if (w >= h) {
+      // A column at the left, as tall as the box.
+      const colW = sum / h
+      let cy = y
+      for (const cell of row) {
+        const ch = cell.area / colW
+        placed.push({ x, y: cy, w: colW, h: ch, item: cell.item })
+        cy += ch
       }
-    }
-
-    const head = slice.slice(0, bestSplit)
-    const tail = slice.slice(bestSplit)
-    const headRatio = head.reduce((s, i) => s + valueOf(i), 0) / sliceTotal
-
-    if (horizontal) {
-      const headW = w * headRatio
-      sliceAndDice(head, x, y, headW, h, !horizontal)
-      sliceAndDice(tail, x + headW, y, w - headW, h, !horizontal)
+      x += colW
+      w -= colW
     } else {
-      const headH = h * headRatio
-      sliceAndDice(head, x, y, w, headH, !horizontal)
-      sliceAndDice(tail, x, y + headH, w, h - headH, !horizontal)
+      // A row at the top, as wide as the box.
+      const rowH = sum / w
+      let cx = x
+      for (const cell of row) {
+        const cw = cell.area / rowH
+        placed.push({ x: cx, y, w: cw, h: rowH, item: cell.item })
+        cx += cw
+      }
+      y += rowH
+      h -= rowH
     }
   }
 
-  sliceAndDice(sorted, 0, 0, 100, 100, true)
-  return rects
+  let row: Cell<T>[] = []
+  for (const cell of cells) {
+    const side = Math.min(w, h)
+    const areas = row.map((c) => c.area)
+    if (row.length === 0 || worstRatio([...areas, cell.area], side) <= worstRatio(areas, side)) {
+      row.push(cell)
+    } else {
+      setDown(row)
+      row = [cell]
+    }
+  }
+  setDown(row)
+
+  return placed.map((r) => ({ ...r, x: r.x / aspect, w: r.w / aspect }))
 }

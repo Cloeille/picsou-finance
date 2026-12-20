@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   buildEnableBankingCallbackPath,
@@ -8,24 +9,19 @@ import {
   shouldUseDesktopEnableBankingWindow,
 } from '@/features/desktop/enable-banking'
 import { useAppStore } from '@/stores/app-store'
+import { useNoAccountsMessageKey } from '@/features/sync/use-no-accounts-message'
+import { Badge, type BadgeVariant } from '@astryxdesign/core/Badge'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { Icon } from '@astryxdesign/core/Icon'
+import { InfoTip } from '@astryxdesign/core/InfoTip'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
+import { SourceDisc } from '@/components/shared/AddAccountSourceList'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent } from '@/components/ui/card'
-import { EmptyState } from '@/components/shared/EmptyState'
-import { Skeleton } from '@/components/ui/skeleton'
-import { ConnectorField, ConnectorSubmit } from './ConnectorControls'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import {
-  Warning,
-  CircleNotch,
   ArrowsClockwise,
   ArrowSquareOut,
   Bank,
@@ -34,8 +30,6 @@ import {
   Buildings,
   ChartLineUp,
   CreditCard,
-  Info,
-  DeviceMobile,
   PiggyBank,
 } from '@phosphor-icons/react'
 import {
@@ -72,7 +66,7 @@ import {
   useSyncLouve,
 } from '@/features/sync/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
-import { formatDateTime, formatTimeAgo, isHttpUrl } from '@/lib/utils'
+import { formatDateTime, formatSince, isHttpUrl } from '@/lib/utils'
 import type { Account, SidecarSessionStatus } from '@/types/api'
 import { ConnectorDiagnostic } from './ConnectorDiagnostic'
 import type { SidecarProviderId } from '@/features/sync/providers'
@@ -185,23 +179,35 @@ function ownTab(c: SyncConnection, revolutReady: boolean): string | undefined {
   return undefined
 }
 
-function statusVariant(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {
+/**
+ * The badge a row wears, or none. A connection that works says so with its last sync alone, so
+ * the rows that need the member stand out; a failure is the only red one.
+ */
+function statusBadge(
+  status: string,
+  isTr: boolean,
+  isRevolut: boolean,
+  t: TFunction,
+): { variant: BadgeVariant, label: string } | null {
   switch (status) {
     case 'LINKED':
     case 'CONNECTED':
     case 'active':
-      return 'default'
-    case 'CREATED':
-      return 'secondary'
+      return null
     case 'SESSION_EXPIRED':
+      // Trade Republic and Revolut sign in on demand: no session is their resting state.
+      if (isTr) return { variant: 'neutral', label: t('sync.tr.noSession') }
+      if (isRevolut) return { variant: 'neutral', label: t('sync.revolut.notConnected') }
+      return { variant: 'warning', label: t('sync.all.sessionExpired') }
     case 'EXPIRED':
-      return 'outline'
-    case 'FAILED':
     case 'NO_ACCOUNTS':
+    case 'TOTP_REQUIRED':
+      return { variant: 'warning', label: t(`sync.connectionStatus.${status}`) }
+    case 'FAILED':
     case 'ERROR':
-      return 'destructive'
+      return { variant: 'error', label: t(`sync.connectionStatus.${status}`) }
     default:
-      return 'outline'
+      return { variant: 'neutral', label: t(`sync.connectionStatus.${status}`, { defaultValue: status }) }
   }
 }
 
@@ -223,13 +229,14 @@ function sessionDates(status: SidecarSessionStatus | undefined) {
   }
 }
 
+/** "Dernière synchronisation il y a 4 heures", "… le 15 mars": the exact time on hover. */
 function SyncTime({ label, at }: { label: string, at: string }) {
   const { t } = useTranslation()
   return (
-    <p className="text-sm text-muted-foreground">
-      {t('common.labelColon', { label })}{' '}
-      <time aria-label={label} dateTime={at} title={formatDateTime(at)}>{formatTimeAgo(at)}</time>
-    </p>
+    <Text type="supporting" color="secondary">
+      {label}{' '}
+      <time aria-label={label} dateTime={at} title={formatDateTime(at)}>{formatSince(at, t)}</time>
+    </Text>
   )
 }
 
@@ -281,6 +288,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const desktopMode = useAppStore((s) => s.desktopMode)
+  const noAccountsKey = useNoAccountsMessageKey()
   const [reconnectingBankWindowId, setReconnectingBankWindowId] = useState<number | null>(null)
 
   // Queries
@@ -402,6 +410,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const [trPhone, setTrPhone] = useState('')
   const [trPin, setTrPin] = useState('')
   const [trTan, setTrTan] = useState('')
+  const [trTanAttempted, setTrTanAttempted] = useState(false)
   const [trProcessId, setTrProcessId] = useState<string | null>(null)
   const [trCountdown, setTrCountdown] = useState(0)
   const [trAuthenticator, setTrAuthenticator] = useState(false)
@@ -606,7 +615,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
             onSuccess: clearRowError,
             onError: (err: unknown) => {
               // Refetching `/sync/status` transitions the row to `NO_ACCOUNTS`, which already
-              // renders `sync.banks.noAccountsError` — avoid duplicating it in `rowErrors`.
+              // renders the no-accounts note (`useNoAccountsMessageKey`) — avoid duplicating it in `rowErrors`.
               if (extractTypedErrorCode(err) === 'ENABLE_BANKING_NO_ACCOUNTS') {
                 clearRowError()
               } else {
@@ -818,6 +827,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         onError: (err: unknown) => {
           setTrAuthError(formatTrAuthError(err, t))
           setTrTan('')
+          setTrTanAttempted(false)
           // An in-app confirmation or a dead attempt cannot be retried: start over.
           if (tan === undefined || isTrAttemptOverError(err)) {
             setTrProcessId(null)
@@ -854,6 +864,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         }
         setTrProcessId(null)
         setTrTan('')
+        setTrTanAttempted(false)
         setTrAuthStep('phone')
       },
     }
@@ -863,54 +874,72 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
 
   function handleTrComplete(e: React.FormEvent) {
     e.preventDefault()
-    if (!trProcessId || trTan.length !== trCodeLength) return
+    if (!trProcessId) return
+    if (trTan.length !== trCodeLength) {
+      setTrTanAttempted(true)
+      return
+    }
     completeTrLogin(trProcessId, trTan)
   }
 
   function resetTrAuth() {
+    setTrTanAttempted(false)
     setTrAuthStep('idle')
     setTrPhone('')
     setTrPin('')
     setTrTan('')
+    setTrTanAttempted(false)
     setTrProcessId(null)
     setTrAuthError(null)
     setTrAuthenticator(false)
     setTrReconnectOff(false)
   }
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-lg">
-        <DialogHeader className="shrink-0">
-          <DialogTitle>{t('sync.all.title')}</DialogTitle>
-          <DialogDescription className="sr-only">
-            {connections.length > 0 ? t('sync.all.lastSync') : t('sync.all.noConnections')}
-          </DialogDescription>
-        </DialogHeader>
+  /** A Trade Republic code keeps digits only, cut at its length, as the old fields did. */
+  const digitsOnly = (raw: string, max?: number) => {
+    const digits = raw.replace(/\D/g, '')
+    return max == null ? digits : digits.slice(0, max)
+  }
 
+  return (
+    <Dialog isOpen={open} onOpenChange={onOpenChange} width={560} padding={6} purpose="info">
+      <DialogLayout
+        title={t('sync.all.title')}
+        onClose={() => onOpenChange(false)}
+        footer={connections.length > 0 && (
+          <DialogActions>
+            <Button
+              label={t('sync.all.syncAll')}
+              variant="primary"
+              icon={<Icon icon={ArrowsClockwise} />}
+              isLoading={isSyncAll}
+              isDisabled={isLoading || !hasBatchSyncable}
+              onClick={handleSyncAll}
+            />
+          </DialogActions>
+        )}
+      >
         {isLoading ? (
-          <div className="-mx-1 min-h-0 flex-1 space-y-3 overflow-y-auto px-1">
+          <ul className="flex flex-col" aria-busy="true">
             {Array.from({ length: 3 }).map((_, i) => (
-              <Card key={i} size="sm">
-                <CardContent className="flex items-center justify-between">
-                  <div className="space-y-2">
-                    <Skeleton className="h-4 w-32" />
-                    <Skeleton className="h-3 w-24" />
-                  </div>
-                  <Skeleton className="size-8" />
-                </CardContent>
-              </Card>
+              <li key={i} className="flex items-center gap-3 border-b border-[var(--color-border)] py-3 last:border-b-0">
+                {/* The provider's disc, round as on a loaded row. */}
+                <span className="size-10 shrink-0 overflow-hidden rounded-full"><Skeleton width={40} height={40} radius="none" /></span>
+                <div className="flex flex-1 flex-col gap-2">
+                  <Skeleton width="45%" height={16} />
+                  <Skeleton width="65%" height={12} />
+                </div>
+              </li>
             ))}
-          </div>
+          </ul>
         ) : connections.length === 0 ? (
-          <EmptyState
-            title={t('sync.all.noConnections')}
-            icon={<ArrowsClockwise className="size-12" />}
-          />
+          <Text color="secondary">{t('sync.all.noConnections')}</Text>
         ) : (
-          <div className="-mx-1 min-h-0 flex-1 space-y-2 overflow-y-auto px-1">
+          // One list with dividers, as in the dialogs that list accounts: a card per connection
+          // boxed every row and pushed the action of a short row to the far side of a long one.
+          <ul className="flex flex-col">
             {connections.map(connection => {
-              const Icon = ProviderIcon[connection.providerType]
+              const ProviderGlyph = ProviderIcon[connection.providerType]
               const isSyncing = syncingIds.has(connection.id) || connection.running === true
               const rowError = rowErrors[connection.id]
               const failureCode = connection.failureCode
@@ -918,201 +947,173 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
               const isRevolut = connection.providerType === 'revolut'
               const revolutNeedsEnrolment = isRevolut && !revolutReady && revolutStatus?.webviewLoginSupported !== true
               const tab = ownTab(connection, revolutReady)
-              const actionTitle = connection.retryStatus ? t('common.retry') : tab
-                ? tab === 'finary'
-                  ? t('sync.all.openFinary')
+              const trSignIn = isTr && !trStatus?.isActive
+              // The accessible name says which connection and where the button leads; the visible
+              // words are the short verb, contained in that name.
+              const action = connection.retryStatus
+                ? { name: t('common.retry'), text: t('common.retry') }
+                : tab === 'finary'
+                  ? { name: t('sync.all.openFinary'), text: t('sync.all.actions.open') }
                   : tab === 'revolut'
-                    ? t('sync.all.openRevolut')
-                    : t('sync.all.reconnect')
-                : isTr && !trStatus?.isActive
-                  // handleSync opens the phone sign-in here instead of syncing.
-                  ? `${t('sync.tr.connect')} ${connection.name}`
-                  : t('sync.all.syncOne', { name: connection.name })
+                    ? { name: t('sync.all.openRevolut'), text: t('sync.all.actions.connect') }
+                    : tab
+                      ? { name: t('sync.all.reconnect'), text: t('sync.all.actions.reconnect') }
+                      : trSignIn
+                        // handleSync opens the phone sign-in here instead of syncing.
+                        ? { name: t('sync.all.connectOne', { name: connection.name }), text: t('sync.all.actions.connect') }
+                        : { name: t('sync.all.syncOne', { name: connection.name }), text: t('sync.all.actions.sync') }
+              const badge = statusBadge(connection.status, isTr, isRevolut, t)
+              const manualInfo = isTr ? t('sync.all.trManualInfo') : revolutNeedsEnrolment ? t('sync.all.revolutManualInfo') : null
+              const bankNeedsReconnect = connection.providerType === 'bank'
+                && (connection.status === 'FAILED' || connection.status === 'NO_ACCOUNTS')
+                && connection.syncId !== undefined
+              const canSync = !(connection.providerType === 'bank' && connection.status === 'NO_ACCOUNTS')
               return (
-                <Card key={connection.id} size="sm">
-                  <CardContent className="flex flex-col gap-0">
-                    <div className="flex items-center justify-between">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <Icon className="size-5 shrink-0 text-muted-foreground" />
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium">{connection.name}</span>
-                            <Badge variant={statusVariant(connection.status)} className="text-xs">
-                              {connection.status === 'SESSION_EXPIRED'
-                                ? isTr
-                                  ? t('sync.tr.noSession')
-                                  : isRevolut
-                                    ? t('sync.revolut.notConnected')
-                                    : t('sync.all.sessionExpired')
-                                : t(`sync.connectionStatus.${connection.status}`, { defaultValue: connection.status })}
-                            </Badge>
-                            {isTr && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Info className="size-3.5 text-muted-foreground cursor-help" />
-                                </TooltipTrigger>
-                                <TooltipContent side="top" className="max-w-xs text-xs">
-                                  {t('sync.all.trManualInfo')}
-                                </TooltipContent>
-                              </Tooltip>
-                            )}
-                            {revolutNeedsEnrolment && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Info className="size-3.5 text-muted-foreground cursor-help" />
-                                </TooltipTrigger>
-                                <TooltipContent side="top" className="max-w-xs text-xs">
-                                  {t('sync.all.revolutManualInfo')}
-                                </TooltipContent>
-                              </Tooltip>
-                            )}
-                          </div>
-                          {connection.lastSyncedAt && (
-                            <SyncTime
-                              label={t(connection.syncSidecar || isTr ? 'sync.all.lastSuccess' : 'sync.all.lastSync')}
-                              at={connection.lastSyncedAt}
-                            />
-                          )}
-                          {connection.lastFailedAt && (
-                            <SyncTime label={t('sync.failure.lastAttempt')} at={connection.lastFailedAt} />
-                          )}
-                          {connection.providerType === 'bank' && connection.status === 'NO_ACCOUNTS' && (
-                            <p className="text-sm text-foreground">
-                              {t('sync.banks.noAccountsError')}
-                            </p>
-                          )}
-                        </div>
+                <li key={connection.id} className="flex flex-col gap-3 border-b border-[var(--color-border)] py-4 first:pt-0 last:border-b-0 last:pb-0">
+                  {/* Centred: a row with one line of text sits level with its disc and button. On a
+                      phone the button goes under the text, which keeps the width to wrap in. */}
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+                    <SourceDisc><ProviderGlyph className="size-5" /></SourceDisc>
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <Text weight="semibold">{connection.name}</Text>
+                        {badge && <Badge variant={badge.variant} label={badge.label} />}
+                        {manualInfo && <InfoTip label={t('sync.all.whyManual')} content={manualInfo} />}
                       </div>
-                      <div className="flex items-center gap-1">
-                        {connection.providerType === 'bank' && (connection.status === 'FAILED' || connection.status === 'NO_ACCOUNTS') && connection.syncId !== undefined && (() => {
-                          // Pending state scoped to THIS row — the mutation is shared,
-                          // so isPending alone would spin every bank's button at once.
-                          const isReconnecting =
-                            (reconnectBankMutation.isPending && reconnectBankMutation.variables === connection.syncId) ||
-                            reconnectingBankWindowId === connection.syncId
-                          return (
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              title={t('sync.banks.reconnect')}
-                              aria-label={t('sync.banks.reconnect')}
-                              disabled={isReconnecting || reconnectingBankWindowId !== null}
-                              onClick={() => reconnectBankMutation.mutate(connection.syncId!, {
-                                onSuccess: (data) => {
-                                  clearRowErrorById(connection.id)
-                                  if (!data.authLink) return
-                                  if (!isHttpUrl(data.authLink)) {
-                                    setRowErrors(prev => ({
-                                      ...prev,
-                                      [connection.id]: t('sync.banks.initiateError'),
-                                    }))
-                                    return
-                                  }
-                                  if (!shouldUseDesktopEnableBankingWindow(desktopMode)) {
-                                    window.location.href = data.authLink
-                                    return
-                                  }
-                                  setReconnectingBankWindowId(connection.syncId!)
-                                  void openDesktopEnableBankingAuth(data.authLink)
-                                    .then((outcome) => {
-                                      if (outcome.status === 'callback') {
-                                        onOpenChange(false)
-                                        navigate(buildEnableBankingCallbackPath(outcome.query), { replace: true })
-                                      }
-                                    })
-                                    .catch((err: unknown) => setRowErrors(prev => ({
-                                      ...prev,
-                                      [connection.id]: formatApiError(err, t, 'sync.banks.initiateError'),
-                                    })))
-                                    .finally(() => setReconnectingBankWindowId(null))
-                                },
-                                onError: (err: unknown) => setRowErrors(prev => ({
-                                  ...prev,
-                                  [connection.id]: formatApiError(err, t, 'sync.banks.initiateError'),
-                                })),
-                              })}
-                            >
-                              {isReconnecting
-                                ? <CircleNotch className="size-4 animate-spin" />
-                                : <ArrowSquareOut className="size-4" />}
-                            </Button>
-                          )
-                        })()}
-                        {!(connection.providerType === 'bank' && connection.status === 'NO_ACCOUNTS') && (
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            disabled={isSyncing}
-                            onClick={() => handleSync(connection)}
-                            title={actionTitle}
-                            aria-label={actionTitle}
-                          >
-                            {isSyncing ? (
-                              <CircleNotch className="size-4 animate-spin" />
-                            ) : tab ? (
-                              <ArrowSquareOut className="size-4" />
-                            ) : (
-                              <ArrowsClockwise className="size-4" />
-                            )}
-                          </Button>
-                        )}
-                      </div>
+                      {connection.lastSyncedAt && (
+                        <SyncTime
+                          label={t(connection.syncSidecar || isTr ? 'sync.all.lastSuccess' : 'sync.all.lastSync')}
+                          at={connection.lastSyncedAt}
+                        />
+                      )}
+                      {connection.lastFailedAt && (
+                        <SyncTime label={t('sync.failure.lastAttempt')} at={connection.lastFailedAt} />
+                      )}
                     </div>
+                    <div className="col-start-2 flex flex-wrap gap-2 sm:col-start-3 sm:justify-end">
+                      {bankNeedsReconnect && (() => {
+                        // Pending state scoped to THIS row — the mutation is shared,
+                        // so isPending alone would spin every bank's button at once.
+                        const isReconnecting =
+                          (reconnectBankMutation.isPending && reconnectBankMutation.variables === connection.syncId) ||
+                          reconnectingBankWindowId === connection.syncId
+                        return (
+                          <Button
+                            label={t('sync.banks.reconnect')}
+                            variant="secondary"
+                            size="sm"
+                            isLoading={isReconnecting}
+                            isDisabled={reconnectingBankWindowId !== null && !isReconnecting}
+                            onClick={() => reconnectBankMutation.mutate(connection.syncId!, {
+                              onSuccess: (data) => {
+                                clearRowErrorById(connection.id)
+                                if (!data.authLink) return
+                                if (!isHttpUrl(data.authLink)) {
+                                  setRowErrors(prev => ({
+                                    ...prev,
+                                    [connection.id]: t('sync.banks.initiateError'),
+                                  }))
+                                  return
+                                }
+                                if (!shouldUseDesktopEnableBankingWindow(desktopMode)) {
+                                  window.location.href = data.authLink
+                                  return
+                                }
+                                setReconnectingBankWindowId(connection.syncId!)
+                                void openDesktopEnableBankingAuth(data.authLink)
+                                  .then((outcome) => {
+                                    if (outcome.status === 'callback') {
+                                      onOpenChange(false)
+                                      navigate(buildEnableBankingCallbackPath(outcome.query), { replace: true })
+                                    }
+                                  })
+                                  .catch((err: unknown) => setRowErrors(prev => ({
+                                    ...prev,
+                                    [connection.id]: formatApiError(err, t, 'sync.banks.initiateError'),
+                                  })))
+                                  .finally(() => setReconnectingBankWindowId(null))
+                              },
+                              onError: (err: unknown) => setRowErrors(prev => ({
+                                ...prev,
+                                [connection.id]: formatApiError(err, t, 'sync.banks.initiateError'),
+                              })),
+                            })}
+                          >
+                            {t('sync.all.actions.reconnect')}
+                          </Button>
+                        )
+                      })()}
+                      {canSync && (
+                        <Button
+                          label={action.name}
+                          variant="secondary"
+                          size="sm"
+                          isLoading={isSyncing}
+                          endContent={tab ? <Icon icon={ArrowSquareOut} size="sm" /> : undefined}
+                          onClick={() => handleSync(connection)}
+                        >
+                          {action.text}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
 
+                  {/* What went wrong, under the name it belongs to and level with it. */}
+                  <div className="flex flex-col gap-3 ps-[3.25rem] empty:hidden">
+                    {connection.providerType === 'bank' && connection.status === 'NO_ACCOUNTS' && (
+                      <Text type="supporting">{t(noAccountsKey)}</Text>
+                    )}
                     {typeof rowError === 'string' ? (
-                      <p className="mt-2 flex items-center gap-1.5 text-sm text-destructive">
-                        <Warning className="size-3 shrink-0" />
-                        {rowError}
-                      </p>
+                      <Banner status="error" title={rowError} role="alert" />
                     ) : failureCode && !isSyncing && !(isTr && trAuthStep !== 'idle') && (
                       <ConnectorDiagnostic
                         key={failureCode}
                         code={failureCode}
                         statusUnavailable={!!connection.retryStatus}
-                        reconnect={connection.needsReauth || (isTr && !trStatus?.isActive)}
+                        reconnect={connection.needsReauth || trSignIn}
                       />
                     )}
 
-                    {/* TR inline auth form */}
-                    {isTr && trAuthStep !== 'idle' && !trStatus?.isActive && (
-                      <div className="mt-3 border-t pt-3">
-                        <p className="mb-3 text-sm text-muted-foreground">
-                          {t('sync.all.trSlowWarning')}
-                        </p>
-                        {trAuthError && (
-                          <p className="mb-3 flex items-center gap-2 text-sm text-destructive">
-                            <Warning className="size-3.5 shrink-0" />
-                            {trAuthError}
-                          </p>
-                        )}
+                    {/* Trade Republic signs in here, in the row, without leaving the dialog. */}
+                    {trSignIn && trAuthStep !== 'idle' && (
+                      <div className="flex flex-col gap-3">
+                        <Text type="supporting" color="secondary">{t('sync.all.trSlowWarning')}</Text>
+                        {trAuthError && <Banner status="error" title={trAuthError} role="alert" />}
                         {trAuthStep === 'phone' && (
-                          <form onSubmit={handleTrInitiate} className="space-y-3">
+                          <form onSubmit={handleTrInitiate} className="flex flex-col gap-3" noValidate>
                             {trReconnecting ? (
-                              <div className="space-y-1">
-                                <p className="text-sm text-muted-foreground">
-                                  <DeviceMobile className="size-3 inline-block mr-1" />
-                                  {t('sync.tr.reconnectPhone')}
-                                </p>
-                                <p className="font-mono text-sm" data-testid="tr-modal-masked-phone">{trMaskedPhone}</p>
+                              <div className="flex flex-col gap-1">
+                                <Text type="supporting" color="secondary">{t('sync.tr.reconnectPhone')}</Text>
+                                <Text hasTabularNumbers data-testid="tr-modal-masked-phone">{trMaskedPhone}</Text>
                               </div>
                             ) : (
-                              <ConnectorField
-                                id="tr-modal-phone" kind="phone" label={t('sync.tr.phone')} placeholder="+49..."
-                                value={trPhone} onChange={setTrPhone}
+                              <TextInput
+                                label={t('sync.tr.phone')}
+                                type="tel"
+                                inputMode="tel"
+                                autoComplete="tel"
+                                placeholder="+49…"
+                                value={trPhone}
+                                onChange={setTrPhone}
                               />
                             )}
-                            <ConnectorField
-                              id="tr-modal-pin" kind="password" label={t('sync.tr.pin')} maxLength={TR_PIN_MAX_LENGTH}
-                              value={trPin} onChange={setTrPin}
+                            <TextInput
+                              label={t('sync.tr.pin')}
+                              type="password"
+                              autoComplete="current-password"
+                              value={trPin}
+                              // A PIN or a password: any characters, up to the longest one.
+                              onChange={(value) => setTrPin(value.slice(0, TR_PIN_MAX_LENGTH))}
                             />
-                            <div className="flex gap-2">
-                              <ConnectorSubmit
-                                busy={initiateTrMutation.isPending || reconnectTrMutation.isPending}
-                                label={t('sync.tr.connect')} layout="compact"
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                type="submit"
+                                label={t('sync.tr.connect')}
+                                variant="primary"
+                                size="sm"
+                                isLoading={initiateTrMutation.isPending || reconnectTrMutation.isPending}
                               />
-                              <Button type="button" size="sm" variant="outline" onClick={resetTrAuth}>
-                                {t('common.cancel')}
-                              </Button>
+                              <Button type="button" label={t('common.cancel')} variant="secondary" size="sm" onClick={resetTrAuth} />
                             </div>
                           </form>
                         )}
@@ -1120,54 +1121,40 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                           <TrAppConfirmation countdownInSeconds={trCountdown} />
                         )}
                         {trAuthStep === 'tan' && (
-                          <form onSubmit={handleTrComplete} className="space-y-3">
-                            <ConnectorField
-                              id="tr-modal-tan" kind="otp" label={trAuthenticator ? t('sync.tr.authenticatorCode') : t('sync.tr.tan')}
-                              minLength={trCodeLength} maxLength={trCodeLength} value={trTan} onChange={setTrTan} autoFocus
-                              hint={trAuthenticator ? t('sync.tr.authenticatorPrompt') : undefined}
+                          <form onSubmit={handleTrComplete} className="flex flex-col gap-3" noValidate>
+                            <TextInput
+                              label={trAuthenticator ? t('sync.tr.authenticatorCode') : t('sync.tr.tan')}
+                              description={trAuthenticator ? t('sync.tr.authenticatorPrompt') : undefined}
+                              inputMode="numeric"
+                              autoComplete="one-time-code"
+                              hasAutoFocus
+                              value={trTan}
+                              onChange={(value) => setTrTan(digitsOnly(value, trCodeLength))}
+                              status={trTanAttempted && trTan.length !== trCodeLength
+                                ? { type: 'error', message: t('sync.field.digitsExact', { digits: trCodeLength }) }
+                                : undefined}
                             />
-                            <div className="flex gap-2">
-                              <ConnectorSubmit
-                                busy={completeTrMutation.isPending} disabled={trTan.length !== trCodeLength}
-                                label={t('sync.tr.connect')} layout="compact"
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                type="submit"
+                                label={t('sync.tr.connect')}
+                                variant="primary"
+                                size="sm"
+                                isLoading={completeTrMutation.isPending}
                               />
-                              <Button type="button" size="sm" variant="outline" onClick={resetTrAuth}>
-                                {t('common.cancel')}
-                              </Button>
+                              <Button type="button" label={t('common.cancel')} variant="secondary" size="sm" onClick={resetTrAuth} />
                             </div>
                           </form>
                         )}
                       </div>
                     )}
-
-                  </CardContent>
-                </Card>
+                  </div>
+                </li>
               )
             })}
-          </div>
+          </ul>
         )}
-
-        {connections.length > 0 && (
-          <DialogFooter className="shrink-0">
-            <Button
-              onClick={handleSyncAll}
-              disabled={isSyncAll || isLoading || !hasBatchSyncable}
-            >
-              {isSyncAll ? (
-                <>
-                  <CircleNotch className="size-4 animate-spin" />
-                  {t('sync.all.syncing')}
-                </>
-              ) : (
-                <>
-                  <ArrowsClockwise className="size-4" />
-                  {t('sync.all.syncAll')}
-                </>
-              )}
-            </Button>
-          </DialogFooter>
-        )}
-      </DialogContent>
+      </DialogLayout>
     </Dialog>
   )
 }

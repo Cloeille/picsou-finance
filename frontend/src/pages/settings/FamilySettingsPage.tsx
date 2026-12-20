@@ -1,298 +1,172 @@
-import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router'
+import { toast } from 'sonner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
+import { Icon } from '@astryxdesign/core/Icon'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { UsersThree } from '@phosphor-icons/react'
+import { CardHeader } from '@/components/shared/CardHeader'
 import { PageHeader } from '@/components/shared/PageHeader'
-import { useAuthStore } from '@/stores/auth-store'
-import {
-  useFamilyMembers,
-  useCreateMember,
-  useDeleteMember,
-  useGenerateActivationLink,
-  useSharingSettings,
-  useUpdateSharingSettings,
-} from '@/features/family/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
+import type { SharingSettings } from '@/features/family/api'
+import { useSharingSettings, useUpdateSharingSettings } from '@/features/family/hooks'
 import { useGoals } from '@/features/goals/hooks'
-import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { formatApiError } from '@/lib/errors'
-import { DotsThree, Plus, Trash, Link } from '@phosphor-icons/react'
+import { useAuthStore } from '@/stores/auth-store'
+import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
+import { visibleSections } from './settings-sections'
 
+type Level = SharingSettings['sharingLevel']
+type Resource = 'ACCOUNT' | 'GOAL'
+
+const LEVELS: Level[] = ['NONE', 'ALL', 'MANUAL']
+
+/**
+ * What a member shares with the rest of the household: their accounts and their goals, each
+ * private, all shared, or chosen one by one. Managing the members themselves happens in Members
+ * and access, which an administrator reaches from here.
+ */
 export function FamilySettingsPage() {
   const { t } = useTranslation()
-  const user = useAuthStore((s) => s.user)
-  const isAdmin = user?.role === 'ADMIN'
+  const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
+  const isAdvancedMode = useAppStore(selectIsAdvancedMode)
+  const desktopUnlocked = useAppStore((s) => s.desktopMode && !s.desktopLockEnabled)
+  const navigate = useNavigate()
+  // Offered only where the section opens: the desktop app keeps it behind advanced mode.
+  const canManageMembers = visibleSections({ isAdmin, isAdvancedMode, desktopUnlocked }).some((s) => s.id === 'members')
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t('family.settings.title')}
-        back={{ to: '/settings?tab=system' }}
-      />
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t('family.settings.title')} back={{ to: '/settings?tab=system' }} />
 
-      {isAdmin && <MemberManagement />}
-      <SharingSection />
-    </div>
-  )
-}
-
-function MemberManagement() {
-  const { t } = useTranslation()
-  const user = useAuthStore((s) => s.user)
-  const { data: members, isLoading } = useFamilyMembers()
-  const createMember = useCreateMember()
-  const deleteMember = useDeleteMember()
-  const generateLink = useGenerateActivationLink()
-  const [newName, setNewName] = useState('')
-  const [activationLink, setActivationLink] = useState<string | null>(null)
-  // Independent members own private data; deletion is irreversible, so we require
-  // the admin to retype the display name before the destructive call is enabled.
-  const [memberToDelete, setMemberToDelete] = useState<
-    { id: number; displayName: string; independent: boolean } | null
-  >(null)
-
-  if (isLoading) return <div>{t('common.loading')}</div>
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-            {t('family.settings.members')}
-        </CardTitle>
-        <CardDescription>
-          {t('family.settings.membersDesc')}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {/* Existing members list */}
-        <div className="space-y-2">
-          {members?.map((member) => {
-            const isOwnProfile = member.id === user?.memberId
-            const isIndependent = member.managed && member.hasLogin && member.activated
-            const canManageLogin = member.managed && !member.activated
-            const canDelete = !isOwnProfile && member.managed
-            const hasActions = canManageLogin || canDelete
-
-            return (
-              <div key={member.id} className="flex items-center justify-between gap-3 rounded-lg border p-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <p className="truncate font-medium">{member.displayName}</p>
-                    {isOwnProfile && (
-                      <span className="shrink-0 text-xs text-muted-foreground">({t('family.settings.you')})</span>
-                    )}
-                  </div>
-                  <p className="text-sm text-muted-foreground">
-                    {isIndependent
-                      ? t('family.settings.memberIndependent')
-                      : member.managed
-                        ? member.hasLogin
-                          ? t('family.settings.memberPending')
-                          : t('family.settings.memberManaged')
-                        : t('family.settings.memberAdmin')}
-                  </p>
-                </div>
-                {hasActions && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        className="shrink-0 text-muted-foreground hover:text-foreground"
-                        aria-label={t('common.actionsFor', { name: member.displayName })}
-                      >
-                        <DotsThree className="size-4" aria-hidden="true" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      {canManageLogin && (
-                        <DropdownMenuItem
-                          disabled={generateLink.isPending}
-                          onSelect={() => {
-                            generateLink.mutate(member.id, {
-                              onSuccess: (data) => setActivationLink(data.activationLink),
-                            })
-                          }}
-                        >
-                          <Link className="size-4" aria-hidden="true" />
-                          {member.hasLogin
-                            ? t('family.settings.regenerateLink')
-                            : t('family.settings.createLogin')}
-                        </DropdownMenuItem>
-                      )}
-                      {canManageLogin && canDelete && <DropdownMenuSeparator />}
-                      {canDelete && (
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onSelect={() =>
-                            setMemberToDelete({
-                              id: member.id,
-                              displayName: member.displayName,
-                              independent: member.activated,
-                            })
-                          }
-                        >
-                          <Trash className="size-4" aria-hidden="true" />
-                          {t('common.delete')}
-                        </DropdownMenuItem>
-                      )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-              </div>
-            )
-          })}
-        </div>
-
-        {/* Activation link display */}
-        {activationLink && (
-          <div className="rounded-lg border bg-muted p-3">
-            <p className="text-sm font-medium mb-1">{t('family.settings.activationLink')}</p>
-            <code className="text-xs break-all">{window.location.origin}{activationLink}</code>
-          </div>
-        )}
-
-        {/* Add member form */}
-        <div className="flex gap-2">
-          <Input
-            placeholder={t('family.settings.memberName')}
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && newName.trim()) {
-                createMember.mutate({ displayName: newName.trim() })
-                setNewName('')
-              }
-            }}
+      {canManageMembers && (
+        <Card padding={5}>
+          <CardHeader
+            title={t('family.settings.membersTitle')}
+            hint={t('family.settings.membersHint')}
+            actions={
+              <Button
+                label={t('family.settings.membersOpen')}
+                icon={<Icon icon={UsersThree} />}
+                variant="secondary"
+                size="sm"
+                onClick={() => navigate('/settings?tab=members')}
+                className="picsou-touch-hit"
+              />
+            }
           />
-          <Button
-            onClick={() => {
-              if (newName.trim()) {
-                createMember.mutate({ displayName: newName.trim() })
-                setNewName('')
-              }
-            }}
-            disabled={!newName.trim()}
-          >
-            <Plus className="size-4" />
-            {t('common.add')}
-          </Button>
-        </div>
+        </Card>
+      )}
 
-        <ConfirmDialog
-          open={memberToDelete !== null}
-          onOpenChange={(open) => {
-            if (!open && !deleteMember.isPending) {
-              setMemberToDelete(null)
-              deleteMember.reset()
-            }
-          }}
-          title={t('family.settings.deleteMemberTitle')}
-          description={t('family.settings.deleteMemberWarning', { name: memberToDelete?.displayName ?? '' })}
-          onConfirm={() => {
-            if (memberToDelete) {
-              // Close only on success — on error the dialog stays open and shows why.
-              deleteMember.mutate(memberToDelete.id, {
-                onSuccess: () => setMemberToDelete(null),
-              })
-            }
-          }}
-          loading={deleteMember.isPending}
-          error={deleteMember.isError ? formatApiError(deleteMember.error, t) : undefined}
-          variant="destructive"
-          // Independent members own private data; require retyping their name.
-          confirmPhrase={memberToDelete?.independent ? memberToDelete.displayName : undefined}
-        />
-      </CardContent>
-    </Card>
-  )
-}
-
-function SharingSection() {
-  const { t } = useTranslation()
-
-  return (
-    <div className="grid gap-4 sm:grid-cols-2">
-      <SharingCard resourceType="ACCOUNT" title={t('family.settings.shareAccounts')} />
-      <SharingCard resourceType="GOAL" title={t('family.settings.shareGoals')} />
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
+        <SharingCard resource="ACCOUNT" />
+        <SharingCard resource="GOAL" />
+      </div>
     </div>
   )
 }
 
-function SharingCard({ resourceType, title }: { resourceType: string; title: string }) {
+function SharingCard({ resource }: { resource: Resource }) {
   const { t } = useTranslation()
-  const { data: settings, isLoading } = useSharingSettings(resourceType)
-  const updateSettings = useUpdateSharingSettings()
+  const { data: settings, isLoading } = useSharingSettings(resource)
+  const update = useUpdateSharingSettings()
+  const queryClient = useQueryClient()
+  const queryKey = ['family', 'sharing', resource]
   const { data: accounts } = useAccounts()
   const { data: goals } = useGoals()
+  const kind = resource === 'ACCOUNT' ? 'accounts' : 'goals'
+  // `hidden` matters for accounts only: sharing them all leaves the hidden ones out.
+  const items: { id: number; name: string; hidden: boolean }[] =
+    resource === 'ACCOUNT'
+      ? (accounts ?? []).map((a) => ({ id: a.id, name: a.name, hidden: a.hidden }))
+      : (goals ?? []).map((g) => ({ id: g.id, name: g.name, hidden: false }))
 
-  if (isLoading) return null
+  const level: Level = settings?.sharingLevel ?? 'NONE'
+  // The server answers "all" with a lone -1; only real ids belong to a chosen list.
+  const sharedIds = (settings?.sharedResourceIds ?? []).filter((id) => id !== -1)
 
-  const items = resourceType === 'ACCOUNT' ? accounts : goals
-  const currentLevel = settings?.sharingLevel || 'NONE'
-
-  function handleLevelChange(level: string) {
-    updateSettings.mutate({
-      resourceType,
-      sharingLevel: level,
-      sharedResourceIds: level === 'MANUAL' ? settings?.sharedResourceIds?.filter(id => id !== -1) : undefined,
-    })
+  function save(next: { sharingLevel: Level; sharedResourceIds?: number[] }) {
+    // Shown before the server answers, and a refetch still under way would bring back the old
+    // value over it: it is dropped, the save's own refetch follows.
+    void queryClient.cancelQueries({ queryKey })
+    queryClient.setQueryData<SharingSettings>(queryKey, (old) =>
+      old && { ...old, sharingLevel: next.sharingLevel, sharedResourceIds: next.sharedResourceIds ?? (next.sharingLevel === 'ALL' ? [-1] : []) },
+    )
+    update.mutate(
+      { resourceType: resource, ...next },
+      {
+        onError: (error) => {
+          void queryClient.invalidateQueries({ queryKey })
+          toast.error(t('family.settings.saveFailed'), { description: formatApiError(error, t) })
+        },
+      },
+    )
   }
 
-  function toggleResource(id: number) {
-    const currentIds = (settings?.sharedResourceIds || []).filter(i => i !== -1)
-    const newIds = currentIds.includes(id)
-      ? currentIds.filter(i => i !== id)
-      : [...currentIds, id]
-    updateSettings.mutate({ resourceType, sharingLevel: 'MANUAL', sharedResourceIds: newIds })
+  function changeLevel(next: Level) {
+    if (next === level) return
+    const previous = { sharingLevel: level, sharedResourceIds: level === 'MANUAL' ? sharedIds : undefined }
+    // Choosing one by one starts from what was shared until now, so moving from "all" to a list
+    // takes nothing away until the member unticks it.
+    const start = level === 'ALL' ? items.filter((i) => !i.hidden).map((i) => i.id) : sharedIds
+    save({ sharingLevel: next, sharedResourceIds: next === 'MANUAL' ? start : undefined })
+    // Saved at once: a slip that shares everything is put back with one click.
+    toast(t('family.settings.saved'), { action: { label: t('common.undo'), onClick: () => save(previous) } })
+  }
+
+  function toggle(id: number) {
+    // Read from the cache, not from this render: two quick ticks both land before React renders
+    // the first, and the second must build on it.
+    const current = (queryClient.getQueryData<SharingSettings>(queryKey)?.sharedResourceIds ?? []).filter((i) => i !== -1)
+    const next = current.includes(id) ? current.filter((i) => i !== id) : [...current, id]
+    save({ sharingLevel: 'MANUAL', sharedResourceIds: next })
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="flex flex-wrap gap-2">
-          {(['NONE', 'ALL', 'MANUAL'] as const).map((level) => (
-            <Button
-              key={level}
-              variant={currentLevel === level ? 'default' : 'outline'}
-              size="sm"
-              className="flex-1 basis-0 px-4 sm:flex-none sm:basis-auto sm:px-8"
-              onClick={() => handleLevelChange(level)}
+    <Card padding={5}>
+      <CardHeader title={t(`family.settings.${kind}Title`)} />
+      {isLoading ? (
+        <Skeleton height={72} />
+      ) : (
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            <SegmentedControl
+              label={t(`family.settings.${kind}ShareLabel`)}
+              value={level}
+              onChange={(value) => changeLevel(value as Level)}
             >
-              {level === 'NONE' ? t('family.settings.shareNone') :
-               level === 'ALL' ? t('family.settings.shareAll') :
-               t('family.settings.shareManual')}
-            </Button>
-          ))}
-        </div>
-
-        {currentLevel === 'MANUAL' && items && (
-          <div className="space-y-1 max-h-48 overflow-y-auto">
-            {items.map((item: { id: number; name: string }) => (
-              <label key={item.id} className="flex items-center gap-2 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={(settings?.sharedResourceIds || []).includes(item.id)}
-                  onChange={() => toggleResource(item.id)}
+              {LEVELS.map((l) => (
+                <SegmentedControlItem
+                  key={l}
+                  value={l}
+                  label={t(l === 'NONE' ? 'family.settings.shareNone' : l === 'ALL' ? 'family.settings.shareAll' : 'family.settings.shareManual')}
                 />
-                {item.name}
-              </label>
-            ))}
+              ))}
+            </SegmentedControl>
+            <Text type="supporting" color="secondary">
+              {t(`family.settings.${kind}${level === 'NONE' ? 'None' : level === 'ALL' ? 'All' : 'Manual'}`)}
+            </Text>
           </div>
-        )}
-      </CardContent>
+
+          {level === 'MANUAL' &&
+            (items.length === 0 ? (
+              <Text type="supporting" color="secondary">{t(`family.settings.${kind}Empty`)}</Text>
+            ) : (
+              <ul className="flex flex-col gap-3" aria-label={t(`family.settings.${kind}Title`)}>
+                {items.map((item) => (
+                  <li key={item.id} className="min-w-0">
+                    <CheckboxInput label={item.name} value={sharedIds.includes(item.id)} onChange={() => toggle(item.id)} />
+                  </li>
+                ))}
+              </ul>
+            ))}
+        </div>
+      )}
     </Card>
   )
 }

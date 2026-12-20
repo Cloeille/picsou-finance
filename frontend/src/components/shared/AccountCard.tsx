@@ -17,7 +17,7 @@ import {
   FRESHNESS_TEXT_CLASS,
   formatDate,
   formatPercent,
-  formatTimeAgo,
+  formatSince,
   freshnessLevel,
   type FreshnessLevel,
 } from '@/lib/utils'
@@ -202,7 +202,7 @@ export function AccountCard({ account, closed = false, footer, to, onClick }: Ac
                   <TooltipTrigger asChild>
                     <p className={`relative z-10 mt-1 flex w-fit items-center gap-1 text-xs ${FRESHNESS_TEXT_CLASS[level]}`}>
                       <Warning className="size-3 shrink-0" />
-                      {t('accounts.syncStale', { time: formatTimeAgo(freshness.date) })}
+                      {t('accounts.syncStale', { time: formatSince(freshness.date, t) })}
                     </p>
                   </TooltipTrigger>
                   <TooltipContent className="max-w-xs">{t('accounts.syncStaleTooltip')}</TooltipContent>

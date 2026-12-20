@@ -107,7 +107,7 @@ describe('Desktop 1-step welcome onboarding', () => {
 
     expect(await screen.findByText('desktop.onboarding.title')).toBeInTheDocument()
     expect(screen.queryByText('desktop.onboarding.legacyPostgresTitle')).not.toBeInTheDocument()
-    const input = screen.getByLabelText('desktop.onboarding.nameLabel')
+    const input = screen.getByLabelText(/desktop\.onboarding\.nameLabel/)
     fireEvent.change(input, { target: { value: '  Camille  ' } })
     fireEvent.click(screen.getByRole('button', { name: 'desktop.onboarding.cta' }))
 

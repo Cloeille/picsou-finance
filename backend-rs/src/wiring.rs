@@ -658,6 +658,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             }
             K::Corum => delete_sidecar(&mut *conn, SidecarBank::Corum, member_id).await?,
             K::Bnp => delete_sidecar(&mut *conn, SidecarBank::Bnp, member_id).await?,
+            K::Bricks => delete_sidecar(&mut *conn, SidecarBank::Bricks, member_id).await?,
             K::PremiereBrique => {
                 // A sign-in still waiting on the sidecar must not bring the connection back: the
                 // member lock orders this removal with the sign-in's own check and insert.
@@ -988,7 +989,7 @@ impl SecurityProfileRefresher for MarketSecurityProfiles {
         };
         let upper: BTreeSet<String> = tickers
             .iter()
-            .filter(|t| !java_is_blank(t))
+            .filter(|t| !java_is_blank(t) && crate::ledger::providers::has_security_profile(t))
             .map(|t| t.to_uppercase())
             .collect();
         if upper.is_empty() {
@@ -1420,6 +1421,7 @@ impl SidecarSources for ConnectorSidecars {
                 connectors::bourse_direct::resync_reporting(state, member_id).await
             }
             Some(Bank::Bourso) => connectors::bourso::resync_reporting(state, member_id).await,
+            Some(Bank::Bricks) => connectors::bricks::resync_reporting(state, member_id).await,
             Some(Bank::Lbp) => connectors::lbp::resync_reporting(state, member_id).await,
             Some(Bank::Cic) => connectors::cic::resync_reporting(state, member_id).await,
             Some(Bank::Cmes) => connectors::cmes::resync_reporting(state, member_id).await,

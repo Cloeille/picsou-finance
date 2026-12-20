@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import type { CashflowPeriod } from '@/types/api'
 import { FALLBACK_COLOR } from './budget-meta'
 
@@ -18,7 +18,11 @@ export function ColorDot({ color, className }: { color?: string | null; classNam
   )
 }
 
-/** Cycle / YTD segmented toggle, shared by the cashflow and allocation views. */
+/**
+ * Cycle / year-to-date choice, shared by the month's spending, a category's page and the
+ * savings allocation. A choice between two views of the same data, so a SegmentedControl
+ * (radios), not tabs.
+ */
 export function PeriodToggle({
   value,
   onChange,
@@ -28,11 +32,14 @@ export function PeriodToggle({
 }) {
   const { t } = useTranslation()
   return (
-    <Tabs value={value} onValueChange={(v) => onChange(v as CashflowPeriod)}>
-      <TabsList>
-        <TabsTrigger value="CYCLE">{t('budget.period.cycle')}</TabsTrigger>
-        <TabsTrigger value="YTD">{t('budget.period.ytd')}</TabsTrigger>
-      </TabsList>
-    </Tabs>
+    <SegmentedControl
+      label={t('budget.period.label')}
+      value={value}
+      onChange={(v) => onChange(v as CashflowPeriod)}
+      size="sm"
+    >
+      <SegmentedControlItem value="CYCLE" label={t('budget.period.cycle')} />
+      <SegmentedControlItem value="YTD" label={t('budget.period.ytd')} />
+    </SegmentedControl>
   )
 }

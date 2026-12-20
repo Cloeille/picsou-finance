@@ -1,20 +1,13 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { Key, CircleNotch } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Button } from '@astryxdesign/core/Button'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import { formatSsoApiError } from '@/features/sso/errors'
 import { useRemovePassword } from '@/features/sso/hooks'
 import { getErrorCode } from '@/lib/errors'
 import { ReauthPanel } from './ReauthPanel'
+import { SecurityDialog } from './SecurityDialog'
 
 interface RemovePasswordDialogProps {
   open: boolean
@@ -24,33 +17,30 @@ interface RemovePasswordDialogProps {
   providerName: string
 }
 
+/** Turns the password sign-in off once the member confirmed who they are, then asks once more. */
 export function RemovePasswordDialog({ open, onOpenChange, resumed, providerName }: RemovePasswordDialogProps) {
-  const { t } = useTranslation()
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t('settings.signInMethods.removePasswordTitle')}</DialogTitle>
-          <DialogDescription>
-            {t('settings.signInMethods.removePasswordDesc', { provider: providerName })}
-          </DialogDescription>
-        </DialogHeader>
-        <RemovePasswordSteps resumed={resumed} onDone={() => onOpenChange(false)} />
-      </DialogContent>
-    </Dialog>
+    <SecurityDialog open={open} onOpenChange={onOpenChange}>
+      <RemovePasswordSteps resumed={resumed} providerName={providerName} onDone={() => onOpenChange(false)} />
+    </SecurityDialog>
   )
 }
 
-function RemovePasswordSteps({ resumed, onDone }: { resumed: boolean; onDone: () => void }) {
+function RemovePasswordSteps({ resumed, providerName, onDone }: { resumed: boolean; providerName: string; onDone: () => void }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const removePassword = useRemovePassword()
   const [confirmed, setConfirmed] = useState(resumed)
   const [expired, setExpired] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const frame = {
+    title: t('settings.signInMethods.removePasswordTitle'),
+    subtitle: t('settings.signInMethods.removePasswordDesc', { provider: providerName }),
+    onClose: onDone,
+  }
 
   if (!confirmed) {
-    return <ReauthPanel action="remove-password" expired={expired} onConfirmed={() => setConfirmed(true)} />
+    return <ReauthPanel {...frame} action="remove-password" expired={expired} onConfirmed={() => setConfirmed(true)} />
   }
 
   const handleConfirm = async () => {
@@ -71,26 +61,21 @@ function RemovePasswordSteps({ resumed, onDone }: { resumed: boolean; onDone: ()
   }
 
   return (
-    <>
-      {error && (
-        <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onDone}>
-          {t('common.cancel')}
-        </Button>
-        <Button
-          type="button"
-          variant="destructive"
-          onClick={() => void handleConfirm()}
-          disabled={removePassword.isPending}
-        >
-          {removePassword.isPending ? <CircleNotch className="animate-spin" /> : <Key />}
-          {t('settings.signInMethods.turnOff')}
-        </Button>
-      </DialogFooter>
-    </>
+    <DialogLayout
+      {...frame}
+      error={error}
+      footer={
+        <DialogActions>
+          <Button label={t('common.cancel')} variant="secondary" onClick={onDone} className="picsou-touch-hit" />
+          <Button
+            label={t('settings.signInMethods.turnOffShort')}
+            variant="destructive"
+            isLoading={removePassword.isPending}
+            onClick={() => void handleConfirm()}
+            className="picsou-touch-hit"
+          />
+        </DialogActions>
+      }
+    />
   )
 }

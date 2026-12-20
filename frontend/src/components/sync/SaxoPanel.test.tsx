@@ -86,9 +86,14 @@ describe('SaxoPanel', () => {
     expect(otp).toHaveAttribute('maxlength', '6')
     expect(otp).toHaveAttribute('pattern', '[0-9]{6,6}')
     fireEvent.change(otp, { target: { value: '12345' } })
-    expect(screen.getByRole('button', { name: 'sync.saxo.validate' })).toBeDisabled()
+    // Never greyed out: a short code is refused under the field.
+    fireEvent.click(screen.getByRole('button', { name: 'sync.saxo.validate' }))
+    expect(screen.getAllByText('sync.field.digitsExact').length).toBeGreaterThan(0)
+    expect(apiPost).toHaveBeenCalledTimes(1)
     fireEvent.change(otp, { target: { value: '123456' } })
-    expect(screen.getByRole('button', { name: 'sync.saxo.validate' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'sync.saxo.validate' }))
+    await waitFor(() =>
+      expect(apiPost).toHaveBeenLastCalledWith('/saxo/auth/complete', { processId: 'p1', code: '123456' }))
   })
 
   it('drops the attempt on any other second-factor error', async () => {

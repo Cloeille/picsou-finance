@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CircleNotch } from '@phosphor-icons/react'
-import { Card, CardContent } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Button } from '@/components/ui/button'
+import { Button } from '@astryxdesign/core/Button'
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
+import { FieldStatus } from '@astryxdesign/core/FieldStatus'
+import { Text } from '@astryxdesign/core/Text'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import type { DiscoveredRevolutAccount } from '@/types/api'
 
@@ -28,6 +28,7 @@ interface AccountNode {
 export function RevolutSelectionCard({ discovered, onConfirm, confirming = false }: RevolutSelectionCardProps) {
   const { t } = useTranslation()
 
+  const [attempted, setAttempted] = useState(false)
   const [checked, setChecked] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(discovered.map((d) => [d.externalId, d.alreadyImported]))
   )
@@ -51,6 +52,7 @@ export function RevolutSelectionCard({ discovered, onConfirm, confirming = false
   }, [discovered])
 
   const allSelected = discovered.length > 0 && discovered.every((d) => checked[d.externalId])
+  const someSelected = discovered.some((d) => checked[d.externalId])
 
   function toggleAll(value: boolean) {
     setChecked(Object.fromEntries(discovered.map((d) => [d.externalId, value])))
@@ -66,7 +68,7 @@ export function RevolutSelectionCard({ discovered, onConfirm, confirming = false
     })
   }
 
-  // Unticking a parent also unticks (and, in the UI, disables) its children.
+  // Unticking a parent also unticks its children: a pocket cannot come in without its wallet.
   function toggleParent(node: AccountNode, value: boolean) {
     setChecked((prev) => {
       const next = { ...prev, [node.account.externalId]: value }
@@ -78,89 +80,90 @@ export function RevolutSelectionCard({ discovered, onConfirm, confirming = false
   }
 
   function handleConfirm() {
+    // Adding is all this step does: with nothing ticked, the press says so over the button.
+    if (!someSelected) {
+      setAttempted(true)
+      return
+    }
     onConfirm(discovered.filter((d) => checked[d.externalId]).map((d) => d.externalId))
   }
 
   return (
-    <Card size="sm">
-      <CardContent className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm font-medium">{t('sync.revolut.selection.title')}</p>
-          <label className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
-            <Checkbox checked={allSelected} onCheckedChange={(v) => toggleAll(v === true)} />
-            {t('sync.revolut.selection.selectAll')}
-          </label>
-        </div>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Text weight="semibold">{t('sync.revolut.selection.title')}</Text>
+        <CheckboxInput
+          label={t('sync.revolut.selection.selectAll')}
+          // Some but not all: the box says so, and a press selects them all.
+          value={allSelected ? true : someSelected ? 'indeterminate' : false}
+          onChange={(value) => toggleAll(value)}
+        />
+      </div>
 
-        <div className="space-y-3">
-          {tree.map((node) => (
-            <div key={node.account.externalId} className="space-y-2">
-              <AccountRow
-                account={node.account}
-                checked={checked[node.account.externalId] ?? false}
-                onCheckedChange={(v) => toggleParent(node, v)}
-              />
-              {node.children.length > 0 && (
-                <div className="ml-6 space-y-2 border-l pl-3">
-                  {node.children.map((child) => (
+      <ul className="flex flex-col divide-y divide-border">
+        {tree.map((node) => (
+          <li key={node.account.externalId} className="flex flex-col gap-1 py-2">
+            <AccountRow
+              account={node.account}
+              checked={checked[node.account.externalId] ?? false}
+              onCheckedChange={(v) => toggleParent(node, v)}
+            />
+            {node.children.length > 0 && (
+              // Indented under their wallet, the line that joins them saying whose they are.
+              <ul className="ml-2.5 flex flex-col gap-1 border-l border-border pl-4">
+                {node.children.map((child) => (
+                  <li key={child.externalId}>
                     <AccountRow
-                      key={child.externalId}
                       account={child}
                       checked={checked[child.externalId] ?? false}
                       onCheckedChange={(v) => toggleChild(node.account.externalId, child.externalId, v)}
                     />
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
 
-        <Button className="w-full sm:w-auto" onClick={handleConfirm} disabled={confirming}>
-          {confirming && <CircleNotch className="size-4 animate-spin" />}
-          {confirming ? t('sync.revolut.selection.importing') : t('sync.revolut.selection.confirm')}
-        </Button>
-      </CardContent>
-    </Card>
+      {attempted && !someSelected && (
+        <FieldStatus type="error" variant="detached" message={t('sync.revolut.selection.noneSelected')} />
+      )}
+      <Button
+        label={confirming ? t('sync.revolut.selection.importing') : t('sync.revolut.selection.confirm')}
+        variant="primary"
+        width="100%"
+        isLoading={confirming}
+        onClick={handleConfirm}
+      />
+    </div>
   )
 }
 
 function AccountRow({
   account,
   checked,
-  disabled = false,
   onCheckedChange,
 }: {
   account: DiscoveredRevolutAccount
   checked: boolean
-  disabled?: boolean
   onCheckedChange: (value: boolean) => void
 }) {
   const { t } = useTranslation()
+  // One fact under the name, the box's description being a single line: an account already
+  // imported says so, which matters more than its count; joined by « · », the two read as a run.
+  const details = account.alreadyImported
+    ? t('sync.revolut.selection.alreadyImported')
+    : t('sync.revolut.selection.transactions', { count: account.transactionCount })
   return (
-    <label
-      className={`flex items-start justify-between gap-3 rounded-lg p-2 ${
-        disabled ? 'opacity-50' : 'cursor-pointer hover:bg-muted/50'
-      }`}
-    >
-      <div className="flex min-w-0 items-start gap-3">
-        <Checkbox
-          checked={checked}
-          disabled={disabled}
-          onCheckedChange={(v) => onCheckedChange(v === true)}
-          className="mt-0.5"
-        />
-        <div className="min-w-0">
-          <p className="truncate text-sm font-medium">{account.name}</p>
-          <p className="text-sm text-muted-foreground">
-            {t('sync.revolut.selection.transactions', { count: account.transactionCount })}
-            {account.alreadyImported && <> · {t('sync.revolut.selection.alreadyImported')}</>}
-          </p>
-        </div>
+    <div className="flex items-start justify-between gap-3">
+      {/* The whole label ticks the box: the name and what it holds are one target. */}
+      <div className="min-w-0">
+        <CheckboxInput label={account.name} description={details} value={checked} onChange={onCheckedChange} />
       </div>
-      <span className="shrink-0 text-sm font-semibold tabular-nums">
+      <Text weight="semibold" hasTabularNumbers className="shrink-0">
         <CurrencyDisplay value={account.balance} currency={account.currency} />
-      </span>
-    </label>
+      </Text>
+    </div>
   )
 }

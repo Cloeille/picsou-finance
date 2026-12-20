@@ -110,7 +110,7 @@ price date, then today's snapshot. A deleted account is not brought back.
 - `backend-rs/src/connectors/saxo/` — `/api/saxo/*`, queued sync, validation, write
 - `frontend/src/components/sync/SaxoPanel.tsx` — the shared `SidecarSessionPanel`, app approval and
   code retry on
-- `backend-rs/migrations/V172__saxo_sidecar_session.sql`, SQLite `V19__saxo_sidecar_session.sql` —
+- `backend-rs/migrations/V174__saxo_sidecar_session.sql`, SQLite `V21__saxo_sidecar_session.sql` —
   `SAXO` in the `sidecar_session` CHECKs (the SQLite rebuild keeps every column, including
   `skipped_accounts` and `last_successful_sync_at`)
 

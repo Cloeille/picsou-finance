@@ -39,6 +39,8 @@ const MAX_UNSUPPORTED: usize = 100;
 /// How long the user has to approve on the phone once the keypad was submitted.
 const APPROVAL_WINDOW: chrono::Duration = chrono::Duration::seconds(180);
 const INITIATE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Columns of the shuffled keypad this bank shows.
+const KEYPAD_COLUMNS: i32 = 5;
 /// The sidecar gives /keypad 60 s (clicks, Valider, the mobile-approval page): stay above it.
 const KEYPAD_TIMEOUT: Duration = Duration::from_secs(70);
 /// The sidecar waits up to 150 s for the human to approve on the phone: stay above it.
@@ -412,7 +414,7 @@ pub async fn initiate_auth(
         )
         .into());
     };
-    let keypad = safe_keypad(&raw_keypad).ok_or_else(|| {
+    let keypad = safe_keypad(&raw_keypad, KEYPAD_COLUMNS).ok_or_else(|| {
         error(
             SidecarErrorCode::KeypadChanged,
             "La Banque Postale changed its login page. Nothing was sent.",
@@ -946,8 +948,12 @@ async fn commit(state: &AppState, job: &SyncJob, prepared: &Prepared) -> JobResu
     }
     let synced_at = state.clock.now();
     // Read before the upserts: only what a previous sync imported can be closed.
-    let imported =
-        accounts::find_all_by_member_and_provider(&mut tx, job.member_id, PROVIDER).await?;
+    let imported = accounts::find_all_by_member_and_external_id_prefix(
+        &mut tx,
+        job.member_id,
+        EXTERNAL_ID_PREFIX,
+    )
+    .await?;
     let mut saved = Vec::new();
     for data in &prepared.accounts {
         if let Some(account) =
@@ -1074,7 +1080,7 @@ async fn close_unlisted_accounts(
             .external_account_id
             .as_deref()
             .is_some_and(|id| id.starts_with(EXTERNAL_ID_PREFIX) && !listed.contains(id));
-        if !in_scope || account.current_balance.is_zero() {
+        if !in_scope || account.is_manual || account.current_balance.is_zero() {
             continue;
         }
         tracing::info!(

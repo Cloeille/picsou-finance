@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
 import { UploadSimple } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
 import { canImportArchive } from '@/features/setup/archive-import'
 import { useSetupStatus } from '@/features/setup/hooks'
 import { useAppStore } from '@/stores/app-store'
@@ -31,14 +32,11 @@ export function ImportArchiveEntry() {
       {/* The dialog outlives the button: a status refetch during the restart must not close it. */}
       {allowed && (
         <Button
-          type="button"
+          label={t('setup.archive.entry')}
           variant="ghost"
+          icon={<Icon icon={UploadSimple} />}
           onClick={() => setOpen(true)}
-          className="h-10 rounded-lg px-4 text-sm font-medium text-muted-foreground hover:text-foreground"
-        >
-          <UploadSimple className="size-4" aria-hidden="true" />
-          {t('setup.archive.entry')}
-        </Button>
+        />
       )}
       <ImportArchiveDialog
         open={showDialog}

@@ -69,9 +69,10 @@ function renderDialog(props: Partial<React.ComponentProps<typeof ImportArchiveDi
   return { onOpenChange }
 }
 
-const dialog = () => screen.getByRole('dialog')
+// While an import is under way the dialog cannot be dismissed, and Astryx then draws it as an alertdialog.
+const dialog = () => screen.queryByRole('dialog') ?? screen.getByRole('alertdialog')
 const submitButton = () => within(dialog()).getByRole('button', { name: 'Import archive' }) as HTMLButtonElement
-const passphraseInput = () => within(dialog()).getByLabelText('Passphrase') as HTMLInputElement
+const passphraseInput = () => within(dialog()).getByLabelText(en.setup.archive.passphraseLabel) as HTMLInputElement
 
 function fill(passphrase = PASSPHRASE, file: File | null = archiveFile()) {
   if (file) {
@@ -106,29 +107,32 @@ describe('ImportArchiveDialog', () => {
     expect(screen.getByText(/the window closes, then reopens on its own/)).toBeInTheDocument()
   })
 
-  it('shows the chosen file name and size', () => {
+  it('shows the chosen file name', () => {
     renderDialog()
     fill(PASSPHRASE)
     expect(screen.getByText('picsou-2026-11-28.picsou-archive')).toBeInTheDocument()
-    expect(screen.getByText('2 KB')).toBeInTheDocument()
   })
 
-  it('requires a file and a passphrase of at least 12 characters', () => {
+  it('says under the file and the passphrase what is missing, and sends nothing', () => {
     renderDialog()
-    expect(submitButton()).toBeDisabled()
-    fill('too short', null)
-    expect(submitButton()).toBeDisabled()
-    expect(screen.getByText('The passphrase has at least 12 characters.')).toBeInTheDocument()
-    fill('twelve chars', archiveFile())
-    expect(submitButton()).toBeEnabled()
-    fill('eleven char', null)
-    expect(submitButton()).toBeDisabled()
+
+    fireEvent.click(submitButton())
+
+    expect(screen.getByText(en.setup.archive.fileRequired)).toBeInTheDocument()
+    expect(passphraseInput()).toHaveAccessibleDescription(expect.stringContaining('The passphrase has at least 12 characters.'))
+    expect(importArchive).not.toHaveBeenCalled()
+
+    fill('eleven char')
+    fireEvent.click(submitButton())
+    expect(screen.queryByText(en.setup.archive.fileRequired)).not.toBeInTheDocument()
+    expect(passphraseInput()).toHaveAccessibleDescription(expect.stringContaining('The passphrase has at least 12 characters.'))
+    expect(importArchive).not.toHaveBeenCalled()
   })
 
   it('masks the passphrase until the toggle is pressed', () => {
     renderDialog()
     expect(passphraseInput()).toHaveAttribute('type', 'password')
-    fireEvent.click(within(dialog()).getByRole('button', { name: 'Show password' }))
+    fireEvent.click(within(dialog()).getByRole('button', { name: en.settings.archive.showPassphrase }))
     expect(passphraseInput()).toHaveAttribute('type', 'text')
   })
 
@@ -168,7 +172,7 @@ describe('ImportArchiveDialog', () => {
     fill()
     fireEvent.click(submitButton())
     expect(await screen.findByText('Import in progress')).toBeInTheDocument()
-    expect(await screen.findByText('The server is restarting, waiting for it to answer...')).toBeInTheDocument()
+    expect(await screen.findByText(en.setup.archive.restarting.waiting)).toBeInTheDocument()
     // Nothing can be closed or sent again during the restart.
     expect(within(dialog()).queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
   })
@@ -196,7 +200,7 @@ describe('ImportArchiveDialog', () => {
     expect(screen.getByText(/CRYPTO_ENCRYPTION_KEY/)).toBeInTheDocument()
 
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Retry' }))
-    expect(submitButton()).toBeDisabled()
+    expect(screen.queryByText('picsou-2026-11-28.picsou-archive')).not.toBeInTheDocument()
     expect(passphraseInput()).toHaveValue('')
   })
 
@@ -215,7 +219,8 @@ describe('ImportArchiveDialog', () => {
     fill()
     fireEvent.click(submitButton())
 
-    expect(await within(dialog()).findByRole('alert')).toHaveTextContent(message)
+    // Astryx also echoes alerts in a live region outside the dialog: the one in the dialog counts.
+    expect(await within(dialog()).findByText(message)).toBeInTheDocument()
     expect(getStatus).not.toHaveBeenCalled()
     // The file is kept for another try; the passphrase is the thing to fix.
     expect(screen.getByText('picsou-2026-11-28.picsou-archive')).toBeInTheDocument()
@@ -226,8 +231,8 @@ describe('ImportArchiveDialog', () => {
     renderDialog()
     fill()
     fireEvent.click(submitButton())
-    await within(dialog()).findByRole('alert')
-    expect(dialog().textContent).not.toContain(PASSPHRASE)
+    await within(dialog()).findByText(/passphrase is wrong/)
+    expect(document.body.textContent).not.toContain(PASSPHRASE)
   })
 
   it('picks up an import the server still reports as pending after a reload', async () => {

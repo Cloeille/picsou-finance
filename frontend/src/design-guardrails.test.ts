@@ -240,7 +240,6 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
 
   it('forbids yellow/amber/orange/violet/purple Tailwind chrome classes outside the narrow semantic status dots', () => {
     const allowlist = new Set([
-      'components/loan/LoanMonthlyBreakdownCard.tsx',
       'components/shared/PriceFreshnessDot.tsx',
       'pages/setup/SetupStepAdmin.tsx',
     ])
@@ -714,6 +713,26 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       violations,
       'Every icon-only <Button size="icon*"> must carry aria-label, aria-labelledby, or sr-only text (Phosphor icons default to aria-hidden="true"; title alone is not reliable for touch screen readers).',
     ).toEqual([])
+  })
+
+  it('leaves the focus of an Astryx text field to the field itself', () => {
+    // The halo of the global :focus-visible rule outlives Astryx's own `outline: none` and draws a
+    // second box inside every Astryx TextInput and Selector search row.
+    expect(
+      indexCss.replace(/\s+/g, ' '),
+      'index.css must drop the global focus halo on text fields inside Astryx components',
+    ).toMatch(
+      /:where\(\[class\*="astryx-"\]\) :where\(input:not\(\[type="checkbox"\], \[type="radio"\]\), textarea\):focus-visible \{ box-shadow: none; \}/,
+    )
+  })
+
+  it('leaves the focus of an Astryx focus owner to the wrapper that rings it', () => {
+    // A Selector's button, a ListItem's invisible button and a clickable card carry the attribute;
+    // the global halo drew a second box inside the ring Astryx already draws around them.
+    expect(
+      indexCss.replace(/\s+/g, ' '),
+      'index.css must drop the global focus halo on the controls Astryx wrappers ring',
+    ).toMatch(/\[data-astryx-focus-owner=""\]:focus-visible \{ box-shadow: none; \}/)
   })
 
   it('keeps the centralized :focus-visible outline intact on interactive primitives and custom controls', () => {

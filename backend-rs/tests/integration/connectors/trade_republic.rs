@@ -1986,10 +1986,11 @@ async fn sync_zeroes_legacy_duplicate_pea_accounts_preserving_past_snapshots_and
     .execute(&app.state.db)
     .await
     .unwrap();
+    // The member edited this one's provider: it is still a duplicate.
     let pea3_id: i64 = picsou::db::query_scalar(
         "INSERT INTO account (member_id, name, type, provider, currency, current_balance, cash_balance, \
          external_account_id, is_manual, color, created_at, updated_at) VALUES ($1, 'TR PEA 3', 'PEA', \
-         'Trade Republic', 'EUR', 1730, 80, 'tr_pea_3', false, '#10b981', now(), now()) RETURNING id",
+         'My label', 'EUR', 1730, 80, 'tr_pea_3', false, '#10b981', now(), now()) RETURNING id",
     )
     .bind(member_id)
     .fetch_one(&app.state.db)

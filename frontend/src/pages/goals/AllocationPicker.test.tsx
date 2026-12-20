@@ -47,7 +47,7 @@ beforeEach(() => {
 describe('AllocationPicker', () => {
   it('offers the account own holdings, never a free-text ticker', () => {
     render(
-      <AllocationPicker accountId={2} monthlyAmount={400} allocations={[]} onChange={() => {}} />,
+      <AllocationPicker accountId={2} monthlyAmount={400} allocations={[]} onChange={() => {}} showMissing={false} />,
     )
 
     expect(screen.getByText('CW8')).toBeInTheDocument()
@@ -59,7 +59,7 @@ describe('AllocationPicker', () => {
   it('adds and removes a line when its checkbox is toggled', () => {
     const onChange = vi.fn()
     const { rerender } = render(
-      <AllocationPicker accountId={2} monthlyAmount={400} allocations={[]} onChange={onChange} />,
+      <AllocationPicker accountId={2} monthlyAmount={400} allocations={[]} onChange={onChange} showMissing={false} />,
     )
 
     fireEvent.click(screen.getAllByRole('checkbox')[0])
@@ -70,7 +70,7 @@ describe('AllocationPicker', () => {
         accountId={2}
         monthlyAmount={400}
         allocations={[{ ticker: 'CW8', amount: '150' }]}
-        onChange={onChange}
+        onChange={onChange} showMissing={false}
       />,
     )
     fireEvent.click(screen.getAllByRole('checkbox')[0])
@@ -84,12 +84,12 @@ describe('AllocationPicker', () => {
         accountId={2}
         monthlyAmount={400}
         allocations={[{ ticker: 'CW8', amount: '150' }]}
-        onChange={() => {}}
+        onChange={() => {}} showMissing={false}
       />,
     )
 
-    expect(screen.getByText(/goals\.allocation\.remaining/)).toBeInTheDocument()
-    expect(screen.queryByText(/goals\.allocation\.over/)).not.toBeInTheDocument()
+    expect(screen.getByText(/^goals\.allocation\.summaryLeft 150\s\u20ac 250\s\u20ac$/)).toBeInTheDocument()
+    expect(screen.queryByText(/goals\.allocation\.summaryOver/)).not.toBeInTheDocument()
   })
 
   it('flags an over-allocation before the backend has to', () => {
@@ -98,17 +98,17 @@ describe('AllocationPicker', () => {
         accountId={2}
         monthlyAmount={400}
         allocations={[{ ticker: 'CW8', amount: '300' }, { ticker: 'ESE', amount: '250' }]}
-        onChange={() => {}}
+        onChange={() => {}} showMissing={false}
       />,
     )
 
-    expect(screen.getByText(/goals\.allocation\.over/)).toBeInTheDocument()
-    expect(container.querySelector('.text-destructive')).not.toBeNull()
+    expect(screen.getByText(/^goals\.allocation\.summaryOver 550\s\u20ac 150\s\u20ac$/)).toHaveClass('text-destructive')
+    expect(container.querySelectorAll('.text-destructive')).toHaveLength(1)
   })
 
   it('asks for an account before offering anything to split', () => {
     render(
-      <AllocationPicker accountId={null} monthlyAmount={400} allocations={[]} onChange={() => {}} />,
+      <AllocationPicker accountId={null} monthlyAmount={400} allocations={[]} onChange={() => {}} showMissing={false} />,
     )
 
     expect(screen.getByText('goals.allocation.pickAccountFirst')).toBeInTheDocument()
@@ -117,25 +117,45 @@ describe('AllocationPicker', () => {
   it('says so when the account holds nothing to split across', () => {
     holdings = []
     render(
-      <AllocationPicker accountId={2} monthlyAmount={400} allocations={[]} onChange={() => {}} />,
+      <AllocationPicker accountId={2} monthlyAmount={400} allocations={[]} onChange={() => {}} showMissing={false} />,
     )
 
     expect(screen.getByText('goals.allocation.noHoldings')).toBeInTheDocument()
   })
 
-  it('flags checked holdings that still have no amount instead of letting them be silently dropped', () => {
-    render(
-      <AllocationPicker
-        accountId={2}
-        monthlyAmount={200}
-        allocations={[{ ticker: 'CW8', amount: '' }]}
-        onChange={() => {}}
-      />,
-    )
+  // Ticking a box makes an empty field appear: that is the next thing to fill, not a mistake to
+  // flag. Once Save is pressed, a line still without an amount says so under its own field.
+  it('flags a ticked line with no amount under its field once Save has been pressed', () => {
+    const props = { accountId: 2, monthlyAmount: 200, allocations: [{ ticker: 'CW8', amount: '' }], onChange: () => {} }
+    const { rerender } = render(<AllocationPicker {...props} showMissing={false} />)
 
-    expect(screen.getByRole('alert')).toHaveTextContent('goals.allocation.missingAmount')
-    expect(screen.getByRole('textbox')).toHaveAttribute('aria-invalid', 'true')
-    expect(screen.getByRole('textbox')).toHaveAttribute('placeholder', 'goals.allocation.amountPlaceholder')
+    expect(screen.getByRole('textbox', { name: /goals\.allocation\.amountFor CW8/ })).not.toHaveAttribute('aria-invalid', 'true')
+    expect(screen.queryByText('goals.allocation.lineMissing')).not.toBeInTheDocument()
+
+    rerender(<AllocationPicker {...props} showMissing />)
+    expect(screen.getByRole('textbox', { name: /goals\.allocation\.amountFor CW8/ })).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('goals.allocation.lineMissing')).toBeInTheDocument()
+  })
+
+  it('says the whole amount is split only when there is an amount to split', () => {
+    const { rerender } = render(
+      <AllocationPicker accountId={2} monthlyAmount={0} allocations={[{ ticker: 'CW8', amount: '' }]} onChange={() => {}} showMissing={false} />,
+    )
+    expect(screen.queryByText(/goals\.allocation\.summary/)).not.toBeInTheDocument()
+
+    rerender(
+      <AllocationPicker accountId={2} monthlyAmount={300} allocations={[{ ticker: 'CW8', amount: '100' }, { ticker: 'ESE', amount: '200' }]} onChange={() => {}} showMissing={false} />,
+    )
+    expect(screen.getByText('goals.allocation.summaryExact')).toBeInTheDocument()
+  })
+
+  // Whole euros stay whole; a third of 100 keeps its cents rather than rounding to a split that
+  // does not add up.
+  it('writes whole amounts without cents and keeps them otherwise', () => {
+    render(
+      <AllocationPicker accountId={2} monthlyAmount={100} allocations={[{ ticker: 'CW8', amount: '33,33' }]} onChange={() => {}} showMissing={false} />,
+    )
+    expect(screen.getByText(/^goals\.allocation\.summaryLeft 33[.,]33\s\u20ac 66[.,]67\s\u20ac$/)).toBeInTheDocument()
   })
 
   it('splits the monthly amount equally across checked holdings in one click', () => {
@@ -145,7 +165,7 @@ describe('AllocationPicker', () => {
         accountId={2}
         monthlyAmount={200}
         allocations={[{ ticker: 'CW8', amount: '' }, { ticker: 'ESE', amount: '' }]}
-        onChange={onChange}
+        onChange={onChange} showMissing={false}
       />,
     )
 

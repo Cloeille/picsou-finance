@@ -78,12 +78,16 @@ describe('field parsers', () => {
 })
 
 describe('custom scenario messages', () => {
+  // Each field now says what is wrong with it under itself, so the bounds live in the field's own
+  // message rather than in one sentence for the whole form.
   it.each([['de', de], ['en', en], ['es', es], ['fr', fr]])(
-    'the %s invalid text states the months-without-income bounds',
+    'the %s field messages state the bounds they enforce',
     (_lang, locale) => {
-      const { invalid } = locale.analysis.simulation.custom
-      expect(invalid).toContain('120')
-      expect(invalid).toMatch(/\b0\b/)
+      const { monthsInvalid, shockInvalid } = locale.analysis.simulation.custom
+      expect(monthsInvalid).toContain('120')
+      expect(monthsInvalid).toMatch(/\b0\b/)
+      expect(shockInvalid).toMatch(/[-\u2212]100/)
+      expect(shockInvalid).toContain('+200')
     },
   )
 })

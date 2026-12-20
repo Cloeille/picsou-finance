@@ -1,6 +1,6 @@
 # Feature: Remote-MCP OAuth for third-party clients (claude.ai)
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -70,7 +70,9 @@ Properties B (no `?memberId=` override) and C (scope-only authorities, never `RO
   `SpaPaths.isBackend` keeps for the backend). The page reads the requested scopes via `GET /api/oauth2/consent-info` and
   submits a native form POST to `/oauth2/authorize` with one `scope` field per approved scope (deny =
   submit with none → `access_denied`). Only the logged-in user (password + TOTP) can approve, and
-  the consent narrows scopes — it can never widen past `Scopes.ALL`.
+  the consent narrows scopes — it can never widen past `Scopes.ALL`. Every scope starts ticked;
+  Picsou's own scopes are grouped as reading or writing, and a standard one such as `openid`
+  under « Identité » (« Savoir qui vous êtes »), never among the writes.
 - **No `scope` on the authorize request** (claude.ai sends none, #980): a client that requires
   consent is offered its registered scopes (RFC 6749 §3.3 default), and the member narrows them on
   the consent page. Before, the page had nothing to approve and the client got `access_denied`.
@@ -120,7 +122,7 @@ Properties B (no `?memberId=` override) and C (scope-only authorities, never `RO
 
 **Frontend**
 - `pages/oauth/ConsentPage.tsx` (route `/consent`) + `features/oauthConsent/`.
-- `features/connectedApps/` + `pages/settings/sections/ConnectedAppsSection.tsx`.
+- `features/connectedApps/` + `pages/settings/sections/ConnectedAppsSection.tsx` — Settings → Applications, under the access keys: one row per approved app with its permissions in words (`scopeSummary`, shared with the access keys; an unknown scope shows under its own id), the date it was connected and its last use, and a revoke button named after the app (`ConnectedAppsSection.test.tsx`).
 
 **Reverse proxy**
 - None in the app image since #342: `/.well-known/oauth-` is a backend prefix in `SpaPaths.isBackend`, so Spring answers it instead of the SPA fallback.

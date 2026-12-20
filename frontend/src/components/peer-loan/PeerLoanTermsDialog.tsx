@@ -1,21 +1,20 @@
 import { useState } from 'react'
-import { NativeSelect } from '@/components/shared/NativeSelect'
 import { useTranslation } from 'react-i18next'
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Checkbox } from '@/components/ui/checkbox'
-import { NumericInput } from '@/components/shared/NumericInput'
-import { DateInput } from '@/components/shared/DateInput'
-import { parseAmount, toLocalIsoDate } from '@/lib/utils'
-import { extractErrorMessage } from '@/lib/errors'
+import { Button } from '@astryxdesign/core/Button'
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
+import { DateField } from '@/components/shared/DateField'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { Field } from '@astryxdesign/core/Field'
+import { Heading } from '@astryxdesign/core/Heading'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Selector } from '@astryxdesign/core/Selector'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import type { ISODateString } from '@astryxdesign/core/utils'
+import { DialogForm } from '@/components/shared/DialogForm'
+import { NumericField } from '@/components/shared/NumericInput'
+import { editableAmount, localeFromLanguage, parseAmount, toLocalIsoDate } from '@/lib/utils'
+import { extractErrorMessage, formatApiError } from '@/lib/errors'
 import { useMoney } from '@/hooks/use-money'
 import { usePeerLoanSimulation } from '@/features/peer-loans/hooks'
 import type {
@@ -26,18 +25,18 @@ import type {
   PeerLoanTermsRequest,
 } from '@/types/api'
 
+/** The note column holds 500 characters. */
+const NOTE_MAX = 500
+
 interface PeerLoanTermsDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   initial?: PeerLoanDetail | null
-  /** Cash accounts offered as the optional "linked account" (bank movement reconciliation). */
+  /** The spendable accounts the money can leave from and come back to. */
   cashAccounts: Account[]
+  /** Rejects with the API error, which the dialog says while it stays open for a retry. */
   onSubmit: (data: PeerLoanTermsRequest) => Promise<void> | void
   loading?: boolean
-}
-
-function text(value: number | null | undefined): string {
-  return value == null ? '' : String(value)
 }
 
 /**
@@ -45,60 +44,60 @@ function text(value: number | null | undefined): string {
  * are available: a duration fills the monthly amount, a monthly amount fills the
  * duration. The result is a forecast only — it never creates a repayment.
  */
-export function PeerLoanTermsDialog({
-  open,
-  onOpenChange,
+export function PeerLoanTermsDialog({ open, onOpenChange, ...props }: PeerLoanTermsDialogProps) {
+  return (
+    <Dialog isOpen={open} onOpenChange={onOpenChange} width={640} padding={6} purpose="form">
+      {/* Mounted while open only, so each opening starts from the saved terms. */}
+      {open && <TermsForm {...props} onClose={() => onOpenChange(false)} />}
+    </Dialog>
+  )
+}
+
+type Field = 'principal' | 'rate' | 'lentAt' | 'linkedAccount' | 'months' | 'monthly' | 'note'
+type FieldErrors = Partial<Record<Field, string>>
+
+const errorStatus = (message: string | undefined) => (message ? { type: 'error' as const, message } : undefined)
+
+function TermsForm({
   initial,
   cashAccounts,
   onSubmit,
   loading,
-}: PeerLoanTermsDialogProps) {
-  const { t } = useTranslation()
+  onClose,
+}: Omit<PeerLoanTermsDialogProps, 'open' | 'onOpenChange'> & { onClose: () => void }) {
+  const { t, i18n } = useTranslation()
   const money = useMoney()
   const simulate = usePeerLoanSimulation()
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
+  // Figures as the member types them: "2,9" in French, never 2.9000000000000004.
+  const editable = (value: number | null | undefined) =>
+    value == null || !Number.isFinite(value) ? '' : editableAmount(Number(value.toFixed(6)), locale)
 
-  const [principal, setPrincipal] = useState('')
-  const [lentAt, setLentAt] = useState('')
-  const [expectedBack, setExpectedBack] = useState('')
-  const [ratePct, setRatePct] = useState('')
-  const [ratePeriod, setRatePeriod] = useState<PeerLoanRatePeriod>('ANNUAL')
-  const [months, setMonths] = useState('')
-  const [monthly, setMonthly] = useState('')
-  const [linkedAccountId, setLinkedAccountId] = useState('')
-  const [note, setNote] = useState('')
+  const initialPeriod = initial?.ratePeriod ?? 'ANNUAL'
+  const [principal, setPrincipal] = useState(() => editable(initial?.principal))
+  // The local calendar day: a loan typed late in the evening belongs to today, not to UTC's.
+  const [lentAt, setLentAt] = useState(initial?.lentAt ?? toLocalIsoDate())
+  const [expectedBack, setExpectedBack] = useState(initial?.expectedBack ?? '')
+  const [ratePeriod, setRatePeriod] = useState<PeerLoanRatePeriod>(initialPeriod)
+  // The rate is stored annual; shown as agreed, so a monthly rate reads monthly.
+  const [ratePct, setRatePct] = useState(() =>
+    initial?.annualRate == null
+      ? ''
+      : editable(initialPeriod === 'MONTHLY' ? initial.annualRate * 100 / 12 : initial.annualRate * 100))
+  const [months, setMonths] = useState(initial?.plannedMonths != null ? String(initial.plannedMonths) : '')
+  const [monthly, setMonthly] = useState(() => editable(initial?.plannedMonthlyAmount))
+  const [linkedAccountId, setLinkedAccountId] = useState(initial?.linkedAccountId != null ? String(initial.linkedAccountId) : '')
+  const [note, setNote] = useState(initial?.note ?? '')
   const [alreadyBooked, setAlreadyBooked] = useState(false)
   const [simulation, setSimulation] = useState<PeerLoanSimulationResponse | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [error, setError] = useState<string | null>(null)
   // Both plan fields usually hold a value (the calculator fills the other one), so the
   // field the member typed in last is what decides which direction the next run takes.
   const [lastEdited, setLastEdited] = useState<'months' | 'monthly' | null>(null)
-  const [wasOpen, setWasOpen] = useState(open)
 
-  // Seed the fields each time the dialog opens, during render (the pattern ConfirmDialog
-  // already uses). An effect would set state synchronously and cascade a second render.
-  if (open !== wasOpen) {
-    setWasOpen(open)
-    if (open) {
-      setPrincipal(text(initial?.principal))
-      setLentAt(initial?.lentAt ?? toLocalIsoDate())
-      setExpectedBack(initial?.expectedBack ?? '')
-      const period = initial?.ratePeriod ?? 'ANNUAL'
-      setRatePeriod(period)
-      // Round the displayed value: a stored 0.029 renders as 2.9, not 2.9000000000000004.
-      const pct = initial?.annualRate != null
-        ? (period === 'MONTHLY' ? initial.annualRate * 100 / 12 : initial.annualRate * 100)
-        : null
-      setRatePct(pct == null || !Number.isFinite(pct) ? '' : String(Number(pct.toFixed(6))))
-      setMonths(text(initial?.plannedMonths))
-      setMonthly(text(initial?.plannedMonthlyAmount))
-      setLinkedAccountId(text(initial?.linkedAccountId))
-      setNote(initial?.note ?? '')
-      setAlreadyBooked(false)
-      setSimulation(null)
-      setLastEdited(null)
-      setError(null)
-    }
-  }
+  const clearError = (field: Field) =>
+    setFieldErrors((errors) => (errors[field] ? { ...errors, [field]: undefined } : errors))
 
   const numberOrNull = (value: string): number | null => {
     const trimmed = value.trim()
@@ -107,254 +106,248 @@ export function PeerLoanTermsDialog({
     return Number.isFinite(parsed) ? parsed : null
   }
 
-  const selectedCashAccount = cashAccounts.find(
-    account => account.id === Number(linkedAccountId),
-  )
+  const selectedCashAccount = cashAccounts.find((account) => String(account.id) === linkedAccountId)
+  // A synced account's provider imports the outflow itself: Picsou writes nothing there anyway.
+  const syncedAccount = selectedCashAccount?.isManual === false
 
   /** The normalized annual fraction, whatever period the field is displayed in. */
-  const annualRateFromInput = (): number => {
+  const annualRate = (): number => {
     const pct = numberOrNull(ratePct) ?? 0
     // Round here too so the request reads cleanly, but the backend rounds again: a client
     // can always send a double, and the column stores six decimals.
-    return Number((((ratePeriod === 'MONTHLY' ? pct * 12 : pct) / 100)).toFixed(6))
+    return Number(((ratePeriod === 'MONTHLY' ? pct * 12 : pct) / 100).toFixed(6))
   }
 
-  /** The backend only rejects a negative rate; short-term loans may carry high ones. */
-  function validateRate(annualRate: number): boolean {    if (annualRate < 0) {
-      setError(t('peerLoan.validation.rateNegative'))
-      return false
+  /** What the principal and the rate say is wrong; both feed the calculator and the save. */
+  function checkAmounts(): FieldErrors {
+    const errors: FieldErrors = {}
+    const principalValue = numberOrNull(principal)
+    if (principalValue == null || principalValue <= 0) errors.principal = t('peerLoan.validation.principal')
+    // The backend only rejects a negative rate; short-term loans may carry high ones.
+    if (ratePct.trim() !== '' && (numberOrNull(ratePct) == null || annualRate() < 0)) {
+      errors.rate = t('peerLoan.validation.rateNegative')
     }
-    return true
+    return errors
   }
 
   /** Converts the visible value when the member switches period, so 6 %/yr reads 0.5 %/mo. */
   function handlePeriodChange(next: PeerLoanRatePeriod) {
     const value = numberOrNull(ratePct)
-    if (value != null) {
-      const converted = next === 'MONTHLY' ? value / 12 : value * 12
-      setRatePct(String(Number(converted.toFixed(6))))
-    }
+    if (value != null) setRatePct(editable(next === 'MONTHLY' ? value / 12 : value * 12))
     setRatePeriod(next)
   }
 
-  async function handleSimulate() {
-    setError(null)
-    const principalValue = numberOrNull(principal)
-    if (principalValue == null || principalValue <= 0) {
-      setError(t('peerLoan.validation.principal'))
-      return
-    }
-    const annualRate = annualRateFromInput()
-    if (!validateRate(annualRate)) {
-      return
-    }
+  /**
+   * Fills the plan field the member did not type, from the one they did. Returns the plan, or
+   * null with the reason on the fields or under the form.
+   */
+  async function runSimulation(): Promise<{ months: number; monthly: number } | null> {
+    const errors = checkAmounts()
     const monthCount = numberOrNull(months)
     const monthlyValue = numberOrNull(monthly)
     const hasMonths = monthCount != null && monthCount > 0
     const hasMonthly = monthlyValue != null && monthlyValue > 0
+    if (!hasMonths && !hasMonthly) errors.months = t('peerLoan.validation.plan')
+    setFieldErrors(errors)
+    if (Object.values(errors).some(Boolean)) return null
     // When the payment is the last field the member touched, it wins even though the
     // duration still carries the value filled by the previous run.
-    const usePayment = lastEdited === 'monthly'
-      ? hasMonthly
-      : !hasMonths && hasMonthly
+    const usePayment = lastEdited === 'monthly' ? hasMonthly : !hasMonths && hasMonthly
+    const principalValue = numberOrNull(principal)!
     try {
-      if (usePayment && monthlyValue != null) {
-        const result = await simulate.mutateAsync({
-          principal: principalValue, annualRate, monthlyPayment: monthlyValue,
-        })
-        setMonths(String(result.months))
-        setSimulation(result)
-      } else if (hasMonths && monthCount != null) {
-        const result = await simulate.mutateAsync({ principal: principalValue, annualRate, months: monthCount })
-        setMonthly(String(result.monthlyPayment))
-        setSimulation(result)
-      } else {
-        setError(t('peerLoan.validation.plan'))
-      }
+      const result = usePayment
+        ? await simulate.mutateAsync({ principal: principalValue, annualRate: annualRate(), monthlyPayment: monthlyValue! })
+        : await simulate.mutateAsync({ principal: principalValue, annualRate: annualRate(), months: monthCount! })
+      setMonths(String(result.months))
+      setMonthly(editable(result.monthlyPayment))
+      setSimulation(result)
+      return { months: result.months, monthly: result.monthlyPayment }
     } catch (err) {
       setError(extractErrorMessage(err, t('peerLoan.validation.simulation')))
+      return null
     }
+  }
+
+  async function handleSimulate() {
+    setError(null)
+    await runSimulation()
   }
 
   async function handleSubmit() {
     setError(null)
-    const principalValue = numberOrNull(principal)
-    if (principalValue == null || principalValue <= 0) {
-      setError(t('peerLoan.validation.principal'))
-      return
-    }
-    if (!lentAt) {
-      setError(t('peerLoan.validation.lentAt'))
-      return
-    }
-    const linkedValue = numberOrNull(linkedAccountId)
-    if (linkedValue == null) {
-      setError(t('peerLoan.validation.linkedAccount'))
-      return
-    }
-    const monthCount = numberOrNull(months)
-    const monthlyValue = numberOrNull(monthly)
+    const errors = checkAmounts()
+    if (!lentAt) errors.lentAt = t('peerLoan.validation.lentAt')
+    if (!linkedAccountId) errors.linkedAccount = t('peerLoan.validation.linkedAccount')
+    if (note.trim().length > NOTE_MAX) errors.note = t('peerLoan.validation.noteTooLong', { max: NOTE_MAX })
+    setFieldErrors(errors)
+    if (Object.values(errors).some(Boolean)) return
+
+    let monthCount = numberOrNull(months)
+    let monthlyValue = numberOrNull(monthly)
+    // A plan needs both figures. With one typed, the calculator supplies the other rather than
+    // sending the member back to press it.
     if ((monthCount == null) !== (monthlyValue == null)) {
-      setError(t('peerLoan.validation.plan'))
-      return
-    }
-    const annualRate = annualRateFromInput()
-    if (!validateRate(annualRate)) {
-      return
+      const plan = await runSimulation()
+      if (!plan) return
+      monthCount = plan.months
+      monthlyValue = plan.monthly
     }
     try {
       await onSubmit({
-        principal: principalValue,
+        principal: numberOrNull(principal)!,
         lentAt,
         expectedBack: expectedBack || null,
-        annualRate,
+        annualRate: annualRate(),
         ratePeriod,
         plannedMonthlyAmount: monthlyValue,
         plannedMonths: monthCount,
-        linkedAccountId: linkedValue,
+        linkedAccountId: Number(linkedAccountId),
         note: note.trim() || null,
         withCashLeg: !alreadyBooked,
       })
-      onOpenChange(false)
-    } catch {
-      // The parent shows the API error; the dialog stays open for a retry.
+      onClose()
+    } catch (err) {
+      setError(formatApiError(err, t))
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{initial?.configured ? t('peerLoan.editTerms') : t('peerLoan.configure')}</DialogTitle>
-        </DialogHeader>
+    <DialogForm
+      title={initial?.configured ? t('peerLoan.editTerms') : t('peerLoan.configure')}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      submitLabel={t('common.save')}
+      submitting={loading}
+      error={error}
+    >
+      {/* The money that left, then where from, then its cost: the order a member tells the loan in.
+          Two columns from 640 px, each row a pair, so the fields line up across. */}
+      <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+        <NumericField
+          label={t('peerLoan.fields.principal')}
+          value={principal}
+          onChange={(value) => { setPrincipal(value); clearError('principal') }}
+          status={errorStatus(fieldErrors.principal)}
+        />
+        <DateField
+          label={t('peerLoan.fields.lentAt')}
+          value={(lentAt || undefined) as ISODateString | undefined}
+          onChange={(value) => { setLentAt(value ?? ''); clearError('lentAt') }}
+          status={errorStatus(fieldErrors.lentAt)}
+          width="100%"
+        />
+      </div>
 
-        <div className="space-y-4">
-          <div className="grid items-end grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="peer-principal">{t('peerLoan.fields.principal')}</Label>
-              <NumericInput id="peer-principal" value={principal} onChange={(e) => setPrincipal(e.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="peer-rate">{t('peerLoan.fields.ratePct')}</Label>
-              <div className="flex items-center gap-2">
-                <NumericInput
-                  id="peer-rate"
-                  className="min-w-0 flex-1"
-                  value={ratePct}
-                  onChange={(e) => setRatePct(e.target.value)}
-                />
-                {/* SELECT_CONTROL_CLASS carries w-full, so the wrapper — not the
-                    select — is what holds the 7rem width. */}
-                <div className="w-28 shrink-0">
-                  <NativeSelect
-                    aria-label={t('peerLoan.fields.ratePeriod')}
-                    
-                    value={ratePeriod}
-                    onChange={(e) => handlePeriodChange(e.target.value as PeerLoanRatePeriod)}
-                  >
-                    <option value="ANNUAL">{t('peerLoan.ratePeriod.ANNUAL')}</option>
-                    <option value="MONTHLY">{t('peerLoan.ratePeriod.MONTHLY')}</option>
-                  </NativeSelect>
-                </div>
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="peer-lent-at">{t('peerLoan.fields.lentAt')}</Label>
-              <DateInput id="peer-lent-at" value={lentAt} onChange={setLentAt} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="peer-expected-back">{t('peerLoan.fields.expectedBack')}</Label>
-              <DateInput id="peer-expected-back" value={expectedBack} onChange={setExpectedBack} />
-            </div>
-          </div>
+      <Selector
+        label={t('peerLoan.fields.linkedAccount')}
+        placeholder={t('peerLoan.fields.selectLinkedAccount')}
+        description={t('peerLoan.termsHint.linkedAccount')}
+        options={cashAccounts.map((account) => ({ value: String(account.id), label: account.name }))}
+        value={linkedAccountId || undefined}
+        onChange={(value) => { setLinkedAccountId(value ?? ''); clearError('linkedAccount') }}
+        hasSearch={cashAccounts.length > 8}
+        searchPlaceholder={t('common.search')}
+        presentation="adaptive"
+        width="100%"
+        status={errorStatus(fieldErrors.linkedAccount)}
+      />
 
-          <div className="rounded-lg border p-3 space-y-3">
-            <p className="text-sm font-medium">{t('peerLoan.forecast.planTitle')}</p>
-            <div className="grid items-end grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="peer-months">{t('peerLoan.fields.plannedMonths')}</Label>
-                <NumericInput id="peer-months" value={months} onChange={(e) => {
-                  setMonths(e.target.value)
-                  setLastEdited('months')
-                }} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="peer-monthly">{t('peerLoan.fields.plannedMonthly')}</Label>
-                <NumericInput id="peer-monthly" value={monthly} onChange={(e) => {
-                  setMonthly(e.target.value)
-                  setLastEdited('monthly')
-                }} />
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" size="sm" variant="outline" onClick={handleSimulate} disabled={simulate.isPending}>
-                {simulate.isPending ? t('common.loading') : t('peerLoan.actions.simulate')}
-              </Button>
-              {simulation && (
-                <span className="text-xs text-muted-foreground">
-                  {t('peerLoan.forecast.simulationResult', {
-                    months: simulation.months,
-                    monthlyPayment: money.amount(simulation.monthlyPayment),
-                    interest: money.amount(simulation.totalInterest),
-                  })}
-                </span>
-              )}
-            </div>
-          </div>
+      {/* A first configuration on a manual account can double-count the outflow: the typed
+          balance may already include a loan recorded after the fact. The option shows before an
+          account is picked, so it is found; a synced account's provider owns the movement. */}
+      {!initial?.configured && (
+        <CheckboxInput
+          label={t('peerLoan.fields.outflowAlreadyBooked')}
+          description={syncedAccount
+            ? t('peerLoan.termsHint.syncedAccount')
+            : alreadyBooked ? t('peerLoan.termsHint.noCashLeg') : undefined}
+          value={alreadyBooked && !syncedAccount}
+          onChange={setAlreadyBooked}
+          isDisabled={syncedAccount}
+        />
+      )}
 
-          <div className="space-y-2">
-            <Label htmlFor="peer-linked">{t('peerLoan.fields.linkedAccount')}</Label>
-            <NativeSelect
-              id="peer-linked"
-              
-              value={linkedAccountId}
-              onChange={(e) => setLinkedAccountId(e.target.value)}
-            >
-              <option value="">{t('peerLoan.fields.selectLinkedAccount')}</option>
-              {cashAccounts.map(account => (
-                <option key={account.id} value={account.id}>{account.name}</option>
-              ))}
-            </NativeSelect>
-          </div>
+      <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+        <NumericField
+          label={t('peerLoan.fields.ratePct')}
+          value={ratePct}
+          onChange={(value) => { setRatePct(value); clearError('rate') }}
+          isOptional
+          status={errorStatus(fieldErrors.rate)}
+        />
+        {/* A visible label, as the rate beside it has: the control alone names itself to screen
+            readers only, and would sit a label's height above the field it pairs with. */}
+        <Field label={t('peerLoan.fields.ratePeriod')} inputID="peer-rate-period" labelID="peer-rate-period-label" isGroupLabel>
+          <SegmentedControl
+            id="peer-rate-period"
+            label={t('peerLoan.fields.ratePeriod')}
+            value={ratePeriod}
+            onChange={(value) => handlePeriodChange(value as PeerLoanRatePeriod)}
+            layout="fill"
+          >
+            <SegmentedControlItem value="ANNUAL" label={t('peerLoan.ratePeriod.ANNUAL')} />
+            <SegmentedControlItem value="MONTHLY" label={t('peerLoan.ratePeriod.MONTHLY')} />
+          </SegmentedControl>
+        </Field>
+        <DateField
+          label={t('peerLoan.fields.expectedBack')}
+          value={(expectedBack || undefined) as ISODateString | undefined}
+          onChange={(value) => setExpectedBack(value ?? '')}
+          isOptional
+          width="100%"
+        />
+        <TextInput
+          label={t('peerLoan.fields.note')}
+          value={note}
+          onChange={(value) => { setNote(value); clearError('note') }}
+          isOptional
+          autoComplete="off"
+          status={errorStatus(fieldErrors.note)}
+        />
+      </div>
 
-          {/* A first configuration on a manual account can double-count the outflow:
-              the typed balance may already include a loan recorded after the fact. The
-              option is visible before an account is picked, so it is discoverable. */}
-          {!initial?.configured && (
-            <div className="space-y-2 rounded-lg border border-border/60 p-3">
-              <label className="flex cursor-pointer items-center gap-2 text-sm">
-                <Checkbox
-                  checked={alreadyBooked}
-                  disabled={selectedCashAccount?.isManual === false}
-                  onCheckedChange={(checked) => setAlreadyBooked(checked === true)}
-                />
-                {t('peerLoan.fields.outflowAlreadyBooked')}
-              </label>
-              {selectedCashAccount?.isManual === false ? (
-                <p className="text-sm text-muted-foreground">{t('peerLoan.termsHint.syncedAccount')}</p>
-              ) : alreadyBooked ? (
-                <p className="text-sm text-muted-foreground">{t('peerLoan.termsHint.noCashLeg')}</p>
-              ) : null}
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <Label htmlFor="peer-note">{t('peerLoan.fields.note')}</Label>
-            <Input id="peer-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} />
-          </div>
-
-          {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+      <section className="flex flex-col gap-3" aria-labelledby="peer-loan-plan">
+        <div className="flex flex-col gap-1">
+          <Heading level={3} id="peer-loan-plan">{t('peerLoan.forecast.planTitle')}</Heading>
+          <Text type="supporting" color="secondary">{t('peerLoan.forecast.planHint')}</Text>
         </div>
-
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
-            {t('common.cancel')}
-          </Button>
-          <Button onClick={handleSubmit} disabled={loading}>
-            {t('common.save')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+          <NumericField
+            label={t('peerLoan.fields.plannedMonths')}
+            inputMode="numeric"
+            value={months}
+            onChange={(value) => { setMonths(value); setLastEdited('months'); clearError('months') }}
+            isOptional
+            status={errorStatus(fieldErrors.months)}
+          />
+          <NumericField
+            label={t('peerLoan.fields.plannedMonthly')}
+            value={monthly}
+            onChange={(value) => { setMonthly(value); setLastEdited('monthly'); clearError('months') }}
+            isOptional
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Button
+            label={t('peerLoan.actions.simulate')}
+            variant="secondary"
+            size="sm"
+            onClick={() => void handleSimulate()}
+            isLoading={simulate.isPending}
+            className="picsou-touch-hit"
+          />
+          {simulation && (
+            // Announced: the fields it filled change under the member's eyes.
+            <Text type="supporting" color="secondary" role="status">
+              {t('peerLoan.forecast.simulationResult', {
+                months: simulation.months,
+                monthlyPayment: money.amount(simulation.monthlyPayment),
+                interest: money.amount(simulation.totalInterest),
+              })}
+            </Text>
+          )}
+        </div>
+      </section>
+    </DialogForm>
   )
 }

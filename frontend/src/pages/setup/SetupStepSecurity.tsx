@@ -1,165 +1,147 @@
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
-import { useForm, useFieldArray, Controller, useWatch } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
-import { PlusCircle, X } from '@phosphor-icons/react'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Switch } from '@astryxdesign/core/Switch'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { Plus, X } from '@phosphor-icons/react'
 import { formatApiError } from '@/lib/errors'
-import { setupSecuritySchema, type SetupSecurityFormValues } from '@/features/setup/schemas'
+import { isPlainHttpRemote } from '@/features/accessKeys/transport'
+import { toOrigin } from '@/features/admin/origin'
 import { useSubmitSecurity } from '@/features/setup/hooks'
+import { SetupHeader } from './components/SetupHeader'
 
 /**
- * Step 2 — security. Pre-populated from the browser's current origin so
- * the typical user doesn't have to edit a thing. We derive
- * {@code secureCookies} from {@code location.protocol === 'https:'} — if
- * the wizard is loaded on http, cookies with the Secure flag silently
- * fail to round-trip, so defaulting to false there saves a debug session.
+ * Step 2, security: the addresses Picsou answers a signed-in browser from, and whether the
+ * session cookie is kept to HTTPS. Filled from the address the wizard is open at, so most people
+ * only press Continue. The cookie switch starts on only over HTTPS: over plain HTTP a Secure
+ * cookie never comes back, and the next sign-in would fail. The same two settings live in
+ * Administration afterwards, written the same way.
  */
 export function SetupStepSecurity() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const submit = useSubmitSecurity()
+  const originsId = useId()
+  const secureHintId = useId()
 
-  const defaultOrigin = typeof window !== 'undefined' ? window.location.origin : ''
-  const defaultSecure = typeof window !== 'undefined' && window.location.protocol === 'https:'
+  const [origins, setOrigins] = useState(() => [typeof window !== 'undefined' ? window.location.origin : ''])
+  const [secureCookies, setSecureCookies] = useState(
+    () => typeof window !== 'undefined' && window.location.protocol === 'https:',
+  )
+  // Set by a press of Continue: the addresses then say under themselves what is wrong.
+  const [submitted, setSubmitted] = useState(false)
 
-  const { register, handleSubmit, control, formState } = useForm<SetupSecurityFormValues>({
-    resolver: zodResolver(setupSecuritySchema),
-    defaultValues: {
-      allowedOrigins: defaultOrigin ? [defaultOrigin] : [''],
-      secureCookies: defaultSecure,
-    },
-    mode: 'onBlur',
-  })
+  const filled = origins.filter((o) => o.trim().length > 0)
+  const normalized = filled.map(toOrigin)
+  const valid = filled.length > 0 && normalized.every((o) => o !== null)
+  const originError = (value: string) =>
+    submitted && value.trim().length > 0 && toOrigin(value) === null ? t('setup.security.originFormat') : undefined
 
-  const { fields, append, remove } = useFieldArray({
-    control,
-    name: 'allowedOrigins' as never,
-  })
-  const allowedOrigins = useWatch({ control, name: 'allowedOrigins' })
-
-  const onSubmit = handleSubmit(async (values) => {
-    await submit.mutateAsync({
-      allowedOrigins: values.allowedOrigins.filter((o) => o.trim().length > 0),
-      secureCookies: values.secureCookies,
-    })
-    navigate('/setup/integrations')
-  })
+  function onSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    setSubmitted(true)
+    if (!valid) {
+      // The focus goes to the first field that says what is wrong, once it has rendered.
+      const form = event.currentTarget as HTMLFormElement
+      requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+      return
+    }
+    if (submit.isPending) return
+    submit.mutate(
+      { allowedOrigins: [...new Set(normalized as string[])], secureCookies },
+      { onSuccess: () => navigate('/setup/integrations') },
+    )
+  }
 
   return (
-    <div className="space-y-8">
-      <div className="text-center space-y-2">
-        <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight">
-          {t('setup.security.title')}
-        </h1>
-        <p className="mx-auto max-w-md text-sm text-muted-foreground">
-          {t('setup.security.subtitle')}
-        </p>
-      </div>
+    <div className="mx-auto flex w-full max-w-md flex-col gap-8">
+      <SetupHeader title={t('setup.security.title')}>{t('setup.security.subtitle')}</SetupHeader>
 
-      <form onSubmit={onSubmit} className="mx-auto w-full max-w-2xl space-y-5" noValidate>
-        <div className="space-y-2">
-          <Label className="text-sm font-semibold">{t('setup.security.originsLabel')}</Label>
-          <p className="text-sm text-muted-foreground">
-            {t('setup.security.originsHint')}
-          </p>
-          <div className="space-y-3">
-            {fields.map((field, idx) => {
-              const originError = formState.errors.allowedOrigins?.[idx]
-              const originMessage = typeof originError?.message === 'string' ? originError.message : undefined
-              const originHasInput = (allowedOrigins?.[idx] ?? '').trim().length > 0
-              const showOriginError = (originHasInput || formState.submitCount > 0) && !!originMessage
-
-              return (
-                <div key={field.id} className="space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    <Input
-                      placeholder="https://example.com"
-                      aria-invalid={showOriginError}
-                      aria-describedby={showOriginError ? `origin-error-${idx}` : undefined}
-                      className="rounded-lg"
-                      {...register(`allowedOrigins.${idx}` as const)}
-                    />
-                    {fields.length > 1 && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => remove(idx)}
-                        aria-label={t('setup.security.originRemove')}
-                        className="size-10 rounded-lg"
-                      >
-                        <X className="size-4" />
-                      </Button>
-                    )}
-                  </div>
-                  {showOriginError && (
-                    <p id={`origin-error-${idx}`} className="text-sm text-destructive">
-                      {t(originMessage)}
-                    </p>
-                  )}
-                </div>
-              )
-            })}
+      <form onSubmit={onSubmit} className="flex flex-col gap-6" noValidate>
+        <div role="group" aria-labelledby={originsId} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <Text id={originsId} weight="medium">{t('setup.security.originsLabel')}</Text>
+            <Text type="supporting" color="secondary">{t('setup.security.originsHint')}</Text>
           </div>
-          {typeof formState.errors.allowedOrigins?.message === 'string' && formState.submitCount > 0 && (
-            <p className="text-sm text-destructive">
-              {t(formState.errors.allowedOrigins.message)}
-            </p>
+          {origins.map((origin, index) => {
+            const error = originError(origin)
+            return (
+              <div key={index} className="flex items-start gap-1">
+                <div className="min-w-0 flex-1">
+                  <TextInput
+                    label={t('setup.security.originLabel', { index: index + 1 })}
+                    isLabelHidden
+                    placeholder="https://picsou.example.com"
+                    value={origin}
+                    onChange={(value) => setOrigins((prev) => prev.map((item, i) => (i === index ? value : item)))}
+                    status={error ? { type: 'error', message: error } : undefined}
+                    width="100%"
+                    inputMode="url"
+                    autoCapitalize="none"
+                    hasAutoCorrect={false}
+                    hasSpellCheck={false}
+                  />
+                </div>
+                {origins.length > 1 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    isIconOnly
+                    icon={<Icon icon={X} />}
+                    label={t('setup.security.originRemove', { index: index + 1 })}
+                    onClick={() => setOrigins((prev) => prev.filter((_, i) => i !== index))}
+                  />
+                )}
+              </div>
+            )
+          })}
+          {submitted && filled.length === 0 && (
+            <Text role="alert" type="supporting" color="inherit" className="text-destructive">
+              {t('setup.security.originRequired')}
+            </Text>
           )}
-          <div className="pt-1">
+          <div>
             <Button
               type="button"
-              variant="outline"
-              onClick={() => append('')}
-              className="rounded-lg px-4"
-            >
-              <PlusCircle className="size-4" />
-              {t('setup.security.originAdd')}
-            </Button>
+              variant="secondary"
+              size="sm"
+              icon={<Icon icon={Plus} />}
+              label={t('setup.security.originAdd')}
+              onClick={() => setOrigins((prev) => [...prev, ''])}
+            />
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-4 rounded-xl border border-border/60 p-4">
-          <div className="space-y-1">
-            <Label htmlFor="setup-secure-cookies" className="text-sm font-semibold">
-              {t('setup.security.secureCookiesLabel')}
-            </Label>
-            <p className="text-sm text-muted-foreground">
-              {t('setup.security.secureCookiesHint')}
-            </p>
+        <div className="flex items-start justify-between gap-4 border-t border-border pt-5">
+          <div className="flex min-w-0 flex-col gap-1">
+            <Text weight="medium">{t('setup.security.secureCookiesLabel')}</Text>
+            <Text id={secureHintId} type="supporting" color="secondary">{t('setup.security.secureCookiesHint')}</Text>
           </div>
-          <Controller
-            control={control}
-            name="secureCookies"
-            render={({ field }) => (
-              <Switch
-                id="setup-secure-cookies"
-                checked={field.value}
-                onCheckedChange={field.onChange}
-              />
-            )}
+          <Switch
+            label={t('setup.security.secureCookiesLabel')}
+            isLabelHidden
+            aria-describedby={secureHintId}
+            value={secureCookies}
+            onChange={setSecureCookies}
           />
         </div>
-
-        {submit.error && (
-          <p role="alert" className="text-sm text-destructive">
-            {formatApiError(submit.error, t, 'setup.security.submitError')}
-          </p>
+        {secureCookies && isPlainHttpRemote(window.location) && (
+          <Banner
+            status="warning"
+            title={t('admin.security.secureCookiesHttpWarning')}
+            description={t('admin.security.secureCookiesHttpWarningDetail')}
+          />
         )}
 
-        <div className="pt-2">
-          <Button
-            type="submit"
-            disabled={submit.isPending}
-            className="w-full rounded-lg"
-          >
-            {submit.isPending ? t('setup.security.saving') : t('setup.security.cta')}
-          </Button>
-        </div>
+        {submit.error && (
+          <Banner role="alert" status="error" title={formatApiError(submit.error, t, 'setup.security.submitError')} />
+        )}
+
+        <Button type="submit" label={t('setup.security.cta')} variant="primary" isLoading={submit.isPending} className="w-full" />
       </form>
     </div>
   )
