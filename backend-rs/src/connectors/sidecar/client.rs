@@ -67,6 +67,23 @@ pub struct SidecarHttp {
     native_configured: bool,
 }
 
+/// The client every sidecar call goes through. Redirects are refused: each request carries the
+/// sidecar key, and some carry a bank login, so a sidecar answering 307 or 308 must not make Picsou
+/// resend them to another origin.
+fn sidecar_client() -> reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .user_agent(concat!("picsou/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("the sidecar HTTP client builds")
+        })
+        .clone()
+}
+
 impl SidecarHttp {
     /// `service` is the compose service name the URL is configured under, `sidecar_name` the
     /// label error messages use.
@@ -79,7 +96,7 @@ impl SidecarHttp {
             None
         };
         Self {
-            http: state.http.clone(),
+            http: sidecar_client(),
             base,
             key: state.connectors.api_key().map(str::to_owned),
             sidecar_name,

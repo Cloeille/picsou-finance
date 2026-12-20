@@ -1106,6 +1106,34 @@ async fn a_relogin_that_cannot_start_keeps_the_login() {
 }
 
 #[tokio::test]
+async fn a_sidecar_redirect_never_carries_the_login_or_the_key_elsewhere() {
+    let sidecar = MockServer::start().await;
+    let elsewhere = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    Mock::given(method("POST"))
+        .and(path("/remote/relogin"))
+        .respond_with(
+            ResponseTemplate::new(307)
+                .insert_header("location", format!("{}/collect", elsewhere.uri())),
+        )
+        .mount(&sidecar)
+        .await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+
+    let after = sync_expired(&app, &client, member_id, true).await;
+
+    assert_eq!(after["lastSyncError"], "SESSION_EXPIRED", "{after}");
+    assert!(stored(&app, member_id).await.is_some());
+    let leaked = elsewhere.received_requests().await.expect("requests");
+    assert!(
+        leaked.is_empty(),
+        "{} requests followed the redirect",
+        leaked.len()
+    );
+}
+
+#[tokio::test]
 async fn without_a_stored_login_the_sidecar_is_never_asked_to_relogin() {
     let sidecar = MockServer::start().await;
     expiring_accounts(&sidecar).await;
