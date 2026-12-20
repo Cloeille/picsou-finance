@@ -83,6 +83,10 @@ That left the stored figure on screen as soon as Edit opened, in every edit form
   like any figure on screen.
 - **The mask is display only.** The form keeps the real text, so a save that leaves the field
   untouched sends the stored amount.
+- **No layout of its own.** With amounts shown, the field sits in its form exactly as a bare
+  `NumericField` would. With amounts hidden, the eye takes room beside the box; in a form whose
+  labels sit beside their boxes (month-end balances), the label keeps its column and the eye
+  joins the box in the second one.
 
 Covered: envelope limit, recurring payment amount, transaction (quantity, fees, cash amount, live
 total), account balance and loan figures (not the rate), month-end balances, holding quantity
