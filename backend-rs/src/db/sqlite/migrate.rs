@@ -52,6 +52,9 @@ const V19_BRICKS_SIDECAR_SESSION: &str = include_str!("migrations/V19__bricks_si
 
 const V20_CROWDFUNDING_LOAN: &str = include_str!("migrations/V20__crowdfunding_loan.sql");
 
+const V21_IBKR_CASH_HISTORY_BACKFILL: &str =
+    include_str!("migrations/V21__ibkr_cash_history_backfill.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -255,6 +258,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "crowdfunding loan",
             sql: V20_CROWDFUNDING_LOAN,
             checksum: sha256_checksum(V20_CROWDFUNDING_LOAN),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "21",
+            description: "ibkr cash history backfill",
+            sql: V21_IBKR_CASH_HISTORY_BACKFILL,
+            checksum: sha256_checksum(V21_IBKR_CASH_HISTORY_BACKFILL),
             mode: MigrationMode::Transactional,
         },
     ]

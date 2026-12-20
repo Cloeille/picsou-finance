@@ -137,7 +137,7 @@ sync, and sold lines stay visible.
   the holes of the balance history, up to the day the trades were fetched through (never a later
   day, which could miss its trades), anchored on today's holdings, on every import (not only when the ledger changed, so a failed rebuild
   or a price that arrived since is retried), in a savepoint; a failed reconstruction is rolled
-  back and logged. It only fills holes: a trade cancelled after its days were drawn
+  back and logged. It only fills holes (the cash of a day, below, aside): a trade cancelled after its days were drawn
   leaves them as they are, and a trade keeps the ticker it resolved to at import (an OpenFIGI
   outage then falls back to the IBKR symbol). A day where a held line has no price (a delisted
   or acquired stock) is skipped. Shares transferred in from another broker have no trade, so
@@ -157,8 +157,19 @@ sync, and sold lines stay visible.
   differences on foreign-currency cash included, so nothing is walked back from cash movements
   (those leave 1 to 2% unexplained a year on a real account). A summary covering several days
   (the section without "Breakout by Day") gives one figure for the whole range and is left out,
-  with a warning: the history then values the securities only. A day without any security priced
-  is not drawn, cash or not.
+  with a warning: the history then values the securities only. Days drawn before their cash was
+  stored (a history imported before V174, or one whose query gained "Breakout by Day" later,
+  reconnected or not) get it once a day of cash is stored, the proof the query breaks it out by day:
+  the history is asked once more from the account's opening (`ibkr_trade_history.cash_from_opening`;
+  a first import without cash does not count) and the days are drawn again with it, once
+  (`cash_drawn`): replayed from the sync's holdings, as a price alias rebuild is, written up to the
+  day the trades were fetched through, and only over the rows a reconstruction wrote. A sync's point
+  of its day and MANUAL rows stay, and a day the replay cannot draw (its price gone) keeps its row,
+  with a warning; it is done once, whatever it could draw. An account whose first import came after
+  V169 is asked and drawn once more for nothing, as the stored rows do not say whether its cash
+  reaches its opening. A first import draws its days with the cash it stores. An account without
+  `dateOpened` cannot be asked again (a warning says so, at each sync). A day without any security
+  priced is not drawn, cash or not.
 - **Date format.** Keep the Flex Query's default `yyyyMMdd` (or `yyyy-MM-dd`); the day-first
   and month-first formats are ambiguous and the trade is skipped.
 - **Validated against a live account (2026-12-03),** on a copy of a real database: three and a

@@ -94,31 +94,67 @@ pub async fn still_owned<'e>(db: impl DbExec<'e>, id: i64, generation: i32) -> s
     Ok(result.rows_affected() > 0)
 }
 
-/// The last day the account's trade history was fetched through, None before its first import.
-pub async fn trades_fetched_through<'e>(
-    db: impl DbExec<'e>,
-    account_id: i64,
-) -> sqlx::Result<Option<NaiveDate>> {
-    db::query_scalar("SELECT fetched_through FROM ibkr_trade_history WHERE account_id = $1")
-        .bind(account_id)
-        .fetch_optional(db)
-        .await
+/// The account's trade-history progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TradeProgress {
+    /// The last day the trade history was fetched through.
+    pub fetched_through: NaiveDate,
+    /// Whether it was fetched from the account's opening since the day-by-day cash is stored: an
+    /// import made before then has its cash only from its first sync after it.
+    pub cash_from_opening: bool,
+    /// Whether the days drawn before that cash was stored were drawn again with it.
+    pub cash_drawn: bool,
 }
 
-/// Records that the account's trade history was fetched through `date`.
+/// The account's trade-history progress, None before its first import.
+pub async fn trade_progress<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<Option<TradeProgress>> {
+    let row: Option<(NaiveDate, bool, bool)> = db::query_as(
+        "SELECT fetched_through, cash_from_opening, cash_drawn FROM ibkr_trade_history \
+         WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(
+        |(fetched_through, cash_from_opening, cash_drawn)| TradeProgress {
+            fetched_through,
+            cash_from_opening,
+            cash_drawn,
+        },
+    ))
+}
+
+/// Records the account's trade-history progress.
 pub async fn mark_trades_fetched<'e>(
     db: impl DbExec<'e>,
     account_id: i64,
-    date: NaiveDate,
+    progress: TradeProgress,
 ) -> sqlx::Result<()> {
     db::query(
-        "INSERT INTO ibkr_trade_history (account_id, fetched_through) VALUES ($1, $2) \
-         ON CONFLICT (account_id) DO UPDATE SET fetched_through = EXCLUDED.fetched_through",
+        "INSERT INTO ibkr_trade_history (account_id, fetched_through, cash_from_opening, \
+         cash_drawn) VALUES ($1, $2, $3, $4) ON CONFLICT (account_id) DO UPDATE SET \
+         fetched_through = EXCLUDED.fetched_through, \
+         cash_from_opening = EXCLUDED.cash_from_opening, cash_drawn = EXCLUDED.cash_drawn",
     )
     .bind(account_id)
-    .bind(date)
+    .bind(progress.fetched_through)
+    .bind(progress.cash_from_opening)
+    .bind(progress.cash_drawn)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Records that the account's days were drawn again with the cash fetched from its opening.
+pub async fn mark_cash_drawn<'e>(db: impl DbExec<'e>, account_id: i64) -> sqlx::Result<()> {
+    db::query("UPDATE ibkr_trade_history SET cash_drawn = $1 WHERE account_id = $2")
+        .bind(true)
+        .bind(account_id)
+        .execute(db)
+        .await?;
     Ok(())
 }
 
@@ -160,24 +196,43 @@ pub async fn delete_by_member<'e>(db: impl DbExec<'e>, member_id: i64) -> sqlx::
 }
 
 /// Records each day's cash of an IBKR account (base currency), replacing a day already stored:
-/// a later statement of the same day is the more recent figure.
+/// a later statement of the same day is the more recent figure. In chunks: an import from the
+/// opening brings years of days.
 pub async fn record_cash_days(
     conn: &mut DbHandle<'_>,
     account_id: i64,
     days: &[(NaiveDate, Decimal)],
 ) -> sqlx::Result<()> {
-    for (date, cash) in days {
-        db::query(
-            "INSERT INTO ibkr_cash_history (account_id, date, cash_eur) VALUES ($1, $2, $3) \
-             ON CONFLICT (account_id, date) DO UPDATE SET cash_eur = EXCLUDED.cash_eur",
-        )
-        .bind(account_id)
-        .bind(*date)
-        .bind(*cash)
-        .execute(&mut *conn)
-        .await?;
+    // One row per day (the last figure given), or PostgreSQL refuses a statement that updates
+    // the same row twice. 3 binds a row: well under SQLite's 999.
+    let by_day: BTreeMap<NaiveDate, Decimal> = days.iter().copied().collect();
+    let rows: Vec<(NaiveDate, Decimal)> = by_day.into_iter().collect();
+    for chunk in rows.chunks(200) {
+        let values = (0..chunk.len())
+            .map(|i| format!("(${}, ${}, ${})", 3 * i + 1, 3 * i + 2, 3 * i + 3))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "INSERT INTO ibkr_cash_history (account_id, date, cash_eur) VALUES {values} \
+             ON CONFLICT (account_id, date) DO UPDATE SET cash_eur = EXCLUDED.cash_eur"
+        );
+        let mut query = db::query(&sql);
+        for (date, cash) in chunk {
+            query = query.bind(account_id).bind(*date).bind(*cash);
+        }
+        query.execute(&mut *conn).await?;
     }
     Ok(())
+}
+
+/// Whether any day's cash of the account is stored: its query breaks the Cash Report out by day.
+pub async fn has_cash_days<'e>(db: impl DbExec<'e>, account_id: i64) -> sqlx::Result<bool> {
+    let found: Option<i64> =
+        db::query_scalar("SELECT account_id FROM ibkr_cash_history WHERE account_id = $1 LIMIT 1")
+            .bind(account_id)
+            .fetch_optional(db)
+            .await?;
+    Ok(found.is_some())
 }
 
 /// Every stored day's cash of an IBKR account, by date.
