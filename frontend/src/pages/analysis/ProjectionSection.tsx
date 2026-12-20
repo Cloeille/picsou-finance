@@ -322,7 +322,9 @@ export function ProjectionSection() {
           </FactTable>
 
           {/* With nothing paid in each month, what to do about it, under the line that says so. */}
-          {data.monthlyInflowEur <= 0 && (idlePlanNote ?? <Text>{createPlanLink}</Text>)}
+          {/* No link at all when a detected inflow is offered instead: an empty line would still
+              take a gap. */}
+          {data.monthlyInflowEur <= 0 && (idlePlanNote ?? (createPlanLink && <Text>{createPlanLink}</Text>))}
 
           {detectedBanner}
         </div>
