@@ -127,8 +127,9 @@ integration-backend:
 
 test-frontend: lint-frontend unit-frontend
 
+# theme:check fails when the compiled Astryx theme (src/astryx/picsou.*) is older than its source.
 lint-frontend: | frontend/node_modules
-	cd frontend && bun run lint --max-warnings=0 && bun run typecheck
+	cd frontend && bun run lint --max-warnings=0 && bun run typecheck && bun run theme:check
 
 # CI runs one shard per job and checks the JSON reports together cover every test file.
 unit-frontend: | frontend/node_modules

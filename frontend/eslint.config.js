@@ -6,7 +6,8 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  // The compiled Astryx theme (`bun run theme` writes it from src/astryx/theme.ts).
+  globalIgnores(['dist', 'src/astryx/picsou.*', 'src/astryx/picsou.modules']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

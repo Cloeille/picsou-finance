@@ -1,160 +1,287 @@
 import { useMemo, useState } from 'react'
-import { TrendDown, TrendUp } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
+import type { TFunction } from 'i18next'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { CardHeader } from '@/components/shared/CardHeader'
 import { ErrorState } from '@/components/shared/ErrorState'
-import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { useAllocationTargets, useProjection } from '@/features/analysis/hooks'
+import { useDashboard } from '@/features/dashboard/hooks'
 import { useGoals } from '@/features/goals/hooks'
-import { cn, formatPercent, localeFromLanguage, toDate, toLocalIsoDate } from '@/lib/utils'
+import { useMoney } from '@/hooks/use-money'
 import { signedAmountClass } from '@/lib/money'
+import { formatPercent, localeFromLanguage, toDate, toLocalIsoDate } from '@/lib/utils'
 import type { WealthPyramid } from '@/types/api'
 import {
   EMPTY_DRAFT,
+  MAX_MONTHS,
   PRESETS,
+  PRESET_GROUPS,
+  SHOCK_CLASSES,
   parseDraft,
   simulate,
-  type AccountImpact,
   type Assumptions,
   type CustomDraft,
+  type GoalImpact,
+  type Scenario,
   type SimulationResult,
 } from './simulation'
 import { CustomScenarioForm } from './CustomScenarioForm'
 
 const CUSTOM = 'custom'
 
-/** Cents, so a difference smaller than what the amounts show never colours a figure. */
-function changeEur(before: number, after: number): number {
-  return Math.round((after - before) * 100) / 100
+type DetailView = 'class' | 'account'
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100
 }
 
-function Row({ label, before, after }: { label: string; before: number; after: number }) {
-  // Only the lines the scenario moves take a colour: the rest stay in ink.
-  const changed = signedAmountClass(changeEur(before, after))
+/**
+ * A shock as the member would say it: "−20 %", and "−12,5 %" only when the decimal says something.
+ * The inflation preset's −16,04 % reads "−16 %", the precision of a 6 % assumption.
+ */
+function shockPercent(value: number): string {
+  const tenths = Math.round(value * 10) / 10
+  return formatPercent(tenths, { fractionDigits: Number.isInteger(tenths) ? 0 : 1, signed: true })
+}
+
+/** What a scenario does, in words: "actions et ETF −50 %, immobilier −15 % et crypto −70 %". */
+function describeShocks(scenario: Scenario, t: TFunction, locale: string): string | null {
+  const parts = [
+    ...SHOCK_CLASSES.filter((cls) => (scenario.shocks[cls] ?? 0) !== 0).map((cls) =>
+      t(`analysis.simulation.shockPart.${cls}`, { percent: shockPercent(scenario.shocks[cls] ?? 0) }),
+    ),
+    ...(scenario.incomeLossMonths > 0
+      ? [t('analysis.simulation.shockPart.incomeLoss', { count: scenario.incomeLossMonths })]
+      : []),
+  ]
+  return parts.length === 0 ? null : new Intl.ListFormat(locale, { type: 'conjunction' }).format(parts)
+}
+
+function capitalized(text: string, locale: string): string {
+  return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1)
+}
+
+/** "15 mois", "2 ans", "2 ans et 3 mois": past a year, a count of months is hard to picture. */
+function duration(months: number, t: TFunction): string {
+  if (months < 12) return t('analysis.simulation.duration.months', { count: months })
+  const years = t('analysis.simulation.duration.years', { count: Math.floor(months / 12) })
+  const rest = months % 12
+  return rest === 0
+    ? years
+    : t('analysis.simulation.duration.both', {
+        years,
+        months: t('analysis.simulation.duration.months', { count: rest }),
+      })
+}
+
+interface ImpactRow {
+  key: string
+  label: string
+  beforeEur: number
+  afterEur: number
+}
+
+/**
+ * Today and after the shock, side by side. On a phone the "today" column folds under each name,
+ * so the figure the scenario changes keeps its place without a sideways scroll. Only the change
+ * takes a colour, through the same helper as every other gain or loss; a debt that does not move
+ * stays in ink.
+ */
+function ImpactTable({ rows, nameHeader }: { rows: ImpactRow[]; nameHeader: string }) {
+  const { t } = useTranslation()
+  const money = useMoney()
+  const whole = (v: number) => money.amount(v, undefined, { maximumFractionDigits: 0 })
+
   return (
-    <div className="flex items-baseline justify-between gap-3 py-2 text-sm">
-      <span className="min-w-0 truncate text-foreground">{label}</span>
-      <span className="flex shrink-0 items-baseline gap-2 tabular-nums">
-        <CurrencyDisplay value={before} className="text-xs" />
-        <span aria-hidden="true">›</span>
-        <CurrencyDisplay value={after} className={cn('font-semibold', changed || 'text-foreground')} />
-      </span>
+    <table className="w-full border-collapse">
+      <thead>
+        <tr>
+          <th scope="col" className="pb-2 text-left font-normal">
+            <Text type="supporting" color="secondary">{nameHeader}</Text>
+          </th>
+          <th scope="col" className="hidden whitespace-nowrap pb-2 pl-2 text-right font-normal sm:table-cell">
+            <Text type="supporting" color="secondary">{t('analysis.simulation.table.today')}</Text>
+          </th>
+          <th scope="col" className="whitespace-nowrap pb-2 pl-2 text-right font-normal">
+            <Text type="supporting" color="secondary">{t('analysis.simulation.table.after')}</Text>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => {
+          // In whole euros, as shown: a change of a few cents would print as "−0 €". A row that
+          // starts at zero (the expenses paid without income) would only repeat its own value.
+          const change = row.beforeEur === 0 ? 0 : Math.round(row.afterEur - row.beforeEur)
+          return (
+            <tr key={row.key} className="border-t border-border">
+              <th scope="row" className="py-2 pr-2 text-left align-top font-normal">
+                <span className="flex flex-col">
+                  <Text>{row.label}</Text>
+                  <Text type="supporting" color="secondary" hasTabularNumbers className="sm:hidden">
+                    {t('analysis.simulation.table.todayValue', { value: whole(row.beforeEur) })}
+                  </Text>
+                </span>
+              </th>
+              <td className="hidden py-2 pl-2 text-right align-top sm:table-cell">
+                <Text color="secondary" hasTabularNumbers>{whole(row.beforeEur)}</Text>
+              </td>
+              <td className="py-2 pl-2 text-right align-top">
+                <span className="flex flex-col items-end">
+                  <Text weight="medium" hasTabularNumbers>{whole(row.afterEur)}</Text>
+                  {change !== 0 && (
+                    <Text type="supporting" hasTabularNumbers>
+                      <span className={signedAmountClass(change)}>
+                        {change > 0 ? '+' : ''}
+                        {whole(change)}
+                      </span>
+                    </Text>
+                  )}
+                </span>
+              </td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+}
+
+/** One sentence per goal: when it was due, when it would be, and what that means for a reached one. */
+function goalSentence(goal: GoalImpact, t: TFunction, month: (ym: string) => string): string {
+  const years = MAX_MONTHS / 12
+  if (goal.reached) {
+    if (goal.afterMonth == null) return t('analysis.simulation.goalStatus.reachedLost', { years })
+    return goal.slipMonths === 0
+      ? t('analysis.simulation.goalStatus.reachedKept')
+      : t('analysis.simulation.goalStatus.reachedAgain', { after: month(goal.afterMonth) })
+  }
+  if (goal.beforeMonth == null) return t('analysis.simulation.goalStatus.noDate')
+  if (goal.afterMonth == null) {
+    return t('analysis.simulation.goalStatus.lost', { before: month(goal.beforeMonth), years })
+  }
+  return goal.slipMonths === 0
+    ? t('analysis.simulation.goalStatus.same', { month: month(goal.beforeMonth) })
+    : t('analysis.simulation.goalStatus.slipped', { before: month(goal.beforeMonth), after: month(goal.afterMonth) })
+}
+
+function GoalsCard({ goals }: { goals: GoalImpact[] }) {
+  const { t, i18n } = useTranslation()
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
+  const month = (ym: string) =>
+    new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(toDate(`${ym}-01`))
+
+  return (
+    <Card padding={5}>
+      <CardHeader title={t('analysis.simulation.goals')} />
+      {goals.length === 0 ? (
+        <Text color="secondary">{t('analysis.simulation.noGoals')}</Text>
+      ) : (
+        <ul className="flex flex-col">
+          {goals.map((goal) => (
+            <li
+              key={goal.goalId}
+              className="flex flex-col gap-1 border-b border-border py-3 first:pt-0 last:border-b-0 last:pb-0"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <Text weight="medium" className="min-w-0">{goal.name}</Text>
+                {/* A goal pushed back is a delay to watch, not a failure: the warning badge, the theme's
+                    grey under the One Voice rule, never red. */}
+                {goal.slipMonths != null && goal.slipMonths > 0 && (
+                  <Badge variant="warning" label={t('analysis.simulation.slip', { count: goal.slipMonths })} />
+                )}
+              </div>
+              <Text color="secondary">{goalSentence(goal, t, month)}</Text>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
+/**
+ * The answer, in two sentences: what the net worth would become, then how long it would take to
+ * come back, with the savings and the return that duration rests on, so neither is hidden.
+ */
+function Conclusion({
+  beforeEur,
+  afterEur,
+  result,
+  scenario,
+  assumptions,
+}: {
+  beforeEur: number
+  afterEur: number
+  result: SimulationResult
+  scenario: Scenario
+  assumptions: Assumptions
+}) {
+  const { t } = useTranslation()
+  const money = useMoney()
+  const whole = (v: number) => money.amount(v, undefined, { maximumFractionDigits: 0 })
+  const change = Math.round(afterEur - beforeEur)
+
+  if (change === 0) {
+    return (
+      <Text type="large" weight="semibold" className="text-balance">
+        {t('analysis.simulation.unchanged', { amount: whole(beforeEur) })}
+      </Text>
+    )
+  }
+
+  const values = {
+    before: whole(beforeEur),
+    after: whole(afterEur),
+    change: `${change > 0 ? '+' : ''}${whole(change)}`,
+  }
+  // A share of a net worth at or below zero says nothing: the sentence keeps the amount alone.
+  const headline =
+    beforeEur > 0
+      ? t('analysis.simulation.conclusion', {
+          ...values,
+          percent: formatPercent((change / beforeEur) * 100, { signed: true }),
+        })
+      : t('analysis.simulation.conclusionNoPercent', values)
+
+  const rate = formatPercent(assumptions.annualReturnPercent)
+  const monthly = whole(assumptions.monthlySavingsEur)
+  const recovery =
+    change > 0
+      ? null
+      : result.recoveryMonths == null
+        ? t('analysis.simulation.recovery.never', { years: MAX_MONTHS / 12 })
+        : assumptions.monthlySavingsEur <= 0
+          ? t('analysis.simulation.recovery.returnOnly', { rate, duration: duration(result.recoveryMonths, t) })
+          : scenario.incomeLossMonths > 0
+            ? t('analysis.simulation.recovery.paused', {
+                count: scenario.incomeLossMonths,
+                monthly,
+                rate,
+                duration: duration(result.recoveryMonths, t),
+              })
+            : t('analysis.simulation.recovery.savings', { monthly, rate, duration: duration(result.recoveryMonths, t) })
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Text type="large" weight="semibold" className="text-balance">{headline}</Text>
+      {recovery && <Text color="secondary">{recovery}</Text>}
     </div>
   )
 }
 
-function Result({ result }: { result: SimulationResult }) {
-  const { t, i18n } = useTranslation()
-  const change = changeEur(result.beforeEur, result.afterEur)
-  const changeColor = signedAmountClass(change)
-  const changePercent = result.beforeEur > 0 ? (change / result.beforeEur) * 100 : null
-  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
-
-  const month = (yearMonth: string | null) =>
-    yearMonth == null
-      ? t('analysis.simulation.unreachable')
-      : new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(toDate(`${yearMonth}-01`))
-
-  const accountLabel = (row: AccountImpact) =>
-    row.kind === 'account' ? row.name ?? '' : t(`analysis.simulation.rows.${row.kind}`)
-
-  return (
-    <>
-      <Card>
-        <CardContent className="space-y-5">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-xl bg-muted/40 px-4 py-3">
-              <p className="text-xs text-muted-foreground">{t('analysis.simulation.before')}</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">
-                <CurrencyDisplay value={result.beforeEur} />
-              </p>
-            </div>
-            <div className="rounded-xl bg-muted/40 px-4 py-3">
-              <p className="text-xs text-muted-foreground">{t('analysis.simulation.after')}</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">
-                <CurrencyDisplay value={result.afterEur} />
-              </p>
-              <p className={cn('mt-1 flex items-center gap-1.5 text-sm font-medium tabular-nums', changeColor)} data-testid="simulation-change">
-                {/* No arrow when the scenario leaves the wealth as it is. */}
-                {change < 0 && <TrendDown className="shrink-0" size={16} aria-hidden="true" />}
-                {change > 0 && <TrendUp className="shrink-0" size={16} aria-hidden="true" />}
-                <span>
-                  <CurrencyDisplay value={change} showSign />
-                  {changePercent != null && (
-                    <span className="ml-1">({formatPercent(changePercent, { signed: true })})</span>
-                  )}
-                </span>
-              </p>
-            </div>
-            <div className="rounded-xl bg-muted/40 px-4 py-3">
-              <p className="text-xs text-muted-foreground">{t('analysis.simulation.recovery')}</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">
-                {result.recoveryMonths == null
-                  ? t('analysis.simulation.unreachable')
-                  : t('analysis.simulation.months', { count: result.recoveryMonths })}
-              </p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('analysis.simulation.byClass')}</CardTitle>
-          </CardHeader>
-          <CardContent className="divide-y divide-border/60">
-            {result.byClass.map((c) => (
-              <Row key={c.cls} label={t(`analysis.simulation.classes.${c.cls}`)} before={c.beforeEur} after={c.afterEur} />
-            ))}
-            {result.incomeLossEur > 0 && (
-              <Row label={t('analysis.simulation.rows.incomeLoss')} before={0} after={-result.incomeLossEur} />
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('analysis.simulation.byAccount')}</CardTitle>
-          </CardHeader>
-          <CardContent className="divide-y divide-border/60">
-            {result.byAccount.map((row) => (
-              <Row key={`${row.kind}-${row.accountId ?? ''}`} label={accountLabel(row)} before={row.beforeEur} after={row.afterEur} />
-            ))}
-          </CardContent>
-        </Card>
-      </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>{t('analysis.simulation.goals')}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {result.goals.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t('analysis.simulation.noGoals')}</p>
-          ) : (
-            <ul className="divide-y divide-border/60">
-              {result.goals.map((g) => (
-                <li key={g.goalId} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2 text-sm">
-                  <span className="font-medium text-foreground">{g.name}</span>
-                  <span className="tabular-nums text-muted-foreground">
-                    {month(g.beforeMonth)} › <span className="text-foreground">{month(g.afterMonth)}</span>
-                    {g.slipMonths != null && g.slipMonths > 0 && (
-                      <> ({t('analysis.simulation.slip', { count: g.slipMonths })})</>
-                    )}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
-    </>
-  )
-}
-
+/**
+ * Analysis → Scénarios: a shock applied to today's figures, read as one sentence on the net worth
+ * the dashboard shows, then each class and account before and after, then the savings goals it
+ * pushes back. Nothing is written: every figure is computed in the browser from payloads the app
+ * already loads.
+ */
 export function SimulationSection({
   pyramid,
   onConfigureExpenses,
@@ -162,15 +289,19 @@ export function SimulationSection({
   pyramid: WealthPyramid
   onConfigureExpenses?: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const [presetId, setPresetId] = useState(PRESETS[0].id)
   const [draft, setDraft] = useState<CustomDraft>(EMPTY_DRAFT)
+  const [view, setView] = useState<DetailView>('class')
   const goals = useGoals()
   const projection = useProjection(20)
   const targets = useAllocationTargets()
-  const loading = goals.isLoading || projection.isLoading || targets.isLoading
+  const dashboard = useDashboard()
+  const queries = [goals, projection, targets, dashboard]
+  const loading = queries.some((q) => q.isLoading)
   // A failed query must not pass for an empty answer: no goals, no return, no expenses.
-  const failed = [goals, projection, targets].filter((q) => q.isError)
+  const failed = queries.filter((q) => q.isError)
 
   const defaults = useMemo<Assumptions>(() => ({
     annualReturnPercent:
@@ -199,55 +330,158 @@ export function SimulationSection({
     active.assumptions.monthlyExpensesEur <= 0 &&
     !expensesStated
 
+  // The scenario starts from the net worth the dashboard shows, not from the pyramid's total: the
+  // pyramid leaves out other loans, cards and money lent to relatives, so the tab used to open on
+  // a figure the member had never seen. A market shock does not move those, so they are carried
+  // over unchanged as a row of their own and both tables still add up to the sentence.
+  const restEur = result && dashboard.data ? round2(dashboard.data.totalNetWorth - result.beforeEur) : 0
+  const hasRest = Math.abs(restEur) >= 0.5
+
+  const options: SelectorOptionType[] = [
+    ...PRESET_GROUPS.map((group) => ({
+      type: 'section' as const,
+      title: t(`analysis.simulation.presetGroups.${group.id}`),
+      options: group.presets.map((id) => {
+        const preset = PRESETS.find((p) => p.id === id)
+        const shocks = preset ? describeShocks(preset.scenario, t, locale) : null
+        return {
+          value: id,
+          label: t(`analysis.simulation.presets.${id}`),
+          description: shocks ? capitalized(shocks, locale) : undefined,
+        }
+      }),
+    })),
+    { type: 'divider' as const },
+    { value: CUSTOM, label: t('analysis.simulation.presets.custom'), description: t('analysis.simulation.customDescription') },
+  ]
+
+  const applied = active ? describeShocks(active.scenario, t, locale) : null
+
+  const rowsByClass: ImpactRow[] = result
+    ? [
+        ...result.byClass.map((c) => ({
+          key: c.cls,
+          label: t(`analysis.simulation.classes.${c.cls}`),
+          beforeEur: c.beforeEur,
+          afterEur: c.afterEur,
+        })),
+        ...(hasRest ? [{ key: 'rest', label: t('analysis.simulation.rows.rest'), beforeEur: restEur, afterEur: restEur }] : []),
+        ...(result.incomeLossEur > 0
+          ? [{ key: 'incomeLoss', label: t('analysis.simulation.rows.incomeLoss'), beforeEur: 0, afterEur: -result.incomeLossEur }]
+          : []),
+      ]
+    : []
+  const accountRows = result?.byAccount.filter((row) => row.kind !== 'incomeLoss') ?? []
+  const rowsByAccount: ImpactRow[] = result
+    ? [
+        ...accountRows.map((row) => ({
+          key: `${row.kind}-${row.accountId ?? ''}`,
+          label: row.kind === 'account' ? row.name ?? '' : t(`analysis.simulation.rows.${row.kind}`),
+          beforeEur: row.beforeEur,
+          afterEur: row.afterEur,
+        })),
+        ...(hasRest ? [{ key: 'rest', label: t('analysis.simulation.rows.rest'), beforeEur: restEur, afterEur: restEur }] : []),
+        // Last in both tables, so each one reads down to the sentence's total.
+        ...(result.incomeLossEur > 0
+          ? [{ key: 'incomeLoss', label: t('analysis.simulation.rows.incomeLoss'), beforeEur: 0, afterEur: -result.incomeLossEur }]
+          : []),
+      ]
+    : []
+
+  const showResult = !loading && failed.length === 0 && active != null && result != null && !expensesMissing
+
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>{t('analysis.simulation.title')}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <div className="flex flex-wrap gap-2" role="group" aria-label={t('analysis.simulation.presetsLabel')}>
-            {[...PRESETS.map((p) => p.id), CUSTOM].map((id) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={id === presetId}
-                onClick={() => setPresetId(id)}
-                className={cn(
-                  'inline-flex h-8 items-center rounded-md px-3 text-xs font-medium transition-colors',
-                  id === presetId
-                    ? 'bg-primary text-primary-foreground'
-                    : 'bg-muted text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {t(`analysis.simulation.presets.${id}`)}
-              </button>
-            ))}
+    <div className="flex flex-col gap-4">
+      <Card padding={5}>
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            <div className="w-full sm:w-80">
+              <Selector
+                label={t('analysis.simulation.title')}
+                options={options}
+                value={presetId}
+                onChange={(value) => value && setPresetId(value)}
+                presentation="adaptive"
+                width="100%"
+              />
+            </div>
+            {active && (
+              <Text color="secondary">
+                {applied
+                  ? t('analysis.simulation.applied', { shocks: applied })
+                  : t('analysis.simulation.appliedNone')}
+              </Text>
+            )}
           </div>
 
           {presetId === CUSTOM && (
-            <CustomScenarioForm draft={draft} defaults={defaults} onChange={setDraft} />
-          )}
-
-          {expensesMissing && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border/60 bg-muted/25 px-4 py-3 text-sm text-muted-foreground">
-              <span>{t('analysis.simulation.expensesMissing')}</span>
-              {onConfigureExpenses && (
-                <Button variant="outline" size="sm" onClick={onConfigureExpenses}>
-                  {t('analysis.simulation.configureExpenses')}
-                </Button>
-              )}
+            <div className="border-t border-border pt-4">
+              <CustomScenarioForm draft={draft} defaults={defaults} onChange={setDraft} />
             </div>
           )}
-        </CardContent>
+
+          <div className="border-t border-border pt-4">
+            {loading ? (
+              <Skeleton height={56} />
+            ) : failed.length > 0 ? (
+              <ErrorState title={t('analysis.error')} onRetry={() => failed.forEach((q) => void q.refetch())} />
+            ) : active == null ? (
+              <Text color="secondary">{t('analysis.simulation.custom.invalid')}</Text>
+            ) : expensesMissing ? (
+              <Banner
+                status="info"
+                title={t('analysis.simulation.expensesMissing')}
+                endContent={
+                  onConfigureExpenses ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      label={t('analysis.simulation.configureExpenses')}
+                      onClick={onConfigureExpenses}
+                    />
+                  ) : undefined
+                }
+              />
+            ) : (
+              result && (
+                <Conclusion
+                  beforeEur={result.beforeEur + restEur}
+                  afterEur={result.afterEur + restEur}
+                  result={result}
+                  scenario={active.scenario}
+                  assumptions={active.assumptions}
+                />
+              )
+            )}
+          </div>
+        </div>
       </Card>
 
-      {loading ? (
-        <Skeleton className="h-48 w-full rounded-xl" />
-      ) : failed.length > 0 ? (
-        <ErrorState title={t('analysis.error')} onRetry={() => failed.forEach((q) => void q.refetch())} />
-      ) : (
-        active && result && !expensesMissing && <Result result={result} />
+      {showResult && (
+        <>
+          <Card padding={5}>
+            <CardHeader
+              title={t('analysis.simulation.detailTitle')}
+              actions={
+                <SegmentedControl
+                  label={t('analysis.simulation.detailView')}
+                  value={view}
+                  onChange={(value) => setView(value as DetailView)}
+                  size="sm"
+                >
+                  <SegmentedControlItem value="class" label={t('analysis.simulation.byClass')} />
+                  <SegmentedControlItem value="account" label={t('analysis.simulation.byAccount')} />
+                </SegmentedControl>
+              }
+            />
+            {view === 'class' ? (
+              <ImpactTable rows={rowsByClass} nameHeader={t('analysis.simulation.table.class')} />
+            ) : (
+              <ImpactTable rows={rowsByAccount} nameHeader={t('analysis.simulation.table.account')} />
+            )}
+          </Card>
+          <GoalsCard goals={result.goals} />
+        </>
       )}
     </div>
   )

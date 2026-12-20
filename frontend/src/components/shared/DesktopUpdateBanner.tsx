@@ -1,7 +1,8 @@
-import { CircleNotch, DownloadSimple } from '@phosphor-icons/react'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { DownloadSimple } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
-import { AlertBanner } from '@/components/shared/AlertBanner'
-import { Button } from '@/components/ui/button'
 import { useAppStore } from '@/stores/app-store'
 import { useDesktopUpdateBridge, useDesktopUpdateStore } from '@/stores/desktop-update-store'
 
@@ -22,28 +23,32 @@ export function DesktopUpdateBanner() {
   }
 
   return (
-    <AlertBanner
-      variant="neutral"
-      role="status"
-      className="mb-4"
-      icon={<DownloadSimple className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
-      action={
-        <Button
-          type="button"
-          size="sm"
-          disabled={installing || checking}
-          onClick={() => void installUpdate()}
-        >
-          {installing && <CircleNotch className="size-3.5 animate-spin" aria-hidden="true" />}
-          {installing ? t('desktop.update.installing') : t('desktop.update.install')}
-        </Button>
-      }
-      onDismiss={() => setDismissedVersion(availableVersion)}
-      dismissDisabled={installing}
-    >
-      <span className="font-medium tabular-nums">
-        {t('desktop.update.bannerTitle', { version: availableVersion })}
-      </span>
-    </AlertBanner>
+    // role=status: the banner appears while the member reads a page, on the updater's event.
+    // Keyed by version so a dismissal Astryx keeps inside it never hides a newer release.
+    <div role="status" className="mb-4">
+      <Banner
+        key={availableVersion}
+        status="info"
+        icon={<Icon icon={DownloadSimple} />}
+        title={t('desktop.update.bannerTitle', { version: availableVersion })}
+        endContent={(
+          <Button
+            type="button"
+            label={installing ? t('desktop.update.installing') : t('desktop.update.install')}
+            // Primary, as it always was: a secondary button's grey fill vanishes on the
+            // banner's grey wash, and installing is the one thing this banner offers.
+            variant="primary"
+            size="sm"
+            isLoading={installing}
+            isDisabled={installing || checking}
+            onClick={() => void installUpdate()}
+          />
+        )}
+        // Closing while the installer runs would hide the only sign that it is running.
+        isDismissable={!installing}
+        dismissLabel={t('common.close')}
+        onDismiss={() => setDismissedVersion(availableVersion)}
+      />
+    </div>
   )
 }

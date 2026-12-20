@@ -18,6 +18,11 @@ export interface RecurringSummary {
   next30Count: number
 }
 
+/** A series' signed amount over an average month: a yearly 120 € weighs 10 € a month. */
+export function monthlyAmount(s: Pick<RecurringSeries, 'expectedAmount' | 'cadence'>): number {
+  return s.expectedAmount * (MONTHLY_FACTOR[s.cadence] ?? 1)
+}
+
 /** `yyyy-MM-dd` of a local calendar day, comparable with the API's `LocalDate` strings. */
 function localIsoDate(d: Date): string {
   const mm = String(d.getMonth() + 1).padStart(2, '0')
@@ -26,7 +31,7 @@ function localIsoDate(d: Date): string {
 }
 
 /**
- * The KPI strip of the recurring page. Monthly totals count only active confirmed series: a
+ * The totals of the recurring page, also read by the allocation targets. Monthly totals count only active confirmed series: a
  * `STALE` one has missed two periods or more, and the backend already leaves it out of the
  * upcoming calendar, so it must not inflate the monthly figure either. The 30-day window ends on
  * the local calendar day, the same frame as the calendar's `dueDate`.
@@ -39,7 +44,7 @@ export function recurringSummary(
   const active = series.filter((s) => s.status === 'CONFIRMED' && s.runtimeStatus !== 'STALE')
   const expenses = active.filter((s) => s.expectedAmount < 0)
   const income = active.filter((s) => s.expectedAmount > 0)
-  const monthly = (s: RecurringSeries) => s.expectedAmount * (MONTHLY_FACTOR[s.cadence] ?? 1)
+  const monthly = monthlyAmount
 
   const cutoff = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30)
   const cutoffIso = localIsoDate(cutoff)

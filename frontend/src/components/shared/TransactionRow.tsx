@@ -14,6 +14,8 @@ interface TransactionRowProps {
   index?: number
   /** The provider of the account every row belongs to, when the list shows one account only. */
   accountProvider?: string | null
+  /** On an account's own page, every row is that account: its name under each one is noise. */
+  hideAccount?: boolean
 }
 
 /**
@@ -21,7 +23,7 @@ interface TransactionRowProps {
  * a budget-neutral row carries a badge to say it stays out of the budget: "in contract" for a
  * CORUM Life operation, "not in budget" for any other.
  */
-export const TransactionRow = memo(function TransactionRow({ transaction: tx, logoUrlFor, onClick, index = 0, accountProvider }: TransactionRowProps) {
+export const TransactionRow = memo(function TransactionRow({ transaction: tx, logoUrlFor, onClick, index = 0, accountProvider, hideAccount = false }: TransactionRowProps) {
   const { t } = useTranslation()
   const corum = isCorumLifeOperation(tx, accountProvider)
   const label = corum
@@ -53,7 +55,9 @@ export const TransactionRow = memo(function TransactionRow({ transaction: tx, lo
         />
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <p className="truncate text-sm font-medium">
+            {/* Two lines before it is cut: on a phone, one cut "Prélèvement American Express"
+                to "Prélèvement Ame…", and a merchant must be read whole to be recognised. */}
+            <p className="line-clamp-2 break-words text-sm font-medium">
               {label}
             </p>
             {tx.budgetNeutral && (
@@ -70,9 +74,9 @@ export const TransactionRow = memo(function TransactionRow({ transaction: tx, lo
               </span>
             )}
           </div>
-          {(tx.accountName || tx.category) && (
+          {((!hideAccount && tx.accountName) || tx.category) && (
             <p className="text-xs text-muted-foreground py-0.5">
-              {[tx.accountName, tx.category].filter(Boolean).join(', ')}
+              {[hideAccount ? null : tx.accountName, tx.category].filter(Boolean).join(', ')}
             </p>
           )}
         </div>

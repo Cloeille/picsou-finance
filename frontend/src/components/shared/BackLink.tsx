@@ -1,7 +1,8 @@
-import { Link, useLocation } from 'react-router'
+import { useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
 import { ArrowLeft } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
 import { resolveBackTarget } from '@/lib/back-navigation'
 import { cn } from '@/lib/utils'
 
@@ -16,8 +17,9 @@ export interface BackLinkProps {
 }
 
 /**
- * Consistent sub-page Back control rendered as a real `<Link>` (via `Button asChild`)
- * so middle-click, Cmd/Ctrl-click, and context menus work natively.
+ * Consistent sub-page Back control. An Astryx button with `href` renders a real link through the
+ * app's `LinkProvider` (React Router), so middle-click, Cmd/Ctrl-click and context menus work
+ * natively. The negative margin lines its text up with the page title under it.
  */
 export function BackLink({ to, label, ignoreState = false, className }: BackLinkProps) {
   const { t } = useTranslation()
@@ -27,18 +29,12 @@ export function BackLink({ to, label, ignoreState = false, className }: BackLink
 
   return (
     <Button
+      label={label ?? t('common.back')}
       variant="ghost"
       size="sm"
-      asChild
-      className={cn(
-        '-ml-2.5 h-10 px-2.5 text-muted-foreground hover:text-foreground sm:h-9',
-        className,
-      )}
-    >
-      <Link to={target}>
-        <ArrowLeft className="size-4" aria-hidden="true" />
-        {label ?? t('common.back')}
-      </Link>
-    </Button>
+      icon={<Icon icon={ArrowLeft} />}
+      href={target}
+      className={cn('picsou-touch-hit -ml-2 self-start', className)}
+    />
   )
 }

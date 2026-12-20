@@ -25,6 +25,7 @@ pub(crate) struct NatixisError {
     pub status: StatusCode,
     pub code: &'static str,
     pub reason: String,
+    pub retry_partner_portal: bool,
 }
 
 impl NatixisError {
@@ -33,11 +34,19 @@ impl NatixisError {
             status,
             code,
             reason: reason.into(),
+            retry_partner_portal: false,
         }
     }
 
     pub fn format_changed(reason: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_GATEWAY, "UPSTREAM_FORMAT_CHANGED", reason)
+    }
+
+    pub fn partner_portal_redirect() -> Self {
+        Self {
+            retry_partner_portal: true,
+            ..Self::format_changed("Natixis redirected the login to Caisse d’Épargne")
+        }
     }
 
     pub fn unavailable(reason: impl Into<String>) -> Self {

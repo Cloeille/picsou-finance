@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest'
+import { cloneElement } from 'react'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import { AXIS_MASK } from '@/lib/money'
@@ -25,6 +26,9 @@ vi.mock('recharts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('recharts')>()
   return {
     ...actual,
+    // A size, so a chart that waits for its container's draws its axis.
+    ResponsiveContainer: ({ children }: { children: React.ReactElement<{ width?: number; height?: number }> }) =>
+      cloneElement(children, { width: 600, height: 240 }),
     YAxis: ({ tickFormatter }: { tickFormatter?: (value: never) => string }) => (
       <div data-testid="y-ticks">{tickFormatter?.(350_000 as never)}</div>
     ),
@@ -32,7 +36,7 @@ vi.mock('recharts', async (importOriginal) => {
 })
 
 const { BalanceHistoryChart } = await import('@/components/shared/BalanceHistoryChart')
-const { NetWorthChart } = await import('@/components/shared/NetWorthChart')
+const { ValueChart } = await import('@/components/shared/ValueChart')
 
 describe('a chart scale', () => {
   beforeEach(() => {
@@ -57,17 +61,17 @@ describe('a chart scale', () => {
     expect(screen.getByTestId('y-ticks').textContent).not.toMatch(/\d/)
   })
 
-  it('masks the NetWorthChart scale when used in balance-only mode for cash accounts', () => {
+  it("masks a goal's scale too, the target and the forecast included", () => {
     render(
-      <NetWorthChart
-        data={[
-          { date: '2026-01-31', total: 350_000 },
-          { date: '2026-02-28', total: 360_000 },
+      <ValueChart
+        points={[
+          { t: new Date(2026, 0, 31).getTime(), total: 350_000 },
+          { t: new Date(2026, 1, 28).getTime(), total: 360_000, forecast: 360_000 },
+          { t: new Date(2026, 11, 1).getTime(), total: null, forecast: 380_000 },
         ]}
-        range="ALL"
-        onRangeChange={() => {}}
-        showInvested={false}
-        totalLabel="accounts.balance"
+        label="goals.detail.chartTotal"
+        forecastLabel="goals.atCurrentPace"
+        level={{ value: 400_000, label: 'goals.detail.chartTarget' }}
       />,
     )
 

@@ -1,4 +1,5 @@
 import type { HoldingResponse } from '@/types/api'
+import { DEMO_CROWDFUNDING_ACCOUNT_ID, demoCrowdfundingLines } from './crowdfunding'
 import { isoDate } from './dates'
 
 export const mockHoldings: Record<number, HoldingResponse[]> = {
@@ -152,6 +153,8 @@ export const mockHoldings: Record<number, HoldingResponse[]> = {
       priceStale: false,
     },
   ],
+  // La Première Brique: one line per running loan at the capital it owes, and a subscription.
+  [DEMO_CROWDFUNDING_ACCOUNT_ID]: demoCrowdfundingLines(),
 }
 
 /**

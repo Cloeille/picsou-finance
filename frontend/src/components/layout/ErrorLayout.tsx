@@ -1,8 +1,10 @@
 import { useEffect } from 'react'
 import { Outlet } from 'react-router'
+import { Card } from '@astryxdesign/core/Card'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
 import { useSessionProbe } from '@/features/auth/hooks'
+import { PublicPage } from '@/components/shared/PublicPage'
 import { RouteSpinner } from '@/components/shared/RouteFallback'
 import { AppLayout } from './AppLayout'
 
@@ -25,8 +27,11 @@ export function ErrorLayout() {
   if (isAuthenticated || demoMode) return <AppLayout />
   if (probe.isPending || probe.isSuccess) return <RouteSpinner />
   return (
-    <div className="flex min-h-dvh flex-col bg-background">
-      <Outlet />
-    </div>
+    // A visitor sees it as the sign-in page looks: the wordmark, then one card.
+    <PublicPage width={480}>
+      <Card padding={2}>
+        <Outlet />
+      </Card>
+    </PublicPage>
   )
 }

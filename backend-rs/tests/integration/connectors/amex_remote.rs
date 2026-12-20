@@ -517,14 +517,24 @@ impl LogBuffer {
     }
 }
 
-fn capture_logs() -> (LogBuffer, tracing::subscriber::DefaultGuard) {
+struct CaptureGuard {
+    _subscriber: tracing::subscriber::DefaultGuard,
+    _lock: tokio::sync::MutexGuard<'static, ()>,
+}
+
+async fn capture_logs() -> (LogBuffer, CaptureGuard) {
+    let lock = crate::LOG_CAPTURE.lock().await;
     let logs = LogBuffer::default();
     let writer = logs.clone();
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
-    (logs, tracing::subscriber::set_default(subscriber))
+    let guard = CaptureGuard {
+        _subscriber: tracing::subscriber::set_default(subscriber),
+        _lock: lock,
+    };
+    (logs, guard)
 }
 
 #[tokio::test]
@@ -537,7 +547,7 @@ async fn a_failed_profile_deletion_is_logged_without_failing_the_removal() {
         .respond_with(ResponseTemplate::new(500))
         .mount(&sidecar)
         .await;
-    let (logs, _capture) = capture_logs();
+    let (logs, _capture) = capture_logs().await;
 
     assert_eq!(client.delete("/api/amex/session").send().await.status, 204);
 
@@ -556,7 +566,7 @@ async fn an_unreachable_sidecar_is_logged_on_profile_deletion() {
     let app = docker_app(&sidecar.uri()).await;
     let (client, _) = admin(&app).await;
     drop(sidecar);
-    let (logs, _capture) = capture_logs();
+    let (logs, _capture) = capture_logs().await;
 
     assert_eq!(client.delete("/api/amex/session").send().await.status, 204);
 
@@ -578,7 +588,7 @@ async fn a_deleted_profile_is_not_logged_as_a_failure() {
         .respond_with(ResponseTemplate::new(204))
         .mount(&sidecar)
         .await;
-    let (logs, _capture) = capture_logs();
+    let (logs, _capture) = capture_logs().await;
 
     assert_eq!(client.delete("/api/amex/session").send().await.status, 204);
 
@@ -685,7 +695,7 @@ async fn reconcile_is_not_called_when_the_sessions_cannot_be_listed() {
         .execute(&app.state.db)
         .await
         .expect("drop");
-    let (logs, _capture) = capture_logs();
+    let (logs, _capture) = capture_logs().await;
 
     assert_eq!(
         picsou::connectors::amex::reconcile_remote_profiles(&app.state).await,
@@ -708,7 +718,7 @@ async fn reconcile_failures_are_logged_without_the_sidecar_address() {
         .respond_with(ResponseTemplate::new(500))
         .mount(&sidecar)
         .await;
-    let (logs, _capture) = capture_logs();
+    let (logs, _capture) = capture_logs().await;
     assert_eq!(
         picsou::connectors::amex::reconcile_remote_profiles(&app.state).await,
         None
