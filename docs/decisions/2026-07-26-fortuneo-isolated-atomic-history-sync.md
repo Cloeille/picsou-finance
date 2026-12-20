@@ -54,7 +54,8 @@ snapshots without issuing one database query per ticker and day.
    the freshly committed ledger and cannot overlap with a Fortuneo import,
    per-account savepoints isolate failures, and batched `ON CONFLICT DO NOTHING`
    inserts never overwrite existing or manual snapshots. A reconstruction failure
-   never rolls back the import.
+   never rolls back the import. Because the sweep runs after the `SUCCESS` status is
+   written, a client can briefly see a one-point chart before the history lands.
 
 ## Alternatives considered
 

@@ -73,7 +73,9 @@ Picsou now handles this with a two-pronged strategy:
    and converting the snapshot. This repairs legacy accounts found by uid whose currency
    was misparsed before IBANs were imported. Their original rows remain separate on later
    syncs, and the current day's snapshot is corrected using the reconciled currency.
-   Historical snapshots remain unchanged because the provider supplies only the current balance.
+   The provider supplies only the current balance, so this step writes no history itself; the days
+   before the sync are rebuilt from the synced ledger afterwards for the sources on the
+   allow-list (see [Balance-history reconstruction by source](#balance-history-reconstruction-by-source)).
    Revolut discovery, persistence, and IBAN-based deletion checks use the same currency-aware
    identity when matching accounts previously imported by Enable Banking.
    - New column: `account.iban VARCHAR(34)`, added by `V46__account_iban.sql`.

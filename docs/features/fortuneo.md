@@ -322,8 +322,7 @@ earlier version keep their figures.
 
 Prices for every traded or held ticker and existing account snapshots are loaded in
 two range queries before the daily replay. The day loop performs no repository
-lookup, keeping long-lived accounts from generating a query per ticker and day
-while preserving the import transaction's atomicity.
+lookup, keeping long-lived accounts from generating a query per ticker and day.
 
 The cost basis is replayed alongside the quantities and written to the
 snapshot's `invested_amount`: a purchase adds `quantity x execution price` plus
