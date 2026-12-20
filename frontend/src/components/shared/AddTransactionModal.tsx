@@ -93,9 +93,15 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
     setFieldErrors(prev => (prev[field] ? { ...prev, [field]: undefined } : prev))
 
   // Cash fields
-  const [txDirection, setTxDirection] = useState<'deposit' | 'withdrawal'>(() =>
+  const initialDirection: 'deposit' | 'withdrawal' =
     !isInvestmentTx && initialValues?.amount != null && Number(initialValues.amount) < 0 ? 'withdrawal' : 'deposit'
-  )
+  const [txDirection, setTxDirection] = useState(initialDirection)
+  // A cash line typed otherwise (interest, dividend, fee) keeps its type while its direction does:
+  // saved as a plain deposit, transfer pairing could take it again (#1309).
+  const keptCashType = !isInvestmentTx && initialValues?.txType != null
+    && initialValues.txType !== 'DEPOSIT' && initialValues.txType !== 'WITHDRAWAL'
+    ? initialValues.txType
+    : null
   const [cashAmount, setCashAmount] = useState(() =>
     !isInvestmentTx && initialValues?.amount != null ? editableAmount(Math.abs(Number(initialValues.amount)), locale) : ''
   )
@@ -211,7 +217,9 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
         date,
         description: description.trim(),
         amount,
-        txType: txDirection === 'deposit' ? 'DEPOSIT' : 'WITHDRAWAL',
+        txType: keptCashType && txDirection === initialDirection
+          ? keptCashType
+          : txDirection === 'deposit' ? 'DEPOSIT' : 'WITHDRAWAL',
         categoryId: categoryId !== '' ? categoryId : undefined,
       }
     }

@@ -174,7 +174,7 @@ to watch; red is kept for failures.
 ### Essential-expense estimate
 
 There is **no transfer marker in the schema** — `TransactionType` runs
-DEPOSIT/WITHDRAWAL/BUY/SELL/DIVIDEND/FEE and `category` is free text only the Finary importer
+DEPOSIT/WITHDRAWAL/BUY/SELL/DIVIDEND/FEE/INTEREST and `category` is free text only the Finary importer
 fills — so internal movements are inferred, and every rule leans towards *over*-estimating: an
 over-sized emergency fund costs a little yield, an under-sized one is the failure the figure
 exists to prevent.
