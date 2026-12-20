@@ -40,9 +40,9 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
 - Worst-case durations, for the backend's timeouts: `/initiate` 70 s (10 s for a cold `/banks` cache), `/keypad`
   75 s, `/complete` 175 s, `/accounts` 90 s. Each is a hard limit: every bank request, its body included, is cut
   at what is left of the route's budget. A SécuriPass poll ends with the approval time. `COMPTES` and `EPARGNE`
-  are read first, then `PLACEMENTS`, tolerantly; then the reads `/accounts` can do without (the interstitials,
-  the families only listed), each with at most 10 s of what is left. A failed tolerant or optional read is
-  skipped; a cookie it sets that cannot be sent back is dropped.
+  are read first, then `PLACEMENTS`, tolerantly, with at most 20 s; then the reads `/accounts` can do without
+  (the interstitials, the families only listed), each with at most 10 s of what is left. A failed tolerant or
+  optional read is skipped; a cookie it sets that cannot be sent back is dropped.
 - `sessionState`: the customer space's cookies as compact JSON. CA-Connect's session cookie is left out: it could
   open other journeys without the keypad. It lasts about one hour; the bank's keep-alive does not extend it.
 - `accounts[]`: `{externalId, kind, name, balance, currency, cashBalance?}`, `balance` a decimal string, from the
@@ -53,7 +53,7 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   |---|---|---|---|---|
   | `COMPTES` | `00001` | current account | `CURRENT_ACCOUNT` | live |
   | `EPARGNE` | `00371` | Livret A | `LIVRET_A` | live |
-  | `EPARGNE` or `PLACEMENTS` | `00913` | parts sociales | `COOPERATIVE_SHARES` | code posted in #794; family below |
+  | `EPARGNE` or `PLACEMENTS` | `00913` | parts sociales | `COOPERATIVE_SHARES` | code posted in #794; family inferred, below |
   | `EPARGNE` | `00009` | CEL | `CEL` | live |
   | `PLACEMENTS` | `00011` | PEL | `PEL` | live |
   | `PLACEMENTS` | `00026` | securities account (balance only) | `COMPTE_TITRES` | live |
@@ -64,12 +64,13 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   product (which could be another PEA), the PEA's `balance` is their sum and `cashBalance` the cash. Otherwise
   (several of either, an unknown placement, a cash account unreadable, in another currency or negative) the PEA
   is not imported at its securities value alone: it is listed unsupported with its cash account, keeps its last
-  balance, and `PLACEMENTS` is incomplete. A PEA without a cash account is imported as it is; a cash account
-  with no PEA is only listed unsupported.
+  balance, and `PLACEMENTS` is incomplete. A PEA without a cash account is imported as it is, unless an unknown
+  placement is listed beside it (it could be its cash account under another code); a cash account with no PEA is
+  only listed unsupported.
 
   Parts sociales: the code was posted in #794 without its family. A live run on #1415 listed them unsupported in
-  `PLACEMENTS` (code not reported); `EPARGNE`, where the first fixture put them, is kept until a live run
-  settles it.
+  `PLACEMENTS` (code not reported), so the (`PLACEMENTS`, `00913`) pair is inferred, never seen; `EPARGNE`, where
+  the first fixture put them, is kept until a live run settles it.
 
   Every other product is listed as `unsupported: [{family, codeProduit}]`, without label or amount. A mapped
   product that cannot be read (no balance, no currency, no or a repeated account number) is listed the same way
@@ -78,10 +79,9 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   `numero_compte`, stable across logins by construction (`id_element_contrat` was never shown to be). It is an
   unsalted digest: the number is not stored in clear, but it is short enough to be found again from its digest.
 - `completeFamilies`: the imported families (`COMPTES`, `EPARGNE`, `PLACEMENTS`) that listed every account; the
-  backend may close a missing account only when its family is in it. `COMPTES` and `EPARGNE` must answer a list
-  (`[]` included): an empty body or `null` says nothing. `PLACEMENTS` may also answer an empty body or `null`
-  (live, an empty family answers an empty body) when `COMPTES` listed its accounts in the same read. A family is
-  incomplete when it could not be read (for `PLACEMENTS`, any status but 200, a transport error, a time-out or
+  backend may close a missing account only when its family is in it. Each must answer a list (`[]` included):
+  an empty body or `null` says nothing (live, an empty family answers an empty body), so a member without
+  placements never has `PLACEMENTS` complete, and has nothing there to close. A family is incomplete when it could not be read (for `PLACEMENTS`, any status but 200, a transport error, a time-out or
   another shape, none of which fails the call), when one of its mapped products was listed unsupported, or when
   one of its items has an unreadable product code. `listingComplete` is true when all three are complete.
   `CREDITS` and `ASSURANCES` are read only to list their products: an unreadable answer there is logged and

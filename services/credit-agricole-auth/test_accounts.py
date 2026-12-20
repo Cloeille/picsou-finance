@@ -68,8 +68,9 @@ class AccountsRouteTest(BankTestCase):
                                      "completeFamilies", "sessionState"})
         self.assertIn("SESSION_ID", body["sessionState"])
         text = "\n".join(logs.output)
-        for secret in ("1234.56", "10000.10", "15.25", "8000.00", "3000.50", "120.25", "COMPTE DE DEPOT",
-                       "LIVRET A TEST", "ec-0001", "00000000001", "00000000002", "00000000009", "fake-session-live"):
+        for secret in ("1234.56", "10000.10", "2500.00", "15.25", "8000.00", "1520.35", "3000.50", "120.25",
+                       "3120.75", "COMPTE DE DEPOT", "LIVRET A TEST", "PEA PME TEST", "ec-0001", "ec-0009",
+                       *(f"000000000{n:02d}" for n in range(1, 12)), "fake-session-live"):
             self.assertNotIn(secret, text)
 
     def test_one_call_per_family_and_never_a_write(self):
@@ -186,14 +187,15 @@ class AccountsRouteTest(BankTestCase):
                 self.assertIs(body["listingComplete"], False)
                 self.assertEqual(body["completeFamilies"], ["COMPTES", "EPARGNE"])
 
-    def test_a_member_without_placements_has_a_complete_listing(self):
-        # LIVE: an empty family answers an empty body.
-        for answer in (b"", keyed("PLACEMENTS", None), keyed("PLACEMENTS", [])):
+    def test_an_empty_placements_answer_says_nothing_and_a_listed_one_is_complete(self):
+        # LIVE: an empty family answers an empty body. It says nothing: nothing in PLACEMENTS may be closed.
+        for answer, complete in ((b"", False), (keyed("PLACEMENTS", None), False), (keyed("PLACEMENTS", []), True)):
             with self.subTest(answer=answer):
                 self.bank.synthesis["PLACEMENTS"] = answer
                 body = self.accounts().json()
                 self.assertEqual([a["kind"] for a in body["accounts"]], ALL_KINDS[:3])
-                self.assertIs(body["listingComplete"], True)
+                self.assertIs(body["listingComplete"], complete)
+                self.assertEqual("PLACEMENTS" in body["completeFamilies"], complete)
 
     def test_an_unreadable_placement_or_pea_cash_closes_nothing_in_placements(self):
         for soldes, gone in ((["8000.00", "null", "15.25", "3000.50", "120.25"], "COMPTE_TITRES"),
@@ -330,9 +332,9 @@ class SynthesisParserTest(unittest.TestCase):
         complete, listed, empty = accounts.complete_families, self.ALL_LISTED, accounts.EMPTY
         self.assertEqual(complete(listed, []), ["COMPTES", "EPARGNE", "PLACEMENTS"])
         self.assertEqual(complete({"EPARGNE": accounts.LISTED}, []), ["EPARGNE"])
-        # COMPTES and EPARGNE must answer a list; an empty PLACEMENTS is trusted beside listed current accounts.
+        # Every imported family must answer a list: an empty body or null says nothing.
         self.assertEqual(complete({**listed, "EPARGNE": empty}, []), ["COMPTES", "PLACEMENTS"])
-        self.assertEqual(complete({**listed, "PLACEMENTS": empty}, []), ["COMPTES", "EPARGNE", "PLACEMENTS"])
+        self.assertEqual(complete({**listed, "PLACEMENTS": empty}, []), ["COMPTES", "EPARGNE"])
         self.assertEqual(complete({**listed, "COMPTES": empty, "PLACEMENTS": empty}, []), ["EPARGNE"])
         self.assertEqual(complete({**listed, "PLACEMENTS": accounts.UNREADABLE}, []), ["COMPTES", "EPARGNE"])
         # An unsupported product that is not mapped was never imported: it does not block closing.
@@ -377,7 +379,20 @@ class SynthesisParserTest(unittest.TestCase):
                 self.assertNotIn("PEA", [row["kind"] for row in found])
                 self.assertIn({"family": "PLACEMENTS", "codeProduit": "00052"}, unsupported)
                 self.assertNotIn("PLACEMENTS", accounts.complete_families(self.ALL_LISTED, unsupported))
-                self.assertIn(f"PEA cash not paired ({problem};", "\n".join(logs.output))
+                self.assertIn(f"PEA or its cash not imported ({problem};", "\n".join(logs.output))
+
+    def test_a_pea_without_cash_beside_an_unknown_placement_is_unsupported(self):
+        # The unknown item could be its cash account under another code: never the securities value alone.
+        pea = self.pea("00934", 10, "10")
+        for items in ([pea, self.pea("09998", 2, "30")], [pea, dict(self.pea("09997", 2, "31"), code_produit=None)]):
+            with self.subTest(other=items[1]["code_produit"]):
+                with self.assertLogs("credit-agricole-auth", level="WARNING") as logs:
+                    found, unsupported = accounts.rows({"PLACEMENTS": items})
+                self.assertEqual(found, [])
+                self.assertIn({"family": "PLACEMENTS", "codeProduit": "00934"}, unsupported)
+                self.assertNotIn("PLACEMENTS", accounts.complete_families(self.ALL_LISTED, unsupported))
+                self.assertIn("PEA or its cash not imported (unknown_placement; 1 PEA, 0 cash accounts)",
+                              "\n".join(logs.output))
 
     def test_a_cash_account_without_pea_is_unsupported_and_blocks_nothing(self):
         with self.assertLogs("credit-agricole-auth", level="WARNING"):

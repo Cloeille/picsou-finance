@@ -23,8 +23,9 @@ REQUIRED_FAMILIES = ("COMPTES", "EPARGNE")
 IMPORTED_FAMILIES = (*REQUIRED_FAMILIES, "PLACEMENTS")
 LISTED_FAMILIES = ("CREDITS", "ASSURANCES")
 # (family, product code) seen live (#794), kinds named as the BNP sidecar names them. Parts sociales (00913,
-# posted in #794) are named as the BPCE sidecars name them; their family was never posted with the code: a live
-# run listed them in PLACEMENTS (#1415), EPARGNE is kept from the first fixture. Everything else is unsupported.
+# posted in #794) are named as the BPCE sidecars name them; their family was never posted with the code: the
+# PLACEMENTS pair is inferred from a live run that listed them there (#1415), EPARGNE is kept from the first
+# fixture. Everything else is unsupported.
 PRODUCT_KINDS = {
     ("COMPTES", "00001"): "CURRENT_ACCOUNT",
     ("EPARGNE", "00371"): "LIVRET_A",
@@ -85,18 +86,15 @@ UNREADABLE = "unreadable"  # another status or shape, or no answer
 
 def complete_families(answers: dict[str, str], unsupported: list[dict]) -> list[str]:
     """The imported families whose every account was read: the backend closes only those families' missing
-    accounts. COMPTES and EPARGNE must answer a list (`[]` included). An empty PLACEMENTS answer is a member
-    without placements (live, an empty family answers an empty body), trusted only when COMPTES listed its
-    accounts in the same read. A family with a mapped product listed as unsupported (unreadable this time), or
-    with an item whose product code is unreadable, is incomplete."""
+    accounts. Each must answer a list (`[]` included): an empty body or `null` says nothing, so a member without
+    placements simply never has PLACEMENTS complete, and has nothing there to close. A family with a mapped
+    product listed as unsupported (unreadable this time), or with an item whose product code is unreadable, is
+    incomplete."""
     hidden = {u["family"] for u in unsupported
               if u["codeProduit"] is None or (u["family"], u["codeProduit"]) in PRODUCT_KINDS}
     complete = []
     for family in IMPORTED_FAMILIES:
-        answer = answers.get(family, UNREADABLE)
-        listed = answer == LISTED or (family not in REQUIRED_FAMILIES and answer == EMPTY
-                                      and answers.get("COMPTES") == LISTED)
-        if listed and family not in hidden:
+        if answers.get(family, UNREADABLE) == LISTED and family not in hidden:
             complete.append(family)
     return complete
 
@@ -149,7 +147,7 @@ def rows(families: dict[str, list[dict]]) -> tuple[list[dict], list[dict]]:
                 unsupported.append({"family": family, "codeProduit": code})
             else:
                 out.append(row)
-    if cash:
+    if peas or cash:
         unknown = any(u["family"] == PEA[0] and (u["family"], u["codeProduit"]) not in PRODUCT_KINDS
                       for u in unsupported)
         _pair_pea_cash(out, unsupported, peas, cash, unknown)
@@ -160,25 +158,32 @@ def _pair_pea_cash(rows: list[dict], unsupported: list[dict], peas: int, cash: l
     """Adds the cash account to its PEA (`balance` the sum, `cashBalance` the cash), or lists both as unsupported.
 
     Paired only when the synthesis lists one PEA, one cash account and no unknown placement (which could be
-    another PEA): with several of either, nothing tells which cash belongs to which. A PEA whose cash cannot be
-    added is not imported at its securities value alone, which would show a false dip: it is listed unsupported,
-    so it keeps its last balance and its family is incomplete. A cash account with no PEA listed is only listed.
+    another PEA, or a cash account under another code): with several of either, nothing tells which cash belongs
+    to which. A PEA whose cash cannot be added is not imported at its securities value alone, which would show a
+    false dip: it is listed unsupported, so it keeps its last balance and its family is incomplete. With no cash
+    account listed, a PEA is imported as it is, unless an unknown placement is listed beside it (it could be its
+    cash account under another code). A cash account with no PEA listed is only listed.
     """
     pea = [row for row in rows if row["kind"] == "PEA"]
-    amount = _amount(cash[0].get("solde"))
-    problem = ("no_pea" if peas == 0
-               else "count" if peas != 1 or len(pea) != 1 or len(cash) != 1
-               else "unknown_placement" if unknown
-               else "code_devise" if cash[0].get("code_devise") != pea[0]["currency"]
-               else "solde" if amount is None
-               else "negative" if Decimal(amount) < 0 else None)
+    amount = _amount(cash[0].get("solde")) if cash else None
+    if not cash:
+        problem = "unknown_placement" if unknown else None
+    else:
+        problem = ("no_pea" if peas == 0
+                   else "count" if peas != 1 or len(pea) != 1 or len(cash) != 1
+                   else "unknown_placement" if unknown
+                   else "code_devise" if cash[0].get("code_devise") != pea[0]["currency"]
+                   else "solde" if amount is None
+                   else "negative" if Decimal(amount) < 0 else None)
     if problem:
-        log.warning("Crédit Agricole PEA cash not paired (%s; %d PEA, %d cash accounts), listed as unsupported",
-                    problem, peas, len(cash))
+        log.warning("Crédit Agricole PEA or its cash not imported (%s; %d PEA, %d cash accounts), listed as "
+                    "unsupported", problem, peas, len(cash))
         for row in pea:
             rows.remove(row)
             unsupported.append({"family": PEA[0], "codeProduit": PEA[1]})
         unsupported.extend({"family": PEA_CASH[0], "codeProduit": PEA_CASH[1]} for _ in cash)
+        return
+    if not cash:
         return
     row = pea[0]
     row["balance"] = format(Decimal(row["balance"]) + Decimal(amount), "f")

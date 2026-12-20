@@ -61,6 +61,8 @@ ACCOUNTS_SECONDS = 90
 # A read /accounts can do without (interstitials, families only listed): at most this long, so the reads that
 # carry the balances keep their time.
 OPTIONAL_READ_SECONDS = 10
+# PLACEMENTS carries balances but is read tolerantly: capped so a hung answer leaves the interstitials their time.
+PLACEMENTS_READ_SECONDS = 20
 # Kept after the last SécuriPass poll for the steps that open the session.
 POLL_RESERVE_SECONDS = 20
 
@@ -776,11 +778,12 @@ async def read_accounts(session_state: str) -> dict:
                 log.warning("Crédit Agricole family %s unreadable (%s, status=%s)", family, exc.field, resp.status_code)
 
         # The balances first: the optional reads (the interstitials, then the families only listed) get what is
-        # left, so a slow one never costs them. PLACEMENTS carries balances too, read tolerantly with a bank
-        # request's usual time: an unreadable answer only leaves its family incomplete.
+        # left, so a slow one never costs them. PLACEMENTS carries balances too, read tolerantly and capped at
+        # PLACEMENTS_READ_SECONDS, so a hung answer only leaves its family incomplete and the interstitials still
+        # run.
         for family in accounts.REQUIRED_FAMILIES:
             await read_family(family, required=True)
-        await read_family("PLACEMENTS", required=False, limit=REQUEST_TIMEOUT_SECONDS)
+        await read_family("PLACEMENTS", required=False, limit=PLACEMENTS_READ_SECONDS)
         # Read only: the interstitials are the member's to finish (never POST */done).
         resp = await _optional_get(client, "interstitials", "interstitials/post_authentication_journey_sequence", until)
         action = accounts.action_required(parse_json(resp.content) if resp is not None else None)

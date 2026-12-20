@@ -695,14 +695,18 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(slow=bool(slow)):
                 self.bank = FakeBank()
                 session = await self.session()
+                self.bank.interstitials = fixtures.KYC
                 self.errors, self.slow = errors, slow
-                with patch.object(bank, "REQUEST_TIMEOUT_SECONDS", 1):
+                # A hung PLACEMENTS stops at its own cap: the interstitials after it still get their time.
+                with patch.object(bank, "ACCOUNTS_SECONDS", 4), patch.object(bank, "PLACEMENTS_READ_SECONDS", 1), \
+                        patch.object(bank, "OPTIONAL_READ_SECONDS", 1):
                     response = await self.client.post("/accounts", json={"sessionState": session})
                 self.assertEqual(response.status_code, 200, response.text)
                 body = response.json()
                 self.assertEqual([a["kind"] for a in body["accounts"]], ALL_KINDS[:3])
                 self.assertEqual(body["completeFamilies"], ["COMPTES", "EPARGNE"])
                 self.assertIs(body["listingComplete"], False)
+                self.assertEqual(body["actionRequired"], "ACTION_REQUIRED")
 
     async def test_a_transport_error_on_an_imported_family_fails_the_read(self):
         session = await self.session()

@@ -5,8 +5,9 @@ Shapes come from the shape-only reports in #794. Each body or field is marked:
                     security/user, the interstitial sequence, synthesis item keys, family-keyed answers,
                     empty-body families, product codes 00001 and 00371, cookie names, and the product codes
                     posted in #794 on 2026-12-18 (00009, 00011, 00026, 00934, 00052);
-  # POSTED          posted in #794 from a live run on another account, not re-checked since: the code 00913,
-                    in PLACEMENTS as a live run on #1415 listed parts sociales (code not reported);
+  # POSTED          posted in #794 from a live run on another account, not re-checked since: the code 00913.
+                    Its PLACEMENTS family is inferred: a live run on #1415 listed parts sociales there, code
+                    not reported, so the pair itself was never seen;
   # PUBLIC JS ONLY  read from the bank's public JavaScript, never seen live: af/* bodies,
                     error keys, STRUCTURE_CHOICE, STRONG_AUTHENTICATION_INITIATED,
                     NEW_DEVICE_STRONG_AUTHENTICATION_FINALIZED. The af/* URLs and their order were also seen
@@ -100,11 +101,12 @@ def synthesis_bodies() -> dict[str, bytes]:
 
 
 def placements() -> list[dict]:
-    """LIVE (product codes): PEL, securities account, PEA-PME and the PEA's cash account. POSTED: parts sociales."""
+    """LIVE (product codes): PEL, securities account, PEA-PME and the PEA's cash account. POSTED: the parts
+    sociales code, in a family inferred from #1415 (the pair was never seen)."""
     return [
         synthesis_item("00011", "PLACEMENTS", "ec-0007", None, "PEL TEST", "00000000007"),
         synthesis_item("00026", "PLACEMENTS", "ec-0008", None, "COMPTE TITRES TEST", "00000000008"),
-        synthesis_item("00913", "PLACEMENTS", "ec-0003", None, "PARTS SOCIALES TEST", "00000000003"),
+        synthesis_item("00913", "PLACEMENTS", "ec-0003", None, "PARTS SOCIALES TEST", "00000000003"),  # POSTED, inferred
         synthesis_item("00934", "PLACEMENTS", "ec-0009", None, "PEA PME TEST", "00000000009"),
         synthesis_item("00052", "PLACEMENTS", "ec-0010", None, "COMPTE ESPECE PEA TEST", "00000000010"),
     ]
