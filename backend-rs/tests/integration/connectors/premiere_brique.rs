@@ -3537,6 +3537,43 @@ async fn the_history_carried_over_from_the_accounts_per_loan_gives_way_to_the_re
 }
 
 #[tokio::test]
+async fn a_repayment_month_with_a_part_left_out_says_so_on_both_engines() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut body = two_loans();
+    // Beta's paid instalment: its interest, bonus and penalty left out.
+    for line in body["instalments"].as_array_mut().unwrap() {
+        if line["project"] == "Projet Beta" && line["paid"] == true {
+            line["interestEur"] = Value::Null;
+            line["bonusEur"] = Value::Null;
+            line["penaltyEur"] = Value::Null;
+        }
+    }
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let id = account(&app, LOANS).await.unwrap().0;
+    let months: Value = client
+        .get(&format!("/api/accounts/{id}/loans/repayments"))
+        .send()
+        .await
+        .json();
+    let october = months
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["month"] == "2025-10")
+        .unwrap();
+    assert_eq!(october["gainPartial"], true, "{months}");
+    assert_eq!(october["capitalPartial"], false, "{months}");
+    // Nothing known, never an unknown gain added as 0 in silence; its capital still counts.
+    assert_eq!(october["gainEur"].as_f64(), Some(0.0), "{months}");
+    assert_eq!(october["capitalEur"].as_f64(), Some(500.0), "{months}");
+}
+
+#[tokio::test]
 async fn the_repayments_add_up_by_month_of_payment_for_the_owner_only() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
@@ -3568,6 +3605,15 @@ async fn the_repayments_add_up_by_month_of_payment_for_the_owner_only() {
             ("2025-10", Some(500.0), Some(63.0)),
             ("2025-11", Some(400.0), Some(55.0)),
         ],
+        "{months}"
+    );
+    // Every part known: no month says it is partial.
+    assert!(
+        months
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["capitalPartial"] == false && m["gainPartial"] == false),
         "{months}"
     );
     let (other, _) = super::support::member(&app, "other-member").await;

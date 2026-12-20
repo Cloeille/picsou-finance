@@ -202,6 +202,11 @@ pub struct MonthRepayment {
     /// The interest, bonus and penalty paid that month, as `interestEur` counts them.
     #[serde(with = "crate::accounts::jdecimal")]
     pub gain_eur: Decimal,
+    /// A paid line of the month gave no capital: `capital_eur` counts only the known ones.
+    pub capital_partial: bool,
+    /// A paid line of the month gave no interest, bonus nor penalty (its `interestEur` is
+    /// unknown): `gain_eur` counts only the known ones. An unknown part is never counted as 0.
+    pub gain_partial: bool,
 }
 
 /// The paid instalments added up by the month of their payment (of their due date when the
@@ -212,7 +217,7 @@ fn by_month<'a>(
     lines: impl Iterator<Item = &'a InstalmentRecord>,
     today: NaiveDate,
 ) -> Vec<MonthRepayment> {
-    let mut months: std::collections::BTreeMap<String, (Decimal, Decimal)> =
+    let mut months: std::collections::BTreeMap<String, MonthRepayment> =
         std::collections::BTreeMap::new();
     for line in lines.filter(|line| line.paid) {
         // A paid line the platform gave no payment date goes to its due month: it was paid, and
@@ -220,20 +225,27 @@ fn by_month<'a>(
         let Some(paid_on) = line.paid_on.or(line.due_on) else {
             continue;
         };
-        let month = months
-            .entry(paid_on.min(today).format("%Y-%m").to_string())
-            .or_default();
-        month.0 += line.capital_eur.unwrap_or_default();
-        month.1 += interest_of(line).unwrap_or_default();
+        let key = paid_on.min(today).format("%Y-%m").to_string();
+        let month = months.entry(key.clone()).or_insert_with(|| MonthRepayment {
+            month: key,
+            capital_eur: Decimal::ZERO,
+            gain_eur: Decimal::ZERO,
+            capital_partial: false,
+            gain_partial: false,
+        });
+        // A part the platform gave no amount for is unknown: the month says so, never adds 0.
+        match line.capital_eur {
+            Some(capital) => month.capital_eur += capital,
+            None => month.capital_partial = true,
+        }
+        // Unknown as `interestEur` is (interest, bonus and penalty all left out), so that the
+        // account's months and a loan's sheet, which reads `interestEur`, agree.
+        match interest_of(line) {
+            Some(gain) => month.gain_eur += gain,
+            None => month.gain_partial = true,
+        }
     }
-    months
-        .into_iter()
-        .map(|(month, (capital_eur, gain_eur))| MonthRepayment {
-            month,
-            capital_eur,
-            gain_eur,
-        })
-        .collect()
+    months.into_values().collect()
 }
 
 /// An instalment's interest, its bonus and late-payment penalty included: both count as interest.
@@ -741,13 +753,59 @@ mod tests {
                     month: "2026-01".to_owned(),
                     capital_eur: d("150"),
                     gain_eur: d("17"),
+                    capital_partial: false,
+                    gain_partial: false,
                 },
                 MonthRepayment {
                     month: "2026-03".to_owned(),
                     capital_eur: d("70"),
                     gain_eur: d("7"),
+                    capital_partial: false,
+                    gain_partial: false,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_month_with_a_part_left_unknown_says_so_and_never_counts_it_as_0() {
+        let paid = InstalmentRecord {
+            status: "Payée".to_owned(),
+            paid: true,
+            paid_on: Some(day("2026-02-10")),
+            capital_eur: Some(d("100")),
+            interest_eur: Some(d("8")),
+            ..InstalmentRecord::default()
+        };
+        let schedule = [
+            paid.clone(),
+            // The platform gave its interest, not its capital.
+            InstalmentRecord {
+                capital_eur: None,
+                ..paid.clone()
+            },
+            // Its capital, no interest, bonus nor penalty.
+            InstalmentRecord {
+                interest_eur: None,
+                ..paid.clone()
+            },
+            // A bonus, but no interest: its gain is the bonus, as its `interestEur` says.
+            InstalmentRecord {
+                interest_eur: None,
+                bonus_eur: Some(d("5")),
+                ..paid
+            },
+        ];
+        let months = by_month(schedule.iter(), day("2026-03-20"));
+        assert_eq!(
+            months,
+            [MonthRepayment {
+                month: "2026-02".to_owned(),
+                capital_eur: d("300"),
+                gain_eur: d("21"),
+                capital_partial: true,
+                gain_partial: true,
+            }]
         );
     }
 }
