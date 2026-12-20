@@ -3,6 +3,7 @@
 import hashlib
 import json
 import unittest
+from decimal import Decimal
 
 import httpx
 
@@ -52,7 +53,10 @@ class AccountsRouteTest(BankTestCase):
             account("00000000005", "CEL", "CEL TEST", "2500.00"),
             account("00000000007", "PEL", "PEL TEST", "8000.00"),
             account("00000000008", "COMPTE_TITRES", "COMPTE TITRES TEST", "1520.35"),
+            # Parts sociales do not keep the PEA from its cash account.
             account("00000000003", "COOPERATIVE_SHARES", "PARTS SOCIALES TEST", "15.25"),
+            # The PEA-PME and its cash account add up, under the PEA-PME's number.
+            account("00000000009", "PEA", "PEA PME TEST", "3120.75", cashBalance="120.25"),
         ])
         # Every other product is listed by family and code only, without label or amount; empty families add nothing.
         self.assertEqual(body["unsupported"], [{"family": "EPARGNE", "codeProduit": "99991"},
@@ -64,8 +68,8 @@ class AccountsRouteTest(BankTestCase):
                                      "completeFamilies", "sessionState"})
         self.assertIn("SESSION_ID", body["sessionState"])
         text = "\n".join(logs.output)
-        for secret in ("1234.56", "10000.10", "15.25", "8000.00", "1520.35", "COMPTE DE DEPOT", "LIVRET A TEST",
-                       "ec-0001", "00000000001", "00000000002", "00000000008", "fake-session-live"):
+        for secret in ("1234.56", "10000.10", "15.25", "8000.00", "3000.50", "120.25", "COMPTE DE DEPOT",
+                       "LIVRET A TEST", "ec-0001", "00000000001", "00000000002", "00000000009", "fake-session-live"):
             self.assertNotIn(secret, text)
 
     def test_one_call_per_family_and_never_a_write(self):
@@ -145,7 +149,7 @@ class AccountsRouteTest(BankTestCase):
     def test_a_family_listed_empty_is_complete(self):
         self.bank.synthesis.update(COMPTES=b"", EPARGNE=keyed("EPARGNE", []))
         body = self.accounts().json()
-        self.assertEqual([a["kind"] for a in body["accounts"]], ["PEL", "COMPTE_TITRES", "COOPERATIVE_SHARES"])
+        self.assertEqual([a["kind"] for a in body["accounts"]], ["PEL", "COMPTE_TITRES", "COOPERATIVE_SHARES", "PEA"])
         self.assertIs(body["listingComplete"], False)
         self.assertEqual(body["completeFamilies"], ["EPARGNE", "PLACEMENTS"])
 
@@ -191,13 +195,16 @@ class AccountsRouteTest(BankTestCase):
                 self.assertEqual([a["kind"] for a in body["accounts"]], ALL_KINDS[:3])
                 self.assertIs(body["listingComplete"], True)
 
-    def test_an_unreadable_placement_closes_nothing_in_placements(self):
-        self.bank.synthesis["PLACEMENTS"] = number_body("PLACEMENTS", fixtures.placements(), ["8000.00", "null", "15.25"])
-        with self.assertLogs("credit-agricole-auth", level="WARNING"):
-            body = self.accounts().json()
-        self.assertNotIn("COMPTE_TITRES", [a["kind"] for a in body["accounts"]])
-        self.assertIs(body["listingComplete"], False)
-        self.assertEqual(body["completeFamilies"], ["COMPTES", "EPARGNE"])
+    def test_an_unreadable_placement_or_pea_cash_closes_nothing_in_placements(self):
+        for soldes, gone in ((["8000.00", "null", "15.25", "3000.50", "120.25"], "COMPTE_TITRES"),
+                             (["8000.00", "1520.35", "15.25", "3000.50", "-1.20"], "PEA")):
+            with self.subTest(gone=gone):
+                self.bank.synthesis["PLACEMENTS"] = number_body("PLACEMENTS", fixtures.placements(), soldes)
+                with self.assertLogs("credit-agricole-auth", level="WARNING"):
+                    body = self.accounts().json()
+                self.assertNotIn(gone, [a["kind"] for a in body["accounts"]])
+                self.assertIs(body["listingComplete"], False)
+                self.assertEqual(body["completeFamilies"], ["COMPTES", "EPARGNE"])
 
     def test_a_refused_imported_family_is_an_expired_session(self):
         self.bank.synthesis["EPARGNE"] = 401
@@ -332,9 +339,51 @@ class SynthesisParserTest(unittest.TestCase):
         listed_only = [{"family": "EPARGNE", "codeProduit": "99991"}, {"family": "PLACEMENTS", "codeProduit": "00052"}]
         self.assertEqual(complete(listed, listed_only), ["COMPTES", "EPARGNE", "PLACEMENTS"])
         # A mapped product read as unsupported this time hides an account: its family is incomplete.
-        for hidden in ({"family": "EPARGNE", "codeProduit": "00913"}, {"family": "PLACEMENTS", "codeProduit": "00026"}):
+        for hidden in ({"family": "EPARGNE", "codeProduit": "00913"}, {"family": "PLACEMENTS", "codeProduit": "00934"}):
             with self.subTest(hidden=hidden):
                 self.assertNotIn(hidden["family"], complete(listed, [hidden]))
+
+    @staticmethod
+    def pea(code, solde, numero, **extra):
+        return dict(synthesis_item(code, "PLACEMENTS", numero, solde, numero=numero), **extra)
+
+    def test_the_pea_and_its_cash_account_add_up(self):
+        found, unsupported = accounts.rows({"PLACEMENTS": [self.pea("00052", Decimal("0.1"), "20"),
+                                                           self.pea("00934", Decimal("1000.2"), "10")]})
+        self.assertEqual([(row["externalId"], row["kind"], row["balance"], row["cashBalance"]) for row in found],
+                         [(accounts.account_key("10"), "PEA", "1000.3", "0.1")])
+        self.assertEqual(unsupported, [])
+
+    def test_a_pea_without_cash_account_or_with_several_peas_keeps_its_balance(self):
+        found, unsupported = accounts.rows({"PLACEMENTS": [self.pea("00934", 10, "10"), self.pea("00934", 20, "11")]})
+        self.assertEqual([(row["balance"], "cashBalance" in row) for row in found], [("10", False), ("20", False)])
+        self.assertEqual(unsupported, [])
+
+    def test_a_pea_whose_cash_cannot_be_added_is_unsupported_with_it(self):
+        # Never the securities value alone: the PEA keeps its last balance, and PLACEMENTS is incomplete.
+        pea, cash = self.pea("00934", 10, "10"), self.pea("00052", 5, "20")
+        for problem, items in (
+            ("count", [pea, self.pea("00934", 20, "11"), cash]),
+            ("count", [pea, cash, self.pea("00052", 2, "21")]),
+            ("count", [dict(pea, solde=None), cash]),  # an unreadable PEA takes no cash
+            ("unknown_placement", [pea, cash, self.pea("09998", 2, "30")]),  # it could be another PEA
+            ("code_devise", [pea, dict(cash, code_devise="USD")]),
+            ("solde", [pea, dict(cash, solde=None)]),
+            ("negative", [pea, dict(cash, solde=-5)]),
+        ):
+            with self.subTest(problem=problem, items=len(items)):
+                with self.assertLogs("credit-agricole-auth", level="WARNING") as logs:
+                    found, unsupported = accounts.rows({"PLACEMENTS": items})
+                self.assertNotIn("PEA", [row["kind"] for row in found])
+                self.assertIn({"family": "PLACEMENTS", "codeProduit": "00052"}, unsupported)
+                self.assertNotIn("PLACEMENTS", accounts.complete_families(self.ALL_LISTED, unsupported))
+                self.assertIn(f"PEA cash not paired ({problem};", "\n".join(logs.output))
+
+    def test_a_cash_account_without_pea_is_unsupported_and_blocks_nothing(self):
+        with self.assertLogs("credit-agricole-auth", level="WARNING"):
+            found, unsupported = accounts.rows({"PLACEMENTS": [self.pea("00052", 5, "20")]})
+        self.assertEqual((found, unsupported), ([], [{"family": "PLACEMENTS", "codeProduit": "00052"}]))
+        self.assertIn("PLACEMENTS", accounts.complete_families(self.ALL_LISTED, unsupported))
 
     def test_an_account_holds_only_what_the_backend_reads(self):
         found, _ = accounts.rows({"COMPTES": [synthesis_item("00001", "COMPTES", 42, 1)]})

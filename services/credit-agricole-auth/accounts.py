@@ -33,7 +33,11 @@ PRODUCT_KINDS = {
     ("EPARGNE", "00009"): "CEL",
     ("PLACEMENTS", "00011"): "PEL",
     ("PLACEMENTS", "00026"): "COMPTE_TITRES",
+    ("PLACEMENTS", "00934"): "PEA",
 }
+PEA = ("PLACEMENTS", "00934")
+# The PEA's cash account: its balance is not in the PEA's and adds to it, never an account of its own.
+PEA_CASH = ("PLACEMENTS", "00052")
 FIRST_VISIT = "PREMIERE-CONNEXION"
 
 log = logging.getLogger("credit-agricole-auth")
@@ -123,22 +127,62 @@ def rows(families: dict[str, list[dict]]) -> tuple[list[dict], list[dict]]:
     """(accounts, unsupported) from each family's items.
 
     An item of a mapped product that cannot be read (no balance, as with `motif_non_valorisation`, no or a
-    repeated account number, no currency) is listed as unsupported rather than failing the other accounts.
+    repeated account number, no currency) is listed as unsupported rather than failing the other accounts. The PEA's
+    cash account goes into the PEA: see `_pair_pea_cash`.
     """
     out: list[dict] = []
     unsupported: list[dict] = []
     seen: set[str] = set()
+    peas = 0
+    cash: list[dict] = []
     for family, items in families.items():
         for item in items:
             code = item.get("code_produit")
             code = code if isinstance(code, str) and re.fullmatch(r"[0-9A-Za-z]{1,10}", code) else None
+            if (family, code) == PEA_CASH:
+                cash.append(item)
+                continue
+            peas += (family, code) == PEA
             kind = PRODUCT_KINDS.get((family, code or ""))
             row = _row(item, kind, family, seen) if kind else None
             if row is None:
                 unsupported.append({"family": family, "codeProduit": code})
             else:
                 out.append(row)
+    if cash:
+        unknown = any(u["family"] == PEA[0] and (u["family"], u["codeProduit"]) not in PRODUCT_KINDS
+                      for u in unsupported)
+        _pair_pea_cash(out, unsupported, peas, cash, unknown)
     return out, unsupported
+
+
+def _pair_pea_cash(rows: list[dict], unsupported: list[dict], peas: int, cash: list[dict], unknown: bool) -> None:
+    """Adds the cash account to its PEA (`balance` the sum, `cashBalance` the cash), or lists both as unsupported.
+
+    Paired only when the synthesis lists one PEA, one cash account and no unknown placement (which could be
+    another PEA): with several of either, nothing tells which cash belongs to which. A PEA whose cash cannot be
+    added is not imported at its securities value alone, which would show a false dip: it is listed unsupported,
+    so it keeps its last balance and its family is incomplete. A cash account with no PEA listed is only listed.
+    """
+    pea = [row for row in rows if row["kind"] == "PEA"]
+    amount = _amount(cash[0].get("solde"))
+    problem = ("no_pea" if peas == 0
+               else "count" if peas != 1 or len(pea) != 1 or len(cash) != 1
+               else "unknown_placement" if unknown
+               else "code_devise" if cash[0].get("code_devise") != pea[0]["currency"]
+               else "solde" if amount is None
+               else "negative" if Decimal(amount) < 0 else None)
+    if problem:
+        log.warning("Crédit Agricole PEA cash not paired (%s; %d PEA, %d cash accounts), listed as unsupported",
+                    problem, peas, len(cash))
+        for row in pea:
+            rows.remove(row)
+            unsupported.append({"family": PEA[0], "codeProduit": PEA[1]})
+        unsupported.extend({"family": PEA_CASH[0], "codeProduit": PEA_CASH[1]} for _ in cash)
+        return
+    row = pea[0]
+    row["balance"] = format(Decimal(row["balance"]) + Decimal(amount), "f")
+    row["cashBalance"] = amount
 
 
 def _row(item: dict, kind: str, family: str, seen: set[str]) -> dict | None:

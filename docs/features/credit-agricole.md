@@ -7,7 +7,7 @@
 Enable Banking returns only current accounts for Crédit Agricole (issue #794). The agreed design follows
 the Caisse d'Epargne model: a browserless Python sidecar logs in through CA-Connect, the member clicks the
 keypad in Picsou, and sync runs on demand only. So far it is the sidecar alone: login and the synthesis
-balances of the current account, the Livret A, parts sociales, CEL, PEL and securities account.
+balances of the current account, the Livret A, parts sociales, CEL, PEL, securities account and PEA-PME.
 Nothing in the app calls it yet.
 
 ## How it works
@@ -22,7 +22,7 @@ The contract, error codes and time limits are in the sidecar's [README](../../se
 
 | Source | What |
 |---|---|
-| A real account (shape-only probe, #794) | Login steps up to `AUTHENTICATED` with no second factor; `keys_layout` (10 digit strings, shown 4 x 3); `code` and `state` in the JSON `redirect_url`; `security/user`; cookie names; the one-hour session; the interstitial sequence; synthesis item keys, family-keyed answers, empty-body families; product codes `00001` and `00371`, then `00009`, `00011` and `00026` (owner's account, 2026-12-17, with a numeric `solde` each) |
+| A real account (shape-only probe, #794) | Login steps up to `AUTHENTICATED` with no second factor; `keys_layout` (10 digit strings, shown 4 x 3); `code` and `state` in the JSON `redirect_url`; `security/user`; cookie names; the one-hour session; the interstitial sequence; synthesis item keys, family-keyed answers, empty-body families; product codes `00001` and `00371`, then `00009`, `00011`, `00026`, `00934` and `00052` (owner's account, 2026-12-17, with a numeric `solde` each) |
 | Posted from other members' live accounts | Parts sociales: code `00913` (#794, family not posted); listed unsupported in `PLACEMENTS` (#1415, code not reported) |
 | A live browser login (REA, #794: URLs and order, no bodies) | `af/securipass/request`, `af/securipass/validate`, then `af/device/validate` |
 | The bank's public JavaScript only | `af/*` bodies; error keys; `STRUCTURE_CHOICE`, `STRONG_AUTHENTICATION_INITIATED`, `NEW_DEVICE_STRONG_AUTHENTICATION_FINALIZED` |
@@ -40,6 +40,8 @@ The website shows a Friendly Captcha widget on its login page. Live, the usernam
 | `sessionState` without CA-Connect's session cookie | That cookie opens other journeys without the keypad; balances do not need it | Keeping the whole jar (transactions will need it, and will justify it) |
 | Interstitials reported as `actionRequired`, never acknowledged | Finishing a bank step for the member is not the connector's call | POSTing `*/done` |
 | Parts sociales as `COOPERATIVE_SHARES`, keyed in `PLACEMENTS` and `EPARGNE` | The BPCE sidecars' kind for the same product, which the BPCE controller maps to `SAVINGS` (the Crédit Agricole controller will do the same); the family was seen live only once, without the code | A new account type for one product; one family only |
+| PEA-PME and its cash account as one `PEA` (`balance` the sum, `cashBalance` the cash) | Live, the PEA-PME's `solde` leaves the cash out; two accounts would split one envelope | Pairing several PEAs and cash accounts by guess |
+| A PEA whose cash cannot be added is unsupported, not imported alone | Its securities value alone would show a false dip; unsupported, it keeps its last balance | Importing it without the cash |
 | `PLACEMENTS` read tolerantly | Its balances are not worth failing the whole sync for; an unreadable answer only makes it incomplete | A required read like `COMPTES` |
 
 ## Gotchas / Pitfalls
@@ -49,14 +51,15 @@ The website shows a Friendly Captcha widget on its login page. Live, the usernam
 - An empty family can answer 200 with an empty body: it lists nothing, so it never makes `COMPTES` or `EPARGNE`
   complete. An empty `PLACEMENTS` does, when `COMPTES` listed its accounts in the same read (most members hold
   no placement).
-- The securities account comes with its synthesis balance only, no positions.
+- The securities account and the PEA-PME come with their synthesis balance only; `cashBalance` comes without
+  positions, so a controller must not check positions plus cash against the balance.
 - The bank's keep-alive does not extend the session; there is no unattended login.
 
 ## Tests
 
 - `services/credit-agricole-auth/test_login.py`: every login path against the fake bank, one login attempt,
   captcha fail-closed, slots and time limits under concurrent routes, nothing secret in the logs.
-- `services/credit-agricole-auth/test_accounts.py`: `/accounts`, every mapped product,
+- `services/credit-agricole-auth/test_accounts.py`: `/accounts`, every mapped product, the PEA pairing,
   completeness with `PLACEMENTS`, the synthesis parsers, mangled answers.
 
 ## Next steps
@@ -65,8 +68,8 @@ The next pull requests of #794:
 1. the current account's transactions through `detail-dav`;
 2. the backend connector and the sync screen.
 
-Out of scope until then: the securities account's holdings (the `titr` journey, after a shape-only run), the
-PEA-PME, life insurance and loans, all listed as unsupported.
+Out of scope until then: the securities account's and PEA-PME's holdings (the `titr` journey, after a
+shape-only run), life insurance and loans, all listed as unsupported.
 
 ## Links
 

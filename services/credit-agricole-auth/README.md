@@ -45,7 +45,7 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   skipped; a cookie it sets that cannot be sent back is dropped.
 - `sessionState`: the customer space's cookies as compact JSON. CA-Connect's session cookie is left out: it could
   open other journeys without the keypad. It lasts about one hour; the bank's keep-alive does not extend it.
-- `accounts[]`: `{externalId, kind, name, balance, currency}`, `balance` a decimal string, from the
+- `accounts[]`: `{externalId, kind, name, balance, currency, cashBalance?}`, `balance` a decimal string, from the
   synthesis only (no transactions, no positions). Products are keyed by family and code, kinds named as the BNP
   sidecar names them (parts sociales as the BPCE sidecars do):
 
@@ -57,6 +57,15 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   | `EPARGNE` | `00009` | CEL | `CEL` | live |
   | `PLACEMENTS` | `00011` | PEL | `PEL` | live |
   | `PLACEMENTS` | `00026` | securities account (balance only) | `COMPTE_TITRES` | live |
+  | `PLACEMENTS` | `00934` | PEA-PME (balance only) | `PEA` | live |
+  | `PLACEMENTS` | `00052` | the PEA's cash account | added to the PEA | live |
+
+  The PEA-PME's `solde` leaves out its cash account. With one `00934`, one `00052` and no unknown `PLACEMENTS`
+  product (which could be another PEA), the PEA's `balance` is their sum and `cashBalance` the cash. Otherwise
+  (several of either, an unknown placement, a cash account unreadable, in another currency or negative) the PEA
+  is not imported at its securities value alone: it is listed unsupported with its cash account, keeps its last
+  balance, and `PLACEMENTS` is incomplete. A PEA without a cash account is imported as it is; a cash account
+  with no PEA is only listed unsupported.
 
   Parts sociales: the code was posted in #794 without its family. A live run on #1415 listed them unsupported in
   `PLACEMENTS` (code not reported); `EPARGNE`, where the first fixture put them, is kept until a live run

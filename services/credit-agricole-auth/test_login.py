@@ -17,7 +17,7 @@ from fixtures import CODE, IDENTIFIER, POSITIONS, SMS_CODE, STRUCTURE_ID, FakeBa
 KEY = "credit-agricole-test-key"
 HEADERS = {"X-Picsou-Sidecar-Key": KEY}
 # Every product the default synthesis imports, in its order.
-ALL_KINDS = ["CURRENT_ACCOUNT", "LIVRET_A", "CEL", "PEL", "COMPTE_TITRES", "COOPERATIVE_SHARES"]
+ALL_KINDS = ["CURRENT_ACCOUNT", "LIVRET_A", "CEL", "PEL", "COMPTE_TITRES", "COOPERATIVE_SHARES", "PEA"]
 
 
 class BankTestCase(unittest.TestCase):
