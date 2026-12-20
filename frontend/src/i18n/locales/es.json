@@ -208,8 +208,8 @@
       "in": "Ingresado",
       "out": "Gastado",
       "spentShare": "Parte de los ingresos ya gastada",
-      "left": "Te quedarán {{amount}} el {{date}}, una vez hechos los pagos conocidos.",
-      "over": "Te faltarán {{amount}} el {{date}}, una vez hechos los pagos conocidos.",
+      "left": "Restante el {{date}}",
+      "over": "Faltante el {{date}}",
       "empty": "Aún no hay movimientos en este ciclo.",
       "error": "No se ha podido cargar el presupuesto de este mes."
     },
@@ -222,8 +222,7 @@
     },
     "debts": {
       "repaidLabel": "Amortización de {{name}}",
-      "repaid": "{{share}} amortizado",
-      "monthly": "{{amount}} al mes"
+      "repaid": "{{share}} amortizado"
     }
   },
   "accounts": {
@@ -461,7 +460,6 @@
       "covered": "Cubierto",
       "excess": "Excedente",
       "unknown": "Indica tus gastos mensuales obligatorios en «Mis objetivos» para definir el objetivo de tu colchón.",
-      "inPassbooks": "en cuentas de ahorro.",
       "cardTitle": "Colchón de seguridad",
       "configureCta": "Indicar mis gastos"
     },
@@ -503,7 +501,6 @@
         "treemap": "Mosaico"
       },
       "pendingProfiles": "El reparto aparecerá cuando se reconozcan tus títulos. Inicia la consulta o clasifícalos tú mismo.",
-      "unclassifiedAria": "Ver el detalle del importe sin clasificar",
       "unclassifiedAxisAria": "Ver el detalle del importe sin clasificar para {{dimension}}",
       "unclassifiedDialogTitle": "Posiciones sin clasificar",
       "unclassifiedDialogDescription": "Los títulos que faltan en este reparto. Clasifícalos tú mismo cuando Picsou no encuentre su perfil.",
@@ -526,19 +523,14 @@
       "effectiveSectors": "Como {{value}} sectores de igual peso; la nota es completa a partir de {{target}}.",
       "effectiveCountries": "Como {{value}} regiones de igual peso; la nota es completa a partir de {{target}}.",
       "axisCount": "{{label}} ({{count}})",
-      "noData": "Aún no hay ningún título clasificado aquí."
+      "noData": "Aún no hay ningún título clasificado aquí.",
+      "coverageLabel": "Cobertura",
+      "scoreHelp": "Sobre la nota: {{dimension}}"
     },
     "projection": {
       "years": "{{count}} años",
-      "basis": "Punto de partida: {{base}} ya invertidos y luego {{monthly}} al mes de tus inversiones mensuales.",
       "createRecurringLink": "Crear una inversión mensual",
       "nothingToProject": "Define una inversión mensual en Objetivos para ver una proyección.",
-      "scenarios": {
-        "PESSIMISTIC": "Pesimista",
-        "CAUTIOUS": "Prudente",
-        "REFERENCE": "Referencia",
-        "OPTIMISTIC": "Optimista"
-      },
       "contributed": "Tus aportaciones",
       "views": {
         "wealth": "Importe",
@@ -550,7 +542,6 @@
       "atHorizon": "En {{count}} años",
       "atAge": "{{age}} años",
       "customRateLabel": "Probar otra rentabilidad",
-      "customRateHint": "Introduce una rentabilidad para compararla con la referencia.",
       "customRateResult": "Dentro de {{years}} años: {{amount}}, de los que {{gains}} son ganancias.",
       "planEnded": "Tu plan «{{name}}» terminó el {{date}}.",
       "planUpcoming": "Tu plan «{{name}}» empieza el {{date}}.",
@@ -559,13 +550,10 @@
       "horizonLabel": "Horizonte",
       "viewLabel": "Vista",
       "conclusion": "Dentro de {{years}} años, tus ahorros invertidos alcanzarían unos {{amount}}.",
-      "reference": "Con la rentabilidad de referencia del {{rate}} al año, para {{contributed}} aportados en total. Según los mercados, entre {{low}} y {{high}}.",
-      "basisNoMonthly": "Punto de partida: {{base}} ya invertidos, sin aportaciones mensuales por ahora.",
       "scope": "Incluye tu colchón de seguridad, tus acciones y ETF y tus criptomonedas. Los inmuebles, los préstamos y los activos alternativos quedan fuera, así que no es tu patrimonio.",
       "detected": "Según tus aportaciones de los últimos meses, inviertes unos {{amount}} al mes.",
       "howTitle": "Cómo se calcula la proyección",
       "howBody": "Cada mes, lo invertido genera su rentabilidad y luego se suma la aportación del mes. Los mercados mueven las acciones y las criptomonedas, no el colchón de seguridad: cada hipótesis suma o resta unos puntos a su rentabilidad. No es una previsión.",
-      "scenarioValue": "{{amount}} al {{rate}} anual",
       "series": {
         "reference": "Referencia",
         "range": "Según los mercados",
@@ -578,7 +566,14 @@
       "noTarget": "Ninguno",
       "customRateUnit": "En % al año.",
       "customRateInvalid": "Un número de 0 a 100.",
-      "todayValue": "Hoy: {{value}}"
+      "todayValue": "Hoy: {{value}}",
+      "facts": {
+        "rate": "Rentabilidad de referencia",
+        "rateValue": "{{rate}} al año",
+        "base": "Ya invertido",
+        "monthly": "Cada mes",
+        "noMonthly": "Nada por ahora"
+      }
     },
     "classification": {
       "title": "Clasificar este valor",
@@ -684,8 +679,6 @@
         "incomeLoss_one": "{{count}} mes sin ingresos",
         "incomeLoss_other": "{{count}} meses sin ingresos"
       },
-      "conclusion": "Tu patrimonio neto pasaría de {{before}} a {{after}}, es decir {{change}} ({{percent}}).",
-      "conclusionNoPercent": "Tu patrimonio neto pasaría de {{before}} a {{after}}, es decir {{change}}.",
       "unchanged": "Este escenario no cambia tu patrimonio neto, que sigue en {{amount}}.",
       "recovery": {
         "savings": "Invirtiendo {{monthly}} al mes al {{rate}} anual, volvería al nivel de hoy en {{duration}}.",
@@ -725,6 +718,13 @@
         "CRYPTO": "Cripto",
         "ALTERNATIVE": "Activos alternativos",
         "CASH": "Liquidez"
+      },
+      "facts": {
+        "label": "Resultado del escenario",
+        "before": "Patrimonio neto hoy",
+        "recovery": "Vuelta al nivel de hoy",
+        "recoveryHelpLabel": "Con qué supuestos",
+        "never": "No en {{years}} años"
       }
     },
     "balance": {
@@ -734,7 +734,6 @@
         "misplaced": "El {{percent}} de lo que tienes invertido debe moverse para seguir tus objetivos.",
         "onTarget": "Tu patrimonio sigue tus objetivos."
       },
-      "score": "Nota: {{score}} sobre 100",
       "howTitle": "Cómo se calcula la nota",
       "howBody": "La nota mide la distancia entre tu patrimonio y los objetivos que has fijado: el colchón de seguridad cuenta un 40 %, el reparto de lo invertido un 60 %. Las criptomonedas fuera de las diez mayores restan hasta 10 puntos; un inmueble comprado a crédito suma hasta 5. La nota no dice si tus objetivos son buenos: los puntos de atención no dependen de ellos.",
       "safetyNetPart": "Colchón de seguridad",
@@ -744,13 +743,14 @@
       "plusPoints": "+{{value}}",
       "tierBar": "{{tier}}: {{percent}} de lo invertido",
       "targetMark": "Objetivo: {{percent}}",
-      "target": "Objetivo: {{percent}}, es decir {{amount}}",
-      "above": "{{amount}} por encima del objetivo",
-      "below": "{{amount}} por debajo del objetivo",
-      "ofTarget": "de un objetivo de {{amount}}",
       "excessHint": "{{amount}} superan el objetivo y pueden invertirse.",
       "dailyCash": "{{amount}} en tus cuentas corrientes, además del colchón.",
-      "allocationHint": "Lo invertido, sin el colchón ni las cuentas corrientes, frente a tus objetivos."
+      "allocationHint": "Lo invertido, sin el colchón ni las cuentas corrientes, frente a tus objetivos.",
+      "scoreLabel": "Nota",
+      "targetLabel": "Objetivo",
+      "dailyCashLabel": "Cuentas corrientes",
+      "aboveTarget": "{{amount}} por encima del objetivo del {{percent}}",
+      "belowTarget": "{{amount}} por debajo del objetivo del {{percent}}"
     }
   },
   "accountTypes": {
@@ -1263,17 +1263,17 @@
         "late": "Con retraso",
         "reached": "Alcanzado"
       },
-      "remaining": "Faltan {{amount}} hasta {{month}}, es decir {{monthly}} al mes.",
-      "remainingNoDeadline": "Faltan {{amount}} para alcanzar el objetivo.",
+      "remainingNoDeadline": "Falta reunir",
       "overdue": "El plazo de {{month}} ha pasado: faltan {{amount}}.",
       "reached": "Objetivo alcanzado.",
       "reachedOver": "Objetivo superado en {{amount}}.",
-      "pace": "Aportas {{amount}} al mes de media.",
-      "paceNone": "No se ha añadido nada en los últimos tres meses.",
+      "pace": "Aportado de media al mes",
+      "paceNone": "Nada en 3 meses",
       "perMonth": "al mes",
       "onAccount": "En {{account}}, que vale {{amount}} hoy.",
       "scheduleUntil": "Mes {{current}} de {{total}}, hasta {{month}}.",
-      "untilMonth": "Hasta {{month}}."
+      "untilMonth": "Hasta {{month}}.",
+      "monthlyUntil": "Al mes hasta {{month}}"
     },
     "form": {
       "name": "Nombre del objetivo",
@@ -3984,7 +3984,7 @@
       "title": "Valoración",
       "refresh": "Reestimar",
       "estimate": "Estimación",
-      "range": "Horquilla:",
+      "rangeLabel": "Horquilla",
       "pricePerSqm": "Precio por m²",
       "sampleSize": "Transacciones",
       "sourceYear": "Año de los datos",
@@ -3995,10 +3995,11 @@
       "manualMode": "Valoración manual",
       "manualNotApplied": "El modo manual está activo: esta estimación no ha cambiado el valor.",
       "error": "La estimación ha fallado",
-      "confidence": {
-        "HIGH": "Fiabilidad alta",
-        "MEDIUM": "Fiabilidad media",
-        "LOW": "Fiabilidad baja"
+      "confidenceLabel": "Fiabilidad",
+      "confidenceLevel": {
+        "HIGH": "Alta",
+        "MEDIUM": "Media",
+        "LOW": "Baja"
       },
       "scaleValue": {
         "communes": "Municipio",
@@ -4014,7 +4015,7 @@
         "NO_COMPARABLE_DATA": "No hay transacciones comparables en este municipio.",
         "PROVIDER_UNAVAILABLE": "El servicio de datos no está disponible temporalmente. Se conserva el valor anterior."
       },
-      "lastValued": "Última estimación el {{date}}",
+      "lastValuedLabel": "Última estimación",
       "applied": "El valor del inmueble se ha actualizado.",
       "never": "Aún sin estimar",
       "estimateNow": "Estimar"
@@ -4283,17 +4284,15 @@
       "titlePast": "Sobrante del ciclo",
       "helpLabel": "Cómo se calcula este importe",
       "help": "Tus ingresos del ciclo, menos tus gastos, el dinero que has ahorrado y el que has enviado a cuentas que Picsou no ve, más los pagos recurrentes previstos antes de que termine el ciclo. Las transferencias entre tus cuentas corrientes no cuentan.",
-      "leftBy": "Lo que te quedará el {{date}}, una vez hechos los pagos conocidos.",
-      "shortBy": "Lo que te faltará el {{date}}, una vez hechos los pagos conocidos.",
-      "wasLeft": "Lo que te quedaba al final del ciclo, el {{date}}.",
-      "wasShort": "Lo que te faltó al final del ciclo, el {{date}}.",
       "income": "Ingresado",
       "expense": "Gastado",
       "saved": "Ahorrado",
       "withdrawn": "Sacado del ahorro",
       "sentOut": "Enviado a otras cuentas",
       "receivedIn": "Recibido de otras cuentas",
-      "upcoming": "Pagos previstos"
+      "upcoming": "Pagos previstos",
+      "atDate": "El {{date}}",
+      "cycleEnd": "Al final del ciclo, el {{date}}"
     },
     "overview": {
       "envelopes": "Envelopes",
@@ -4304,16 +4303,17 @@
       "staysInEnvelope": "Permanece en la envoltura",
       "envelopesError": "No se han podido cargar los sobres.",
       "noEnvelopes": "Aún no hay sobres. Un sobre fija un límite de gasto para una categoría.",
-      "envelopesSpent": "{{spent}} gastados de {{limit}} previstos en este ciclo.",
       "allEnvelopes": "Ver todo",
       "dues": "Próximos pagos",
       "duesUntil": "Hasta el {{date}}",
       "noDues": "No hay pagos conocidos hasta el {{date}}.",
       "moreDues_one": "Y {{count}} más antes de que termine el ciclo.",
       "moreDues_other": "Y {{count}} más antes de que termine el ciclo.",
-      "dividendsAhead": "{{amount}} de rentas del capital previstas hasta el {{date}}",
       "dividendsHelpLabel": "Sobre las rentas del capital",
-      "dividendsHelp": "Dividendos y distribuciones de SCPI estimados, antes de impuestos. Suelen ingresarse en una cuenta de valores y no cuentan en el importe disponible. El detalle está en la página de cada cuenta."
+      "dividendsHelp": "Dividendos y distribuciones de SCPI estimados, antes de impuestos. Suelen ingresarse en una cuenta de valores y no cuentan en el importe disponible. El detalle está en la página de cada cuenta.",
+      "spentThisCycle": "Gastado en este ciclo",
+      "ofLimit": "de {{limit}} previstos",
+      "dividendsLabel": "Rentas del capital previstas"
     },
     "cashflow": {
       "income": "Ingresos",
@@ -4404,7 +4404,6 @@
       "series": "Tus pagos recurrentes",
       "expenses": "Gastos",
       "income": "Ingresos",
-      "perMonth": "al mes",
       "detect": "Buscar en los movimientos",
       "detectDone": "Búsqueda terminada",
       "toConfirm": "Por confirmar",
@@ -4419,8 +4418,6 @@
       "ignoredCount_other": "{{count}} pagos ignorados",
       "ignoredHint": "Picsou no los sigue y no volverá a proponerlos.",
       "upcoming": "Próximos vencimientos",
-      "upcomingHint_one": "{{count}} vencimiento hasta el {{date}}, {{amount}} en total",
-      "upcomingHint_other": "{{count}} vencimientos hasta el {{date}}, {{amount}} en total",
       "noUpcoming": "Nada vence hasta el {{date}}",
       "noSeries": "Aún no hay pagos recurrentes",
       "noSeriesHint": "Picsou los detecta en tus movimientos tras cada sincronización. También puedes añadir uno tú mismo.",
@@ -4439,8 +4436,6 @@
       "noCategory": "Sin categoría",
       "variable": "Importe variable",
       "amountRange": "Entre {{min}} y {{max}}",
-      "expectedOn": "Previsto el {{date}}",
-      "lastSeenOn": "Último el {{date}}",
       "priceStep": "Pasó de {{from}} a {{to}} el {{date}}",
       "runtime": {
         "stale": "Inactivo",
@@ -4453,7 +4448,20 @@
       },
       "deleteTitle": "Eliminar pago recurrente",
       "deleteDescription": "¿Eliminar «{{name}}»? Tus movimientos no cambian.",
-      "deleteDetectedHint": "Si vuelve a aparecer en tus movimientos, Picsou te lo propondrá de nuevo. Para dejar de verlo, ignóralo en su lugar."
+      "deleteDetectedHint": "Si vuelve a aparecer en tus movimientos, Picsou te lo propondrá de nuevo. Para dejar de verlo, ignóralo en su lugar.",
+      "expensesPerMonth": "Gastos al mes",
+      "incomePerMonth": "Ingresos al mes",
+      "lateSince": "Con retraso desde el {{date}}",
+      "staleSince": "Sin verse desde el {{date}}",
+      "aboutSeries": "Sobre {{name}}",
+      "upcomingTotal": "Total hasta el {{date}}",
+      "per": {
+        "WEEKLY": "por semana",
+        "BIWEEKLY": "cada 2 semanas",
+        "QUARTERLY": "por trimestre",
+        "YEARLY": "al año"
+      },
+      "aboutIgnored": "Sobre los pagos ignorados"
     },
     "categorize": {
       "recategorize": "Re-categorize",

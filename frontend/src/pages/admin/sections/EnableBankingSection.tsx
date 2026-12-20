@@ -55,7 +55,7 @@ export function EnableBankingSection({ settings }: { settings: AdminEnableBankin
 
   return (
     <Card padding={5}>
-      <CardHeader title={t('admin.enableBanking.title')} hint={t('admin.enableBanking.description')} />
+      <CardHeader title={t('admin.enableBanking.title')} help={t('admin.enableBanking.description')} />
       <div className="flex flex-col gap-5">
         {appDone && keyDone ? (
           <Banner status="success" title={t('admin.enableBanking.ready')} description={t('admin.enableBanking.readyDetail')} />

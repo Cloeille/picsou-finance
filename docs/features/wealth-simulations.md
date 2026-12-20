@@ -58,15 +58,16 @@ invested, not to the debts.
   what it does ("Stocks and ETFs −50 %, real estate −15 % and crypto −70 %"). `PRESET_GROUPS`
   lists them, and a test fails if a preset is in no group. Under the selector, the same
   description in a sentence: "Shock applied: …".
-- **One sentence first.** "Your net worth would go from X to Y, a change of Z (−p %)", then how
-  long it takes to come back, naming the savings and the return it rests on, the months without
-  income when there are some, or that it does not come back within 50 years. Past a year, the
-  duration reads in years and months.
+- **A table first.** Three rows: the net worth today, after the shock with the change under it
+  (−p % beside the euros, in the loss colour), and how long it takes to come back, or "Not within
+  50 years". The savings and the return the duration rests on, and the months without income when
+  there are some, are behind that row's info icon. Past a year, the duration reads in years and
+  months. It was two sentences until 2026-12-17, the figures buried in them.
 - **Before and after in one card.** A segmented control switches between the class and the
   account breakdowns, which share one table: today, then after the shock with the change under it
   in whole euros. The change takes the gain or loss colour through `signedAmountClass`; a debt
   that does not move stays in ink. On a phone, today's figure folds under each name. The
-  expenses paid without income come last in both, so each table reads down to the sentence.
+  expenses paid without income come last in both, so each table reads down to the total.
 - **Goals in words.** Each savings goal says when it was due and when it would be, with an amber
   badge for the delay. A goal already at its target says so ("already reached, then reached
   again in …") instead of "still expected this month": `GoalImpact.reached` carries it.

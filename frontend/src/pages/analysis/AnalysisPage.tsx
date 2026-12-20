@@ -54,7 +54,7 @@ export function AnalysisPage() {
   const tabs: AnalysisTab[] = ['pyramid', 'diversification', 'projection', 'simulation']
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-6">
+    <div className="flex min-h-0 flex-1 flex-col space-y-6">
       <PageHeader
         title={t('analysis.title')}
         actions={

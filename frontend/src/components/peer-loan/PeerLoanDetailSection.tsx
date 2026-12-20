@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { useTranslation } from 'react-i18next'
 import { PencilSimple, Plus, Trash } from '@phosphor-icons/react'
 import { toast } from 'sonner'
@@ -8,12 +9,10 @@ import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
 import { Link } from '@astryxdesign/core/Link'
 import { List, ListItem } from '@astryxdesign/core/List'
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { MoreMenu } from '@astryxdesign/core/MoreMenu'
 import { Text } from '@astryxdesign/core/Text'
 import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
 import { useMoney } from '@/hooks/use-money'
-import { useWidthTier } from '@/hooks/use-width-tier'
 import { useAccounts } from '@/features/accounts/hooks'
 import {
   useAddPeerLoanRepayment,
@@ -160,8 +159,6 @@ function TermsCard({ loan, onEdit }: { loan: PeerLoanDetail; onEdit: () => void 
   const { t, i18n } = useTranslation()
   const money = useMoney()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
-  // Two columns on a phone, three wider, as a bank loan's terms.
-  const [measure, tier] = useWidthTier<HTMLDivElement>()
   const rate = loan.annualRate != null && loan.annualRate > 0
     // As agreed: a monthly rate reads monthly.
     ? formatPercent(
@@ -190,38 +187,34 @@ function TermsCard({ loan, onEdit }: { loan: PeerLoanDetail; onEdit: () => void 
             </Button>
           )}
         </div>
-        <MetadataList ref={measure} columns={tier === 'narrow' ? 2 : 3}>
-          <MetadataListItem label={t('peerLoan.fields.principal')}>{money.amount(loan.principal)}</MetadataListItem>
+        <FactTable>
+          <FactRow label={t('peerLoan.fields.principal')} value={money.amount(loan.principal)} />
           {loan.lentAt && (
-            <MetadataListItem label={t('peerLoan.fields.lentAt')}>{formatDate(loan.lentAt, locale)}</MetadataListItem>
+            <FactRow label={t('peerLoan.fields.lentAt')} value={formatDate(loan.lentAt, locale)} />
           )}
           {loan.expectedBack && (
-            <MetadataListItem label={t('peerLoan.fields.expectedBack')}>{formatDate(loan.expectedBack, locale)}</MetadataListItem>
+            <FactRow label={t('peerLoan.fields.expectedBack')} value={formatDate(loan.expectedBack, locale)} />
           )}
           {rate && (
-            <MetadataListItem label={t(loan.ratePeriod === 'MONTHLY' ? 'peerLoan.fields.rateMonthly' : 'peerLoan.fields.rateAnnual')}>
-              {rate}
-            </MetadataListItem>
+            <FactRow label={t(loan.ratePeriod === 'MONTHLY' ? 'peerLoan.fields.rateMonthly' : 'peerLoan.fields.rateAnnual')} value={rate} />
           )}
           {loan.plannedMonthlyAmount != null && (
-            <MetadataListItem label={t('peerLoan.fields.plannedMonthly')}>{money.amount(loan.plannedMonthlyAmount)}</MetadataListItem>
+            <FactRow label={t('peerLoan.fields.plannedMonthly')} value={money.amount(loan.plannedMonthlyAmount)} />
           )}
           {loan.plannedMonths != null && loan.plannedMonths > 0 && (
-            <MetadataListItem label={t('peerLoan.curve.plannedDuration')}>{loanDuration(loan.plannedMonths, t)}</MetadataListItem>
+            <FactRow label={t('peerLoan.curve.plannedDuration')} value={loanDuration(loan.plannedMonths, t)} />
           )}
           {loan.plannedInterest != null && loan.plannedInterest > 0 && (
-            <MetadataListItem label={t('peerLoan.forecast.plannedInterest')}>{money.amount(loan.plannedInterest)}</MetadataListItem>
+            <FactRow label={t('peerLoan.forecast.plannedInterest')} value={money.amount(loan.plannedInterest)} />
           )}
           {/* Names, often long: each on a row of its own rather than wrapped into a column. */}
           {loan.linkedAccountId != null && loan.linkedAccountName && (
-            <MetadataListItem label={t('peerLoan.fields.linkedAccount')} className="col-span-full">
-              <Link href={`/accounts/${loan.linkedAccountId}`}>{loan.linkedAccountName}</Link>
-            </MetadataListItem>
+            <FactRow label={t('peerLoan.fields.linkedAccount')} value={<><Link href={`/accounts/${loan.linkedAccountId}`}>{loan.linkedAccountName}</Link></>} />
           )}
           {loan.note && (
-            <MetadataListItem label={t('peerLoan.fields.note')} className="col-span-full">{loan.note}</MetadataListItem>
+            <FactRow label={t('peerLoan.fields.note')} value={loan.note} />
           )}
-        </MetadataList>
+        </FactTable>
         {!loan.linkedAccountId && (
           <Text type="supporting" color="secondary">{t('peerLoan.cashflowHint')}</Text>
         )}
