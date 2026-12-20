@@ -2666,7 +2666,7 @@
       "scope": "Synchronise vos plans d'épargne salariale Crédit Mutuel ou CIC (PEE, PEG, PERCOL) et les fonds qu'ils contiennent : parts, valeur de la part et plus-value.",
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
-        "invalidCredentials": "Identifiant ou mot de passe invalide. La banque a peut-être aussi bloqué l'accès : vérifiez sur son site avant de réessayer.",
+        "invalidCredentials": "Identifiant ou mot de passe invalide. La banque a peut-être aussi bloqué l'accès : vérifiez sur son site avant de réessayer.",
         "actionRequired": "La banque a refusé la connexion sans motif lisible par Picsou, ou attend une action sur son site (conditions à accepter, coordonnées à compléter). Connectez-vous une fois sur le site pour voir pourquoi, puis réessayez.",
         "mfaTypeUnsupported": "Le site demande un Digipass ou Safetrans, que Picsou ne sait pas gérer. Choisissez la confirmation mobile ou le SMS dans vos paramètres de sécurité.",
         "appValidationTimeout": "La confirmation mobile n'a pas été validée à temps. Recommencez la connexion.",
@@ -2705,7 +2705,7 @@
       "scope": "Synchronise vos comptes courants et vos livrets d'épargne CIC ou Crédit Mutuel (Livret A, LDDS, PEL et autres) que la connexion bancaire DSP2 ne remonte pas, en récupérant les soldes.",
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
-        "invalidCredentials": "Identifiant ou mot de passe invalide. Vérifiez aussi la banque choisie. La banque a peut-être aussi bloqué l'accès : vérifiez sur son site avant de réessayer.",
+        "invalidCredentials": "Identifiant ou mot de passe invalide. Vérifiez aussi la banque choisie. La banque a peut-être aussi bloqué l'accès : vérifiez sur son site avant de réessayer.",
         "actionRequired": "La banque a refusé la connexion sans motif lisible par Picsou, ou attend une action sur son site (conditions à accepter, coordonnées à compléter). Connectez-vous une fois sur le site pour voir pourquoi, puis réessayez.",
         "mfaTypeUnsupported": "Le site demande un Digipass ou Safetrans, que Picsou ne sait pas gérer. Choisissez la confirmation mobile ou le SMS dans vos paramètres de sécurité.",
         "appValidationTimeout": "La confirmation mobile n'a pas été validée à temps. Recommencez la connexion.",
