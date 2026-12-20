@@ -37,6 +37,14 @@ CREATE TABLE sidecar_session_new (
 INSERT INTO sidecar_session_new (id, bank, member_id, session_state, encrypted_credentials, unsupported_contracts, last_validated_at, is_active, sync_status, last_sync_started_at, last_sync_completed_at, last_sync_error, last_sync_life_ambiguous, created_at, updated_at, region, skipped_accounts, last_successful_sync_at)
 SELECT id, bank, member_id, session_state, encrypted_credentials, unsupported_contracts, last_validated_at, is_active, sync_status, last_sync_started_at, last_sync_completed_at, last_sync_error, last_sync_life_ambiguous, created_at, updated_at, region, skipped_accounts, last_successful_sync_at FROM sidecar_session;
 
+-- Copying the rows sets the new sequence to the highest live id only. Carry the old high-water mark
+-- so an id freed by a deleted row is never handed out again.
+INSERT INTO sqlite_sequence (name, seq)
+SELECT 'sidecar_session_new', seq FROM sqlite_sequence WHERE name = 'sidecar_session'
+  AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'sidecar_session_new');
+UPDATE sqlite_sequence
+SET seq = max(seq, coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'sidecar_session'), 0))
+WHERE name = 'sidecar_session_new';
 
 DROP TABLE sidecar_session;
 ALTER TABLE sidecar_session_new RENAME TO sidecar_session;
