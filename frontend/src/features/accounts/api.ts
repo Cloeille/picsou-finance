@@ -30,10 +30,16 @@ export const accountsApi = {
     api.get<Record<string, number>>('/prices', { params: { tickers: tickers.join(',') } }).then(r => r.data),
   preciousMetals: () =>
     api.get<PreciousMetalProduct[]>('/prices/precious-metals').then(r => r.data),
-  priceHistory: (ticker: string, months: number = 12) =>
-    api.get<Array<{ date: string; priceEur: number }>>(`/prices/${ticker}/history`, { params: { months } }).then(r => r.data),
-  priceIntraday: (ticker: string) =>
-    api.get<Array<{ timestamp: string; priceEur: number }>>(`/prices/${ticker}/intraday`).then(r => r.data),
+  // `accountId` names the account a line is on: its owner's price alias (#1034) fills the days
+  // the line has no price of its own, those points carrying `followed`, the instrument followed.
+  priceHistory: (ticker: string, months: number = 12, accountId?: number | null) =>
+    api.get<Array<{ date: string; priceEur: number; followed?: string }>>(`/prices/${ticker}/history`, {
+      params: accountId != null ? { months, accountId } : { months },
+    }).then(r => r.data),
+  priceIntraday: (ticker: string, accountId?: number | null) =>
+    api.get<Array<{ timestamp: string; priceEur: number; followed?: string }>>(`/prices/${ticker}/intraday`, {
+      params: accountId != null ? { accountId } : undefined,
+    }).then(r => r.data),
   securityInsight: (ticker: string, name?: string | null) =>
     api.get<SecurityInsight>(`/securities/${encodeURIComponent(ticker)}/insight`, {
       params: name ? { name } : undefined,

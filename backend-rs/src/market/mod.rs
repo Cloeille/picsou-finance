@@ -18,12 +18,12 @@ pub mod quote_page;
 pub mod runners;
 pub mod yahoo;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::db::Db;
 use axum::extract::State;
-use chrono::Months;
+use chrono::{Months, NaiveDate};
 use rust_decimal::Decimal;
 use serde_json::{Map, Value, json};
 
@@ -243,14 +243,19 @@ async fn precious_metals(_auth: Auth) -> axum::Json<Vec<metals::ProductResponse>
     axum::Json(metals::products())
 }
 
-/// The recorded daily prices of one ticker, or of one ISIN (#702), over the last months.
+/// The recorded daily prices of one ticker, or of one ISIN (#702), over the last months. A line
+/// that follows another instrument's price (#1034) borrows the target's on the days it has no
+/// price of its own, one hop, as the securities reconstruction does; those points carry
+/// `followed`, the target, so the chart can say whose price it draws. `accountId` names the
+/// account the line is on, whose owner's alias applies.
 async fn price_history_of(
     State(state): State<AppState>,
-    _auth: Auth,
+    auth: Auth,
     Path(ticker): Path<String>,
     query: Query,
 ) -> AppResult<axum::Json<Vec<Value>>> {
     let months: i32 = params::or_default(&query, "months", 12)?;
+    let account_id: Option<i64> = params::optional(&query, "accountId")?;
     let to = state.clock.today();
     let from = if months >= 0 {
         to.checked_sub_months(Months::new(months.unsigned_abs()))
@@ -258,37 +263,106 @@ async fn price_history_of(
         to.checked_add_months(Months::new(months.unsigned_abs()))
     }
     .unwrap_or(to);
-    let rows = price_history(&state.db, &[ticker.to_uppercase()], from, to).await?;
+    let key = ticker.to_uppercase();
+    let mut conn = state.db.pool_handle();
+    let followed = crate::accounts::price_alias::followed_for_chart(
+        &mut conn,
+        auth.member_id,
+        &key,
+        account_id,
+    )
+    .await?;
+    let mut keys = vec![key.clone()];
+    keys.extend(followed.iter().cloned());
+    let rows = price_history(&mut conn, &keys, from, to).await?;
+    // An own price always wins: the target's only fills the days the line has none.
+    let mut days: BTreeMap<NaiveDate, (Decimal, Option<&str>)> = BTreeMap::new();
+    for r in &rows {
+        if r.ticker.eq_ignore_ascii_case(&key) {
+            days.insert(r.date, (r.price_eur, None));
+        }
+    }
+    if let Some(target) = followed.as_deref() {
+        for r in rows
+            .iter()
+            .filter(|r| r.ticker.eq_ignore_ascii_case(target))
+        {
+            days.entry(r.date).or_insert((r.price_eur, Some(target)));
+        }
+    }
     Ok(axum::Json(
-        rows.into_iter()
-            .map(|r| json!({"date": r.date.to_string(), "priceEur": number(r.price_eur)}))
+        days.into_iter()
+            .map(|(date, (price, from))| {
+                let mut point = json!({"date": date.to_string(), "priceEur": number(price)});
+                if let Some(target) = from {
+                    point["followed"] = json!(target);
+                }
+                point
+            })
             .collect(),
     ))
 }
 
-/// The provider's hourly prices of one ticker over the last 24 hours.
+/// The provider's hourly prices of one ticker over the last 24 hours. A line without a series of
+/// its own that follows another instrument's price (#1034) draws the target's, each point
+/// carrying `followed`; `accountId` as for the daily history.
 async fn intraday(
     State(state): State<AppState>,
-    _auth: Auth,
+    auth: Auth,
     Path(ticker): Path<String>,
-) -> axum::Json<Vec<Value>> {
-    // An ISIN has no hourly series (#702): asking Yahoo would treat it as a ticker.
-    if crate::ledger::instrument::normalize_isin(&ticker)
-        .is_some_and(|isin| !isin.starts_with("XF000"))
-    {
-        return axum::Json(Vec::new());
-    }
+    query: Query,
+) -> AppResult<axum::Json<Vec<Value>>> {
+    let account_id: Option<i64> = params::optional(&query, "accountId")?;
     let to = state.clock.local_now();
     let from = to - chrono::Duration::hours(24);
-    let series = state
-        .market
-        .prices
-        .intraday_prices_eur(&ticker, from, to)
-        .await;
-    axum::Json(
+    let own = hourly(&state, &ticker, from, to).await;
+    let (series, followed) = if own.is_empty() {
+        let mut conn = state.db.pool_handle();
+        match crate::accounts::price_alias::followed_for_chart(
+            &mut conn,
+            auth.member_id,
+            &ticker,
+            account_id,
+        )
+        .await?
+        {
+            Some(target) => (hourly(&state, &target, from, to).await, Some(target)),
+            None => (own, None),
+        }
+    } else {
+        (own, None)
+    };
+    Ok(axum::Json(
         series
             .into_iter()
-            .map(|(at, price)| json!({"timestamp": num::java_local_date_time(at), "priceEur": number(price)}))
+            .map(|(at, price)| {
+                let mut point =
+                    json!({"timestamp": num::java_local_date_time(at), "priceEur": number(price)});
+                if let Some(target) = &followed {
+                    point["followed"] = json!(target);
+                }
+                point
+            })
             .collect(),
-    )
+    ))
+}
+
+/// One instrument's hourly EUR prices; none for an ISIN, which has no hourly series (#702):
+/// asking Yahoo would treat it as a ticker.
+async fn hourly(
+    state: &AppState,
+    instrument: &str,
+    from: chrono::NaiveDateTime,
+    to: chrono::NaiveDateTime,
+) -> Vec<(chrono::NaiveDateTime, Decimal)> {
+    if crate::ledger::instrument::normalize_isin(instrument)
+        .is_some_and(|isin| !isin.starts_with("XF000"))
+    {
+        return Vec::new();
+    }
+    state
+        .market
+        .prices
+        .intraday_prices_eur(instrument, from, to)
+        .await
 }

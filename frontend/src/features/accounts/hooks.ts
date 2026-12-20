@@ -882,7 +882,8 @@ export function useRealizedPnl(accountId: number, enabled = true) {
 // Price history
 // ---------------------------------------------------------------------------
 
-export type PricePoint = { date: string; priceEur: number }
+/** One reading; `followed` names the instrument whose price it is when the line follows one (#1034). */
+export type PricePoint = { date: string; priceEur: number; followed?: string }
 
 /**
  * Asset type + ETF composition for a ticker. Cached aggressively — composition
@@ -897,16 +898,17 @@ export function useSecurityInsight(ticker: string | null, name: string | null, e
   })
 }
 
-export function usePriceHistory(ticker: string | null, months: number, range: string) {
+/** A line's prices; with its account, the price it follows fills the days it has none of its own. */
+export function usePriceHistory(ticker: string | null, months: number, range: string, accountId: number | null = null) {
   const is24H = range === '24H'
   return useQuery({
-    queryKey: ['price-history', ticker, is24H ? 'intraday' : months],
+    queryKey: ['price-history', ticker, accountId, is24H ? 'intraday' : months],
     queryFn: async (): Promise<PricePoint[]> => {
       if (is24H) {
-        const data = await accountsApi.priceIntraday(ticker!)
-        return data.map(p => ({ date: p.timestamp, priceEur: p.priceEur }))
+        const data = await accountsApi.priceIntraday(ticker!, accountId)
+        return data.map(p => ({ date: p.timestamp, priceEur: p.priceEur, ...(p.followed ? { followed: p.followed } : {}) }))
       }
-      return accountsApi.priceHistory(ticker!, months)
+      return accountsApi.priceHistory(ticker!, months, accountId)
     },
     enabled: !!ticker,
     staleTime: 2 * 60 * 1000,

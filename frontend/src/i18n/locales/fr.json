@@ -1097,6 +1097,7 @@
     "type": "Type",
     "assetPrice": "Prix du titre",
     "myPosition": "Ma position",
+    "followedPrice": "Cours de {{target}}",
     "evolution": "Évolution",
     "capitalInvested": "Capital investi",
     "avgBuyIn": "Prix moyen d'achat",

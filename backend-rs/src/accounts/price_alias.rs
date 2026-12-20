@@ -63,6 +63,41 @@ pub async fn all_targets<'e>(db: impl DbExec<'e>) -> sqlx::Result<Vec<String>> {
     Ok(upper)
 }
 
+/// The instrument whose prices a line's chart borrows, for the price history routes: `key` is
+/// what the chart asks for (the line's ISIN, else its ticker). With an account, the alias is its
+/// owner's (the one that values the account) and is only read for a line the account holds, by
+/// ticker or ISIN, so a co-owner cannot probe the owner's other aliases; the line's ticker then
+/// resolves an alias keyed on it when the chart asks by ISIN. Without one, the caller's own.
+pub async fn followed_for_chart(
+    conn: &mut db::DbHandle<'_>,
+    member_id: i64,
+    key: &str,
+    account_id: Option<i64>,
+) -> AppResult<Option<String>> {
+    let upper = java_trim(key).to_uppercase();
+    let Some(account_id) = account_id else {
+        return Ok(find(&mut *conn, member_id, &upper).await?.map(|a| a.target));
+    };
+    let account = access::require_readable(conn, account_id, member_id).await?;
+    let tickers: Vec<String> = db::query_scalar(
+        "SELECT upper(ticker) FROM account_holding WHERE account_id = $1 \
+         AND (upper(ticker) = $2 OR upper(isin) = $2) ORDER BY id",
+    )
+    .bind(account.id)
+    .bind(&upper)
+    .fetch_all(&mut *conn)
+    .await?;
+    if tickers.is_empty() {
+        return Ok(None);
+    }
+    let aliases = aliases_of(&mut *conn, account.member_id).await?;
+    Ok(aliases.get(&upper).cloned().or_else(|| {
+        tickers
+            .iter()
+            .find_map(|ticker| aliases.get(ticker).cloned())
+    }))
+}
+
 async fn find<'e>(
     db: impl DbExec<'e>,
     member_id: i64,

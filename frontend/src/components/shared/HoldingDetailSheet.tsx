@@ -107,6 +107,7 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
     shown?.isin ?? shown?.ticker ?? null,
     monthsFor(range, now),
     range,
+    shown?.accountId ?? null,
   )
 
   const quantity = shown?.quantity ?? 0
@@ -116,18 +117,27 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
   // the dated purchases are not known here.
   const invested = mode === 'holding' ? (shown?.costBasisEur ?? null) : null
 
-  const points = useMemo((): ValuePoint[] | null => {
+  const shownHistory = useMemo(() => {
     if (!rawHistory) return null
     const start = is24H ? null : rangeStart(range, now)?.getTime() ?? null
     return rawHistory
-      .map((p) => ({ t: toDate(p.date).getTime(), price: p.priceEur }))
+      .map((p) => ({ t: toDate(p.date).getTime(), price: p.priceEur, followed: p.followed }))
       .filter((p) => start == null || p.t >= start)
+  }, [rawHistory, is24H, range, now])
+
+  // The instrument whose price the curve borrows, when the line follows one (#1034): said under
+  // the curve, so a quote that is not the line's own is not taken for it.
+  const followed = shownHistory?.find((p) => p.followed)?.followed ?? null
+
+  const points = useMemo((): ValuePoint[] | null => {
+    if (!shownHistory) return null
+    return shownHistory
       .map((p) => ({
         t: p.t,
         total: mode === 'holding' ? p.price * quantity : p.price,
         ...(invested != null ? { plan: invested } : {}),
       }))
-  }, [rawHistory, is24H, range, now, mode, quantity, invested])
+  }, [shownHistory, mode, quantity, invested])
 
   // A change needs two readings, both from the curve: the line's own figure above can come from
   // another source (a synced value, a price alias), and set against the curve's first reading it
@@ -211,6 +221,9 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
                   label={valueLabel}
                   planLabel={invested != null ? t('holdings.capitalInvested') : undefined}
                 />
+              )}
+              {followed && points != null && points.length >= 2 && (
+                <Text type="supporting" color="secondary">{t('holdings.followedPrice', { target: followed })}</Text>
               )}
             </div>
 

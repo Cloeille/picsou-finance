@@ -1,6 +1,6 @@
 # Feature: Price alias (a line follows another instrument's price)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-20
 
 ## Context
 
@@ -61,6 +61,17 @@ sync day.
   changes nothing. One savepoint per account; a failure is logged and leaves that account
   unchanged, the alias stays saved.
 
+- **Charts.** `GET /api/prices/{ticker}/history` and `/intraday` take an optional `accountId`,
+  the account the line is on (the holding panel sends it). The daily history then reads the
+  target's prices on the days the line has none of its own, as the reconstruction does (an own
+  price wins, one hop); the hourly series draws the target's only when the line has none at all
+  (an ISIN has none, so a line following an ISIN shows no day curve). Borrowed points carry
+  `followed`, the target. With `accountId`, the alias is the account owner's and is only read
+  for a line the account holds, by ticker or by ISIN (the panel asks by ISIN when the line has
+  one, so an alias keyed on the line's ticker still applies); a malformed `accountId` is a 400,
+  an account the caller cannot read a 404. Without it, the caller's own alias of that key.
+  The panel writes "Price of <target>" under the curve when it draws a borrowed point, in the
+  four locales; demo mode follows its in-memory aliases the same way.
 - **UI.** On the holding detail panel of a PEA or securities line, behind its folded "Advanced"
   section (few lines need it), a "Follows the price of" field (Astryx `TextInput`, ISIN or ticker,
   one-to-one hint), in the four locales; read-only for a co-owner (`editable: false`), locked while
@@ -70,7 +81,8 @@ sync day.
 
 ## Out of scope
 
-- **Live valuation**: unchanged. A synced line keeps the bank's own value (#690); a line with no
+- **Live valuation**: unchanged; so is the unit price above the chart and the positions table,
+  which come from the line's value (for a synced line, the bank's). A synced line keeps the bank's own value (#690); a line with no
   quote and no bank value is not yet priced through its alias (valuation reads quotes through
   `PriceRead` without the member's aliases; a follow-up).
 - A ratio other than one to one, and detecting loyalty-bonus lines automatically.
@@ -89,4 +101,11 @@ sync day.
   overwritten, a reconstructed row on a day without a price goes, rows before the first trade
   stay; removing an alias removes the days it drew; a line sold since is rebuilt; a rebuild that
   draws nothing changes nothing; a trade without a quantity changes nothing.
-- `frontend/src/components/shared/HoldingPriceAliasField.test.tsx`, `HoldingDetailSheet.test.tsx`.
+- `tests/integration/accounts/price_alias_chart.rs`: a followed line charts the target's daily
+  prices, its own price winning, with or without `accountId`; asked by ISIN, the alias of the
+  line's ticker applies; a co-owner charts the owner's alias only for a line the account holds,
+  a stranger gets a 404, a malformed `accountId` a 400; the hourly series of a line without one
+  is the target's.
+- `frontend/src/components/shared/HoldingPriceAliasField.test.tsx`, `HoldingDetailSheet.test.tsx`
+  (the panel sends its account, names the followed instrument under the curve in both modes,
+  and says nothing when the curve is the line's own or there is no curve).
