@@ -168,6 +168,50 @@ async fn discover_then_confirm_persists_selected_subset_parents_first_and_money_
 }
 
 #[tokio::test]
+async fn confirming_a_first_import_back_propagates_the_ledger_into_the_curve() {
+    let sidecar = MockServer::start().await;
+    // The app clock starts at 2026-01-15: the day of a movement is drawn at its end-of-day balance.
+    mount_sync(
+        &sidecar,
+        json!([{
+            "externalId": "wallet-1", "name": "Revolut EUR", "type": "CHECKING",
+            "balance": n("100.00"), "currency": "EUR", "transactions": [
+                { "externalId": "tx-1", "date": "2026-01-13", "description": "Coffee", "amount": n("-10") }
+            ]
+        }]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    discover(
+        &app,
+        &client,
+        json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
+    )
+    .await;
+
+    let confirm = client
+        .post("/api/revolut/sync/confirm")
+        .json(&json!({ "selectedExternalIds": ["wallet-1"], "remember": false, "voluntary": true }))
+        .send()
+        .await;
+    assert_eq!(confirm.status, 204, "{}", confirm.text());
+
+    let snapshots: Vec<(String, Decimal)> =
+        picsou::db::query_as("SELECT date::text, balance FROM balance_snapshot ORDER BY date")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        snapshots,
+        vec![
+            ("2026-01-13".to_owned(), d("100")),
+            ("2026-01-15".to_owned(), d("100")),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn remember_stores_credentials_blank_sync_reuses_them_and_remember_false_clears_them() {
     let sidecar = MockServer::start().await;
     mount_sync(
