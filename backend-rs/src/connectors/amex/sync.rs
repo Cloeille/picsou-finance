@@ -442,11 +442,18 @@ async fn relogin_and_fetch(
     if !auto_reconnect_available(state) {
         return Err(expired.into());
     }
+    // A disconnect deletes the session row, then forgets the member's profile under this lock. The
+    // login is read, and the start sent, only under it and only while the row exists: a disconnect
+    // that lands during the request deletes the profile the start created instead of leaving it,
+    // with the login typed, and a login saved meanwhile is the one sent, never an older copy.
+    let logins = webview_logins(state);
+    let start_guard = logins.relogin_start.lock().await;
     let Some(encrypted) = running_credentials(state, job).await? else {
         return Err(expired.into());
     };
     let decrypted = state.crypto.decrypt(&encrypted);
     let Some((login, password)) = decrypted.as_deref().ok().and_then(parse_credentials) else {
+        drop(start_guard);
         // Only the type: neither the stored value nor what it decrypted to belongs in a log.
         let kind = if decrypted.is_err() {
             "CryptoException"
@@ -460,14 +467,6 @@ async fn relogin_and_fetch(
         clear_stored_credentials(state, job.session_id, job.member_id, &encrypted).await?;
         return Err(expired.into());
     };
-    // A disconnect deletes the session row, then forgets the member's profile under this lock. The
-    // start is therefore sent only while the row exists, and a disconnect that lands during the
-    // request deletes the profile the start created instead of leaving it, with the login typed.
-    let logins = webview_logins(state);
-    let start_guard = logins.relogin_start.lock().await;
-    if running_credentials(state, job).await?.is_none() {
-        return Err(expired.into());
-    }
     if !state
         .limits
         .try_consume(&policies::AMEX_RELOGIN, &job.member_id.to_string())
