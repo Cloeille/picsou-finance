@@ -362,13 +362,22 @@
    row's padding, icon and trailing figure sit outside that control, so a click there misses it.
    Astryx follows a link row's padding on a coarse pointer, and leaves a mouse click there to a
    clickable container around the list; Picsou lists sit in cards, so the whole row must activate.
-   The inner control stays in the layout; its ::after covers the row. Nested controls (Connect,
+   The inner control stays in the layout; its ::after covers the row. The label's children sit
+   above that hit area, so a truncated title still receives hover. Nested controls (Connect,
    a switch, a row menu) sit above that hit area. */
 @layer components {
   .astryx-item > :is(a, button)[data-astryx-focus-owner]::after {
     content: '';
     position: absolute;
     inset: 0;
+  }
+
+  /* The ::after paints above the label's in-flow children. Raise those children so a
+     truncated title still receives hover, and its tooltip can open. Trailing figures stay
+     under the hit area: a click on the amount still opens the row. */
+  .astryx-item > :is(a, button)[data-astryx-focus-owner] > * {
+    position: relative;
+    z-index: 1;
   }
 
   /* Raise nested controls above the stretched hit area. Do not reset position: Astryx

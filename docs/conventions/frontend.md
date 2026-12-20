@@ -188,8 +188,9 @@ shadcn screen goes.
   stays, and a coarse pointer gets a 44 px hit area. Leave room around it for that area.
 - **List rows.** An Astryx `ListItem` keeps its action on an inner link or button around the
   label. `index.css` stretches that control's hit area over the whole row, so a click on the
-  padding, the icon or the trailing figure activates the row. A nested control in the row
-  (Connect, a switch, a menu) stays above that hit area.
+  padding, the icon or the trailing figure activates the row. The label's children sit above
+  that hit area, so a truncated title still receives hover and can show its tooltip. A nested
+  control in the row (Connect, a switch, a menu) stays above that hit area.
 - **Dialogs with a form** render `DialogForm` (`components/shared/DialogForm.tsx`) inside an
   Astryx `Dialog` with `purpose="form"`: the title, the fields, which scroll between a fixed header
   and footer, then Cancel and the one primary button, stacked full width on a phone. Enter
