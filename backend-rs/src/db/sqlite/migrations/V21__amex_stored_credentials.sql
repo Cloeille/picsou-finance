@@ -1,5 +1,5 @@
 -- Lets an AMEX session row keep the member's encrypted login and password for the automatic
--- reconnection (PostgreSQL V173__amex_stored_credentials). SQLite cannot alter a CHECK
+-- reconnection (PostgreSQL V174__amex_stored_credentials). SQLite cannot alter a CHECK
 -- constraint in place, so sidecar_session is rebuilt as V19 left it (BRICKS in the bank and codes
 -- checks), with the same columns, constraints and index, and only 'AMEX' added to
 -- ck_sidecar_session_credentials.
@@ -36,6 +36,7 @@ CREATE TABLE sidecar_session_new (
 
 INSERT INTO sidecar_session_new (id, bank, member_id, session_state, encrypted_credentials, unsupported_contracts, last_validated_at, is_active, sync_status, last_sync_started_at, last_sync_completed_at, last_sync_error, last_sync_life_ambiguous, created_at, updated_at, region, skipped_accounts, last_successful_sync_at)
 SELECT id, bank, member_id, session_state, encrypted_credentials, unsupported_contracts, last_validated_at, is_active, sync_status, last_sync_started_at, last_sync_completed_at, last_sync_error, last_sync_life_ambiguous, created_at, updated_at, region, skipped_accounts, last_successful_sync_at FROM sidecar_session;
+
 
 DROP TABLE sidecar_session;
 ALTER TABLE sidecar_session_new RENAME TO sidecar_session;

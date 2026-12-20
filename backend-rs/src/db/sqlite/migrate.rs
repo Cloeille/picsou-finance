@@ -49,8 +49,9 @@ const V17_PREMIERE_BRIQUE_SIDECAR_SESSION: &str =
 const V18_LAST_SUCCESSFUL_SIDECAR_SYNC: &str =
     include_str!("migrations/V18__last_successful_sidecar_sync.sql");
 const V19_BRICKS_SIDECAR_SESSION: &str = include_str!("migrations/V19__bricks_sidecar_session.sql");
-const V20_AMEX_STORED_CREDENTIALS: &str =
-    include_str!("migrations/V20__amex_stored_credentials.sql");
+const V20_CROWDFUNDING_LOAN: &str = include_str!("migrations/V20__crowdfunding_loan.sql");
+const V21_AMEX_STORED_CREDENTIALS: &str =
+    include_str!("migrations/V21__amex_stored_credentials.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -252,9 +253,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "20",
+            description: "crowdfunding loan",
+            sql: V20_CROWDFUNDING_LOAN,
+            checksum: sha256_checksum(V20_CROWDFUNDING_LOAN),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "21",
             description: "amex stored credentials",
-            sql: V20_AMEX_STORED_CREDENTIALS,
-            checksum: sha256_checksum(V20_AMEX_STORED_CREDENTIALS),
+            sql: V21_AMEX_STORED_CREDENTIALS,
+            checksum: sha256_checksum(V21_AMEX_STORED_CREDENTIALS),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -1316,13 +1324,13 @@ mod tests {
     }
 
     #[test]
-    fn v20_lets_an_amex_session_keep_credentials_and_keeps_the_rows_and_index() {
+    fn v21_lets_an_amex_session_keep_credentials_and_keeps_the_rows_and_index() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
-        let before_v20: Vec<SqliteMigration> =
-            all.iter().filter(|m| m.version != "20").cloned().collect();
+        let before_v21: Vec<SqliteMigration> =
+            all.iter().filter(|m| m.version != "21").cloned().collect();
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &before_v20)?, all.len() - 1);
+            assert_eq!(migrate_with(conn, &before_v21)?, all.len() - 1);
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
                  INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('CORUM', 1, 's', 'c');
@@ -1383,7 +1391,7 @@ mod tests {
             assert_eq!(index, 1);
             Ok(())
         })
-        .expect("v20");
-        db.verify_schema().expect("schema parity after V20");
+        .expect("v21");
+        db.verify_schema().expect("schema parity after V21");
     }
 }

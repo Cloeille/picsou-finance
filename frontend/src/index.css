@@ -349,6 +349,32 @@
   }
 }
 
+/* Astryx list rows keep the action on an inner link or button that wraps only the label. The
+   row's padding, icon and trailing figure sit outside that control, so a click there misses it.
+   Astryx follows a link row's padding on a coarse pointer, and leaves a mouse click there to a
+   clickable container around the list; Picsou lists sit in cards, so the whole row must activate.
+   The inner control stays in the layout; its ::after covers the row. Nested controls (Connect,
+   a switch, a row menu) sit above that hit area. */
+@layer components {
+  .astryx-item > :is(a, button)[data-astryx-focus-owner]::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  /* Raise nested controls above the stretched hit area. Do not reset position: Astryx
+     switches are absolutely positioned, and a relative override would drop their clicks. */
+  .astryx-item:has(> :is(a, button)[data-astryx-focus-owner])
+    :is(button, a, input, select, textarea, [role='button'], [role='switch'], [role='checkbox']):not([data-astryx-focus-owner]) {
+    z-index: 1;
+  }
+
+  .astryx-item:has(> :is(a, button)[data-astryx-focus-owner])
+    :is(button, a, [role='button']):not([data-astryx-focus-owner]) {
+    position: relative;
+  }
+}
+
 /* An Astryx "outset" list reaches into its card's padding on the sides, up to the row's own inset
    from the card's edge, but its first and last rows keep the whole padding above and below them:
    hovered, a row at the card's top or bottom left more room there than beside it. A list that
