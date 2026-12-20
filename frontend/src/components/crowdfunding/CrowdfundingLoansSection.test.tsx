@@ -189,6 +189,7 @@ describe('CrowdfundingLoansSection', () => {
       repaid({ id: 4, name: 'Projet Trois', realizedEur: -0.2 }),
     ]} />)
     const total = screen.getByTestId('finished-total')
+    expect(total).toHaveTextContent(/0\.00/)
     expect(total).not.toHaveTextContent('-')
     expect(total.className).not.toContain(NEGATIVE_AMOUNT_CLASS.split(' ')[0])
     // Neither a gain nor a loss: no arrow.
