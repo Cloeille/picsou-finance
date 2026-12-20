@@ -429,8 +429,9 @@ docker compose -f docker/docker-compose.yml exec app \
 
 Skip the profile entirely and point Traefik / Nginx Proxy Manager / a Cloudflare Tunnel at the app
 container's `:8080`. Your proxy **must** forward `X-Forwarded-Proto: https` (all of the above do by
-default). Set `PICSOU_PROXY_IP` in `docker/.env` to the proxy's exact IPv4 address as seen by
-the app, then recreate the app. The app accepts forwarded client addresses only from that
+default). Traefik sends `wss` instead on WebSocket upgrades; the app counts it as HTTPS too. Set
+`PICSOU_PROXY_IP` in `docker/.env` to the proxy's exact IPv4 address as seen by the app, then
+recreate the app. The app accepts forwarded client addresses only from that
 peer; direct connections retain their connection address. The bundled `tls` profile configures
 its dedicated proxy address automatically. See [proxy configuration](docs/features/docker-deployment.md#trusted-proxy-client-addresses)
 for subnet overrides.
