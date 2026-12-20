@@ -658,3 +658,58 @@ async fn refresh_prices_records_todays_snapshot_even_when_quotes_already_warmed_
     let repeat = app.state.market.prices().refresh_prices(&tickers).await;
     assert_eq!(repeat.get("CW8.PA"), Some(&d("540.0")));
 }
+
+#[tokio::test]
+async fn a_yahoo_history_older_than_five_years_asks_for_its_own_dates() {
+    use chrono::NaiveDate;
+
+    let yahoo = MockServer::start().await;
+    let coingecko = MockServer::start().await;
+    let app = app(&yahoo, &coingecko).await;
+    // 2018-03-01 to the clock's 2026-01-15: past the 5y a named range would stop at.
+    let first = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2018, 3, 1, 9, 0, 0)
+        .unwrap()
+        .timestamp();
+    // The application zone's midnights on the first day and the day after today.
+    let midnight = |date: NaiveDate| {
+        date.and_time(chrono::NaiveTime::MIN)
+            .and_local_timezone(app.state.clock.zone())
+            .earliest()
+            .unwrap()
+            .timestamp()
+            .to_string()
+    };
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/AI.PA"))
+        .and(query_param(
+            "period1",
+            midnight(NaiveDate::from_ymd_opt(2018, 3, 1).unwrap()),
+        ))
+        .and(query_param(
+            "period2",
+            midnight(NaiveDate::from_ymd_opt(2026, 1, 16).unwrap()),
+        ))
+        .and(query_param("interval", "1d"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 150.0},
+                "timestamp": [first],
+                "indicators": {"quote": [{"close": [95.5]}]}
+            }]}})),
+        )
+        .mount(&yahoo)
+        .await;
+
+    let saved = app
+        .state
+        .market
+        .prices()
+        .backfill_historical_prices(
+            &BTreeSet::from(["AI.PA".to_owned()]),
+            NaiveDate::from_ymd_opt(2018, 3, 1).unwrap(),
+            false,
+        )
+        .await;
+
+    assert_eq!(saved, 1, "the 2018 close is recorded");
+}

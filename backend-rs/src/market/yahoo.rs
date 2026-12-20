@@ -934,19 +934,25 @@ impl YahooFinance {
             return Vec::new();
         }
         let days = (to - from).num_days() + 1;
-        let range = match days {
-            ..=7 => "5d",
-            8..=30 => "1mo",
-            31..=90 => "3mo",
-            91..=365 => "1y",
-            _ => "5y",
+        let window = match days {
+            ..=7 => "range=5d".to_owned(),
+            8..=30 => "range=1mo".to_owned(),
+            31..=90 => "range=3mo".to_owned(),
+            91..=365 => "range=1y".to_owned(),
+            // A named range stops at 5y: a line traded since earlier (a Fortuneo or IBKR ledger
+            // from its first operation) asks for its own dates, the application zone's midnights
+            // around [from, to], the days the bars are filed under.
+            _ => {
+                let zone = self.clock.zone();
+                format!(
+                    "period1={}&period2={}",
+                    super::coingecko::local_start_of_day_epoch(zone, from),
+                    super::coingecko::local_start_of_day_epoch(zone, to + chrono::Days::new(1))
+                )
+            }
         };
         match self
-            .fetch_chart(
-                ticker,
-                &format!("range={range}&interval=1d"),
-                SERIES_TIMEOUT,
-            )
+            .fetch_chart(ticker, &format!("{window}&interval=1d"), SERIES_TIMEOUT)
             .await
         {
             Ok(chart) => {

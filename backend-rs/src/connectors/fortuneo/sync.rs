@@ -2,7 +2,7 @@
 //! (all or nothing), and its write: holdings, the ledger (reconciled by id when every row has one,
 //! else the trailing window), the day's snapshot and the history reconstructed before it.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -550,57 +550,133 @@ fn invested_amount(
     invested
 }
 
-/// A year of daily prices for every instrument the import holds or traded, sold-out lines
-/// included, so the reconstruction has something to value its days with. Outside any
-/// transaction, and never fatal: the prices draw the history, they are not the import.
+/// Daily prices for every instrument the import holds or traded, sold-out lines included, so the
+/// reconstruction has something to value its days with. As the IBKR sync does, each instrument is
+/// asked from its own first operation, not a trailing year: the replay walks from the first trade,
+/// and a day with a held line it cannot price is not drawn. The operations are the ones this
+/// response carries and the ones already stored for the account (an empty answer leaves the
+/// stored ledger in place, and the replay still walks it), within its own account. A held line
+/// no operation names is asked from the account's first operation on an instrument, a year back
+/// when the account has none. Outside any transaction, and never fatal:
+/// the prices draw the history, they are not the import.
 async fn backfill_prices(state: &AppState, prepared: &[PreparedAccount], member_id: i64) {
-    let mut tickers = BTreeSet::new();
-    let mut add = |ticker: Option<&str>| {
-        if let Some(ticker) = ticker.filter(|t| !t.trim().is_empty()) {
-            tickers.insert(ticker.trim().to_owned());
-        }
+    let year_ago = {
+        let today = state.clock.today();
+        today.checked_sub_months(Months::new(12)).unwrap_or(today)
     };
+    let mut first: BTreeMap<String, NaiveDate> = BTreeMap::new();
+    let mut conn = state.db.pool_handle();
     for account in prepared {
-        for position in &account.positions {
-            add(Some(&position.ticker));
-        }
+        // Per account: a line held here is never dated by another account's trades of it.
+        let mut own: BTreeMap<String, NaiveDate> = BTreeMap::new();
         for tx in &account.transactions {
-            add(tx.ticker.as_deref());
+            if let Some(ticker) = tx.ticker.as_deref() {
+                note_first_day(&mut own, ticker, tx.date);
+            }
+        }
+        // Cash accounts hold no instrument: their stored rows cannot date one.
+        if matches!(
+            account.account_type,
+            AccountType::Pea | AccountType::CompteTitres
+        ) {
+            match stored_operations(&mut conn, &account.external_id, member_id).await {
+                Ok(stored) => {
+                    for (ticker, day) in stored {
+                        note_first_day(&mut own, &ticker, day);
+                    }
+                }
+                Err(e) => tracing::warn!(
+                    "Fortuneo: stored operations not read for the price backfill: {e}"
+                ),
+            }
+        }
+        let opened = own.values().min().copied().unwrap_or(year_ago);
+        for position in &account.positions {
+            // A position and its trades resolve their ISIN through the same resolver, so they
+            // share their ticker.
+            let day = own
+                .get(&position.ticker.trim().to_uppercase())
+                .copied()
+                .unwrap_or(opened);
+            note_first_day(&mut own, &position.ticker, day);
+        }
+        for (key, day) in own {
+            note_first_day(&mut first, &key, day);
         }
     }
-    // A line that follows another instrument's price (#1034) needs that instrument's history.
-    match crate::accounts::price_alias::aliases_of(&state.db, member_id).await {
+    // A line that follows another instrument's price (#1034) needs that instrument's history from
+    // the line's first day.
+    match crate::accounts::price_alias::aliases_of(&mut conn, member_id).await {
         Ok(aliases) => {
-            let targets: Vec<String> = tickers
+            let followed: Vec<(String, NaiveDate)> = first
                 .iter()
-                .filter_map(|t| aliases.get(&t.to_uppercase()).cloned())
+                .filter_map(|(ticker, day)| {
+                    aliases.get(ticker).map(|target| (target.clone(), *day))
+                })
                 .collect();
-            tickers.extend(targets);
+            for (target, day) in followed {
+                note_first_day(&mut first, &target, day);
+            }
         }
         Err(e) => tracing::warn!("Fortuneo price aliases unavailable for the backfill: {e}"),
     }
-    if tickers.is_empty() {
-        return;
+    // One backfill per first day: from one earlier start, an instrument first traded later would
+    // never read as covered and would be fetched again on every sync.
+    let mut by_start: BTreeMap<NaiveDate, BTreeSet<String>> = BTreeMap::new();
+    for (ticker, day) in first {
+        by_start.entry(day).or_default().insert(ticker);
     }
-    let today = state.clock.today();
-    let from = today.checked_sub_months(Months::new(12)).unwrap_or(today);
-    match state
-        .connectors
-        .seams
-        .price_backfill
-        .backfill(&tickers, from)
-        .await
-    {
-        Ok(saved) => tracing::info!(
-            "Fortuneo backfilled {saved} price(s) for {} instrument(s)",
-            tickers.len()
-        ),
-        Err(e) => {
-            tracing::warn!(
+    for (from, tickers) in by_start {
+        match state
+            .connectors
+            .seams
+            .price_backfill
+            .backfill(&tickers, from)
+            .await
+        {
+            Ok(saved) => tracing::info!(
+                "Fortuneo backfilled {saved} price(s) for {} instrument(s) from {from}",
+                tickers.len()
+            ),
+            Err(e) => tracing::warn!(
                 "Fortuneo price backfill failed; the reconstructed history will be shorter: {e}"
-            );
+            ),
         }
     }
+}
+
+/// The ticker and date of each synced operation on an instrument already stored for the
+/// member's account with this provider id; none when the account is new.
+async fn stored_operations(
+    conn: &mut DbHandle<'_>,
+    external_id: &str,
+    member_id: i64,
+) -> sqlx::Result<Vec<(String, NaiveDate)>> {
+    let Some(account) =
+        crate::ledger::accounts::find_by_external_id_and_member(&mut *conn, external_id, member_id)
+            .await?
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(
+        transactions::find_synced_by_account(&mut *conn, account.id, None)
+            .await?
+            .into_iter()
+            .filter_map(|row| row.ticker.map(|ticker| (ticker, row.date)))
+            .collect(),
+    )
+}
+
+/// Keys are upper-cased, as the backfill and the alias table store them.
+fn note_first_day(first: &mut BTreeMap<String, NaiveDate>, ticker: &str, day: NaiveDate) {
+    let ticker = ticker.trim().to_uppercase();
+    if ticker.is_empty() {
+        return;
+    }
+    first
+        .entry(ticker)
+        .and_modify(|first| *first = (*first).min(day))
+        .or_insert(day);
 }
 
 fn color_for(account_type: AccountType) -> &'static str {
