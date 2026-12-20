@@ -397,17 +397,15 @@ def _refusal_code(text: str, locked: tuple[str, ...]) -> str:
     return "ACTION_REQUIRED"
 
 
-_EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+")
+# Starts only where an address can, after a space, an "@" or the start: tried
+# at every character of a long word, the search would run quadratic.
+_EMAIL_RE = re.compile(r"(?<![^\s@])[^\s@]+@[^\s@]+")
 # Script and style bodies and comments, an unclosed one running to the end of
 # the page.
 _HIDDEN_RE = re.compile(
     r"<script\b.*?(?:</script\s*>|\Z)|<style\b.*?(?:</style\s*>|\Z)|<!--.*?(?:-->|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
-# A tag, a ">" inside a quoted attribute value included. A quote opens a value
-# only right after "=": an apostrophe elsewhere (alt=l'aide) is a plain
-# character.
-_TAG_RE = re.compile(r"""<[^>"'=]*(?:(?:=\s*"[^"]*"|=\s*'[^']*'|=|["'])[^>"'=]*)*>""")
 
 
 def _text_segments(page: str) -> list[str]:
@@ -418,9 +416,33 @@ def _text_segments(page: str) -> list[str]:
     # rest, so a "<" there is not scanned to the end of the page again and
     # again.
     end = visible.rfind(">") + 1
-    pieces = [*_TAG_RE.split(visible[:end]), visible[end:]]
+    pieces = [*_split_tags(visible, end), visible[end:]]
     segments = (" ".join(html.unescape(segment).split()) for segment in pieces)
     return [segment for segment in segments if segment]
+
+
+def _split_tags(text: str, end: int) -> list[str]:
+    """text[:end], text[end - 1] being ">", split around its tags."""
+    # Scanned by hand, as a regex for it backtracks exponentially. It splits
+    # like the Rust TAG_RE, <[^>"'=]*(?:(?:=\s*"[^"]*"|=\s*'[^']*'|=|["'])[^>"'=]*)*>:
+    # a ">" in a quoted attribute value does not close the tag; a quote opens a
+    # value only right after "=" and only if it closes before the last ">",
+    # elsewhere (alt=l'aide) it is a plain character, as is a "<" in a tag.
+    pieces = []
+    start = 0
+    while (lt := text.find("<", start, end)) >= 0:
+        at = lt + 1
+        while text[at] != ">":
+            if text[at] == "=":
+                quote = at + 1
+                while text[quote].isspace():
+                    quote += 1
+                if text[quote] in "\"'" and (close := text.find(text[quote], quote + 1, end - 1)) >= 0:
+                    at = close
+            at += 1
+        pieces.append(text[start:lt])
+        start = at + 1
+    return [*pieces, text[start:end]]
 
 
 def _new_text(login_page: str, refused: str) -> list[str]:

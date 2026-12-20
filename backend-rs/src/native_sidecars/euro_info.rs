@@ -1508,4 +1508,23 @@ mod tests {
             assert_eq!(answer.text().await.expect("body"), "PENDING");
         }
     }
+
+    #[test]
+    fn a_hostile_page_is_read_quickly() {
+        let run = "=\"\"".repeat(100_000);
+        for page in [
+            format!("<{run}>"),
+            format!("<{run}"),
+            format!("<={run}<p>x"),
+            "<".repeat(100_000),
+        ] {
+            let started = std::time::Instant::now();
+            text_segments(&page);
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(1),
+                "{}",
+                &page[..12]
+            );
+        }
+    }
 }

@@ -8,6 +8,7 @@ login form, mobile confirmation or SMS code, remembered-device cookie,
 import json
 import os
 import re
+import time
 import unittest
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
@@ -826,6 +827,50 @@ class FlowTest(unittest.TestCase):
 
         self.assertEqual((response.status_code, response.json()), (401, {"detail": "SESSION_EXPIRED"}))
 
+
+
+class PageTextTest(unittest.TestCase):
+    def test_tags_split_the_text_like_the_rust_tag_pattern(self):
+        cases = [
+            ('a<p class="x>y">b', ["a", "b"]),
+            ("a<img alt=l'aide>b", ["a", "b"]),
+            ("""a<i t='"'>b<i u="'">c""", ["a", "b", "c"]),
+            ('a<i t=  "x>y" u=z>b', ["a", "b"]),
+            ('a<i t="x>b', ["a", "b"]),
+            ('a<i t="x>b<i u="y>c', ["a", "c"]),
+            ("a<<>b< >c<a<b>d", ["a", "b", "c", "d"]),
+            ("a<p>b<i c", ["a", "b<i c"]),
+        ]
+        for page, segments in cases:
+            with self.subTest(page=page):
+                self.assertEqual(euro_client._text_segments(page), segments)
+
+    def test_a_hostile_page_is_read_quickly(self):
+        n = 100_000
+        pages = [
+            "<" + '=""' * n + ">",
+            "<" + '=""' * n,
+            "<=" + '=""' * n + "<p>x",
+            "<" * n + ">",
+            "<" * n,
+            "<a=" + "\"'=" * n + ">",
+            "<a " + "='" * n + '="' * n + ">",
+            "<script>" + "<p>" * n,
+            "<!--" + "<p>" * n,
+            "<p>" + "<script" * n + ">",
+        ]
+        for page in pages:
+            with self.subTest(page=page[:24]):
+                started = time.perf_counter()
+                euro_client._text_segments(page)
+                self.assertLess(time.perf_counter() - started, 1)
+
+    def test_a_long_word_is_masked_quickly(self):
+        for text in ("a" * 100_000, "a" * 100_000 + "@", "a@" * 50_000):
+            with self.subTest(text=text[:24]):
+                started = time.perf_counter()
+                euro_client._mask_personal(text, ("12345678", "Secret-Pass"))
+                self.assertLess(time.perf_counter() - started, 1)
 
 if __name__ == "__main__":
     unittest.main()
