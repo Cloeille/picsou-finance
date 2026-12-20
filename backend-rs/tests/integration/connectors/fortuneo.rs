@@ -1272,7 +1272,7 @@ async fn securities_reconstruction_ignores_an_exchange_cancelled_later() {
 }
 
 #[tokio::test]
-async fn post_commit_reconstruction_reaches_every_source_of_the_member() {
+async fn the_fortuneo_sweep_leaves_other_sources_to_the_member_cycle_sweep() {
     let s = Synced::new().await;
     let today = s.today();
     let now = s.app.state.clock.now();
@@ -1317,7 +1317,7 @@ async fn post_commit_reconstruction_reaches_every_source_of_the_member() {
         .await
         .unwrap();
 
-    // Sync Fortuneo: the post-commit sweep reconstructs every synced account of the member.
+    // Sync Fortuneo: its post-commit sweep is scoped to its own accounts.
     let rows = vec![
         tx(Some("op-1"), &day(today, 4), "IN", "50"),
         tx(Some("op-2"), &day(today, 2), "OUT", "-20"),
@@ -1327,7 +1327,7 @@ async fn post_commit_reconstruction_reaches_every_source_of_the_member() {
         "SUCCESS"
     );
 
-    // A sidecar bank's post-commit job sweeps only sidecar accounts: the Enable Banking account
+    // Fortuneo's post-commit pass sweeps only Fortuneo's own accounts: the Enable Banking account
     // is left to the once-per-cycle member-wide sweep.
     let eb_snaps: Vec<(String, Decimal)> = picsou::db::query_as(
         "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",

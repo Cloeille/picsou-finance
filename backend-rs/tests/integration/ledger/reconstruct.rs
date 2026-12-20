@@ -3908,7 +3908,8 @@ async fn enable_banking_rows_are_member_swept_and_sidecar_prefixes_are_not() {
     eb.external_account_id = Some("opaque-bank-id-1".to_owned());
     eb.requisition_id = Some(req_id);
     let eb = insert_account(&app, &eb).await;
-    // A BNP sidecar account (bnp_ prefix, also covering Hello bank!): left to the BNP job sweep.
+    // A BNP sidecar account (bnp_ prefix, also covering Hello bank!): not on the allow-list, so
+    // neither sweep touches it.
     let mut sidecar = synced_account(member, "BNP", AccountType::Checking, "EUR");
     sidecar.provider = Some("BNP Paribas".to_owned());
     sidecar.external_account_id = Some("bnp_123".to_owned());

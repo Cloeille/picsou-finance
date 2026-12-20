@@ -272,14 +272,11 @@ fn is_reconstructable_account(account: &Account) -> bool {
     !account.is_manual && is_reconstructable_type(account.account_type)
 }
 
-/// Rebuilds the history holes of every synced (non-manual) account of a member, anchored on each
-/// account's latest snapshot. Runs after an import, in its own transaction that takes the member
-/// row lock at READ COMMITTED: under PostgreSQL REPEATABLE READ the snapshot would be fixed before
-/// waiting on `FOR UPDATE`, reading stale pre-commit data from a concurrent sync. Each account is
-/// wrapped in a savepoint, so
-/// one account's failure rolls back only its own writes. Every FX rate the sweep can need is
-/// resolved before the write transaction opens and served from a frozen in-memory view, so no
-/// provider is awaited while the transaction is held. A failure is logged by the callers and
+/// Rebuilds the history holes of the given synced (non-manual) accounts of `member_id` (ids of
+/// other members' accounts are ignored), anchored on each account's latest snapshot. Runs after
+/// an import, in its own transaction under the same discipline as
+/// [`reconstruct_member_accounts`]: member row lock at `READ COMMITTED`, one savepoint per
+/// account, FX rates frozen before the transaction opens. A failure is logged by the callers and
 /// never fails the sync. Returns how many snapshots were created.
 pub async fn reconstruct_accounts(
     state: &AppState,
@@ -292,12 +289,6 @@ pub async fn reconstruct_accounts(
     sweep(state, member_id, Some(account_ids)).await
 }
 
-/// Whether the once-per-cycle member sweep covers this account. Sidecar-bank accounts are
-/// reconstructed by their own job's post-commit sweep, Fortuneo by its own after_commit pass
-/// (scoped to complete ledgers) and IBKR by its guarded trade-history importer, so the sweep
-/// leaves them out to never reconstruct an account twice. Enable Banking accounts are identified
-/// by their requisition id, never by the institution name stored in `provider`: an Enable Banking
-/// account at BNP Paribas or Fortuneo is not a sidecar/Fortuneo account.
 /// Whether the once-per-cycle member sweep covers this account — an affirmative allow-list,
 /// never a default: a feed that is not proven complete over its window must stay out, because
 /// a silently dropped row would offset every earlier day and `ON CONFLICT DO NOTHING` would
@@ -332,8 +323,7 @@ fn kept_by_member_sweep(account: &Account, explicit_ids: bool) -> bool {
 /// own writes. Every FX rate the sweep can need is resolved before the write transaction opens and
 /// served from a frozen in-memory view, so no provider is awaited while the transaction is held.
 /// A failure is logged by the callers and never fails the sync. Returns how many snapshots were
-/// created. Sidecar-bank accounts are left out: their own queued job sweeps them after its
-/// commit, so an account is never reconstructed by two sweeps.
+/// created. Which accounts are eligible is decided by [`kept_by_member_sweep`].
 pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> AppResult<usize> {
     sweep(state, member_id, None).await
 }
@@ -1779,7 +1769,6 @@ async fn existing_dates(
     )
 }
 
-/// Rounds a derived EUR value to 8 places, the column's scale, so PostgreSQL and SQLite agree.
 /// Converts a walk-currency value to EUR at the anchor's rate basis.
 fn to_eur_pre(value: Decimal, rate: Option<Decimal>) -> Decimal {
     match rate {
@@ -1788,6 +1777,7 @@ fn to_eur_pre(value: Decimal, rate: Option<Decimal>) -> Decimal {
     }
 }
 
+/// Rounds a derived EUR value to 8 places, the column's scale, so PostgreSQL and SQLite agree.
 fn round8(value: Decimal) -> Decimal {
     divide(value, Decimal::ONE, 8, HALF_UP)
 }
