@@ -215,12 +215,11 @@ impl SyncStrategy for Strategy {
         let account_ids: Vec<i64> = match crate::db::query_scalar(
             "SELECT id FROM account \
              WHERE member_id = $1 AND deleted_at IS NULL AND is_manual = false \
-               AND provider = $3 AND external_account_id = ANY($2) \
+               AND requisition_id IS NULL AND external_account_id = ANY($2) \
              ORDER BY id",
         )
         .bind(job.member_id)
         .bind(&complete_external_ids)
-        .bind(PROVIDER)
         .fetch_all(&state.db)
         .await
         {
