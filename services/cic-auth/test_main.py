@@ -828,7 +828,6 @@ class FlowTest(unittest.TestCase):
         self.assertEqual((response.status_code, response.json()), (401, {"detail": "SESSION_EXPIRED"}))
 
 
-
 class PageTextTest(unittest.TestCase):
     def test_tags_split_the_text_like_the_rust_tag_pattern(self):
         cases = [
