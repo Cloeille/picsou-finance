@@ -384,6 +384,11 @@ a live session available for retry. If the first status check fails for an
 existing account, Retry reads the status again without submitting credentials
 or starting an import. This UI does not schedule imports or replay credentials.
 
+Linxea, Sofidy and Euro-Information keep the original login deadline while
+checking a code or approval. If that deadline passes before a retry can be
+saved, the same request returns `AUTH_ATTEMPT_EXPIRED` (410). A full store
+still reports the connector's temporary error (503).
+
 Linxea checks the page count and item count across the entire portfolio read.
 If either changes, the import fails with `PORTFOLIO_INCOMPLETE` so a partial
 list cannot replace the last complete one.
