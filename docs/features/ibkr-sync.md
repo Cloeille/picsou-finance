@@ -159,19 +159,20 @@ sync, and sold lines stay visible.
   (the section without "Breakout by Day") gives one figure for the whole range and is left out,
   with a warning: the history then values the securities only. Days drawn before their cash was
   stored (a history imported before V174, or one whose query gained "Breakout by Day" later,
-  reconnected or not) get it once a day of cash later than the last fetch from the opening is stored
-  (`ibkr_trade_history.cash_asked_through`), the proof the query breaks it out by day now: the
-  history is asked once more from the account's opening; it counts (`cash_from_opening`) only if it
-  brought cash, and one that brought none is asked again only after a later day of cash is stored,
-  never in a loop. The days are then drawn again with it, once (`cash_drawn`): replayed from the
-  sync's holdings, as a price alias rebuild is, written up to the day the trades were fetched
-  through, and only over the rows a reconstruction wrote. A sync's point of its day and MANUAL rows
-  stay, and a day the replay cannot draw (its price gone) keeps its row, with a warning; it is done
-  once, whatever it could draw. An account whose first import came after V169 is asked and drawn
-  once more for nothing, as the stored rows do not say whether its cash reaches its opening. A first
-  import draws its days with the cash it stores. An account without `dateOpened` cannot be asked
-  again (a warning says so, at each sync). A day without any security priced is not drawn, cash or
-  not.
+  reconnected or not) get it once days of cash are stored, the last one later than the last fetch
+  from the opening (`ibkr_trade_history.cash_asked_through`), the proof the query breaks it out by
+  day now (one day is no proof: without the option, a one-day window still gives one summary row).
+  The history is then asked once more from the account's opening; it counts (`cash_from_opening`)
+  only if it brought two days of cash or more, and one that did not is asked again only after later
+  days of cash are stored, never in a loop. The days are then drawn again with it, once
+  (`cash_drawn`): replayed from the sync's holdings, as a price alias rebuild is, written up to the
+  day the trades were fetched through, and only over the rows a reconstruction wrote. A sync's point
+  of its day and MANUAL rows stay, and a day the replay cannot draw (its price gone) keeps its row,
+  with a warning; it is done once, whatever it could draw. An account whose first import came after
+  V169, or covered a single business day, is asked and drawn once more for nothing, as the stored
+  rows do not say whether its cash reaches its opening. A first import draws its days with the cash
+  it stores. An account without `dateOpened` cannot be asked again (a warning says so, at each
+  sync). A day without any security priced is not drawn, cash or not.
 - **Date format.** Keep the Flex Query's default `yyyyMMdd` (or `yyyy-MM-dd`); the day-first
   and month-first formats are ambiguous and the trade is skipped.
 - **Validated against a live account (2026-12-03),** on a copy of a real database: three and a

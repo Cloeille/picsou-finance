@@ -2382,3 +2382,35 @@ async fn an_opening_fetch_ending_before_the_last_day_of_cash_is_not_asked_again(
         );
     }
 }
+
+#[tokio::test]
+async fn a_single_day_of_cash_from_the_opening_is_no_proof() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.flex(&[&statement_with_trades_on(IWDA_5, "20260114")])
+        .await;
+    // A query without "Breakout by Day" answering a single day's summary row (as its last window
+    // does when it spans one day): read as one day of cash, the same in both windows here.
+    f.flex_history(&TRADES.replace(
+        "<Trades>",
+        "<CashReport><CashReportCurrency accountId=\"U1234567\" currency=\"BASE_SUMMARY\" \
+         fromDate=\"20260114\" toDate=\"20260114\" endingCash=\"60\"/></CashReport><Trades>",
+    ))
+    .await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    f.wait_for_history(f.connection_id().await).await;
+    let covered: bool =
+        picsou::db::query_scalar("SELECT cash_from_opening FROM ibkr_trade_history")
+            .fetch_one(&f.app.state.db)
+            .await
+            .unwrap();
+    assert!(!covered);
+    // Nor is that lone day stored proof enough to ask the opening again.
+    f.sync_again("20260114", TRADES).await;
+    assert_eq!(
+        f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
+        Some("20260107".to_owned())
+    );
+}

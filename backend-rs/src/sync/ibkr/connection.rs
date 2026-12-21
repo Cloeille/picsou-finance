@@ -230,16 +230,18 @@ pub async fn record_cash_days(
     Ok(())
 }
 
-/// The last day whose cash of the account is stored, None without any.
-pub async fn last_cash_day<'e>(
+/// The last `limit` days whose cash of the account is stored, latest first.
+pub async fn last_cash_days<'e>(
     db: impl DbExec<'e>,
     account_id: i64,
-) -> sqlx::Result<Option<NaiveDate>> {
+    limit: i64,
+) -> sqlx::Result<Vec<NaiveDate>> {
     db::query_scalar(
-        "SELECT date FROM ibkr_cash_history WHERE account_id = $1 ORDER BY date DESC LIMIT 1",
+        "SELECT date FROM ibkr_cash_history WHERE account_id = $1 ORDER BY date DESC LIMIT $2",
     )
     .bind(account_id)
-    .fetch_optional(db)
+    .bind(limit)
+    .fetch_all(db)
     .await
 }
 
