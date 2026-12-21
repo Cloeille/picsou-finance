@@ -375,7 +375,10 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
         {isSyncing && (
           <ConnectorNote>{syncStatus === "QUEUED" ? t("sync.lbp.queued") : t("sync.lbp.syncing")}</ConnectorNote>
         )}
-        {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
+        {(status.data?.pendingConflicts ?? 0) > 0 && (
+          <ConnectorNote>{t("sync.lbp.pendingConflicts")}</ConnectorNote>
+        )}
+        {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (status.data?.pendingConflicts ?? 0) === 0 && (
           <ConnectorNote tone="success">{t("sync.lbp.syncSuccess")}</ConnectorNote>
         )}
       </ConnectorStatus>

@@ -4,7 +4,7 @@ import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/rea
 import type { QueryKey } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { accountsApi, realEstateApi, type PriceLine } from './api'
-import type { AccountRequest, Account, CrowdfundingLoan, DebtRequest, HoldingResponse, OwnershipRequest, RealEstateMetadataRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
+import type { AccountRequest, Account, CrowdfundingLoan, DebtRequest, HoldingResponse, MergeTransactionsRequest, OwnershipRequest, RealEstateMetadataRequest, ResolveTransactionImportConflictRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
 import { euroFundLabelKey, hasSyncedEuroFund } from './euro-fund'
 import { HOLDING_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
 
@@ -773,6 +773,30 @@ export function useUpdateTransaction(accountId: number) {
     mutationFn: ({ txId, data }: { txId: number; data: TransactionRequest }) =>
       accountsApi.updateTransaction(accountId, txId, data),
     invalidates: TRANSACTION_VIEWS,
+  })
+}
+
+export function useMergeTransactions(accountId: number) {
+  return useInvalidatingMutation({
+    mutationFn: (data: MergeTransactionsRequest) => accountsApi.mergeTransactions(accountId, data),
+    invalidates: TRANSACTION_VIEWS,
+  })
+}
+
+export function useTransactionConflicts(accountId: number, enabled: boolean = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'transaction-conflicts'],
+    queryFn: () => accountsApi.transactionConflicts(accountId),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
+export function useResolveTransactionConflict(accountId: number) {
+  return useInvalidatingMutation({
+    mutationFn: ({ conflictId, data }: { conflictId: number; data: ResolveTransactionImportConflictRequest }) =>
+      accountsApi.resolveTransactionConflict(accountId, conflictId, data),
+    invalidates: [...TRANSACTION_VIEWS, ['sync']],
   })
 }
 

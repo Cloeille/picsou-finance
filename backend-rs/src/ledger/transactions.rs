@@ -26,6 +26,22 @@ pub async fn find_by_id_and_account<'e>(
         .await
 }
 
+/// Row-locked counterpart of `find_by_id_and_account`, for writers serializing against sync.
+pub async fn find_by_id_and_account_for_update<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    account_id: i64,
+) -> sqlx::Result<Option<Transaction>> {
+    crate::db::query_as(&format!(
+        "{} FOR UPDATE",
+        select("t.id = $1 AND t.account_id = $2")
+    ))
+    .bind(id)
+    .bind(account_id)
+    .fetch_optional(db)
+    .await
+}
+
 /// A transaction on any account the member owns.
 pub async fn find_by_id_and_member<'e>(
     db: impl DbExec<'e>,
@@ -34,6 +50,24 @@ pub async fn find_by_id_and_member<'e>(
 ) -> sqlx::Result<Option<Transaction>> {
     crate::db::query_as(&select(
         "t.id = $1 AND EXISTS (SELECT 1 FROM account a WHERE a.id = t.account_id AND a.member_id = $2 AND a.deleted_at IS NULL)",
+    ))
+    .bind(id)
+    .bind(member_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// `find_by_id_and_member`, row-locked for writers such as peer-loan linking and merges.
+pub async fn find_by_id_and_member_for_update<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    member_id: i64,
+) -> sqlx::Result<Option<Transaction>> {
+    crate::db::query_as(&format!(
+        "{} FOR UPDATE",
+        select(
+            "t.id = $1 AND EXISTS (SELECT 1 FROM account a WHERE a.id = t.account_id AND a.member_id = $2 AND a.deleted_at IS NULL)"
+        )
     ))
     .bind(id)
     .bind(member_id)
@@ -323,6 +357,206 @@ pub async fn sum_amount_after<'e>(
     .await
 }
 
+/// One alternate external id attached to a transaction on an account. The transaction's own
+/// `external_id` stays the identifier it was first imported with; every later one lives here.
+#[derive(Debug, Clone, PartialEq, Eq, DbFromRow)]
+pub struct TransactionExternalIdAlias {
+    pub transaction_id: i64,
+    pub external_id: String,
+    /// Explicitly approved as the same movement (manual merge or conflict MERGE).
+    pub merge_confirmed: bool,
+}
+
+/// Every external-id alias of an account, oldest first so a deterministic lookup wins.
+pub async fn find_external_id_aliases_by_account<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<Vec<TransactionExternalIdAlias>> {
+    crate::db::query_as(
+        "SELECT transaction_id, external_id, merge_confirmed FROM transaction_external_id_alias \
+         WHERE account_id = $1 ORDER BY id",
+    )
+    .bind(account_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Records that `external_id` names `transaction_id` on `account_id`. An identifier already held
+/// by the same row keeps its confirmation flag (or is upgraded when `merge_confirmed` is true),
+/// and a conflicting identifier on another row is ignored: the import keeps that row's identity
+/// rather than failing the whole sync.
+pub async fn record_external_id_alias<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    transaction_id: i64,
+    external_id: &str,
+    merge_confirmed: bool,
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "INSERT INTO transaction_external_id_alias \
+         (account_id, transaction_id, external_id, created_at, merge_confirmed) \
+         VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (account_id, external_id) DO UPDATE SET \
+         merge_confirmed = transaction_external_id_alias.merge_confirmed OR excluded.merge_confirmed \
+         WHERE transaction_external_id_alias.transaction_id = excluded.transaction_id",
+    )
+    .bind(account_id)
+    .bind(transaction_id)
+    .bind(external_id)
+    .bind(now)
+    .bind(merge_confirmed)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// An imported line kept aside until the member says whether it names an existing transaction or
+/// is a distinct movement. It is not a ledger transaction and never enters budget totals.
+#[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]
+pub struct TransactionImportConflict {
+    pub id: i64,
+    pub account_id: i64,
+    pub external_id: String,
+    pub date: NaiveDate,
+    pub description: String,
+    pub amount: Decimal,
+    pub native_currency: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+pub async fn find_import_conflicts_by_account<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<Vec<TransactionImportConflict>> {
+    crate::db::query_as(
+        "SELECT id, account_id, external_id, date, description, amount, native_currency, \
+         created_at, updated_at FROM transaction_import_conflict WHERE account_id = $1 ORDER BY id",
+    )
+    .bind(account_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn find_import_conflict_by_id_and_account<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    account_id: i64,
+) -> sqlx::Result<Option<TransactionImportConflict>> {
+    crate::db::query_as(
+        "SELECT id, account_id, external_id, date, description, amount, native_currency, \
+         created_at, updated_at FROM transaction_import_conflict WHERE id = $1 AND account_id = $2",
+    )
+    .bind(id)
+    .bind(account_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// One incoming line to hold for explicit resolution.
+pub struct NewImportConflict<'a> {
+    pub account_id: i64,
+    pub external_id: &'a str,
+    pub date: NaiveDate,
+    pub description: &'a str,
+    pub amount: Decimal,
+    pub native_currency: &'a str,
+    pub now: DateTime<Utc>,
+}
+
+/// Records or refreshes one pending incoming line, keyed by the account and derived identifier.
+pub async fn upsert_import_conflict<'e>(
+    db: impl DbExec<'e>,
+    conflict: &NewImportConflict<'_>,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "INSERT INTO transaction_import_conflict \
+         (account_id, external_id, date, description, amount, native_currency, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $7) \
+         ON CONFLICT (account_id, external_id) DO UPDATE SET \
+         date = excluded.date, description = excluded.description, amount = excluded.amount, \
+         native_currency = excluded.native_currency, updated_at = excluded.updated_at",
+    )
+    .bind(conflict.account_id)
+    .bind(conflict.external_id)
+    .bind(conflict.date)
+    .bind(conflict.description)
+    .bind(conflict.amount)
+    .bind(conflict.native_currency)
+    .bind(conflict.now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_import_conflict<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
+    crate::db::query("DELETE FROM transaction_import_conflict WHERE id = $1")
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Pending imported lines of the member's live accounts, for the sync status badge.
+pub async fn count_import_conflicts_by_member<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+) -> sqlx::Result<i64> {
+    crate::db::query_scalar(
+        "SELECT count(*) FROM transaction_import_conflict c \
+         JOIN account a ON a.id = c.account_id AND a.deleted_at IS NULL \
+         WHERE a.member_id = $1",
+    )
+    .bind(member_id)
+    .fetch_one(db)
+    .await
+}
+
+/// Drops a pending conflict for an identifier that is now recognised as an existing row.
+pub async fn clear_import_conflict<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    external_id: &str,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "DELETE FROM transaction_import_conflict WHERE account_id = $1 AND external_id = $2",
+    )
+    .bind(account_id)
+    .bind(external_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Drops every pending conflict of an account omitted from a complete statement.
+pub async fn clear_import_conflicts_for_account<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<()> {
+    crate::db::query("DELETE FROM transaction_import_conflict WHERE account_id = $1")
+        .bind(account_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Releases an alias before an explicitly distinct transaction claims that identifier.
+pub async fn delete_external_id_alias<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    external_id: &str,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "DELETE FROM transaction_external_id_alias WHERE account_id = $1 AND external_id = $2",
+    )
+    .bind(account_id)
+    .bind(external_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// A stored external id of one of the member's rows (findStoredExternalIds*).
 #[derive(Debug, Clone, PartialEq, Eq, DbFromRow)]
 pub struct StoredExternalId {
@@ -495,6 +729,61 @@ pub async fn earliest_synced_date<'e>(
     .bind(account_id)
     .fetch_one(db)
     .await
+}
+
+/// Replaces the checking accounts written by the latest complete snapshot for an
+/// immediate-debit card.
+pub async fn replace_card_budget_sources(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    current_account_ids: &[i64],
+) -> sqlx::Result<()> {
+    crate::db::query("DELETE FROM lbp_card_budget_source WHERE account_id = $1")
+        .bind(account_id)
+        .execute(&mut *conn)
+        .await?;
+    for current_account_id in current_account_ids {
+        crate::db::query(
+            "INSERT INTO lbp_card_budget_source (account_id, current_account_id) \
+             VALUES ($1, $2) ON CONFLICT (account_id, current_account_id) DO NOTHING",
+        )
+        .bind(account_id)
+        .bind(current_account_id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// The latest snapshot's checking accounts for an immediate-debit card's budget cutoff.
+pub async fn find_card_budget_sources<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<Vec<i64>> {
+    crate::db::query_scalar(
+        "SELECT s.current_account_id FROM lbp_card_budget_source s \
+         JOIN account a ON a.id = s.current_account_id AND a.deleted_at IS NULL \
+             AND a.type = 'CHECKING' \
+         WHERE s.account_id = $1 ORDER BY s.current_account_id",
+    )
+    .bind(account_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Forgets a card's snapshot sources and any card references to a closed checking account.
+pub async fn delete_card_budget_sources_for_account<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "DELETE FROM lbp_card_budget_source \
+         WHERE account_id = $1 OR current_account_id = $1",
+    )
+    .bind(account_id)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Leaves an immediate-debit card's synced rows out of every budget (#667): the current account

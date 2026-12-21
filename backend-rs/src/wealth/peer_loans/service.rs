@@ -380,7 +380,9 @@ pub async fn save_terms(
     let today = ctx.today;
     let mut tx = state.db.begin().await?;
 
-    let mut account = accounts::get_or_throw(&mut tx, account_id, member_id).await?;
+    let mut account = accounts::find_by_id_and_member_for_update(&mut tx, account_id, member_id)
+        .await?
+        .ok_or_else(accounts::account_not_found)?;
     require_type(&account)?;
     validate_plan(req)?;
     if lent_at > today {
@@ -398,7 +400,19 @@ pub async fn save_terms(
         return Err(bad("A loan cannot be linked to itself"));
     }
 
-    let existing = repo::find_terms(&mut tx, account_id).await?;
+    // Lock the cash account before reading the terms: a duplicate merge of its linked
+    // transaction locks that same cash account before repointing the terms, so this prevents the
+    // edit from carrying the removed transaction id into its write. Acquiring the account lock
+    // before the terms row also keeps the global account -> transaction -> terms lock order.
+    let linked = accounts::find_by_id_and_member_for_update(&mut tx, linked_account_id, member_id)
+        .await?
+        .ok_or_else(accounts::account_not_found)?;
+    if !CASH_TYPES.contains(&linked.account_type) {
+        return Err(bad("A peer loan must be linked to a cash account"));
+    }
+    require_eur(&linked, "be linked to a peer loan")?;
+
+    let existing = repo::find_terms_for_update(&mut tx, account_id).await?;
     // The lending outflow is a first-configuration decision only: a loan recorded after the
     // fact may already be in the cash account's balance, and a second outflow would double it.
     let first_configuration = existing.is_none();
@@ -408,12 +422,6 @@ pub async fn save_terms(
             "This loan is closed. Delete its write-off to reopen it before editing the terms.",
         ));
     }
-
-    let linked = accounts::get_or_throw(&mut tx, linked_account_id, member_id).await?;
-    if !CASH_TYPES.contains(&linked.account_type) {
-        return Err(bad("A peer loan must be linked to a cash account"));
-    }
-    require_eur(&linked, "be linked to a peer loan")?;
 
     // The cash movement is a fact: once it exists, changing what it says would rewrite it.
     if let Some(t) = existing
@@ -505,7 +513,9 @@ pub async fn add_repayment(
     let now = state.clock.now();
     let mut tx = state.db.begin().await?;
 
-    let mut account = accounts::get_or_throw(&mut tx, account_id, member_id).await?;
+    let mut account = accounts::find_by_id_and_member_for_update(&mut tx, account_id, member_id)
+        .await?
+        .ok_or_else(accounts::account_not_found)?;
     require_type(&account)?;
     let mut terms = lock_configured_terms(&mut tx, account_id).await?;
     require_open(&terms)?;
@@ -570,17 +580,19 @@ pub async fn add_repayment_from_transaction(
     let today = ctx.today;
     let mut tx = state.db.begin().await?;
 
-    let mut account = accounts::get_or_throw(&mut tx, account_id, member_id).await?;
+    let mut account = accounts::find_by_id_and_member_for_update(&mut tx, account_id, member_id)
+        .await?
+        .ok_or_else(accounts::account_not_found)?;
     require_type(&account)?;
+    // Lock the source cash account before its transaction, matching merge and resolution.
+    let (mut transaction, source) =
+        owned_transaction(&mut tx.as_handle(), transaction_id, member_id).await?;
     let mut terms = lock_configured_terms(&mut tx, account_id).await?;
     require_open(&terms)?;
     let kind = req.kind.unwrap_or(PeerLoanRepaymentKind::Principal);
     if kind == PeerLoanRepaymentKind::WriteOff {
         return Err(bad("A received transaction cannot be a write-off"));
     }
-
-    let (mut transaction, source) =
-        owned_transaction(&mut tx.as_handle(), transaction_id, member_id).await?;
     if transaction.amount <= Decimal::ZERO {
         return Err(bad("Only an incoming transaction can repay a peer loan"));
     }
@@ -656,7 +668,9 @@ pub async fn update_repayment(
     let now = state.clock.now();
     let mut tx = state.db.begin().await?;
 
-    let mut account = accounts::get_or_throw(&mut tx, account_id, member_id).await?;
+    let mut account = accounts::find_by_id_and_member_for_update(&mut tx, account_id, member_id)
+        .await?
+        .ok_or_else(accounts::account_not_found)?;
     require_type(&account)?;
     let mut terms = lock_configured_terms(&mut tx, account_id).await?;
     require_open(&terms)?;
@@ -734,7 +748,9 @@ pub async fn delete_repayment(
     let now = state.clock.now();
     let mut tx = state.db.begin().await?;
 
-    let mut account = accounts::get_or_throw(&mut tx, account_id, member_id).await?;
+    let mut account = accounts::find_by_id_and_member_for_update(&mut tx, account_id, member_id)
+        .await?
+        .ok_or_else(accounts::account_not_found)?;
     require_type(&account)?;
     let mut terms = lock_configured_terms(&mut tx, account_id).await?;
 
@@ -778,7 +794,9 @@ pub async fn close(
     let today = ctx.today;
     let mut tx = state.db.begin().await?;
 
-    let mut account = accounts::get_or_throw(&mut tx, account_id, member_id).await?;
+    let mut account = accounts::find_by_id_and_member_for_update(&mut tx, account_id, member_id)
+        .await?
+        .ok_or_else(accounts::account_not_found)?;
     require_type(&account)?;
     let mut terms = lock_configured_terms(&mut tx, account_id).await?;
 
@@ -1095,19 +1113,26 @@ fn require_eur(account: &Account, action: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// The transaction and its account, when it belongs to one of the member's own accounts.
+/// The transaction and its source account, when it belongs to one of the member's own accounts.
+/// Locks the source account before the transaction row, the same order manual merge/resolution
+/// uses, so a concurrent merge and loan link cannot deadlock on the account/transaction pair.
 async fn owned_transaction(
     conn: &mut DbHandle<'_>,
     transaction_id: i64,
     member_id: i64,
 ) -> AppResult<(crate::ledger::model::Transaction, Account)> {
     let not_found = || AppError::NotFound("Transaction not found".to_owned());
-    let transaction = transactions::find_by_id_and_member(&mut *conn, transaction_id, member_id)
+    let snapshot = transactions::find_by_id_and_member(&mut *conn, transaction_id, member_id)
         .await?
         .ok_or_else(not_found)?;
-    let account = accounts::find_by_id(&mut *conn, transaction.account_id)
-        .await?
-        .ok_or_else(not_found)?;
+    let account =
+        accounts::find_by_id_and_member_for_update(&mut *conn, snapshot.account_id, member_id)
+            .await?
+            .ok_or_else(not_found)?;
+    let transaction =
+        transactions::find_by_id_and_account_for_update(&mut *conn, transaction_id, account.id)
+            .await?
+            .ok_or_else(not_found)?;
     Ok((transaction, account))
 }
 

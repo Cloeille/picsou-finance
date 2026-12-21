@@ -1,5 +1,5 @@
 import { api } from '@/lib/api-client'
-import type { Account, AccountDeletionImpact, CrowdfundingLoan, LoanRepaymentMonth, CrowdfundingLoanDetail, UpcomingCrowdfundingInstalment, AccountRequest, BalanceSnapshot, DebtRequest, DebtInfo, DeletedAccount, HoldingResponse, LoanScheduleResponse, Ownership, OwnershipRequest, PropertyValuation, RealEstateMetadataRequest, RealEstateMetadata, RealEstateSummary, RealizedPnlResponse, ScpiFund, ScpiPosition, ScpiPositionRequest, ScpiProvider, SecurityInsight, Transaction, TransactionImportPreviewResponse, TransactionImportRequest, TransactionImportResultResponse, TransactionRequest, ExchangePositionResponse, PreciousMetalProduct } from '@/types/api'
+import type { Account, AccountDeletionImpact, CrowdfundingLoan, LoanRepaymentMonth, CrowdfundingLoanDetail, UpcomingCrowdfundingInstalment, AccountRequest, BalanceSnapshot, DebtRequest, DebtInfo, DeletedAccount, HoldingResponse, LoanScheduleResponse, MergeTransactionsRequest, Ownership, OwnershipRequest, PropertyValuation, RealEstateMetadataRequest, RealEstateMetadata, RealEstateSummary, RealizedPnlResponse, ResolveTransactionImportConflictRequest, ScpiFund, ScpiPosition, ScpiPositionRequest, ScpiProvider, SecurityInsight, Transaction, TransactionImportConflict, TransactionImportPreviewResponse, TransactionImportRequest, TransactionImportResultResponse, TransactionRequest, ExchangePositionResponse, PreciousMetalProduct } from '@/types/api'
 
 /** The line a price chart draws: its account and ticker. */
 export type PriceLine = { accountId: number; ticker: string | null }
@@ -70,6 +70,12 @@ export const accountsApi = {
     api.post<Transaction>(`/accounts/${id}/transactions`, data).then(r => r.data),
   deleteTransaction: (accountId: number, txId: number) =>
     api.delete<void>(`/accounts/${accountId}/transactions/${txId}`).then(r => r.data),
+  mergeTransactions: (accountId: number, data: MergeTransactionsRequest) =>
+    api.post<Transaction>(`/accounts/${accountId}/transactions/merge`, data).then(r => r.data),
+  transactionConflicts: (accountId: number) =>
+    api.get<TransactionImportConflict[]>(`/accounts/${accountId}/transaction-conflicts`).then(r => r.data),
+  resolveTransactionConflict: (accountId: number, conflictId: number, data: ResolveTransactionImportConflictRequest) =>
+    api.post<Transaction>(`/accounts/${accountId}/transaction-conflicts/${conflictId}/resolve`, data).then(r => r.data),
   updateTransaction: (accountId: number, txId: number, data: TransactionRequest) =>
     api.put<Transaction>(`/accounts/${accountId}/transactions/${txId}`, data).then(r => r.data),
   /** Imports the full TR transaction history CSV. Returns a count of rows inserted and skipped (already present). */

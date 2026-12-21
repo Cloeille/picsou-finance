@@ -16,3 +16,4 @@ mod security;
 mod support;
 mod take_over;
 mod tracked_fund;
+mod transaction_merge;

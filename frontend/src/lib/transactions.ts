@@ -58,6 +58,23 @@ function corumLifeOperationLabel(transaction: Transaction, translate: (key: stri
   return fund ? `${label} ${fund}` : label
 }
 
+/**
+ * Synced rows of one account sharing booking date, exact amount and currency. These are the
+ * pairs the backend can merge manually; manual rows never participate. Groups keep the input
+ * order and only groups with at least two rows are returned.
+ */
+export function duplicateTransactionGroups(transactions: readonly Transaction[]): Transaction[][] {
+  const groups = new Map<string, Transaction[]>()
+  for (const tx of transactions) {
+    if (tx.isManual) continue
+    const key = `${tx.accountId ?? ''}|${tx.date}|${tx.amount}|${tx.nativeCurrency || 'EUR'}`
+    const group = groups.get(key)
+    if (group) group.push(tx)
+    else groups.set(key, [tx])
+  }
+  return [...groups.values()].filter((group) => group.length > 1)
+}
+
 /** Builds a localized fallback only for manual instrument rows that have no display name. */
 export function transactionDescription(
   transaction: Transaction,

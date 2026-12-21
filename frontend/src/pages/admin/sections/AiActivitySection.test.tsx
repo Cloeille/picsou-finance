@@ -128,6 +128,29 @@ describe('AiActivitySection', () => {
     expect(within(rows[3]).getByText('admin.aiActivity.noLabel')).toBeInTheDocument()
   })
 
+  it('shows a retired transaction outcome in neutral words', () => {
+    state.page = {
+      items: [
+        call({
+          id: 5,
+          transactionId: null,
+          status: 'TARGET_RETIRED',
+          chosenSlug: null,
+          confidence: null,
+          applied: false,
+        }),
+      ],
+      total: 1,
+      totalTokens: 50,
+    }
+    render(<AiActivitySection />)
+    openLog()
+
+    const row = screen.getAllByRole('listitem')[0]
+    expect(within(row).getByText('admin.aiActivity.statusRetired')).toBeInTheDocument()
+    expect(screen.queryByText('TARGET_RETIRED')).not.toBeInTheDocument()
+  })
+
   it('opens one request at a time, mounting its details only while open', () => {
     state.page = FOUR_OUTCOMES
     render(<AiActivitySection />)

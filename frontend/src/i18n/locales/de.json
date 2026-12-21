@@ -2065,6 +2065,7 @@
       "queued": "Synchronisierung in Warteschlange…",
       "syncing": "Synchronisierung…",
       "syncSuccess": "La-Banque-Postale-Konten synchronisiert.",
+      "pendingConflicts": "Einige importierte Buchungen warten auf Ihre Prüfung auf der Seite ihres Kontos.",
       "clearSession": "Trennen",
       "disconnectConfirm": "Dies löscht die in Picsou gespeicherte Sitzung und die gemerkte Kennung. Die Sitzung bei La Banque Postale selbst wird nicht beendet und kann bis zu ihrem Ablauf aktiv bleiben.",
       "disconnectConfirmAction": "Gespeicherte Sitzung löschen",
@@ -3284,6 +3285,7 @@
       "tokens_other": "{{tokens}} Tokens",
       "statusApplied": "Eingeordnet",
       "statusSuggested": "Vorgeschlagen",
+      "statusRetired": "Umsatz entfernt",
       "statusNone": "Keine Kategorie",
       "statusFailed": "Fehlgeschlagen",
       "model": "Modell",
@@ -4257,7 +4259,30 @@
     "error": "Could not load transactions.",
     "viewAll": "View all transactions",
     "deleteTitle": "Transaktion löschen",
-    "deleteConfirm": "Diese Transaktion löschen? Diese Aktion kann nicht rückgängig gemacht werden."
+    "deleteConfirm": "Diese Transaktion löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "merge": {
+      "action": "Duplikate zusammenführen",
+      "title": "Duplikate zusammenführen",
+      "description": "Diese Buchungen haben dasselbe Datum und denselben Betrag, können aber zwei verschiedene Vorgänge sein. Wählen Sie die Buchung, die bleiben soll: die andere wird nach Übertragung ihrer Aliase und Verweise gelöscht.",
+      "group": "Duplikatgruppe",
+      "keep": "Zu behaltende Buchung",
+      "remove": "Zu löschende Buchung",
+      "selectTwo": "Wählen Sie zwei Buchungen zum Zusammenführen.",
+      "empty": "Keine Duplikate auf diesem Konto gefunden.",
+      "hint": "Die behaltene Buchung behält ihre Kennung und ihre Auswahl. Aliase, Verweise und noch leere Felder werden von der anderen übertragen, auch eine manuell gewählte Kategorie.",
+      "submit": "Zusammenführen",
+      "success": "Duplikate zusammengeführt."
+    },
+    "conflicts": {
+      "title": "Zu prüfende Buchungen",
+      "description": "Diese importierten Zeilen könnten einen bestehenden Vorgang bezeichnen. Sie bleiben aus den Summen heraus, bis Sie sich entscheiden.",
+      "loadError": "Die importierten Buchungen zur Prüfung konnten nicht geladen werden.",
+      "candidate": "Bestehende Buchung",
+      "noCandidate": "Keine bestehende Buchung passt zu dieser Zeile.",
+      "same": "Gleicher Vorgang wie die gewählte Buchung",
+      "distinct": "Als eigenen Vorgang behalten",
+      "success": "Buchung geklärt."
+    }
   },
   "budget": {
     "surtitle": "FINANCES",

@@ -61,6 +61,33 @@ async fn sync(app: &picsou::testing::TestApp, client: &picsou::testing::Client) 
     status(client).await
 }
 
+async fn conflicts(client: &picsou::testing::Client, account_id: i64) -> Vec<Value> {
+    let response = client
+        .get(&format!("/api/accounts/{account_id}/transaction-conflicts"))
+        .send()
+        .await;
+    assert_eq!(response.status, 200, "{}", response.text());
+    let body: Value = response.json();
+    body.as_array().cloned().unwrap_or_default()
+}
+
+async fn resolve_conflict(
+    client: &picsou::testing::Client,
+    account_id: i64,
+    conflict_id: i64,
+    body: Value,
+) -> Value {
+    let response = client
+        .post(&format!(
+            "/api/accounts/{account_id}/transaction-conflicts/{conflict_id}/resolve"
+        ))
+        .json(&body)
+        .send()
+        .await;
+    assert_eq!(response.status, 200, "{}", response.text());
+    response.json()
+}
+
 #[tokio::test]
 async fn renewed_cookies_survive_a_failed_read_and_the_next_scheduled_import() {
     let sidecar = MockServer::start().await;
@@ -525,6 +552,1164 @@ async fn sync_maps_all_kinds_configures_livrets_updates_txns_and_closes_removed_
     .await
     .unwrap();
     assert_eq!(closed_card, (d("0"), Some(d("0")), None));
+}
+
+#[tokio::test]
+async fn a_relabelled_transaction_keeps_one_row_and_recognises_every_identifier_it_had() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx(
+        "old_hash",
+        "2026-11-01",
+        "-12.30",
+        "ETIQUETTE TEMPORAIRE"
+    )]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let (account_id, original_id): (i64, i64) = picsou::db::query_as(
+        "SELECT account_id, id FROM \"transaction\" WHERE external_id = 'lbp_old_hash'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET merchant_label = 'ANCIEN MARCHAND' WHERE id = $1",
+    )
+    .bind(original_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let mut previous_merchant = Some("ANCIEN MARCHAND".to_owned());
+
+    for (hash, label) in [
+        ("mid_hash", "ETIQUETTE FINALE"),
+        ("new_hash", "ETIQUETTE CORRIGEE"),
+    ] {
+        sidecar.reset().await;
+        let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+        current["transactions"] = json!([tx(hash, "2026-11-01", "-12.30", label)]);
+        answer(
+            &sidecar,
+            "/accounts",
+            json!({"accounts": [current], "unsupported": []}),
+        )
+        .await;
+        let st = sync(&app, &client).await;
+        // The unknown identifier is preserved for explicit review, not absorbed or dropped.
+        assert_eq!(st["syncStatus"], "SUCCESS");
+        assert_eq!(st["pendingConflicts"], 1);
+
+        let rows: Vec<(i64, String, String, Decimal)> = picsou::db::query_as(
+            "SELECT id, external_id, description, amount FROM \"transaction\" WHERE account_id = $1 ORDER BY id",
+        )
+        .bind(account_id)
+        .fetch_all(&app.state.db)
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 1, "one stored row before resolving hash {hash}");
+        assert_eq!(rows[0].0, original_id);
+
+        let pending = conflicts(&client, account_id).await;
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0]["description"], label);
+        assert_eq!(pending[0]["candidateTransactionIds"], json!([original_id]));
+        let resolved = resolve_conflict(
+            &client,
+            account_id,
+            pending[0]["id"].as_i64().unwrap(),
+            json!({"resolution": "MERGE", "keepId": original_id}),
+        )
+        .await;
+        assert_eq!(resolved["id"], original_id);
+        let merchant_label = resolved["merchantLabel"].as_str().map(str::to_owned);
+        assert_ne!(
+            merchant_label.as_deref(),
+            previous_merchant.as_deref(),
+            "a MERGE changing the description refreshes the displayed merchant"
+        );
+        previous_merchant = merchant_label;
+
+        let rows: Vec<(i64, String, String, Decimal)> = picsou::db::query_as(
+            "SELECT id, external_id, description, amount FROM \"transaction\" WHERE account_id = $1 ORDER BY id",
+        )
+        .bind(account_id)
+        .fetch_all(&app.state.db)
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 1, "one row after resolving hash {hash}");
+        assert_eq!(rows[0].0, original_id);
+        assert_eq!(rows[0].1, "lbp_old_hash");
+        assert_eq!(rows[0].2, label);
+        assert_eq!(rows[0].3, d("-12.30"));
+        assert_eq!(sync(&app, &client).await["pendingConflicts"], 0);
+    }
+
+    // A known identifier, including the original one after reverting the label, matches directly.
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx(
+        "old_hash",
+        "2026-11-01",
+        "-12.30",
+        "ETIQUETTE TEMPORAIRE"
+    )]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["pendingConflicts"], 0);
+    let rows: Vec<(i64, String, String, Decimal)> = picsou::db::query_as(
+        "SELECT id, external_id, description, amount FROM \"transaction\" WHERE account_id = $1 ORDER BY id",
+    )
+    .bind(account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, original_id);
+    assert_eq!(rows[0].2, "ETIQUETTE TEMPORAIRE");
+
+    let aliases: Vec<(String, i64)> = picsou::db::query_as(
+        "SELECT external_id, transaction_id FROM transaction_external_id_alias \
+         WHERE account_id = $1 ORDER BY external_id",
+    )
+    .bind(account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        aliases,
+        vec![
+            ("lbp_mid_hash".into(), original_id),
+            ("lbp_new_hash".into(), original_id),
+            ("lbp_old_hash".into(), original_id),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_ambiguous_relabel_is_preserved_for_explicit_resolution() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([
+        tx("a1", "2026-11-01", "-5.00", "CAFE"),
+        tx("a2", "2026-11-01", "-5.00", "BUS"),
+    ]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([
+        tx("b1", "2026-11-01", "-5.00", "CAFE MODIFIE"),
+        tx("b2", "2026-11-01", "-5.00", "BUS MODIFIE"),
+    ]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let st = sync(&app, &client).await;
+    assert_eq!(st["syncStatus"], "SUCCESS");
+    assert_eq!(st["pendingConflicts"], 2);
+
+    let rows: Vec<(String, String)> = picsou::db::query_as(
+        "SELECT external_id, description FROM \"transaction\" ORDER BY external_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("lbp_a1".into(), "CAFE".into()),
+            ("lbp_a2".into(), "BUS".into()),
+        ],
+        "incoming relabels stay out of the ledger until resolved"
+    );
+
+    let account_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = 'lbp_1001'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let pending = conflicts(&client, account_id).await;
+    assert_eq!(pending.len(), 2);
+    for conflict in &pending {
+        let resolved = resolve_conflict(
+            &client,
+            account_id,
+            conflict["id"].as_i64().unwrap(),
+            json!({"resolution": "DISTINCT"}),
+        )
+        .await;
+        assert!(resolved["id"].as_i64().is_some());
+    }
+    assert!(conflicts(&client, account_id).await.is_empty());
+
+    let rows: Vec<(String, String)> = picsou::db::query_as(
+        "SELECT external_id, description FROM \"transaction\" ORDER BY external_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("lbp_a1".into(), "CAFE".into()),
+            ("lbp_a2".into(), "BUS".into()),
+            ("lbp_b1".into(), "CAFE MODIFIE".into()),
+            ("lbp_b2".into(), "BUS MODIFIE".into()),
+        ]
+    );
+
+    // Merge the two CAFE rows by hand, then sync with both the removed identifier and the kept
+    // one in the payload: the explicitly merged alias must not recreate a duplicate or reopen a
+    // conflict on the next unchanged statement.
+    let ids: Vec<(String, i64)> = picsou::db::query_as(
+        "SELECT external_id, id FROM \"transaction\" WHERE external_id IN ('lbp_a1', 'lbp_b1') \
+         ORDER BY external_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    let remove_id = ids[0].1;
+    let keep_id = ids[1].1;
+    let merged = client
+        .post(&format!("/api/accounts/{account_id}/transactions/merge"))
+        .json(&json!({"keepId": keep_id, "removeId": remove_id}))
+        .send()
+        .await;
+    assert_eq!(merged.status, 200, "{}", merged.text());
+
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([
+        tx("a1", "2026-11-01", "-5.00", "CAFE MODIFIE"),
+        tx("b1", "2026-11-01", "-5.00", "CAFE MODIFIE"),
+        tx("b2", "2026-11-01", "-5.00", "BUS MODIFIE"),
+    ]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let st = sync(&app, &client).await;
+    assert_eq!(st["syncStatus"], "SUCCESS");
+    assert_eq!(st["pendingConflicts"], 0);
+
+    let rows: Vec<(String, String)> = picsou::db::query_as(
+        "SELECT external_id, description FROM \"transaction\" ORDER BY external_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("lbp_a2".into(), "BUS".into()),
+            ("lbp_b1".into(), "CAFE MODIFIE".into()),
+            ("lbp_b2".into(), "BUS MODIFIE".into()),
+        ]
+    );
+    let moved_alias: i64 = picsou::db::query_scalar(
+        "SELECT transaction_id FROM transaction_external_id_alias WHERE external_id = 'lbp_a1'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(moved_alias, keep_id);
+}
+
+#[tokio::test]
+async fn two_same_amount_relabels_do_not_swap_the_stored_rows() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([
+        tx("h1", "2026-11-01", "-5.00", "CAFE"),
+        tx("h2", "2026-11-01", "-5.00", "BUS"),
+    ]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    // The first operation becomes X, while the second takes the label CAFE that hashes to the
+    // first operation's old id. Pairing by (date, amount) must not exchange the two stored rows.
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([
+        tx("h3", "2026-11-01", "-5.00", "X"),
+        tx("h1", "2026-11-01", "-5.00", "CAFE"),
+    ]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let st = sync(&app, &client).await;
+    assert_eq!(st["syncStatus"], "SUCCESS");
+    assert_eq!(st["pendingConflicts"], 1);
+
+    let rows: Vec<(String, String)> = picsou::db::query_as(
+        "SELECT external_id, description FROM \"transaction\" ORDER BY external_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("lbp_h1".into(), "CAFE".into()),
+            ("lbp_h2".into(), "BUS".into()),
+        ],
+        "the stored CAFE and BUS rows must keep their labels while X awaits review"
+    );
+    let account_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = 'lbp_1001'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let pending = conflicts(&client, account_id).await;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0]["description"], "X");
+    resolve_conflict(
+        &client,
+        account_id,
+        pending[0]["id"].as_i64().unwrap(),
+        json!({"resolution": "DISTINCT"}),
+    )
+    .await;
+    let rows: Vec<(String, String)> = picsou::db::query_as(
+        "SELECT external_id, description FROM \"transaction\" ORDER BY external_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("lbp_h1".into(), "CAFE".into()),
+            ("lbp_h2".into(), "BUS".into()),
+            ("lbp_h3".into(), "X".into()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_second_identical_purchase_on_the_same_day_is_imported_without_review() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("h1", "2026-11-01", "-1.20", "CB BOULANGERIE")]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([
+        tx("h1", "2026-11-01", "-1.20", "CB BOULANGERIE"),
+        tx("h2", "2026-11-01", "-1.20", "CB BOULANGERIE"),
+    ]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let st = sync(&app, &client).await;
+    assert_eq!(st["syncStatus"], "SUCCESS");
+    assert_eq!(st["pendingConflicts"], 0);
+
+    let rows: Vec<(String, String, Decimal)> = picsou::db::query_as(
+        "SELECT external_id, description, amount FROM \"transaction\" ORDER BY external_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("lbp_h1".into(), "CB BOULANGERIE".into(), d("-1.20")),
+            ("lbp_h2".into(), "CB BOULANGERIE".into(), d("-1.20")),
+        ],
+        "the unchanged matched row proves the new identical line is a second purchase"
+    );
+}
+
+#[tokio::test]
+async fn a_current_identifier_wins_over_an_alias_in_the_same_payload() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("h1", "2026-11-01", "-10.00", "ALPHA")]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("h3", "2026-11-01", "-10.00", "BETA")]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let second = sync(&app, &client).await;
+    assert_eq!(second["syncStatus"], "SUCCESS");
+    assert_eq!(second["pendingConflicts"], 1);
+
+    let account_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = 'lbp_1001'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let row_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM \"transaction\" WHERE external_id = 'lbp_h1'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let pending = conflicts(&client, account_id).await;
+    assert_eq!(pending.len(), 1);
+    resolve_conflict(
+        &client,
+        account_id,
+        pending[0]["id"].as_i64().unwrap(),
+        json!({"resolution": "MERGE", "keepId": row_id}),
+    )
+    .await;
+
+    // Both the explicitly merged alias h3 and the current id h1 arrive; the payload puts the
+    // alias first. The current id wins, the approved alias does not create a second row or a
+    // new review conflict, and the unique index is preserved.
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([
+        tx("h3", "2026-11-01", "-10.00", "BETA"),
+        tx("h1", "2026-11-01", "-10.00", "ALPHA"),
+    ]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let st = sync(&app, &client).await;
+    assert_eq!(st["syncStatus"], "SUCCESS");
+    assert_eq!(st["pendingConflicts"], 0);
+    assert!(conflicts(&client, account_id).await.is_empty());
+
+    let rows: Vec<(String, String)> = picsou::db::query_as(
+        "SELECT external_id, description FROM \"transaction\" ORDER BY external_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(rows, vec![("lbp_h1".into(), "ALPHA".into())]);
+    let alias_count: i64 = picsou::db::query_scalar(
+        "SELECT count(*) FROM transaction_external_id_alias WHERE external_id IN ('lbp_h1', 'lbp_h3')",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(alias_count, 2);
+}
+
+#[tokio::test]
+async fn conflict_resolution_refuses_an_unrelated_existing_row() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([
+        tx("a1", "2026-11-01", "-5.00", "CAFE"),
+        tx("a2", "2026-11-01", "-6.00", "BUS"),
+    ]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("b1", "2026-11-01", "-5.00", "CAFE MODIFIE")]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let st = sync(&app, &client).await;
+    assert_eq!(st["pendingConflicts"], 1);
+    let account_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = 'lbp_1001'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let unrelated_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM \"transaction\" WHERE external_id = 'lbp_a2'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let pending = conflicts(&client, account_id).await;
+    let response = client
+        .post(&format!(
+            "/api/accounts/{account_id}/transaction-conflicts/{}/resolve",
+            pending[0]["id"].as_i64().unwrap()
+        ))
+        .json(&json!({"resolution": "MERGE", "keepId": unrelated_id}))
+        .send()
+        .await;
+    assert_eq!(response.status, 400, "{}", response.text());
+    assert_eq!(conflicts(&client, account_id).await.len(), 1);
+    let desc: String =
+        picsou::db::query_scalar("SELECT description FROM \"transaction\" WHERE id = $1")
+            .bind(unrelated_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(desc, "BUS");
+
+    // Disconnecting clears only the session; the pending review count stays visible.
+    let cleared = client.delete("/api/lbp/session").send().await;
+    assert_eq!(cleared.status, 200, "{}", cleared.text());
+    let no_session = status(&client).await;
+    assert_eq!(no_session["isActive"], false);
+    assert_eq!(no_session["pendingConflicts"], 1);
+}
+
+#[tokio::test]
+async fn distinct_card_conflict_applies_the_budget_exclusion_by_date() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("a1", "2026-11-05", "-30.00", "CB PRLV")]);
+    let card = json!({
+        "externalId": "2001", "kind": "CARD", "name": "Carte Visa", "balance": "0",
+        "currency": "EUR", "cardNature": "IMMEDIATE_DEBIT",
+        "transactions": [
+            tx("c1", "2026-11-05", "-12.34", "SHOP COPY"),
+            tx("c0", "2026-11-01", "-5.00", "SHOP OLD"),
+        ],
+        "snapshotComplete": true
+    });
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current, card], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("a1", "2026-11-05", "-30.00", "CB PRLV")]);
+    let card = json!({
+        "externalId": "2001", "kind": "CARD", "name": "Carte Visa", "balance": "0",
+        "currency": "EUR", "cardNature": "IMMEDIATE_DEBIT",
+        "transactions": [
+            tx("c2", "2026-11-05", "-12.34", "SHOP COPY NEW"),
+            tx("cx", "2026-11-01", "-5.00", "SHOP OLD NEW"),
+        ],
+        "snapshotComplete": true
+    });
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current, card], "unsupported": []}),
+    )
+    .await;
+    let st = sync(&app, &client).await;
+    assert_eq!(st["syncStatus"], "SUCCESS");
+    assert_eq!(st["pendingConflicts"], 2);
+    let card_account_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = 'lbp_2001'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let pending = conflicts(&client, card_account_id).await;
+    assert_eq!(pending.len(), 2);
+    for conflict in &pending {
+        resolve_conflict(
+            &client,
+            card_account_id,
+            conflict["id"].as_i64().unwrap(),
+            json!({"resolution": "DISTINCT"}),
+        )
+        .await;
+    }
+    let neutral: Vec<(String, bool)> = picsou::db::query_as(
+        "SELECT external_id, budget_neutral FROM \"transaction\" \
+         WHERE account_id = $1 AND external_id IN ('lbp_c2', 'lbp_cx') ORDER BY external_id",
+    )
+    .bind(card_account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        neutral,
+        vec![("lbp_c2".into(), true), ("lbp_cx".into(), false)],
+        "new purchases from the exclusion date stay out of budget; older ones keep counting"
+    );
+}
+
+#[tokio::test]
+async fn an_unlisted_zero_balance_account_clears_its_pending_conflicts_and_keeps_its_rows() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "0.00");
+    current["transactions"] = json!([tx("a1", "2026-11-01", "-5.00", "CAFE")]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "0.00");
+    current["transactions"] = json!([tx("b1", "2026-11-01", "-5.00", "CAFE MODIFIE"),]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let st = sync(&app, &client).await;
+    assert_eq!(st["pendingConflicts"], 1);
+
+    sidecar.reset().await;
+    let replacement = acct("1002", "LIVRET_A", Some("Livret A"), "10.00");
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [replacement], "unsupported": []}),
+    )
+    .await;
+    let st = sync(&app, &client).await;
+    assert_eq!(st["syncStatus"], "SUCCESS");
+    assert_eq!(st["pendingConflicts"], 0);
+
+    let account_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = 'lbp_1001'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert!(conflicts(&client, account_id).await.is_empty());
+    let rows: Vec<String> = picsou::db::query_scalar(
+        "SELECT external_id FROM \"transaction\" WHERE account_id = $1 ORDER BY id",
+    )
+    .bind(account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(rows, vec!["lbp_a1".to_owned()]);
+}
+
+#[tokio::test]
+async fn an_aged_out_conflict_stays_reviewable_until_resolved() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("a1", "2026-11-01", "-5.00", "CAFE")]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("b1", "2026-11-01", "-5.00", "CAFE MODIFIE")]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["pendingConflicts"], 1);
+
+    // The next complete statement has aged the line out, but the account is still listed. The
+    // unresolved movement must remain reviewable rather than disappearing with the feed.
+    sidecar.reset().await;
+    let current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let st = sync(&app, &client).await;
+    assert_eq!(st["syncStatus"], "SUCCESS");
+    assert_eq!(st["pendingConflicts"], 1);
+
+    let account_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = 'lbp_1001'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let original_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM \"transaction\" WHERE external_id = 'lbp_a1'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let pending = conflicts(&client, account_id).await;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0]["description"], "CAFE MODIFIE");
+    assert_eq!(pending[0]["candidateTransactionIds"], json!([original_id]));
+    let resolved = resolve_conflict(
+        &client,
+        account_id,
+        pending[0]["id"].as_i64().unwrap(),
+        json!({"resolution": "MERGE", "keepId": original_id}),
+    )
+    .await;
+    assert_eq!(resolved["id"], original_id);
+    assert_eq!(sync(&app, &client).await["pendingConflicts"], 0);
+}
+
+#[tokio::test]
+async fn resolving_an_unlisted_nonzero_account_conflict_serializes_with_sync() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("a1", "2026-11-01", "-5.00", "CAFE")]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("b1", "2026-11-01", "-5.00", "CAFE MODIFIE")]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["pendingConflicts"], 1);
+
+    let account_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = 'lbp_1001'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let original_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM \"transaction\" WHERE external_id = 'lbp_a1'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let pending = conflicts(&client, account_id).await;
+    let conflict_id = pending[0]["id"].as_i64().unwrap();
+
+    sidecar.reset().await;
+    let replacement = acct("1002", "LIVRET_A", Some("Livret A"), "10.00");
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [replacement], "unsupported": []}),
+    )
+    .await;
+    let (synced, resolved) = tokio::join!(
+        async {
+            let queued = client.post("/api/lbp/sync").send().await;
+            assert_eq!(queued.status, 202, "{}", queued.text());
+            settle(&app).await;
+            status(&client).await
+        },
+        client
+            .post(&format!(
+                "/api/accounts/{account_id}/transaction-conflicts/{conflict_id}/resolve"
+            ))
+            .json(&json!({"resolution": "MERGE", "keepId": original_id}))
+            .send(),
+    );
+    assert_eq!(synced["syncStatus"], "SUCCESS");
+    assert_eq!(synced["pendingConflicts"], 0);
+    assert!(
+        resolved.status == 200 || resolved.status == 404,
+        "{}",
+        resolved.text()
+    );
+    assert!(conflicts(&client, account_id).await.is_empty());
+    let balance: Decimal =
+        picsou::db::query_scalar("SELECT current_balance FROM account WHERE id = $1")
+            .bind(account_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(balance, d("0"));
+}
+
+#[tokio::test]
+async fn distinct_card_conflict_uses_the_latest_snapshot_current_accounts() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("a1", "2026-11-05", "-30.00", "CB PRLV")]);
+    let card = json!({
+        "externalId": "2001", "kind": "CARD", "name": "Carte Visa", "balance": "0",
+        "currency": "EUR", "cardNature": "IMMEDIATE_DEBIT",
+        "transactions": [tx("c1", "2026-11-05", "-12.34", "SHOP COPY")],
+        "snapshotComplete": true
+    });
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current, card], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    // Next complete snapshot lists the card but no checking account: sync clears the cutoff
+    // and closes the old checking account, so a later DISTINCT must clear the cutoff too.
+    sidecar.reset().await;
+    let card = json!({
+        "externalId": "2001", "kind": "CARD", "name": "Carte Visa", "balance": "0",
+        "currency": "EUR", "cardNature": "IMMEDIATE_DEBIT",
+        "transactions": [
+            tx("c2", "2026-11-05", "-12.34", "SHOP COPY NEW"),
+        ],
+        "snapshotComplete": true
+    });
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [card], "unsupported": []}),
+    )
+    .await;
+    let st = sync(&app, &client).await;
+    assert_eq!(st["syncStatus"], "SUCCESS");
+    assert_eq!(st["pendingConflicts"], 1);
+    let card_account_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = 'lbp_2001'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let pending = conflicts(&client, card_account_id).await;
+    assert_eq!(pending.len(), 1);
+    resolve_conflict(
+        &client,
+        card_account_id,
+        pending[0]["id"].as_i64().unwrap(),
+        json!({"resolution": "DISTINCT"}),
+    )
+    .await;
+    let neutral: Vec<(String, bool)> = picsou::db::query_as(
+        "SELECT external_id, budget_neutral FROM \"transaction\" \
+         WHERE account_id = $1 AND external_id IN ('lbp_c1', 'lbp_c2') ORDER BY external_id",
+    )
+    .bind(card_account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        neutral,
+        vec![("lbp_c1".into(), false), ("lbp_c2".into(), false)],
+        "without a listed current account the card purchases count normally, as in sync"
+    );
+}
+
+#[tokio::test]
+async fn distinct_card_conflict_ignores_a_soft_deleted_current_account() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("a1", "2026-11-05", "-30.00", "CB PRLV")]);
+    let card = json!({
+        "externalId": "2001", "kind": "CARD", "name": "Carte Visa", "balance": "0",
+        "currency": "EUR", "cardNature": "IMMEDIATE_DEBIT",
+        "transactions": [tx("c1", "2026-11-05", "-12.34", "SHOP COPY")],
+        "snapshotComplete": true
+    });
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current, card], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("a1", "2026-11-05", "-30.00", "CB PRLV")]);
+    let card = json!({
+        "externalId": "2001", "kind": "CARD", "name": "Carte Visa", "balance": "0",
+        "currency": "EUR", "cardNature": "IMMEDIATE_DEBIT",
+        "transactions": [
+            tx("c2", "2026-11-05", "-12.34", "SHOP COPY NEW"),
+        ],
+        "snapshotComplete": true
+    });
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current, card], "unsupported": []}),
+    )
+    .await;
+    let st = sync(&app, &client).await;
+    assert_eq!(st["pendingConflicts"], 1);
+    let current_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = 'lbp_1001'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    picsou::db::query("UPDATE account SET deleted_at = now() WHERE id = $1")
+        .bind(current_id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let card_account_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = 'lbp_2001'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let pending = conflicts(&client, card_account_id).await;
+    assert_eq!(pending.len(), 1);
+    resolve_conflict(
+        &client,
+        card_account_id,
+        pending[0]["id"].as_i64().unwrap(),
+        json!({"resolution": "DISTINCT"}),
+    )
+    .await;
+    let neutral: Vec<(String, bool)> = picsou::db::query_as(
+        "SELECT external_id, budget_neutral FROM \"transaction\" \
+         WHERE account_id = $1 AND external_id IN ('lbp_c1', 'lbp_c2') ORDER BY external_id",
+    )
+    .bind(card_account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        neutral,
+        vec![("lbp_c1".into(), false), ("lbp_c2".into(), false)],
+        "a soft-deleted current account no longer feeds the card budget cutoff"
+    );
+}
+
+#[tokio::test]
+async fn conflict_merge_refuses_a_different_date_or_amount_on_a_peer_loan_linked_row() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("h1", "2026-01-08", "-5.00", "CAFE")]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let account_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = 'lbp_1001'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let row_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM \"transaction\" WHERE external_id = 'lbp_h1'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    picsou::db::query(
+        "INSERT INTO transaction_external_id_alias (account_id, transaction_id, external_id) \
+         VALUES ($1, $2, 'lbp_h1_alias')",
+    )
+    .bind(account_id)
+    .bind(row_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let linked = client
+        .post("/api/peer-loans/from-transaction")
+        .json(&json!({"transactionId": row_id, "beneficiary": "Alice"}))
+        .send()
+        .await;
+    assert_eq!(linked.status, 201, "{}", linked.text());
+
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([
+        tx("h1", "2026-01-08", "-5.00", "CAFE"),
+        tx("h1_alias", "2026-01-09", "-6.00", "CAFE MODIFIE"),
+    ]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current], "unsupported": []}),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["pendingConflicts"], 1);
+    let pending = conflicts(&client, account_id).await;
+    let response = client
+        .post(&format!(
+            "/api/accounts/{account_id}/transaction-conflicts/{}/resolve",
+            pending[0]["id"].as_i64().unwrap()
+        ))
+        .json(&json!({"resolution": "MERGE", "keepId": row_id}))
+        .send()
+        .await;
+    assert_eq!(response.status, 400, "{}", response.text());
+    assert_eq!(
+        response.json()["detail"],
+        "A peer-loan-linked transaction cannot take a different date or amount"
+    );
+    let stored: (String, Decimal) =
+        picsou::db::query_as("SELECT description, amount FROM \"transaction\" WHERE id = $1")
+            .bind(row_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(stored, ("CAFE".into(), d("-5.00")));
+    assert_eq!(conflicts(&client, account_id).await.len(), 1);
+}
+
+#[tokio::test]
+async fn conflict_merge_recomputes_card_budget_after_a_date_change() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("a1", "2026-11-05", "-30.00", "CB PRLV")]);
+    let card = json!({
+        "externalId": "2001", "kind": "CARD", "name": "Carte Visa", "balance": "0",
+        "currency": "EUR", "cardNature": "IMMEDIATE_DEBIT",
+        "transactions": [tx("c1", "2026-11-05", "-12.34", "SHOP COPY")],
+        "snapshotComplete": true
+    });
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current, card], "unsupported": []}),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let card_account_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = 'lbp_2001'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let row_id: i64 =
+        picsou::db::query_scalar("SELECT id FROM \"transaction\" WHERE external_id = 'lbp_c1'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    picsou::db::query(
+        "INSERT INTO transaction_external_id_alias (account_id, transaction_id, external_id) \
+         VALUES ($1, $2, 'lbp_c1_alias')",
+    )
+    .bind(card_account_id)
+    .bind(row_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    sidecar.reset().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("a1", "2026-11-05", "-30.00", "CB PRLV")]);
+    let card = json!({
+        "externalId": "2001", "kind": "CARD", "name": "Carte Visa", "balance": "0",
+        "currency": "EUR", "cardNature": "IMMEDIATE_DEBIT",
+        "transactions": [
+            tx("c1", "2026-11-05", "-12.34", "SHOP COPY"),
+            tx("c1_alias", "2026-11-01", "-12.34", "SHOP OLDER"),
+        ],
+        "snapshotComplete": true
+    });
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts": [current, card], "unsupported": []}),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["pendingConflicts"], 1);
+    let pending = conflicts(&client, card_account_id).await;
+    let resolved = resolve_conflict(
+        &client,
+        card_account_id,
+        pending[0]["id"].as_i64().unwrap(),
+        json!({"resolution": "MERGE", "keepId": row_id}),
+    )
+    .await;
+    assert_eq!(resolved["budgetNeutral"], false);
+    let neutral: bool =
+        picsou::db::query_scalar("SELECT budget_neutral FROM \"transaction\" WHERE id = $1")
+            .bind(row_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert!(
+        !neutral,
+        "a card row moved before the cutoff counts in the budget again"
+    );
 }
 
 #[tokio::test]

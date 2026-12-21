@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest'
+import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, type InitialEntry } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAppStore } from '@/stores/app-store'
-import type { Account } from '@/types/api'
+import type { Account, Transaction } from '@/types/api'
 
 const hooks = vi.hoisted(() => ({
   useAccount: vi.fn(),
@@ -14,6 +15,12 @@ const hooks = vi.hoisted(() => ({
   useAccountTransactions: vi.fn(),
   useAddTransaction: vi.fn(),
   useDeleteTransaction: vi.fn(),
+  useMergeTransactions: vi.fn(() => mutation()),
+  useTransactionConflicts: vi.fn((): { data?: Transaction[]; isError: boolean; refetch: () => unknown } => ({
+    data: [],
+    isError: false,
+    refetch: vi.fn(),
+  })),
   useUpdateTransaction: vi.fn(),
   useUpdateHolding: vi.fn(),
   useDeleteHolding: vi.fn(),
@@ -61,6 +68,8 @@ vi.mock('@/features/accounts/hooks', async (importOriginal) => {
     useAccountTransactions: hooks.useAccountTransactions,
     useAddTransaction: hooks.useAddTransaction,
     useDeleteTransaction: hooks.useDeleteTransaction,
+    useMergeTransactions: hooks.useMergeTransactions,
+    useTransactionConflicts: hooks.useTransactionConflicts,
     useUpdateTransaction: hooks.useUpdateTransaction,
     useUpdateHolding: hooks.useUpdateHolding,
     useDeleteHolding: hooks.useDeleteHolding,
@@ -142,6 +151,7 @@ const transactionsListProps = vi.hoisted(() => ({
     logoUrlFor?: (brandId: number | null | undefined) => string | null
     singleAccount?: boolean
     hidesTitle?: boolean
+    actions?: ReactNode
   } | null,
 }))
 vi.mock('@/components/shared/TransactionsList', () => ({
@@ -150,9 +160,10 @@ vi.mock('@/components/shared/TransactionsList', () => ({
     logoUrlFor?: (brandId: number | null | undefined) => string | null
     singleAccount?: boolean
     hidesTitle?: boolean
+    actions?: ReactNode
   }) => {
     transactionsListProps.last = props
-    return null
+    return <div data-testid="transactions-list">{props.actions}</div>
   },
 }))
 vi.mock('@/components/shared/AddTransactionModal', () => ({ AddTransactionModal: () => null }))
@@ -396,6 +407,147 @@ describe('AccountDetailPage PER balance', () => {
     expect(hooks.useMerchantLogoUrl).toHaveBeenCalledTimes(1)
     expect(transactionsListProps.last?.logoUrlFor).toBe(logoUrlFor)
     expect(transactionsListProps.last?.logoUrlFor?.(17)).toBe('/api/merchants/17/logo')
+  })
+})
+
+function syncedTransaction(overrides: Partial<Transaction> = {}): Transaction {
+  return {
+    id: 1,
+    accountId: 42,
+    accountName: 'CCP',
+    date: '2026-11-01',
+    description: 'TEMPORAIRE',
+    amount: -10,
+    type: null,
+    category: null,
+    nativeCurrency: 'EUR',
+    isManual: false,
+    ticker: null,
+    name: null,
+    quantity: null,
+    pricePerUnit: null,
+    fees: null,
+    budgetNeutral: false,
+    ...overrides,
+  }
+}
+
+describe('AccountDetailPage duplicate merge entry', () => {
+  function renderLbpAccount(
+    account: Account,
+    transactions: Transaction[],
+    merge = mutation(),
+    conflicts: { data?: Transaction[]; isError: boolean; refetch: () => unknown } = {
+      data: [],
+      isError: false,
+      refetch: vi.fn(),
+    },
+  ) {
+    hooks.useAccount.mockReturnValue({ data: account, isLoading: false })
+    hooks.useAccountHistory.mockReturnValue({ data: [] })
+    hooks.useHoldingsWithLivePrices.mockReturnValue({ data: [] })
+    hooks.useAccountPositions.mockReturnValue({ data: [] })
+    hooks.useAccountTransactions.mockReturnValue({ data: transactions })
+    hooks.useAddTransaction.mockReturnValue(mutation())
+    hooks.useDeleteTransaction.mockReturnValue(mutation())
+    hooks.useMergeTransactions.mockReturnValue(merge)
+    hooks.useTransactionConflicts.mockReturnValue(conflicts)
+    hooks.useUpdateTransaction.mockReturnValue(mutation())
+    hooks.useUpdateHolding.mockReturnValue(mutation())
+    hooks.useDeleteHolding.mockReturnValue(mutation())
+    hooks.useImportTRTransactions.mockReturnValue(mutation())
+    hooks.useHistory.mockReturnValue({ data: [] })
+    hooks.useSavingsSuggestions.mockReturnValue({ data: [] })
+    hooks.useCategories.mockReturnValue({ data: [] })
+    hooks.useMerchantLogoUrl.mockReturnValue(() => null)
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/accounts/42']}>
+          <Routes>
+            <Route path="/accounts/:id" element={<AccountDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  const LBP_ACCOUNT: Account = {
+    ...PER_ACCOUNT,
+    id: 42,
+    name: 'CCP',
+    type: 'CHECKING',
+    provider: 'La Banque Postale',
+    isManual: false,
+    isOwner: true,
+    canMergeDuplicates: true,
+  }
+
+  it('offers duplicate merge only for LBP accounts with synced duplicates', () => {
+    renderLbpAccount(LBP_ACCOUNT, [syncedTransaction({ id: 1 }), syncedTransaction({ id: 2, description: 'FINAL' })])
+    fireEvent.click(screen.getByRole('button', { name: 'transactions.merge.action' }))
+    expect(screen.getByText('transactions.merge.title')).toBeInTheDocument()
+  })
+
+  it('uses the backend capacity when the provider label was renamed', () => {
+    renderLbpAccount({ ...LBP_ACCOUNT, provider: 'Bank renamed' }, [
+      syncedTransaction({ id: 1 }),
+      syncedTransaction({ id: 2 }),
+    ])
+    expect(screen.getByRole('button', { name: 'transactions.merge.action' })).toBeInTheDocument()
+  })
+
+  it('hides duplicate merge when the account is not eligible', () => {
+    renderLbpAccount({ ...LBP_ACCOUNT, provider: 'La Banque Postale', canMergeDuplicates: false }, [
+      syncedTransaction({ id: 1 }),
+      syncedTransaction({ id: 2 }),
+    ])
+    expect(screen.queryByRole('button', { name: 'transactions.merge.action' })).not.toBeInTheDocument()
+  })
+
+  it('hides duplicate merge when the account is not owned', () => {
+    renderLbpAccount({ ...LBP_ACCOUNT, isOwner: false }, [
+      syncedTransaction({ id: 1 }),
+      syncedTransaction({ id: 2 }),
+    ])
+    expect(screen.queryByRole('button', { name: 'transactions.merge.action' })).not.toBeInTheDocument()
+  })
+
+  it('shows an error and retry when the conflicts request fails', () => {
+    const refetch = vi.fn()
+    renderLbpAccount(
+      LBP_ACCOUNT,
+      [syncedTransaction({ id: 1 })],
+      mutation(),
+      { data: undefined, isError: true, refetch },
+    )
+    expect(screen.getByText('transactions.conflicts.loadError')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not let an earlier merge completion close a reopened dialog', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => { finish = resolve })
+    const merge = {
+      mutate: vi.fn(),
+      mutateAsync: vi.fn(() => pending),
+      isPending: false,
+    }
+    renderLbpAccount(LBP_ACCOUNT, [
+      syncedTransaction({ id: 1 }),
+      syncedTransaction({ id: 2 }),
+    ], merge)
+    fireEvent.click(screen.getByRole('button', { name: 'transactions.merge.action' }))
+    fireEvent.click(screen.getByRole('button', { name: 'transactions.merge.submit' }))
+    await waitFor(() => expect(merge.mutateAsync).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'transactions.merge.action' }))
+    expect(screen.getByText('transactions.merge.title')).toBeInTheDocument()
+    await act(async () => {
+      finish()
+      await pending
+    })
+    expect(screen.getByText('transactions.merge.title')).toBeInTheDocument()
   })
 })
 

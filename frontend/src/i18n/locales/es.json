@@ -2065,6 +2065,7 @@
       "queued": "Sincronización en cola…",
       "syncing": "Sincronizando…",
       "syncSuccess": "Cuentas de La Banque Postale sincronizadas.",
+      "pendingConflicts": "Algunas transacciones importadas esperan su revisión en la página de su cuenta.",
       "clearSession": "Desconectar",
       "disconnectConfirm": "Esto borra la sesión guardada y el identificador recordado en Picsou. La sesión de La Banque Postale en sí no se cierra y puede seguir activa hasta que caduque.",
       "disconnectConfirmAction": "Borrar la sesión guardada",
@@ -3284,6 +3285,7 @@
       "tokens_other": "{{tokens}} tokens",
       "statusApplied": "Ordenada",
       "statusSuggested": "Sugerida",
+      "statusRetired": "Transacción eliminada",
       "statusNone": "Sin categoría",
       "statusFailed": "Error",
       "model": "Modelo",
@@ -4257,7 +4259,30 @@
     "error": "Could not load transactions.",
     "viewAll": "View all transactions",
     "deleteTitle": "Eliminar transacción",
-    "deleteConfirm": "¿Eliminar esta transacción? Esta acción no se puede deshacer."
+    "deleteConfirm": "¿Eliminar esta transacción? Esta acción no se puede deshacer.",
+    "merge": {
+      "action": "Fusionar duplicados",
+      "title": "Fusionar duplicados",
+      "description": "Estas transacciones tienen la misma fecha y el mismo importe, pero pueden ser dos operaciones distintas. Elija la que quiere conservar: la otra se eliminará después de transferir sus alias y referencias.",
+      "group": "Grupo de duplicados",
+      "keep": "Transacción que conservar",
+      "remove": "Transacción que eliminar",
+      "selectTwo": "Elija dos transacciones para fusionar.",
+      "empty": "No se encontraron duplicados en esta cuenta.",
+      "hint": "La transacción conservada mantiene su identificador y sus decisiones. Los alias, las referencias y los campos aún vacíos se transfieren desde la otra, incluida una categoría elegida a mano.",
+      "submit": "Fusionar",
+      "success": "Duplicados fusionados."
+    },
+    "conflicts": {
+      "title": "Transacciones por revisar",
+      "description": "Estas líneas importadas pueden referirse a un movimiento existente. Se mantienen fuera de los totales hasta que elija.",
+      "loadError": "No se pudieron cargar las transacciones importadas pendientes de revisión.",
+      "candidate": "Transacción existente",
+      "noCandidate": "Ninguna transacción existente corresponde a esta línea.",
+      "same": "Mismo movimiento que la transacción elegida",
+      "distinct": "Conservar como movimiento separado",
+      "success": "Transacción resuelta."
+    }
   },
   "budget": {
     "surtitle": "FINANCES",

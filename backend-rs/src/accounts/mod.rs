@@ -53,6 +53,18 @@ pub fn register(routes: &mut Routes) {
         .post("/api/accounts/{id}/history", service::add_snapshot)
         .get("/api/accounts/{id}/transactions", service::get_transactions)
         .post("/api/accounts/{id}/transactions", service::add_transaction)
+        .post(
+            "/api/accounts/{id}/transactions/merge",
+            service::merge_transactions,
+        )
+        .get(
+            "/api/accounts/{id}/transaction-conflicts",
+            service::get_import_conflicts,
+        )
+        .post(
+            "/api/accounts/{id}/transaction-conflicts/{conflictId}/resolve",
+            service::resolve_import_conflict,
+        )
         .put(
             "/api/accounts/{id}/transactions/{txId}",
             service::update_transaction,

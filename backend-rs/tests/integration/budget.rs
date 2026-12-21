@@ -1,6 +1,7 @@
 //! Integration tests of the budget module (track T3), over HTTP.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::NaiveDate;
 use picsou::budget::ai_job::{
@@ -86,6 +87,35 @@ impl Ctx {
 
 fn num(v: &Value) -> String {
     v.to_string()
+}
+
+async fn wait_for_ai_job(c: &Ctx) -> Value {
+    let mut status = Value::Null;
+    for _ in 0..300 {
+        status = c.get("/api/transactions/categorize-ai/status").await;
+        if status["done"] == true {
+            return status;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("AI categorization job did not finish in time: {status}");
+}
+
+async fn synced_lbp_row(
+    c: &Ctx,
+    account_id: i64,
+    external_id: &str,
+    date: &str,
+    amount: &str,
+    label: &str,
+) -> i64 {
+    let mut row = NewTransaction::new(account_id, day(date), label, d(amount));
+    row.external_id = Some(external_id.to_owned());
+    row.merchant_label = Some(label.to_owned());
+    transactions::insert(&c.app.state.db, &row, epoch())
+        .await
+        .unwrap()
+        .id
 }
 
 #[tokio::test]
@@ -1632,6 +1662,288 @@ async fn logo_fetch_aborts_streaming_body_past_size_cap() {
         .expect("logo fetch must abort once the 1 MiB cap is exceeded instead of waiting for EOF");
     assert!(result.is_none());
     server.abort();
+}
+
+#[tokio::test]
+async fn ai_job_logs_a_merged_away_target_without_failing_the_chunk() {
+    use tokio::sync::Barrier;
+
+    let c = ctx().await;
+    let lbp_account: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, provider, external_account_id, currency, \
+         current_balance, is_manual, color, created_at, updated_at) \
+         VALUES ($1, 'CCP', 'CHECKING', 'La Banque Postale', 'lbp_1001', 'EUR', 0, false, \
+         '#000000', now(), now()) RETURNING id",
+    )
+    .bind(c.member)
+    .fetch_one(&c.app.state.db)
+    .await
+    .unwrap();
+    let keep = synced_lbp_row(
+        &c,
+        lbp_account,
+        "lbp_keep",
+        "2026-01-05",
+        "-10.00",
+        "Keep Shop",
+    )
+    .await;
+    let remove = synced_lbp_row(
+        &c,
+        lbp_account,
+        "lbp_remove",
+        "2026-01-05",
+        "-10.00",
+        "Remove Shop",
+    )
+    .await;
+    let other_account = c.account("Other", AccountType::Checking).await;
+    let other = c
+        .tx(&other_account, "2026-01-04", "-11", "Other Shop", None)
+        .await;
+    let _ = c.get("/api/categories").await;
+    let courses: i64 = picsou::db::query_scalar(
+        "SELECT id FROM category WHERE member_id = $1 AND slug = 'courses'",
+    )
+    .bind(c.member)
+    .fetch_one(&c.app.state.db)
+    .await
+    .unwrap();
+
+    struct Blocking {
+        ready: Arc<Barrier>,
+        release: Arc<Barrier>,
+    }
+    #[async_trait::async_trait]
+    impl AiCategorizer for Blocking {
+        async fn max_concurrency(&self) -> usize {
+            4
+        }
+        async fn provider(&self) -> (String, Option<String>) {
+            ("test".into(), Some("m".into()))
+        }
+        async fn categorize(
+            &self,
+            _: &CategorizationInput,
+            _: &[CategoryOption],
+            _: &[Example],
+        ) -> CategorizationResult {
+            self.ready.wait().await;
+            self.release.wait().await;
+            CategorizationResult {
+                suggestion: Some(CategorySuggestion {
+                    category_slug: "courses".into(),
+                    confidence: d("0.95"),
+                }),
+                ..CategorizationResult::empty("OK")
+            }
+        }
+    }
+    let ready = Arc::new(Barrier::new(4));
+    let release = Arc::new(Barrier::new(4));
+    c.app.state.budget.ai.set(Arc::new(Blocking {
+        ready: ready.clone(),
+        release: release.clone(),
+    }));
+    c.client
+        .put("/api/budget/settings")
+        .json(&json!({
+            "cycleStartDay": 1,
+            "aiMode": "AUTO_ALL",
+            "aiConfidenceThreshold": 80
+        }))
+        .send()
+        .await;
+    let started = c
+        .client
+        .post("/api/transactions/categorize-ai")
+        .send()
+        .await
+        .json();
+    assert_eq!(started["total"], 3);
+    tokio::time::timeout(Duration::from_secs(5), ready.wait())
+        .await
+        .expect("all three AI calls should start");
+
+    let merged = c
+        .client
+        .post(&format!("/api/accounts/{lbp_account}/transactions/merge"))
+        .json(&json!({"keepId": keep, "removeId": remove}))
+        .send()
+        .await;
+    assert_eq!(merged.status, 200, "{}", merged.text());
+    tokio::time::timeout(Duration::from_secs(5), release.wait())
+        .await
+        .unwrap();
+    let status = wait_for_ai_job(&c).await;
+    assert_eq!(status["processed"], 3);
+    assert_eq!(status["applied"], 2);
+    assert_eq!(status["suggested"], 0);
+
+    let rows: Vec<(i64, Option<i64>)> = picsou::db::query_as(
+        "SELECT id, category_id FROM \"transaction\" WHERE id IN ($1, $2) ORDER BY id",
+    )
+    .bind(keep)
+    .bind(other)
+    .fetch_all(&c.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![(keep, Some(courses)), (other, Some(courses))],
+        "the surviving rows still receive their AI categories"
+    );
+    let logs: Vec<(Option<i64>, String, Option<String>, bool)> = picsou::db::query_as(
+        "SELECT transaction_id, status, merchant_label, applied FROM ai_call_log \
+         WHERE provider = 'test' ORDER BY merchant_label",
+    )
+    .fetch_all(&c.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        logs,
+        vec![
+            (Some(keep), "OK".into(), Some("Keep Shop".into()), true),
+            (Some(other), "OK".into(), Some("Other Shop".into()), true),
+            (
+                None,
+                "TARGET_RETIRED".into(),
+                Some("Remove Shop".into()),
+                false
+            ),
+        ],
+        "the retired target gets a terminal nullable audit row instead of rolling back the chunk"
+    );
+}
+
+#[tokio::test]
+async fn ai_job_does_not_overwrite_a_manual_category_carried_by_a_concurrent_merge() {
+    use tokio::sync::Barrier;
+
+    let c = ctx().await;
+    let lbp_account: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, provider, external_account_id, currency, \
+         current_balance, is_manual, color, created_at, updated_at) \
+         VALUES ($1, 'CCP', 'CHECKING', 'La Banque Postale', 'lbp_1001', 'EUR', 0, false, \
+         '#000000', now(), now()) RETURNING id",
+    )
+    .bind(c.member)
+    .fetch_one(&c.app.state.db)
+    .await
+    .unwrap();
+    let keep = synced_lbp_row(
+        &c,
+        lbp_account,
+        "lbp_keep",
+        "2026-01-05",
+        "-10.00",
+        "Keep Shop",
+    )
+    .await;
+    let remove = synced_lbp_row(
+        &c,
+        lbp_account,
+        "lbp_remove",
+        "2026-01-05",
+        "-10.00",
+        "Remove Shop",
+    )
+    .await;
+    let _ = c.get("/api/categories").await;
+    let food = c.category("Food", "EXPENSE", None).await;
+    picsou::db::query(
+        "UPDATE \"transaction\" SET category_id = $2, category = 'Food', category_manual = true \
+         WHERE id = $1",
+    )
+    .bind(remove)
+    .bind(food)
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+
+    struct Blocking {
+        ready: Arc<Barrier>,
+        release: Arc<Barrier>,
+    }
+    #[async_trait::async_trait]
+    impl AiCategorizer for Blocking {
+        async fn max_concurrency(&self) -> usize {
+            1
+        }
+        async fn provider(&self) -> (String, Option<String>) {
+            ("test".into(), Some("m".into()))
+        }
+        async fn categorize(
+            &self,
+            _: &CategorizationInput,
+            _: &[CategoryOption],
+            _: &[Example],
+        ) -> CategorizationResult {
+            self.ready.wait().await;
+            self.release.wait().await;
+            CategorizationResult {
+                suggestion: Some(CategorySuggestion {
+                    category_slug: "courses".into(),
+                    confidence: d("0.95"),
+                }),
+                ..CategorizationResult::empty("OK")
+            }
+        }
+    }
+    let ready = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    c.app.state.budget.ai.set(Arc::new(Blocking {
+        ready: ready.clone(),
+        release: release.clone(),
+    }));
+    c.client
+        .put("/api/budget/settings")
+        .json(&json!({
+            "cycleStartDay": 1,
+            "aiMode": "AUTO_ALL",
+            "aiConfidenceThreshold": 80
+        }))
+        .send()
+        .await;
+    let started = c
+        .client
+        .post("/api/transactions/categorize-ai")
+        .send()
+        .await
+        .json();
+    assert_eq!(started["total"], 1);
+    tokio::time::timeout(Duration::from_secs(5), ready.wait())
+        .await
+        .expect("the AI call should start");
+
+    let merged = c
+        .client
+        .post(&format!("/api/accounts/{lbp_account}/transactions/merge"))
+        .json(&json!({"keepId": keep, "removeId": remove}))
+        .send()
+        .await;
+    assert_eq!(merged.status, 200, "{}", merged.text());
+    tokio::time::timeout(Duration::from_secs(5), release.wait())
+        .await
+        .unwrap();
+    let status = wait_for_ai_job(&c).await;
+    assert_eq!(status["processed"], 1);
+    assert_eq!(status["applied"], 0);
+    assert_eq!(status["suggested"], 0);
+
+    let state: (Option<i64>, bool, Option<i64>, Option<i32>) = picsou::db::query_as(
+        "SELECT category_id, category_manual, ai_suggested_category_id, ai_confidence \
+         FROM \"transaction\" WHERE id = $1",
+    )
+    .bind(keep)
+    .fetch_one(&c.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        state,
+        (Some(food), true, None, None),
+        "the manual category carried by the merge wins over the delayed AI answer"
+    );
 }
 
 #[tokio::test]

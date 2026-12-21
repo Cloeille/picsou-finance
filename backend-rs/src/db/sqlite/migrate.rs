@@ -52,9 +52,15 @@ const V19_BRICKS_SIDECAR_SESSION: &str = include_str!("migrations/V19__bricks_si
 const V20_CROWDFUNDING_LOAN: &str = include_str!("migrations/V20__crowdfunding_loan.sql");
 const V21_AMEX_STORED_CREDENTIALS: &str =
     include_str!("migrations/V21__amex_stored_credentials.sql");
-
 const V22_IBKR_CASH_HISTORY_BACKFILL: &str =
     include_str!("migrations/V22__ibkr_cash_history_backfill.sql");
+const V23_TRANSACTION_EXTERNAL_ID_ALIAS: &str =
+    include_str!("migrations/V23__transaction_external_id_alias.sql");
+const V24_TRANSACTION_IMPORT_CONFLICT: &str =
+    include_str!("migrations/V24__transaction_import_conflict.sql");
+const V25_TRANSACTION_ALIAS_MERGE_CONFIRMED: &str =
+    include_str!("migrations/V25__transaction_alias_merge_confirmed.sql");
+const V26_LBP_CARD_BUDGET_SOURCE: &str = include_str!("migrations/V26__lbp_card_budget_source.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -273,6 +279,34 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "ibkr cash history backfill",
             sql: V22_IBKR_CASH_HISTORY_BACKFILL,
             checksum: sha256_checksum(V22_IBKR_CASH_HISTORY_BACKFILL),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "23",
+            description: "transaction external id alias",
+            sql: V23_TRANSACTION_EXTERNAL_ID_ALIAS,
+            checksum: sha256_checksum(V23_TRANSACTION_EXTERNAL_ID_ALIAS),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "24",
+            description: "transaction import conflict",
+            sql: V24_TRANSACTION_IMPORT_CONFLICT,
+            checksum: sha256_checksum(V24_TRANSACTION_IMPORT_CONFLICT),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "25",
+            description: "transaction alias merge confirmed",
+            sql: V25_TRANSACTION_ALIAS_MERGE_CONFIRMED,
+            checksum: sha256_checksum(V25_TRANSACTION_ALIAS_MERGE_CONFIRMED),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "26",
+            description: "lbp card budget source",
+            sql: V26_LBP_CARD_BUDGET_SOURCE,
+            checksum: sha256_checksum(V26_LBP_CARD_BUDGET_SOURCE),
             mode: MigrationMode::Transactional,
         },
     ]
@@ -1409,5 +1443,49 @@ mod tests {
         })
         .expect("v21");
         db.verify_schema().expect("schema parity after V21");
+    }
+
+    #[test]
+    fn v23_backfills_existing_external_ids_as_aliases() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..22])?, 22);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO account (id, member_id, name, type, currency, current_balance, is_manual, color, created_at, updated_at)
+                     VALUES (1, 1, 'CCP', 'CHECKING', 'EUR', 0, 0, '#000000', '2026-01-01T00:00:00.000000Z', '2026-01-01T00:00:00.000000Z');
+                 INSERT INTO \"transaction\" (id, account_id, date, description, amount, external_id, created_at)
+                     VALUES (1, 1, '2026-01-02', 'OLD LABEL', '-10.00', 'lbp_old', '2026-01-02T00:00:00.000000Z'),
+                            (2, 1, '2026-01-03', 'MANUAL ROW', '5.00', NULL, '2026-01-03T00:00:00.000000Z'),
+                            (3, 1, '2026-01-04', 'OTHER BANK', '7.00', 'tr_other', '2026-01-04T00:00:00.000000Z');",
+            )?;
+
+            assert_eq!(migrate_with(conn, &all[..23])?, 1);
+            let aliases: Vec<(i64, String)> = conn
+                .prepare(
+                    "SELECT transaction_id, external_id FROM transaction_external_id_alias ORDER BY id",
+                )?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            assert_eq!(aliases, vec![(1, "lbp_old".into())]);
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            conn.execute_batch(
+                "INSERT INTO transaction_external_id_alias (account_id, transaction_id, external_id)
+                     VALUES (1, 1, 'lbp_older');",
+            )?;
+            assert_eq!(migrate_with(conn, &all[..25])?, 2);
+            let flags: Vec<(i64, bool)> = conn
+                .prepare(
+                    "SELECT transaction_id, merge_confirmed FROM transaction_external_id_alias ORDER BY id",
+                )?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            assert_eq!(flags, vec![(1, false), (1, true)]);
+            assert_eq!(migrate_with(conn, &all)?, 1);
+            Ok(())
+        })
+        .expect("v23");
+        db.verify_schema().expect("schema parity after V26");
     }
 }

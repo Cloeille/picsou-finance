@@ -420,6 +420,8 @@ export interface Account {
   canTakeOver?: boolean
   /** The bank connection determines the provider. Omitted when editable. */
   providerLocked?: boolean
+  /** A synced La Banque Postale account whose duplicate rows and import conflicts can be resolved. */
+  canMergeDuplicates?: boolean
 }
 
 /**
@@ -1400,6 +1402,8 @@ export interface LbpSessionStatus extends SidecarSyncTimes {
   lastSyncError: LbpErrorCode | null
   unsupported: LbpUnsupportedProduct[]
   unsupportedCount: number
+  /** Incoming lines held for explicit resolution; not counted in transaction totals. */
+  pendingConflicts: number
   /** The identifier the user asked to remember, decrypted for the form. Never a password. */
   savedIdentifier: string | null
 }
@@ -1911,6 +1915,27 @@ export interface Transaction {
   budgetNeutral: boolean
   /** The peer loan this row belongs to, if any: hides the link actions, links to the loan. */
   peerLoanLink?: PeerLoanLink | null
+}
+
+/** Fold one synced duplicate into another on the same account (same date, amount and currency). */
+export interface MergeTransactionsRequest {
+  keepId: number
+  removeId: number
+}
+
+/** An incoming LBP line held outside the ledger until the member identifies it. */
+export interface TransactionImportConflict {
+  id: number
+  date: string
+  description: string
+  amount: number
+  nativeCurrency: string
+  candidateTransactionIds: number[]
+}
+
+export interface ResolveTransactionImportConflictRequest {
+  resolution: 'MERGE' | 'DISTINCT'
+  keepId?: number
 }
 
 export interface TransactionRequest {

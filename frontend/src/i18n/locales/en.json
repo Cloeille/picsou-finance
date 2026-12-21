@@ -233,7 +233,30 @@
     "error": "Could not load transactions.",
     "viewAll": "View all transactions",
     "deleteTitle": "Delete transaction",
-    "deleteConfirm": "Delete this transaction? This action cannot be undone."
+    "deleteConfirm": "Delete this transaction? This action cannot be undone.",
+    "merge": {
+      "action": "Merge duplicates",
+      "title": "Merge duplicates",
+      "description": "These transactions share the same date and amount, but may be two distinct operations. Choose the one to keep: the other is deleted after its aliases and references are transferred.",
+      "group": "Duplicate group",
+      "keep": "Transaction to keep",
+      "remove": "Transaction to remove",
+      "selectTwo": "Choose two transactions to merge.",
+      "empty": "No duplicates found on this account.",
+      "hint": "The kept transaction keeps its ID and choices. Aliases, references and fields still empty on it are transferred from the other, including a category chosen by hand.",
+      "submit": "Merge",
+      "success": "Duplicates merged."
+    },
+    "conflicts": {
+      "title": "Transactions awaiting review",
+      "description": "These imported lines may duplicate an existing movement. They stay out of the totals until you choose what they are.",
+      "loadError": "Could not load the imported transactions awaiting review.",
+      "candidate": "Existing transaction",
+      "noCandidate": "No existing transaction matches this line.",
+      "same": "Same movement as selected",
+      "distinct": "Keep as a separate movement",
+      "success": "Transaction resolved."
+    }
   },
   "accounts": {
     "corumLifeOperation": {
@@ -2495,6 +2518,7 @@
       "queued": "Sync queued…",
       "syncing": "Syncing…",
       "syncSuccess": "La Banque Postale accounts synced.",
+      "pendingConflicts": "Some imported transactions await your review on their account page.",
       "clearSession": "Disconnect",
       "disconnectConfirm": "This deletes the stored session and the remembered identifier in Picsou. The La Banque Postale session itself is not ended and may stay active until it expires.",
       "disconnectConfirmAction": "Delete the stored session",
@@ -3703,6 +3727,7 @@
       "tokens_other": "{{tokens}} tokens",
       "statusApplied": "Sorted",
       "statusSuggested": "Suggested",
+      "statusRetired": "Transaction deleted",
       "statusNone": "No category",
       "statusFailed": "Failed",
       "model": "Model",

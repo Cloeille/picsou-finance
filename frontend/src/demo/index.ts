@@ -325,6 +325,9 @@ for (const account of mockAccounts) {
 handlers.set(key('GET', '/accounts/:id/deletion-impact'), () => ({
   removesConnection: false, connectionLabel: null,
 }))
+// Demo accounts have no pending La Banque Postale relabel conflicts.
+handlers.set(key('GET', '/accounts/:id/transaction-conflicts'), () => [])
+handlers.set(key('POST', '/accounts/:id/transaction-conflicts/:conflictId/resolve'), () => ({}))
 
 // Display prefs (Tout tab order + collapse). Held in the mutable demo copy like
 // renames: the mutations invalidate ['accounts'], so a PUT that only echoed its
@@ -1814,6 +1817,7 @@ const demoLbpStatus = () => ({
   lastSyncError: null,
   unsupported: [],
   unsupportedCount: 0,
+  pendingConflicts: 0,
   savedIdentifier: null,
 })
 handlers.set(key('GET', '/lbp/status'), () => demoLbpStatus())

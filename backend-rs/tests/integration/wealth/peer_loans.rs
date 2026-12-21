@@ -690,6 +690,39 @@ async fn a_loan_and_a_repayment_link_existing_transactions_without_copying_them(
 }
 
 #[tokio::test]
+async fn linking_an_incoming_transaction_and_deleting_a_repayment_serialize_without_deadlock() {
+    let f = Fixture::new().await;
+    let (loan, _) = f.loan(0.0).await;
+    let created = f
+        .repay(
+            loan,
+            json!({"paidOn": "2026-01-10", "amount": 100, "withCashLeg": false}),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let repayment_id = created.json()["id"].as_i64().unwrap();
+    let bank = f
+        .account("Banque", AccountType::Checking, false, "EUR")
+        .await;
+    let incoming = bank_row(&f, bank, "120", "VIR retour").await;
+    let (added, deleted) = tokio::join!(
+        f.admin
+            .post(&format!(
+                "/api/accounts/{loan}/peer-loan/repayments/from-transaction"
+            ))
+            .json(&json!({"transactionId": incoming}))
+            .send(),
+        f.admin
+            .delete(&format!(
+                "/api/accounts/{loan}/peer-loan/repayments/{repayment_id}"
+            ))
+            .send(),
+    );
+    assert_eq!(added.status, 200, "{}", added.text());
+    assert_eq!(deleted.status, 204, "{}", deleted.text());
+}
+
+#[tokio::test]
 async fn simulate_needs_exactly_one_direction() {
     let f = Fixture::new().await;
     let simulate = |body: Value| {

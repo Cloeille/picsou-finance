@@ -22,11 +22,13 @@ const LIMIT = 50
 
 /**
  * What became of the operation, in words: the server records `OK` with whether the category was
- * set or left as a suggestion, `EMPTY` when the model found none, and `ERROR`. Red is kept for the
+ * set or left as a suggestion, `EMPTY` when the model found none, `TARGET_RETIRED` when the
+ * transaction was merged away while the call was in flight, and `ERROR`. Red is kept for the
  * failure alone; the others stay in the app's one voice.
  */
 function callOutcome(call: AiCallLog): { key: string; variant: BadgeVariant } {
   if (call.status === 'ERROR') return { key: 'admin.aiActivity.statusFailed', variant: 'error' }
+  if (call.status === 'TARGET_RETIRED') return { key: 'admin.aiActivity.statusRetired', variant: 'neutral' }
   if (call.status === 'OK' && call.applied) return { key: 'admin.aiActivity.statusApplied', variant: 'success' }
   if (call.status === 'OK') return { key: 'admin.aiActivity.statusSuggested', variant: 'neutral' }
   return { key: 'admin.aiActivity.statusNone', variant: 'neutral' }
