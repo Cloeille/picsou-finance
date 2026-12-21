@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 
@@ -103,6 +103,7 @@ describe('IbkrPanel', () => {
     apiDelete.mockReturnValue(new Promise(() => {}))
 
     renderPanel()
+    const replace = await screen.findByRole('button', { name: 'sync.ibkr.replaceToken' })
     fireEvent.click(await screen.findByRole('button', { name: 'sync.ibkr.disconnect' }))
     const dialog = await screen.findByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'common.delete' }))
@@ -110,7 +111,11 @@ describe('IbkrPanel', () => {
 
     fireEvent.change(screen.getByLabelText('sync.ibkr.token'), { target: { value: 'tok-new' } })
     fireEvent.change(screen.getByLabelText('sync.ibkr.queryId'), { target: { value: '987654' } })
-    fireEvent.submit(screen.getByLabelText('sync.ibkr.token').closest('form')!)
+    await waitFor(() => expect(replace).toHaveAttribute('aria-disabled', 'true'))
+    // A keyboard submit can bypass the button. Wait for the mutation to dispatch before checking.
+    await act(async () => {
+      fireEvent.submit(screen.getByLabelText('sync.ibkr.token').closest('form')!)
+    })
     expect(apiPost).not.toHaveBeenCalled()
   })
 

@@ -36,6 +36,7 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
   const connectMutation = useConnectIbkr()
   const syncMutation = useSyncIbkr()
   const disconnectMutation = useDisconnectIbkr()
+  const changingConnection = connectMutation.isPending || disconnectMutation.isPending
 
   function errorMessage(err: unknown, fallbackKey: string) {
     return getErrorCode(err) === SESSION_EXPIRED
@@ -46,7 +47,7 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
   function handleConnect(e: React.FormEvent) {
     e.preventDefault()
     // A removal still in flight would delete the token stored meanwhile, or come after it.
-    if (!token.trim() || !queryId.trim() || disconnectMutation.isPending) return
+    if (!token.trim() || !queryId.trim() || changingConnection) return
     connectMutation.mutate(
       { token: token.trim(), queryId: queryId.trim() },
       {
@@ -97,7 +98,7 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
             placeholder={t('sync.ibkr.queryIdPlaceholder')} value={queryId} onChange={setQueryId}
           />
           <ConnectorSubmit
-            busy={connectMutation.isPending}
+            busy={changingConnection}
             label={t(tokenRefused ? 'sync.ibkr.replaceToken' : 'sync.ibkr.connect')}
           />
         </form>
@@ -109,7 +110,7 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
           translationPrefix="sync.ibkr"
           syncing={syncMutation.isPending}
           // A replacement still in flight would store the connection again after its removal.
-          disconnecting={disconnectMutation.isPending || connectMutation.isPending}
+          disconnecting={changingConnection}
           disconnectLabel={t('sync.ibkr.disconnect')}
           onSync={tokenRefused ? undefined : () => syncMutation.mutate(undefined, {
             onSuccess: (accounts) => {
