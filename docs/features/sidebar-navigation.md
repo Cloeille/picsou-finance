@@ -38,7 +38,8 @@ anchor.
 
 - **Top bar** (Astryx `TopNav`, landmark "Quick access"): the wordmark and the privacy eye, on
   every page. It only exists below 1024 px (`useMediaQuery('(width < 1024px)')`, AppShell's
-  own switch point), since the menu carries both above.
+  own switch point), since the menu carries both above. The logo and the privacy button
+  align with the page gutters, 16 px on phones and 24 px from 768 px to 1023 px.
 - **Tab bar** (`MobileBottomNav.tsx`, landmark "Main navigation", fixed, `z-40`): Home,
   Accounts, Budget, Goals (`TAB_BAR_ITEMS`, the first four `NAV_ITEMS`), each with its icon
   and its visible name, then **More**. A tab is at least 56 px tall; on a tablet the five sit
