@@ -331,7 +331,8 @@ async fn run_sync(
     let today = state.clock.today();
     // Priced before the transaction opens: the snapshot it writes then finds the same quotes in
     // memory, and no provider is awaited while the writer is held.
-    let valued = match value(state, exchange, &positions, today).await {
+    let renamed = adapter.renamed_tickers();
+    let valued = match value(state, exchange, &positions, renamed, today).await {
         Ok(valued) => valued,
         Err(e) => return Err(fail(state, exchange, committed_id, e.into()).await),
     };
@@ -363,7 +364,6 @@ async fn run_sync(
             exchange,
             member_id,
             &valued,
-            adapter.renamed_tickers(),
             now,
             today,
         )
@@ -386,9 +386,11 @@ async fn run_sync(
     }
 }
 
-/// The positions, their sum per asset, and the EUR price of each asset that has one.
+/// The positions, their sum per asset, the EUR price of each asset that has one, and the tickers
+/// the adapter reported under another name before (old, new).
 struct Valued<'a> {
     positions: &'a [ExchangePosition],
+    renamed: &'static [(&'static str, &'static str)],
     quantities: BTreeMap<String, Decimal>,
     prices: HashMap<String, Decimal>,
     total: Decimal,
@@ -398,6 +400,7 @@ async fn value<'a>(
     state: &AppState,
     exchange: ExchangeType,
     positions: &'a [ExchangePosition],
+    renamed: &'static [(&'static str, &'static str)],
     today: NaiveDate,
 ) -> Result<Valued<'a>, FetchError> {
     let quantities = port::quantities_in_range(exchange, positions)?;
@@ -434,6 +437,7 @@ async fn value<'a>(
     }
     Ok(Valued {
         positions,
+        renamed,
         quantities,
         prices,
         total,
@@ -442,19 +446,18 @@ async fn value<'a>(
 
 /// Writes the account, its holdings (summed per asset), the per-product breakdown and today's
 /// snapshot.
-#[allow(clippy::too_many_arguments)]
 async fn apply(
     conn: &mut DbHandle<'_>,
     state: &AppState,
     exchange: ExchangeType,
     member_id: i64,
     valued: &Valued<'_>,
-    renamed: &[(&str, &str)],
     now: DateTime<Utc>,
     today: NaiveDate,
 ) -> Result<Account, Failure> {
     let Valued {
         positions,
+        renamed,
         quantities,
         prices,
         total,
@@ -517,7 +520,7 @@ async fn apply(
 
     // A coin the adapter now reports under a new ticker keeps its holding, and the cost basis
     // the member may have set, instead of being pruned and created again at today's price.
-    for &(old, new) in renamed {
+    for &(old, new) in *renamed {
         if !quantities.contains_key(new) || quantities.contains_key(old) {
             continue;
         }

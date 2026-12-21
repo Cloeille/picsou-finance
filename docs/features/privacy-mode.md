@@ -1,6 +1,6 @@
 # Feature: Privacy mode (hiding amounts)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-20
 
 ## Context
 
@@ -11,7 +11,8 @@ not yours.
 
 Privacy mode is the opposite — the real app, the real structure, no figures. An eye button that
 is always in the frame (beside the account row from 1024 px, in the top bar below) or
-**Alt+Shift+H** replaces every amount with a fixed-length mask, chart scales included.
+**Alt+Shift+H** replaces every amount with a fixed-length mask, chart scales and the amounts an
+edit form opens with included.
 
 ## How it works
 
@@ -29,6 +30,9 @@ i18n locale ─────────────────────┘
 axes, hand-rolled tooltips, an amount interpolated into a translated sentence — call `useMoney()`
 themselves.
 
+An edit form prefills an `<input>`, which no formatter reaches. Its amount fields are
+`PrivateAmountField`: see [Edit forms](#edit-forms).
+
 ### Key files
 
 - `frontend/src/lib/money.ts` — the masks, `makeMoneyFormatter`, and the private currency format
@@ -36,6 +40,7 @@ themselves.
   (an amount given without a currency is formatted in the store's `referenceCurrency`)
 - `frontend/src/components/shared/CurrencyDisplay.tsx` — the default path, plus the `publicQuote` opt-out
 - `frontend/src/components/shared/MoneyChartTooltip.tsx` — for charts that relied on the shadcn default
+- `frontend/src/components/shared/PrivateAmountField.tsx` — the amount field of forms, masked until its eye reveals it
 - `frontend/src/stores/app-store.ts` — `hideAmounts`, `toggleHideAmounts`, `setHideAmounts`
 - `frontend/src/components/layout/PrivacyToggle.tsx` — the eye button, placed by `AppSidebar` and `AppLayout`
 - `frontend/src/hooks/use-hide-amounts-shortcut.ts` — Alt+Shift+H (Option+Shift+H on a Mac), ignored while typing in a field
@@ -48,16 +53,48 @@ themselves.
 | Chart Y-axis scales | A curve plus its scale gives the magnitude away as surely as the number does |
 | Holding quantities | A quote is public, so quantity × price reconstitutes the line |
 | `principal` / `interest` in positions | They are decompositions of the quantity, not separate money |
+| Amounts a form opens with or fills in (`PrivateAmountField`) | Opening Edit during a demo, to show the feature, is not a request to read the figure: one click must not undo the mode |
+| The live total in `AddTransactionModal` | It is quantity × price: with an edited trade's quantity masked and the price public, the total would give the quantity back |
 
 | Visible | Why |
 |---|---|
 | Percentages, /100 scores, coverage ratios | No amount can be derived, and they are what a demo is about |
 | Unit prices — current quote and average buy-in (`publicQuote`) | Published information; with the quantity masked they say nothing about the position |
 | Counts, dates, tickers, account names | Not amounts |
-| **Input values** (`NumericInput` in the goal, property and target forms) | Masking what someone is typing makes the form unusable. An open edit form is an explicit intent to read the figure |
-| **The live total in `AddTransactionModal`** | It is quantity × price as they are being typed — both operands are already on screen, so masking the product protects nothing. The only authorised caller of `formatCurrencyUnmasked` |
+| **What the member types** while amounts are hidden, and a figure revealed with its eye | Nobody can edit a number they cannot read |
+| Rates, percentages, counts and unit prices in forms (plain `NumericField`) | Same rule as on display: no amount can be derived from them |
 
 Placeholders in the goal calendar *are* masked: they are display-only, unlike a value being edited.
+
+## Edit forms
+
+Input values were first left in clear, since masking what someone types makes a form unusable.
+That left the stored figure on screen as soon as Edit opened, in every edit form.
+`PrivateAmountField` keeps both properties.
+
+- **Masked at rest.** A figure the member did not type in this opening (a saved amount, an
+  estimate or a computed monthly figure filled in for them) shows the mask, read-only. An empty
+  field stays empty: it hides nothing.
+- **Revealed by its eye.** The button beside the field shows that figure only; the hidden flag
+  stays on. The button is measured level with the box, wherever the field puts it (under a label
+  and a description, beside the label in a horizontal form, at the top with the label hidden).
+- **What the member types stays legible.** Typing into an empty field while amounts are hidden
+  never masks it. Typing with amounts shown does not count: hiding them later masks the field
+  like any figure on screen.
+- **The mask is display only.** The form keeps the real text, so a save that leaves the field
+  untouched sends the stored amount.
+- **No layout of its own.** With amounts shown, the field sits in its form exactly as a bare
+  `NumericField` would. With amounts hidden, the eye takes room beside the box; in a form whose
+  labels sit beside their boxes (month-end balances), the label keeps its column and the eye
+  joins the box in the second one.
+
+Covered: envelope limit, recurring payment amount, transaction (quantity, fees, cash amount, live
+total), account balance and loan figures (not the rate), month-end balances, holding quantity
+and total invested, property costs, SCPI share count, peer loan principal, planned monthly
+amount and repayment, goal target and monthly amount, goal allocations, a goal month's saved and
+objective figures, profile incomes and savings capacity, savings ceiling, essential expenses of
+the allocation targets. Unit prices (a holding's average buy-in, a trade's price, SCPI prices)
+stay legible: they are public quotes.
 
 ## Technical choices
 
@@ -114,9 +151,13 @@ Placeholders in the goal calendar *are* masked: they are display-only, unlike a 
   The axis and tooltip rules check each element, not the file: a file-level check let the
   cashflow axis print raw euros because it had no formatter at all. Its docstring states what it
   cannot catch
-- `RecurringForm.test.tsx`, `EnvelopeForm.test.tsx` — an edit dialog keeps the saved amount
-  masked and read-only while amounts are hidden; the eye beside the field reveals that amount
-  only, and the hidden flag stays on
+- `PrivateAmountField.test.tsx` — a figure the field opens with or is filled with is masked and
+  read-only until the eye reveals it, what the member types while amounts are hidden stays
+  legible, a figure typed with amounts shown is masked once they are hidden, the eye stays on an
+  emptied revealed field, a read-only field stays read-only
+- `RecurringForm.test.tsx`, `EnvelopeForm.test.tsx`, `AccountForm.test.tsx`,
+  `AddTransactionModal.test.tsx` — the same through real forms: an untouched save sends the
+  stored amount, and a trade's live total stays masked with its quantity
 - `AppSidebar.test.tsx` — the eye flips the flag and its label, the choice is persisted, and the shortcut works anywhere but in a field and only with Alt+Shift
 
 ## Links

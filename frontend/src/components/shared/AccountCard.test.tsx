@@ -320,7 +320,7 @@ describe('AccountCard', () => {
       const account = { ...baseAccount, lastSyncedAt: threeDaysAgo }
       const { findByText } = render(<AccountCard account={account} />)
 
-      expect(await findByText('accounts.syncStale')).toBeInTheDocument()
+      expect(await findByText('accounts.syncedSince')).toBeInTheDocument()
     })
 
     it('shows the normal last-sync line for a recently synced account', async () => {
@@ -329,7 +329,7 @@ describe('AccountCard', () => {
       const { queryByText, findByText } = render(<AccountCard account={account} />)
 
       expect(await findByText(/accounts\.lastSync/)).toBeInTheDocument()
-      expect(queryByText('accounts.syncStale')).not.toBeInTheDocument()
+      expect(queryByText('accounts.syncedSince')).not.toBeInTheDocument()
     })
 
     it('never flags a manual account', () => {
@@ -337,7 +337,7 @@ describe('AccountCard', () => {
       const account = { ...baseAccount, isManual: true, lastSyncedAt: threeDaysAgo }
       const { queryByText } = render(<AccountCard account={account} />)
 
-      expect(queryByText('accounts.syncStale')).not.toBeInTheDocument()
+      expect(queryByText('accounts.syncedSince')).not.toBeInTheDocument()
     })
   })
 
@@ -361,7 +361,7 @@ describe('AccountCard', () => {
       const account = { ...baseAccount, lastSyncedAt: isoAgo(age) }
       const { findByText } = render(<AccountCard account={account} />)
 
-      const line = await findByText(/accounts\.(lastSync|syncStale)/)
+      const line = await findByText(/accounts\.(lastSync|syncedSince)/)
       expect(line.className).toContain(expectedClass)
     })
 
@@ -383,7 +383,7 @@ describe('AccountCard', () => {
       const { queryByText, findByText } = render(<AccountCard account={account} />)
 
       expect(await findByText(/accounts\.lastValuation/)).toBeInTheDocument()
-      expect(queryByText('accounts.syncStale')).not.toBeInTheDocument()
+      expect(queryByText('accounts.syncedSince')).not.toBeInTheDocument()
     })
 
     /** Colour is informative for a manual balance; "reconnect the provider" is not. */
@@ -393,7 +393,7 @@ describe('AccountCard', () => {
 
       const line = await findByText(/accounts\.lastSync/)
       expect(line.className).toContain('text-destructive')
-      expect(queryByText('accounts.syncStale')).not.toBeInTheDocument()
+      expect(queryByText('accounts.syncedSince')).not.toBeInTheDocument()
     })
 
     it('marks a closed peer loan as closed', () => {

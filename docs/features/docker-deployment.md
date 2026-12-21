@@ -287,9 +287,11 @@ browser children during repeated logins. The app does not generate the
 shared secret: the sidecars run in separate containers and
 cannot read the app's `/data/.secrets/` volume.
 
-- The backend sends it as `X-Picsou-Sidecar-Key` on every sidecar call, through
-  `SidecarWebClientFactory`. With a blank key it starts and sends no header; any
-  running sidecar then answers 401, which surfaces as `SIDECAR_UNAUTHORIZED`.
+- The backend sends it as `X-Picsou-Sidecar-Key` on HTTP calls through `SidecarHttp`.
+  Configure the final sidecar URL directly. The backend treats redirects as transport
+  errors, even on the same origin. It ignores any login or session error in a redirect
+  body. A blank key allows the backend to start without sending
+  the header. A running sidecar then answers 401, which surfaces as `SIDECAR_UNAUTHORIZED`.
 - Each sidecar refuses to start when it is missing or whitespace-only. Every
   route except the exact `/health` path, including `/docs` and
   `/openapi.json`, requires the header. A constant-time comparison
@@ -446,6 +448,11 @@ applies `X-Forwarded-Proto` and `X-Forwarded-Host` from any peer and takes the p
 forwarded host (bracketed IPv6 included), else a numeric `X-Forwarded-Port`, else the scheme
 default, as nginx did. A proxy left out of `PICSOU_PROXY_IP` therefore keeps HTTPS logins
 working; only the client address (rate limits, audit) shows the proxy instead of the browser.
+`X-Forwarded-Proto: wss` counts as `https` and `ws` as `http`: Traefik sends `wss` on a WebSocket
+upgrade, where nginx and Caddy send `https`. Without this, the AMEX remote browser behind Traefik
+stays on "Connection lost. Retrying soon…" and its WebSocket answers `403 Cross-origin request`;
+on a release older than this fix, force `X-Forwarded-Proto: "https"` with a Traefik `headers`
+middleware (`customRequestHeaders`) on the Picsou router, confirmed in #1400.
 
 Defaults in `docker/docker-compose.yml` are `PICSOU_PROXY_SUBNET=172.30.253.0/29`,
 `PICSOU_PROXY_IP=172.30.253.2` for Caddy, and `PICSOU_PROXY_IP_RANGE=172.30.253.4/30`

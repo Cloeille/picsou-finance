@@ -52,11 +52,10 @@ function files(predicate: (source: string, path: string) => boolean): string[] {
 const hasCompactNotation = (source: string) => /(?:\bnotation|(['"])notation\1)\s*:\s*['"]compact['"]/.test(source)
 
 describe('nothing bypasses the masked formatter', () => {
-  it('keeps the raw formatter to its audited callers', () => {
-    // The live total in the transaction form is the one place a member is typing the number
-    // themselves, so masking the product of two visible operands would protect nothing.
-    const allowed = ['src/lib/money.ts', 'src/lib/money.test.ts', 'src/components/shared/AddTransactionModal.tsx']
-    const offenders = files((s) => s.includes('formatCurrencyUnmasked')).filter((f) => !allowed.includes(f))
+  it('brings back no unmasked formatter', () => {
+    // The live total of the transaction form was its last caller: an edited trade's quantity is
+    // masked, so the total is too. An escape hatch with no caller left only invites the next one.
+    const offenders = files((s) => s.includes('formatCurrencyUnmasked'))
 
     expect(offenders, 'use useMoney() instead of the raw formatter').toEqual([])
   })

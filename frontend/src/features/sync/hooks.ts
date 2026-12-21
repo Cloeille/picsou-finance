@@ -546,6 +546,8 @@ export function useConnectIbkr() {
 export function useSyncIbkr() {
   return useInvalidatingMutation({
     mutationFn: ibkrApi.sync,
+    // A failed sync stores ERROR or REAUTH_REQUIRED on the connection: refresh either way.
+    when: 'settled',
     invalidates: [syncKeys.ibkr(), ...ACCOUNT_VIEWS],
   })
 }
@@ -774,9 +776,13 @@ export function usePreviewFinaryFile() {
   })
 }
 
+// Refreshes the connection status either way: a success records the sync time, and a
+// failure may have forgotten credentials Finary refused, which brings back the login form.
 export function usePreviewFinaryApi() {
-  return useMutation({
+  return useInvalidatingMutation({
     mutationFn: (totp?: string) => finaryApi.previewApi(totp),
+    when: 'settled',
+    invalidates: [syncKeys.finary()],
   })
 }
 
@@ -798,8 +804,12 @@ export function useExecuteFinaryApiSync() {
 }
 
 export function useFinaryAutoSync() {
+  const queryClient = useQueryClient()
   return useInvalidatingMutation({
     mutationFn: () => finaryApi.autoSync(),
     invalidates: data => (data.status === 'OK' ? [...FINARY_VIEWS, syncKeys.finary()] : []),
+    // A refused password deletes the stored session server side: re-read the status so the
+    // login form comes back.
+    onError: () => queryClient.invalidateQueries({ queryKey: syncKeys.finary() }),
   })
 }

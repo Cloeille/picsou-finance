@@ -13,6 +13,7 @@ import { TextInput } from '@astryxdesign/core/TextInput'
 import type { ISODateString } from '@astryxdesign/core/utils'
 import { DialogForm } from '@/components/shared/DialogForm'
 import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { editableAmount, localeFromLanguage, parseAmount, toLocalIsoDate } from '@/lib/utils'
 import { extractErrorMessage, formatApiError } from '@/lib/errors'
 import { useMoney } from '@/hooks/use-money'
@@ -223,7 +224,7 @@ function TermsForm({
       {/* The money that left, then where from, then its cost: the order a member tells the loan in.
           Two columns from 640 px, each row a pair, so the fields line up across. */}
       <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
-        <NumericField
+        <PrivateAmountField
           label={t('peerLoan.fields.principal')}
           value={principal}
           onChange={(value) => { setPrincipal(value); clearError('principal') }}
@@ -320,7 +321,7 @@ function TermsForm({
             isOptional
             status={errorStatus(fieldErrors.months)}
           />
-          <NumericField
+          <PrivateAmountField
             label={t('peerLoan.fields.plannedMonthly')}
             value={monthly}
             onChange={(value) => { setMonthly(value); setLastEdited('monthly'); clearError('months') }}

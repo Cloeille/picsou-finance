@@ -29,7 +29,8 @@ trusted for EUR valuation.
 - `backend-rs/src/sync/ibkr/` — `/api/ibkr/connect|status|sync|connection`
 - `backend-rs/src/sync/ibkr/` — connect/status/sync + position→holding mapping
   (lives in `com.picsou.service` with the other broker sync services)
-- `backend-rs/src/sync/ibkr/mod.rs` — persists the `ERROR` status in its own
+- `backend-rs/src/sync/ibkr/service.rs` (`sync_with_connection`) and `connection.rs`
+  (`mark_error`) — persist the `ERROR` (or `REAUTH_REQUIRED`) status in their own
   `REQUIRES_NEW` transaction so it survives the sync transaction's rollback
 - `backend-rs/src/sync/ibkr/` — Flex Web Service HTTP + XML parsing; nests `IbkrPosition` / `IbkrAccountData`
 - `backend-rs/src/sync/ibkr/connection.rs`, `backend-rs/src/sync/ibkr/connection.rs` — encrypted token + query id
@@ -133,7 +134,9 @@ sync, and sold lines stay visible.
   not asked again before a reconnection.
 - **History.** The prices of every line the account traded (this import's trades and the stored
   ones, so a backfill that failed earlier is asked again; a complete series is skipped) are
-  backfilled, each from its own first trade, then `ledger/reconstruct.rs` replays the trades into
+  backfilled, each from its own first trade. For histories longer than a year, Yahoo
+  receives the start of the month and can return prices older than five years.
+  Picsou keeps only the requested days. Then `ledger/reconstruct.rs` replays the trades into
   the holes of the balance history, up to the day the trades were fetched through (never a later
   day, which could miss its trades), anchored on today's holdings, on every import (not only when the ledger changed, so a failed rebuild
   or a price that arrived since is retried), in a savepoint; a failed reconstruction is rolled
@@ -227,13 +230,24 @@ See the [ADR](../decisions/2026-07-19-ibkr-flex-web-service.md) for the full API
 - **Async statement generation.** `GetStatement` can answer "still generating" (IBKR error
   code 1019); the client polls with backoff (matched on code *and* message text so a code
   change does not turn a transient wait into a hard failure).
-- **Token expiry.** Flex tokens live 6h–1y. On failure the connection status flips to
-  `ERROR`; the user regenerates the token and reconnects. `IbkrSyncService` is
-  `@Transactional`, so a plain save-then-rethrow in the catch block would be rolled back
-  on the manual sync path (the exception marks the transaction rollback-only before it
-  reaches the controller) — `IbkrStatusWriter.markError` runs in its own `REQUIRES_NEW`
-  transaction instead, so the `ERROR` status commits independently of the outer
-  rollback on both the manual and scheduled paths.
+- **Token expiry.** Flex tokens live 6h–1y. IBKR answers an expired token with error code
+  1012 ("Token has expired.") and a revoked or unknown one with 1015 ("Token is invalid.").
+  Both fail the sync with the `SESSION_EXPIRED` code the other connectors use for a session
+  only a new login clears, and flip the connection to `REAUTH_REQUIRED`: the member-wide sync
+  reports `NeedsReauth`, the Sync All row says to reconnect and opens the IBKR tab, and the tab
+  shows "Token refused" with the form to paste a new token and query id
+  (`/api/ibkr/connect` sets the status back to `CONNECTED`). The panel blocks token replacement
+  and removal while either request is pending, even if the member closes the confirmation
+  dialog. Before writing positions or trades, the sync locks the same credentials
+  generation it used to request the statement. A disconnect removes the connection.
+  A reconnect or refusal advances the generation and invalidates outstanding replies,
+  even from the same token. Other failures set `ERROR` unless a refusal is already
+  recorded. Only a reconnect or a successful sync started after that refusal can clear
+  the prompt. After rollback, `connection::mark_error` checks the generation and writes
+  the status independently. If that write fails, the API reports the refusal
+  while the stored status may stay stale until the next sync.
+  A token refusal during the background trade-history import stops that import and is
+  logged. The next positions sync reports it.
 - **`GetStatement` `q` parameter.** Uses the **reference code** returned by `SendRequest`
   (not the query id). Confirmed against a live statement on 2026-07-21.
 
@@ -264,5 +278,6 @@ See the [ADR](../decisions/2026-07-19-ibkr-flex-web-service.md) for the full API
   live EUR valuation resolved via Yahoo, the daily `balance_snapshot` row was written,
   and an immediate re-sync was idempotent (same account row, still one holding, no
   duplicate snapshot thanks to the `(account_id, date)` unique constraint). Not yet
-  observed live: the 1019 "still generating" poll path and token-expiry `ERROR`
-  handling (fixture-tested only).
+  observed live: the 1019 "still generating" poll path (fixture-tested only). Token
+  expiry (1012) was seen in production on 2026-12-20, before it was mapped to
+  `REAUTH_REQUIRED`.

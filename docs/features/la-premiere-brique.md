@@ -165,7 +165,10 @@ details are older than the account's last import (not in that export, or its det
 `GET /api/accounts/{id}/loans/repayments` adds up the paid instalments by month of payment (of the
 due date when LPB gave no payment date), capital and gain (interest, bonus, penalty) apart, for the
 account page's repayments chart; only months with a payment appear, never one to come (a line paid
-ahead of a due date to come counts in the current month).
+ahead of a due date to come counts in the current month). A part a paid line left out (no capital,
+or no interest, bonus nor penalty) is never counted as 0: its month says `capitalPartial` or
+`gainPartial`, its bar is drawn faded with "partial" in its tooltip, and the interest over the period
+reads "—" when one of its months misses an interest amount.
 
 The loans account's page shows these loans in place of the generic lines
 (`frontend/src/components/crowdfunding/`): the running ones in a positions table (project, our state
@@ -222,7 +225,9 @@ first instalment) owes what was invested: a flat line from its collection to tod
 "Paid", "Upcoming", late or capitalised interest, extensions marked. A past instalment left unpaid
 at 0 € reads "capitalised interest", on a late loan as on any other: LPB keeps an in-fine loan's
 interest "Programmée" at 0 € past its date. It is neither overdue nor to come, and stays out of the
-12-month total.
+12-month total. A line neither paid nor "Programmée" (a cancelled one) keeps LPB's own word; one with
+no status reads "Upcoming". The finished loans' total is rounded to the cent before its sign: a sum
+of 0 reads 0, with no arrow.
 
 The wallet's successful operations become transactions on the wallet account, gross: the
 transactions add up to the operations. Each is keyed (`premiere-brique:<key>`) by a hash of its
@@ -244,8 +249,10 @@ sharing an amount and a second).
 
 LPB credits a repayment gross, then debits the CSG / CRDS and the income-tax advance (12.8 %) as
 operations of their own; each is a transaction of its own, in the taxes category (`impots`), typed
-as a fee so transfer pairing never retypes it (the expense views still count it; interest has no
-such type outside the shared pairing code and stays pairable, like any connector's income). Only
+as a fee so transfer pairing never retypes it (the expense views still count it). The gross
+interest (a repayment's, the wallet's) is typed `INTEREST` (#1309): it stays in capital income,
+transfer pairing leaves it alone and the dividend views do not read it (interest stored before
+that keeps no type: nothing is backfilled). Only
 the withholdings in the export are written, no rate
 is ever computed: a non-resident has none, a member exempted from the income-tax advance has no
 income-tax line, and neither is an error.

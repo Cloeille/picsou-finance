@@ -345,7 +345,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       // last run that broke -- so without `failed` an errored IBKR row would read as healthy.
       type: 'ibkr' as const, name: 'Interactive Brokers', provider: 'Interactive Brokers',
       active: ibkrStatus?.connected ?? false, lastSyncedAt: ibkrStatus?.lastSyncedAt ?? null,
-      failed: ibkrStatus?.status === 'ERROR',
+      failed: ibkrStatus?.status === 'ERROR' || ibkrStatus?.status === 'REAUTH_REQUIRED',
+      // A refused Flex token (expired, revoked or mistyped) only clears with a new one, pasted on the IBKR tab.
+      reauth: ibkrStatus?.status === 'REAUTH_REQUIRED',
     },
     {
       type: 'simplefin' as const, name: 'SimpleFIN', provider: 'SimpleFIN',
@@ -752,7 +754,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     prevRevolutRunningRef.current = running
     // revolutProgress.data/confirmRevolutMutation/t are read through the running dep on purpose
     // (same pattern as RevolutTab) — the mutation object is a fresh one every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the running dep is the trigger; the rest is read on purpose
   }, [revolutPolling, revolutProgress.data?.running])
 
   const handleSync = useCallback((connection: SyncConnection) => {

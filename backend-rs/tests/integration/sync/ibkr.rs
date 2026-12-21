@@ -2,6 +2,8 @@
 //! Service stubbed by wiremock. Synthetic account ids and tokens only.
 
 use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use http::StatusCode;
 use picsou::ledger::sidecar::SyncStatus;
@@ -41,7 +43,16 @@ impl Fixture {
     /// Like with_openfigi, Yahoo pointing at `yahoo` when given one.
     async fn with_providers(openfigi: Option<&MockServer>, yahoo: Option<&MockServer>) -> Self {
         let server = MockServer::start().await;
-        let mut builder = TestApp::builder().env("IBKR_FLEX_URL", server.uri());
+        Self::build(server.uri(), server, openfigi, yahoo).await
+    }
+
+    async fn build(
+        flex: String,
+        server: MockServer,
+        openfigi: Option<&MockServer>,
+        yahoo: Option<&MockServer>,
+    ) -> Self {
+        let mut builder = TestApp::builder().env("IBKR_FLEX_URL", flex);
         if let Some(openfigi) = openfigi {
             builder = builder.env("OPENFIGI_BASE_URL", openfigi.uri());
         }
@@ -525,12 +536,177 @@ async fn an_expired_token_surfaces_ibkr_message_and_needs_reauth() {
         body["detail"],
         json!("Interactive Brokers: Token has expired. (code 1012)")
     );
-    assert_eq!(f.status().await["status"], json!("ERROR"));
+    // The code every connector gives a session only a new login clears.
+    assert_eq!(body["code"], json!("SESSION_EXPIRED"));
+    assert_eq!(f.status().await["status"], json!("REAUTH_REQUIRED"));
 
     let result = ibkr::resync_reporting(&f.app.state, f.member_id).await;
     assert_eq!(result.source, "ibkr");
     assert_eq!(result.status, SyncStatus::NeedsReauth);
     assert_eq!(result.message, "Reauthentication required");
+    assert_eq!(f.status().await["status"], json!("REAUTH_REQUIRED"));
+
+    // A new token clears it.
+    f.connect().await;
+    assert_eq!(f.status().await["status"], json!("CONNECTED"));
+}
+
+/// Hold the first Flex reply until the competing operation has committed, forwarding
+/// subsequent requests to the fixture. A slow CI worker cannot reverse the order.
+async fn during_first_reply(
+    first: &'static str,
+    meanwhile: impl AsyncFnOnce(&Fixture),
+) -> (Fixture, (StatusCode, Value)) {
+    use axum::routing::get;
+    use tokio::sync::Notify;
+
+    let server = MockServer::start().await;
+    let upstream = server.uri();
+    let arrived = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let waiting = Arc::clone(&arrived);
+    let resume = Arc::clone(&release);
+    let initial = Arc::new(AtomicBool::new(true));
+    let route = get(move |uri: axum::http::Uri| {
+        let hold = initial.swap(false, Ordering::SeqCst);
+        let waiting = Arc::clone(&waiting);
+        let resume = Arc::clone(&resume);
+        let url = format!("{upstream}{uri}");
+        async move {
+            if hold {
+                waiting.notify_one();
+                resume.notified().await;
+                return first.to_owned();
+            }
+            reqwest::get(url).await.unwrap().text().await.unwrap()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        axum::serve(listener, axum::Router::new().fallback(route))
+            .await
+            .unwrap();
+    });
+    let f = Fixture::build(base, server, None, None).await;
+    f.connect().await;
+    let (sync, ()) = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        tokio::join!(f.sync(), async {
+            arrived.notified().await;
+            meanwhile(&f).await;
+            release.notify_one();
+        })
+    })
+    .await
+    .expect("both operations must finish");
+    task.abort();
+    (f, sync)
+}
+
+const REFUSED: &str = "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1015</ErrorCode>\
+    <ErrorMessage>Token is invalid.</ErrorMessage></FlexStatementResponse>";
+const SUCCESS: &str = "<FlexStatementResponse><Status>Success</Status>\
+    <ReferenceCode>5550001</ReferenceCode></FlexStatementResponse>";
+
+#[tokio::test]
+async fn a_token_pasted_while_the_old_one_is_refused_stays_connected() {
+    let expired = "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1012</ErrorCode>\
+        <ErrorMessage>Token has expired.</ErrorMessage></FlexStatementResponse>";
+    let (f, sync) = during_first_reply(expired, async |f| f.connect().await).await;
+    assert_eq!(sync.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(sync.1["code"], json!("SESSION_EXPIRED"));
+    assert_eq!(f.status().await["status"], json!("CONNECTED"));
+}
+
+async fn refuse_token(f: &Fixture, token: &str) {
+    Mock::given(method("GET"))
+        .and(path("/SendRequest"))
+        .and(query_param("t", token))
+        .respond_with(ResponseTemplate::new(200).set_body_string(REFUSED))
+        .mount(&f.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/GetStatement"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(statement(CASH_REPORT, "")))
+        .mount(&f.server)
+        .await;
+    assert_eq!(f.sync().await.1["code"], "SESSION_EXPIRED");
+    assert_eq!(f.status().await["status"], "REAUTH_REQUIRED");
+}
+
+#[tokio::test]
+async fn stale_positions_cannot_clear_a_new_tokens_refusal() {
+    let (f, stale) = during_first_reply(SUCCESS, async |f| {
+        let response = f
+            .admin
+            .post("/api/ibkr/connect")
+            .json(&json!({"token": "replacement-token", "queryId": QUERY}))
+            .send()
+            .await;
+        assert_eq!(response.status, StatusCode::NO_CONTENT);
+        refuse_token(f, "replacement-token").await;
+    })
+    .await;
+    assert_eq!(f.status().await["status"], "REAUTH_REQUIRED");
+    assert_eq!(f.account_count().await, 0);
+    assert_eq!(stale.0, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn stale_positions_cannot_clear_the_same_tokens_refusal() {
+    let (f, stale) = during_first_reply(SUCCESS, async |f| refuse_token(f, TOKEN).await).await;
+    assert_eq!(f.status().await["status"], "REAUTH_REQUIRED");
+    assert_eq!(f.account_count().await, 0);
+    assert_eq!(stale.0, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn a_late_generic_error_cannot_clear_the_same_tokens_refusal() {
+    let invalid_query = "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1014</ErrorCode>\
+        <ErrorMessage>Query is invalid.</ErrorMessage></FlexStatementResponse>";
+    let (f, failed) =
+        during_first_reply(invalid_query, async |f| refuse_token(f, TOKEN).await).await;
+    assert_eq!(failed.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(f.status().await["status"], "REAUTH_REQUIRED");
+}
+
+#[tokio::test]
+async fn only_a_successful_retry_can_clear_a_refusal_without_reconnecting() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    refuse_token(&f, TOKEN).await;
+    f.server.reset().await;
+    // A provider outage gives no evidence that the refused token works again.
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&f.server)
+        .await;
+    assert_eq!(f.sync().await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(f.status().await["status"], "REAUTH_REQUIRED");
+    f.server.reset().await;
+    f.flex(&[&statement(CASH_REPORT, "")]).await;
+    assert_eq!(f.sync().await.0, StatusCode::OK);
+    assert_eq!(f.status().await["status"], "CONNECTED");
+}
+
+#[tokio::test]
+async fn another_flex_refusal_is_an_uncoded_error() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    Mock::given(method("GET"))
+        .and(path("/SendRequest"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1014</ErrorCode>\
+             <ErrorMessage>Query is invalid.</ErrorMessage></FlexStatementResponse>",
+        ))
+        .mount(&f.server)
+        .await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.get("code").is_none(), "{body}");
+    assert_eq!(f.status().await["status"], json!("ERROR"));
+    let result = ibkr::resync_reporting(&f.app.state, f.member_id).await;
+    assert_eq!(result.status, SyncStatus::Failed);
 }
 
 #[tokio::test]
@@ -641,6 +817,8 @@ async fn a_statement_error_on_get_statement_is_reported() {
         body["detail"],
         json!("Interactive Brokers: Token is invalid. (code 1015)")
     );
+    assert_eq!(body["code"], json!("SESSION_EXPIRED"));
+    assert_eq!(f.status().await["status"], json!("REAUTH_REQUIRED"));
 }
 
 #[tokio::test]

@@ -125,11 +125,18 @@ pub async fn login(
             "finary_session credentials cannot be null",
         ));
     };
-    let email = state.crypto.encrypt(email)?;
-    let password = state.crypto.encrypt(password)?;
     members::find_by_id(&state.db, member_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Family member not found".to_owned()))?;
+    // Sign in before storing anything: unchecked credentials used to be saved and reported as
+    // connected, which hid the login form behind a session that could never sync. A sign-in
+    // that stops at the second factor has accepted the password, so it is stored; the TOTP is
+    // asked at preview time.
+    FinaryClient::new(state)?
+        .check_totp_required(email, password)
+        .await?;
+    let email = state.crypto.encrypt(email)?;
+    let password = state.crypto.encrypt(password)?;
     let now = state.clock.now();
     match session::find_by_member(&state.db, member_id).await? {
         Some(existing) => {
@@ -173,6 +180,24 @@ pub async fn check_totp(state: &AppState, member_id: i64) -> AppResult<CheckTotp
     Ok(CheckTotpResponse {
         totp_required: sign_in.is_some(),
     })
+}
+
+/// Deletes a stored session whose credentials Finary refused (changed since, or saved before
+/// login checked them), so the UI shows the login form again instead of a sync that keeps
+/// failing. Other failures leave it in place, and so does a login that replaced the password
+/// while this sync ran. Returns the failure to report.
+async fn forget_if_rejected(
+    state: &AppState,
+    member_id: i64,
+    s: &session::FinarySession,
+    failure: Failure,
+) -> AppResult<AppError> {
+    if matches!(failure, Failure::InvalidCredentials)
+        && session::delete_if_password(&state.db, s.id, &s.password).await?
+    {
+        tracing::info!("Finary credentials rejected; session forgotten for member {member_id}");
+    }
+    Ok(failure.into())
 }
 
 pub async fn delete_session(state: &AppState, member_id: i64) -> AppResult<()> {
@@ -447,7 +472,10 @@ pub async fn preview(
         .await?
         .ok_or_else(|| sync_error("Finary not connected. Please log in first."))?;
     let (email, password) = credentials(state, &s).await?;
-    let fetched = fetch(state, &email, &password, totp).await?;
+    let fetched = match fetch(state, &email, &password, totp).await {
+        Ok(fetched) => fetched,
+        Err(failure) => return Err(forget_if_rejected(state, member_id, &s, failure).await?),
+    };
     let mut tx = state.db.begin().await?;
     let response = finish_preview(&mut tx.as_handle(), state, member_id, s.id, fetched).await?;
     tx.commit().await?;
@@ -790,7 +818,7 @@ pub async fn auto_sync(state: &AppState, member_id: i64) -> AppResult<FinaryAuto
         }
         Err(failure) => {
             tracing::error!("Finary auto-sync failed for member {member_id}");
-            return Err(failure.into());
+            return Err(forget_if_rejected(state, member_id, &s, failure).await?);
         }
     };
     ask_first(state, member_id, &fetched.accounts, &fetched.transactions).await?;

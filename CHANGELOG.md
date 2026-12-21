@@ -7,6 +7,100 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.15] — 2026-12-20
+
+### Added
+
+- **La Première Brique: each loan's details and schedule are kept.** Every sync now stores each
+  loan, finished ones included, with its status, rate, collection date, maturity, amount invested
+  and capital repaid, and its whole schedule of paid and coming instalments. The API serves them
+  per account: the loans with their state (ongoing, late or finished), interest received and gain,
+  one loan with its schedule, and the instalments due in the coming months, overdue ones flagged.
+  The loan screens of the La Première Brique account are built on them.
+- **Crowdfunding accounts show their loans.** A La Première Brique account's page lists its running
+  loans with their rate, the capital invested, repaid and still owed, the interest received and the
+  gain, late ones flagged; repaid loans move to "Finished loans" with what they made in total.
+  The accounts page gets a "Crowdfunding" filter of its own, no longer under "Other".
+- **Upcoming instalments and a sheet per loan.** The same page shows the instalments due in the
+  next 3, 6 or 12 months as a list, like the upcoming dividends, and each late loan once, with how
+  many instalments it is behind and since when; any loan opens a sheet with its terms, the
+  capital still owed over time and its whole schedule.
+- **Crowdfunding repayments month by month.** A La Première Brique account's page shows, one tap
+  from its value, what the loans paid back each month, capital and gains stacked, over the usual
+  periods, and the interest they paid since the period's first month. Each loan's sheet shows its
+  own repayments the same way, and opens on them once a payment came.
+- **La Première Brique history from the first import.** The import rebuilds the past days of the
+  wallet and of the loans account (subscriptions, repayments, losses), so the net-worth evolution
+  no longer starts flat on the day the connection was made.
+
+### Changed
+
+- **Fewer words, one figure a line.** Across Home, Budget, Goals, Analysis, the account pages
+  and Family, figures that stood side by side or inside a sentence are now rows of a table, the
+  label at the start and the amount at the end, and the explanations moved behind small info
+  icons. The Budget's amount left lists its parts beside it instead of five tiles, a goal card
+  compares what is needed a month with what goes in, and a scenario gives the net worth before,
+  after and the time to come back as three rows. The recurring payments say one thing under each
+  name, when it is next due, with every amount in one column.
+- **A dark theme in grey, not black.** The dark theme now sits on a dark grey page with each
+  card one step lighter, where cards used to sink into the page, and text in a soft white.
+- **The menu lines up with the page.** The logo sits on the line of the page title and the first
+  menu item level with the first card, with the same space under every page title.
+- **La Première Brique: one account for all the loans.** The loans are now the lines of a single
+  crowdfunding account, "La Première Brique (prêts)", instead of one account each: a line per
+  project still owing capital and per subscription still raising money, valued at the capital
+  still owed and costing the same, so capital already repaid no longer shows as a loss. The
+  interest the loans pay is in the wallet's transactions. A member whose loans are all repaid has the
+  account at 0. Privacy mode hides the lines' amounts. The wallet stays its own current
+  account. The next sync moves the accounts per loan created by earlier versions into the new
+  account: their history (the net-worth curve stays the same on every past day) and the goals
+  they counted in, then deletes them. Only the accounts the connector still owns move: one made
+  manual or given another type stays as it is. Goals move all or nothing: a goal that counted
+  only some of the funded loans loses those links, and its owner can add the new account to it.
+
+### Fixed
+
+- **Budget > Transactions shows each operation's category again (#1433).** After a reload, the
+  rows and the detail panel showed "To categorize" for operations that had a category; they now
+  show the Budget category, and the bank's own text kept from the import is no longer taken for it.
+- **The accounts list says again which accounts sync (#1421).** A connected account shows when it
+  last synced, in muted text, as it did before 1.3.14; it turns into a warning once the sync is
+  two days old. A manual account shows no sync line.
+- **No false "configuration problem" for AMEX after the remote-Firefox update.** The admin
+  status expected `amex-auth` on the Camoufox base, while it is now built on the Python base,
+  so every Docker install with AMEX showed a sidecar warning it could not fix.
+- **Caisse d'Epargne & Banque Populaire login diagnostics.** Browser login failures (`UPSTREAM_FORMAT_CHANGED`, `UPSTREAM_UNAVAILABLE`, `INTERNAL_ERROR`) now log a single anonymized `login failed: <code> stage=<stage> cause=<cause> host=<...> path=<...> blocked=<n>` line under `bpce.login` (fixed tokens and counts only, never URLs, identifiers, region labels, positions, or cookies) to pinpoint failing login stages without debug builds.
+- **A click on a list row's padding opens the row (#1397).** Astryx keeps a row's action on an
+  inner control around the label, so a mouse click on the padding, the icon or the trailing
+  figure did nothing. The whole row now takes the click, on a desktop and on a phone.
+- **Crowdfunding loans: unknown amounts, a total of 0 and a cancelled instalment.** A repayment
+  La Première Brique gave no capital or no interest for no longer counts as 0: its month is marked
+  partial on the repayments chart, and the interest over the period is not shown as a sum. The
+  finished loans' total no longer reads as a loss when it adds up to 0, and a loan's schedule shows
+  a cancelled instalment with La Première Brique's own word instead of "Upcoming".
+- **Enable Banking balances (#1159).** A zero `CLBD` placeholder is replaced by the single non-zero `ITAV` balance when available, while genuine zero balances and conflicting alternatives keep the closing balance.
+- **A wrong Finary password no longer locks the Finary tab.** Logging in to Finary now checks the
+  email and password with Finary before saving them, and shows the error when they are refused.
+  Credentials Finary stops accepting are forgotten at the next sync, so the login form comes back.
+- **iPhone app: the safe areas apply.** In the installed web app, the bottom tab bar no longer sits under
+  the home indicator, and the header clears the status bar.
+- **La Banque Postale sync accepts an empty savings page.** Customers without
+  savings products no longer fail sync; unrecognised, incomplete or maintenance
+  pages are still rejected instead of being treated as an empty account list.
+- **A truncated list-row title still shows its hover tooltip.** The stretched hit area that
+  lets a padding click open the row no longer covers the label, so a cut-off name can show
+  its full text on hover.
+- **Natixis Interépargne sign-in for Caisse d’Épargne accounts.** Picsou now switches to the partner portal when Natixis requests it and continues with the usual password and verification code.
+- **Privacy mode now hides the amounts an edit form opens with.** Editing a transaction, an
+  account, a holding, a property, a loan, a goal, your profile or your savings settings no longer
+  shows the stored figure in clear: the field is masked until the eye beside it reveals it, as the
+  envelope and recurring payment forms already did. Saving without touching it keeps the stored
+  amount. What you type while amounts are hidden stays legible, and the live total of a trade is
+  masked with its quantity.
+- **The AMEX remote browser opens behind Traefik (#1400).** Traefik forwards WebSocket upgrades
+  with `X-Forwarded-Proto: wss`; the app now reads it as HTTPS instead of refusing the connection
+  with `403 Cross-origin request`.
+
 ## [1.3.14] — 2026-12-17
 
 ### Added
@@ -3030,7 +3124,7 @@ includes new PostgreSQL and SQLite migrations.
   longer run in the job that pushes the Docker images. Dependabot proposes the updates weekly.
 
 
-## [1.1.0] — 2026-06-09
+## [1.1.0] — 2026-10-30
 
 Minor release: a complete **Budget & Cashflow** module — zero-config and "Apple-like". Fed by
 Enable Banking transaction sync with a full manual fallback (it works with no synced bank at all),

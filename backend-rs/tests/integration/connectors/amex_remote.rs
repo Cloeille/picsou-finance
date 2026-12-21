@@ -498,6 +498,44 @@ async fn the_view_refuses_a_foreign_origin() {
     assert!(sidecar.handshake.lock().expect("lock").is_empty());
 }
 
+/// Traefik forwards a WebSocket upgrade with `X-Forwarded-Proto: wss` (#1400). The view then belongs
+/// to the https origin the member's page has; a page on plain http is still another origin.
+#[tokio::test]
+async fn the_view_takes_its_https_origin_from_a_proxy_that_forwards_wss() {
+    let sidecar = fake_sidecar("remote-12").await;
+    let app = docker_app(&sidecar.url).await;
+    let (client, _) = admin(&app).await;
+    client.post("/api/amex/webview/start").send().await;
+    let host = app.base_url.trim_start_matches("http://").to_owned();
+    let upgrade = |origin: String| {
+        let url = format!(
+            "{}/api/amex/webview/view/remote-12",
+            app.base_url.replacen("http", "ws", 1)
+        );
+        let mut request = url.into_client_request().expect("ws request");
+        let headers = request.headers_mut();
+        headers.insert("cookie", cookie_header(&client).parse().expect("cookie"));
+        headers.insert(
+            "sec-websocket-protocol",
+            "binary".parse().expect("protocol"),
+        );
+        headers.insert("x-forwarded-proto", "wss".parse().expect("proto"));
+        headers.insert("origin", origin.parse().expect("origin"));
+        request
+    };
+
+    let plain = tokio_tungstenite::connect_async(upgrade(format!("http://{host}")))
+        .await
+        .map(|_| ())
+        .expect_err("an http page is another origin");
+    assert_eq!(refused_with(plain), 403);
+    assert!(sidecar.handshake.lock().expect("lock").is_empty());
+
+    tokio_tungstenite::connect_async(upgrade(format!("https://{host}")))
+        .await
+        .expect("the https page is this server");
+}
+
 #[derive(Clone, Default)]
 struct LogBuffer(Arc<Mutex<Vec<u8>>>);
 

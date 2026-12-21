@@ -194,7 +194,7 @@ export function EnableBankingDebugSection() {
       <Card padding={5}>
         <CardHeader
           title={t('admin.ebDebug.title')}
-          hint={t('admin.ebDebug.description')}
+          help={t('admin.ebDebug.description')}
           actions={
             <Button
               variant="secondary"

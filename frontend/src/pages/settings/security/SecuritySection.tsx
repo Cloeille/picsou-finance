@@ -81,7 +81,7 @@ export function SecuritySection() {
       {methods?.hasPassword && <TwoFactorCard />}
 
       <Card padding={5}>
-        <CardHeader title={t('settings.sessions')} hint={t('settings.sessionsDescription')} />
+        <CardHeader title={t('settings.sessions')} help={t('settings.sessionsDescription')} />
         <SessionsList />
       </Card>
 
@@ -136,7 +136,7 @@ function TwoFactorCard() {
 
   return (
     <Card padding={5}>
-      <CardHeader title={t('settings.mfaStatus')} hint={t('settings.mfaHint')} />
+      <CardHeader title={t('settings.mfaStatus')} help={t('settings.mfaHint')} />
       {isLoading ? (
         <Skeleton height={44} />
       ) : (

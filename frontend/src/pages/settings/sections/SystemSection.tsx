@@ -42,7 +42,7 @@ export function SystemSection() {
       </Card>
 
       <Card padding={5}>
-        <CardHeader title={t('settings.deletedAccounts.title')} hint={t('settings.deletedAccounts.description')} />
+        <CardHeader title={t('settings.deletedAccounts.title')} help={t('settings.deletedAccounts.description')} />
         <DeletedAccountsSection />
       </Card>
 

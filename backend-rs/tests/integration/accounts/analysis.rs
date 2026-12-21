@@ -1460,7 +1460,10 @@ async fn detected_inflow_excludes_dividends_and_interest() {
              ({broker_cash}, '2025-12-22', 'Intereses abonados', 30, NULL, NULL, 'DEPOSIT', NULL), \
              ({pea},         '2025-10-25', 'Coupon trimestriel', 40, NULL, NULL, 'DEPOSIT', {capital_cat_id}), \
              ({pea},         '2025-11-25', 'Coupon trimestriel', 40, NULL, NULL, 'DEPOSIT', {capital_cat_id}), \
-             ({pea},         '2025-12-25', 'Coupon trimestriel', 40, NULL, NULL, 'DEPOSIT', {capital_cat_id})"
+             ({pea},         '2025-12-25', 'Coupon trimestriel', 40, NULL, NULL, 'DEPOSIT', {capital_cat_id}), \
+             ({broker_cash}, '2025-10-28', 'Crédit BrokerAlpha', 35, NULL, NULL, 'INTEREST', NULL), \
+             ({broker_cash}, '2025-11-28', 'Crédit BrokerAlpha', 35, NULL, NULL, 'INTEREST', NULL), \
+             ({broker_cash}, '2025-12-28', 'Crédit BrokerAlpha', 35, NULL, NULL, 'INTEREST', NULL)"
         ),
     )
     .await;

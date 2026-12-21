@@ -212,14 +212,14 @@ describe('ScpiDetailSection fund links', () => {
     expect(screen.getByText('scpi.annualDistributionPerShare')).toBeInTheDocument()
     // A date as the reader writes it, not the API's ISO string.
     expect(screen.queryByText('2026-02-01')).not.toBeInTheDocument()
-    expect(screen.getByText('scpi.jouissanceDate').nextElementSibling).toHaveTextContent(/2026/)
+    expect(screen.getByText('scpi.jouissanceDate').closest('dt')?.nextElementSibling).toHaveTextContent(/2026/)
   })
 
   it('masks share count when privacy mode hides amounts', () => {
     useAppStore.getState().setHideAmounts(true)
     render(<ScpiDetailSection account={account} />)
     const shareTerm = screen.getByText('scpi.shareCount')
-    const shareValue = shareTerm.nextElementSibling
+    const shareValue = shareTerm.closest('dt')?.nextElementSibling
     expect(shareValue).toHaveTextContent('*****')
   })
 })

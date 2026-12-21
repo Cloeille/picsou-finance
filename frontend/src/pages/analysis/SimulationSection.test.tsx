@@ -8,6 +8,8 @@ import { useAppStore } from '@/stores/app-store'
 import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
 import { escapeRegExp } from '@/test/escape-regexp'
 
+const fact = (id: string) => document.querySelector(`[data-fact="${id}"]`)
+
 const expenses = vi.hoisted(() => ({ value: 2000 as number | null }))
 const plan = vi.hoisted(() => ({ monthly: 1000 }))
 vi.mock('@/features/analysis/hooks', () => ({
@@ -85,7 +87,7 @@ describe('SimulationSection', () => {
 
     expect(screen.getByText('analysis.error')).toBeInTheDocument()
     expect(screen.queryByText('analysis.simulation.noGoals')).not.toBeInTheDocument()
-    expect(screen.queryByText(/analysis\.simulation\.conclusion/)).not.toBeInTheDocument()
+    expect(fact('after')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
     expect(goalsQuery.refetch).toHaveBeenCalledOnce()
   })
@@ -96,9 +98,8 @@ describe('SimulationSection', () => {
     render(<SimulationSection pyramid={pyramid} />)
 
     // 20 000 lost on the equities, out of the dashboard's 102 000: −19.6 %, not −17.9 %.
-    expect(
-      screen.getByText(/^analysis\.simulation\.conclusion:\D*102,000\D+82,000,-\D*20,000,[-−]19\.6%$/),
-    ).toBeInTheDocument()
+    expect(fact('before')).toHaveTextContent(/102,000$/)
+    expect(fact('after')).toHaveTextContent(/82,000-\D*20,000 \([-−]19\.6%\)$/)
     const rest = screen.getByText('analysis.simulation.rows.rest').closest('tr')!
     // The same 10 000 owed before and after, with no change line and no colour: a debt is not a loss.
     expect(within(rest).getAllByText(/10,000/).length).toBeGreaterThan(0)
@@ -114,7 +115,9 @@ describe('SimulationSection', () => {
   it('says how long the net worth takes to come back, and what that rests on', () => {
     render(<SimulationSection pyramid={pyramid} />)
 
-    // 20 000 to rebuild at 1 000 a month and no return: a year and eight months.
+    // 20 000 to rebuild at 1 000 a month and no return: a year and eight months. The duration is
+    // the row's figure; what it rests on is behind its info icon.
+    expect(fact('recovery')).toHaveTextContent(/duration\.years:1,analysis\.simulation\.duration\.months:8$/)
     expect(
       screen.getByText(
         /^analysis\.simulation\.recovery\.savings:\D*1,000,0\.0%,analysis\.simulation\.duration\.both:analysis\.simulation\.duration\.years:1,analysis\.simulation\.duration\.months:8$/,
@@ -183,7 +186,7 @@ describe('SimulationSection', () => {
     await choose('incomeLoss')
 
     expect(screen.getByText('analysis.simulation.expensesMissing')).toBeInTheDocument()
-    expect(screen.queryByText(/analysis\.simulation\.conclusion/)).not.toBeInTheDocument()
+    expect(fact('after')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.configureExpenses' }))
     expect(configure).toHaveBeenCalledOnce()
   })
@@ -224,13 +227,14 @@ describe('SimulationSection', () => {
     expect(screen.getByText('analysis.simulation.appliedNone')).toBeInTheDocument()
 
     fireEvent.change(shockField('EQUITY'), { target: { value: '-50' } })
-    expect(screen.getByText(/^analysis\.simulation\.conclusion:\D*112,000\D+62,000/)).toBeInTheDocument()
+    expect(fact('before')).toHaveTextContent(/112,000$/)
+    expect(fact('after')).toHaveTextContent(/62,000/)
 
     fireEvent.change(shockField('EQUITY'), { target: { value: '-150' } })
     expect(shockField('EQUITY')).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByText('analysis.simulation.custom.shockInvalid')).toBeInTheDocument()
     expect(screen.getByText('analysis.simulation.custom.invalid')).toBeInTheDocument()
-    expect(screen.queryByText(/analysis\.simulation\.conclusion/)).not.toBeInTheDocument()
+    expect(fact('after')).toBeNull()
     expect(screen.queryByText('analysis.simulation.detailTitle')).not.toBeInTheDocument()
     // Only the field that is wrong says so.
     expect(shockField('CRYPTO')).not.toHaveAttribute('aria-invalid', 'true')

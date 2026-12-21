@@ -208,8 +208,8 @@
       "in": "Eingegangen",
       "out": "Ausgegeben",
       "spentShare": "Bereits ausgegebener Anteil der Einnahmen",
-      "left": "Am {{date}} bleiben dir {{amount}}, wenn die bekannten Zahlungen erledigt sind.",
-      "over": "Am {{date}} fehlen dir {{amount}}, wenn die bekannten Zahlungen erledigt sind.",
+      "left": "Übrig am {{date}}",
+      "over": "Fehlbetrag am {{date}}",
       "empty": "In diesem Zyklus gibt es noch keine Buchungen.",
       "error": "Das Budget dieses Monats konnte nicht geladen werden."
     },
@@ -222,8 +222,7 @@
     },
     "debts": {
       "repaidLabel": "Tilgung von {{name}}",
-      "repaid": "{{share}} getilgt",
-      "monthly": "{{amount}} pro Monat"
+      "repaid": "{{share}} getilgt"
     }
   },
   "accounts": {
@@ -283,6 +282,7 @@
     "sell": "Verkauf",
     "dividend": "Dividende",
     "fee": "Gebühr",
+    "interest": "Zinsen",
     "deposit": "Einzahlung",
     "withdrawal": "Auszahlung",
     "description": "Beschreibung",
@@ -299,7 +299,7 @@
     "priceLive": "Live-Kurs",
     "priceStale": "Kurs aktualisiert {{time}}",
     "priceAsOf": "Kurs vom {{date}} — der Kursanbieter hat nicht geantwortet",
-    "syncStale": "Synchronisiert {{time}}",
+    "syncedSince": "Synchronisiert {{time}}",
     "syncStaleTooltip": "Dieses Konto wurde seit längerer Zeit nicht synchronisiert. Starte eine Synchronisierung oder verbinde den Anbieter erneut.",
     "manual": "Manuell",
     "takeOverHint": "Aktivieren, um dieses Konto von Hand zu führen, wenn die Bank es nicht mehr aktualisiert. Der zuletzt importierte Saldo wird zum Ausgangspunkt, danach erfasste Buchungen kommen hinzu. Die Synchronisierung ändert dieses Konto nicht mehr.",
@@ -310,6 +310,7 @@
     "peerLoanSetupHint": "Der verliehene Betrag und das Girokonto werden im nächsten Schritt auf der Darlehensseite erfasst.",
     "accountType": "Kontotyp",
     "provider": "Anbieter",
+    "providerFromSync": "Die Bankverbindung legt diesen Anbieter fest.",
     "bankPickerHint": "Wählen Sie Ihre Bank aus der Liste, um ihr Logo anzuzeigen.",
     "insurerPlaceholder": "CNP Assurances, Suravenir…",
     "insurerBadge": "Versicherer",
@@ -461,7 +462,6 @@
       "covered": "Gedeckt",
       "excess": "Überschuss",
       "unknown": "Trage deine monatlichen Fixkosten unter „Meine Ziele“ ein, um das Ziel für deinen Notgroschen festzulegen.",
-      "inPassbooks": "auf Sparkonten.",
       "cardTitle": "Sicherheitsrücklage",
       "configureCta": "Ausgaben festlegen"
     },
@@ -503,7 +503,6 @@
         "treemap": "Kacheln"
       },
       "pendingProfiles": "Die Aufteilung erscheint, sobald deine Wertpapiere erkannt sind. Starte die Abfrage oder ordne sie selbst ein.",
-      "unclassifiedAria": "Details zum nicht klassifizierten Betrag anzeigen",
       "unclassifiedAxisAria": "Details zum nicht klassifizierten Betrag für {{dimension}} anzeigen",
       "unclassifiedDialogTitle": "Nicht klassifizierte Positionen",
       "unclassifiedDialogDescription": "Die Wertpapiere, die dieser Aufteilung fehlen. Ordne sie selbst ein, wenn Picsou ihr Profil nicht findet.",
@@ -526,19 +525,14 @@
       "effectiveSectors": "Wie {{value}} gleich gewichtete Sektoren; ab {{target}} ist die Bewertung voll.",
       "effectiveCountries": "Wie {{value}} gleich gewichtete Regionen; ab {{target}} ist die Bewertung voll.",
       "axisCount": "{{label}} ({{count}})",
-      "noData": "Hier ist noch kein Wertpapier eingeordnet."
+      "noData": "Hier ist noch kein Wertpapier eingeordnet.",
+      "coverageLabel": "Abdeckung",
+      "scoreHelp": "Zur Bewertung: {{dimension}}"
     },
     "projection": {
       "years": "{{count}} Jahre",
-      "basis": "Ausgangspunkt: {{base}} bereits angelegt, dann {{monthly}} pro Monat aus deinen monatlichen Anlagen.",
       "createRecurringLink": "Monatliche Anlage anlegen",
       "nothingToProject": "Lege unter Ziele eine monatliche Anlage an, um eine Projektion zu sehen.",
-      "scenarios": {
-        "PESSIMISTIC": "Pessimistisch",
-        "CAUTIOUS": "Vorsichtig",
-        "REFERENCE": "Referenz",
-        "OPTIMISTIC": "Optimistisch"
-      },
       "contributed": "Deine Einzahlungen",
       "views": {
         "wealth": "Betrag",
@@ -550,7 +544,6 @@
       "atHorizon": "In {{count}} Jahren",
       "atAge": "{{age}} Jahre",
       "customRateLabel": "Andere Rendite testen",
-      "customRateHint": "Gib eine Rendite ein, um sie mit der Referenz zu vergleichen.",
       "customRateResult": "In {{years}} Jahren: {{amount}}, davon {{gains}} Gewinn.",
       "planEnded": "Dein Plan „{{name}}“ ist am {{date}} ausgelaufen.",
       "planUpcoming": "Dein Plan „{{name}}“ beginnt am {{date}}.",
@@ -559,13 +552,10 @@
       "horizonLabel": "Zeithorizont",
       "viewLabel": "Ansicht",
       "conclusion": "In {{years}} Jahren käme dein angelegtes Vermögen auf etwa {{amount}}.",
-      "reference": "Bei der Referenzrendite von {{rate}} pro Jahr und insgesamt {{contributed}} eingezahlt. Je nach Marktlage zwischen {{low}} und {{high}}.",
-      "basisNoMonthly": "Ausgangspunkt: {{base}} bereits angelegt, vorerst ohne monatliche Einzahlung.",
       "scope": "Er umfasst deinen Notgroschen, deine Aktien und ETFs und deine Kryptowährungen. Immobilien, Kredite und alternative Anlagen gehören nicht dazu, er ist also nicht dein Vermögen.",
       "detected": "Nach deinen Einzahlungen der letzten Monate legst du etwa {{amount}} pro Monat an.",
       "howTitle": "Wie die Projektion berechnet wird",
       "howBody": "Jeden Monat bringt das Angelegte seine Rendite, dann kommt die Einzahlung des Monats hinzu. Die Märkte bewegen Aktien und Kryptowährungen, nicht den Notgroschen: Jede Annahme fügt ihrer Rendite einige Prozentpunkte hinzu oder zieht sie ab. Es ist keine Vorhersage.",
-      "scenarioValue": "{{amount}} bei {{rate}} pro Jahr",
       "series": {
         "reference": "Referenz",
         "range": "Je nach Marktlage",
@@ -578,7 +568,14 @@
       "noTarget": "Keines",
       "customRateUnit": "In % pro Jahr.",
       "customRateInvalid": "Eine Zahl von 0 bis 100.",
-      "todayValue": "Heute: {{value}}"
+      "todayValue": "Heute: {{value}}",
+      "facts": {
+        "rate": "Referenzrendite",
+        "rateValue": "{{rate}} pro Jahr",
+        "base": "Bereits angelegt",
+        "monthly": "Jeden Monat",
+        "noMonthly": "Noch nichts"
+      }
     },
     "classification": {
       "title": "Wertpapier einordnen",
@@ -684,8 +681,6 @@
         "incomeLoss_one": "{{count}} Monat ohne Einkommen",
         "incomeLoss_other": "{{count}} Monate ohne Einkommen"
       },
-      "conclusion": "Dein Nettovermögen ginge von {{before}} auf {{after}}, also {{change}} ({{percent}}).",
-      "conclusionNoPercent": "Dein Nettovermögen ginge von {{before}} auf {{after}}, also {{change}}.",
       "unchanged": "Dieses Szenario ändert dein Nettovermögen nicht, es bleibt bei {{amount}}.",
       "recovery": {
         "savings": "Mit {{monthly}} pro Monat bei {{rate}} pro Jahr wäre es in {{duration}} wieder auf dem heutigen Stand.",
@@ -725,6 +720,13 @@
         "CRYPTO": "Krypto",
         "ALTERNATIVE": "Alternative Anlagen",
         "CASH": "Liquidität"
+      },
+      "facts": {
+        "label": "Ergebnis des Szenarios",
+        "before": "Nettovermögen heute",
+        "recovery": "Zurück auf heutigem Stand",
+        "recoveryHelpLabel": "Unter welchen Annahmen",
+        "never": "Nicht innerhalb von {{years}} Jahren"
       }
     },
     "balance": {
@@ -734,7 +736,6 @@
         "misplaced": "{{percent}} deiner Anlagen müssten umgeschichtet werden, um deinen Zielen zu folgen.",
         "onTarget": "Dein Vermögen folgt deinen Zielen."
       },
-      "score": "Bewertung: {{score}} von 100",
       "howTitle": "Wie die Bewertung berechnet wird",
       "howBody": "Die Bewertung misst den Abstand zwischen deinem Vermögen und den Zielen, die du gesetzt hast: Die Sicherheitsrücklage zählt zu 40 %, die Aufteilung der Anlagen zu 60 %. Kryptowährungen außerhalb der zehn größten ziehen bis zu 10 Punkte ab; eine auf Kredit gekaufte Immobilie bringt bis zu 5 hinzu. Ob deine Ziele gut sind, sagt die Bewertung nicht: Die Hinweise hängen nicht von ihnen ab.",
       "safetyNetPart": "Sicherheitsrücklage",
@@ -744,13 +745,14 @@
       "plusPoints": "+{{value}}",
       "tierBar": "{{tier}}: {{percent}} der Anlagen",
       "targetMark": "Ziel: {{percent}}",
-      "target": "Ziel: {{percent}}, also {{amount}}",
-      "above": "{{amount}} über dem Ziel",
-      "below": "{{amount}} unter dem Ziel",
-      "ofTarget": "von einem Ziel von {{amount}}",
       "excessHint": "{{amount}} liegen über dem Ziel und können angelegt werden.",
       "dailyCash": "{{amount}} auf deinen Girokonten, zusätzlich zur Rücklage.",
-      "allocationHint": "Deine Anlagen ohne Rücklage und Girokonten, verglichen mit deinen Zielen."
+      "allocationHint": "Deine Anlagen ohne Rücklage und Girokonten, verglichen mit deinen Zielen.",
+      "scoreLabel": "Bewertung",
+      "targetLabel": "Ziel",
+      "dailyCashLabel": "Girokonten",
+      "aboveTarget": "{{amount}} über dem Ziel von {{percent}}",
+      "belowTarget": "{{amount}} unter dem Ziel von {{percent}}"
     }
   },
   "accountTypes": {
@@ -1263,17 +1265,17 @@
         "late": "Im Rückstand",
         "reached": "Erreicht"
       },
-      "remaining": "Noch {{amount}} bis {{month}}, also {{monthly}} pro Monat.",
-      "remainingNoDeadline": "Noch {{amount}} bis zum Ziel.",
+      "remainingNoDeadline": "Noch zurückzulegen",
       "overdue": "Die Frist im {{month}} ist verstrichen: Es fehlen noch {{amount}}.",
       "reached": "Ziel erreicht.",
       "reachedOver": "Ziel um {{amount}} übertroffen.",
-      "pace": "Du legst im Schnitt {{amount}} pro Monat zurück.",
-      "paceNone": "In den letzten drei Monaten kam nichts hinzu.",
+      "pace": "Im Schnitt pro Monat eingezahlt",
+      "paceNone": "Nichts in 3 Monaten",
       "perMonth": "pro Monat",
       "onAccount": "Auf {{account}}, heute {{amount}} wert.",
       "scheduleUntil": "Monat {{current}} von {{total}}, bis {{month}}.",
-      "untilMonth": "Bis {{month}}."
+      "untilMonth": "Bis {{month}}.",
+      "monthlyUntil": "Pro Monat bis {{month}}"
     },
     "form": {
       "name": "Name des Ziels",
@@ -1519,12 +1521,16 @@
       "disconnectConfirm": "Gespeicherte Interactive-Brokers-Verbindung entfernen?",
       "connected": "Verbunden",
       "statusError": "Letzte Synchronisierung fehlgeschlagen",
+      "statusTokenRefused": "Token abgelehnt",
+      "replaceTokenHint": "Interactive Brokers hat das gespeicherte Flex-Token abgelehnt: Es ist möglicherweise abgelaufen, wurde widerrufen oder falsch eingefügt. Prüfen Sie es oder erzeugen Sie im Client Portal (Flex Web Service Configuration) ein neues und fügen Sie es hier mit der Flex-Query-ID ein, um die Synchronisierung fortzusetzen.",
+      "replaceToken": "Token ersetzen",
       "lastSync": "Letzte Sync",
       "neverSynced": "Nie synchronisiert",
       "syncedToast": "Interactive Brokers synchronisiert: {{count}} Konto/Konten",
       "errors": {
         "connectFailed": "Verbindung konnte nicht gespeichert werden. Prüfen Sie Token und Abfrage-ID.",
         "syncFailed": "Interactive-Brokers-Synchronisierung fehlgeschlagen. Prüfen Sie Ihr Token oder versuchen Sie es erneut.",
+        "tokenRefused": "Interactive Brokers hat das Flex-Token abgelehnt: Es ist möglicherweise abgelaufen, wurde widerrufen oder falsch eingefügt. Prüfen Sie es oder erzeugen Sie im Client Portal ein neues und fügen Sie es in diesem Tab ein.",
         "disconnectFailed": "Verbindung konnte nicht entfernt werden. Bitte versuchen Sie es erneut."
       },
       "guide": {
@@ -3913,7 +3919,8 @@
       "none": "Noch keine Rückzahlung",
       "emptySince": "Keine Rückzahlung im Zeitraum · zuletzt im {{month}}",
       "error": "Die Rückzahlungen konnten nicht gelesen werden.",
-      "interestSince": "Zinsen seit {{month}}"
+      "interestSince": "Zinsen seit {{month}}",
+      "partial": "unvollständig: ein Betrag fehlt"
     }
   },
   "property": {
@@ -3993,7 +4000,7 @@
       "title": "Bewertung",
       "refresh": "Neu schätzen",
       "estimate": "Schätzung",
-      "range": "Spanne:",
+      "rangeLabel": "Spanne",
       "pricePerSqm": "Preis pro m²",
       "sampleSize": "Transaktionen",
       "sourceYear": "Datenjahr",
@@ -4004,10 +4011,11 @@
       "manualMode": "Manuelle Bewertung",
       "manualNotApplied": "Manueller Modus ist aktiv: Diese Schätzung hat den Wert nicht verändert.",
       "error": "Die Schätzung ist fehlgeschlagen",
-      "confidence": {
-        "HIGH": "Hohe Zuverlässigkeit",
-        "MEDIUM": "Mittlere Zuverlässigkeit",
-        "LOW": "Geringe Zuverlässigkeit"
+      "confidenceLabel": "Zuverlässigkeit",
+      "confidenceLevel": {
+        "HIGH": "Hoch",
+        "MEDIUM": "Mittel",
+        "LOW": "Gering"
       },
       "scaleValue": {
         "communes": "Gemeinde",
@@ -4023,7 +4031,7 @@
         "NO_COMPARABLE_DATA": "Keine vergleichbaren Transaktionen in dieser Gemeinde.",
         "PROVIDER_UNAVAILABLE": "Der Datendienst ist vorübergehend nicht erreichbar. Der bisherige Wert bleibt erhalten."
       },
-      "lastValued": "Zuletzt geschätzt am {{date}}",
+      "lastValuedLabel": "Letzte Schätzung",
       "applied": "Der Wert der Immobilie wurde aktualisiert.",
       "never": "Noch nicht geschätzt",
       "estimateNow": "Schätzen"
@@ -4292,17 +4300,15 @@
       "titlePast": "Am Zyklusende übrig",
       "helpLabel": "So wird dieser Betrag berechnet",
       "help": "Deine Einnahmen im Zyklus, abzüglich deiner Ausgaben, des Geldes, das du gespart hast, und des Geldes, das auf Konten ging, die Picsou nicht sieht, zuzüglich der wiederkehrenden Zahlungen, die bis zum Zyklusende erwartet werden. Überweisungen zwischen deinen Girokonten zählen nicht mit.",
-      "leftBy": "So viel bleibt dir am {{date}}, wenn die bekannten Zahlungen erledigt sind.",
-      "shortBy": "So viel fehlt dir am {{date}}, wenn die bekannten Zahlungen erledigt sind.",
-      "wasLeft": "So viel blieb dir am Ende des Zyklus, am {{date}}.",
-      "wasShort": "So viel fehlte dir am Ende des Zyklus, am {{date}}.",
       "income": "Eingegangen",
       "expense": "Ausgegeben",
       "saved": "Zurückgelegt",
       "withdrawn": "Aus Ersparnissen entnommen",
       "sentOut": "An andere Konten gesendet",
       "receivedIn": "Von anderen Konten erhalten",
-      "upcoming": "Anstehende Zahlungen"
+      "upcoming": "Anstehende Zahlungen",
+      "atDate": "Am {{date}}",
+      "cycleEnd": "Am Ende des Zyklus, am {{date}}"
     },
     "overview": {
       "envelopes": "Envelopes",
@@ -4313,16 +4319,17 @@
       "staysInEnvelope": "Bleibt im Mantel",
       "envelopesError": "Die Umschläge konnten nicht geladen werden.",
       "noEnvelopes": "Noch keine Umschläge. Ein Umschlag legt eine Ausgabengrenze für eine Kategorie fest.",
-      "envelopesSpent": "{{spent}} von {{limit}} in diesem Zyklus ausgegeben.",
       "allEnvelopes": "Alle ansehen",
       "dues": "Anstehend",
       "duesUntil": "Bis {{date}}",
       "noDues": "Keine bekannten Zahlungen bis {{date}}.",
       "moreDues_one": "Und {{count}} weitere vor Zyklusende.",
       "moreDues_other": "Und {{count}} weitere vor Zyklusende.",
-      "dividendsAhead": "{{amount}} Kapitalerträge bis {{date}} erwartet",
       "dividendsHelpLabel": "Über Kapitalerträge",
-      "dividendsHelp": "Geschätzte Dividenden und SCPI-Ausschüttungen, vor Steuern. Sie gehen oft auf ein Depot und zählen nicht zum frei verfügbaren Betrag. Die Einzelheiten stehen auf der Seite jedes Kontos."
+      "dividendsHelp": "Geschätzte Dividenden und SCPI-Ausschüttungen, vor Steuern. Sie gehen oft auf ein Depot und zählen nicht zum frei verfügbaren Betrag. Die Einzelheiten stehen auf der Seite jedes Kontos.",
+      "spentThisCycle": "In diesem Zyklus ausgegeben",
+      "ofLimit": "von {{limit}} geplant",
+      "dividendsLabel": "Erwartete Kapitalerträge"
     },
     "cashflow": {
       "income": "Einnahmen",
@@ -4413,7 +4420,6 @@
       "series": "Deine wiederkehrenden Zahlungen",
       "expenses": "Ausgaben",
       "income": "Einnahmen",
-      "perMonth": "pro Monat",
       "detect": "In den Buchungen suchen",
       "detectDone": "Suche abgeschlossen",
       "toConfirm": "Zu bestätigen",
@@ -4428,8 +4434,6 @@
       "ignoredCount_other": "{{count}} ignorierte Zahlungen",
       "ignoredHint": "Picsou verfolgt sie nicht und schlägt sie nicht mehr vor.",
       "upcoming": "Nächste Fälligkeiten",
-      "upcomingHint_one": "{{count}} Fälligkeit bis {{date}}, insgesamt {{amount}}",
-      "upcomingHint_other": "{{count}} Fälligkeiten bis {{date}}, insgesamt {{amount}}",
       "noUpcoming": "Bis {{date}} ist nichts fällig",
       "noSeries": "Noch keine wiederkehrenden Zahlungen",
       "noSeriesHint": "Picsou erkennt sie nach jeder Synchronisierung in deinen Buchungen. Du kannst auch selbst eine hinzufügen.",
@@ -4448,8 +4452,6 @@
       "noCategory": "Keine Kategorie",
       "variable": "Variabler Betrag",
       "amountRange": "Zwischen {{min}} und {{max}}",
-      "expectedOn": "Erwartet am {{date}}",
-      "lastSeenOn": "Zuletzt am {{date}}",
       "priceStep": "Von {{from}} auf {{to}} am {{date}}",
       "runtime": {
         "stale": "Inaktiv",
@@ -4462,7 +4464,20 @@
       },
       "deleteTitle": "Wiederkehrende Zahlung löschen",
       "deleteDescription": "„{{name}}“ löschen? Deine Buchungen bleiben unverändert.",
-      "deleteDetectedHint": "Taucht sie wieder in deinen Buchungen auf, schlägt Picsou sie erneut vor. Um sie nicht mehr zu sehen, ignoriere sie stattdessen."
+      "deleteDetectedHint": "Taucht sie wieder in deinen Buchungen auf, schlägt Picsou sie erneut vor. Um sie nicht mehr zu sehen, ignoriere sie stattdessen.",
+      "expensesPerMonth": "Ausgaben pro Monat",
+      "incomePerMonth": "Einnahmen pro Monat",
+      "lateSince": "Überfällig seit {{date}}",
+      "staleSince": "Seit {{date}} nicht mehr gesehen",
+      "aboutSeries": "Zu {{name}}",
+      "upcomingTotal": "Summe bis {{date}}",
+      "per": {
+        "WEEKLY": "pro Woche",
+        "BIWEEKLY": "alle 2 Wochen",
+        "QUARTERLY": "pro Quartal",
+        "YEARLY": "pro Jahr"
+      },
+      "aboutIgnored": "Zu ignorierten Zahlungen"
     },
     "categorize": {
       "recategorize": "Re-categorize",

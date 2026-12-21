@@ -8,6 +8,7 @@ import { Heading } from '@astryxdesign/core/Heading'
 import { ProgressBar } from '@astryxdesign/core/ProgressBar'
 import { StatusDot } from '@astryxdesign/core/StatusDot'
 import { Text } from '@astryxdesign/core/Text'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { useMoney } from '@/hooks/use-money'
 import { formatLocalDate, formatPercent } from '@/lib/utils'
 import { savingsGoalState, type PlanStatus, type SavingsGoalState } from './plan-math'
@@ -41,9 +42,11 @@ export function GoalStateLabel({ state }: { state: SavingsGoalState }) {
 
 /**
  * A savings target's figures, on its card and at the head of its page: what is there, out of
- * what, and in words what is left to put aside each month until when, beside what actually goes
- * in. The old card showed the amount to the cent and a bar, and left the member to work out
- * whether they were keeping up.
+ * what, then what to put aside each month until when, beside what actually goes in. The old card
+ * showed the amount to the cent and a bar, and left the member to work out whether they were
+ * keeping up; the next one said it in two sentences. The two monthly figures are now rows of a
+ * table, one under the other, so they compare at a glance. A goal reached or overdue keeps its
+ * sentence: it is news, not a figure.
  */
 export function SavingsGoalSummary({ goal, today }: { goal: GoalProgress; today: string }) {
   const { t } = useTranslation()
@@ -64,22 +67,19 @@ export function SavingsGoalSummary({ goal, today }: { goal: GoalProgress; today:
         : t('goals.card.reached')
       : overdue && goal.deadline
         ? t('goals.card.overdue', { month: month(goal.deadline), amount: whole(remaining) })
-        : goal.deadline && goal.monthlyNeeded != null
-          ? t('goals.card.remaining', {
-              amount: whole(remaining),
-              month: month(goal.deadline),
-              monthly: whole(goal.monthlyNeeded),
-            })
-          : t('goals.card.remainingNoDeadline', { amount: whole(remaining) })
+        : null
+  // What is asked a month until the deadline; without one, the amount still missing. The amount
+  // missing by the deadline is left out there: it is the two figures above, one taken from the
+  // other.
+  const asked = sentence
+    ? null
+    : goal.deadline && goal.monthlyNeeded != null
+      ? { id: 'monthly', label: t('goals.card.monthlyUntil', { month: month(goal.deadline) }), value: whole(goal.monthlyNeeded) }
+      : { id: 'remaining', label: t('goals.card.remainingNoDeadline'), value: whole(remaining) }
   // What actually goes in, beside what is asked: the two figures the member compares. Left out
   // once the target is reached, and while there is no history to average.
   const avg = goal.avgMonthlyContribution
-  const pace =
-    state === 'reached' || avg == null
-      ? null
-      : avg >= 1
-        ? t('goals.card.pace', { amount: whole(avg) })
-        : t('goals.card.paceNone')
+  const pace = state === 'reached' || avg == null ? null : avg >= 1 ? whole(avg) : t('goals.card.paceNone')
 
   return (
     <>
@@ -98,10 +98,13 @@ export function SavingsGoalSummary({ goal, today }: { goal: GoalProgress; today:
           value={Math.min(100, Math.max(0, percent))}
         />
       </div>
-      <div className="mt-3 flex flex-col gap-0.5">
-        <Text>{sentence}</Text>
-        {pace && <Text color="secondary">{pace}</Text>}
-      </div>
+      {sentence && <Text className="mt-3">{sentence}</Text>}
+      {(asked || pace) && (
+        <FactTable className="mt-3">
+          {asked && <FactRow id={asked.id} label={asked.label} value={asked.value} />}
+          {pace && <FactRow id="pace" label={t('goals.card.pace')} value={pace} />}
+        </FactTable>
+      )}
     </>
   )
 }
