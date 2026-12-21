@@ -57,6 +57,38 @@ async fn every_request_carries_the_trimmed_shared_key() {
 }
 
 #[tokio::test]
+async fn sidecar_calls_stop_at_redirects() {
+    // A redirect can change the method or replay the body. Neither is a sidecar response.
+    for (status, same_origin) in [(302, false), (307, false), (307, true)] {
+        let sidecar = MockServer::start().await;
+        let other = MockServer::start().await;
+        let target = if same_origin { &sidecar } else { &other };
+        Mock::given(method("POST"))
+            .and(path("/initiate"))
+            .and(header("X-Picsou-Sidecar-Key", "the-key"))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .insert_header("Location", format!("{}/next", target.uri())),
+            )
+            .expect(1)
+            .mount(&sidecar)
+            .await;
+        let app = picsou::testing::TestApp::builder()
+            .with_admin()
+            .env(URL, sidecar.uri())
+            .env("APP_SIDECAR_API_KEY", "the-key")
+            .spawn()
+            .await;
+
+        let response = initiate(&sidecar, &app).await;
+        assert!(other.received_requests().await.unwrap().is_empty());
+        assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+        assert_eq!(response.status, 422);
+        assert_eq!(response.json()["code"], "UPSTREAM_UNAVAILABLE");
+    }
+}
+
+#[tokio::test]
 async fn no_key_header_is_sent_when_none_is_configured() {
     let sidecar = answering(200, json!({ "processId": "p", "mfaRequired": true })).await;
     let app = app_with_sidecar(URL, &sidecar).await;
