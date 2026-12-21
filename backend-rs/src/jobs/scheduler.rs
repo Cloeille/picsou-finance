@@ -269,7 +269,8 @@ pub async fn refresh_dividend_history(state: &AppState) -> AppResult<usize> {
 }
 
 /// Synchronous/awaitable body of `refresh_dividend_history`: refreshes up to 40 non-crypto (or
-/// ISIN-identified) held tickers via `wealth::dividends::history::refresh_stale`.
+/// ISIN-identified) held tickers and price alias targets via
+/// `wealth::dividends::history::refresh_stale`.
 pub async fn refresh_dividend_history_pass(state: &AppState) -> AppResult<usize> {
     let held = holdings::distinct_tickers(&state.db, None).await?;
     if held.is_empty() {
@@ -291,6 +292,9 @@ pub async fn refresh_dividend_history_pass(state: &AppState) -> AppResult<usize>
     };
 
     let mut tickers: BTreeSet<String> = BTreeSet::new();
+    // The instruments price aliases follow (#1034): a line without a history of its own is
+    // forecast with its target's, which nobody may hold directly.
+    tickers.extend(crate::accounts::price_alias::all_targets(&state.db).await?);
     for ticker in held {
         if ticker.trim().is_empty() {
             continue;

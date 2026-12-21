@@ -579,3 +579,151 @@ async fn global_upcoming_dividends_exclude_hidden_accounts_and_child_pockets() {
         .collect();
     assert_eq!(received_tickers, vec!["VIS.PA"]);
 }
+
+const LOYALTY: &str = "FR0014010OO5";
+const ORDINARY: &str = "FR0000120073";
+
+impl Fixture {
+    /// The admin's line `ticker` follows `target`'s price (#1034).
+    async fn follows(&self, ticker: &str, target: &str) {
+        picsou::db::query(
+            "INSERT INTO price_alias (member_id, ticker, target, created_at, updated_at) \
+             VALUES ($1, $2, $3, now(), now())",
+        )
+        .bind(self.member)
+        .bind(ticker)
+        .bind(target)
+        .execute(&self.app.state.db)
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_line_without_a_history_is_forecast_with_the_dividend_of_the_instrument_it_follows() {
+    let f = Fixture::new().await;
+    let pea = f.cto("PEA", None).await;
+    f.holding(pea, LOYALTY, "Air Liquide prime", "10").await;
+    f.holding(pea, "OWN.PA", "Own payer", "2").await;
+    f.follows(LOYALTY, ORDINARY).await;
+    // A line with a history of its own keeps it, whatever it follows.
+    f.follows("OWN.PA", ORDINARY).await;
+    let annual = [
+        ("2024-05-15", "2.92", None, false),
+        ("2025-05-14", "3.30", None, false),
+    ];
+    f.source(ORDINARY, &annual).await;
+    f.source(
+        "OWN.PA",
+        &[
+            ("2024-06-03", "1.00", None, false),
+            ("2025-06-02", "1.10", None, false),
+        ],
+    )
+    .await;
+
+    let lines = f.upcoming("?horizonDays=200").await;
+    let summary: Vec<(String, String, rust_decimal::Decimal)> = lines
+        .iter()
+        .map(|l| {
+            (
+                l["ticker"].as_str().unwrap().to_owned(),
+                l["expectedDate"].as_str().unwrap().to_owned(),
+                d(&l["amountEur"].to_string()),
+            )
+        })
+        .collect();
+    // One to one: the followed dividend per share times the line's own quantity.
+    assert_eq!(
+        summary,
+        [
+            (LOYALTY.to_owned(), "2026-05-14".to_owned(), d("33")),
+            ("OWN.PA".to_owned(), "2026-06-02".to_owned(), d("2.2")),
+        ]
+    );
+    assert_eq!(
+        lines[0]["id"],
+        format!("HOLDING:{pea}:{LOYALTY}:2026-05-14")
+    );
+    assert_eq!(
+        lines[0]["quantity"].to_string().parse::<f64>().unwrap(),
+        10.0
+    );
+}
+
+#[tokio::test]
+async fn the_history_pass_covers_alias_targets_and_asks_yahoo_for_an_isins_symbol() {
+    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .and(body_string_contains(ORDINARY))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"[{"data":[{"ticker":"AI","exchCode":"FP","name":"AIR LIQUIDE SA"}]}]"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    // A held ISIN nothing follows is asked as before, under the ISIN, never resolved.
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .and(body_string_contains(LOYALTY))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/AI.PA"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"chart":{"result":[{"meta":{"currency":"EUR","regularMarketPrice":180.0},
+               "events":{"dividends":{"1":{"amount":3.3,"date":1747180800}}}}]}}"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", server.uri())
+        .env("OPENFIGI_BASE_URL", server.uri())
+        .env("NASDAQ_BASE_URL", server.uri())
+        .spawn()
+        .await;
+    let admin = app.login_admin().await;
+    let f = Fixture {
+        member: picsou::db::query_scalar("SELECT member_id FROM app_user WHERE username = 'admin'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap(),
+        app,
+        admin,
+    };
+    let pea = f.cto("PEA", None).await;
+    f.holding(pea, LOYALTY, "Air Liquide prime", "10").await;
+    f.follows(LOYALTY, ORDINARY).await;
+
+    picsou::jobs::scheduler::refresh_dividend_history_pass(&f.app.state)
+        .await
+        .unwrap();
+
+    // Kept under the ISIN the line follows; Yahoo knows no chart under the held ISIN.
+    let rows: Vec<(String, String, Option<String>)> = picsou::db::query_as(
+        "SELECT s.ticker, s.status, e.amount_eur::text FROM dividend_source s \
+         LEFT JOIN dividend_event e ON e.source_id = s.id ORDER BY s.ticker",
+    )
+    .fetch_all(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (
+                ORDINARY.to_owned(),
+                "OK".to_owned(),
+                Some("3.30000000".to_owned())
+            ),
+            (LOYALTY.to_owned(), "FAILED".to_owned(), None),
+        ]
+    );
+}

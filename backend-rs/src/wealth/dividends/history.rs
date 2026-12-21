@@ -12,7 +12,9 @@ use crate::AppState;
 use crate::db::{AsDbHandle, DbFromRow, DbHandle};
 use crate::error::AppResult;
 use crate::ledger::decimal::{HALF_UP, set_scale};
+use crate::ledger::instrument::is_isin;
 use crate::ledger::providers;
+use crate::market::openfigi::is_tr_crypto_isin;
 use crate::market::{metals, nasdaq};
 
 /// A source refreshed less than this ago is fresh.
@@ -40,6 +42,8 @@ enum NasdaqFetch {
 /// What the providers said about one ticker, every one of them already asked: writing it takes
 /// no further request.
 enum Fetched {
+    /// The Yahoo cooldown stopped the lookup before anything was answered: nothing is recorded.
+    NotAsked,
     Failed(String),
     Ok {
         currency: Option<String>,
@@ -103,6 +107,11 @@ pub async fn refresh_stale(state: &AppState, tickers: &[String], limit: usize) -
     });
     due.truncate(limit);
 
+    // The instruments price aliases follow (#1034): an ISIN among them is asked under its symbol.
+    let followed: HashSet<String> = crate::accounts::price_alias::all_targets(&state.db)
+        .await?
+        .into_iter()
+        .collect();
     let mut refreshed = 0;
     for (attempt, ticker) in due.iter().enumerate() {
         if cooldown.active() {
@@ -114,7 +123,11 @@ pub async fn refresh_stale(state: &AppState, tickers: &[String], limit: usize) -
         }
         // One date for what is merged and what is written, whatever the fetch takes.
         let today = state.clock.today();
-        let fetched = fetch(state, ticker, today).await;
+        let fetched = fetch(state, ticker, followed.contains(ticker), today).await;
+        if matches!(fetched, Fetched::NotAsked) {
+            tracing::info!("Stopping dividend history pass: Yahoo cooldown armed mid-pass");
+            break;
+        }
         let mut tx = state.db.begin().await?;
         match persist(&mut tx.as_handle(), state, ticker, fetched, today).await {
             Ok(ok) => {
@@ -161,7 +174,27 @@ async fn fetch_nasdaq(state: &AppState, ticker: &str) -> NasdaqFetch {
     }
 }
 
-async fn fetch(state: &AppState, ticker: &str, today: NaiveDate) -> Fetched {
+async fn fetch(state: &AppState, ticker: &str, followed: bool, today: NaiveDate) -> Fetched {
+    // Yahoo charts symbols, never ISINs: an ISIN a price alias follows (#1034) is asked under the
+    // symbol that quotes it, its history kept under the ISIN. The symbol is verified on Yahoo, so
+    // a cooldown, before or during it, records nothing.
+    let symbol = if followed && is_isin(ticker) && !is_tr_crypto_isin(ticker) {
+        let cooldown = state.market.cooldown();
+        if cooldown.active() {
+            return Fetched::NotAsked;
+        }
+        let resolved = state.market.openfigi().resolve_fresh(ticker).await.ticker;
+        if resolved.eq_ignore_ascii_case(ticker) {
+            if cooldown.active() {
+                return Fetched::NotAsked;
+            }
+            return Fetched::Failed("no quoted symbol for the ISIN".to_owned());
+        }
+        resolved
+    } else {
+        ticker.to_owned()
+    };
+    let ticker = symbol.as_str();
     let history = match state.market.yahoo().fetch_dividend_history(ticker).await {
         Ok(history) => history,
         Err(e) => return Fetched::Failed(e.to_string()),
@@ -230,6 +263,7 @@ async fn persist(
     .fetch_one(&mut *conn)
     .await?;
     let (currency, had_history, incoming, keep_future_declared) = match fetched {
+        Fetched::NotAsked => return Ok(false),
         Fetched::Failed(message) => {
             let message: String = message.chars().take(200).collect();
             tracing::warn!("Dividend history lookup failed for {ticker}: {message}");

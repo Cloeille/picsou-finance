@@ -2,6 +2,7 @@
 //! dividend history (declared events, then the cadence projected forward) and each SCPI's
 //! declared distribution.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, Days, Months, NaiveDate};
@@ -15,7 +16,7 @@ use crate::error::AppResult;
 use crate::ledger::access;
 use crate::ledger::decimal::{HALF_UP, divide};
 use crate::ledger::holdings;
-use crate::ledger::model::{Account, AccountType};
+use crate::ledger::model::{Account, AccountHolding, AccountType};
 
 pub const MIN_HORIZON_DAYS: i32 = 1;
 pub const MAX_HORIZON_DAYS: i32 = 366;
@@ -165,13 +166,34 @@ async fn holding_lines(
     if held.is_empty() {
         return Ok(Vec::new());
     }
-    let tickers: Vec<String> = held.iter().map(|h| h.ticker.clone()).collect();
+    // A line that follows another instrument's price (#1034) is paid that instrument's dividend
+    // per share when it has no history of its own: one hop, one to one, the owner's alias.
+    let mut aliases: HashMap<i64, HashMap<String, String>> = HashMap::new();
+    for account in investment.values() {
+        if let Entry::Vacant(slot) = aliases.entry(account.member_id) {
+            slot.insert(
+                crate::accounts::price_alias::aliases_of(&mut *conn, account.member_id).await?,
+            );
+        }
+    }
+    let followed_by = |holding: &AccountHolding| {
+        investment
+            .get(&holding.account_id)
+            .and_then(|a| aliases.get(&a.member_id))
+            .and_then(|owned| owned.get(&holding.ticker.to_uppercase()))
+    };
+    let mut tickers: Vec<String> = held.iter().map(|h| h.ticker.clone()).collect();
+    tickers.extend(held.iter().filter_map(&followed_by).cloned());
     let by_ticker = sources_by_ticker_on(&mut *conn, &tickers).await?;
     let cash_dates = dividend_cash_dates(&mut conn.as_handle(), lag_accounts, today).await?;
 
     let mut lines = Vec::new();
     for holding in &held {
-        let Some(source) = by_ticker.get(&holding.ticker.to_uppercase()) else {
+        let own = by_ticker
+            .get(&holding.ticker.to_uppercase())
+            .filter(|s| !s.events.is_empty());
+        let Some(source) = own.or_else(|| followed_by(holding).and_then(|t| by_ticker.get(t)))
+        else {
             continue;
         };
         let Some(account) = investment.get(&holding.account_id) else {
