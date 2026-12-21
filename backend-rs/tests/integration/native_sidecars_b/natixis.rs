@@ -2548,7 +2548,9 @@ impl<'a> MakeWriter<'a> for CaptureWriter {
 #[tokio::test]
 async fn log_hygiene_never_logs_sensitive_values() {
     let writer = CaptureWriter::default();
+    // Timestamp digits can match the synthetic values checked below.
     let subscriber = tracing_subscriber::fmt()
+        .without_time()
         .with_max_level(tracing::Level::DEBUG)
         .with_ansi(false)
         .with_writer(writer.clone())
@@ -2631,7 +2633,9 @@ async fn login_step_rejections_log_sanitized_error_codes() {
     let secret_msg = "upstream-message-must-not-be-logged";
 
     let writer = CaptureWriter::default();
+    // Timestamp digits can match the synthetic values checked below.
     let subscriber = tracing_subscriber::fmt()
+        .without_time()
         .with_max_level(tracing::Level::WARN)
         .with_ansi(false)
         .with_writer(writer.clone())
