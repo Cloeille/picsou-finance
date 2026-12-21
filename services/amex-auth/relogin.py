@@ -13,14 +13,18 @@ import asyncio
 import logging
 import time
 from typing import Any, Awaitable, Callable
+from urllib.parse import urlsplit
 
 import rfb
+from display import login_url
 
 log = logging.getLogger("amex-auth")
 
 USER_FIELD_ID = "eliloUserID"
 PASSWORD_FIELD_ID = "eliloPassword"
-CONTINUE_BUTTON = "Continue"
+# The profile asks for French pages (firefox_profile.py), an English one can still show up.
+CONTINUE_BUTTONS = frozenset({"Continue", "Continuer"})
+AMEX_DOMAIN = "americanexpress.com"
 CODE_CHANNEL_PREFIX = "channel_"
 CODE_AUTOCOMPLETE = "one-time-code"
 CODE_URL_MARKER = "two-step-verification"
@@ -62,9 +66,25 @@ def find_form(snapshot: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str
 
 def find_continue(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     for element in _elements(snapshot):
-        if element.get("role") == "push button" and element.get("name") == CONTINUE_BUTTON and element.get("w", 0) > 0:
+        if element.get("role") == "push button" and element.get("name") in CONTINUE_BUTTONS and element.get("w", 0) > 0:
             return element
     return None
+
+
+def is_amex_page(snapshot: dict[str, Any]) -> bool:
+    """The page is AMEX's own over https, or the file: fixture `display.login_url()` points at.
+
+    Fields carrying AMEX's ids on any other page never get the credentials.
+    """
+    url = snapshot.get("url") or ""
+    if url.startswith("file:"):
+        return url == login_url()
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and (host == AMEX_DOMAIN or host.endswith("." + AMEX_DOMAIN))
 
 
 def is_code_page(snapshot: dict[str, Any]) -> bool:
@@ -102,7 +122,10 @@ async def _wait_for_form(
         snapshot = await scan(display)
         user, password = find_form(snapshot)
         if user is not None and password is not None:
-            return user, password, snapshot
+            if is_amex_page(snapshot):
+                return user, password, snapshot
+            # Never the URL itself: only that the form showed up somewhere else.
+            log.info("AMEX relogin found the login form off the AMEX site, not typing")
         modal = find_continue(snapshot)
         if modal is not None:
             await click(modal)
@@ -121,6 +144,7 @@ async def run(
     """
     login, password = credentials
     credentials.clear()
+    submitted = False
     try:
         client = await connect(display.socket_path)
         try:
@@ -142,6 +166,8 @@ async def run(
             await asyncio.sleep(FOCUS_SETTLE_SECONDS)
             await client.select_all()
             await client.type_text(password)
+            # From the Enter key on, AMEX may have counted a login attempt.
+            submitted = True
             await client.key_tap(rfb.KEY_ENTER)
         finally:
             # Dropped before any waiting: nothing below needs them.
@@ -151,14 +177,23 @@ async def run(
         await _watch_outcome(display, alive, end, scan, baseline)
     except asyncio.CancelledError:
         raise
-    except (OSError, EOFError, asyncio.TimeoutError) as exc:
+    except (OSError, EOFError, asyncio.TimeoutError, rfb.RfbError) as exc:
         log.warning("AMEX relogin could not drive the browser error_type=%s", type(exc).__name__)
         if alive():
-            await end("FAILED", UPSTREAM_UNAVAILABLE)
+            await end("FAILED", _failure(submitted, UPSTREAM_UNAVAILABLE))
     except Exception as exc:
         log.error("AMEX relogin failed error_type=%s", type(exc).__name__)
         if alive():
-            await end("FAILED", INTERNAL_ERROR)
+            await end("FAILED", _failure(submitted, INTERNAL_ERROR))
+
+
+def _failure(submitted: bool, code: str) -> str:
+    """Before the login was submitted a failure may pass, and the backend retries on a later run.
+
+    After it, an outcome nobody recognised ends SESSION_EXPIRED: the backend then waits for a
+    manual login instead of submitting a possibly wrong password again (AMEX locks the account).
+    """
+    return SESSION_EXPIRED if submitted else code
 
 
 async def _watch_outcome(
@@ -168,7 +203,8 @@ async def _watch_outcome(
     rejected = 0
     while alive():
         if _clock() >= deadline:
-            await end("FAILED", UPSTREAM_UNAVAILABLE)
+            # Submitted, yet neither the dashboard, a code page nor a rejection: see _failure.
+            await end("FAILED", SESSION_EXPIRED)
             return
         await asyncio.sleep(SCAN_POLL_SECONDS)
         if not alive():

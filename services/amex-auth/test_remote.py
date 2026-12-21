@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 from fastapi.testclient import TestClient
@@ -801,6 +801,11 @@ class WebSocketTest(unittest.TestCase):
 
     def test_a_finished_attempt_closes_with_1008(self):
         remote.attempts.items[self.process_id].status = remote.CANCELLED
+        self.assert_closed_1008(f"/remote/view/{self.process_id}", {KEY_HEADER: KEY})
+
+    def test_a_relogin_attempt_is_never_shown(self):
+        attempt = remote.attempts.items[self.process_id]
+        attempt.filler = Mock()  # a typist is running
         self.assert_closed_1008(f"/remote/view/{self.process_id}", {KEY_HEADER: KEY})
 
     def test_bytes_flow_both_ways_with_the_binary_subprotocol(self):

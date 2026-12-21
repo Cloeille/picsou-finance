@@ -31,7 +31,7 @@ def field(element_id, x=100, y=100, role="entry", **extra):
             "x": x, "y": y, "w": 200, "h": 30, "text_len": 0, **extra}
 
 
-def snapshot(*elements, url=None):
+def snapshot(*elements, url=display.LOGIN_URL):
     return {"elements": list(elements), "url": url, "titles": []}
 
 
@@ -199,12 +199,36 @@ class FillerTest(RunTestCase):
         self.assertIn(("close",), self.log)
 
     async def test_continue_modal_is_clicked_before_the_form_is_filled(self):
-        modal = snapshot(field("", 7, 8, role="push button", name="Continue"))
-        await self.drive(Script(modal, FORM, FORM))
-        clicks = [e for e in self.log if e[0] == "click"]
-        self.assertEqual(clicks[0], ("click", 7, 8))
-        self.assertEqual(clicks[1], ("click", 10, 20))
-        self.assertLess(self.log.index(("click", 7, 8)), self.log.index(("type", LOGIN)))
+        for name in ("Continue", "Continuer"):
+            with self.subTest(name):
+                self.log.clear()
+                self.live = True
+                modal = snapshot(field("", 7, 8, role="push button", name=name))
+                await self.drive(Script(modal, FORM, FORM))
+                clicks = [e for e in self.log if e[0] == "click"]
+                self.assertEqual(clicks[0], ("click", 7, 8))
+                self.assertEqual(clicks[1], ("click", 10, 20))
+                self.assertLess(self.log.index(("click", 7, 8)), self.log.index(("type", LOGIN)))
+
+    async def test_a_form_on_another_page_gets_nothing(self):
+        for url in (
+            None, "https://evil.example/fr-fr/account/login/", "http://www.americanexpress.com/fr-fr/account/login/",
+            "https://www.americanexpress.com.evil.example/login", "https://evilamericanexpress.com/login",
+            "file:///tmp/fake-login.html",
+        ):
+            with self.subTest(url=url):
+                self.log.clear()
+                self.ended.clear()
+                self.live = True
+                await self.drive(Script(snapshot(*FORM["elements"], url=url)))
+                self.assertEqual(self.ended, [("FAILED", "UPSTREAM_UNAVAILABLE")])
+                self.assertFalse([e for e in self.log if e[0] in ("click", "type", "tap")])
+
+    async def test_the_file_fixture_login_url_points_at_is_filled(self):
+        fixture = "file:///spike/login.html"
+        with patch.dict(os.environ, {"AMEX_LOGIN_URL": fixture}):
+            await self.drive(Script(snapshot(*FORM["elements"], url=fixture)))
+        self.assertIn(("type", PASSWORD), self.log)
 
     async def test_hidden_fields_do_not_count(self):
         hidden = snapshot(field("eliloUserID", w=0), field("eliloPassword", w=0, role="password text"))
@@ -227,16 +251,16 @@ class OutcomeTest(RunTestCase):
     async def test_an_alert_already_there_before_typing_is_not_a_rejection(self):
         banner = snapshot(*FORM["elements"], ALERT)
         await self.drive(Script(banner))
-        self.assertEqual(self.ended, [("FAILED", "UPSTREAM_UNAVAILABLE")])
+        self.assertEqual(self.ended, [("FAILED", "SESSION_EXPIRED")])
 
     async def test_a_single_transient_alert_is_not_a_rejection(self):
         with_alert = snapshot(*FORM["elements"], ALERT)
         await self.drive(Script(FORM, FORM, with_alert, FORM))
-        self.assertEqual(self.ended, [("FAILED", "UPSTREAM_UNAVAILABLE")])
+        self.assertEqual(self.ended, [("FAILED", "SESSION_EXPIRED")])
 
     async def test_an_alert_without_the_form_is_not_a_rejection(self):
         await self.drive(Script(FORM, snapshot(ALERT)))
-        self.assertEqual(self.ended, [("FAILED", "UPSTREAM_UNAVAILABLE")])
+        self.assertEqual(self.ended, [("FAILED", "SESSION_EXPIRED")])
 
     async def test_code_pages_are_session_expired(self):
         pages = {
@@ -256,9 +280,23 @@ class OutcomeTest(RunTestCase):
         await self.drive(Script(FORM, page))
         self.assertEqual(self.ended, [("FAILED", "SESSION_EXPIRED")])
 
-    async def test_nothing_happening_is_upstream_unavailable(self):
+    async def test_no_outcome_after_submitting_waits_for_a_manual_login(self):
+        """Submitted, then nothing recognised: never UPSTREAM_UNAVAILABLE, which the backend would retry
+        with a password that may be wrong until AMEX locks the account."""
         await self.drive(Script(FORM))
-        self.assertEqual(self.ended, [("FAILED", "UPSTREAM_UNAVAILABLE")])
+        self.assertEqual(self.ended, [("FAILED", "SESSION_EXPIRED")])
+
+    async def test_a_vnc_failure_after_submitting_waits_for_a_manual_login(self):
+        class DropsOnEnter(FakeClient):
+            async def key_tap(self, symbol):
+                raise ConnectionResetError
+
+        async def connect(path):
+            return DropsOnEnter(self.log)
+
+        await relogin.run(type("D", (), {"socket_path": "/v"})(), lambda: self.live, self.end,
+                          Script(FORM), connect, [LOGIN, PASSWORD])
+        self.assertEqual(self.ended, [("FAILED", "SESSION_EXPIRED")])
 
     async def test_no_form_in_time_is_upstream_unavailable_and_types_nothing(self):
         await self.drive(Script(snapshot()))
@@ -276,6 +314,14 @@ class OutcomeTest(RunTestCase):
 
         await relogin.run(type("D", (), {"socket_path": "/v"})(), lambda: self.live, self.end,
                           Script(FORM), refuse, [LOGIN, PASSWORD])
+        self.assertEqual(self.ended, [("FAILED", "UPSTREAM_UNAVAILABLE")])
+
+    async def test_a_vnc_handshake_failure_is_upstream_unavailable(self):
+        async def bad_handshake(path):
+            raise rfb.RfbError("unsupported security type")
+
+        await relogin.run(type("D", (), {"socket_path": "/v"})(), lambda: self.live, self.end,
+                          Script(FORM), bad_handshake, [LOGIN, PASSWORD])
         self.assertEqual(self.ended, [("FAILED", "UPSTREAM_UNAVAILABLE")])
 
 
@@ -337,6 +383,25 @@ class AttemptReloginTest(AttemptTestCase):
         await attempt.stopping
         self.assertEqual(self.launcher.displays[0].stopped, 1)
         self.assertTrue(attempt.filler.done())
+
+    async def test_a_slow_session_read_on_the_dashboard_is_not_failed_by_the_typist(self):
+        """The outcome timeout runs out while the watcher still reads the session (FETCHING): DONE, not FAILED."""
+        read = self.attempts._session_state
+
+        async def slow_read(profile_dir):
+            await asyncio.sleep(0.5)
+            return await read(profile_dir)
+
+        self.attempts._session_state = slow_read
+        self.scan.snapshots = [FORM]
+        with patch.object(relogin, "OUTCOME_WAIT_SECONDS", 0.2):
+            attempt = await self.attempts.start("member-1", 1280, 900, (LOGIN, PASSWORD))
+            while ("tap", rfb.KEY_ENTER) not in self.typed:
+                await asyncio.sleep(0.01)
+            from test_remote import write_amex_cookie
+            write_amex_cookie(self.attempts.profile_dir("member-1"))
+            body = await self.until(attempt.process_id, {"DONE", "FAILED"})
+        self.assertEqual(body["status"], "DONE", body)
 
     async def test_a_rejection_fails_the_attempt_with_invalid_credentials(self):
         self.scan.snapshots = [FORM, snapshot(*FORM["elements"], ALERT)]
@@ -493,6 +558,47 @@ class A11yScanEnvTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen["PATH"], "/usr/bin")
 
 
+class A11yScanFailureTest(unittest.IsolatedAsyncioTestCase):
+    """A stuck reader is killed: on its timeout the scan is empty and the relogin goes on; on a cancel it is re-raised."""
+
+    killed = waited = False
+
+    def stuck(self):
+        test = self
+
+        class Process:
+            returncode = None
+
+            async def communicate(self):
+                await asyncio.sleep(10)
+
+            def kill(self):
+                test.killed = True
+
+            async def wait(self):
+                test.waited = True
+
+        async def fake_exec(*args, **kwargs):
+            return Process()
+
+        return patch("asyncio.create_subprocess_exec", fake_exec)
+
+    async def test_a_timeout_kills_the_reader_and_gives_an_empty_snapshot(self):
+        with self.stuck(), patch.object(a11y, "SCAN_TIMEOUT_SECONDS", 0.05):
+            snapshot = await a11y.scan(object())
+        self.assertEqual(snapshot, a11y.EMPTY)
+        self.assertTrue(self.killed and self.waited)
+
+    async def test_a_cancel_kills_the_reader_and_propagates(self):
+        with self.stuck():
+            task = asyncio.ensure_future(a11y.scan(object()))
+            await asyncio.sleep(0.05)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertTrue(self.killed and self.waited)
+
+
 class LoginUrlTest(unittest.TestCase):
     def test_default_is_the_real_login_page(self):
         with patch.dict(os.environ, {}, clear=False):
@@ -502,7 +608,10 @@ class LoginUrlTest(unittest.TestCase):
     def test_only_a_file_url_overrides_it(self):
         with patch.dict(os.environ, {"AMEX_LOGIN_URL": "file:///spike/page.html"}):
             self.assertEqual(display.login_url(), "file:///spike/page.html")
-        for value in ("https://evil.example/login", "http://x", "", "javascript:alert(1)", "https://[x"):
+        for value in (
+            "https://evil.example/login", "http://x", "", "javascript:alert(1)", "https://[x",
+            "file://evil.example/login.html", "file:relative.html", "file:///spike/page.html\n", "fi\tle:///x",
+        ):
             with self.subTest(value=value), patch.dict(os.environ, {"AMEX_LOGIN_URL": value}):
                 self.assertEqual(display.login_url(), display.LOGIN_URL)
 

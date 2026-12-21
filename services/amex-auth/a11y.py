@@ -20,6 +20,12 @@ SCAN_TIMEOUT_SECONDS = 20.0
 EMPTY: dict[str, Any] = {"elements": [], "url": None, "titles": []}
 
 
+async def _kill(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is None:
+        process.kill()
+        await process.wait()
+
+
 async def scan(display: Any) -> dict[str, Any]:
     """The display's accessibility snapshot; an empty one when the reader fails (AT-SPI not ready yet)."""
     # The allowlisted environment only: the sidecar's own holds APP_SIDECAR_API_KEY.
@@ -31,10 +37,13 @@ async def scan(display: Any) -> dict[str, Any]:
     )
     try:
         out, _ = await asyncio.wait_for(process.communicate(), SCAN_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        # A reader stuck once (AT-SPI busy while Firefox starts) is one empty scan, not a failed relogin.
+        await _kill(process)
+        log.info("AMEX relogin accessibility scan timed out")
+        return dict(EMPTY)
     except BaseException:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
+        await _kill(process)
         raise
     try:
         snapshot = json.loads(out)

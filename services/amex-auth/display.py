@@ -61,11 +61,15 @@ def login_url() -> str:
     override = os.environ.get(LOGIN_URL_ENV)
     if not override:
         return LOGIN_URL
+    # urlsplit drops tabs and newlines before parsing, while Firefox gets the raw value: refuse them.
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in override):
+        return LOGIN_URL
     try:
-        scheme = urlsplit(override).scheme
+        parts = urlsplit(override)
     except ValueError:
         return LOGIN_URL
-    return override if scheme == "file" else LOGIN_URL
+    local_file = parts.scheme == "file" and parts.netloc in ("", "localhost") and parts.path.startswith("/")
+    return override if local_file else LOGIN_URL
 
 
 def _claim_display_number() -> int:

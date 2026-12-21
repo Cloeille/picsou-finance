@@ -440,7 +440,12 @@ class Attempts:
         # A list the typist empties: this frame must not keep the password alive during the wait.
         held = [login, password]
         del login, password
-        await relogin.run(attempt.display, lambda: attempt.live, end, self.scan, self.connect, held)
+        # The typist's part ends once the watcher reaches the dashboard (FETCHING) or stops Firefox:
+        # a slow session read there must never let the outcome timeout fail a login that worked.
+        def typing() -> bool:
+            return attempt.status == WAITING_LOGIN and attempt.stopping is None
+
+        await relogin.run(attempt.display, typing, end, self.scan, self.connect, held)
 
     @staticmethod
     def _current_url(profile_dir: str, newer_than: float) -> str | None:
@@ -548,7 +553,9 @@ async def view(websocket: WebSocket, process_id: str) -> None:
         await websocket.close(code=WS_POLICY_VIOLATION)
         return
     attempt = attempts.items.get(process_id)
-    if attempt is None or not attempt.live or attempt.display is None or not attempt.display.alive():
+    # A relogin is never shown: the backend refuses it too, this holds even if that check slips.
+    if (attempt is None or not attempt.live or attempt.filler is not None
+            or attempt.display is None or not attempt.display.alive()):
         await websocket.close(code=WS_POLICY_VIOLATION)
         return
     try:
