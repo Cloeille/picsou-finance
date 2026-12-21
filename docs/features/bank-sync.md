@@ -395,7 +395,7 @@ list cannot replace the last complete one.
 
 #### Last successful import
 
-The 16 connectors with a job status share two timestamps. A job that commits
+The 17 connectors with a job status share two timestamps. A job that commits
 the accounts sets `lastSuccessfulSyncAt` in the same transaction. Queueing
 another job clears `lastSyncCompletedAt`, which records the end of that
 attempt whether it succeeds or fails. Renewing a token can change

@@ -51,6 +51,8 @@ const V19_BRICKS_SIDECAR_SESSION: &str = include_str!("migrations/V19__bricks_si
 const V20_CROWDFUNDING_LOAN: &str = include_str!("migrations/V20__crowdfunding_loan.sql");
 const V21_AMEX_STORED_CREDENTIALS: &str =
     include_str!("migrations/V21__amex_stored_credentials.sql");
+const V22_IBKR_CASH_HISTORY_BACKFILL: &str =
+    include_str!("migrations/V22__ibkr_cash_history_backfill.sql");
 const V23_SAXO_SIDECAR_SESSION: &str = include_str!("migrations/V23__saxo_sidecar_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
@@ -264,6 +266,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V21_AMEX_STORED_CREDENTIALS,
             checksum: sha256_checksum(V21_AMEX_STORED_CREDENTIALS),
             mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "22",
+            description: "ibkr cash history backfill",
+            sql: V22_IBKR_CASH_HISTORY_BACKFILL,
+            checksum: sha256_checksum(V22_IBKR_CASH_HISTORY_BACKFILL),
+            mode: MigrationMode::Transactional,
         },
         SqliteMigration {
             version: "23",
