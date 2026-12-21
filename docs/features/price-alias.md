@@ -115,4 +115,4 @@ sync day.
 - `frontend/src/features/accounts/api.test.ts` (the chart requests name the line),
   `frontend/src/components/shared/HoldingPriceAliasField.test.tsx`, `HoldingDetailSheet.test.tsx`
   (the panel sends its account, names the followed instrument under the curve in both modes,
-  and says nothing when the curve is the line's own or there is no curve).
+  and omits the period change when the two endpoints use different instruments).

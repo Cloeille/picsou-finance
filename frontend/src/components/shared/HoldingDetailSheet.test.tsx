@@ -215,6 +215,18 @@ describe('HoldingDetailSheet', () => {
     await waitFor(() => expect(priceHistory).toHaveBeenCalledWith('AAPL', 12, { accountId: 1, ticker: 'AAPL' }))
   })
 
+  it('keeps the curve but skips a period change between two different price sources', async () => {
+    priceHistory.mockResolvedValue([
+      { date: recentDate(2), priceEur: 180, followed: 'FR0000120073' },
+      { date: recentDate(1), priceEur: 200 },
+    ])
+    renderSheet(makeLine())
+    await screen.findByTestId('value-chart')
+    expect(screen.queryByText(/holdings\.periodChange\./)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'holdings.myPosition' }))
+    expect(screen.queryByText(/holdings\.periodChange\./)).not.toBeInTheDocument()
+  })
+
   it('names the instrument whose price a followed line draws, under the curve, in both modes', async () => {
     priceHistory.mockResolvedValue([
       { date: recentDate(3), priceEur: 180, followed: 'FR0000120073' },

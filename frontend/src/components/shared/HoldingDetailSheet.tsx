@@ -144,11 +144,12 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
       }))
   }, [shownHistory, mode, quantity, invested])
 
-  // A change needs two readings, both from the curve: the line's own figure above can come from
-  // another source (a synced value, a price alias), and set against the curve's first reading it
-  // could show a change that never happened.
-  const first = points && points.length >= 2 ? points[0].total : null
-  const last = points && points.length >= 2 ? points[points.length - 1].total : null
+  // The headline can come from sync, and even the curve can switch from a followed
+  // instrument to the line's own quote. Comparing different sources invents a return.
+  const comparable = shownHistory && shownHistory.length >= 2 &&
+    shownHistory[0].followed === shownHistory[shownHistory.length - 1].followed
+  const first = comparable && points ? points[0].total : null
+  const last = comparable && points ? points[points.length - 1].total : null
   const delta = first != null && last != null ? last - first : null
   const share = first && last != null ? (last - first) / Math.abs(first) : null
 
