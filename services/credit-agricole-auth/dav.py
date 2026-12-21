@@ -103,9 +103,9 @@ KEY_FIELDS = ("dateOperationAffichee", "dateValeurAffichee", "montant", "codeTyp
 
 
 def _number(value: Any) -> str:
-    """An amount in one spelling: 1500, 1500.0 and 1500.00 are the same operation."""
-    text = format(Decimal(value), "f")
-    return text.rstrip("0").rstrip(".") if "." in text else text
+    """An amount in the bank's own spelling (live: 1500.0, 12.5): 1500 and 1500.00 are the same operation."""
+    whole, _, cents = format(Decimal(value), "f").partition(".")
+    return f"{whole}.{cents.rstrip('0') or '0'}"
 
 
 def _content_key(op: dict, when: date) -> str:

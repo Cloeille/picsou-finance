@@ -161,7 +161,7 @@ def operations_page(has_next: bool = False) -> dict:
     """LIVE: the keys of an `operations/imputees` answer, blocks of one day each. Its cumulative paging is POSTED
     (#794), `hasNext` true never seen on the owner's account."""
     first = [operation("00000000-0000-4000-8000-0000000000a1", -42.1, "PRLV SEPA EXEMPLE"),
-             dict(operation("00000000-0000-4000-8000-0000000000a2", 1500, "VIR SALAIRE EXEMPLE"),
+             dict(operation("00000000-0000-4000-8000-0000000000a2", 1500.0, "VIR SALAIRE EXEMPLE"),
                   libelleEnrichi="Salaire Exemple")]
     second = [operation("00000000-0000-4000-8000-0000000000a3", -3.99, "CB EXEMPLE", "vendredi 4 decembre 2026 à 9h30")]
     return {"hasNext": has_next, "nombreOperations": 3, "operationBlocs": [

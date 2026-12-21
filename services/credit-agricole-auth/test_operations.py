@@ -52,7 +52,7 @@ class HopTest(BankTestCase):
         self.assertEqual([{k: v for k, v in r.items() if k != "externalId"} for r in rows], [
             {"date": "2026-12-07", "description": "PRLV SEPA EXEMPLE – REF 0001", "amount": "-42.1",
              "kind": "PRELEVEMENT"},
-            {"date": "2026-12-07", "description": "Salaire Exemple – REF 0001", "amount": "1500",
+            {"date": "2026-12-07", "description": "Salaire Exemple – REF 0001", "amount": "1500.0",
              "kind": "PRELEVEMENT"},
             {"date": "2026-12-04", "description": "CB EXEMPLE – REF 0001", "amount": "-3.99", "kind": "PRELEVEMENT"},
         ])
@@ -372,12 +372,15 @@ class OperationKeyTest(unittest.TestCase):
 
     def test_the_key_is_the_documented_digest(self):
         # Pinned: another digest would import every operation again under a new key.
-        self.assertEqual(self.key(fixtures.operation("u1", Decimal("-9.5"), "CB EXEMPLE")), ["c3c151adbd0497e6ce6256fc8ec0cc323-0"])
+        self.assertEqual(self.key(fixtures.operation("u1", Decimal("-9.5"), "CB EXEMPLE")),
+                         ["c3c151adbd0497e6ce6256fc8ec0cc323-0"])
+        self.assertEqual(self.key(fixtures.operation("u1", Decimal("1500.0"), "CB EXEMPLE")), ["c9cd4cdde108bf928c4a1986ddb0180f3-0"])
 
     def test_the_spelling_of_an_amount_does_not_change_the_key(self):
         self.assertEqual(len({self.key(fixtures.operation("u", amount, "X"))[0]
                               for amount in (1500, Decimal("1500.0"), Decimal("1500.00"))}), 1)
-        self.assertEqual([dav._number(Decimal(v)) for v in ("100", "-0.50", "1E+3")], ["100", "-0.5", "1000"])
+        self.assertEqual([dav._number(Decimal(v)) for v in ("100", "-0.50", "12.34", "1E+3")],
+                         ["100.0", "-0.5", "12.34", "1000.0"])
 
     def test_a_different_amount_or_label_changes_the_key(self):
         base = self.key(fixtures.operation("u1", Decimal("-2.2"), "CB CAFE"))
