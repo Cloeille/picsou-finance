@@ -238,17 +238,14 @@ async fn resolve_instrument_logos(state: &AppState) {
 }
 
 /// Weekly on Sunday at 03:45: refresh stale security_profile rows (capped at 40 per pass).
-/// Tracked fund ISINs still without a ticker are retried first, then their keys join the set.
+/// Tracked fund ISINs still without a ticker are retried first, then their keys join the set,
+/// with the instruments price aliases follow (`profiles::refresh_tickers`).
 pub async fn refresh_security_profiles(state: &AppState) -> AppResult<usize> {
     let linked = crate::accounts::tracked_fund::resolve_pending(state).await;
     if linked > 0 {
         tracing::info!("Security profiles: linked {linked} tracked fund ISINs to a ticker");
     }
-    let mut tickers: BTreeSet<String> = holdings::distinct_tickers(&state.db, None)
-        .await?
-        .into_iter()
-        .collect();
-    tickers.extend(crate::accounts::tracked_fund::profile_tickers(&state.db).await?);
+    let tickers = crate::accounts::analysis::profiles::refresh_tickers(&state.db).await?;
     if tickers.is_empty() {
         return Ok(0);
     }

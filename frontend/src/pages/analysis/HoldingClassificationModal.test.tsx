@@ -121,6 +121,28 @@ describe('HoldingClassificationModal', () => {
     )
   })
 
+  it('names the followed instrument when its profile stands in, and keeps the field automatic', async () => {
+    // A line with no profile of its own is classified like the instrument whose price it follows:
+    // still Picsou's decision, so nothing is pre-selected and saving untouched sends no override.
+    const followed = { ...view, inferredFrom: 'FR0000120073' }
+    holdingClassification.mockResolvedValue(followed)
+    classifyHolding.mockResolvedValue(followed)
+
+    renderModal(vi.fn())
+
+    expect(await screen.findAllByText('analysis.classification.inferredFrom')).toHaveLength(2)
+    expect(screen.queryByText('analysis.classification.inferred')).toBeNull()
+    await chooseHealthcare()
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() =>
+      expect(classifyHolding).toHaveBeenCalledWith(3, 'AAPL', {
+        sectorKey: 'healthcare',
+        countryKey: null,
+        wealthTier: null,
+      }),
+    )
+  })
+
   it('shows a retryable error state when loading fails and displays save errors', async () => {
     holdingClassification.mockRejectedValueOnce(new Error('Network down'))
     renderModal(vi.fn())

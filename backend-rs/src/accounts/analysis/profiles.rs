@@ -38,6 +38,91 @@ impl SecurityProfile {
     pub fn was_looked_up(&self) -> bool {
         self.status != NEVER_FETCHED
     }
+
+    /// Whether a provider found the security and placed it on `kind` (`SECTOR` or `COUNTRY`):
+    /// a key, or a positive slice of that kind.
+    fn places(&self, kind: &str) -> bool {
+        let key = if kind == SECTOR {
+            &self.sector_key
+        } else {
+            &self.country_key
+        };
+        self.status == FOUND
+            && (key.is_some()
+                || self
+                    .slices
+                    .iter()
+                    .any(|s| s.kind == kind && s.percent > Decimal::ZERO))
+    }
+
+    /// Takes `from`'s placement on `kind`: its key and its slices of that kind.
+    fn take(&mut self, kind: &str, from: &SecurityProfile) {
+        if kind == SECTOR {
+            self.sector_key.clone_from(&from.sector_key);
+        } else {
+            self.country_key.clone_from(&from.country_key);
+        }
+        self.slices.retain(|s| s.kind != kind);
+        self.slices
+            .extend(from.slices.iter().filter(|s| s.kind == kind).cloned());
+    }
+}
+
+/// SecurityProfileStatus.OK: a lookup that found the security.
+const FOUND: &str = "OK";
+const SECTOR: &str = "SECTOR";
+const COUNTRY: &str = "COUNTRY";
+
+/// The profile that classifies a line. Axis by axis (sector, country), the line's own placement
+/// wins; an axis it lacks is taken from the instrument whose price the line follows (price
+/// aliases, #1034), when a provider placed that one there. One hop, as for prices. The second
+/// value is the followed instrument when it gave an axis, so a reader can say where the
+/// classification comes from. The line's own ISIN is kept.
+pub fn for_line(
+    loaded: &HashMap<String, SecurityProfile>,
+    ticker: &str,
+    followed: Option<&str>,
+) -> (Option<SecurityProfile>, Option<String>) {
+    let own = loaded.get(&ticker.to_uppercase());
+    let Some((target, name)) = followed.and_then(|t| loaded.get(&t.to_uppercase()).map(|p| (p, t)))
+    else {
+        return (own.cloned(), None);
+    };
+    let mut line = match own {
+        Some(p) if p.status == FOUND => p.clone(),
+        _ => SecurityProfile {
+            status: FOUND.to_owned(),
+            sector_key: None,
+            country_key: None,
+            isin: own.and_then(|p| p.isin.clone()),
+            slices: Vec::new(),
+        },
+    };
+    let mut borrowed = false;
+    for kind in [SECTOR, COUNTRY] {
+        if !line.places(kind) && target.places(kind) {
+            line.take(kind, target);
+            borrowed = true;
+        }
+    }
+    if borrowed {
+        (Some(line), Some(name.to_uppercase()))
+    } else {
+        (own.cloned(), None)
+    }
+}
+
+/// Every ticker whose profile the instance keeps: the held lines, the tracked funds' keys and the
+/// instruments price aliases follow. A followed instrument nobody holds directly would otherwise
+/// never be looked up, and the lines following it would stay unclassified.
+pub async fn refresh_tickers(db: &Db) -> sqlx::Result<BTreeSet<String>> {
+    let mut tickers: BTreeSet<String> = holdings::distinct_tickers(db, None)
+        .await?
+        .into_iter()
+        .collect();
+    tickers.extend(crate::accounts::tracked_fund::profile_tickers(db).await?);
+    tickers.extend(crate::accounts::price_alias::all_targets(db).await?);
+    Ok(tickers)
 }
 
 /// load: the persisted profiles of the tickers, keyed upper-case. Never fetches.
@@ -126,8 +211,7 @@ impl RefreshRunner {
         self.refresher.refresh_stale(db, tickers, limit).await
     }
 
-    /// Queues a pass over every distinct held ticker and tracked fund key of the instance
-    /// (profiles are global).
+    /// Queues a pass over every ticker of `refresh_tickers` (profiles are global).
     pub async fn trigger(&self, db: &Db) -> sqlx::Result<Trigger> {
         if self
             .running
@@ -143,11 +227,7 @@ impl RefreshRunner {
             }
         }
         let guard = RunningGuard(self.running.clone());
-        let mut tickers: BTreeSet<String> = holdings::distinct_tickers(db, None)
-            .await?
-            .into_iter()
-            .collect();
-        tickers.extend(crate::accounts::tracked_fund::profile_tickers(db).await?);
+        let tickers = refresh_tickers(db).await?;
         if tickers.is_empty() {
             return Ok(Trigger::Queued(0));
         }

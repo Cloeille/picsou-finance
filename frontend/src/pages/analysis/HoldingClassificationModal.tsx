@@ -164,6 +164,11 @@ function ClassificationForm({
 
   const inferredSector = current.inferredSectorKey
   const inferredCountry = current.inferredCountryKey
+  // A line without a profile of its own is classified like the instrument whose price it follows.
+  const inferredHint = (value: string) =>
+    current.inferredFrom
+      ? t('analysis.classification.inferredFrom', { value, source: current.inferredFrom })
+      : t('analysis.classification.inferred', { value })
 
   return (
     <Layout
@@ -180,9 +185,7 @@ function ClassificationForm({
               options={sectorOptions}
               onChange={setSector}
               hint={inferredSector
-                ? t('analysis.classification.inferred', {
-                    value: t(`holdings.insight.sectorNames.${inferredSector}`, inferredSector),
-                  })
+                ? inferredHint(t(`holdings.insight.sectorNames.${inferredSector}`, inferredSector))
                 : undefined}
             />
             <ClassificationField
@@ -191,7 +194,7 @@ function ClassificationForm({
               options={countryOptions}
               onChange={setCountry}
               hint={inferredCountry
-                ? t('analysis.classification.inferred', { value: translateCountryName(t, inferredCountry, language) })
+                ? inferredHint(translateCountryName(t, inferredCountry, language))
                 : undefined}
             />
             <ClassificationField

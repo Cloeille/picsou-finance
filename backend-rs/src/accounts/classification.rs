@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::AppState;
 use crate::accounts::analysis::profiles;
+use crate::accounts::price_alias;
 use crate::auth::Auth;
 use crate::db::{self, AsDbHandle, DbExec, DbFromRow};
 use crate::error::AppResult;
@@ -82,6 +83,9 @@ pub struct HoldingClassificationView {
     country_key: Option<String>,
     inferred_sector_key: Option<String>,
     inferred_country_key: Option<String>,
+    /// The instrument whose price the line follows, when the inferred values are its profile's
+    /// because the line has none of its own (price aliases, #1034).
+    inferred_from: Option<String>,
     profile_looked: bool,
 }
 
@@ -126,18 +130,29 @@ async fn view(
     Path((id, ticker)): Path<(i64, String)>,
 ) -> AppResult<axum::Json<HoldingClassificationView>> {
     let mut conn = state.db.pool_handle();
-    access::require_readable(&mut conn, id, auth.member_id).await?;
+    let account = access::require_readable(&mut conn, id, auth.member_id).await?;
     let upper = java_trim(&ticker).to_uppercase();
     let found = find(&mut conn, auth.member_id, &upper).await?;
-    let profile = profiles::load(&mut conn, [upper.as_str()])
-        .await?
-        .remove(&upper);
+    // The owner's alias values the account, so it is the one whose profile stands in.
+    // Only on the equity accounts the breakdown reads aliases for, so the two always agree.
+    let followed = if WealthTier::of(account.account_type) == WealthTier::Equity {
+        price_alias::target_of(&mut conn, account.member_id, &upper).await?
+    } else {
+        None
+    };
+    let loaded = profiles::load(
+        &mut conn,
+        std::iter::once(upper.as_str()).chain(followed.as_deref()),
+    )
+    .await?;
+    let (profile, inferred_from) = profiles::for_line(&loaded, &upper, followed.as_deref());
     Ok(axum::Json(HoldingClassificationView {
         wealth_tier: found.as_ref().and_then(|c| c.wealth_tier),
         sector_key: found.as_ref().and_then(|c| c.sector_key.clone()),
         country_key: found.as_ref().and_then(|c| c.country_key.clone()),
         inferred_sector_key: profile.as_ref().and_then(|p| p.sector_key.clone()),
         inferred_country_key: profile.as_ref().and_then(|p| p.country_key.clone()),
+        inferred_from,
         profile_looked: profile
             .as_ref()
             .is_some_and(profiles::SecurityProfile::was_looked_up),

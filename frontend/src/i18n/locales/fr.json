@@ -595,6 +595,7 @@
       "tier": "Palier patrimonial",
       "inherit": "Laisser Picsou décider",
       "inferred": "Détecté automatiquement : {{value}}",
+      "inferredFrom": "Détecté automatiquement d’après {{source}} : {{value}}",
       "tierHint": "À modifier uniquement si ce titre appartient à un autre palier que son compte.",
       "listTitle": "Lignes à classer",
       "missing": "Manque : {{fields}}",

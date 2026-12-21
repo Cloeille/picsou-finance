@@ -1,0 +1,259 @@
+//! A line that follows another instrument's price (#1034) and has no profile of its own is
+//! classified like that instrument, and shows its mark: one hop, the line's own profile or mark
+//! and the member's manual classification first.
+
+use picsou::testing::TestApp;
+use serde_json::{Value, json};
+
+use super::analysis_support::{get_json, holding, num, price, share, signed_in, simple, sql};
+
+const LOYALTY: &str = "FR0014010OO5";
+const ORDINARY: &str = "FR0000120073";
+
+async fn alias(app: &TestApp, member: i64, line: &str, target: &str) {
+    picsou::db::query(
+        "INSERT INTO price_alias (member_id, ticker, target, created_at, updated_at) \
+         VALUES ($1, $2, $3, now(), now())",
+    )
+    .bind(member)
+    .bind(line)
+    .bind(target)
+    .execute(&app.state.db)
+    .await
+    .expect("alias");
+}
+
+/// The loyalty line has a looked-up profile with nothing in it, the ordinary share a full one.
+async fn profiles(app: &TestApp) {
+    sql(
+        app,
+        &format!(
+            "INSERT INTO security_profile (ticker, asset_type, isin, sector_key, country_key, status, \
+             created_at, updated_at) VALUES \
+             ('{LOYALTY}', 'UNKNOWN', '{LOYALTY}', NULL, NULL, 'NO_DATA', now(), now()), \
+             ('{ORDINARY}', 'STOCK', '{ORDINARY}', 'basic-materials', 'FR', 'OK', now(), now()), \
+             ('OWNSHARE', 'STOCK', NULL, 'technology', 'US', 'OK', now(), now())"
+        ),
+    )
+    .await;
+}
+
+/// The (label, value) of each slice of an axis.
+fn slices(axis: &Value) -> Vec<(String, String)> {
+    axis["slices"]
+        .as_array()
+        .expect("slices")
+        .iter()
+        .map(|s| (s["label"].as_str().unwrap().to_owned(), num(&s["valueEur"])))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_line_without_a_profile_is_classified_like_the_instrument_it_follows() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let (bob, bob_client) = signed_in(&app, "bob").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    holding(&app, pea, LOYALTY, "10", None).await;
+    holding(&app, pea, "OWNSHARE", "1", None).await;
+    price(&app, LOYALTY, "180").await;
+    price(&app, "OWNSHARE", "100").await;
+    profiles(&app).await;
+    alias(&app, alice, LOYALTY, ORDINARY).await;
+    // A line with a profile of its own keeps it, whatever it follows.
+    alias(&app, alice, "OWNSHARE", ORDINARY).await;
+
+    let body = get_json(&client, "/api/analysis/diversification").await;
+    assert_eq!(body["unclassified"], json!([]));
+    assert_eq!(
+        slices(&body["sectors"]),
+        [
+            ("basic-materials".to_owned(), "1800.00".to_owned()),
+            ("technology".to_owned(), "100.00".to_owned())
+        ]
+    );
+    assert_eq!(
+        slices(&body["countries"]),
+        [
+            ("FR".to_owned(), "1800.00".to_owned()),
+            ("US".to_owned(), "100.00".to_owned())
+        ]
+    );
+
+    // The window says where the automatic values come from; nothing manual is created.
+    let view = get_json(
+        &client,
+        &format!("/api/accounts/{pea}/holdings/{LOYALTY}/classification"),
+    )
+    .await;
+    assert_eq!(view["inferredSectorKey"], "basic-materials");
+    assert_eq!(view["inferredCountryKey"], "FR");
+    assert_eq!(view["inferredFrom"], ORDINARY);
+    assert_eq!(view["profileLooked"], true);
+    assert_eq!(view["sectorKey"], Value::Null);
+    let own = get_json(
+        &client,
+        &format!("/api/accounts/{pea}/holdings/OWNSHARE/classification"),
+    )
+    .await;
+    assert_eq!(own["inferredSectorKey"], "technology");
+    assert!(own.get("inferredFrom").is_none(), "{own}");
+    let manual: i64 = picsou::db::query_scalar("SELECT count(*) FROM holding_classification")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(manual, 0);
+
+    // The member's own verdict still wins, field by field.
+    let saved = client
+        .put(&format!(
+            "/api/accounts/{pea}/holdings/{LOYALTY}/classification"
+        ))
+        .json(&json!({"sectorKey": "energy"}))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    let after = get_json(&client, "/api/analysis/diversification").await;
+    assert_eq!(
+        slices(&after["sectors"])[0],
+        ("energy".to_owned(), "1800.00".to_owned())
+    );
+    assert_eq!(
+        slices(&after["countries"])[0],
+        ("FR".to_owned(), "1800.00".to_owned())
+    );
+
+    // A co-owner reads the account through its owner's alias, as the valuation does.
+    share(&app, pea, alice, "50").await;
+    share(&app, pea, bob, "50").await;
+    let shared = get_json(&bob_client, "/api/analysis/diversification").await;
+    assert_eq!(shared["unclassified"], json!([]));
+    assert_eq!(
+        slices(&shared["countries"])[0],
+        ("FR".to_owned(), "900.00".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_followed_instrument_without_a_found_profile_leaves_the_line_unclassified() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    holding(&app, pea, LOYALTY, "10", None).await;
+    price(&app, LOYALTY, "180").await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO security_profile (ticker, asset_type, isin, status, created_at, updated_at) VALUES \
+             ('{LOYALTY}', 'UNKNOWN', '{LOYALTY}', 'NO_DATA', now(), now()), \
+             ('{ORDINARY}', 'UNKNOWN', '{ORDINARY}', 'NO_DATA', now(), now())"
+        ),
+    )
+    .await;
+    alias(&app, alice, LOYALTY, ORDINARY).await;
+
+    let body = get_json(&client, "/api/analysis/diversification").await;
+    let unclassified = body["unclassified"].as_array().unwrap();
+    assert_eq!(unclassified.len(), 1);
+    assert_eq!(unclassified[0]["ticker"], LOYALTY);
+    // The line's own lookup is what it reports, not the followed instrument's.
+    assert_eq!(unclassified[0]["profileLooked"], true);
+    assert_eq!(body["sectors"]["unclassified"][0]["reason"], "NO_DATA");
+
+    // Axis by axis: the line's own country stays, the sector it lacks comes from the followed one.
+    sql(
+        &app,
+        &format!(
+            "UPDATE security_profile SET status = 'OK', asset_type = 'STOCK', country_key = 'BE' WHERE ticker = '{LOYALTY}';              UPDATE security_profile SET status = 'OK', sector_key = 'basic-materials', country_key = 'FR'              WHERE ticker = '{ORDINARY}'"
+        ),
+    )
+    .await;
+    let body = get_json(&client, "/api/analysis/diversification").await;
+    assert_eq!(body["unclassified"], json!([]));
+    assert_eq!(
+        slices(&body["sectors"]),
+        [("basic-materials".to_owned(), "1800.00".to_owned())]
+    );
+    assert_eq!(
+        slices(&body["countries"]),
+        [("BE".to_owned(), "1800.00".to_owned())]
+    );
+    let view = get_json(
+        &client,
+        &format!("/api/accounts/{pea}/holdings/{LOYALTY}/classification"),
+    )
+    .await;
+    assert_eq!(view["inferredSectorKey"], "basic-materials");
+    assert_eq!(view["inferredCountryKey"], "BE");
+    assert_eq!(view["inferredFrom"], ORDINARY);
+}
+
+#[tokio::test]
+async fn the_profile_refresh_covers_the_instruments_aliases_follow() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    holding(&app, pea, LOYALTY, "10", None).await;
+    alias(&app, alice, LOYALTY, ORDINARY).await;
+    let refreshed = client
+        .post("/api/analysis/security-profiles/refresh")
+        .send()
+        .await;
+    assert_eq!(refreshed.status, 202);
+    assert_eq!(refreshed.json()["queuedTickers"], 2);
+    let tickers = picsou::accounts::analysis::profiles::refresh_tickers(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(tickers.into_iter().collect::<Vec<_>>(), [ORDINARY, LOYALTY]);
+}
+
+#[tokio::test]
+async fn a_line_without_a_mark_shows_the_one_of_the_instrument_it_follows() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    holding(&app, pea, LOYALTY, "10", None).await;
+    holding(&app, pea, "OWNSHARE", "1", None).await;
+    holding(&app, pea, "PLAIN", "1", None).await;
+    alias(&app, alice, LOYALTY, ORDINARY).await;
+    alias(&app, alice, "OWNSHARE", ORDINARY).await;
+    picsou::db::query(
+        "INSERT INTO instrument_logo (ticker, status, image, content_type, attempted_at, fetched_at) \
+         VALUES ($1, 'STORED', $2, 'image/png', $3, $3), ('OWNSHARE', 'STORED', $2, 'image/png', $4, $4)",
+    )
+    .bind(ORDINARY)
+    .bind(vec![0x89u8, b'P', b'N', b'G'])
+    .bind(app.state.clock.now())
+    .bind(app.state.clock.now() - chrono::Duration::seconds(10))
+    .execute(&app.state.db)
+    .await
+    .expect("logos");
+    let at = app.state.clock.now().timestamp();
+    let own_at = at - 10;
+
+    let logo_of = |lines: &Value, ticker: &str| {
+        lines
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["ticker"] == ticker)
+            .map(|l| l["logoUrl"].clone())
+            .unwrap()
+    };
+    for lines in [
+        get_json(&client, &format!("/api/accounts/{pea}/holdings")).await,
+        get_json(&client, &format!("/api/accounts/holdings?accountIds={pea}")).await
+            [pea.to_string()]
+        .clone(),
+    ] {
+        assert_eq!(
+            logo_of(&lines, LOYALTY),
+            format!("/api/instrument-logos/{ORDINARY}?v={at}")
+        );
+        assert_eq!(
+            logo_of(&lines, "OWNSHARE"),
+            format!("/api/instrument-logos/OWNSHARE?v={own_at}")
+        );
+        assert!(logo_of(&lines, "PLAIN").is_null());
+    }
+}

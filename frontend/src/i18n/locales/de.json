@@ -585,6 +585,7 @@
       "tier": "Vermögensstufe",
       "inherit": "Picsou entscheiden lassen",
       "inferred": "Automatisch erkannt: {{value}}",
+      "inferredFrom": "Automatisch erkannt über {{source}}: {{value}}",
       "tierHint": "Nur setzen, wenn das Wertpapier nicht zur Stufe seines Kontos gehört — etwa ein Gold-ETC oder ein Bitcoin-ETP im Wertpapierdepot.",
       "listTitle": "Einzuordnende Positionen",
       "missing": "Fehlt: {{fields}}",

@@ -1,6 +1,6 @@
 # Feature: Price alias (a line follows another instrument's price)
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-21
 
 ## Context
 
@@ -77,6 +77,18 @@ sync day.
   provider skips that request. A daily quote under either key keeps the markets-closed
   view when the ticker has no hourly prices. An unpriced ticker can cost one more
   provider request to fetch the target's hourly prices.
+- **Classification.** A line without a usable profile of its own (not `OK`, or `OK` with no
+  sector, country or composition) is classified with the followed instrument's profile when that
+  one is usable: sector, country and
+  look-through in the [diversification](./portfolio-diversification.md), and the inferred values
+  of the classification editor, which names the instrument (`inferredFrom`). It stays automatic:
+  nothing is written to `holding_classification`, and a manual classification wins. The wealth
+  pyramid reads no profile, so the line's tier is unchanged. The weekly and on-demand profile
+  refreshes include every alias target.
+- **Logo.** A line without a stored mark shows the followed instrument's
+  ([holding logos](./holding-logos.md)), one hop, its own mark winning. The logo pass includes
+  the priced alias targets; an ISIN target is resolved to the symbol that quotes it (OpenFIGI,
+  then Yahoo) and its mark stored under the ISIN.
 - **UI.** On the holding detail panel of a PEA or securities line, behind its folded "Advanced"
   section (few lines need it), a "Follows the price of" field (Astryx `TextInput`, ISIN or ticker,
   one-to-one hint), in the four locales; read-only for a co-owner (`editable: false`), locked while
@@ -112,6 +124,10 @@ sync day.
   own by `line`, a line the account does not hold none; a co-owner charts the owner's alias only for a line the account holds,
   a stranger gets a 404, a malformed `accountId` a 400; the hourly series of a line without one
   is the target's.
+- `tests/integration/accounts/price_alias_profile.rs`: classification and logo through the
+  alias (see the diversification note); `tests/integration/market/instrument_logos.rs`: alias
+  targets among the logo candidates, an ISIN target's mark stored under the ISIN.
+- `HoldingClassificationModal.test.tsx`: the hints name the followed instrument.
 - `frontend/src/features/accounts/api.test.ts` (the chart requests name the line),
   `frontend/src/components/shared/HoldingPriceAliasField.test.tsx`, `HoldingDetailSheet.test.tsx`
   (the panel sends its account, names the followed instrument under the curve in both modes,

@@ -595,6 +595,7 @@
       "tier": "Wealth tier",
       "inherit": "Let Picsou decide",
       "inferred": "Detected automatically: {{value}}",
+      "inferredFrom": "Detected automatically from {{source}}: {{value}}",
       "tierHint": "Only set this when the security does not belong to its account's tier — a gold ETC or a bitcoin ETP held in a brokerage account, for instance.",
       "listTitle": "Lines to classify",
       "missing": "Missing: {{fields}}",

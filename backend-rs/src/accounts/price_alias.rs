@@ -51,6 +51,17 @@ pub async fn aliases_of<'e>(
         .collect())
 }
 
+/// The instrument a member's line follows, upper-cased, if any.
+pub async fn target_of<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+    ticker: &str,
+) -> sqlx::Result<Option<String>> {
+    Ok(find(db, member_id, &java_trim(ticker).to_uppercase())
+        .await?
+        .map(|a| a.target.to_uppercase()))
+}
+
 /// Every instrument some alias follows, upper-cased and deduplicated, for the price backfill.
 pub async fn all_targets<'e>(db: impl DbExec<'e>) -> sqlx::Result<Vec<String>> {
     let targets: Vec<String> =
