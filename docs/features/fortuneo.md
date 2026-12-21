@@ -144,8 +144,12 @@ total. The sidecar verifies that the position rows match the securities summary
 and that securities plus cash match the total before returning this single
 snapshot. The separately fetched Equipment total is diagnostic only, because a
 normal market move between the two requests must not reject valid data. Public
-market data may not cover unlisted or provider-specific instruments, so Picsou
-keeps the broker total when not every Fortuneo holding can be priced externally.
+market data may not cover unlisted or provider-specific instruments. A fully
+quoted account follows its quotes. When some lines have no quote, Picsou starts
+from the broker total and moves it by how far each quoted line has gone from the
+EUR value Fortuneo reported for it: the account follows the market between syncs,
+and with no quote at all it is the broker total to the cent. A manual account
+keeps the broker total.
 
 Cash is accepted only when it can be derived from or checked against the same
 complete portfolio snapshot. Picsou does not default a securities account's

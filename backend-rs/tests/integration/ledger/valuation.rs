@@ -786,6 +786,215 @@ async fn live_balance_eur_fortuneo_recomputes_live_when_every_holding_is_priced(
     assert_eq!(f.live_balance(&prices, &account).await, d("1250"));
 }
 
+/// A line with an ISIN and the bank's own value and P&L for it.
+fn bank_valued(ticker: &str, isin: &str, quantity: &str, value: &str, pnl: &str) -> HoldingDraft {
+    HoldingDraft {
+        provider_value_eur: Some(d(value)),
+        provider_pnl_eur: Some(d(pnl)),
+        ..by_isin(ticker, isin, quantity)
+    }
+}
+
+const LISTED: &str = "FR0000000001";
+
+/// A broker PEA whose last sync reported 5 000: cash 500 when `cash` is set, a listed line the
+/// bank valued at 1 000 and an unlisted one valued at 3 500, which nothing quotes.
+async fn broker_pea(f: &Fixture, edit: impl FnOnce(&mut NewAccount)) -> Account {
+    let account = f.account(AccountType::Pea, "5000", edit).await;
+    f.hold(
+        &account,
+        bank_valued("ACME.PA", LISTED, "10", "1000", "100"),
+    )
+    .await;
+    f.hold(
+        &account,
+        bank_valued("XX0000000002", "XX0000000002", "100", "3500", "500"),
+    )
+    .await;
+    account
+}
+
+fn with_cash(broker: &'static str) -> impl FnOnce(&mut NewAccount) {
+    move |a| {
+        provider(broker)(a);
+        a.cash_balance = Some(d("500"));
+    }
+}
+
+#[tokio::test]
+async fn a_provider_valued_account_with_known_cash_follows_quotes_when_an_unlisted_line_has_its_bank_value()
+ {
+    let brokers = [
+        providers::FORTUNEO,
+        providers::BOURSE_DIRECT,
+        providers::BOURSO,
+        providers::BNP,
+        providers::HELLO_BANK,
+        providers::AMUNDI,
+    ];
+    for broker in brokers {
+        let f = Fixture::new().await;
+        let account = broker_pea(&f, with_cash(broker)).await;
+        // The listed line has moved since the sync.
+        let prices = StubPrices::new().isin(LISTED, "120");
+
+        let valuation = f.valuation(&prices, &account).await;
+
+        assert_eq!(valuation.live_eur, d("5200"), "{broker}");
+        assert_eq!(valuation.invested_eur, d("4400"), "{broker}");
+        assert!(valuation.any_priced && !valuation.all_priced, "{broker}");
+
+        // The account total is the sum of the lines the holdings list shows, plus the cash.
+        let stored = holdings::find_by_account(&f.app.state.db, account.id)
+            .await
+            .unwrap();
+        let quotes = valuation::quotes_for(&prices, &account, &stored, today()).await;
+        let lines: Decimal = stored
+            .iter()
+            .map(|h| {
+                valuation::value_holding(&account, h, &quotes)
+                    .current_value_eur
+                    .unwrap()
+            })
+            .sum();
+        assert_eq!(lines + d("500"), valuation.live_eur, "{broker}");
+    }
+}
+
+#[tokio::test]
+async fn a_provider_valued_account_with_known_cash_keeps_the_bank_value_of_an_overruled_line_only()
+{
+    let f = Fixture::new().await;
+    let account = broker_pea(&f, fortuneo("500")).await;
+    // The unlisted line's quote values it at 99 900, far beyond the bank's 3 500: overruled (#683).
+    let prices = StubPrices::new()
+        .isin(LISTED, "120")
+        .isin("XX0000000002", "999");
+
+    let valuation = f.valuation(&prices, &account).await;
+
+    assert_eq!(valuation.live_eur, d("5200"));
+    assert_eq!(valuation.invested_eur, d("4400"));
+    assert!(valuation.any_priced && !valuation.all_priced);
+}
+
+#[tokio::test]
+async fn a_closed_unquoted_line_does_not_freeze_a_provider_valued_account() {
+    let f = Fixture::new().await;
+    // Cash 500 and the listed line the bank valued at 1 000; the closed line alone is unquoted.
+    let account = f.account(AccountType::Pea, "1500", fortuneo("500")).await;
+    f.hold(
+        &account,
+        bank_valued("ACME.PA", LISTED, "10", "1000", "100"),
+    )
+    .await;
+    f.hold(&account, by_isin("GONE.PA", "FR0000000004", "0"))
+        .await;
+    let prices = StubPrices::new().isin(LISTED, "120");
+
+    assert_eq!(f.live_balance(&prices, &account).await, d("1700"));
+}
+
+#[tokio::test]
+async fn a_line_the_bank_values_at_nothing_does_not_move_the_total() {
+    let f = Fixture::new().await;
+    let account = broker_pea(&f, fortuneo("500")).await;
+    // Suspended: the bank values it at 0, while its last trade is still quoted.
+    f.hold(
+        &account,
+        bank_valued("SUSP.PA", "FR0000000007", "1000", "0", "-900"),
+    )
+    .await;
+    let prices = StubPrices::new()
+        .isin(LISTED, "120")
+        .isin("FR0000000007", "3");
+
+    assert_eq!(f.live_balance(&prices, &account).await, d("5200"));
+}
+
+#[tokio::test]
+async fn a_zero_quantity_line_the_bank_still_values_counts_at_that_value() {
+    let f = Fixture::new().await;
+    // The bank's total counts it: 5 000 + 700.
+    let account = broker_pea(&f, |a| {
+        fortuneo("500")(a);
+        a.current_balance = d("5700");
+    })
+    .await;
+    // A plan sync keeps a line of quantity 0 that still has a value (connectors/sidecar/plans.rs):
+    // the bank holds it, so it counts on both sides like any bank-valued line, and a quote for
+    // its ISIN (0 x 50) does not value it at nothing.
+    f.hold(
+        &account,
+        bank_valued("PEND.PA", "FR0000000004", "0", "700", "70"),
+    )
+    .await;
+    let prices = StubPrices::new()
+        .isin(LISTED, "120")
+        .isin("FR0000000004", "50");
+
+    let valuation = f.valuation(&prices, &account).await;
+
+    assert_eq!(valuation.live_eur, d("5900"));
+    assert_eq!(valuation.invested_eur, d("5030"));
+}
+
+/// The live balance of [`broker_pea`] when the bank's total is 5 004: off the sum of its lines
+/// by the rounding the sync accepts, which only a value anchored on the stored total keeps.
+async fn broker_pea_total(edit: impl FnOnce(&mut NewAccount), prices: &StubPrices) -> Decimal {
+    let f = Fixture::new().await;
+    let account = broker_pea(&f, |a| {
+        edit(a);
+        a.current_balance = d("5004");
+    })
+    .await;
+    f.live_balance(prices, &account).await
+}
+
+#[tokio::test]
+async fn a_provider_valued_account_follows_quotes_from_its_own_total() {
+    // The listed line moved by 200 since the sync, the rest of the bank's total did not.
+    let prices = StubPrices::new().isin(LISTED, "120");
+
+    // Known cash: the rounding gap of the sync (4) stays.
+    assert_eq!(broker_pea_total(fortuneo("500"), &prices).await, d("5204"));
+    // Unknown cash: the idle cash pocket the total folds in stays too.
+    let total = broker_pea_total(provider(providers::BOURSE_DIRECT), &prices).await;
+    assert_eq!(total, d("5204"));
+}
+
+#[tokio::test]
+async fn a_provider_valued_account_keeps_its_exact_total_when_nothing_is_quoted() {
+    // A sold line Yahoo still quotes values nothing the account holds.
+    let f = Fixture::new().await;
+    let account = broker_pea(&f, |a| {
+        fortuneo("500")(a);
+        a.current_balance = d("5004");
+    })
+    .await;
+    f.hold(&account, by_isin("GONE.PA", "FR0000000004", "0"))
+        .await;
+    let prices = StubPrices::new().isin("FR0000000004", "50");
+
+    assert_eq!(f.live_balance(&prices, &account).await, d("5004"));
+    assert_eq!(
+        broker_pea_total(fortuneo("500"), &StubPrices::new()).await,
+        d("5004")
+    );
+}
+
+#[tokio::test]
+async fn a_manual_account_named_after_a_provider_valued_bank_keeps_its_total() {
+    // A Finary import: its line values are not refreshed with the position.
+    let manual = |a: &mut NewAccount| {
+        fortuneo("500")(a);
+        a.is_manual = true;
+    };
+    let prices = StubPrices::new().isin(LISTED, "120");
+
+    assert_eq!(broker_pea_total(manual, &prices).await, d("5004"));
+}
+
 // ─── CORUM Life ─────────────────────────────────────────────────────────────
 
 #[tokio::test]
