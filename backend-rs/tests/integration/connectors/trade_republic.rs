@@ -2052,6 +2052,11 @@ async fn sync_zeroes_legacy_duplicate_pea_accounts_preserving_past_snapshots_and
             // Release the row only once this writer actually blocks the sync.
             tokio::time::timeout(Duration::from_secs(10), async {
                 loop {
+                    // Each poll must see new backends even if sync started after this transaction.
+                    picsou::db::query("SELECT pg_stat_clear_snapshot()")
+                        .execute(&mut edit)
+                        .await
+                        .unwrap();
                     let blocked: bool = picsou::db::query_scalar(
                         "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() \
                          AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
@@ -2065,6 +2070,13 @@ async fn sync_zeroes_legacy_duplicate_pea_accounts_preserving_past_snapshots_and
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             }).await.expect("sync must wait for the pending edit");
+            // Sync has passed the earlier duplicates in id order. Deleting a cleared one
+            // must still be able to lock it, even while the session is held by sync.
+            picsou::db::query("SELECT id FROM account WHERE id = $1 FOR UPDATE NOWAIT")
+                .bind(pea2_id)
+                .execute(&mut edit)
+                .await
+                .expect("an empty duplicate needs no cleanup lock");
             edit.commit().await.unwrap();
         };
         let (status, ()) = tokio::join!(sync(&app, &client), finish_edit);
