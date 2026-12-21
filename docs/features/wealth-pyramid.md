@@ -1,6 +1,6 @@
 # Feature: Wealth pyramid (Analysis)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-21
 
 ## Context
 
@@ -78,6 +78,13 @@ rather than a local gross-minus-loans. Re-deriving it would let the Analysis pag
 property card disagree about the same house. `summarizeVisible` is `summarize` over the same
 accounts as above: a hidden property is left out, and so is a loan whose account is hidden.
 Otherwise a hidden house's mortgage would be subtracted without the house.
+
+Each physical property or SCPI account carries its own equity. The member's share of each
+visible loan is deducted once from the member's share of the asset. The concentration alert
+ranks these net amounts alongside the other accounts. For example, a property worth 300,000
+with 270,000 outstanding and a 50,000 securities account give the securities account 62.5%.
+Negative equity reduces net wealth. Only positive balances, including positive daily cash,
+enter the concentration denominator. Nonpositive total wealth still produces no alerts.
 
 ### The safety net, and the allocation base
 
@@ -270,7 +277,7 @@ GET /api/analysis/pyramid
        │    ├─ no holdings → valuation().liveEur() × share → tracked fund's tier ▸ account's tier
        │    └─ holdings    → per line: override ▸ provider tier ▸ CoinGecko ▸ account tier
        │                     + residual (envelope cash, unpriced lines) → account tier
-       ├─ RealEstateSummaryService.summarize → subtract mortgage debt from REAL_ESTATE
+       ├─ visible_property_debt → deduct each loan from its linked property
        └─ assemble(): safety target → allocatable → tier vector → half-L1 → score
 ```
 
@@ -278,7 +285,7 @@ GET /api/analysis/pyramid
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
-| Assets only, not net worth | The dashboard's rule already; counting property net of its mortgage would penalise exactly the leverage the pyramid is intended to maximise — LTV is surfaced beside the tier instead | Net-worth-based tiers |
+| Property equity | Use each property’s share of visible mortgage debt for allocation and report physical loan-to-value separately | Gross property values |
 | Absolute safety-net target | Six months of rent does not scale with the portfolio | A percentage target like the other four |
 | Passbooks only in the cushion | A current account holds money already committed to this month | Counting every liquid euro |
 | Cushion kept out of the allocation bars | It is measured in euros; a second line as a share of something else contradicts it on screen | A `SAFETY_NET` line carrying the excess at target 0 |
