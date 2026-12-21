@@ -161,6 +161,12 @@ fn register_backend_capabilities(app: &tauri::AppHandle, port: u16) -> tauri::Re
     Ok(())
 }
 
+// Keep the window and tray tied to the same build identity as the Finder bundle.
+// Replacing the whole windows array in a Tauri overlay would drop the navigation setup.
+fn product_name(config: &tauri::Config) -> &str {
+    config.product_name.as_deref().unwrap_or("Picsou")
+}
+
 /// The main window, built here rather than by Tauri (`"create": false` in tauri.conf.json): only
 /// a builder can attach the new-window and navigation handlers. In-frame navigations are kept to
 /// the bundled loading/error origin, the bound loopback backend, and HTTPS pages (sign-in and
@@ -178,6 +184,7 @@ fn main_window(app: &tauri::App, backend_port: BackendPort) -> tauri::Result<()>
         .cloned()
         .ok_or(tauri::Error::WindowNotFound)?;
     tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+        .title(product_name(app.config()))
         .on_new_window(|url, _features| {
             external::open_in_browser(&url);
             tauri::webview::NewWindowResponse::Deny
@@ -217,7 +224,8 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     // system's login items on their behalf.
     let autolaunch = app.autolaunch();
     let lang = i18n::Lang::system();
-    let open = MenuItem::with_id(app, "open", i18n::tray_open(lang), true, None::<&str>)?;
+    let name = product_name(app.config());
+    let open = MenuItem::with_id(app, "open", i18n::tray_open(lang, name), true, None::<&str>)?;
     let login = CheckMenuItem::with_id(
         app,
         "login",
@@ -226,7 +234,7 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
         autolaunch.is_enabled().unwrap_or(false),
         None::<&str>,
     )?;
-    let quit = MenuItem::with_id(app, "quit", i18n::tray_quit(lang), true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", i18n::tray_quit(lang, name), true, None::<&str>)?;
     let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&open, &login];
     // Only a release build (updater key in its config) checks for updates.
     let install = MenuItem::with_id(
@@ -246,7 +254,7 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     items.push(&quit);
     let menu = Menu::with_items(app, &items)?;
     let toggle = login.clone();
-    let mut builder = TrayIconBuilder::with_id("main").tooltip("Picsou");
+    let mut builder = TrayIconBuilder::with_id("main").tooltip(name);
     if let Some(icon) = app.default_window_icon().cloned() {
         builder = builder.icon(icon);
     }
@@ -437,6 +445,25 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alpha_has_its_own_data_directory_and_no_release_updater() {
+        let mut config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let stable: tauri::Config = serde_json::from_value(config.clone()).unwrap();
+        let overlay: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(include_str!("../alpha.conf.json")).unwrap();
+        // Keep the override flat. Profiles inherit the same window and runtime.
+        assert_eq!(overlay.len(), 2);
+        config.as_object_mut().unwrap().extend(overlay);
+        let alpha: tauri::Config = serde_json::from_value(config).unwrap();
+        // Tauri uses the identifier for app_local_data_dir and single-instance routing.
+        assert_eq!(stable.identifier, "com.picsou.desktop");
+        assert_eq!(alpha.identifier, "com.picsou.desktop.alpha");
+        assert_eq!(product_name(&stable), "Picsou");
+        assert_eq!(product_name(&alpha), "Picsou Alpha");
+        assert!(!update::enabled(&alpha));
+    }
 
     #[test]
     fn the_main_window_is_left_to_the_builder_that_routes_external_links() {

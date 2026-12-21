@@ -1,6 +1,6 @@
 # Feature: Desktop app
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-21
 
 ## Opening the unsigned desktop app (macOS Gatekeeper & Windows SmartScreen)
 
@@ -20,6 +20,20 @@ Picsou is a free, open-source, self-hosted project and does not yet pay for an A
 
 > [!NOTE]
 > Future in-app updates are verified against Picsou's cryptographic updater key and installed directly by the app, so Gatekeeper will not prompt you again after the initial install.
+
+### Test a separate macOS build
+
+To try bank sync changes alongside the installed app, prepare the desktop
+runtime as for a local build. From `desktop/src-tauri`, run
+`npx --yes @tauri-apps/cli@2.12.4 build --bundles app --config alpha.conf.json`.
+Use the alpha configuration alone. Leave the release updater configuration out.
+
+Install `target/release/bundle/macos/Picsou Alpha.app` alongside `Picsou.app`.
+The title and tray identify the active app. Tauri gives the alpha its own
+`~/Library/Application Support/com.picsou.desktop.alpha` directory for SQLite,
+secrets, browser data, and the saved port. The first launch opens setup.
+Use synthetic data and leave the public app's database and sessions in place.
+Quit and reopen the alpha to check that its test account persists.
 
 ### Windows (64-bit)
 

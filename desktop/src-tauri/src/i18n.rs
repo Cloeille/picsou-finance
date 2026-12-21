@@ -43,12 +43,7 @@ impl Lang {
     }
 }
 
-const TRAY_OPEN: Texts = [
-    "Open Picsou",
-    "Ouvrir Picsou",
-    "Abrir Picsou",
-    "Picsou öffnen",
-];
+const TRAY_OPEN: Texts = ["Open {app}", "Ouvrir {app}", "Abrir {app}", "{app} öffnen"];
 const TRAY_LAUNCH_AT_LOGIN: Texts = [
     "Launch at login",
     "Lancer à l'ouverture de session",
@@ -56,10 +51,10 @@ const TRAY_LAUNCH_AT_LOGIN: Texts = [
     "Bei der Anmeldung starten",
 ];
 const TRAY_QUIT: Texts = [
-    "Quit Picsou",
-    "Quitter Picsou",
-    "Salir de Picsou",
-    "Picsou beenden",
+    "Quit {app}",
+    "Quitter {app}",
+    "Salir de {app}",
+    "{app} beenden",
 ];
 const TRAY_UP_TO_DATE: Texts = [
     "Picsou is up to date",
@@ -140,16 +135,16 @@ const BACKUP_FAILED: Texts = [
     "Picsou konnte deine Daten vor dem Update nicht kopieren und wurde deshalb nicht gestartet: {error}",
 ];
 
-pub fn tray_open(lang: Lang) -> &'static str {
-    lang.pick(TRAY_OPEN)
+pub fn tray_open(lang: Lang, name: &str) -> String {
+    lang.pick(TRAY_OPEN).replace("{app}", name)
 }
 
 pub fn tray_launch_at_login(lang: Lang) -> &'static str {
     lang.pick(TRAY_LAUNCH_AT_LOGIN)
 }
 
-pub fn tray_quit(lang: Lang) -> &'static str {
-    lang.pick(TRAY_QUIT)
+pub fn tray_quit(lang: Lang, name: &str) -> String {
+    lang.pick(TRAY_QUIT).replace("{app}", name)
 }
 
 pub fn tray_up_to_date(lang: Lang) -> &'static str {
@@ -234,7 +229,9 @@ mod tests {
 
     #[test]
     fn every_language_keeps_the_placeholders_of_the_english_text() {
-        let templates: [(Texts, &[&str]); 8] = [
+        let templates: [(Texts, &[&str]); 10] = [
+            (TRAY_OPEN, &["{app}"]),
+            (TRAY_QUIT, &["{app}"]),
             (TRAY_INSTALL, &["{version}"]),
             (UPDATE_INSTALL_FAILED, &["{reason}"]),
             (NEWER_DATA, &["{from}", "{current}"]),
@@ -258,9 +255,7 @@ mod tests {
             }
         }
         for texts in [
-            TRAY_OPEN,
             TRAY_LAUNCH_AT_LOGIN,
-            TRAY_QUIT,
             TRAY_UP_TO_DATE,
             TRAY_INSTALLING,
             TRAY_INSTALL_FAILED,
@@ -276,6 +271,12 @@ mod tests {
     #[test]
     fn a_filled_message_leaves_no_placeholder_behind() {
         for lang in ALL {
+            for label in [
+                tray_open(lang, "Picsou Alpha"),
+                tray_quit(lang, "Picsou Alpha"),
+            ] {
+                assert!(label.contains("Picsou Alpha") && !label.contains(['{', '}']));
+            }
             for message in [
                 tray_install(lang, "1.3.0"),
                 update_install_failed(lang, "network error"),
@@ -295,8 +296,8 @@ mod tests {
         assert_eq!(tray_install(Lang::Fr, "1.3.0"), "Installer Picsou 1.3.0");
         assert_eq!(tray_installing(Lang::En), "Installing update…");
         assert_eq!(tray_install_failed(Lang::En), "Update failed — retry");
-        assert_eq!(tray_open(Lang::De), "Picsou öffnen");
-        assert_eq!(tray_quit(Lang::Es), "Salir de Picsou");
+        assert_eq!(tray_open(Lang::De, "Picsou"), "Picsou öffnen");
+        assert_eq!(tray_quit(Lang::Es, "Picsou"), "Salir de Picsou");
         assert_eq!(tray_launch_at_login(Lang::En), "Launch at login");
         assert_eq!(tray_up_to_date(Lang::Fr), "Picsou est à jour");
         assert!(restored(Lang::Fr).starts_with("Vos données"));
