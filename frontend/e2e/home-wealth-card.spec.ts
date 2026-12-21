@@ -2,8 +2,9 @@ import { test, expect, type Page } from '@playwright/test'
 import { setupLocale } from './helpers'
 
 // The net worth card ends level with the to-do and month cards beside it. The room that column
-// leaves over goes to the curve, never to a blank band under the balance sheet, and the three
-// figures of that balance sheet share the card's width instead of bunching at its start.
+// leaves over goes to the curve, never to a blank band under the balance sheet, and the balance
+// sheet reads as a table: one figure a line, its label at the start and its amount at the end,
+// at every width (three figures side by side read as one run of numbers).
 
 async function balanceSheet(page: Page, { tallerTodo = false } = {}) {
   await setupLocale(page)
@@ -21,16 +22,17 @@ async function balanceSheet(page: Page, { tallerTodo = false } = {}) {
     })
   }
   return owned.evaluate((label) => {
-    const grid = label.closest('.grid')!
-    const card = grid.closest('.astryx-card')!
+    const table = label.closest('dl')!
+    const card = table.closest('.astryx-card')!
     const c = card.getBoundingClientRect()
-    const g = grid.getBoundingClientRect()
+    const g = table.getBoundingClientRect()
     return {
       blankBelow: c.bottom - g.bottom,
       rightGap: c.right - g.right,
-      cells: [...grid.children].map((cell) => {
-        const r = cell.getBoundingClientRect()
-        return { left: r.left - c.left, top: r.top - g.top, width: r.width }
+      rows: [...table.children].map((row) => {
+        const r = row.getBoundingClientRect()
+        const value = row.querySelector('dd')!.getBoundingClientRect()
+        return { left: r.left - c.left, top: r.top - g.top, width: r.width, valueRight: value.right - c.left, valueHeight: value.height }
       }),
     }
   })
@@ -43,21 +45,18 @@ test('a taller column beside the net worth card grows its curve, not a blank ban
   expect(sheet.blankBelow).toBeLessThanOrEqual(21)
 })
 
-test('the balance sheet shares the wide net worth card in thirds', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
-  const sheet = await balanceSheet(page)
-  expect(sheet.cells).toHaveLength(3)
-  expect(new Set(sheet.cells.map((cell) => cell.top)).size).toBe(1)
-  const widths = sheet.cells.map((cell) => cell.width)
-  expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(2)
-  expect(sheet.rightGap).toBeLessThanOrEqual(21)
-})
-
-test('the monthly repayments take their own row on a phone', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 812 })
-  const sheet = await balanceSheet(page)
-  const [owned, owed, repayments] = sheet.cells
-  expect(owed.top).toBe(owned.top)
-  expect(repayments.top).toBeGreaterThan(owned.top)
-  expect(repayments.left).toBe(owned.left)
-})
+for (const width of [1440, 375]) {
+  test(`the balance sheet is one figure a line at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const sheet = await balanceSheet(page)
+    // Owned, owed and the monthly repayments: the demo has a loan.
+    expect(sheet.rows).toHaveLength(3)
+    // One under the other, across the card's width, amounts ending in one column.
+    for (let i = 1; i < sheet.rows.length; i++) expect(sheet.rows[i].top).toBeGreaterThan(sheet.rows[i - 1].top)
+    expect(new Set(sheet.rows.map((row) => Math.round(row.left))).size).toBe(1)
+    expect(new Set(sheet.rows.map((row) => Math.round(row.valueRight))).size).toBe(1)
+    expect(sheet.rightGap).toBeLessThanOrEqual(21)
+    // "1 337 € par mois" on one line, even on a phone.
+    for (const row of sheet.rows) expect(row.valueHeight).toBeLessThan(32)
+  })
+}

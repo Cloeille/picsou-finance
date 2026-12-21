@@ -14,6 +14,7 @@ import type { ISODateString } from '@astryxdesign/core/utils'
 import type { Account, AccountType } from '@/types/api'
 import { DialogForm } from '@/components/shared/DialogForm'
 import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { LogoPicker } from '@/components/shared/LogoPicker'
 import { BankPicker } from '@/components/shared/BankPicker'
 import { ASSET_GROUP_OF, ASSET_GROUP_ORDER, assetGroupLabelKey } from '@/features/accounts/asset-groups'
@@ -97,6 +98,8 @@ interface AccountFormProps {
   onOpenChange: (open: boolean) => void
   onSubmit: (data: AccountFormData) => void
   defaultValues?: Partial<AccountFormData>
+  /** The bank name the server preserves on edit. A loan's lender remains independent. */
+  fixedProvider?: string
   /** True when editing a synced account the backend allows taking over by hand (#560). */
   canTakeOver?: boolean
   title?: string
@@ -135,7 +138,7 @@ const EMPTY_DEFAULTS: AccountFormData = {
   endDate: '',
 }
 
-export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, canTakeOver, title, loading, error, accounts = [] }: AccountFormProps) {
+export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, fixedProvider, canTakeOver, title, loading, error, accounts = [] }: AccountFormProps) {
   return (
     <Dialog isOpen={open} onOpenChange={onOpenChange} width={640} padding={6} purpose="form">
       {/* Mount the form only while open so initial values come straight from props —
@@ -146,6 +149,7 @@ export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, canTa
           onOpenChange={onOpenChange}
           onSubmit={onSubmit}
           defaultValues={defaultValues}
+          fixedProvider={fixedProvider}
           canTakeOver={canTakeOver}
           loading={loading}
           error={error}
@@ -161,6 +165,7 @@ interface AccountFormBodyProps {
   onOpenChange: (open: boolean) => void
   onSubmit: (data: AccountFormData) => void
   defaultValues?: Partial<AccountFormData>
+  fixedProvider?: string
   canTakeOver?: boolean
   loading?: boolean
   error?: string | null
@@ -177,7 +182,7 @@ function formValues(values: AccountFormData, locale: string): AccountFormValues 
   return out
 }
 
-function AccountFormBody({ title, onOpenChange, onSubmit, defaultValues, canTakeOver, loading, error, accounts }: AccountFormBodyProps) {
+function AccountFormBody({ title, onOpenChange, onSubmit, defaultValues, fixedProvider, canTakeOver, loading, error, accounts }: AccountFormBodyProps) {
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const propertyAccounts = accounts.filter(a => a.type === 'REAL_ESTATE')
@@ -267,12 +272,14 @@ function AccountFormBody({ title, onOpenChange, onSubmit, defaultValues, canTake
       onSubmit({ ...data, isManual: !isEditingSynced })
       return
     }
+    // A temporary switch to Loan may have left its lender and logo selection in the form.
+    const submission = fixedProvider == null ? data : { ...data, provider: fixedProvider, institutionId: undefined }
     if (isEditingSynced && !(canTakeOver === true && isCashLedgerType(data.type))) {
       // If Manual was ticked before switching to a non-ledger type, do not submit it unmounted.
-      onSubmit({ ...data, isManual: false })
+      onSubmit({ ...submission, isManual: false })
       return
     }
-    onSubmit(data)
+    onSubmit(submission)
   }
 
   const amountStatus = (field: AmountField) => {
@@ -283,13 +290,18 @@ function AccountFormBody({ title, onOpenChange, onSubmit, defaultValues, canTake
     }
   }
 
-  /** An amount field bound to the form: the text it shows, and the check it failed. */
-  const amountField = (field: AmountField, label: string, extra?: { isOptional?: boolean }) => (
+  /**
+   * An amount field bound to the form: the text it shows, and the check it failed. A balance or a
+   * loan's figures are masked with the amounts; the rate gives no amount away.
+   */
+  const amountField = (field: AmountField, label: string, extra?: { isOptional?: boolean }) => {
+    const Field = field === 'interestRatePct' ? NumericField : PrivateAmountField
+    return (
     <Controller
       name={field}
       control={control}
       render={({ field: f }) => (
-        <NumericField
+        <Field
           ref={f.ref}
           label={label}
           value={f.value ?? ''}
@@ -300,7 +312,8 @@ function AccountFormBody({ title, onOpenChange, onSubmit, defaultValues, canTake
         />
       )}
     />
-  )
+    )
+  }
 
   const dateField = (name: 'openedAt' | 'startDate' | 'endDate', label: string, extra?: { description?: string }) => (
     <Controller
@@ -403,14 +416,23 @@ function AccountFormBody({ title, onOpenChange, onSubmit, defaultValues, canTake
 
       {selectedType !== 'REAL_ESTATE' && selectedType !== 'LOAN' && selectedType !== 'SCPI' && !isPeerLoan && (
         <>
-          <BankPicker
-            label={t('accounts.provider')}
-            isOptional
-            value={selectedProvider ?? ''}
-            accountType={selectedType}
-            placeholder={INSURER_ACCOUNT_TYPES.has(selectedType) ? t('accounts.insurerPlaceholder') : 'Boursorama'}
-            onChange={handleBankChange}
-          />
+          {fixedProvider != null ? (
+            <TextInput
+              label={t('accounts.provider')}
+              value={fixedProvider}
+              isReadOnly
+              description={t('accounts.providerFromSync')}
+            />
+          ) : (
+            <BankPicker
+              label={t('accounts.provider')}
+              isOptional
+              value={selectedProvider ?? ''}
+              accountType={selectedType}
+              placeholder={INSURER_ACCOUNT_TYPES.has(selectedType) ? t('accounts.insurerPlaceholder') : 'Boursorama'}
+              onChange={handleBankChange}
+            />
+          )}
           {/* Half a row, on the form's two columns. */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Controller

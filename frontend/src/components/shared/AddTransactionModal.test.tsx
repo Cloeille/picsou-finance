@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, onTestFinis
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { within } from '@testing-library/react'
 import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
+import { AMOUNT_MASK } from '@/lib/money'
+import { useAppStore } from '@/stores/app-store'
 import { AddTransactionModal } from './AddTransactionModal'
 
 // jsdom lacks matchMedia, which Astryx's DateInput probes for the touch/native date picker.
@@ -58,6 +60,24 @@ describe('AddTransactionModal fees', () => {
       txType: 'BUY', ticker: 'AAPL', description: 'AAPL',
       quantity: 10, pricePerUnit: 100, fees: 5, amount: -1005,
     }))
+  })
+
+  it('keeps an edited trade\'s quantity and total masked while amounts are hidden, and saves them as stored', async () => {
+    useAppStore.setState({ hideAmounts: true })
+    onTestFinished(() => { useAppStore.setState({ hideAmounts: false }) })
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={2} accountType="PEA" onSubmit={onSubmit}
+      initialValues={{ id: 7, date: '2026-10-01', description: 'AAPL', ticker: 'AAPL', txType: 'BUY', quantity: 37, pricePerUnit: 100, fees: 0, amount: -3700 }} />)
+
+    const numeric = document.querySelectorAll('input[inputmode="decimal"]')
+    expect(numeric[0]).toHaveValue(AMOUNT_MASK)
+    // The unit price is a public quote: it stays legible, so the total must not give the quantity back.
+    expect(numeric[1]).toHaveValue('100')
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/3[\s\u00a0\u202f]?700/)
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ quantity: 37, pricePerUnit: 100, amount: -3700 }))
   })
 
   it('SELL amount nets fees: +(qty*price - fees)', async () => {
@@ -276,6 +296,27 @@ describe('AddTransactionModal account type forms', () => {
 
       expect(screen.getByRole('radio', { name: 'accounts.deposit' })).toBeInTheDocument()
       expect(screen.queryByRole('radio', { name: 'accounts.buy' })).not.toBeInTheDocument()
+    },
+  )
+
+  it.each(['INTEREST', 'DIVIDEND', 'FEE'] as const)(
+    'keeps a %s line typed when saved in the same direction, and retypes it when flipped',
+    async (txType) => {
+      const onSubmit = vi.fn().mockResolvedValue(undefined)
+      const { unmount } = render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={5} accountType="CHECKING" onSubmit={onSubmit}
+        initialValues={{ id: 1, date: '2026-10-01', description: 'Ligne', amount: 12, txType }} />)
+      fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ txType, amount: 12 }))
+      unmount()
+
+      onSubmit.mockClear()
+      render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={5} accountType="CHECKING" onSubmit={onSubmit}
+        initialValues={{ id: 1, date: '2026-10-01', description: 'Ligne', amount: 12, txType }} />)
+      fireEvent.click(screen.getByRole('radio', { name: 'accounts.withdrawal' }))
+      fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ txType: 'WITHDRAWAL', amount: -12 }))
     },
   )
 })

@@ -26,6 +26,11 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_RETRIES: u32 = 3;
 const UNREACHABLE: &str = "Unable to reach Finary. Please check your connection and try again.";
+const INVALID_CREDENTIALS: &str =
+    "Invalid Finary credentials. Please check your email and password.";
+/// Clerk's form error codes for a wrong email or password. Clerk answers them with a 422, which
+/// would otherwise read as an opaque "HTTP 422".
+const REJECTED_CODES: [&str; 2] = ["form_identifier_not_found", "form_password_incorrect"];
 
 /// How a Finary call fails, as the Java exceptions sort it.
 #[derive(Debug)]
@@ -34,6 +39,9 @@ pub enum Failure {
     Sync(String),
     /// TotpRequiredException: 403 with the message.
     Totp(String),
+    /// Clerk refused the email or password: 422, like any SyncException. Kept apart so the
+    /// caller can forget stored credentials that no longer work instead of retrying them.
+    InvalidCredentials,
     /// FinaryServiceUnavailableException: 502 with a fixed message.
     Unavailable(String),
     App(AppError),
@@ -55,6 +63,9 @@ impl From<Failure> for AppError {
     fn from(failure: Failure) -> Self {
         match failure {
             Failure::Sync(message) => AppError::status(StatusCode::UNPROCESSABLE_ENTITY, message),
+            Failure::InvalidCredentials => {
+                AppError::status(StatusCode::UNPROCESSABLE_ENTITY, INVALID_CREDENTIALS)
+            }
             Failure::Totp(message) => {
                 tracing::info!("TOTP required: {message}");
                 AppError::Forbidden(message)
@@ -75,6 +86,7 @@ impl From<Failure> for AppError {
 /// IOException becomes either an outage or a SyncException prefixed with the operation.
 enum Step {
     Sync(String),
+    Rejected,
     Io(String),
 }
 
@@ -82,6 +94,7 @@ impl Step {
     fn into_failure(self, prefix: &str) -> Failure {
         match self {
             Step::Sync(message) => Failure::Sync(message),
+            Step::Rejected => Failure::InvalidCredentials,
             Step::Io(message) if is_network_error(&message) => {
                 Failure::Unavailable(UNREACHABLE.to_owned())
             }
@@ -180,8 +193,8 @@ impl FinaryClient {
         self.clerk_get("/v1/environment").await?;
         self.clerk_get("/v1/client").await?;
         let body = format!("identifier={}&password={}", form(email), form(password));
-        let response: ClerkSignInApiResponse =
-            parse(&self.clerk_post("/v1/client/sign_ins", body).await?)?;
+        let answer = self.clerk_post_raw("/v1/client/sign_ins", body).await?;
+        let response: ClerkSignInApiResponse = parse(&sign_in_outcome(answer)?)?;
         let sign_in = response.response.unwrap_or_default();
         let Some(status) = sign_in.status else {
             tracing::warn!("Finary sign-in returned no status field in the Clerk response");
@@ -342,15 +355,18 @@ impl FinaryClient {
     }
 
     async fn clerk_post(&self, path: &str, form_body: String) -> Result<String, Step> {
+        clerk_outcome(self.clerk_post_raw(path, form_body).await?)
+    }
+
+    /// The status and body of a Clerk form POST, before any reading of the status.
+    async fn clerk_post_raw(&self, path: &str, form_body: String) -> Result<(u16, String), Step> {
         let url = format!("{}{path}{CLERK_QUERY_PARAMS}", self.clerk_base);
-        clerk_outcome(
-            send_with_retry(|| {
-                self.clerk_request(self.clerk.post(&url))
-                    .header("Content-Type", "application/x-www-form-urlencoded")
-                    .body(form_body.clone())
-            })
-            .await?,
-        )
+        send_with_retry(|| {
+            self.clerk_request(self.clerk.post(&url))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .body(form_body.clone())
+        })
+        .await
     }
 
     async fn finary_json<T: DeserializeOwned>(&self, jwt: &str, path: &str) -> Result<T, Step> {
@@ -375,18 +391,42 @@ impl FinaryClient {
     }
 }
 
-/// Clerk's answer: 401 is a credentials failure, any other error status an IOException. The
-/// body is not carried into the message: it can hold auth material.
+/// Clerk's answer to the password step (POST sign_ins): a 401, or a 422 naming a wrong email or
+/// password, means Finary refused these credentials, which makes stored ones forgettable. Only
+/// this step can say so: a 401 on the second factor, the session touch or the tokens is about
+/// Clerk's sign-in or session, so those go through [`clerk_outcome`] and keep the credentials.
+/// The body is not carried into the message: it can hold auth material, so only its error codes
+/// are read.
+fn sign_in_outcome((status, body): (u16, String)) -> Result<String, Step> {
+    if status == 401 || (status == 422 && names_rejected_credentials(&body)) {
+        return Err(Step::Rejected);
+    }
+    clerk_outcome((status, body))
+}
+
+/// Clerk's answer to any other step: 401 is a credentials failure reported as such, any other
+/// error status an IOException. The body is not carried into the message.
 fn clerk_outcome((status, body): (u16, String)) -> Result<String, Step> {
     if status == 401 {
-        return Err(Step::Sync(
-            "Invalid Finary credentials. Please check your email and password.".to_owned(),
-        ));
+        return Err(Step::Sync(INVALID_CREDENTIALS.to_owned()));
     }
     if status >= 400 {
         return Err(Step::Io(format!("HTTP {status}")));
     }
     Ok(body)
+}
+
+/// Whether a Clerk error body (`{"errors": [{"code": ...}]}`) names a wrong email or password.
+fn names_rejected_credentials(body: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    value["errors"].as_array().is_some_and(|errors| {
+        errors
+            .iter()
+            .filter_map(|e| e["code"].as_str())
+            .any(|code| REJECTED_CODES.contains(&code))
+    })
 }
 
 /// URLEncoder.encode(value, UTF_8): form encoding, space as '+'.

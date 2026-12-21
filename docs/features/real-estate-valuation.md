@@ -89,8 +89,9 @@ Daily snapshot job (unchanged) picks up the new balance -> gain curve for free
 - `components/property/PropertyValuationCard.tsx` — how the value is obtained (manual, "not
   estimated yet" with an "Estimate" button, or the last estimate's date and confidence, one a
   line),
-  "Re-estimate", then the new estimate's band, details and method; an estimate the server
-  applied is announced, not shown again under the page's figure
+  "Re-estimate", then the new estimate in the same table, one fact a line (estimate, range, price
+  per m², sample, source year, scale); an estimate the server applied is announced in a notice,
+  not shown again under the page's figure
 - `components/property/PropertyFinancingCard.tsx` — the linked loans, each a link, its lender and
   end month one a line; a balance only when there are several
 - `pages/accounts/account-facts.ts` (`propertyFacts`) — the property page's figures under its

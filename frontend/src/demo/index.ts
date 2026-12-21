@@ -61,6 +61,9 @@ import {
 } from './data/budget'
 import { mockUpcomingDividends } from './data/dividends'
 import type { CashflowPeriod, CategorizeRequest, GoalMonthEntry, RulePreviewRequest, Transaction } from '@/types/api'
+import {
+  DEMO_CROWDFUNDING_ACCOUNT_ID, demoCrowdfundingLoan, demoCrowdfundingLoans, demoLoanRepayments, demoUpcomingInstalments,
+} from './data/crowdfunding'
 import { demoLoanSchedule } from './data/loans'
 import { demoPeerLoans } from './data/peer-loans'
 import { DEMO_MFA_QR_URI, DEMO_MFA_SECRET, demoRecoveryCodes } from './data/mfa'
@@ -509,6 +512,21 @@ const demoExchangePositions = (() => {
 handlers.set(key('GET', '/accounts/6/positions'), () => demoExchangePositions)
 handlers.set(key('GET', '/accounts/:id/positions'), () => [])
 
+// Crowdfunding loans: only the La Première Brique account (`data/crowdfunding.ts`) has any.
+const isCrowdfundingAccount = (id: string) => Number(id) === DEMO_CROWDFUNDING_ACCOUNT_ID
+handlers.set(key('GET', '/accounts/:id/loans'), (_config, { id }) =>
+  isCrowdfundingAccount(id) ? demoCrowdfundingLoans() : [])
+handlers.set(key('GET', '/accounts/:id/loans/repayments'), (_config, { id }) =>
+  isCrowdfundingAccount(id) ? demoLoanRepayments() : [])
+// A loan is found by its id alone: the demo has one loans account, and its ids are its own.
+handlers.set(key('GET', '/accounts/:id/loans/:loanId'), (_config, { loanId }) => {
+  const loan = demoCrowdfundingLoan(Number(loanId))
+  if (!loan) throw new Error('Loan not found')
+  return loan
+})
+handlers.set(key('GET', '/accounts/:id/instalments/upcoming'), (config, { id }) =>
+  isCrowdfundingAccount(id) ? demoUpcomingInstalments(Number(config.params?.months ?? 12)) : [])
+
 // Peer loans: accounts 16 and 17 carry the configured fixtures. The demo keeps a mutable
 // copy so Save, a repayment, Simulate and close behave like the API instead of falling
 // through to the permissive 200 {} fallback.
@@ -931,24 +949,41 @@ handlers.set(key('GET', '/prices'), (config) => {
 })
 
 // Both series end exactly on the live quote, so the chart's last point matches the table.
+// A line without a demo price of its own draws the one its alias follows (#1034), marked; only
+// for a request that names its account and line, as the backend does.
+function demoQuoteOf(ticker: string, params: { accountId?: unknown; line?: unknown } | undefined): { price: number; followed?: string } | null {
+  const own = demoPrices[ticker]
+  if (own != null) return { price: own }
+  const line = params?.line
+  if (params?.accountId == null || typeof line !== 'string' || !line) return null
+  const target = demoPriceAliases.get(line.toUpperCase())
+  const followed = target != null ? demoPrices[target] : undefined
+  return target != null && followed != null ? { price: followed, followed: target } : null
+}
+
 handlers.set(key('GET', '/prices/:ticker/history'), (config, { ticker }) => {
-  const price = demoPrices[ticker]
-  if (price == null) return []
+  const quote = demoQuoteOf(ticker, config.params)
+  if (quote == null) return []
   const days = Math.round((Number(config.params?.months) || 12) * 30.4)
   return Array.from({ length: days + 1 }, (_, i) => {
     const back = days - i
-    return { date: daysFromToday(-back), priceEur: quoteDaysAgo(price, back) }
+    return {
+      date: daysFromToday(-back),
+      priceEur: quoteDaysAgo(quote.price, back),
+      ...(quote.followed ? { followed: quote.followed } : {}),
+    }
   })
 })
 
-handlers.set(key('GET', '/prices/:ticker/intraday'), (_config, { ticker }) => {
-  const price = demoPrices[ticker]
-  if (price == null) return []
+handlers.set(key('GET', '/prices/:ticker/intraday'), (config, { ticker }) => {
+  const quote = demoQuoteOf(ticker, config.params)
+  if (quote == null) return []
   return Array.from({ length: 24 }, (_, i) => {
     const back = 23 - i
     return {
       timestamp: hoursAgo(back),
-      priceEur: quoteHoursAgo(price, back),
+      priceEur: quoteHoursAgo(quote.price, back),
+      ...(quote.followed ? { followed: quote.followed } : {}),
     }
   })
 })
@@ -957,8 +992,8 @@ handlers.set(key('GET', '/prices/:ticker/intraday'), (_config, { ticker }) => {
 // the adapter's {} fallback, which the ledger cannot iterate.
 handlers.set(key('GET', '/accounts/:id/transactions'), () => [])
 
-// Account details: transactions for all accounts
-for (let i = 1; i <= mockAccounts.length; i++) {
+// Account details: transactions for all accounts, by id (the ids are not contiguous)
+for (const { id: i } of mockAccounts) {
   handlers.set(key('GET', `/accounts/${i}/transactions`), (config) =>
     withPeerLoanLinks(i === mockAccounts.find((account) => account.type === 'CHECKING')?.id
       ? mockTransactionSearch({ ...config.params, accountId: i })
@@ -1962,6 +1997,8 @@ const demoIdleSidecar = {
 }
 handlers.set(key('GET', '/bourse-direct/status'), () => ({ ...demoIdleSidecar, expiresAt: null }))
 handlers.set(key('GET', '/amex/status'), () => demoIdleSidecar)
+handlers.set(key('PUT', '/amex/auto-reconnect'), () => demoIdleSidecar)
+handlers.set(key('DELETE', '/amex/auto-reconnect'), () => demoIdleSidecar)
 handlers.set(key('POST', '/amex/webview/start'), () => ({
   processId: 'demo',
   status: 'WAITING_LOGIN',

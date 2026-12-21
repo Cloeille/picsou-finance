@@ -5,23 +5,14 @@ import { InfoTip } from '@astryxdesign/core/InfoTip'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { PeriodChange } from '@/components/shared/PeriodChange'
 import { ValueChart } from '@/components/shared/ValueChart'
 import { useHistory } from '@/features/history/hooks'
 import { useMoney } from '@/hooks/use-money'
 import { historyMonths, pointsInRange, type Period } from '@/lib/periods'
-import { cn } from '@/lib/utils'
 import type { DashboardData } from '@/types/api'
 import { accountIdsForMode, MODE_LABEL_KEY, valueForMode, WEALTH_MODES, type WealthMode } from './wealth-mode'
-
-function Metric({ label, value, className }: { label: string; value: string; className?: string }) {
-  return (
-    <div className={cn('flex flex-col gap-0.5', className)}>
-      <Text type="supporting">{label}</Text>
-      <Text weight="semibold" size="lg" hasTabularNumbers>{value}</Text>
-    </div>
-  )
-}
 
 interface WealthCardProps {
   data: DashboardData
@@ -109,28 +100,24 @@ export function WealthCard({ data, mode, onModeChange, range, now }: WealthCardP
         {/* The balance sheet behind the figure, whatever the mode: shown only when there is
             debt, since without it "you own" repeats the net worth. */}
         {totalLiabilities > 0 && (
-          // Thirds of the card once it is wide enough, like the month card's halves beside it:
-          // packed at the start, the three figures left most of the line empty. The columns
-          // follow the card's width, not the screen's, as the home grid does.
-          <div className="@container border-t border-border pt-4">
-            <div className="grid grid-cols-2 gap-x-8 gap-y-3 @xl:grid-cols-3">
-              <Metric
-                label={t('dashboard.owned')}
-                value={money.amount(data.totalNetWorth + totalLiabilities, undefined, { maximumFractionDigits: 0 })}
+          // A line each, as a table: side by side, three different figures read as one run.
+          <FactTable className="border-t border-border pt-2.5">
+            <FactRow
+              id="owned"
+              label={t('dashboard.owned')}
+              value={money.amount(data.totalNetWorth + totalLiabilities, undefined, { maximumFractionDigits: 0 })}
+            />
+            <FactRow id="owed" label={t('dashboard.owed')} value={money.amount(totalLiabilities, undefined, { maximumFractionDigits: 0 })} />
+            {data.totalMonthlyPayment != null && data.totalMonthlyPayment > 0 && (
+              <FactRow
+                id="repayments"
+                label={t('dashboard.repayments')}
+                value={t('dashboard.perMonth', {
+                  amount: money.amount(data.totalMonthlyPayment, undefined, { maximumFractionDigits: 0 }),
+                })}
               />
-              <Metric label={t('dashboard.owed')} value={money.amount(totalLiabilities, undefined, { maximumFractionDigits: 0 })} />
-              {data.totalMonthlyPayment != null && data.totalMonthlyPayment > 0 && (
-                <Metric
-                  // Its own row in a narrow card: in half of it, "1 337 € par mois" breaks in two.
-                  className="col-span-2 @xl:col-span-1"
-                  label={t('dashboard.repayments')}
-                  value={t('dashboard.perMonth', {
-                    amount: money.amount(data.totalMonthlyPayment, undefined, { maximumFractionDigits: 0 }),
-                  })}
-                />
-              )}
-            </div>
-          </div>
+            )}
+          </FactTable>
         )}
       </div>
     </Card>

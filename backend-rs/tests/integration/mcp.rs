@@ -1291,11 +1291,12 @@ async fn account_and_transaction_tools_lifecycle_and_member_isolation() {
                 "date": "2026-01-12",
                 "description": "Salary Bonus",
                 "amount": 3200,
-                "txType": "DEPOSIT"
+                "txType": "INTEREST"
             }),
         )
         .await;
     assert_eq!(tx_upd["description"], "Salary Bonus");
+    assert_eq!(tx_upd["txType"], "INTEREST");
     let del_tx = mcp
         .call_tool_ok(
             11,

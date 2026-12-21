@@ -178,22 +178,77 @@ _EMPTY_SYNTHESIS = re.compile(
     re.I,
 )
 
+# Observed empty savings page for customers with no savings products. Require
+# both page identity markers; a title alone is not enough to trust a cardless
+# response as an empty account list.
+_EMPTY_SAVINGS_TITLE = re.compile(
+    r"<title\b[^>]*>\s*Vos\s+comptes\s+(?:[ée]|&eacute;)pargne\b.*?</title\s*>",
+    re.I | re.S,
+)
+_EMPTY_SAVINGS_HEADING = re.compile(
+    r"<h([1-3])\b[^>]*>\s*Mes\s+comptes\s+et\s+contrats"
+    r"(?:\s|<[^>]*>)*:\s*(?:[ée]|&eacute;)pargne\b.*?</h\1\s*>",
+    re.I | re.S,
+)
+_UNPARSED_ACCOUNT_MARKER = re.compile(
+    r"\baccount-resume2020\b|\bamount-euro\b|compte\.numero=", re.I
+)
+_UNAVAILABLE_PAGE = re.compile(
+    r"(?:service|site)\s+(?:est\s+)?(?:(?:momentan[ée]ment|temporairement)\s+)?indisponible",
+    re.I,
+)
+_INERT_OPENER = re.compile(r"<!--|<script\b|<style\b", re.I)
+_COMPLETE_DOCUMENT_END = re.compile(r"</(?:body|html)\s*>\s*\Z", re.I)
+
+
+def _without_inert_markup(source: str) -> str:
+    """Drop comments, scripts and styles in document order.
+
+    Handling the earliest opener first keeps ``<!--`` inside script or style
+    content from swallowing active markup that follows the element. Genuine
+    unterminated comments, scripts and styles drop the rest of the document.
+    """
+    kept: list[str] = []
+    position = 0
+    while True:
+        opener = _INERT_OPENER.search(source, position)
+        if not opener:
+            kept.append(source[position:])
+            return "".join(kept)
+        kept.append(source[position:opener.start()])
+        token = opener.group(0).lower()
+        if token == "<!--":
+            end = source.find("-->", opener.end())
+            if end < 0:
+                return "".join(kept)
+            position = end + 3
+            continue
+        tag = "script" if token == "<script" else "style"
+        open_end = source.find(">", opener.end())
+        if open_end < 0:
+            return "".join(kept)
+        closing = re.search(rf"</{tag}\s*>", source[open_end + 1:], re.I)
+        if not closing:
+            return "".join(kept)
+        position = open_end + 1 + closing.end()
+
 
 def parse_account_cards(source: str) -> list[dict]:
     """Accounts shown on a synthesis page, with balance and statement coordinates.
 
-    Fails closed on a cardless page -- a 200 maintenance/error/partial page must
-    never read as an empty account list. ``[]`` is returned only when the page
-    both keeps a recognised account-list container and explicitly says there
-    are no accounts (mirroring how :func:`parse_transactions` treats a missing
-    ``#mouvementsTable`` via ``_EMPTY_OPERATIONS``). No such empty-state marker
-    was observed on the real synthesis pages, so in practice a zero-card page
-    always raises ``FormatError`` (``UPSTREAM_FORMAT_CHANGED`` sidecar-side).
+    Cardless pages are accepted only with an explicit empty-state marker and a
+    recognised account-list container, or with both observed savings-page
+    identity markers for the no-savings-products case.
     """
+    # Comments, scripts and styles are not active page markup. Escaped markup is
+    # not decoded either: text must not turn into synthetic tags for this test.
+    source = _without_inert_markup(source)
     starts = [
         m.start()
         for m in re.finditer(
-            r'<div\b[^>]*?\bclass="(?=[^"]*\baccount-resume2020\b)[^"]*"', source, re.I
+            r"""<div\b[^>]*?\bclass=(["'])(?=[^"']*\baccount-resume2020\b)[^"']*\1""",
+            source,
+            re.I,
         )
     ]
     accounts: list[dict] = []
@@ -277,7 +332,18 @@ def parse_account_cards(source: str) -> list[dict]:
     # (maintenance text, error page, truncated page, stripped cards, a lone
     # card whose statement link is missing) fails closed so the backend never
     # closes real accounts at zero.
-    if _SYNTHESIS_CONTAINER.search(source) and _EMPTY_SYNTHESIS.search(text(source)):
+    visible_text = text(source)
+    if _SYNTHESIS_CONTAINER.search(source) and _EMPTY_SYNTHESIS.search(visible_text):
+        return []
+    if saw_linkless_card:
+        raise FormatError()
+    if _EMPTY_SAVINGS_TITLE.search(source) and _EMPTY_SAVINGS_HEADING.search(source):
+        if (
+            not _COMPLETE_DOCUMENT_END.search(source)
+            or _UNPARSED_ACCOUNT_MARKER.search(source)
+            or _UNAVAILABLE_PAGE.search(visible_text)
+        ):
+            raise FormatError()
         return []
     raise FormatError()
 

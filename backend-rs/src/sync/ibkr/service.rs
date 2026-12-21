@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use super::connection::{self, IbkrConnection};
 use super::flex::{self, IbkrAccountData, IbkrPosition, IbkrTrade};
 use super::response::IbkrConnectionStatusResponse;
-use super::{SOURCE, masked_account, sync_error, sync_error_message};
+use super::{SESSION_EXPIRED, SOURCE, masked_account, sync_error, sync_error_message};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
@@ -147,7 +147,9 @@ pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncRes
         Ok(false) => result(SyncStatus::SkippedNotConnected, "No connection"),
         Ok(true) => result(SyncStatus::Synced, ""),
         Err(error) => match sync_error_message(&error) {
-            Some(message) => SourceSyncResult::from_sync_exception(SOURCE, None, Some(message)),
+            Some((code, message)) => {
+                SourceSyncResult::from_sync_exception(SOURCE, code, Some(message))
+            }
             None => {
                 tracing::error!(
                     "IBKR scheduled sync failed unexpectedly for member {member_id}: {error}"
@@ -166,8 +168,8 @@ fn result(status: SyncStatus, message: &str) -> SourceSyncResult {
     }
 }
 
-/// Any failure leaves the connection in ERROR, written outside the sync's (rolled back)
-/// transaction, as IbkrStatusWriter's REQUIRES_NEW does.
+/// After rollback, record a refusal or a generic failure only for the credentials we tried.
+/// The caller still receives the sync error if the connection changed or the status write failed.
 async fn sync_with_connection(
     state: &AppState,
     connection: &IbkrConnection,
@@ -176,19 +178,24 @@ async fn sync_with_connection(
     match do_sync(state, connection, member_id).await {
         Ok(responses) => Ok(responses),
         Err(error) => {
+            let status = match sync_error_message(&error) {
+                Some((Some(SESSION_EXPIRED), _)) => connection::STATUS_REAUTH_REQUIRED,
+                _ => connection::STATUS_ERROR,
+            };
             tracing::error!(
-                "IBKR sync failed for connection {}, marking ERROR status: {error}",
+                "IBKR sync failed for connection {}, marking {status} status: {error}",
                 connection.id
             );
-            match connection::mark_error(&state.db, connection.id, state.clock.now()).await {
+            let now = state.clock.now();
+            let generation = connection.credentials_generation;
+            match connection::mark_error(&state.db, connection.id, generation, status, now).await {
                 Ok(true) => {}
-                Ok(false) => tracing::error!(
-                    "Cannot mark IBKR connection {} as ERROR: row not found (connection deleted \
-                     mid-sync?), the user will not see an error status",
+                Ok(false) => tracing::warn!(
+                    "IBKR connection {} not marked {status}: removed, replaced or already refused",
                     connection.id
                 ),
                 Err(write) => tracing::error!(
-                    "Cannot mark IBKR connection {} as ERROR: {write}",
+                    "Cannot mark IBKR connection {} as {status}: {write}",
                     connection.id
                 ),
             }
@@ -252,6 +259,14 @@ async fn do_sync(
     let mut tx = state.db.begin().await?;
     // Never interleaved with a background trade-history import of the same member.
     members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
+    // The positions and CONNECTED status belong to the same credentials. Lock the
+    // generation before either write, just as the background trade import does.
+    if !connection::still_owned(&mut tx, connection.id, connection.credentials_generation).await? {
+        tx.rollback().await?;
+        return Err(sync_error(
+            "The Interactive Brokers connection changed during sync. The statement was discarded.",
+        ));
+    }
     let mut responses = Vec::with_capacity(statement.len());
     // The holdings each written account received from this statement, which the background
     // trade history compares with the holdings in place before drawing.
@@ -423,7 +438,7 @@ async fn import_trade_history(
     let mut tx = state.db.begin().await?;
     // A sync of the same member must not interleave its writes with these.
     members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
-    // Reconnected meanwhile: these trades come from the previous credentials, write nothing.
+    // A reconnect or refusal invalidates any trade history fetched before it.
     if !connection::still_owned(&mut tx, connection.id, connection.credentials_generation).await? {
         tracing::info!("IBKR: the connection changed during the trade history import; discarded");
         tx.rollback().await?;

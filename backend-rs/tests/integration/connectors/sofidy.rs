@@ -168,6 +168,39 @@ async fn the_login_asks_for_the_emailed_code_and_its_completion_imports_the_port
 }
 
 #[tokio::test]
+async fn a_verification_that_outlives_the_sidecar_attempt_asks_for_a_new_login() {
+    // The local reservation is still current when the native verifier reports expiry.
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({ "processId": "p-1", "mfaRequired": true, "mfaType": "email" }),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/complete"))
+        .respond_with(ResponseTemplate::new(410).set_body_json(json!({
+            "detail": "AUTH_ATTEMPT_EXPIRED"
+        })))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    let started = initiate(&client).await;
+    assert_eq!(started.status, 200);
+
+    let expired = complete(&client, "p-1").await;
+    assert_eq!(expired.status, 422);
+    assert_eq!(expired.json()["code"], "AUTH_ATTEMPT_EXPIRED");
+    assert_eq!(
+        expired.json()["detail"],
+        "The Sofidy authentication attempt expired"
+    );
+    assert_eq!(status(&client).await["isActive"], false);
+}
+
+#[tokio::test]
 async fn another_members_process_is_refused_before_the_sidecar_is_called() {
     let sidecar = pending_sidecar().await;
     let app = app_with_sidecar(URL, &sidecar).await;

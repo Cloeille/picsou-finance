@@ -1,9 +1,9 @@
 import { useState } from 'react'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Heading } from '@astryxdesign/core/Heading'
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Selector } from '@astryxdesign/core/Selector'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
@@ -11,7 +11,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { toast } from 'sonner'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { NumericField } from '@/components/shared/NumericInput'
-import { useWidthTier } from '@/hooks/use-width-tier'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { formatApiError } from '@/lib/errors'
 import { editableAmount, formatLocalDate, localeFromLanguage, parseAmount } from '@/lib/utils'
 import type { RateBasis, SavingsConfig, SavingsConfigRequest, SavingsProduct } from '@/types/api'
@@ -62,34 +62,29 @@ export function SavingsConfigSection({
 
 function InterestCard({ accountId }: { accountId: number }) {
   const { t } = useTranslation()
-  const [measure, tier] = useWidthTier<HTMLDivElement>()
   const { data: interest, isLoading } = useSavingsInterest(accountId, true)
   const year = new Date().getFullYear()
 
   return (
     <Card padding={5}>
       <Heading level={2}>{t('savings.projectionTitle', { year })}</Heading>
-      <div ref={measure} className="mt-4">
+      <div className="mt-4">
         {isLoading ? (
           <div aria-busy="true">
             <Skeleton height={48} />
           </div>
         ) : interest ? (
-          // Three facts side by side from a tablet; on a phone they stack. The label stays above
-          // its value in both: one column would put it beside the value, in a fixed-width column
-          // that leaves the amount a few letters wide.
-          <MetadataList columns={tier === 'narrow' ? 1 : 3} label={{ position: 'top' }}>
-            <MetadataListItem label={t('savings.projectionYtd')}>
-              {/* Interest already earned is growth: green, as every gain in Picsou. */}
-              <CurrencyDisplay value={interest.estimatedInterestYtd} colorBySign="inflow" />
-            </MetadataListItem>
-            <MetadataListItem label={t('savings.projectionFullYear')}>
-              <CurrencyDisplay value={interest.projectedInterestFullYear} />
-            </MetadataListItem>
-            <MetadataListItem label={t('savings.projectionNextCapitalization')}>
-              {formatLocalDate(interest.nextCapitalizationDate)}
-            </MetadataListItem>
-          </MetadataList>
+          // One fact a line, as the other figures of an account page: side by side, three
+          // figures read as one run.
+          <FactTable>
+            {/* Interest already earned is growth: green, as every gain in Picsou. */}
+            <FactRow
+              label={t('savings.projectionYtd')}
+              value={<CurrencyDisplay value={interest.estimatedInterestYtd} colorBySign="inflow" />}
+            />
+            <FactRow label={t('savings.projectionFullYear')} value={<CurrencyDisplay value={interest.projectedInterestFullYear} />} />
+            <FactRow label={t('savings.projectionNextCapitalization')} value={formatLocalDate(interest.nextCapitalizationDate)} />
+          </FactTable>
         ) : null}
       </div>
     </Card>
@@ -225,7 +220,7 @@ function RateCard({
           />
         )}
 
-        <NumericField
+        <PrivateAmountField
           label={t('savings.ceiling')}
           isOptional
           value={ceiling}

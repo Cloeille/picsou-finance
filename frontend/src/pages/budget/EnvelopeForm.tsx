@@ -92,7 +92,6 @@ function EnvelopeFields({ editing, onOpenChange }: { editing: Budget | null; onO
         value={limit}
         onChange={(value) => { setLimit(value); setFieldErrors((e) => ({ ...e, limit: undefined })) }}
         status={errorStatus(fieldErrors.limit)}
-        isSaved={editing != null}
       />
     </DialogForm>
   )

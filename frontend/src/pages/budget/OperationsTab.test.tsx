@@ -177,6 +177,25 @@ describe('OperationsTab totals and search', () => {
 })
 
 describe('OperationsTab categories', () => {
+  it('shows the Budget category the server sends, not the bank text kept from the import', () => {
+    // As the API sends a row: `category` is the bank's text, the Budget's is `categoryName`.
+    state.rows = [
+      row({ id: 1, merchantLabel: 'Carrefour', category: null, categoryId: 4, categoryName: 'Food' }),
+      row({ id: 2, merchantLabel: 'Netflix', category: 'LOISIRS', categoryId: null }),
+      // No `categoryId`, as the API sends an uncategorized row, and bank text equal to a category name.
+      row({ id: 3, merchantLabel: 'Picard', category: 'Food', categoryId: undefined }),
+    ]
+    renderTab()
+    const carrefour = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Carrefour')) as HTMLElement
+    const netflix = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Netflix')) as HTMLElement
+    expect(carrefour).toHaveTextContent('Food')
+    expect(carrefour).not.toHaveTextContent('budget.transactions.toReview')
+    expect(netflix).toHaveTextContent('budget.transactions.toReview')
+    expect(netflix).not.toHaveTextContent('LOISIRS')
+    const picard = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Picard')) as HTMLElement
+    expect(picard).toHaveTextContent('budget.transactions.toReview')
+  })
+
   it('files a row from its own cell and puts it back with Undo', async () => {
     renderTab()
     const netflix = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Netflix')) as HTMLElement
@@ -239,6 +258,22 @@ describe('OperationsTab categories', () => {
     fireEvent.click(within(bulk).getByRole('button', { name: 'budget.operations.clearSelection' }))
     expect(screen.queryByRole('group', { name: 'budget.operations.bulkActions' })).not.toBeInTheDocument()
     expect(screen.getByText(/^budget\.operations\.count/)).toBeInTheDocument()
+  })
+
+  it('files a row whose bank text reads like the category chosen, and Undo sends it back to classify', async () => {
+    state.rows = [row({ id: 3, merchantLabel: 'Picard', category: 'Food', categoryId: undefined })]
+    renderTab()
+    const picard = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Picard')) as HTMLElement
+    fireEvent.click(within(picard).getByRole('button', { name: /budget\.operations\.categoryOf/ }))
+    const trigger = within(picard).getByRole('button', { name: /budget\.operations\.categoryOf/ })
+    await act(async () => {
+      fireEvent.click(within(listboxOf(trigger)).getByRole('option', { name: 'Food' }))
+    })
+
+    expect(state.mutateAsync).toHaveBeenCalledWith([{ id: 3, categoryId: 4 }])
+    const [, options] = toast.success.mock.calls[0]
+    await act(async () => options.action.onClick())
+    expect(state.mutateAsync).toHaveBeenLastCalledWith([{ id: 3, categoryId: null }])
   })
 
   it('leaves a row alone when it already has the category chosen', async () => {

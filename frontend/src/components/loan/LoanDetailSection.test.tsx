@@ -91,7 +91,8 @@ function renderSection(loan: Partial<LoanSummary> = {}, debtInfo: DebtInfo | nul
   )
 }
 
-const value = (label: string) => screen.getByText(label).nextElementSibling
+/** A term's value: each fact is a `dt` holding its name, then the `dd` holding its value. */
+const value = (label: string) => screen.getByText(label).closest('dt')?.nextElementSibling
 
 describe('LoanDetailSection', () => {
   beforeEach(() => {

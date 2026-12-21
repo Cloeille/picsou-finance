@@ -8,6 +8,7 @@ mod holdings;
 mod institution_logo;
 mod isin_history;
 mod positions;
+mod price_alias_chart;
 mod reads;
 mod realized_pnl;
 mod restore;

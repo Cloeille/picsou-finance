@@ -433,6 +433,11 @@ sidecars:
     enabled: true
     urlEnv: CIC_AUTH_URL
     port: 8001
+  # Off until the backend connector lands (docs/features/credit-agricole.md): nothing calls it yet.
+  credit-agricole-auth:
+    enabled: false
+    urlEnv: CREDIT_AGRICOLE_AUTH_URL
+    port: 8001
 
 # Any sidecar entry also accepts: image.repository (default
 # <global.imageRepository>/<sidecar>), image.tag, image.pullPolicy,

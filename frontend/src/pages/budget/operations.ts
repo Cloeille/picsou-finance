@@ -45,13 +45,22 @@ export function matchesSearch(tx: Transaction, needle: string, t: TFunction, loc
 }
 
 /**
- * The row's category id. A row read before `categoryId` was sent carries only the name; the undo of
- * a change must still know which category to put back.
+ * The row's Budget category id, null when it has none. Only `categoryId` says so: `category` is the
+ * bank's own text, so a row whose bank text reads like a category name is still to categorize, and
+ * filing it or undoing a change treats it as such.
  */
-export function categoryIdOf(tx: Transaction, categories: readonly Category[] | undefined): number | null {
-  if (tx.categoryId != null) return tx.categoryId
-  if (!tx.category) return null
-  return categories?.find((c) => c.name === tx.category)?.id ?? null
+export function categoryIdOf(tx: Transaction): number | null {
+  return tx.categoryId ?? null
+}
+
+/**
+ * The name of the row's Budget category, or null when it has none. The server sends it as
+ * `categoryName` with `categoryId`; `category` is the bank's own text from the import and never
+ * names the Budget category, even when it reads like one.
+ */
+export function categoryNameOf(tx: Transaction, categories: readonly Category[] | undefined): string | null {
+  if (tx.categoryId == null) return null
+  return tx.categoryName ?? categories?.find((c) => c.id === tx.categoryId)?.name ?? null
 }
 
 /** The kinds in the order the Budget lists them: spending first, as it is what most rows are. */

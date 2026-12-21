@@ -192,6 +192,9 @@ string_enum!(TransactionType {
     Sell = "SELL",
     Dividend = "DIVIDEND",
     Fee = "FEE",
+    // Interest received (a loan repayment's interest, a savings account's): income, but read by
+    // neither the dividend views nor transfer pairing.
+    Interest = "INTEREST",
 });
 
 string_enum!(
@@ -226,6 +229,21 @@ string_enum!(RuleSource {
     User = "USER",
     Auto = "AUTO",
 });
+
+string_enum!(
+    /// The platform a crowdfunding loan comes from (`crowdfunding_loan.provider`, no CHECK).
+    LoanProvider {
+        PremiereBrique = "PREMIERE_BRIQUE",
+    }
+);
+
+string_enum!(
+    /// A crowdfunding loan's product (`crowdfunding_loan.product`, no CHECK).
+    LoanProduct {
+        Operation = "OPERATION",
+        Rental = "RENTAL",
+    }
+);
 
 string_enum!(RuleMatchType {
     Counterparty = "COUNTERPARTY",

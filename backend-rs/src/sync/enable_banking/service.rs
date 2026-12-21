@@ -5,7 +5,7 @@ use crate::db::DbHandle;
 use serde::Serialize;
 
 use super::balances::AccountData;
-use super::connector::{self, FetchedBalances, InstitutionData};
+use super::connector::{self, FetchedBalances, InstitutionData, InstitutionQuery};
 use super::entries;
 use super::error::{self, EbError};
 use super::requisitions::{self, NewRequisition, Requisition, RequisitionStatus};
@@ -15,6 +15,7 @@ use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::bank_import::{self, DEFAULT_INITIAL_HISTORY_DAYS, TransactionData};
+use crate::ledger::categorize::{self, CategorizationContext};
 use crate::ledger::members;
 use crate::ledger::model::{Account, AccountType, CardNature};
 use crate::ledger::prices::PriceNeeds;
@@ -228,6 +229,7 @@ async fn link_session(
     requisitions::save(&mut tx, &requisition, now).await?;
     tx.commit().await?;
     detect_recurring(state, requisition.member_id).await;
+    back_propagate_history(state, requisition.member_id).await;
     tracing::info!(
         "Completed Enable Banking sync for {}: {} accounts linked",
         requisition.institution_name.as_deref().unwrap_or("null"),
@@ -241,7 +243,7 @@ pub async fn search_institutions(
     query: &str,
     country: &str,
 ) -> Result<Vec<InstitutionData>, EbError> {
-    connector::search_institutions(state, Some(query), Some(country)).await
+    connector::search_institutions(state, InstitutionQuery::Search(query), Some(country)).await
 }
 
 pub async fn list_countries(state: &AppState) -> Result<Vec<String>, EbError> {
@@ -319,6 +321,7 @@ async fn retry_sync_inner(
     requisitions::save(&mut tx, &req, now).await?;
     tx.commit().await?;
     detect_recurring(state, member_id).await;
+    back_propagate_history(state, member_id).await;
     tracing::info!(
         "Retry sync OK for {}: {} accounts linked",
         req.institution_name.as_deref().unwrap_or("null"),
@@ -622,6 +625,7 @@ async fn resync_latest(
     requisitions::save(&mut tx, &req, now).await?;
     tx.commit().await?;
     detect_recurring(state, member_id).await;
+    back_propagate_history(state, member_id).await;
     tracing::info!(
         "Refreshed {} accounts for {}",
         responses.len(),
@@ -650,6 +654,18 @@ fn mark_retryable_if_empty(req: &mut Requisition, data: &[AccountData], operatio
         req.id
     );
     true
+}
+
+/// A connection that imports accounts for the first time writes one point dated today; the
+/// imported window (≈90 days of booked rows) is walked back from it into the balance curves right
+/// away, exactly as the scheduled cycle sweep (`member_sync::after_import`) does. Called after
+/// every commit that can create accounts outside that cycle: the OAuth callback, its replay on an
+/// already-used code, and a manual retry. A failure is logged and never fails the connection.
+async fn back_propagate_history(state: &AppState, member_id: i64) {
+    if let Err(e) = crate::ledger::reconstruct::reconstruct_member_accounts(state, member_id).await
+    {
+        tracing::warn!("Enable Banking history reconstruction failed (member={member_id}): {e}");
+    }
 }
 
 async fn detect_recurring(state: &AppState, member_id: i64) {
@@ -699,7 +715,9 @@ pub async fn logo_url(
     institution_id: Option<&str>,
     institution_name: Option<&str>,
 ) -> Result<Option<String>, EbError> {
-    let matches = connector::search_institutions(state, institution_name, country).await?;
+    let matches =
+        connector::search_institutions(state, InstitutionQuery::Catalog(institution_name), country)
+            .await?;
     Ok(find_institution(&matches, institution_id, institution_name)
         .and_then(|i| i.logo_url.clone()))
 }
@@ -721,7 +739,13 @@ async fn catalog_entry_or_null(
     institution_id: Option<&str>,
     institution_name: Option<&str>,
 ) -> Option<InstitutionData> {
-    match connector::search_institutions(state, institution_name, country).await {
+    match connector::search_institutions(
+        state,
+        InstitutionQuery::Catalog(institution_name),
+        country,
+    )
+    .await
+    {
         Ok(matches) => find_institution(&matches, institution_id, institution_name).cloned(),
         Err(e) => {
             tracing::warn!(
@@ -891,6 +915,8 @@ async fn upsert_all(
     asked: Vec<Option<AskedTransactions>>,
 ) -> Result<Vec<serde_json::Value>, EbError> {
     let now = state.clock.now();
+    let kb = state.ledger.knowledge_base_on(conn).await?;
+    let categories = categorize::load_context_on(conn, kb, req.member_id, now).await?;
     // A card published statement by statement becomes one entry (statements.rs).
     let folded = statements::fold(data, asked, state.clock.today());
     let cards = statements::card_by_uid(&folded.cards);
@@ -930,7 +956,7 @@ async fn upsert_all(
             }
         }
         let Some((mut response, mut account)) =
-            upsert_account(state, conn, d, req, transactions.as_ref()).await?
+            upsert_account(state, conn, d, req, transactions.as_ref(), &categories).await?
         else {
             // Skipped (deleted or taken over by hand since `adopt` read it): nothing written.
             continue;
@@ -976,7 +1002,8 @@ async fn upsert_all(
         .collect();
     let offset = settled.len();
     settled.extend(one_resource);
-    let found = statements::tag_settlements(conn, &settled, req.id, req.member_id, now).await?;
+    let found =
+        statements::tag_settlements(conn, &settled, req.id, req.member_id, &categories).await?;
     for (index, range) in one_resource_cards {
         let debited: Vec<_> = range
             .map(|i| i + offset)
@@ -1074,6 +1101,7 @@ async fn upsert_account(
     data: &AccountData,
     req: &Requisition,
     transactions: Option<&AskedTransactions>,
+    categories: &CategorizationContext,
 ) -> Result<Option<(serde_json::Value, Account)>, EbError> {
     let member_id = req.member_id;
     let currency = data.currency.clone().unwrap_or_else(|| "EUR".to_owned());
@@ -1181,7 +1209,8 @@ async fn upsert_account(
     // Balances first, transactions after: the import is best-effort, so an ASPSP serving balances
     // but refusing /transactions still produces the sync the user asked for.
     if let Some(asked) = transactions {
-        bank_import::import_fetched(conn, &account, asked.since, &asked.rows, now).await?;
+        bank_import::import_fetched(conn, &account, asked.since, &asked.rows, now, categories)
+            .await?;
     }
     let response = state
         .sync

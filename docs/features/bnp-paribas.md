@@ -200,8 +200,9 @@ title as a length, form ids and field names and types, a few element ids. Names 
   hide a product. A closed loan is dropped by the sidecar (the bank sends only nulls), so it is closed at
   zero too.
 - The provider is the only record of an account's bank, so editing a synced `bnp_` account keeps it,
-  unless the edit converts the account to an SCPI or a peer loan. The edit form still offers the field
-  and the change is dropped without a message.
+  unless the edit converts the account to an SCPI or a peer loan. The account response sets
+  `providerLocked` so the form shows the bank read-only and explains where the name comes from.
+  A loan's separate lender field remains editable.
 - Three known limits of these rules:
   - The account id comes from the IBAN when the RIB list gives one, and from the masked number otherwise.
     An account whose IBAN appears or disappears between two syncs therefore gets a new id: it is imported

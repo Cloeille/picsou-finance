@@ -29,7 +29,7 @@ export function ConnectedAppsSection() {
 
   return (
     <Card padding={5}>
-      <CardHeader title={t('connectedApps.sectionTitle')} hint={t('connectedApps.sectionDescription')} />
+      <CardHeader title={t('connectedApps.sectionTitle')} help={t('connectedApps.sectionDescription')} />
       {isLoading ? (
         <Skeleton height={64} />
       ) : !Array.isArray(apps) || apps.length === 0 ? (
