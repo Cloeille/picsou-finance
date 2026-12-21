@@ -114,6 +114,8 @@ describe('demo Banque Populaire connections', () => {
   let call: <T = unknown>(method: string, url: string, extra?: { data?: unknown, params?: unknown }) => Promise<T>
 
   beforeEach(async () => {
+    // The adapter waits 200-600 ms per call: the shortest wait keeps a many-call test well inside its timeout.
+    vi.spyOn(Math, 'random').mockReturnValue(0)
     vi.resetModules()
     const { createDemoAdapter: freshAdapter } = await import('./index')
     const adapter = freshAdapter()
@@ -125,6 +127,10 @@ describe('demo Banque Populaire connections', () => {
         data: extra.data === undefined ? undefined : JSON.stringify(extra.data),
         params: extra.params,
       }).then((response) => response.data as T)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   const login = async (customerId: string) => {
@@ -166,7 +172,7 @@ describe('demo Banque Populaire connections', () => {
     await call('DELETE', '/banque-populaire/session')
     expect(await sessions()).toEqual([])
     expect(await call('GET', '/banque-populaire/status')).toMatchObject({ isActive: false })
-  })
+  }, 20_000)
 
   it('reports SUCCESS for the aggregate only once every connection synced', async () => {
     await login('A1234')
