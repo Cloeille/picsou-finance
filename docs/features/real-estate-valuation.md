@@ -49,6 +49,16 @@ Estimate (manual button, or monthly job)
 Daily snapshot job (unchanged) picks up the new balance -> gain curve for free
 ```
 
+**Before the property was added (#1490).** Saving the property (`PUT /real-estate`, at creation or
+later) carries it back to its purchase: one DERIVED point at `purchase_date` with
+`purchase_price` (fees left out), held until the account's first point. Its value in between is
+not estimated (no index, no DVF): the curve is flat at the price paid, then follows the points
+written since. The rules are the loan's ([loans.md](./loans.md)): only before the account's own
+history (its first other point, a typed statement included), savings goals unaffected, the
+last point before a displayed window seeding it, the point marked `carried_back` and redrawn by `purchase_history::refresh` at each save and after a Finary import,
+every other row (typed, synced, imported) kept, none without a purchase date or price. Changing
+the account's type or currency deletes and redraws it (none for another type, or without a rate).
+
 ### Key files
 
 **Backend**

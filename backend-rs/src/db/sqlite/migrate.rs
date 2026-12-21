@@ -56,6 +56,9 @@ const V21_AMEX_STORED_CREDENTIALS: &str =
 const V22_IBKR_CASH_HISTORY_BACKFILL: &str =
     include_str!("migrations/V22__ibkr_cash_history_backfill.sql");
 
+const V23_BALANCE_SNAPSHOT_CARRIED_BACK: &str =
+    include_str!("migrations/V23__balance_snapshot_carried_back.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -273,6 +276,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "ibkr cash history backfill",
             sql: V22_IBKR_CASH_HISTORY_BACKFILL,
             checksum: sha256_checksum(V22_IBKR_CASH_HISTORY_BACKFILL),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "23",
+            description: "balance snapshot carried back",
+            sql: V23_BALANCE_SNAPSHOT_CARRIED_BACK,
+            checksum: sha256_checksum(V23_BALANCE_SNAPSHOT_CARRIED_BACK),
             mode: MigrationMode::Transactional,
         },
     ]

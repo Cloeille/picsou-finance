@@ -144,14 +144,36 @@ async fn history_changes(
     for row in snapshots::forward_fill_data(&mut *conn, from, Some(&ids)).await? {
         changes.entry(row.date).or_insert_with(Vec::new).push(row);
     }
-    // Only an insurer's last statement can seed the window. It adds no date to the chart.
-    let insurer_ids: Vec<_> = list
+    // An insurer's last statement seeds the window, and so does the last point of a property or a
+    // loan: a purchase before the window has one point, on its own day (#1490).
+    let is_carried =
+        |a: &Account| matches!(a.account_type, AccountType::RealEstate | AccountType::Loan);
+    let carried_ids: HashSet<i64> = list
         .iter()
-        .filter(|a| providers::is_insurer_contract(a))
+        .filter(|a| is_carried(a))
         .map(|a| a.id)
         .collect();
-    for row in snapshots::latest_before(&mut *conn, &insurer_ids, from).await? {
-        changes.entry(row.date).or_default().push(row);
+    let seeding_ids: HashSet<i64> = list
+        .iter()
+        .filter(|a| is_carried(a) || providers::is_insurer_contract(a))
+        .map(|a| a.id)
+        .collect();
+    let before = snapshots::latest_before(&mut *conn, &ids, from).await?;
+    // A property or a loan may have no point in the window: its first day shows the seeds, unless
+    // another account's earlier balance would be missing from that day.
+    if before
+        .iter()
+        .any(|row| carried_ids.contains(&row.account_id))
+        && before
+            .iter()
+            .all(|row| seeding_ids.contains(&row.account_id))
+    {
+        changes.entry(from).or_default();
+    }
+    for row in before {
+        if seeding_ids.contains(&row.account_id) {
+            changes.entry(row.date).or_default().push(row);
+        }
     }
     Ok(changes)
 }

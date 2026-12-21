@@ -15,9 +15,12 @@ The dashboard fetches its payload once via `useDashboard()` (no range parameter)
 
 Both the dashboard and `/api/history` walk the snapshot dates in order. Each account keeps
 its latest weighted balance and invested amount until the next observation. Only insurer
-contracts can carry a statement in from before the window. A single contract uses a direct
-date lookup. Several contracts share one query for their latest statements.
-Those statements add no dates to the chart. Live valuations replace any point for today.
+contracts, properties and loans can carry a point in from before the window: a purchase older
+than the window has its one point on its own day ([loans.md](./loans.md), #1490). A single account
+uses a direct date lookup. Several accounts share one query for their latest points. An insurer's
+statement adds no date to the chart. A property or a loan adds the window's first day, unless
+another kind of account has a balance from before the window, which that day would miss. Live
+valuations replace any point for today.
 
 - In the default **net worth** mode for `1M`, `3M` and `1Y`, `WealthCard` filters `data.netWorthHistory` client-side (`pointsInRange`) and disables the separate `useHistory` query — eliminating a redundant `/api/history` round-trip on initial load and making range switches instant without unmounting the page.
 - `useHistory` is only enabled when the chart needs data outside that 12-month net-worth window: `ALL` (1200 months), or a filtered wealth mode (`gross` / `financial`). Both `useHistory` and `usePnl` preserve previous data across range changes for the same account set (`placeholderData`) so switching ranges never flashes a skeleton or bleeds another account's values.
