@@ -388,6 +388,10 @@ fn value_holdings(
     let mut any_priced = false;
     let mut any_stale = false;
     let mut any_cost_basis_unknown = false;
+    // A held line left out of `live` altogether: no usable quote and no provider value.
+    let mut any_line_unvalued = false;
+    // A held line valued from a market quote rather than from the provider.
+    let mut any_quoted = false;
     let insurer = providers::is_insurer_contract(account);
 
     for h in holdings {
@@ -418,6 +422,7 @@ fn value_holdings(
         }
         if let Some(q) = usable_quote {
             any_priced = true;
+            any_quoted |= !h.quantity.is_zero();
             if !q.live {
                 any_stale = true;
             }
@@ -434,6 +439,7 @@ fn value_holdings(
             }
         } else if let Some(key) = lookup_key {
             all_priced = false;
+            any_line_unvalued |= !h.quantity.is_zero();
             if !h.quantity.is_zero() {
                 tracing::warn!(
                     "No EUR price for holding {} (account {}) -- excluding it from both the live balance \
@@ -452,6 +458,7 @@ fn value_holdings(
             }
         } else {
             all_priced = false;
+            any_line_unvalued |= !h.quantity.is_zero();
             continue;
         }
 
@@ -479,9 +486,16 @@ fn value_holdings(
         };
     }
 
-    // A provider's authoritative EUR total beats a partial one (cash plus whatever resolved);
-    // the cost side then covers every position too.
-    if !all_priced && providers::is_provider_valued(account) {
+    // A provider's authoritative EUR total beats a partial one: a held line valued by neither a
+    // quote nor the provider, or an unknown cash pocket the total folds in. With the cash known
+    // and every line valued (quote, else the provider's line value), the sum is complete and
+    // follows the market, where the total would stay frozen at the last sync. With no quote at
+    // all, the sum would only restate the total within the sync's rounding check, so the exact
+    // total stays. A manual account keeps it too: its imported line values (Finary) are not
+    // refreshed with the position. The cost side then covers every position too.
+    let total_beats_sum =
+        account.is_manual || any_line_unvalued || !any_quoted || account.cash_balance.is_none();
+    if !all_priced && total_beats_sum && providers::is_provider_valued(account) {
         if account.cash_balance.is_none() && all_provider_valued && !any_cost_basis_unknown {
             // The total folds in an idle cash pocket; with every line provider-valued, the
             // residual is that cash, so it goes on the cost side too and cancels out (#106).

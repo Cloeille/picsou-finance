@@ -92,9 +92,14 @@ AccountService.liveBalanceEur(account)
 Return live portfolio value in EUR
 ```
 
-For Bourse Direct, if any position lacks a live EUR price, the method returns
-the last complete broker account total instead of a partial
-`cash + priced symbols` sum. `HoldingResponse` follows the same rule per
+For a provider-valued broker (Bourse Direct, BoursoBank, BNP Paribas, Hello
+bank!, Fortuneo) whose cash is known, a position without an EUR quote counts at
+the broker's reconciled EUR value, and the account is `cash + quoted lines + broker
+line values`: it follows the market between syncs. The last broker account total
+replaces that sum only when a held position has neither a quote nor a broker
+value, when no position is quoted at all (the exact total, not a sum checked
+within rounding), when the cash is unknown (the total then folds in a cash
+pocket nothing else reports), or on a manual account. `HoldingResponse` follows the same rule per
 position: Yahoo EUR value when available, otherwise the broker's reconciled EUR
 value. `currentPrice` remains tagged with its explicit `quoteCurrency`.
 
@@ -136,7 +141,7 @@ For each past date, both `total` and `invested` are read from `balance_snapshot`
 - **Bourse Direct, Trade Republic and Finary write an EUR fallback**: `provider_value_eur` is accepted from a broker/aggregator that quotes in EUR — Bourse Direct as part of a fully reconciled snapshot, Trade Republic because its portfolio stream is EUR-denominated, Finary from `display_current_value` once its display currency is proven EUR. Connectors that expose native-currency values without an explicit `quoteCurrency` still return `null`.
 - **`liveBalanceEur()` falls back per holding**: when Yahoo has no live price, the holding is valued at `provider_value_eur` before being dropped. Dropping it is the last resort, and it is what makes the dashboard P&L wrong (see the asymmetry gotcha below).
 - **Value and invested must cover the same holdings**: `liveBalanceEur` may drop an unpriced holding, but `DashboardService` and `AccountService.calculateInvestedAmount` still count its full cost basis. Any holding dropped from the value side while its cost basis remains understates P&L by exactly that cost basis (GH issue #76). The `provider_value_eur` fallback closes this for Bourse Direct, Trade Republic and Finary; a connector that populates neither can still hit it.
-- **`AccountService.toResponse()` computes a live balance**: for Bourse Direct it falls back to the complete stored broker total if even one Yahoo price is unavailable.
+- **`AccountService.toResponse()` computes a live balance**: for a provider-valued broker it falls back to the complete stored broker total only if a held position has neither a price nor a broker value, nothing is quoted, the cash is unknown or the account is manual; a stored total would otherwise freeze the account at its last sync.
 - **`liveBalanceEur()` triggers price lookups**: Each call fetches holdings then queries `PriceService` per ticker. Don't call in tight loops. The Dashboard pre-loads holdings into a map to avoid N+1; Goals calls it per-account in the goal's account list (typically small).
 - **The account detail page does not re-sum holdings**: it displays the backend's `currentBalanceEur`, avoiding disagreement with cash and broker fallback rules.
 
