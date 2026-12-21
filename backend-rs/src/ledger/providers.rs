@@ -45,7 +45,8 @@ pub const COMPLETE_LEDGER_PREFIXES: &[&str] = &[
 pub const COMPLETE_LEDGER_PROVIDERS: &[&str] = &["Revolut"];
 
 /// Providers that report an authoritative EUR valuation of every holding: a partial market total
-/// would understate them, so their own total wins when a line cannot be priced.
+/// would understate them, so their own total wins when a line cannot be priced, moved by the
+/// quotes of the lines they valued (`value_holdings`).
 pub const PROVIDER_VALUED: &[&str] = &[
     BOURSE_DIRECT,
     AMUNDI,

@@ -52,7 +52,9 @@ const V19_BRICKS_SIDECAR_SESSION: &str = include_str!("migrations/V19__bricks_si
 const V20_CROWDFUNDING_LOAN: &str = include_str!("migrations/V20__crowdfunding_loan.sql");
 const V21_AMEX_STORED_CREDENTIALS: &str =
     include_str!("migrations/V21__amex_stored_credentials.sql");
-const V22_LINXEA_SIDECAR_SESSION: &str = include_str!("migrations/V22__linxea_sidecar_session.sql");
+const V22_IBKR_CASH_HISTORY_BACKFILL: &str =
+    include_str!("migrations/V22__ibkr_cash_history_backfill.sql");
+const V23_LINXEA_SIDECAR_SESSION: &str = include_str!("migrations/V23__linxea_sidecar_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -268,9 +270,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "22",
+            description: "ibkr cash history backfill",
+            sql: V22_IBKR_CASH_HISTORY_BACKFILL,
+            checksum: sha256_checksum(V22_IBKR_CASH_HISTORY_BACKFILL),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "23",
             description: "linxea sidecar session",
-            sql: V22_LINXEA_SIDECAR_SESSION,
-            checksum: sha256_checksum(V22_LINXEA_SIDECAR_SESSION),
+            sql: V23_LINXEA_SIDECAR_SESSION,
+            checksum: sha256_checksum(V23_LINXEA_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -1408,7 +1417,7 @@ mod tests {
     }
 
     #[test]
-    fn v22_accepts_linxea_and_keeps_the_stored_sessions() {
+    fn v23_accepts_linxea_and_keeps_the_stored_sessions() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
         let sessions = "SELECT bank, session_state, encrypted_credentials, skipped_accounts, region, last_successful_sync_at \
@@ -1436,7 +1445,7 @@ mod tests {
                 .collect()
         };
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &all[..21])?, 21);
+            assert_eq!(migrate_with(conn, &all[..22])?, 22);
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
                  INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
@@ -1461,7 +1470,7 @@ mod tests {
             let before = read(conn)?;
             assert_eq!(before.len(), 5);
 
-            assert_eq!(migrate_with(conn, &all[..22])?, 1);
+            assert_eq!(migrate_with(conn, &all[..23])?, 1);
 
             assert_eq!(read(conn)?, before);
             conn.execute(linxea, [])?;
@@ -1472,7 +1481,7 @@ mod tests {
             assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
             Ok(())
         })
-        .expect("v22");
-        db.verify_schema().expect("schema parity after V22");
+        .expect("v23");
+        db.verify_schema().expect("schema parity after V23");
     }
 }

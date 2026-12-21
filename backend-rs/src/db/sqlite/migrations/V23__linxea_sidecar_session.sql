@@ -1,4 +1,4 @@
--- Linxea sessions in sidecar_session (PostgreSQL V175__linxea_sidecar_session). SQLite cannot
+-- Linxea sessions in sidecar_session (PostgreSQL V176__linxea_sidecar_session). SQLite cannot
 -- alter a CHECK constraint in place, so the table is rebuilt as V21 left it (AMEX in the
 -- credentials check, BRICKS in the bank and codes checks), with the same columns, constraints and
 -- index, and only LINXEA added to the bank, credentials, and codes checks.
