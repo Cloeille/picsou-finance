@@ -935,7 +935,9 @@ async fn noisy_run() {
 #[tokio::test]
 async fn logs_never_hold_a_secret_an_identifier_or_an_amount() {
     let writer = CaptureWriter::default();
+    // Timestamp digits can match the synthetic values checked below.
     let subscriber = tracing_subscriber::fmt()
+        .without_time()
         .with_max_level(tracing::Level::DEBUG)
         .with_ansi(false)
         .with_writer(writer.clone())
@@ -969,7 +971,7 @@ async fn logs_never_hold_a_secret_an_identifier_or_an_amount() {
         "/api/",
         "/idp/",
     ] {
-        assert!(!logs.contains(secret), "logs hold {secret}");
+        super::assert_log_excludes(&logs, secret);
     }
 }
 
