@@ -388,10 +388,8 @@ fn value_holdings(
     let mut any_priced = false;
     let mut any_stale = false;
     let mut any_cost_basis_unknown = false;
-    // A held line left out of `live` altogether: no usable quote and no provider value.
-    let mut any_line_unvalued = false;
-    // A held line valued from a market quote rather than from the provider.
-    let mut any_quoted = false;
+    // How far the quotes have moved the held lines the provider valued, from that value.
+    let mut quoted_move = Decimal::ZERO;
     let insurer = providers::is_insurer_contract(account);
 
     for h in holdings {
@@ -413,15 +411,6 @@ fn value_holdings(
         let usable_provider_value = h
             .provider_value_eur
             .filter(|v| !insurer || *v > Decimal::ZERO);
-        // A closed line (quantity 0) is worth nothing, whatever value it last carried; it still
-        // takes its branch below, so the priced and stale flags read it as before.
-        let held_value = |v: Decimal| {
-            if h.quantity.is_zero() {
-                Decimal::ZERO
-            } else {
-                v
-            }
-        };
         if insurer
             && usable_quote.is_none()
             && (quote.is_some()
@@ -431,24 +420,32 @@ fn value_holdings(
         }
         if let Some(q) = usable_quote {
             any_priced = true;
-            any_quoted |= !h.quantity.is_zero();
             if !q.live {
                 any_stale = true;
             }
             live += h.quantity * q.price;
+            // A line of quantity 0 the provider still values is held all the same (plan syncs
+            // keep one only while it has a value): no quote moves it. Nor one the provider
+            // values at nothing (a suspended share): a quote would add what the bank says it
+            // is not worth.
+            if let Some(v) = h.provider_value_eur
+                && !h.quantity.is_zero()
+                && !v.is_zero()
+            {
+                quoted_move += h.quantity * q.price - v;
+            }
         } else if has_lookup_key && let Some(v) = usable_provider_value {
             // Unpriceable at any age, or its quote overruled by the provider (another listing's
             // price, #683), but the connector reported the line's own EUR value: the lookup
             // failed (so not all priced) yet the line is valued, cost basis included.
             all_priced = false;
-            live += held_value(v);
+            live += v;
             any_priced = true;
             if insurer {
                 any_stale = true;
             }
         } else if let Some(key) = lookup_key {
             all_priced = false;
-            any_line_unvalued |= !h.quantity.is_zero();
             if !h.quantity.is_zero() {
                 tracing::warn!(
                     "No EUR price for holding {} (account {}) -- excluding it from both the live balance \
@@ -460,14 +457,13 @@ fn value_holdings(
             continue;
         } else if let Some(v) = usable_provider_value {
             // No ticker to price, but a reported line value: valued, and no lookup failed.
-            live += held_value(v);
+            live += v;
             any_priced = true;
             if insurer {
                 any_stale = true;
             }
         } else {
             all_priced = false;
-            any_line_unvalued |= !h.quantity.is_zero();
             continue;
         }
 
@@ -495,17 +491,13 @@ fn value_holdings(
         };
     }
 
-    // Once a line is not market-priced, a provider's authoritative EUR total beats a partial
-    // sum: a held line valued by neither a quote nor the provider, or an unknown cash pocket the
-    // total folds in. With the cash known and every line valued (quote, else the provider's line
-    // value), the sum is complete and follows the market, where the total would stay frozen at
-    // the last sync. With no quote at all, the sum would only restate the total within the
-    // sync's rounding check, so the exact total stays. A manual account keeps it too: its
-    // imported line values (Finary) are not refreshed with the position. A fully quoted account
-    // follows its quotes, whatever its cash. The cost side then covers every position too.
-    let total_beats_sum =
-        account.is_manual || any_line_unvalued || !any_quoted || account.cash_balance.is_none();
-    if !all_priced && total_beats_sum && providers::is_provider_valued(account) {
+    // A provider's authoritative EUR total beats a partial one (cash plus whatever resolved),
+    // moved by the quotes of the lines it valued: with no quote, it is the total to the cent
+    // (rounding gap and a typed statement included); with some, it follows the market between
+    // syncs instead of freezing at the last one. A manual account's imported line values are not
+    // refreshed with the position, so its total stays. A fully quoted account follows its quotes.
+    // The cost side then covers every position too.
+    if !all_priced && providers::is_provider_valued(account) {
         if account.cash_balance.is_none() && all_provider_valued && !any_cost_basis_unknown {
             // The total folds in an idle cash pocket; with every line provider-valued, the
             // residual is that cash, so it goes on the cost side too and cancels out (#106).
@@ -514,7 +506,11 @@ fn value_holdings(
                 invested_over_all += cash_pocket;
             }
         }
-        live = account.current_balance;
+        live = if account.is_manual {
+            account.current_balance
+        } else {
+            account.current_balance + quoted_move
+        };
         invested = invested_over_all;
         any_priced = true;
     }

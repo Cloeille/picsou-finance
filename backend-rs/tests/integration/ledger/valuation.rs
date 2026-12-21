@@ -830,6 +830,7 @@ async fn a_provider_valued_account_with_known_cash_follows_quotes_when_an_unlist
         providers::BOURSO,
         providers::BNP,
         providers::HELLO_BANK,
+        providers::AMUNDI,
     ];
     for broker in brokers {
         let f = Fixture::new().await;
@@ -880,31 +881,66 @@ async fn a_provider_valued_account_with_known_cash_keeps_the_bank_value_of_an_ov
 #[tokio::test]
 async fn a_closed_unquoted_line_does_not_freeze_a_provider_valued_account() {
     let f = Fixture::new().await;
-    let account = broker_pea(&f, fortuneo("500")).await;
+    // Cash 500 and the listed line the bank valued at 1 000; the closed line alone is unquoted.
+    let account = f.account(AccountType::Pea, "1500", fortuneo("500")).await;
+    f.hold(
+        &account,
+        bank_valued("ACME.PA", LISTED, "10", "1000", "100"),
+    )
+    .await;
     f.hold(&account, by_isin("GONE.PA", "FR0000000004", "0"))
         .await;
     let prices = StubPrices::new().isin(LISTED, "120");
+
+    assert_eq!(f.live_balance(&prices, &account).await, d("1700"));
+}
+
+#[tokio::test]
+async fn a_line_the_bank_values_at_nothing_does_not_move_the_total() {
+    let f = Fixture::new().await;
+    let account = broker_pea(&f, fortuneo("500")).await;
+    // Suspended: the bank values it at 0, while its last trade is still quoted.
+    f.hold(
+        &account,
+        bank_valued("SUSP.PA", "FR0000000007", "1000", "0", "-900"),
+    )
+    .await;
+    let prices = StubPrices::new()
+        .isin(LISTED, "120")
+        .isin("FR0000000007", "3");
 
     assert_eq!(f.live_balance(&prices, &account).await, d("5200"));
 }
 
 #[tokio::test]
-async fn a_closed_line_adds_nothing_even_with_a_leftover_bank_value() {
+async fn a_zero_quantity_line_the_bank_still_values_counts_at_that_value() {
     let f = Fixture::new().await;
-    let account = broker_pea(&f, fortuneo("500")).await;
-    // Sold since, yet still carrying the value it had when it was held.
+    // The bank's total counts it: 5 000 + 700.
+    let account = broker_pea(&f, |a| {
+        fortuneo("500")(a);
+        a.current_balance = d("5700");
+    })
+    .await;
+    // A plan sync keeps a line of quantity 0 that still has a value (connectors/sidecar/plans.rs):
+    // the bank holds it, so it counts on both sides like any bank-valued line, and a quote for
+    // its ISIN (0 x 50) does not value it at nothing.
     f.hold(
         &account,
-        bank_valued("GONE.PA", "FR0000000004", "0", "700", "70"),
+        bank_valued("PEND.PA", "FR0000000004", "0", "700", "70"),
     )
     .await;
-    let prices = StubPrices::new().isin(LISTED, "120");
+    let prices = StubPrices::new()
+        .isin(LISTED, "120")
+        .isin("FR0000000004", "50");
 
-    assert_eq!(f.live_balance(&prices, &account).await, d("5200"));
+    let valuation = f.valuation(&prices, &account).await;
+
+    assert_eq!(valuation.live_eur, d("5900"));
+    assert_eq!(valuation.invested_eur, d("5030"));
 }
 
 /// The live balance of [`broker_pea`] when the bank's total is 5 004: off the sum of its lines
-/// by the rounding the sync accepts, so only the stored total gives 5 004.
+/// by the rounding the sync accepts, which only a value anchored on the stored total keeps.
 async fn broker_pea_total(edit: impl FnOnce(&mut NewAccount), prices: &StubPrices) -> Decimal {
     let f = Fixture::new().await;
     let account = broker_pea(&f, |a| {
@@ -916,13 +952,15 @@ async fn broker_pea_total(edit: impl FnOnce(&mut NewAccount), prices: &StubPrice
 }
 
 #[tokio::test]
-async fn a_provider_valued_account_without_known_cash_keeps_its_total() {
-    // The total folds in an idle cash pocket only it knows about.
+async fn a_provider_valued_account_follows_quotes_from_its_own_total() {
+    // The listed line moved by 200 since the sync, the rest of the bank's total did not.
     let prices = StubPrices::new().isin(LISTED, "120");
 
+    // Known cash: the rounding gap of the sync (4) stays.
+    assert_eq!(broker_pea_total(fortuneo("500"), &prices).await, d("5204"));
+    // Unknown cash: the idle cash pocket the total folds in stays too.
     let total = broker_pea_total(provider(providers::BOURSE_DIRECT), &prices).await;
-
-    assert_eq!(total, d("5004"));
+    assert_eq!(total, d("5204"));
 }
 
 #[tokio::test]
