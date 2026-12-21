@@ -407,8 +407,8 @@ after every member sync (`MemberSyncService`) and at the end of each Fortuneo an
   Hidden accounts (often a second connector's copy) and loan and peer-loan accounts are left out:
   a repayment stays a `credit` expense.
 - **Legs**: a debit and a credit on two different accounts, same currency, exactly opposite
-  amounts, booked at most 3 days apart. Only cash legs qualify: no buy, sell, dividend or fee,
-  no Trade Republic `TRADING` row, no budget-neutral row.
+  amounts, booked at most 3 days apart. Only cash legs qualify: no buy, sell, dividend, fee or
+  interest (#1309), no Trade Republic `TRADING` row, no budget-neutral row.
 - **Manual wins**: a leg with `category_manual = true`, or a hand-entered row saved with a
   category, never takes part, so its partner is not paired either.
 - **Ambiguity**: a pair is taken only when each leg is the other's single candidate. Two debits

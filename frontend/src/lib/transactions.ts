@@ -9,6 +9,7 @@ const TRANSACTION_TYPE_LABEL_KEYS = {
   SELL: 'accounts.sell',
   DIVIDEND: 'accounts.dividend',
   FEE: 'accounts.fee',
+  INTEREST: 'accounts.interest',
 } satisfies Record<TransactionType, string>
 
 const CORUM_LIFE_OPERATION_TYPES = [

@@ -1883,7 +1883,7 @@ export interface Transaction {
   nativeCurrency: string
   isManual: boolean
   /** Omitted from the JSON for a plain cash movement (`non_null`). */
-  txType?: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | null
+  txType?: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | 'INTEREST' | null
   ticker: string | null
   name: string | null
   quantity: number | null
@@ -1910,7 +1910,7 @@ export interface TransactionRequest {
   date: string          // ISO date "YYYY-MM-DD"
   description: string
   amount: number        // signed: positive=deposit, negative=withdrawal
-  txType: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | null
+  txType: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | 'INTEREST' | null
   ticker?: string
   name?: string
   quantity?: number
@@ -2016,7 +2016,7 @@ export interface UncategorizedTransaction {
   nativeCurrency: string
   createdAt: string
   isManual: boolean
-  txType: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | null
+  txType: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | 'INTEREST' | null
   ticker: string | null
   quantity: number | null
   pricePerUnit: number | null

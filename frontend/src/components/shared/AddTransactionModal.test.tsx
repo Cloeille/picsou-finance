@@ -298,6 +298,27 @@ describe('AddTransactionModal account type forms', () => {
       expect(screen.queryByRole('radio', { name: 'accounts.buy' })).not.toBeInTheDocument()
     },
   )
+
+  it.each(['INTEREST', 'DIVIDEND', 'FEE'] as const)(
+    'keeps a %s line typed when saved in the same direction, and retypes it when flipped',
+    async (txType) => {
+      const onSubmit = vi.fn().mockResolvedValue(undefined)
+      const { unmount } = render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={5} accountType="CHECKING" onSubmit={onSubmit}
+        initialValues={{ id: 1, date: '2026-10-01', description: 'Ligne', amount: 12, txType }} />)
+      fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ txType, amount: 12 }))
+      unmount()
+
+      onSubmit.mockClear()
+      render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={5} accountType="CHECKING" onSubmit={onSubmit}
+        initialValues={{ id: 1, date: '2026-10-01', description: 'Ligne', amount: 12, txType }} />)
+      fireEvent.click(screen.getByRole('radio', { name: 'accounts.withdrawal' }))
+      fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ txType: 'WITHDRAWAL', amount: -12 }))
+    },
+  )
 })
 
 describe('AddTransactionModal checks', () => {
