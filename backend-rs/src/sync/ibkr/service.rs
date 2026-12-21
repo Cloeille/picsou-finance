@@ -885,16 +885,16 @@ struct TradeHistory {
 
 /// The trades of every account whose query carries the Trades section, through the day the
 /// positions describe (the statement's toDate), each account from a week before the day its own
-/// history was last fetched through (never before its opening, when exported), or from its
-/// opening before its first import, after a reconnection, or, for a history whose days were drawn
-/// before the day-by-day cash was stored, once days of cash are stored, the last one later than
-/// its last fetch from the opening (`cash_asked_through`), until such a fetch brings two. An
-/// account without `dateOpened` and no progress yet is left out: a partial history would draw its past far too
-/// low, and drawn days are not drawn again. So is an account whose statement has no toDate: the
-/// trades could not be matched with the positions. Asked before any transaction opens, like the
-/// tickers they resolve to. None when there is nothing to fetch or the fetch failed (logged,
-/// nothing recorded, the next sync asks again). Trades of a non-EUR or deleted account, of a
-/// derivative or without a usable ticker are left out, as their positions are.
+/// history was last fetched through (never before its opening, when exported), or from its opening
+/// before its first import, after a reconnection, or, for a history whose days were drawn before
+/// the day-by-day cash was stored, once days of cash are stored, the last one later than its last
+/// fetch from the opening (`cash_asked_through`), until such a fetch brings two. An account without
+/// `dateOpened` and no progress yet is left out: a partial history would draw its past far too low,
+/// and drawn days are not drawn again. So is an account whose statement has no toDate: the trades
+/// could not be matched with the positions. Asked before any transaction opens, like the tickers
+/// they resolve to. None when there is nothing to fetch or the fetch failed (logged, nothing
+/// recorded, the next sync asks again). Trades of a non-EUR or deleted account, of a derivative or
+/// without a usable ticker are left out, as their positions are.
 async fn fetch_trade_history(
     state: &AppState,
     (token, query_id): (&str, &str),
