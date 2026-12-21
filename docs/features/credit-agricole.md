@@ -26,7 +26,7 @@ The contract, error codes and time limits are in the sidecar's [README](../../se
 | Source | What |
 |---|---|
 | A real account (shape-only probe, #794) | Login steps up to `AUTHENTICATED` with no second factor; `keys_layout` (10 digit strings, shown 4 x 3); `code` and `state` in the JSON `redirect_url`; `security/user`; cookie names; the one-hour session; the interstitial sequence; synthesis item keys, family-keyed answers, empty-body families; product codes `00001` and `00371`, then `00009`, `00011`, `00026`, `00934` and `00052` (owner's account, 2026-12-17, with a numeric `solde` each) |
-| The owner's account through an earlier build of this hop (2026-12-17 and 2026-12-18) | The detail-dav single sign-on, the journey's silent login, the booked operations and their keys (one page; a pending operation was never seen); the bank gives every operation a new uuid in each session |
+| The owner's account (2026-12-17 to 2026-12-21) | The detail-dav single sign-on, the journey's silent login, the booked operations and their keys (one page; a pending operation was never seen); the bank gives every operation a new uuid in each session |
 | Posted from other members' live accounts | Parts sociales: code `00913` (#794, family not posted); listed unsupported in `PLACEMENTS` (#1415, code not reported) |
 | A live browser login (REA, #794: URLs and order, no bodies) | `af/securipass/request`, `af/securipass/validate`, then `af/device/validate` |
 | The bank's public JavaScript only | `af/*` bodies; error keys; `STRUCTURE_CHOICE`, `STRONG_AUTHENTICATION_INITIATED`, `NEW_DEVICE_STRONG_AUTHENTICATION_FINALIZED` |
@@ -66,6 +66,9 @@ The website shows a Friendly Captcha widget on its login page. Live, the usernam
 - A failed detail-dav hop costs the account its operations, never its balance: it comes back with **no**
   `transactions` key (unlike `[]`, nothing was read) and a `transactionWarning`. A controller must not
   read a missing key as "no operations".
+- The bank can relabel an old operation, which gives it a new key: seen once live, a June operation imported on
+  2026-12-17 came back on 2026-12-21 with a longer label and was imported twice. The 323 other
+  operations read that day had kept theirs. The wiring has to deal with it (same account, date and amount, and a key the bank no longer lists).
 - The bank's keep-alive does not extend the session; there is no unattended login.
 
 ## Tests
