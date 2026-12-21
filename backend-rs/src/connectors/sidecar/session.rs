@@ -378,6 +378,26 @@ pub async fn find_for_update<'e>(
     )
 }
 
+/// The member's row `id` at this bank, without locking it: what a job checks about its own row.
+pub async fn find_by_id<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    member_id: i64,
+    bank: SidecarBank,
+) -> sqlx::Result<Option<SidecarSession>> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM sidecar_session WHERE id = $1 AND member_id = $2 AND bank = $3"
+    );
+    decode(
+        db::query_as(&sql)
+            .bind(id)
+            .bind(member_id)
+            .bind(bank.as_str())
+            .fetch_optional(db)
+            .await?,
+    )
+}
+
 /// findByIdAndMemberIdForUpdate: the row a job is fenced to.
 pub async fn find_by_id_for_update<'e>(
     db: impl DbExec<'e>,

@@ -4,10 +4,12 @@
 //! identifier still finds its connection, a partly refused sync is still accepted and a disconnect
 //! that removes nothing leaves the pending logins alone.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use picsou::connectors::sidecar::jobs::Pool;
-use picsou::ledger::sidecar::SidecarBank;
+use picsou::ledger::sidecar::{SidecarBank, SourceSyncResult, SyncStatus};
+use picsou::sync::member_sync::resync_for_user;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use wiremock::MockServer;
@@ -808,4 +810,131 @@ async fn a_repeated_session_id_is_refused_and_deletes_nothing() {
         .send()
         .await;
     assert_eq!(refused.status, 400, "{}", refused.text());
+}
+
+/// The scheduled member sync of Caisse d'Epargne only: what it reports for the member.
+async fn scheduled_sync(app: &TestApp, member_id: i64) -> SourceSyncResult {
+    let only = HashSet::from([CE.source().to_owned()]);
+    let mut reported = resync_for_user(&app.state, member_id, Some(&only)).await;
+    assert_eq!(reported.len(), 1);
+    reported.remove(0)
+}
+
+#[tokio::test]
+async fn the_scheduled_sync_queues_every_active_connection_not_just_one() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [account("1", "CURRENT_ACCOUNT", "10", json!({}))] }),
+    )
+    .await;
+    let (app, client, member_id) = ce_app(&sidecar).await;
+    store_connection(&app, member_id, "11111111").await;
+    store_connection(&app, member_id, "22222222").await;
+
+    let reported = scheduled_sync(&app, member_id).await;
+    assert_eq!(reported.status, SyncStatus::Queued, "{}", reported.message);
+    settle(&app).await;
+
+    let imports = sidecar
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == "/accounts")
+        .count();
+    assert_eq!(imports, 2, "one import per connection");
+    let listed = sessions(&client, CE_BASE).await;
+    assert!(listed.iter().all(|r| r["syncStatus"] == "SUCCESS"));
+}
+
+#[tokio::test]
+async fn an_unreadable_connection_does_not_stop_the_scheduled_sync_of_the_others() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [account("1", "CURRENT_ACCOUNT", "10", json!({}))] }),
+    )
+    .await;
+    let (app, client, member_id) = ce_app(&sidecar).await;
+    let broken = store_connection(&app, member_id, "11111111").await;
+    let good = store_connection(&app, member_id, "22222222").await;
+    picsou::db::query("UPDATE sidecar_session SET session_state = 'garbage' WHERE id = $1")
+        .bind(broken)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let reported = scheduled_sync(&app, member_id).await;
+    assert_eq!(reported.status, SyncStatus::Queued, "{}", reported.message);
+    settle(&app).await;
+
+    let listed = sessions(&client, CE_BASE).await;
+    let of = |id: i64| listed.iter().find(|r| r["id"] == id).unwrap().clone();
+    assert_eq!(of(broken)["syncStatus"], "FAILED");
+    assert_eq!(of(broken)["lastSyncError"], "INVALID_SESSION_STATE");
+    assert_eq!(of(good)["syncStatus"], "SUCCESS");
+}
+
+#[tokio::test]
+async fn the_scheduled_sync_skips_a_connection_already_in_flight_and_still_queues_the_other() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [account("1", "CURRENT_ACCOUNT", "10", json!({}))] }),
+    )
+    .await;
+    let (app, client, member_id) = ce_app(&sidecar).await;
+    let running = store_connection(&app, member_id, "11111111").await;
+    let idle = store_connection(&app, member_id, "22222222").await;
+    set_state(&app, running, "RUNNING", None).await;
+
+    let reported = scheduled_sync(&app, member_id).await;
+    assert_eq!(reported.status, SyncStatus::Queued, "{}", reported.message);
+    settle(&app).await;
+
+    let listed = sessions(&client, CE_BASE).await;
+    let of = |id: i64| listed.iter().find(|r| r["id"] == id).unwrap().clone();
+    assert_eq!(of(running)["syncStatus"], "RUNNING", "the running one was left alone");
+    assert_eq!(of(idle)["syncStatus"], "SUCCESS");
+}
+
+#[tokio::test]
+async fn the_scheduled_sync_asks_for_a_new_login_only_when_no_connection_is_active() {
+    let sidecar = MockServer::start().await;
+    let (app, _client, member_id) = ce_app(&sidecar).await;
+    let expired = store_connection(&app, member_id, "11111111").await;
+    set_state(&app, expired, "FAILED", Some("SESSION_EXPIRED")).await;
+    picsou::db::query("UPDATE sidecar_session SET is_active = false WHERE id = $1")
+        .bind(expired)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let reported = scheduled_sync(&app, member_id).await;
+    assert_eq!(reported.status, SyncStatus::NeedsReauth, "{}", reported.message);
+
+    // A second, active connection is synced even though the first one expired.
+    store_connection(&app, member_id, "22222222").await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [account("1", "CURRENT_ACCOUNT", "10", json!({}))] }),
+    )
+    .await;
+    let reported = scheduled_sync(&app, member_id).await;
+    assert_eq!(reported.status, SyncStatus::Queued, "{}", reported.message);
+    settle(&app).await;
+}
+
+#[tokio::test]
+async fn the_scheduled_sync_skips_a_member_with_no_connection() {
+    let sidecar = MockServer::start().await;
+    let (app, _client, member_id) = ce_app(&sidecar).await;
+
+    let reported = scheduled_sync(&app, member_id).await;
+    assert_eq!(reported.status, SyncStatus::SkippedNotConnected);
 }

@@ -34,7 +34,7 @@ use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::http::rate_limit::Policy;
 use crate::ledger::members;
-use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
+use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult, SyncStatus};
 use crate::ledger::sync_values;
 
 /// The keypad is 10 images in 5 columns; anything else is a changed page.
@@ -73,12 +73,57 @@ impl Bank {
 
     /// The saved identifier is only for the interactive keypad flow. A scheduled
     /// job can read accounts with the approved session and cannot start a login.
+    ///
+    /// A member holds several connections: each active one that is not already in flight is
+    /// queued as its own member-sync job, and one that cannot be read or queued does not stop
+    /// the others. The result is the best outcome of the connections, a queued one first.
     pub(crate) async fn resync_reporting(
         &'static self,
         state: &AppState,
         member_id: i64,
     ) -> SourceSyncResult {
-        self.template().resync_reporting(state, member_id).await
+        let result = self.member_sync_outcome(state, member_id).await;
+        self.template().report(member_id, result)
+    }
+
+    async fn member_sync_outcome(
+        &'static self,
+        state: &AppState,
+        member_id: i64,
+    ) -> AppResult<SourceSyncResult> {
+        let source = self.codes.source();
+        let outcome = |status: SyncStatus, message: &str| SourceSyncResult {
+            source: source.to_owned(),
+            status,
+            message: message.to_owned(),
+        };
+        let mut best: Option<(u8, AppResult<SourceSyncResult>)> = None;
+        let rows = session::find_all(&state.db, self.codes, member_id).await?;
+        for row in rows {
+            let (rank, result) = if row.active {
+                match queue_member_sync_row(state, self, member_id, row.id).await {
+                    Ok(true) => (3, Ok(outcome(SyncStatus::Queued, ""))),
+                    Ok(false) => (0, Ok(outcome(SyncStatus::SkippedNotConnected, "No active session"))),
+                    Err(e) => (2, Err(e)),
+                }
+            } else if let Some(error) = row.last_sync_error {
+                let status = if self.codes.needs_reauth(error) {
+                    SyncStatus::NeedsReauth
+                } else {
+                    SyncStatus::Failed
+                };
+                (1, Ok(outcome(status, error.as_str())))
+            } else {
+                (0, Ok(outcome(SyncStatus::SkippedNotConnected, "No active session")))
+            };
+            if best.as_ref().is_none_or(|(held, _)| rank > *held) {
+                best = Some((rank, result));
+            }
+        }
+        best.map_or_else(
+            || Ok(outcome(SyncStatus::SkippedNotConnected, "No active session")),
+            |(_, result)| result,
+        )
     }
 
     fn template(&'static self) -> SyncTemplate<Strategy> {
@@ -602,6 +647,54 @@ pub async fn queue_sync(
         refused_count: Some(refused.len()),
         ..status
     })
+}
+
+/// Queues the scheduled import of one connection. True when it is queued or already in flight,
+/// false when the row is gone or no longer active; an unreadable session is marked failed and
+/// raised, for the caller to report without stopping the other connections.
+async fn queue_member_sync_row(
+    state: &AppState,
+    bank: &'static Bank,
+    member_id: i64,
+    id: i64,
+) -> AppResult<bool> {
+    let label = bank.provider();
+    let mut tx = state.db.begin().await?;
+    let Some(mut row) = locked_row(&mut tx.as_handle(), bank, member_id, id).await? else {
+        return Ok(false);
+    };
+    if !row.active {
+        return Ok(false);
+    }
+    if row.is_sync_in_flight() {
+        return Ok(true);
+    }
+    let now = state.clock.now();
+    let plain_state = match state.crypto.decrypt(&row.session_state) {
+        Ok(plain) => plain,
+        Err(_) => {
+            row.mark_queued()?;
+            row.mark_failed(SidecarErrorCode::InvalidSessionState, now)?;
+            session::save(&mut tx, &row, now).await?;
+            tx.commit().await?;
+            tracing::warn!(
+                "Stored {label} session is unreadable (member={member_id}; type=CryptoError)"
+            );
+            return Err(error(
+                SidecarErrorCode::InvalidSessionState,
+                format!("The stored {label} session is unusable. Please reconnect."),
+            )
+            .into());
+        }
+    };
+    row.mark_queued()?;
+    session::save(&mut tx, &row, now).await?;
+    tx.commit().await?;
+    bank.template().submit(
+        state,
+        SyncJob::member_sync(bank.codes, row.id, member_id, plain_state),
+    )?;
+    Ok(true)
 }
 
 /// One status for all the member's connections, see [`aggregate`].
