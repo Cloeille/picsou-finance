@@ -153,8 +153,7 @@ fn verified_iban(raw: Option<&str>) -> Option<String> {
         .filter(|c| !matches!(c, ' ' | '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r'))
         .collect::<String>()
         .to_uppercase();
-    if !IBAN_SHAPE.is_match(&normalized)
-        || (normalized.starts_with("FR") && normalized.len() != 27)
+    if !IBAN_SHAPE.is_match(&normalized) || (normalized.starts_with("FR") && normalized.len() != 27)
     {
         return None;
     }
