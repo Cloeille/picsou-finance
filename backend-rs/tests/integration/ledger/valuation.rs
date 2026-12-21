@@ -888,6 +888,21 @@ async fn a_closed_unquoted_line_does_not_freeze_a_provider_valued_account() {
     assert_eq!(f.live_balance(&prices, &account).await, d("5200"));
 }
 
+#[tokio::test]
+async fn a_closed_line_adds_nothing_even_with_a_leftover_bank_value() {
+    let f = Fixture::new().await;
+    let account = broker_pea(&f, fortuneo("500")).await;
+    // Sold since, yet still carrying the value it had when it was held.
+    f.hold(
+        &account,
+        bank_valued("GONE.PA", "FR0000000004", "0", "700", "70"),
+    )
+    .await;
+    let prices = StubPrices::new().isin(LISTED, "120");
+
+    assert_eq!(f.live_balance(&prices, &account).await, d("5200"));
+}
+
 /// The live balance of [`broker_pea`] when the bank's total is 5 004: off the sum of its lines
 /// by the rounding the sync accepts, so only the stored total gives 5 004.
 async fn broker_pea_total(edit: impl FnOnce(&mut NewAccount), prices: &StubPrices) -> Decimal {

@@ -413,6 +413,15 @@ fn value_holdings(
         let usable_provider_value = h
             .provider_value_eur
             .filter(|v| !insurer || *v > Decimal::ZERO);
+        // A closed line (quantity 0) is worth nothing, whatever value it last carried; it still
+        // takes its branch below, so the priced and stale flags read it as before.
+        let held_value = |v: Decimal| {
+            if h.quantity.is_zero() {
+                Decimal::ZERO
+            } else {
+                v
+            }
+        };
         if insurer
             && usable_quote.is_none()
             && (quote.is_some()
@@ -432,7 +441,7 @@ fn value_holdings(
             // price, #683), but the connector reported the line's own EUR value: the lookup
             // failed (so not all priced) yet the line is valued, cost basis included.
             all_priced = false;
-            live += v;
+            live += held_value(v);
             any_priced = true;
             if insurer {
                 any_stale = true;
@@ -451,7 +460,7 @@ fn value_holdings(
             continue;
         } else if let Some(v) = usable_provider_value {
             // No ticker to price, but a reported line value: valued, and no lookup failed.
-            live += v;
+            live += held_value(v);
             any_priced = true;
             if insurer {
                 any_stale = true;
@@ -486,13 +495,14 @@ fn value_holdings(
         };
     }
 
-    // A provider's authoritative EUR total beats a partial one: a held line valued by neither a
-    // quote nor the provider, or an unknown cash pocket the total folds in. With the cash known
-    // and every line valued (quote, else the provider's line value), the sum is complete and
-    // follows the market, where the total would stay frozen at the last sync. With no quote at
-    // all, the sum would only restate the total within the sync's rounding check, so the exact
-    // total stays. A manual account keeps it too: its imported line values (Finary) are not
-    // refreshed with the position. The cost side then covers every position too.
+    // Once a line is not market-priced, a provider's authoritative EUR total beats a partial
+    // sum: a held line valued by neither a quote nor the provider, or an unknown cash pocket the
+    // total folds in. With the cash known and every line valued (quote, else the provider's line
+    // value), the sum is complete and follows the market, where the total would stay frozen at
+    // the last sync. With no quote at all, the sum would only restate the total within the
+    // sync's rounding check, so the exact total stays. A manual account keeps it too: its
+    // imported line values (Finary) are not refreshed with the position. A fully quoted account
+    // follows its quotes, whatever its cash. The cost side then covers every position too.
     let total_beats_sum =
         account.is_manual || any_line_unvalued || !any_quoted || account.cash_balance.is_none();
     if !all_priced && total_beats_sum && providers::is_provider_valued(account) {

@@ -147,8 +147,8 @@ normal market move between the two requests must not reject valid data. Public
 market data may not cover unlisted or provider-specific instruments: such a line
 keeps the EUR value Fortuneo reported for it, while every quoted line follows its
 market price, so the account moves with the market between syncs. Picsou keeps
-the broker total when a held line has neither a quote nor a Fortuneo value, and
-when no line has a quote at all.
+the broker total when a held line has neither a quote nor a Fortuneo value,
+when no line has a quote at all, and when the cash balance is unknown.
 
 Cash is accepted only when it can be derived from or checked against the same
 complete portfolio snapshot. Picsou does not default a securities account's
