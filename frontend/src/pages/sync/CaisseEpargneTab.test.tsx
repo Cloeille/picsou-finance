@@ -1225,7 +1225,7 @@ describe('CaisseEpargneTab', () => {
 
       const removeRow = async (hint: string) => {
         const item = screen.getByText(new RegExp(`connectionLabel.*${hint}`)).closest('li')!
-        fireEvent.click(within(item).getByLabelText('sync.caisseEpargne.clearSession'))
+        fireEvent.click(within(item).getByLabelText(/sync\.caisseEpargne\.disconnectRow/))
         fireEvent.click(await screen.findByText('sync.caisseEpargne.disconnectConfirmAction'))
       }
 
@@ -1244,6 +1244,29 @@ describe('CaisseEpargneTab', () => {
           await queryClient.invalidateQueries()
         })
         expect(onConnected).not.toHaveBeenCalled()
+      })
+
+      it('tells the caller once the awaited connection synced when its removal fails', async () => {
+        const onConnected = vi.fn()
+        const { settle } = await addAndAwaitFirstSync(onConnected)
+        let failRemoval!: (reason: unknown) => void
+        apiDelete.mockReturnValue(new Promise((_, reject) => { failRemoval = reject }))
+
+        await removeRow('678')
+        await waitFor(() =>
+          expect(apiDelete).toHaveBeenCalledWith('/caisse-epargne/session', { params: { sessionId: 7 } }),
+        )
+        settle([KNOWN, { ...FRESH, syncStatus: 'SUCCESS', lastSyncCompletedAt: '2026-10-08T08:00:00Z' }])
+        await act(async () => {
+          await queryClient.invalidateQueries()
+        })
+        expect(onConnected).not.toHaveBeenCalled()
+
+        await act(async () => {
+          failRemoval(problem(500, 'INTERNAL_ERROR'))
+        })
+
+        await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1))
       })
 
       it('still tells the caller once the awaited connection synced when another one is removed', async () => {
@@ -1460,14 +1483,78 @@ describe('CaisseEpargneTab', () => {
         apiDelete.mockResolvedValue({ data: { removed: true, bankSessionRevoked: false, message: 'm' } })
         renderTab()
 
-        await screen.findByText(/connectionLabel.*456/)
-        fireEvent.click(screen.getAllByLabelText('sync.caisseEpargne.clearSession')[1])
+        const row = (await screen.findByText(/connectionLabel.*456/)).closest('li')!
+        fireEvent.click(within(row).getByLabelText(/sync\.caisseEpargne\.disconnectRow/))
         expect(apiDelete).not.toHaveBeenCalled()
         fireEvent.click(await screen.findByText('sync.caisseEpargne.disconnectConfirmAction'))
 
         await waitFor(() =>
           expect(apiDelete).toHaveBeenCalledWith('/caisse-epargne/session', { params: { sessionId: 2 } }),
         )
+      })
+
+      it('names the top-level action and its confirmation after every connection, and removes them all', async () => {
+        apiDelete.mockResolvedValue({ data: { removed: true, bankSessionRevoked: false, message: 'm' } })
+        renderTab()
+
+        fireEvent.click(await screen.findByText('sync.caisseEpargne.clearAllSessions'))
+
+        expect(await screen.findByText('sync.caisseEpargne.disconnectAllConfirm')).toBeInTheDocument()
+        expect(screen.queryByText('sync.caisseEpargne.disconnectConfirm')).not.toBeInTheDocument()
+        fireEvent.click(screen.getByText('sync.caisseEpargne.disconnectAllConfirmAction'))
+        await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/caisse-epargne/session'))
+      })
+
+      it('gives connections with the same or no hint a distinct label in the button name and the confirmation', async () => {
+        const same = [
+          { ...CONNECTED, id: 1, identifierHint: '123' },
+          { ...CONNECTED, id: 2, identifierHint: '123' },
+          { ...CONNECTED, id: 3, identifierHint: null },
+          { ...CONNECTED, id: 4, identifierHint: '999' },
+        ]
+        apiGet.mockImplementation((url: string) =>
+          Promise.resolve({ data: url.endsWith('/sessions') ? same : { ...CONNECTED, remembered: false } }),
+        )
+        apiDelete.mockResolvedValue({ data: { removed: true, bankSessionRevoked: false, message: 'm' } })
+        renderTab()
+
+        await screen.findByText(/connectionLabel.*999/)
+        const buttons = screen.getAllByLabelText(/sync\.caisseEpargne\.disconnectRow/)
+        const names = buttons.map((button) => button.getAttribute('aria-label'))
+        expect(new Set(names).size).toBe(4)
+        // The rank is the only thing added to a repeated or missing hint, never more of the identifier.
+        expect(names[1]).toContain('connectionLabelNumbered')
+        expect(names[1]).toContain('\\"n\\":2')
+        expect(names[3]).not.toContain('connectionLabelNumbered')
+
+        fireEvent.click(buttons[1])
+        expect(await screen.findByText(/disconnectRowConfirm.*n\\":2/)).toBeInTheDocument()
+        fireEvent.click(screen.getByText('sync.caisseEpargne.disconnectConfirmAction'))
+        await waitFor(() =>
+          expect(apiDelete).toHaveBeenCalledWith('/caisse-epargne/session', { params: { sessionId: 2 } }),
+        )
+      })
+
+      it('keeps the list retry when the aggregate status is FAILED but the list could not be read', async () => {
+        let listing: 'failing' | 'working' = 'failing'
+        apiGet.mockImplementation((url: string) => {
+          if (!url.endsWith('/sessions')) {
+            return Promise.resolve({
+              data: { ...CONNECTED, remembered: false, syncStatus: 'FAILED', lastSyncError: 'UPSTREAM_UNAVAILABLE' },
+            })
+          }
+          return listing === 'failing'
+            ? Promise.reject(problem(503, 'UPSTREAM_UNAVAILABLE'))
+            : Promise.resolve({ data: rows })
+        })
+        renderTab()
+
+        const retry = await screen.findByText('common.retry')
+        listing = 'working'
+        fireEvent.click(retry)
+
+        expect(await screen.findByText(/connectionLabel.*456/)).toBeInTheDocument()
+        expect(screen.queryByText('common.retry')).not.toBeInTheDocument()
       })
 
       it('still lists expired connections so they can be removed', async () => {
@@ -1485,7 +1572,7 @@ describe('CaisseEpargneTab', () => {
         const items = screen.getAllByRole('listitem').filter((li) => /connectionLabel/.test(li.textContent ?? ''))
         expect(items).toHaveLength(2)
         for (const item of items) expect(item).toHaveTextContent('sync.caisseEpargne.errors.sessionExpired')
-        expect(screen.getAllByLabelText('sync.caisseEpargne.clearSession')).toHaveLength(2)
+        expect(screen.getAllByLabelText(/sync\.caisseEpargne\.disconnectRow/)).toHaveLength(2)
       })
     })
   })

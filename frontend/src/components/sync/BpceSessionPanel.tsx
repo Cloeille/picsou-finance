@@ -158,6 +158,9 @@ export function BpceSessionPanel({
   // login always stores a new row (a replaced connection is deleted first, ids are never reused),
   // so a row outside this set is this attempt's, whatever the other connections are.
   const [knownConnectionIds, setKnownConnectionIds] = useState<ReadonlySet<number> | null>(null)
+  // Bumped when a failed removal re-arms the notification, so the effect below runs again even
+  // though nothing else changed.
+  const [notifyRearmed, setNotifyRearmed] = useState(0)
   // Synchronous guard: state updates are async, so a fast double click could
   // otherwise reach the bank twice.
   // Set by the first press of Connect: the region list then says when nothing is picked.
@@ -252,15 +255,34 @@ export function BpceSessionPanel({
   const sessions = useBpceSessions(provider, api.listSessions, status.dataUpdatedAt, sessionsEnabled)
   const disconnectOne = useBpceClearSession(provider, api.clearSession)
   const requestingSync = sync.isPending || isSyncing
+  // Two connections can share the last characters of their identifier, and a row may have none:
+  // those get their rank in the list (oldest first, ids are never reused) as a non-sensitive
+  // reference, so no row looks like another when one is picked for removal.
+  const connectionRows = Array.isArray(sessions.data) ? sessions.data : []
+  const hintCounts = new Map<string, number>()
+  for (const row of connectionRows) {
+    const hint = row.identifierHint ?? ""
+    hintCounts.set(hint, (hintCounts.get(hint) ?? 0) + 1)
+  }
+  const labelOf = (row: CaisseEpargneSessionStatus, index: number) => {
+    const hint = row.identifierHint ?? ""
+    return hint === "" || (hintCounts.get(hint) ?? 0) > 1
+      ? t(key("connectionLabelNumbered"), { hint, n: index + 1 })
+      : t(key("connectionLabel"), { hint })
+  }
+  const removingIndex = connectionRows.findIndex((row) => row.id === removingId)
+  const removingLabel = removingIndex < 0 ? "" : labelOf(connectionRows[removingIndex], removingIndex)
+  // The top-level action removes every connection, and says so once there are several.
+  const severalConnections = connectionRows.length > 1
   const unsupportedCount = status.data?.unsupported.length ?? 0
   // A login is told apart from the connections that were already there by the list read before it
   // started. Without that read (status or list pending or failed) nothing may be sent to the bank.
   const connectionsRead = Array.isArray(sessions.data)
   const baselineMissing = status.data === undefined || (sessionsEnabled && !connectionsRead)
+  // Independent of the aggregate error: a FAILED status read fine next to a failed list read has
+  // no retry of its own, and the sign-in stays closed until the list is read.
   const connectionsError =
-    !visibleError && sessionsEnabled && !connectionsRead && sessions.isError
-      ? formatError(sessions.error)
-      : null
+    sessionsEnabled && !connectionsRead && sessions.isError ? formatError(sessions.error) : null
 
   // The aggregate stays FAILED while another connection is failed, so the login this attempt
   // stored also counts as synced once its own row is.
@@ -274,7 +296,7 @@ export function BpceSessionPanel({
     if (!attemptSynced || !notifyConnectedOnSuccess.current) return
     notifyConnectedOnSuccess.current = false
     onConnected?.()
-  }, [attemptSynced, onConnected])
+  }, [attemptSynced, notifyRearmed, onConnected])
 
   useEffect(() => {
     if (authState !== "AWAITING_APP") return
@@ -460,6 +482,7 @@ export function BpceSessionPanel({
               })
             }}
             onDisconnect={() => setConfirmingDisconnect(true)}
+            disconnectLabel={severalConnections ? t(key("clearAllSessions")) : undefined}
           >
             {!adding && (
               <Button
@@ -496,9 +519,10 @@ export function BpceSessionPanel({
       )}
 
       {/* Listed even when none is active, so an expired connection can still be removed. */}
-      {sessions.data && sessions.data.length > 0 && (
+      {connectionRows.length > 0 && (
         <ul className="flex flex-col gap-2">
-          {sessions.data.map((row) => {
+          {connectionRows.map((row, index) => {
+            const label = labelOf(row, index)
             const rowBadge = !row.isActive
               ? t(key("errors.sessionExpired"))
               : row.syncStatus === "QUEUED"
@@ -511,12 +535,12 @@ export function BpceSessionPanel({
             return (
               <li key={row.id ?? undefined} className="flex items-center justify-between gap-3">
                 <Text type="supporting" className="font-mono">
-                  {t(key("connectionLabel"), { hint: row.identifierHint ?? "" })}
+                  {label}
                 </Text>
                 {(!row.isActive || row.syncStatus !== "IDLE") && <Badge variant="neutral" label={rowBadge} />}
                 <Button
                   type="button"
-                  label={t(key("clearSession"))}
+                  label={t(key("disconnectRow"), { label })}
                   icon={<Icon icon={SignOut} />}
                   isIconOnly
                   variant="ghost"
@@ -641,8 +665,8 @@ export function BpceSessionPanel({
         onOpenChange={(open) => {
           if (!open && !disconnectOne.isPending) setRemovingId(null)
         }}
-        title={t(key("clearSession"))}
-        description={t(key("disconnectConfirm"))}
+        title={t(key("disconnectRow"), { label: removingLabel })}
+        description={t(key("disconnectRowConfirm"), { label: removingLabel })}
         confirmLabel={t(key("disconnectConfirmAction"))}
         variant="destructive"
         loading={disconnectOne.isPending}
@@ -660,7 +684,11 @@ export function BpceSessionPanel({
           disconnectOne.mutate(removingId, {
             onSettled: () => setRemovingId(null),
             onError: (value) => {
-              if (removingAwaited) notifyConnectedOnSuccess.current = true
+              if (removingAwaited) {
+                // The awaited connection may have synced while its removal was pending.
+                notifyConnectedOnSuccess.current = true
+                setNotifyRearmed((count) => count + 1)
+              }
               setError(formatError(value), extractTypedErrorCode(value))
             },
           })
@@ -671,9 +699,9 @@ export function BpceSessionPanel({
         onOpenChange={(open) => {
           if (!open && !logout.isPending) setConfirmingDisconnect(false)
         }}
-        title={t(key("clearSession"))}
-        description={t(key("disconnectConfirm"))}
-        confirmLabel={t(key("disconnectConfirmAction"))}
+        title={t(key(severalConnections ? "clearAllSessions" : "clearSession"))}
+        description={t(key(severalConnections ? "disconnectAllConfirm" : "disconnectConfirm"))}
+        confirmLabel={t(key(severalConnections ? "disconnectAllConfirmAction" : "disconnectConfirmAction"))}
         variant="destructive"
         loading={logout.isPending}
         onConfirm={() => {
