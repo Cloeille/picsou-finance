@@ -16,6 +16,7 @@ use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::bank_import::{self, DEFAULT_INITIAL_HISTORY_DAYS, TransactionData, clip};
+use crate::ledger::categorize::{self, CategorizationContext};
 use crate::ledger::decimal::{HALF_UP, set_scale};
 use crate::ledger::holdings as holding_rows;
 use crate::ledger::model::{Account, AccountType, HoldingDraft};
@@ -265,6 +266,9 @@ async fn do_sync(
     state.ledger.prices.prefetch(&needs, today).await;
 
     let mut tx = state.db.begin().await?;
+    let kb = state.ledger.knowledge_base_on(&mut tx.as_handle()).await?;
+    let categories =
+        categorize::load_context_on(&mut tx.as_handle(), kb, member_id, state.clock.now()).await?;
     let mut responses = Vec::new();
     for data in &set.accounts {
         if !is_iso_currency(data.currency.as_deref()) {
@@ -281,7 +285,9 @@ async fn do_sync(
             );
             continue;
         }
-        if let Some(response) = upsert_account(state, &mut tx.as_handle(), data, member_id).await? {
+        if let Some(response) =
+            upsert_account(state, &mut tx.as_handle(), data, member_id, &categories).await?
+        {
             responses.push(response);
         }
     }
@@ -299,6 +305,7 @@ async fn upsert_account(
     conn: &mut DbHandle<'_>,
     data: &SimplefinAccount,
     member_id: i64,
+    categories: &CategorizationContext,
 ) -> Result<Option<serde_json::Value>, Failure> {
     let existing =
         accounts::find_by_external_id_and_member(&mut *conn, &data.external_id, member_id).await?;
@@ -375,6 +382,7 @@ async fn upsert_account(
         today,
         DEFAULT_INITIAL_HISTORY_DAYS,
         now,
+        categories,
     )
     .await?;
     let response = state
@@ -612,6 +620,7 @@ fn to_transactions(rows: &[SimplefinTransaction], currency: &str) -> Vec<Transac
         .map(|tx| TransactionData {
             external_id: tx.external_id.clone(),
             date: Some(tx.date),
+            counterparty: tx.payee.clone(),
             description: Some(if java_is_blank(&tx.description) {
                 "Transaction".to_owned()
             } else {
