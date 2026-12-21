@@ -1,6 +1,6 @@
 # Feature: Security Insight (asset type + ETF composition)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-21
 
 ## Context
 
@@ -15,6 +15,13 @@ The frontend opens the drawer and calls `GET /api/securities/{ticker}/insight?na
 The endpoint also looks up any stored `security_profile.isin` for `ticker` and forwards it to
 `get_insight`. The backend classifies the asset type, and for ETFs resolves the composition from
 Boursorama + justETF, then caches the result in memory for a few days.
+
+The position panel also sends `accountId` and `line`, the line shown. When that line follows
+another instrument's price ([price alias](./price-alias.md), #1034, the owner's alias, checked
+like the price chart's: a line the caller cannot read is a 404) and its own insight is `UNKNOWN`
+without a composition, the endpoint answers the followed instrument's insight instead, one hop,
+with `followed` naming it; the panel shows the kind as "Stock (from <instrument>)". The borrowed
+answer is never cached under the line.
 
 - **Type detection** — `SecurityInsightService.classify()`: crypto if the ticker is
   known to `CoinGeckoPriceProvider`; otherwise map Yahoo `meta.instrumentType`
@@ -189,7 +196,11 @@ HoldingDetailSheet (open)
   toggle** (three `PartitionBar`s in line view vs three card grids in block view, CSS palette
   colors applied via `style.backgroundColor`, clamping/zero-slice/tiny-remainder edge cases),
   nothing for a share, unavailable ETF note, empty-response no-render, nothing while loading.
-  `HoldingDetailSheet.test.tsx` checks the "Kind" fact.
+  `HoldingDetailSheet.test.tsx` checks the "Kind" fact, asked for the line shown and naming the
+  followed instrument.
+- `tests/integration/accounts/price_alias_profile.rs` — a line whose own insight says nothing
+  gets the followed instrument's with `followed`, only when the line is named, and an unreadable
+  account is a 404.
 
 ## What builds on this
 

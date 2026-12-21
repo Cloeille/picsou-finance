@@ -897,10 +897,15 @@ export type PricePoint = { date: string; priceEur: number; followed?: string }
  * Asset type + ETF composition for a ticker. Cached aggressively — composition
  * changes at most daily and the backend caches it for days too.
  */
-export function useSecurityInsight(ticker: string | null, name: string | null, enabled = true) {
+export function useSecurityInsight(
+  ticker: string | null,
+  name: string | null,
+  enabled = true,
+  line: PriceLine | null = null,
+) {
   return useQuery({
-    queryKey: ['security-insight', ticker],
-    queryFn: () => accountsApi.securityInsight(ticker!, name),
+    queryKey: ['security-insight', ticker, line?.accountId ?? null, line?.ticker ?? null],
+    queryFn: () => accountsApi.securityInsight(ticker!, name, line),
     enabled: enabled && !!ticker,
     staleTime: 24 * 60 * 60 * 1000,
   })

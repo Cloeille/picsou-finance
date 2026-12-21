@@ -85,6 +85,9 @@ sync day.
   nothing is written to `holding_classification`, and a manual classification wins. The wealth
   pyramid reads no profile, so the line's tier is unchanged. The weekly and on-demand profile
   refreshes include every alias target.
+- **Security insight.** The position panel's "Kind" and composition: a line whose own insight
+  is `UNKNOWN` without a composition shows the followed instrument's, named after the kind
+  ([security insight](./security-insight.md)).
 - **Logo.** A line without a stored mark shows the followed instrument's
   ([holding logos](./holding-logos.md)), one hop, its own mark winning. The logo pass includes
   the priced alias targets; an ISIN target is resolved to the symbol that quotes it (OpenFIGI,

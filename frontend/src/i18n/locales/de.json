@@ -1091,6 +1091,7 @@
     "assetPrice": "Kurs",
     "myPosition": "Meine Position",
     "followedPrice": "Kurs von {{target}}",
+    "kindFollowed": "{{kind}} (über {{target}})",
     "evolution": "Entwicklung",
     "capitalInvested": "Investiertes Kapital",
     "avgBuyIn": "Ø Kaufkurs",

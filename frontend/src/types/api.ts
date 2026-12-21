@@ -992,6 +992,8 @@ export interface SecurityInsight {
   ticker: string
   assetType: AssetType
   composition: EtfComposition | null
+  /** The instrument whose price the line follows, when this insight is that instrument's. */
+  followed?: string
 }
 
 /**

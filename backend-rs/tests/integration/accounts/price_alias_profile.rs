@@ -4,6 +4,8 @@
 
 use picsou::testing::TestApp;
 use serde_json::{Value, json};
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::analysis_support::{get_json, holding, num, price, share, signed_in, simple, sql};
 
@@ -256,4 +258,49 @@ async fn a_line_without_a_mark_shows_the_one_of_the_instrument_it_follows() {
         );
         assert!(logo_of(&lines, "PLAIN").is_null());
     }
+}
+
+#[tokio::test]
+async fn the_security_insight_of_a_line_says_nothing_falls_back_to_the_followed_instrument() {
+    let yahoo = MockServer::start().await;
+    let empty = MockServer::start().await;
+    for (isin, quotes) in [
+        (LOYALTY, json!([])),
+        (
+            ORDINARY,
+            json!([{"symbol": "AI.PA", "quoteType": "EQUITY", "isYahooFinance": true, "sector": "Basic Materials"}]),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/v1/finance/search"))
+            .and(query_param("q", isin))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"quotes": quotes})))
+            .mount(&yahoo)
+            .await;
+    }
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .env("BOURSORAMA_BASE_URL", empty.uri())
+        .env("JUSTETF_BASE_URL", empty.uri())
+        .spawn()
+        .await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let (_, stranger) = signed_in(&app, "bob").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    holding(&app, pea, LOYALTY, "10", None).await;
+    alias(&app, alice, LOYALTY, ORDINARY).await;
+
+    // Without the line, the instrument's own insight only.
+    assert_eq!(
+        get_json(&client, &format!("/api/securities/{LOYALTY}/insight")).await,
+        json!({"ticker": LOYALTY, "assetType": "UNKNOWN"})
+    );
+    let followed = format!("/api/securities/{LOYALTY}/insight?accountId={pea}&line={LOYALTY}");
+    assert_eq!(
+        get_json(&client, &followed).await,
+        json!({"ticker": LOYALTY, "assetType": "STOCK", "followed": ORDINARY})
+    );
+    // An account the caller cannot read gives nothing away.
+    assert_eq!(stranger.get(&followed).send().await.status, 404);
 }

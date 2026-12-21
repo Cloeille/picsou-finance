@@ -1091,6 +1091,7 @@
     "assetPrice": "Cotización",
     "myPosition": "Mi posición",
     "followedPrice": "Cotización de {{target}}",
+    "kindFollowed": "{{kind}} (a partir de {{target}})",
     "evolution": "Evolución",
     "capitalInvested": "Capital invertido",
     "avgBuyIn": "Precio medio de compra",
