@@ -14,7 +14,10 @@ test.describe('Goals page', () => {
       await expect(card).toBeVisible()
       await expect(card.getByRole('progressbar')).toBeVisible()
       await expect(card.getByText(/^(Dans les temps|En retard|Atteint)$/)).toBeVisible()
-      await expect(card.getByText(/^Encore .+ d'ici /)).toBeVisible()
+      // What to put aside a month until the deadline is a row, its amount at the end.
+      const monthly = card.locator('[data-fact="monthly"]')
+      await expect(monthly).toContainText(/^Par mois jusqu'en /)
+      await expect(monthly.locator('dd')).toHaveText(/\d.*€/)
     }
   })
 

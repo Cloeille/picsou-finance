@@ -10,6 +10,7 @@ import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
 import { CardHeader } from '@/components/shared/CardHeader'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { useAllocationTargets, useProjection } from '@/features/analysis/hooks'
 import { useDashboard } from '@/features/dashboard/hooks'
@@ -207,8 +208,10 @@ function GoalsCard({ goals }: { goals: GoalImpact[] }) {
 }
 
 /**
- * The answer, in two sentences: what the net worth would become, then how long it would take to
- * come back, with the savings and the return that duration rests on, so neither is hidden.
+ * The answer as a table: the net worth today, after the shock with the change under it, then how
+ * long it would take to come back. It used to be two sentences, the figures buried in them. The
+ * savings and the return the duration rests on sit behind the info icon of its row, so neither is
+ * hidden and neither crowds the figures.
  */
 function Conclusion({
   beforeEur,
@@ -236,19 +239,10 @@ function Conclusion({
     )
   }
 
-  const values = {
-    before: whole(beforeEur),
-    after: whole(afterEur),
-    change: `${change > 0 ? '+' : ''}${whole(change)}`,
-  }
-  // A share of a net worth at or below zero says nothing: the sentence keeps the amount alone.
-  const headline =
-    beforeEur > 0
-      ? t('analysis.simulation.conclusion', {
-          ...values,
-          percent: formatPercent((change / beforeEur) * 100, { signed: true }),
-        })
-      : t('analysis.simulation.conclusionNoPercent', values)
+  const signedChange = `${change > 0 ? '+' : ''}${whole(change)}`
+  // A share of a net worth at or below zero says nothing: the change keeps the amount alone.
+  const changeText =
+    beforeEur > 0 ? `${signedChange} (${formatPercent((change / beforeEur) * 100, { signed: true })})` : signedChange
 
   const rate = formatPercent(assumptions.annualReturnPercent)
   const monthly = whole(assumptions.monthlySavingsEur)
@@ -269,10 +263,27 @@ function Conclusion({
             : t('analysis.simulation.recovery.savings', { monthly, rate, duration: duration(result.recoveryMonths, t) })
 
   return (
-    <div className="flex flex-col gap-2">
-      <Text type="large" weight="semibold" className="text-balance">{headline}</Text>
-      {recovery && <Text color="secondary">{recovery}</Text>}
-    </div>
+    <FactTable label={t('analysis.simulation.facts.label')}>
+      <FactRow id="before" label={t('analysis.simulation.facts.before')} value={whole(beforeEur)} />
+      <FactRow
+        id="after"
+        label={t('analysis.simulation.table.after')}
+        value={whole(afterEur)}
+        detail={<span className={signedAmountClass(change)}>{changeText}</span>}
+      />
+      {recovery && (
+        <FactRow
+          id="recovery"
+          label={t('analysis.simulation.facts.recovery')}
+          help={{ label: t('analysis.simulation.facts.recoveryHelpLabel'), content: recovery }}
+          value={
+            result.recoveryMonths == null
+              ? t('analysis.simulation.facts.never', { years: MAX_MONTHS / 12 })
+              : duration(result.recoveryMonths, t)
+          }
+        />
+      )}
+    </FactTable>
   )
 }
 

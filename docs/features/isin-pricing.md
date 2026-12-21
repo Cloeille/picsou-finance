@@ -16,7 +16,9 @@ history recorded by ISIN (#702).
 
 1. **justETF** (`JustEtfIsinPriceSource`). `GET /api/etfs/{isin}/quote?currency=EUR` for the
    quote and `/performance-chart` for daily closes, both by ISIN, in EUR. It covers listed shares
-   and ETFs. An unlisted fund answers `latestQuote: null`, which means no price.
+   and ETFs. The chart request starts on the first of the month so the provider cannot
+   infer the exact trade day. The reader keeps only closes in the requested interval.
+   An unlisted fund answers `latestQuote: null`, which means no price.
 2. **Yahoo by ISIN** (`YahooIsinPriceSource`). Yahoo's own search maps the ISIN to the symbols
    Yahoo lists for it (`/v1/finance/search?q=<ISIN>`), and the price is read from the ISIN's
    **reference listing**: the first match, in Yahoo's order, that trades in the currency of the
@@ -67,7 +69,9 @@ distinct `account_holding.isin` on live non-crypto accounts.
 
 - **Daily backfill.** `price_backfill` calls `PriceService::backfill_isin_history`, which fills
   twelve months from `IsinPriceService::daily_history` and skips an ISIN whose recorded series has
-  no hole wider than a week, as for tickers.
+  no hole wider than a week, as for tickers. A range of two weeks or less is always asked (a
+  connector's backfill from a recent first trade): the NAV the hourly refresh filed a day or two
+  back must not pass for the days before it.
 - **Hourly refresh.** `scheduler::refresh_prices` calls `refresh_isin_prices`, which records the
   ISIN quote on the date its source gives it (never later than today, read once the lookups
   finish, so a refresh crossing midnight files the quote under the new day). This feeds the

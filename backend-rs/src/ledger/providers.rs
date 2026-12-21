@@ -22,6 +22,27 @@ pub const CAISSE_EPARGNE_ID_PREFIX: &str = "ce_";
 pub const BANQUE_POPULAIRE: &str = "Banque Populaire";
 /// The externalAccountId prefix of Banque Populaire accounts.
 pub const BANQUE_POPULAIRE_ID_PREFIX: &str = "bp_";
+pub const PREMIERE_BRIQUE: &str = "La Première Brique";
+
+/// The affirmative allow-list of sidecar banks that get a per-job history sweep, as
+/// `external_account_id` prefixes. Source identity is the prefix (or the requisition id for
+/// Enable Banking), never the display `provider` label: `bnp_` covers both BNP Paribas and
+/// Hello bank! (one platform, two labels), and a label can be user-edited. Only feeds
+/// proven complete over their window (a feed that silently drops rows would offset every earlier
+/// day, and `ON CONFLICT DO NOTHING` would keep the wrong days). Each entry names the doc line
+/// that proves it. Trade Republic (`tr_`) is deliberately absent: trade-republic.md:159 calls
+/// its ledger "deliberately partial (TRANSFER_IN/OUT excluded)".
+pub const COMPLETE_LEDGER_PREFIXES: &[&str] = &[
+    // bourso-bank.md:34,59-60 — 90 days per account from its own /mouvements page; aggregated third-party accounts are excluded entirely
+    "bourso_",
+];
+
+/// The affirmative allow-list of non-sidecar providers covered by the member-wide sweep
+/// (Enable Banking accounts are covered by their requisition id instead). Only feeds proven
+/// complete over their window: revolut-sidecar.md:96 — the bounded 90-day window is fetched for
+/// every real pocket, and non-EUR pockets import no transactions at all, so their ledger is
+/// empty and nothing is drawn for them.
+pub const COMPLETE_LEDGER_PROVIDERS: &[&str] = &["Revolut"];
 
 /// Providers that report an authoritative EUR valuation of every holding: a partial market total
 /// would understate them, so their own total wins when a line cannot be priced.
@@ -36,30 +57,44 @@ pub const PROVIDER_VALUED: &[&str] = &[
     HELLO_BANK,
 ];
 
-/// Provider-valued accounts never priced from market quotes: Natixis and CMES employer funds are
-/// quoted nowhere, so a quote found for one of their tickers belongs to another instrument, and
-/// asking for their `NATIXIS-` / `CMES-` fund codes only gets 404s. Synced Linxea contracts are
-/// checked separately via [`Account::is_synced_linxea`] so manual accounts labelled `"Linxea"`
-/// keep live market pricing.
-pub const NEVER_MARKET_PRICED: &[&str] = &[NATIXIS, CMES];
+/// Accounts never priced from market quotes: Natixis and CMES employer funds (provider-valued)
+/// are quoted nowhere, so a quote found for one of their tickers belongs to another instrument,
+/// and asking for their `NATIXIS-` / `CMES-` fund codes only gets 404s. La Première Brique's
+/// lines are loans, each carrying its own value (the capital still owed). Synced Linxea
+/// contracts are checked separately via [`Account::is_synced_linxea`] so manual accounts labelled
+/// `"Linxea"` keep live market pricing.
+pub const NEVER_MARKET_PRICED: &[&str] = &[NATIXIS, CMES, PREMIERE_BRIQUE];
 
 /// The fund codes the Natixis and CMES syncs store as tickers (their `fund_code_prefix`).
 pub const NATIXIS_FUND_CODE_PREFIX: &str = "NATIXIS-";
 pub const CMES_FUND_CODE_PREFIX: &str = "CMES-";
 /// The ticker of a Linxea support without an ISIN (the euro fund).
 pub const LINXEA_FUND_CODE_PREFIX: &str = "LINXEA-";
+/// The prefix of La Première Brique's loan and subscription lines.
+pub const PREMIERE_BRIQUE_LINE_PREFIX: &str = "LPB-";
 
-/// A Natixis or CMES fund code: no market quotes it, so neither Yahoo (prices, history,
-/// dividends) nor Nasdaq is asked for one.
+/// A Natixis, CMES, or Linxea fund code, or a La Première Brique loan: no market quotes it, so
+/// neither Yahoo (prices, history, dividends) nor Nasdaq is asked for one.
 pub fn is_fund_code(ticker: &str) -> bool {
     let upper = ticker.trim().to_uppercase();
     [
         NATIXIS_FUND_CODE_PREFIX,
         CMES_FUND_CODE_PREFIX,
         LINXEA_FUND_CODE_PREFIX,
+        PREMIERE_BRIQUE_LINE_PREFIX,
     ]
     .iter()
     .any(|prefix| upper.starts_with(prefix))
+}
+
+/// Whether a line can have a security profile (sector, country, composition). A La Première
+/// Brique loan has none: the weekly sweep would only spend its batch on them, ahead of the
+/// member's real instruments, since a ticker never fetched goes first.
+pub fn has_security_profile(ticker: &str) -> bool {
+    !ticker
+        .trim()
+        .to_uppercase()
+        .starts_with(PREMIERE_BRIQUE_LINE_PREFIX)
 }
 
 /// AccountService.isProviderValued: a synced CORUM Life, Yomoni or Linxea contract, or a
@@ -164,6 +199,23 @@ mod tests {
             created_at: now,
             updated_at: now,
         }
+    }
+
+    #[test]
+    fn la_premiere_brique_lines_are_never_market_priced() {
+        assert!(is_fund_code("LPB-0A1B2C"));
+        assert!(is_fund_code("lpb-sub-0a1b2c"));
+        assert!(!is_fund_code("LPBX"));
+        let lpb = account(
+            AccountType::Crowdfunding,
+            false,
+            Some("premiere_brique_loans"),
+            Some(PREMIERE_BRIQUE),
+        );
+        assert!(is_never_market_priced(&lpb));
+        assert!(!has_security_profile("lpb-operation-0A1B2C"));
+        assert!(has_security_profile("NATIXIS-123"));
+        assert!(has_security_profile("CW8"));
     }
 
     #[test]

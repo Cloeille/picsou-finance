@@ -778,7 +778,18 @@ class HttpxBankClient:
                 raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
             if "formAccesCompte" in response.text:
                 raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
-            accounts.extend(parsers.parse_account_cards(response.text))
+            try:
+                accounts.extend(parsers.parse_account_cards(response.text))
+            except parsers.FormatError:
+                # Do not log response content: bank pages can contain personal
+                # data. The stage, path and HTTP status are sufficient context.
+                log.warning(
+                    "La Banque Postale synthesis page was not recognised "
+                    "path=%s status=%s",
+                    path,
+                    response.status_code,
+                )
+                raise
             confirmed(response)
 
         if not accounts:

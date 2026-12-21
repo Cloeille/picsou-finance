@@ -156,6 +156,30 @@ pub async fn find_all_by_member_and_external_id_prefix_for_update<'e>(
     .await
 }
 
+/// Lock only rows that still need cleanup. SQLite stores balances as decimal text, so
+/// compare numerically even when an empty balance is written as `0.00`.
+pub(crate) async fn lock_nonempty_synced_accounts<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+    prefix: &str,
+    account_type: AccountType,
+) -> sqlx::Result<Vec<Account>> {
+    crate::db::query_as(&format!(
+        "{} ORDER BY a.id FOR UPDATE",
+        select(
+            "a.member_id = $1 AND substr(a.external_account_id, 1, length($2)) = $2 \
+             AND a.type = $3::account_type AND a.is_manual = false \
+             AND (CAST(a.current_balance AS NUMERIC) <> 0 OR CAST(a.cash_balance AS NUMERIC) <> 0 \
+             OR EXISTS (SELECT 1 FROM account_holding h WHERE h.account_id = a.id))"
+        )
+    ))
+    .bind(member_id)
+    .bind(prefix)
+    .bind(account_type)
+    .fetch_all(db)
+    .await
+}
+
 pub async fn find_by_iban_and_member<'e>(
     db: impl DbExec<'e>,
     iban: &str,

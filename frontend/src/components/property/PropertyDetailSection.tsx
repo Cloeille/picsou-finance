@@ -5,15 +5,14 @@ import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { Text } from '@astryxdesign/core/Text'
 import { EditPropertyDialog } from './EditPropertyDialog'
 import { PropertyValuationCard } from './PropertyValuationCard'
 import { PropertyFinancingCard } from './PropertyFinancingCard'
 import { OwnershipEditor } from './OwnershipEditor'
 import { useRealEstateSummary } from '@/features/accounts/hooks'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { useMoney } from '@/hooks/use-money'
-import { useWidthTier } from '@/hooks/use-width-tier'
 import { formatNumber, localeFromLanguage } from '@/lib/utils'
 import type { Account } from '@/types/api'
 
@@ -34,9 +33,6 @@ export function PropertyDetailSection({ account }: PropertyDetailSectionProps) {
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const [editing, setEditing] = useState(false)
   const { data: summary } = useRealEstateSummary()
-  // Two columns on a phone, three wider: "multi" fits one 200 px column in a phone's card, which
-  // stacked eight short facts into a list longer than the screen.
-  const [measure, tier] = useWidthTier<HTMLDivElement>()
 
   const metadata = account.realEstate
   const line = summary?.properties.find(p => p.accountId === account.id)
@@ -111,37 +107,34 @@ export function PropertyDetailSection({ account }: PropertyDetailSectionProps) {
             </Button>
           )}
         </div>
-        <MetadataList ref={measure} columns={tier === 'narrow' ? 2 : 3} className="mt-4">
+        {/* One fact a line, as the figures above: in three columns, eight short facts read as a
+            grid of labels to pair with values. */}
+        <FactTable className="mt-4">
           {metadata.propertyType && (
-            <MetadataListItem label={t('property.form.propertyType')}>
-              {t(`property.kind.${metadata.propertyType}`, { defaultValue: metadata.propertyType })}
-            </MetadataListItem>
+            <FactRow
+              id="propertyType"
+              label={t('property.form.propertyType')}
+              value={t(`property.kind.${metadata.propertyType}`, { defaultValue: metadata.propertyType })}
+            />
           )}
           {metadata.category && (
-            <MetadataListItem label={t('property.form.category')}>{t(`property.category.${metadata.category}`)}</MetadataListItem>
+            <FactRow id="category" label={t('property.form.category')} value={t(`property.category.${metadata.category}`)} />
           )}
           {metadata.surfaceArea != null && (
             // The unit with the number, not in the label as the form has it ("(m²)").
-            <MetadataListItem label={t('property.details.surfaceArea')}>{`${formatNumber(metadata.surfaceArea, locale)} m²`}</MetadataListItem>
+            <FactRow id="surfaceArea" label={t('property.details.surfaceArea')} value={`${formatNumber(metadata.surfaceArea, locale)} m²`} />
           )}
-          {metadata.rooms != null && (
-            <MetadataListItem label={t('property.form.rooms')}>{String(metadata.rooms)}</MetadataListItem>
-          )}
+          {metadata.rooms != null && <FactRow id="rooms" label={t('property.form.rooms')} value={String(metadata.rooms)} />}
           {metadata.constructionYear != null && (
-            <MetadataListItem label={t('property.form.constructionYear')}>{String(metadata.constructionYear)}</MetadataListItem>
+            <FactRow id="constructionYear" label={t('property.form.constructionYear')} value={String(metadata.constructionYear)} />
           )}
-          {metadata.energyClass && (
-            <MetadataListItem label={t('property.form.energyClass')}>{metadata.energyClass}</MetadataListItem>
-          )}
+          {metadata.energyClass && <FactRow id="energyClass" label={t('property.form.energyClass')} value={metadata.energyClass} />}
           {/* What the gain above is measured against, in the property's own currency. */}
           {metadata.costBasis > 0 && (
-            <MetadataListItem label={t('property.details.costBasis')}>{money.amount(metadata.costBasis, account.currency)}</MetadataListItem>
+            <FactRow id="costBasis" label={t('property.details.costBasis')} value={money.amount(metadata.costBasis, account.currency)} />
           )}
-          {/* The longest value, on a row of its own rather than wrapped into a narrow column. */}
-          {address && (
-            <MetadataListItem label={t('property.form.address')} className="col-span-full">{address}</MetadataListItem>
-          )}
-        </MetadataList>
+          {address && <FactRow id="address" label={t('property.form.address')} value={address} />}
+        </FactTable>
       </Card>
 
       <OwnershipEditor accountId={account.id} canEdit={isOwner} />

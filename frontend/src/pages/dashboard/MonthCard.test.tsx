@@ -57,9 +57,9 @@ describe('MonthCard', () => {
 
     // No anchor: the cycle running today.
     expect(useMonthOutlook).toHaveBeenLastCalledWith()
-    expect(screen.getByText('dashboard.month.in').nextSibling).toHaveTextContent(amount(eur(3200, 0)))
-    expect(screen.getByText('dashboard.month.out').nextSibling).toHaveTextContent(amount(eur(2176, 0)))
-    expect(screen.getByText(amount(`dashboard.month.left ${eur(1024, 0)} ${formatLocalDate(END)}`))).toBeInTheDocument()
+    expect(screen.getByText('dashboard.month.in').closest('dt')?.nextElementSibling).toHaveTextContent(amount(eur(3200, 0)))
+    expect(screen.getByText('dashboard.month.out').closest('dt')?.nextElementSibling).toHaveTextContent(amount(eur(2176, 0)))
+    expect(screen.getByText(`dashboard.month.left ${formatLocalDate(END)}`).closest('dt')?.nextElementSibling).toHaveTextContent(amount(eur(1024, 0)))
     expect(screen.getByRole('progressbar', { name: 'dashboard.month.spentShare' })).toHaveAttribute('aria-valuenow', '68')
     expect(screen.getByRole('link', { name: 'nav.budget' })).toHaveAttribute('href', '/budget')
   })
@@ -68,7 +68,7 @@ describe('MonthCard', () => {
     useMonthOutlook.mockReturnValue({ data: { income: 1000, expense: 1250, leftAtEnd: -250, to: END }, isError: false })
     renderCard()
 
-    expect(screen.getByText(amount(`dashboard.month.over ${eur(250, 0)} ${formatLocalDate(END)}`))).toBeInTheDocument()
+    expect(screen.getByText(`dashboard.month.over ${formatLocalDate(END)}`).closest('dt')?.nextElementSibling).toHaveTextContent(amount(eur(250, 0)))
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100')
   })
 
@@ -78,7 +78,7 @@ describe('MonthCard', () => {
     useMonthOutlook.mockReturnValue({ data: { income: 3200, expense: 2176, leftAtEnd: 174, to: END }, isError: false })
     renderCard()
 
-    expect(screen.getByText(amount(`dashboard.month.left ${eur(174, 0)} ${formatLocalDate(END)}`))).toBeInTheDocument()
+    expect(screen.getByText(`dashboard.month.left ${formatLocalDate(END)}`).closest('dt')?.nextElementSibling).toHaveTextContent(amount(eur(174, 0)))
   })
 
   it('says when the cycle has no transaction yet', () => {

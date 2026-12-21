@@ -7,7 +7,6 @@ use crate::db::DbHandle;
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 
-use super::math::scale2;
 use crate::ledger::access::{self, weigh};
 use crate::ledger::decimal::{HALF_UP, divide};
 use crate::ledger::model::{Account, AccountType};
@@ -16,10 +15,8 @@ use crate::ledger::valuation::ValuationBatch;
 use crate::ledger::{accounts, liabilities, loans, valuation};
 
 pub struct PropertyDebt {
-    /// outstandingDebt, scaled to 2 places.
-    pub outstanding: Decimal,
-    /// paperDebt, scaled to 2 places.
-    pub paper: Decimal,
+    /// Visible debt at the member's share of each loan, keyed by the asset it finances.
+    pub by_account: HashMap<i64, Decimal>,
     /// loanToValue in percent, 2 places; None without a physical property.
     pub loan_to_value: Option<Decimal>,
 }
@@ -35,19 +32,24 @@ pub async fn visible_property_debt(
 ) -> sqlx::Result<PropertyDebt> {
     let mut gross_total = Decimal::ZERO;
     let mut debt_total = Decimal::ZERO;
-    let mut paper_debt = Decimal::ZERO;
+    let mut by_account = HashMap::new();
     for account in visible {
         let share = shares.get(&account.id).copied().unwrap_or_default();
         match account.account_type {
             AccountType::Scpi if share > Decimal::ZERO => {
-                paper_debt += loans_for(conn, prices, account, member_id, today).await?;
+                by_account.insert(
+                    account.id,
+                    loans_for(conn, prices, account, member_id, today).await?,
+                );
             }
             AccountType::RealEstate if share > Decimal::ZERO => {
                 let live = valuation::valuation_from_batch(prices, account, batch, today)
                     .await
                     .live_eur;
                 gross_total += weigh(live, share);
-                debt_total += loans_for(conn, prices, account, member_id, today).await?;
+                let debt = loans_for(conn, prices, account, member_id, today).await?;
+                debt_total += debt;
+                by_account.insert(account.id, debt);
             }
             _ => {}
         }
@@ -55,8 +57,7 @@ pub async fn visible_property_debt(
     let loan_to_value = (gross_total > Decimal::ZERO)
         .then(|| divide(debt_total * Decimal::ONE_HUNDRED, gross_total, 2, HALF_UP));
     Ok(PropertyDebt {
-        outstanding: scale2(debt_total),
-        paper: scale2(paper_debt),
+        by_account,
         loan_to_value,
     })
 }

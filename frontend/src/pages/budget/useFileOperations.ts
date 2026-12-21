@@ -17,9 +17,9 @@ export function useFileOperations(categories: readonly Category[] | undefined, o
   const { mutateAsync: categorizeMany } = useCategorizeMany()
 
   const file = useCallback(async (items: readonly Transaction[], target: Category) => {
-    const changed = items.filter((tx) => categoryIdOf(tx, categories) !== target.id)
+    const changed = items.filter((tx) => categoryIdOf(tx) !== target.id)
     if (changed.length === 0) return
-    const previous = changed.map((tx) => ({ id: tx.id, categoryId: categoryIdOf(tx, categories) }))
+    const previous = changed.map((tx) => ({ id: tx.id, categoryId: categoryIdOf(tx) }))
     try {
       await categorizeMany(changed.map((tx) => ({ id: tx.id, categoryId: target.id })))
     } catch (err) {
@@ -42,7 +42,7 @@ export function useFileOperations(categories: readonly Category[] | undefined, o
         },
       },
     })
-  }, [categories, categorizeMany, onFiled, t])
+  }, [categorizeMany, onFiled, t])
 
   /** As `file`, by the category's id as a Selector gives it; an unknown id files nothing. */
   const fileById = useCallback((items: readonly Transaction[], id: string | null) => {

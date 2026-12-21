@@ -10,6 +10,7 @@ import { DateField } from '@/components/shared/DateField'
 import { ASSET_GROUP_OF, ASSET_GROUP_ORDER, assetGroupLabelKey } from '@/features/accounts/asset-groups'
 import { DialogForm } from '@/components/shared/DialogForm'
 import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { useMoney } from '@/hooks/use-money'
 import { parseAmount } from '@/lib/utils'
 import { AllocationPicker } from './AllocationPicker'
@@ -157,7 +158,7 @@ export function GoalForm({
       {!recurring ? (
         <>
           <div className="grid items-start gap-4 sm:grid-cols-2">
-            <NumericField
+            <PrivateAmountField
               label={t('goals.targetAmount')}
               value={form.targetAmount}
               onChange={(value) => set('targetAmount', value)}
@@ -207,7 +208,7 @@ export function GoalForm({
         // width of what it holds. The account follows the amount, since the split depends on both;
         // the optional fields come after, the split last, as it is the longest.
         <>
-          <NumericField
+          <PrivateAmountField
             label={t('goals.monthlyAmount')}
             value={form.monthlyAmount}
             onChange={(value) => set('monthlyAmount', value)}

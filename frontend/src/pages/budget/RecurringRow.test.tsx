@@ -115,7 +115,8 @@ describe('RecurringRow', () => {
 
   it('says a price change on the row, and lets the member stop showing it', async () => {
     renderRow(series({ previousAmount: -10.99, priceChangedAt: '2026-12-13' }))
-    expect(screen.getByText(/^budget\.recurring\.priceStep:/)).toBeInTheDocument()
+    // An arrow by the amount, its sentence in the tooltip and in its accessible name.
+    expect(screen.getByRole('img', { name: /^budget\.recurring\.priceStep:/ })).toBeInTheDocument()
     openMenu()
     fireEvent.click(await item('budget.recurring.dismissPriceStep'))
     await waitFor(() => expect(mocks.undo).toHaveBeenCalledWith(1))
@@ -127,30 +128,40 @@ describe('RecurringRow', () => {
     expect(await menuLabels()).not.toContain('budget.recurring.dismissPriceStep')
   })
 
-  it('says what a series is in two words, its cadence and category, and nothing joined to them', () => {
+  it('says one thing under the name, when the next one comes, with nothing joined to it', () => {
     renderRow(series({ autoConfirmed: true, categoryName: 'Subscriptions', runtimeStatus: 'LATE', nextDueDate: '2026-12-10' }))
-    // Who added it is not repeated on every row, and the expected date takes a line of its own.
-    expect(screen.getByText('budget.cadence.monthly · Subscriptions')).toBeInTheDocument()
-    expect(screen.getByText(/^budget\.recurring\.expectedOn:Dec 10$/)).toBeInTheDocument()
+    // The cadence and the category no longer ride along with dots: the category is the form's.
+    expect(screen.getByText(/^budget\.recurring\.lateSince:Dec 10$/)).toBeInTheDocument()
+    expect(screen.queryByText(/Subscriptions/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/budget\.cadence\./)).not.toBeInTheDocument()
+  })
+
+  it('says a cadence under the amount only when it is not monthly', () => {
+    const { unmount } = render(
+      <RecurringRow series={series({ cadence: 'YEARLY' })} today={TODAY} onEdit={vi.fn()} onDelete={vi.fn()} />,
+    )
+    expect(screen.getByText('budget.recurring.per.YEARLY')).toBeInTheDocument()
+    unmount()
+    // Monthly is what the totals above count in: said on every row, it would be noise.
+    renderRow(series())
+    expect(screen.queryByText(/^budget\.recurring\.per\./)).not.toBeInTheDocument()
   })
 
   it('says a late payment in words, with the date it was expected', () => {
     renderRow(series({ runtimeStatus: 'LATE', nextDueDate: '2026-12-10' }))
-    expect(screen.getByText('budget.recurring.runtime.late')).toBeInTheDocument()
-    expect(screen.getByText(/budget\.recurring\.expectedOn:Dec 10/)).toBeInTheDocument()
+    expect(screen.getByText(/^budget\.recurring\.lateSince:Dec 10$/)).toBeInTheDocument()
   })
 
   it('says a series stopped coming, and when it was last seen', () => {
     renderRow(series({ runtimeStatus: 'STALE', lastSeenDate: '2026-08-01' }))
-    expect(screen.getByText('budget.recurring.runtime.stale')).toBeInTheDocument()
-    expect(screen.getByText(/budget\.recurring\.lastSeenOn:Aug 1/)).toBeInTheDocument()
+    expect(screen.getByText(/^budget\.recurring\.staleSince:Aug 1$/)).toBeInTheDocument()
   })
 
   it('counts the days to a payment due within the week, and dates the others', () => {
     const { unmount } = render(
       <RecurringRow series={series({ runtimeStatus: 'DUE_SOON', nextDueDate: '2026-12-19' })} today={TODAY} onEdit={vi.fn()} onDelete={vi.fn()} />,
     )
-    expect(screen.getByText('in 3 days')).toBeInTheDocument()
+    expect(screen.getByText('In 3 days')).toBeInTheDocument()
     unmount()
     renderRow(series({ nextDueDate: '2027-01-14' }))
     // Another year than today's carries its year.

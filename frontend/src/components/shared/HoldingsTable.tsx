@@ -55,8 +55,15 @@ type Row = { key: string; h: HoldingResponse }
 
 interface HoldingsTableProps {
   holdings: HoldingResponse[]
+  /** The card's title; the holdings by default. */
+  title?: string
   /** A crypto account counts in coins ("0.5 BTC"), anything else in shares. */
   countsInCoins?: boolean
+  /**
+   * The buy-in and price are the member's own figures, not public quotes, so privacy mode masks
+   * them: a crowdfunding line's "price" is the amount the member lent.
+   */
+  privatePrices?: boolean
   onSelect?: (holding: HoldingResponse) => void
   onEdit?: (holding: HoldingResponse) => void
   onClassify?: (holding: HoldingResponse) => void
@@ -72,7 +79,9 @@ interface HoldingsTableProps {
  */
 export function HoldingsTable({
   holdings,
+  title,
   countsInCoins = false,
+  privatePrices = false,
   onSelect,
   onEdit,
   onClassify,
@@ -184,7 +193,7 @@ export function HoldingsTable({
       width: proportional(1.1, { minWidth: FIGURE_MIN }),
       align: 'end' as const,
       renderCell: ({ h }: Row) => (
-        <span className="whitespace-nowrap">{h.averageBuyIn != null ? <CurrencyDisplay value={h.averageBuyIn} publicQuote /> : '—'}</span>
+        <span className="whitespace-nowrap">{h.averageBuyIn != null ? <CurrencyDisplay value={h.averageBuyIn} publicQuote={!privatePrices} /> : '—'}</span>
       ),
     }] : []),
     ...(!narrow ? [{
@@ -197,7 +206,7 @@ export function HoldingsTable({
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
           <PriceFreshnessDot priceUpdatedAt={h.priceUpdatedAt} staleAsOf={h.priceStale ? h.priceAsOf : null} />
           {h.currentPrice != null
-            ? <CurrencyDisplay value={h.currentPrice} currency={h.quoteCurrency ?? undefined} publicQuote />
+            ? <CurrencyDisplay value={h.currentPrice} currency={h.quoteCurrency ?? undefined} publicQuote={!privatePrices} />
             : '—'}
         </span>
       ),
@@ -257,7 +266,7 @@ export function HoldingsTable({
 
   return (
     <Card padding={5}>
-      <Heading level={2}>{t('accounts.holdings')}</Heading>
+      <Heading level={2}>{title ?? t('accounts.holdings')}</Heading>
       {/* The Table reaches the card's edges by itself and pads its first and last cells by the
           card's padding, so the names line up with the heading above. */}
       <div ref={measure} className="mt-3">

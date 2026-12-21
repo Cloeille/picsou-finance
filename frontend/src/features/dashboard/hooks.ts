@@ -15,6 +15,11 @@ export function useDashboard(range?: string) {
     queryKey: range ? ['dashboard', range] : ['dashboard'],
     queryFn: () => dashboardApi.get(range),
     staleTime: QUERY_STALE_TIMES.dashboard,
+    // An installed web app stays mounted in the background, so coming back to it must
+    // refetch balances that went stale. staleTime keeps this to data older than five
+    // minutes; the global default stays off so unrelated queries and form drafts are
+    // not refetched.
+    refetchOnWindowFocus: true,
   })
 }
 
@@ -33,6 +38,7 @@ export function usePnl(accountIds: number[], from?: string) {
     queryFn: () => dashboardApi.getPnl(accountIds, from),
     enabled: accountIds.length > 0,
     staleTime: QUERY_STALE_TIMES.dashboard,
+    refetchOnWindowFocus: true,
     placeholderData: (prev, prevQuery) =>
       sameAccountIds(prevQuery?.queryKey[1], accountIds) ? prev : undefined,
   })

@@ -495,6 +495,13 @@ pub async fn confirm_sync(
         state.clock.now(),
     )
     .await;
+    // The first import of a pocket writes one point dated today: back-propagate its 90-day window
+    // right away instead of waiting for the next sync cycle. A failure is logged and never fails
+    // the confirmation.
+    if let Err(e) = crate::ledger::reconstruct::reconstruct_member_accounts(state, member_id).await
+    {
+        tracing::warn!("Revolut history reconstruction failed (member={member_id}): {e}");
+    }
     Ok(())
 }
 

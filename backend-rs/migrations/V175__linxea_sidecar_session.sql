@@ -1,14 +1,14 @@
 -- Linxea (assurance vie and PER) keeps its session in sidecar_session (V142), like Natixis (V146):
 -- one row per member, the encrypted session state (refresh token and remembered device) and, only
 -- when the member ticked "remember my credentials", the encrypted credentials, as CORUM does.
--- The three CHECKs are rebuilt from their latest definitions (V148 for the credentials, V172 for
+-- The three CHECKs are rebuilt from their latest definitions (V174 for the credentials, V172 for
 -- the bank and the codes) with LINXEA added; the sidecar codes test keeps them equal to
 -- SidecarBank.
 
 ALTER TABLE sidecar_session DROP CONSTRAINT ck_sidecar_session_credentials;
 ALTER TABLE sidecar_session ADD CONSTRAINT ck_sidecar_session_credentials
     CHECK (encrypted_credentials IS NULL
-        OR bank IN ('BANQUE_POPULAIRE', 'BOURSO', 'CAISSE_EPARGNE', 'CIC', 'CMES', 'CORUM',
+        OR bank IN ('AMEX', 'BANQUE_POPULAIRE', 'BOURSO', 'CAISSE_EPARGNE', 'CIC', 'CMES', 'CORUM',
                     'LINXEA'));
 
 ALTER TABLE sidecar_session DROP CONSTRAINT ck_sidecar_session_bank;

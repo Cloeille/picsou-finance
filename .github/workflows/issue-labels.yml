@@ -1,0 +1,33 @@
+name: Issue labels
+
+# Issues opened without a template (the in-app "report a broken connector" button) get no form
+# labels, and contributors cannot set labels. issue_labels.py infers the type from the title and
+# adds `awaiting-go` to feature proposals from outside the maintainers; a maintainer removes it
+# to give the go. The title reaches the script only through env, never inside `run:`.
+on:
+  issues:
+    types: [opened]
+
+permissions: {contents: read}
+
+jobs:
+  labels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {contents: read, issues: write}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, sparse-checkout: .github/scripts}
+      - name: Add the missing labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          TITLE: ${{ github.event.issue.title }}
+          LABELS: ${{ toJSON(github.event.issue.labels.*.name) }}
+          AUTHOR_ASSOCIATION: ${{ github.event.issue.author_association }}
+        run: |
+          labels=$(python3 .github/scripts/issue_labels.py)
+          if [ -n "$labels" ]; then
+            gh issue edit "$NUMBER" --repo "$REPO" --add-label "$labels"
+          fi

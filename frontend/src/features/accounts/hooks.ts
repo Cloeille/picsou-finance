@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useBudgetSettings } from '@/features/budget/hooks'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryKey } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
-import { accountsApi, realEstateApi } from './api'
-import type { AccountRequest, Account, DebtRequest, HoldingResponse, OwnershipRequest, RealEstateMetadataRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
+import { accountsApi, realEstateApi, type PriceLine } from './api'
+import type { AccountRequest, Account, CrowdfundingLoan, DebtRequest, HoldingResponse, OwnershipRequest, RealEstateMetadataRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
 import { euroFundLabelKey, hasSyncedEuroFund } from './euro-fund'
 import { HOLDING_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
 
@@ -183,6 +183,9 @@ function invalidatePortfolioDependentQueries(
   ])
 }
 
+// Balance and price screens opt into focus refetching: a mounted page in an installed web
+// app must refresh when it comes back to the foreground. staleTime still gates each refetch,
+// and the global default stays off so unrelated queries and form drafts are left alone.
 export function usePortfolio() {
   const queryClient = useQueryClient()
   const previousPortfolio = useRef<PortfolioLine[] | undefined>(undefined)
@@ -300,10 +303,11 @@ export function usePortfolio() {
       return enriched
     },
     staleTime: QUERY_STALE_TIMES.accountDetail,
-    // Keep live prices actually live in an open tab (refetchOnWindowFocus is
-    // globally off). PriceFreshnessDot's 3 min "live" threshold deliberately
-    // sits above this 2 min interval (+ latency) so the dot doesn't flicker.
+    // Keep live prices actually live in an open tab, including while it stays in the
+    // foreground. PriceFreshnessDot's 3 min "live" threshold deliberately sits above
+    // this 2 min interval (+ latency) so the dot doesn't flicker.
     refetchInterval: QUERY_STALE_TIMES.accountDetail,
+    refetchOnWindowFocus: true,
   })
 
   useEffect(() => {
@@ -326,6 +330,7 @@ export function useAccounts() {
     queryKey: ['accounts'],
     queryFn: accountsApi.list,
     staleTime: QUERY_STALE_TIMES.accounts,
+    refetchOnWindowFocus: true,
   })
 }
 
@@ -405,6 +410,7 @@ export function useAccount(id: number) {
     queryFn: () => accountsApi.get(id),
     staleTime: QUERY_STALE_TIMES.accountDetail,
     enabled: isValidAccountId(id),
+    refetchOnWindowFocus: true,
   })
 }
 
@@ -442,6 +448,7 @@ export function useAccountPositions(id: number, enabled = true) {
     queryFn: () => accountsApi.positions(id),
     staleTime: QUERY_STALE_TIMES.accountDetail,
     enabled: enabled && isValidAccountId(id),
+    refetchOnWindowFocus: true,
   })
 }
 
@@ -487,6 +494,7 @@ export function useHoldingsWithLivePrices(id: number, enabled = true) {
     // Same rationale as usePortfolio: the "live" dot must not outlive the data.
     refetchInterval: QUERY_STALE_TIMES.accountDetail,
     enabled: enabled && isValidAccountId(id),
+    refetchOnWindowFocus: true,
   })
 
   useEffect(() => {
@@ -800,6 +808,75 @@ export function useExecuteImport(accountId: number) {
   })
 }
 
+/** The loans of a crowdfunding account, running and finished; empty for an account with none. */
+export function useCrowdfundingLoans(accountId: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'loans'],
+    queryFn: () => accountsApi.crowdfundingLoans(accountId),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    // A failed read falls back to the generic lines at once rather than after three retries.
+    retry: false,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
+/** One loan of a crowdfunding account with its whole schedule; idle until a loan is chosen. */
+export function useCrowdfundingLoan(accountId: number, loanId: number | null) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'loans', loanId],
+    queryFn: () => accountsApi.crowdfundingLoan(accountId, loanId as number),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    // As the loans list: a failed read says so at once rather than after three retries.
+    retry: false,
+    enabled: isValidAccountId(accountId) && loanId != null,
+  })
+}
+
+/** The instalments of a crowdfunding account due within `months`, the late loans' overdue ones included. */
+export function useUpcomingInstalments(accountId: number, months: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'instalments', 'upcoming', months],
+    queryFn: () => accountsApi.upcomingInstalments(accountId, months),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
+/** What a crowdfunding account's loans paid back, month by month: the months with a payment only. */
+export function useLoanRepayments(accountId: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'loans', 'repayments'],
+    queryFn: () => accountsApi.loanRepayments(accountId),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    retry: false,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
+/**
+ * The loans of several crowdfunding accounts, one request per account on the same cache as
+ * `useCrowdfundingLoans`, by account id. An account still loading or that failed is absent.
+ */
+export function useCrowdfundingLoansByAccount(accountIds: number[]): Map<number, CrowdfundingLoan[]> {
+  const data = useQueries({
+    queries: accountIds.map(id => ({
+      queryKey: ['accounts', id, 'loans'],
+      queryFn: () => accountsApi.crowdfundingLoans(id),
+      staleTime: QUERY_STALE_TIMES.accountDetail,
+      retry: false,
+    })),
+    combine: loansData,
+  })
+  // A stable map while nothing changed, so the rows that read it keep their memo.
+  return useMemo(() => new Map(data.flatMap((loans, i) =>
+    Array.isArray(loans) ? [[accountIds[i], loans] as const] : [])), [data, accountIds])
+}
+
+/** Module scope: a stable `combine` keeps its result's identity while the data stays the same. */
+function loansData(results: { data?: CrowdfundingLoan[] }[]): (CrowdfundingLoan[] | undefined)[] {
+  return results.map(result => result.data)
+}
+
 export function useRealizedPnl(accountId: number, enabled = true) {
   return useQuery({
     queryKey: ['accounts', accountId, 'realized-pnl'],
@@ -813,7 +890,8 @@ export function useRealizedPnl(accountId: number, enabled = true) {
 // Price history
 // ---------------------------------------------------------------------------
 
-export type PricePoint = { date: string; priceEur: number }
+/** One reading; `followed` names the instrument whose price it is when the line follows one (#1034). */
+export type PricePoint = { date: string; priceEur: number; followed?: string }
 
 /**
  * Asset type + ETF composition for a ticker. Cached aggressively — composition
@@ -828,16 +906,17 @@ export function useSecurityInsight(ticker: string | null, name: string | null, e
   })
 }
 
-export function usePriceHistory(ticker: string | null, months: number, range: string) {
+/** A line's prices; with the line, the price it follows fills the days it has none of its own. */
+export function usePriceHistory(ticker: string | null, months: number, range: string, line: PriceLine | null = null) {
   const is24H = range === '24H'
   return useQuery({
-    queryKey: ['price-history', ticker, is24H ? 'intraday' : months],
+    queryKey: ['price-history', ticker, line?.accountId ?? null, line?.ticker ?? null, is24H ? 'intraday' : months],
     queryFn: async (): Promise<PricePoint[]> => {
       if (is24H) {
-        const data = await accountsApi.priceIntraday(ticker!)
-        return data.map(p => ({ date: p.timestamp, priceEur: p.priceEur }))
+        const data = await accountsApi.priceIntraday(ticker!, line)
+        return data.map(p => ({ date: p.timestamp, priceEur: p.priceEur, ...(p.followed ? { followed: p.followed } : {}) }))
       }
-      return accountsApi.priceHistory(ticker!, months)
+      return accountsApi.priceHistory(ticker!, months, line)
     },
     enabled: !!ticker,
     staleTime: 2 * 60 * 1000,
@@ -855,6 +934,7 @@ export function useAllAccounts({ refetchInterval }: { refetchInterval?: number |
     queryFn: accountsApi.listAll,
     staleTime: QUERY_STALE_TIMES.accounts,
     refetchInterval,
+    refetchOnWindowFocus: true,
   })
 }
 

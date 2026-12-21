@@ -5,8 +5,8 @@
 ## What happened
 
 A live smoke test of the Revolut-pockets feature in demo mode crashed `AccountsPage` and
-the dashboard, and the pocket-rename save flow failed silently — even though `mvn test`
-(600 tests) and `bun run build` were both green. Two distinct root causes, neither
+the dashboard, and the pocket-rename save flow failed silently — even though the backend suite
+and `bun run build` were both green. Two distinct root causes, neither
 catchable by TypeScript or unit tests.
 
 **Root cause 1 — `{}` is truthy.**

@@ -180,6 +180,16 @@ mod tests {
     }
 
     #[test]
+    fn an_upgrade_forwarded_as_wss_by_traefik_is_this_server() {
+        let mut request = HeaderMap::new();
+        request.insert(header::HOST, HeaderValue::from_static("picsou.example"));
+        request.insert("x-forwarded-proto", HeaderValue::from_static("wss"));
+        let own = crate::http::client_ip::resolve_origin(&request);
+        assert!(same_origin(&own, &headers("https://picsou.example")));
+        assert!(!same_origin(&own, &headers("https://evil.example")));
+    }
+
+    #[test]
     fn the_websocket_url_replaces_the_scheme_in_any_case() {
         assert_eq!(
             websocket_url("http://amex-auth:8001"),
