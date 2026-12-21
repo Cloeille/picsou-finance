@@ -63,6 +63,8 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/bricks/sync"),
     ("GET", "/api/bricks/status"),
     ("DELETE", "/api/bricks/session"),
+    ("PUT", "/api/amex/auto-reconnect"),
+    ("DELETE", "/api/amex/auto-reconnect"),
     // The Société Générale connector (#1141), written after the Java backend.
     ("POST", "/api/sg/auth/initiate"),
     ("POST", "/api/sg/auth/complete"),

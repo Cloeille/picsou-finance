@@ -427,6 +427,17 @@ pub async fn delete<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// Deletes a point only while it is DERIVED: one a statement the member typed meanwhile turned
+/// MANUAL in place (`accounts::service`) stays. Whether it was deleted.
+pub async fn delete_derived<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<bool> {
+    let done =
+        crate::db::query("DELETE FROM balance_snapshot WHERE id = $1 AND source = 'DERIVED'")
+            .bind(id)
+            .execute(db)
+            .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 /// AccountService.upsertSnapshot(account, balance, invested, date): updates the day's row in
 /// place, whatever its source, or creates a DERIVED one.
 pub async fn upsert(

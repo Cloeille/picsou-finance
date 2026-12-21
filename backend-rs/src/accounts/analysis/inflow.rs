@@ -259,6 +259,7 @@ fn is_trade_or_yield_leg(tx: &Transaction) -> bool {
                     | TransactionType::Sell
                     | TransactionType::Dividend
                     | TransactionType::Fee
+                    | TransactionType::Interest
             )
         })
         || is_trade_or_yield_kind(tx.kind.as_deref())

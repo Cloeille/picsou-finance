@@ -87,8 +87,13 @@ async def close(state: dict) -> None:
             log.warning("SG browser close failed error_type=%s", type(error).__name__)
 
 
+def _is_sg_domain(domain: str) -> bool:
+    cleaned = str(domain).lstrip(".").lower()
+    return cleaned == COOKIE_DOMAIN or cleaned.endswith(f".{COOKIE_DOMAIN}")
+
+
 async def encode_session(context) -> str:
-    cookies = [c for c in await context.cookies() if c["domain"].lstrip(".").endswith(COOKIE_DOMAIN)]
+    cookies = [c for c in await context.cookies() if _is_sg_domain(c["domain"])]
     return json.dumps({"v": 1, "cookies": cookies}, separators=(",", ":"))
 
 
@@ -97,7 +102,7 @@ def decode_session(text: str) -> list:
         document = json.loads(text)
         cookies = document["cookies"]
         if document["v"] != 1 or not cookies or not all(
-                str(c["domain"]).lstrip(".").endswith(COOKIE_DOMAIN) for c in cookies):
+                _is_sg_domain(c["domain"]) for c in cookies):
             raise ValueError
     except (ValueError, KeyError, TypeError):
         raise HTTPException(status_code=400, detail="INVALID_SESSION_STATE") from None

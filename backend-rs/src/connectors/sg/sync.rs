@@ -153,7 +153,9 @@ fn verified_iban(raw: Option<&str>) -> Option<String> {
         .filter(|c| !matches!(c, ' ' | '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r'))
         .collect::<String>()
         .to_uppercase();
-    if !IBAN_SHAPE.is_match(&normalized) {
+    if !IBAN_SHAPE.is_match(&normalized)
+        || (normalized.starts_with("FR") && normalized.len() != 27)
+    {
         return None;
     }
     let rearranged = format!("{}{}", &normalized[4..], &normalized[..4]);
@@ -396,8 +398,13 @@ impl SyncStrategy for Strategy {
         .await?;
         let mut touched_ids = HashSet::new();
         for data in &prepared.accounts {
-            if let Some(id) = upsert_account(state, conn, data, job.member_id, synced_at).await? {
-                touched_ids.insert(id);
+            if let Some(id) = upsert_account(state, conn, data, job.member_id, synced_at).await?
+                && !touched_ids.insert(id)
+            {
+                return Err(invalid(
+                    "Société Générale returned duplicate accounts resolving to the same row",
+                )
+                .into());
             }
         }
         close_unlisted_accounts(

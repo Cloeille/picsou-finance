@@ -44,11 +44,6 @@ export const ASSET_GROUP_ORDER: readonly AssetGroup[] = [
   'CHECKING', 'SAVINGS', 'STOCKS', 'CRYPTO', 'METALS', 'REAL_ESTATE', 'CROWDFUNDING', 'RECEIVABLES', 'OTHER', 'DEBTS',
 ]
 
-/** The account types of one group, in the order `ASSET_GROUP_OF` lists them. */
-export function accountTypesOf(group: AssetGroup): AccountType[] {
-  return (Object.keys(ASSET_GROUP_OF) as AccountType[]).filter((type) => ASSET_GROUP_OF[type] === group)
-}
-
 /** The group's name, as the Accounts page's filter shows it. */
 export function assetGroupLabelKey(group: AssetGroup): string {
   return `accounts.filters.${group}`

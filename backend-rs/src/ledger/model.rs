@@ -192,6 +192,9 @@ string_enum!(TransactionType {
     Sell = "SELL",
     Dividend = "DIVIDEND",
     Fee = "FEE",
+    // Interest received (a loan repayment's interest, a savings account's): income, but read by
+    // neither the dividend views nor transfer pairing.
+    Interest = "INTEREST",
 });
 
 string_enum!(

@@ -686,6 +686,31 @@ async fn merging_moves_a_debt_link_to_the_card() {
 }
 
 #[tokio::test]
+async fn a_settlement_overrides_an_automatic_rule_but_keeps_a_members_choice() {
+    let b = bank().await;
+    linked(&b).await;
+    let category = super::super::rule(&b.app, b.member_id, "KEYWORD", "carte").await;
+    // The statement is missing on the first pass, so the member rule applies for now.
+    sync_failing(&b, |_| {}, &[A_DEC]).await;
+    assert_eq!(settlement_category(&b).await.as_deref(), Some("courses"));
+    sync(&b).await;
+    assert_eq!(
+        settlement_category(&b).await.as_deref(),
+        Some("virement-interne")
+    );
+
+    picsou::db::query(
+        "UPDATE transaction SET category_id = $1, category_manual = true WHERE external_transaction_id = 'C1'",
+    )
+    .bind(category)
+    .execute(&b.app.state.db)
+    .await
+    .unwrap();
+    sync(&b).await;
+    assert_eq!(settlement_category(&b).await.as_deref(), Some("courses"));
+}
+
+#[tokio::test]
 async fn a_settlement_waits_until_the_statements_purchases_are_imported() {
     let b = bank().await;
     linked(&b).await;

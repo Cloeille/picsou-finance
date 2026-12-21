@@ -490,13 +490,18 @@ pub fn auto_categorize(tx: &mut impl Categorizable, ctx: &CategorizationContext)
 
 /// Stamps the clean merchant label and the knowledge-base brand.
 pub fn enrich(tx: &mut impl Categorizable, knowledge_base: &KnowledgeBase) {
-    let label = merchants::normalize(tx.counterparty(), Some(tx.description()));
+    let mut label = merchants::normalize(tx.counterparty(), Some(tx.description()));
     if label.is_empty() {
         return;
     }
     let brand = knowledge_base
         .find_match(&merchants::match_key(&label))
         .map(|b| b.id);
+    // Match on the full name first. Case conversion can expand even a bounded input
+    // beyond the merchant_label column on both new and edited transactions.
+    if let Some((end, _)) = label.char_indices().nth(255) {
+        label.truncate(end);
+    }
     tx.set_merchant(label, brand);
 }
 

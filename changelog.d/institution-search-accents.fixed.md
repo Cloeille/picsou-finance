@@ -1,0 +1,1 @@
+- **Find banks without typing accents (#1151).** Searching for `credit agricole` in Enable Banking now finds regional Crédit Agricole banks.
