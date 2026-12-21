@@ -347,6 +347,40 @@ was restarted and the account synced a second time. The backfill runs outside
 the commit transaction and a failure only shortens the curve: it never fails the
 import.
 
+Like the IBKR sync, each instrument's prices are asked from its first operation,
+not from a trailing year. The operations read are the ones the response carries
+(the whole history the provider shows) and the ones already stored for the account
+(cash accounts are skipped: they hold no instrument). An empty answer leaves the
+stored ledger in place and is not reconstructed after the commit (`after_commit`
+only rebuilds accounts whose answer carried operations, all with stable ids), but
+its prices are still fetched, so the next sync that returns operations draws those
+days. Each account dates its positions from its own operations. A position without
+a matching trade uses the first trade in the account or, if there are none, a year
+of history. Instruments with the same first day share one backfill call. The price
+service checks coverage and fetches missing data separately for each instrument.
+For ranges longer than two weeks, coverage gaps of at most a week are acceptable.
+A range of two weeks or less always triggers a fetch, since a recent quote alone
+cannot tell us the prices on the days before it. For periods longer than a year,
+Picsou uses a date range to get past Yahoo's five-year limit on named ranges.
+Requests to Yahoo and justETF that need a start date use the first of the month
+to avoid disclosing the exact trade day. Picsou drops earlier quotes locally and
+keeps prices already stored (insert-if-absent). The
+reconstruction that follows only fills empty days: MANUAL rows, the rows earlier
+syncs wrote and the days an earlier reconstruction drew keep their figures. So a
+history cut a year before the first sync fills its older days at the next sync.
+
+A delisted line (a share cancelled in a restructuring, for example) is often missing
+from the public sources before some date, or entirely. The request still starts at
+its first operation, but each source returns only what it has, so every day the line
+is held without a price stays undrawn for the whole account. A gap in the curve
+there means "not established", never "worth nothing". The exception is a line held
+today that no source has ever priced: when the provider reports its value, it is a
+fixed line (see above) and its days are drawn at that value. A delisted line never reads as
+covered, so the sync asks for its whole range again each time, as the IBKR sync
+does; that is the only cost. The same holds for any series that starts after the
+line's first operation or has a hole wider than a week (a long trading suspension). Once the
+line has been sold, the following days are drawn as usual.
+
 The securities cash pocket is deliberately excluded from the reconstructed
 value. The legacy history page reports securities operations only, never a
 transfer funding the account, so past cash could only be extrapolated by
