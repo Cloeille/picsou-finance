@@ -613,7 +613,7 @@
       "others_other": "{{count}} autres lignes"
     },
     "alerts": {
-      "SINGLE_ASSET_CONCENTRATION": "{{label}} représente {{percent}} de votre patrimoine : le risque est fortement concentré sur un seul compte.",
+      "SINGLE_ASSET_CONCENTRATION": "{{label}} représente {{percent}} du total de vos soldes positifs.",
       "EMPTY_TIER": "Aucune exposition en {{label}} pour le moment.",
       "CUSHION_OVERFUNDED": "Votre matelas de sécurité dépasse sa cible de {{value}} : cet excédent peut être investi."
     },
