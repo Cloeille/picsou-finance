@@ -1,6 +1,6 @@
 # Feature: Theme persistence + theme-adaptive rendering (dark / light / system)
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -17,7 +17,7 @@ Theme is stored in `localStorage` under the key `'theme'` (`'light' | 'dark' | '
 - `frontend/src/hooks/use-dark-theme.ts` — observes the root `.dark` class for components that need the applied palette in JavaScript
 - `frontend/src/components/shared/Toaster.tsx` — passes the applied palette to Sonner through `useDarkTheme()`
 - `frontend/src/main.tsx` — calls `initSystemThemeListener()` + `applyTheme(getStoredTheme())` once at startup
-- `frontend/src/pages/settings/SettingsPage.tsx` — UI toggle, reads/writes via `lib/theme`
+- `frontend/src/pages/settings/sections/AppearanceSection.tsx` — the theme control in Settings → Appearance, reads/writes via `lib/theme`
 - `frontend/src/index.css` — CSS variables under `:root` (light, `@custom-variant dark (&:is(.dark *))`) and `.dark` (dark)
 - Theme-adaptive assets/components: `PicsouWordmark.tsx` (used in `AppSidebar.tsx`, `ConnectionGuard.tsx`, `ErrorBoundary.tsx`), `frontend/src/components/ui/dropdown-menu.tsx` (popover panel)
 
@@ -34,7 +34,7 @@ React mounts
        └─ watches matchMedia change
        └─ re-applies theme when OS preference changes (only if theme = 'system')
 
-User changes theme (SettingsPage)
+User changes theme (AppearanceSection)
   └─ setTheme(value)
   └─ useEffect → applyTheme(theme)
        └─ toggles .dark class on document.documentElement
@@ -48,6 +48,11 @@ Some UI needs explicit handling beyond the `.dark` token swap:
 - **The Picsou wordmark.** `PicsouWordmark` (`frontend/src/components/shared/PicsouWordmark.tsx`) inlines `frontend/src/assets/picsou-wordmark.svg?raw` inside a `text-foreground` wrapper. Its letter paths use `fill="currentColor"` so they follow Ledger Ink in light mode and near-white ink in dark mode automatically, while the emerald coin keeps its fixed brand colours (`#0B6B4F` face, `#06452F` edge, `#5FBF98` inner ring). Used across all three logo placements (`AppSidebar`, `ConnectionGuard`, `ErrorBoundary`).
 - **Dropdown popover panel.** `DropdownMenuContent`/`DropdownMenuSubContent` must *not* hardcode a `dark` class — Radix portals the panel under `<html>`, which already carries `.dark` in dark mode, so the panel inherits the correct palette automatically.
 - **Toast notifications.** The Toaster uses `useDarkTheme()` to pass an explicit `dark` or `light` theme to Sonner. The hook observes the root class with `useSyncExternalStore` and a `MutationObserver`, so existing toasts follow Settings changes and system-mode updates without remounting. Reading the applied class keeps toasts consistent when the selected theme differs from the OS. No separate theme provider is needed.
+- **Toasts over a dialog.** An open Astryx dialog is a modal `<dialog>` in the top layer, which covers the page and leaves it inert, so a toast drawn in `<body>` (an Undo, a failed sync) would sit behind it. The Toaster renders into a node of its own, a `popover="manual"` element (`.picsou-toast-host`, no box of its own), that moves into the latest open modal and back to `<body>` once the last one closes, entering the top layer again after each move. React keeps rendering into the same node, so a toast and its timer survive the move; Astryx's own toasts work the same way.
+- **Dark surfaces.** The dark theme is a dark grey, not black: the canvas at `oklch(0.22)` and each
+  surface nearer the eye one step lighter (card 0.26, popover 0.29, muted fills 0.32), the ink a
+  soft white (0.93). `index.css` sets them for Tailwind and `astryx/theme.ts` for Astryx's own
+  surfaces, which had the cards darker than the page. DESIGN.md (Elevation) gives the reason.
 - **Chart strokes and destructive tints.** No scrollbar is drawn in either theme (see [sidebar-navigation.md](sidebar-navigation.md#scrolling)). Both `:root` and `.dark` order `--chart-1..5` from highest to lowest contrast against `--card`, clearing WCAG 3:1 over both the card and the `--chart-area-opacity` net-worth wash; Recharts `<ReferenceLine>` labels explicitly pass `fill: 'var(--muted-foreground)'`; `--destructive` clears WCAG AA (4.5:1) over `bg-destructive/10` and `hover:bg-destructive/20` in both themes. Enforced by `frontend/src/theme-contrast.test.ts`.
 
 ## Technical choices
@@ -77,6 +82,7 @@ Some UI needs explicit handling beyond the `.dark` token swap:
 - Dark app theme with a light OS preference.
 - Light app theme with a dark OS preference.
 - Live changes between light, dark, and system themes while a notification is visible.
+- The toast node moving into an open modal dialog, into a dialog opened over it, and back to `<body>` when they close, including a dialog unmounted while open.
 
 Run with `cd frontend && bun run test src/components/shared/Toaster.test.tsx`.
 

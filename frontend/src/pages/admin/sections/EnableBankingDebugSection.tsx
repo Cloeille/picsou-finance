@@ -1,40 +1,23 @@
-import { Fragment, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { DownloadSimple, Trash } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from '@/components/ui/sheet'
+import { ArrowClockwise, ClockCounterClockwise, DownloadSimple, Trash } from '@phosphor-icons/react'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { CodeBlock } from '@astryxdesign/core/CodeBlock'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { CardHeader } from '@/components/shared/CardHeader'
+import { DetailPanel } from '@/components/shared/DetailPanel'
 import { useEbCallLog, useClearEbCallLog } from '@/features/admin/hooks'
-import { localeFromLanguage } from '@/lib/utils'
+import { formatDate, localeFromLanguage } from '@/lib/utils'
 import type { EbCallEntry } from '@/features/admin/api'
 import { buildEbCallLogExport, tryPretty } from './ebCallLogExport'
 
-function StatusBadge({ status }: { status: number }) {
-  const ok = status >= 200 && status < 300
-  return (
-    <span
-      className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium tabular-nums ${
-        ok
-          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
-          : 'bg-destructive/10 text-destructive'
-      }`}
-    >
-      {status}
-    </span>
-  )
-}
+const EB_ORIGIN = 'https://api.enablebanking.com'
 
 function exportTxt(entries: EbCallEntry[]) {
   const blob = new Blob([buildEbCallLogExport(entries)], { type: 'text/plain' })
@@ -48,173 +31,182 @@ function exportTxt(entries: EbCallEntry[]) {
   URL.revokeObjectURL(url)
 }
 
-function EbCallLogDialog() {
-  const { t, i18n } = useTranslation()
-  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
-  const [expandedIdx, setExpandedIdx] = useState<number | null>(null)
-  const { data, isLoading, isError, refetch } = useEbCallLog(true)
-  const clear = useClearEbCallLog()
-
+function CallDetails({ entry }: { entry: EbCallEntry }) {
+  const { t } = useTranslation()
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      {/* Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <span className="text-sm text-muted-foreground">
-          {data
-            ? t('admin.ebDebug.callCount', { count: data.length })
-            : !isLoading && !isError
-              ? t('admin.ebDebug.noCallsShort')
-              : null}
-        </span>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => refetch()}>
-            {t('admin.ebDebug.refresh')}
-          </Button>
-          {data && data.length > 0 && (
-            <Button variant="outline" size="sm" onClick={() => exportTxt(data)}>
-              <DownloadSimple className="size-3.5" aria-hidden="true" />
-              {t('admin.ebDebug.exportTxt')}
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={clear.isPending || !data?.length}
-            onClick={() => { clear.mutate(); setExpandedIdx(null) }}
-          >
-            <Trash className="size-3.5" aria-hidden="true" />
-            {t('admin.ebDebug.clear')}
-          </Button>
-        </div>
+    <div className="flex flex-col gap-4 pb-4">
+      <div className="flex flex-col gap-1.5">
+        <Text type="supporting" weight="medium">{t('admin.ebDebug.address')}</Text>
+        <Text type="supporting" className="[overflow-wrap:anywhere]">{entry.url}</Text>
       </div>
-
-      <p role="note" className="text-xs text-foreground">
-        {t('admin.ebDebug.rawDataWarning')}
-      </p>
-
-      {isLoading && (
-        <p className="py-8 text-center text-sm text-muted-foreground animate-pulse">
-          {t('common.loading')}
-        </p>
-      )}
-      {isError && (
-        <p role="alert" className="text-sm text-destructive">{t('admin.ebDebug.loadError')}</p>
-      )}
-      {!isLoading && !isError && data?.length === 0 && (
-        <p className="py-8 text-center text-sm text-muted-foreground">
-          {t('admin.ebDebug.empty')}
-        </p>
-      )}
-
-      {!isLoading && !isError && data && data.length > 0 && (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[560px] text-sm">
-            <thead className="sticky top-0 bg-popover">
-                <tr className="border-b text-left text-xs font-medium text-muted-foreground">
-                  <th className="pb-2 pr-3 w-[140px]">{t('admin.ebDebug.colTime')}</th>
-                  <th className="pb-2 pr-3 w-[70px]">{t('admin.ebDebug.colMethod')}</th>
-                  <th className="pb-2 pr-3">{t('admin.ebDebug.colEndpoint')}</th>
-                  <th className="pb-2 w-[70px] text-center">{t('admin.ebDebug.colStatus')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.map((entry, idx) => (
-                  <Fragment key={`${entry.timestamp}-${idx}`}>
-                    <tr
-                      className="cursor-pointer border-b last:border-0 hover:bg-muted/30"
-                      onClick={() => setExpandedIdx(expandedIdx === idx ? null : idx)}
-                    >
-                      <td className="py-2 pr-3 text-xs text-muted-foreground whitespace-nowrap">
-                        <button
-                          type="button"
-                          aria-expanded={expandedIdx === idx}
-                          // The time alone repeats across rows and days: date, method and path tell them apart.
-                          aria-label={`${new Date(entry.timestamp).toLocaleString(locale)} · ${entry.method} ${entry.url.replace('https://api.enablebanking.com', '')}`}
-                          className="text-left hover:text-foreground"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setExpandedIdx(expandedIdx === idx ? null : idx)
-                          }}
-                        >
-                          {new Date(entry.timestamp).toLocaleTimeString(locale)}
-                        </button>
-                      </td>
-                      <td className="py-2 pr-3 text-xs font-mono font-medium">
-                        {entry.method}
-                      </td>
-                      <td className="py-2 pr-3 text-xs font-mono truncate max-w-[320px]">
-                        {entry.url.replace('https://api.enablebanking.com', '')}
-                      </td>
-                      <td className="py-2 text-center">
-                        <StatusBadge status={entry.responseStatus} />
-                      </td>
-                    </tr>
-                    {expandedIdx === idx && (
-                      <tr className="border-b last:border-0 bg-muted/10">
-                        <td colSpan={4} className="px-2 pb-3 pt-1 space-y-3">
-                          <p className="text-xs break-all text-muted-foreground">
-                            {entry.method} {entry.url}
-                          </p>
-                          {entry.requestBody && (
-                            <div>
-                              <p className="mb-1 text-xs font-medium text-muted-foreground">
-                                {t('admin.ebDebug.requestBody')}
-                              </p>
-                              <pre className="whitespace-pre-wrap break-all text-xs max-h-48 overflow-auto rounded-md bg-muted/40 p-2.5">
-                                {tryPretty(entry.requestBody)}
-                              </pre>
-                            </div>
-                          )}
-                          <div>
-                            <p className="mb-1 text-xs font-medium text-muted-foreground">
-                              {t('admin.ebDebug.responseBody')}
-                            </p>
-                            <pre className="whitespace-pre-wrap break-all text-xs max-h-96 overflow-auto rounded-md bg-muted/40 p-2.5">
-                              {tryPretty(entry.responseBody)}
-                            </pre>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
+      {entry.requestBody && (
+        <div className="flex flex-col gap-1.5">
+          <Text type="supporting" weight="medium">{t('admin.ebDebug.requestBody')}</Text>
+          <CodeBlock code={tryPretty(entry.requestBody)} hasLanguageLabel={false} isWrapped size="sm" width="100%" maxHeight={240} />
         </div>
       )}
+      <div className="flex flex-col gap-1.5">
+        <Text type="supporting" weight="medium">{t('admin.ebDebug.responseBody')}</Text>
+        <CodeBlock code={tryPretty(entry.responseBody)} hasLanguageLabel={false} isWrapped size="sm" width="100%" maxHeight={384} />
+      </div>
     </div>
   )
 }
 
+/**
+ * One exchange: what was asked, when, and the bank's status code. Opening it shows the whole
+ * address and the bodies, mounted only while open since an answer can weigh hundreds of
+ * kilobytes and the log keeps up to two hundred of them.
+ */
+function CallRow({
+  entry,
+  isOpen,
+  onOpenChange,
+  locale,
+}: {
+  entry: EbCallEntry
+  isOpen: boolean
+  onOpenChange: (open: boolean) => void
+  locale: string
+}) {
+  const ok = entry.responseStatus >= 200 && entry.responseStatus < 300
+  // The calls of one sync land within seconds of each other: the time keeps its seconds.
+  const when = `${formatDate(entry.timestamp, locale)} ${new Date(entry.timestamp).toLocaleTimeString(locale)}`
+  return (
+    <li className="border-b border-border last:border-b-0">
+      <Collapsible
+        isOpen={isOpen}
+        onOpenChange={onOpenChange}
+        trigger={
+          // As in the categorisation log: the status shares the first line, a long path wraps
+          // instead of truncating (which would push Collapsible's chevron out of line), and the
+          // right padding keeps the status off that chevron.
+          <span className="flex min-w-0 flex-col gap-0.5 py-1 pr-2">
+            <span className="flex items-start justify-between gap-3">
+              <Text weight="medium" className="min-w-0 [overflow-wrap:anywhere]">
+                {`${entry.method} ${entry.url.replace(EB_ORIGIN, '')}`}
+              </Text>
+              <Badge variant={ok ? 'success' : 'error'} label={String(entry.responseStatus)} className="mt-0.5 shrink-0" />
+            </span>
+            <Text type="supporting" color="secondary">{when}</Text>
+          </span>
+        }
+      >
+        {isOpen ? <CallDetails entry={entry} /> : null}
+      </Collapsible>
+    </li>
+  )
+}
+
+function CallLogPanel({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+  const { t, i18n } = useTranslation()
+  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
+  const [expandedIdx, setExpandedIdx] = useState<number | null>(null)
+  const { data, isLoading, isFetching, isError, refetch } = useEbCallLog(isOpen)
+  const clear = useClearEbCallLog()
+  const hasCalls = !!data && data.length > 0
+
+  return (
+    <DetailPanel
+      isOpen={isOpen}
+      onClose={onClose}
+      title={t('admin.ebDebug.title')}
+      subtitle={hasCalls ? t('admin.ebDebug.callCount', { count: data.length }) : undefined}
+      width={640}
+      // Full height for a list, so its header and actions stay pinned; an empty log hugs its text.
+      phoneHeight={hasCalls ? 'tall' : 'hug'}
+      footer={
+        // In the footer, so they stay at hand below a long list. Clearing sits apart on the left:
+        // the log lives in memory only, so what it drops cannot come back.
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<Icon icon={Trash} />}
+            label={t('admin.ebDebug.clear')}
+            isLoading={clear.isPending}
+            isDisabled={!hasCalls}
+            onClick={() => clear.mutate(undefined, { onSuccess: () => setExpandedIdx(null) })}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Icon icon={ArrowClockwise} />}
+              label={t('admin.ebDebug.refresh')}
+              // A word less, so the three actions keep one line on a phone.
+              isIconOnly
+              isLoading={isFetching && !isLoading}
+              onClick={() => void refetch()}
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Icon icon={DownloadSimple} />}
+              label={t('admin.ebDebug.export')}
+              isDisabled={!hasCalls}
+              onClick={() => data && exportTxt(data)}
+            />
+          </div>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        {/* Before any call: what follows, and the export, hold the bank's data as it was sent. */}
+        <Banner status="warning" title={t('admin.ebDebug.rawDataTitle')} description={t('admin.ebDebug.rawDataWarning')} role="note" />
+        {isLoading ? (
+          <div className="flex flex-col gap-3" aria-busy="true">
+            {[0, 1, 2, 3].map((i) => <Skeleton key={i} height={48} index={i} />)}
+          </div>
+        ) : isError ? (
+          <Banner status="error" title={t('admin.ebDebug.loadError')} role="alert" />
+        ) : !hasCalls ? (
+          <Text color="secondary">{t('admin.ebDebug.empty')}</Text>
+        ) : (
+          <ul className="flex flex-col">
+            {data.map((entry, idx) => (
+              <CallRow
+                // The log has no id: a call is its time and its place, newest first.
+                key={`${entry.timestamp}-${idx}`}
+                entry={entry}
+                locale={locale}
+                isOpen={expandedIdx === idx}
+                onOpenChange={(open) => setExpandedIdx(open ? idx : null)}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    </DetailPanel>
+  )
+}
+
+/**
+ * Settings → Diagnostics, advanced mode: the raw exchanges with Enable Banking, kept in memory by
+ * the server, read in a side panel (a sheet on a phone) and exported as text for a bug report.
+ */
 export function EnableBankingDebugSection() {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
 
   return (
-    <Card className="rounded-xl bg-card">
-      <CardHeader>
-        <CardTitle className="text-base font-semibold">
-          {t('admin.ebDebug.title')}
-        </CardTitle>
-        <CardDescription>
-          {t('admin.ebDebug.description')}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Sheet open={open} onOpenChange={setOpen}>
-          <SheetTrigger asChild>
-            <Button variant="outline">{t('admin.ebDebug.viewCalls')}</Button>
-          </SheetTrigger>
-          <SheetContent side="right" size="wide" aria-describedby={undefined} className="overflow-hidden p-0">
-            <div className="flex min-h-0 flex-1 flex-col gap-4 p-6">
-              <SheetHeader className="shrink-0 p-0 pr-8">
-                <SheetTitle>{t('admin.ebDebug.sheetTitle')}</SheetTitle>
-              </SheetHeader>
-              {open && <EbCallLogDialog />}
-            </div>
-          </SheetContent>
-        </Sheet>
-      </CardContent>
-    </Card>
+    <>
+      <Card padding={5}>
+        <CardHeader
+          title={t('admin.ebDebug.title')}
+          help={t('admin.ebDebug.description')}
+          actions={
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Icon icon={ClockCounterClockwise} />}
+              label={t('admin.ebDebug.view')}
+              onClick={() => setOpen(true)}
+            />
+          }
+        />
+      </Card>
+      <CallLogPanel isOpen={open} onClose={() => setOpen(false)} />
+    </>
   )
 }

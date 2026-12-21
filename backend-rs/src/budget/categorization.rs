@@ -122,7 +122,10 @@ pub async fn uncategorized(
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CategorizeRequest {
-    category_id: Option<i64>,
+    /// Left out: refused, as it always was. `null`: the operation goes back to the ones to
+    /// categorize, which is how a client undoes a categorization. A number: that category.
+    #[serde(default, deserialize_with = "crate::http::json::present")]
+    category_id: Option<Option<i64>>,
     #[serde(default, deserialize_with = "crate::http::json::null_as_false")]
     create_rule: bool,
     rule_pattern: Option<String>,
@@ -132,7 +135,13 @@ pub struct CategorizeRequest {
 
 impl Validate for CategorizeRequest {
     fn validate(&self, errors: &mut Errors) {
-        errors.not_null("categoryId", self.category_id.as_ref());
+        // A rule needs a category to file the matching operations under.
+        let category = if self.create_rule {
+            self.category_id.flatten().map(|_| ())
+        } else {
+            self.category_id.map(|_| ())
+        };
+        errors.not_null("categoryId", category.as_ref());
     }
 }
 
@@ -215,7 +224,16 @@ pub async fn categorize(
     let mut tx = transactions::find_by_id_and_member(&mut conn, id, member_id)
         .await?
         .ok_or_else(transaction_not_found)?;
-    let category = require(&mut conn, req.category_id.unwrap_or_default(), member_id).await?;
+    let Some(category_id) = req.category_id.flatten() else {
+        // Back to "to categorize": not manual either, so the rules and the AI job may file it
+        // again, exactly as before it was categorized by hand.
+        tx.category_id = None;
+        tx.category_manual = false;
+        repo::save_categorization(&mut conn, &tx).await?;
+        conn.commit().await?;
+        return Ok(StatusCode::NO_CONTENT);
+    };
+    let category = require(&mut conn, category_id, member_id).await?;
     tx.category_id = Some(category.id);
     tx.category_manual = true;
     repo::save_categorization(&mut conn, &tx).await?;

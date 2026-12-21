@@ -662,7 +662,8 @@ async fn zero_legacy_duplicate_pea_accounts(
     synced_at: DateTime<Utc>,
 ) -> AppResult<()> {
     let candidates =
-        accounts::find_all_by_member_and_provider(&mut *conn, member_id, PROVIDER).await?;
+        accounts::find_all_by_member_and_external_id_prefix(&mut *conn, member_id, "tr_pea_")
+            .await?;
     let ctx = SnapshotContext {
         prices: &*state.ledger.prices,
         today: state.clock.today(),

@@ -197,6 +197,9 @@ pub enum SidecarBank {
     /// There is no `INVALID_OTP`: BoursoBank's only supported second factor is an app push, so no
     /// code is ever submitted.
     Bourso,
+    /// Bricks.co always e-mails a code after the password, so no stored password can log in again
+    /// unattended: the session (the browser state, about 30 days) waits for the member to reconnect.
+    Bricks,
     /// The codes from `INVALID_CREDENTIALS` to `INVALID_POSITIONS`, bar `SESSION_EXPIRED` and
     /// `INVALID_SESSION_STATE`, belong to the browser login (`/initiate`, `/keypad`, `/complete`).
     /// They can never deactivate a stored session: a failed login says nothing about the session
@@ -237,6 +240,7 @@ impl SidecarBank {
         SidecarBank::Bnp,
         SidecarBank::BourseDirect,
         SidecarBank::Bourso,
+        SidecarBank::Bricks,
         SidecarBank::CaisseEpargne,
         SidecarBank::Lbp,
         SidecarBank::Cic,
@@ -258,6 +262,7 @@ impl SidecarBank {
             Self::Bnp => "bnp",
             Self::BourseDirect => "bourse-direct",
             Self::Bourso => "bourso",
+            Self::Bricks => "bricks",
             Self::CaisseEpargne => "caisse-epargne",
             Self::Lbp => "lbp",
             Self::Cic => "cic",
@@ -285,6 +290,7 @@ impl SidecarBank {
             SidecarBank::CaisseEpargne
             | SidecarBank::BanquePopulaire
             | SidecarBank::Bnp
+            | SidecarBank::Bricks
             | SidecarBank::Lbp
             | SidecarBank::PremiereBrique
             | SidecarBank::TradeRepublic => matches!(error, SessionExpired | InvalidSessionState),
@@ -304,7 +310,7 @@ impl SidecarBank {
     pub fn needs_reauth(self, error: SidecarErrorCode) -> bool {
         self.ends_session(error)
             || (error == SidecarErrorCode::InvalidCredentials
-                && matches!(self, Self::Bourso | Self::Lbp | Self::Bnp))
+                && matches!(self, Self::Bourso | Self::Lbp | Self::Bnp | Self::Bricks))
     }
 
     /// The Java constant name.
@@ -316,6 +322,7 @@ impl SidecarBank {
             SidecarBank::Bnp => "BNP",
             SidecarBank::BourseDirect => "BOURSE_DIRECT",
             SidecarBank::Bourso => "BOURSO",
+            SidecarBank::Bricks => "BRICKS",
             SidecarBank::CaisseEpargne => "CAISSE_EPARGNE",
             SidecarBank::Lbp => "LBP",
             SidecarBank::Cic => "CIC",
@@ -329,6 +336,30 @@ impl SidecarBank {
         }
     }
 
+    /// The `external_account_id` prefix this bank's accounts carry: the stable source identity
+    /// used to scope history reconstruction (e.g. `bnp_` covers Hello bank! too, same platform).
+    pub fn id_prefix(self) -> &'static str {
+        match self {
+            SidecarBank::Amex => "amex_",
+            SidecarBank::Amundi => "amundi_",
+            SidecarBank::BanquePopulaire => "bp_",
+            SidecarBank::Bnp => "bnp_",
+            SidecarBank::BourseDirect => "bd_",
+            SidecarBank::Bricks => "bricks_",
+            SidecarBank::Bourso => "bourso_",
+            SidecarBank::CaisseEpargne => "ce_",
+            SidecarBank::Lbp => "lbp_",
+            SidecarBank::Cic => "cic_",
+            SidecarBank::Cmes => "cmes_",
+            SidecarBank::Corum => "corum",
+            SidecarBank::Fortuneo => "ft_",
+            SidecarBank::Natixis => "natixis_",
+            SidecarBank::PremiereBrique => "premiere_brique_",
+            SidecarBank::Sofidy => "sofidy_",
+            SidecarBank::TradeRepublic => "tr_",
+        }
+    }
+
     /// How the bank is named to the user and in logs ("BoursoBank", "Bourse Direct").
     pub fn label(self) -> &'static str {
         match self {
@@ -338,6 +369,7 @@ impl SidecarBank {
             SidecarBank::Bnp => "BNP Paribas",
             SidecarBank::BourseDirect => "Bourse Direct",
             SidecarBank::Bourso => "BoursoBank",
+            SidecarBank::Bricks => "Bricks",
             SidecarBank::CaisseEpargne => "Caisse d'Epargne",
             SidecarBank::Lbp => "La Banque Postale",
             SidecarBank::Cic => "CIC",
@@ -360,6 +392,7 @@ impl SidecarBank {
             SidecarBank::Bnp => "bnp-auth",
             SidecarBank::BourseDirect => "bourse-direct-auth",
             SidecarBank::Bourso => "bourso-auth",
+            SidecarBank::Bricks => "bricks-auth",
             SidecarBank::CaisseEpargne => "caisse-epargne-auth",
             SidecarBank::Lbp => "lbp-auth",
             SidecarBank::Cic => "cic-auth",
@@ -559,6 +592,39 @@ impl SidecarBank {
                     "BNP Paribas is temporarily unavailable",
                 ),
                 (InternalError, "BNP Paribas is temporarily unavailable"),
+            ],
+            SidecarBank::Bricks => &[
+                (InvalidCredentials, "Bricks rejected the e-mail or password"),
+                (InvalidOtp, "Bricks rejected the verification code"),
+                (
+                    AuthAttemptExpired,
+                    "This Bricks sign-in attempt expired. Start again.",
+                ),
+                (SessionExpired, "The Bricks session expired"),
+                (
+                    CaptchaBlocked,
+                    "Bricks asked for a browser check Picsou cannot pass, try again later",
+                ),
+                (
+                    MfaTypeUnsupported,
+                    "Bricks asks for an authenticator-app code, which Picsou does not support",
+                ),
+                (
+                    RateLimited,
+                    "Bricks delayed further attempts, try again later",
+                ),
+                (
+                    InvalidSessionState,
+                    "The stored Bricks session is unreadable",
+                ),
+                (
+                    PortfolioIncomplete,
+                    "Bricks returned contracts that do not add up to its portfolio total",
+                ),
+                (UpstreamFormatChanged, "The Bricks data format changed"),
+                (InvalidData, "Bricks returned invalid portfolio data"),
+                (UpstreamUnavailable, "Bricks is temporarily unavailable"),
+                (InternalError, "Bricks is temporarily unavailable"),
             ],
             SidecarBank::BourseDirect => &[
                 (InvalidCredentials, "Bourse Direct rejected the credentials"),

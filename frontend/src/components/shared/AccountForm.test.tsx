@@ -1,9 +1,12 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { chooseSelectOption, getSelectOptions, getSelectOptionValues } from '@/test/radix-select'
+import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
+import { ACCOUNT_TYPES } from '@/lib/constants'
 import { StubImage } from '@/test/stubImage'
 import type { Account } from '@/types/api'
+import { AMOUNT_MASK } from '@/lib/money'
+import { useAppStore } from '@/stores/app-store'
 
 const { institutionSearch } = vi.hoisted(() => ({
   institutionSearch: { current: { data: undefined as unknown } },
@@ -53,6 +56,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+// The selectors are Astryx ones, found by their label each time: the trigger names its list only
+// once open.
+const typeSelector = () => screen.getByRole('button', { name: /accounts\.accountType/ })
+const currencySelector = () => screen.getByRole('button', { name: /common\.currency/ })
+const chooseType = (type: (typeof ACCOUNT_TYPES)[number]['value']) =>
+  chooseSelectorOption(typeSelector, ACCOUNT_TYPES.find((at) => at.value === type)!.labelKey)
+
 const CREDIT_AGRICOLE = {
   id: 'Crédit Agricole::FR::personal',
   name: 'Crédit Agricole',
@@ -76,7 +86,7 @@ describe('AccountForm bank field', () => {
     fireEvent.change(screen.getByLabelText('accounts.accountName'), {
       target: { value: 'Compte joint' },
     })
-    fireEvent.change(screen.getByLabelText('accounts.provider'), { target: { value: 'crédit a' } })
+    fireEvent.change(screen.getByLabelText(/^accounts\.provider/), { target: { value: 'crédit a' } })
     fireEvent.click(screen.getByRole('button', { name: /Crédit Agricole/ }))
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
 
@@ -97,7 +107,7 @@ describe('AccountForm bank field', () => {
     fireEvent.change(screen.getByLabelText('accounts.accountName'), {
       target: { value: 'Livret' },
     })
-    fireEvent.change(screen.getByLabelText('accounts.provider'), {
+    fireEvent.change(screen.getByLabelText(/^accounts\.provider/), {
       target: { value: 'Ma banque locale' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
@@ -109,12 +119,13 @@ describe('AccountForm bank field', () => {
     })
   })
 
-  it('offers Livret A among the account types', () => {
+  it('offers Livret A among the account types, under the savings books', async () => {
     institutionSearch.current = { data: undefined }
     render(<AccountForm open onOpenChange={vi.fn()} onSubmit={vi.fn()} />)
 
-    const options = getSelectOptions(screen.getByLabelText('accounts.accountType'))
-    expect(options.map(o => o.textContent)).toContain('accountTypes.livretA')
+    const list = await openSelector(typeSelector)
+    const savings = within(list).getByRole('group', { name: 'accounts.filters.SAVINGS' })
+    expect(within(savings).getAllByRole('option').map((o) => o.textContent)).toContain('accountTypes.livretA')
   })
 
   it('submits an account in a Gulf currency (#718)', async () => {
@@ -122,13 +133,14 @@ describe('AccountForm bank field', () => {
     const onSubmit = vi.fn()
     render(<AccountForm open onOpenChange={vi.fn()} onSubmit={onSubmit} />)
 
-    const currency = screen.getByLabelText('common.currency')
-    expect(getSelectOptionValues(currency)).toEqual(
-      expect.arrayContaining(['AED', 'SAR', 'QAR', 'KWD', 'BHD', 'OMR']),
-    )
+    const offered = within(await openSelector(currencySelector))
+      .getAllByRole('option')
+      .map((o) => o.textContent?.slice(0, 3))
+    expect(offered).toEqual(expect.arrayContaining(['AED', 'SAR', 'QAR', 'KWD', 'BHD', 'OMR']))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
 
     fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Emirates NBD' } })
-    chooseSelectOption(currency, 'AED')
+    await chooseSelectorOption(currencySelector, /^AED/)
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalled())
@@ -140,7 +152,7 @@ describe('AccountForm bank field', () => {
     const onSubmit = vi.fn()
     render(<AccountForm open onOpenChange={vi.fn()} onSubmit={onSubmit} />)
 
-    chooseSelectOption(screen.getByLabelText('accounts.accountType'), 'CREDIT_CARD')
+    await chooseType('CREDIT_CARD')
     fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Card' } })
     fireEvent.change(screen.getByLabelText('accounts.currentDebt'), { target: { value: '800' } })
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
@@ -157,10 +169,10 @@ describe('AccountForm bank field', () => {
       const onSubmit = vi.fn()
       render(<AccountForm open onOpenChange={vi.fn()} onSubmit={onSubmit} defaultValues={{ isManual: true }} />)
 
-      chooseSelectOption(screen.getByLabelText('accounts.accountType'), 'ASSURANCE_VIE')
+      await chooseType('ASSURANCE_VIE')
       fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Contrat Avenir' } })
 
-      const providerInput = screen.getByLabelText('accounts.provider')
+      const providerInput = screen.getByLabelText(/^accounts\.provider/)
       expect(providerInput).toHaveAttribute('placeholder', 'accounts.insurerPlaceholder')
       fireEvent.focus(providerInput)
       expect(screen.getByRole('list').querySelector('img')).not.toBeInTheDocument()
@@ -261,7 +273,7 @@ describe('AccountForm bank field', () => {
     )
 
     fireEvent.click(screen.getByLabelText('accounts.manual'))
-    chooseSelectOption(screen.getByLabelText('accounts.accountType'), 'PEA')
+    await chooseType('PEA')
 
     expect(screen.queryByLabelText('accounts.manual')).not.toBeInTheDocument()
     expect(screen.queryByText('accounts.takeOverHint')).not.toBeInTheDocument()
@@ -329,7 +341,7 @@ describe('AccountForm bank field', () => {
       // Even if Manual was ticked before switching away from a cash-ledger type, switching to a
       // manual-only type hides the toggle and must submit isManual=false.
       fireEvent.click(screen.getByLabelText('accounts.manual'))
-      chooseSelectOption(screen.getByLabelText('accounts.accountType'), targetType)
+      await chooseType(targetType)
 
       expect(screen.queryByLabelText('accounts.manual')).not.toBeInTheDocument()
       expect(screen.queryByText('accounts.takeOverHint')).not.toBeInTheDocument()
@@ -403,7 +415,7 @@ describe('AccountForm bank field', () => {
     expect((screen.getByLabelText('accounts.accountName') as HTMLInputElement).value).toBe('PEA Updated')
   })
 
-  it('shows a validation error alert when balance is negative instead of silently blocking submit', async () => {
+  it('says on the balance field that a negative balance is refused, instead of silently blocking submit', async () => {
     institutionSearch.current = { data: undefined }
     const onSubmit = vi.fn()
     render(<AccountForm open onOpenChange={vi.fn()} onSubmit={onSubmit} />)
@@ -412,8 +424,82 @@ describe('AccountForm bank field', () => {
     fireEvent.change(screen.getByLabelText('accounts.balance'), { target: { value: '-150,50' } })
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
 
-    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument())
+    expect(await screen.findByText('accounts.form.amountInvalid')).toBeInTheDocument()
+    expect(screen.getByLabelText('accounts.balance')).toHaveAttribute('aria-invalid', 'true')
     expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('keeps a saved balance masked while amounts are hidden, and saves it as stored', async () => {
+    institutionSearch.current = { data: undefined }
+    useAppStore.setState({ hideAmounts: true })
+    const onSubmit = vi.fn()
+    try {
+      const { container } = render(
+        <AccountForm
+          open
+          onOpenChange={vi.fn()}
+          onSubmit={onSubmit}
+          defaultValues={{ name: 'Livret', type: 'CHECKING', currentBalance: 8642.5, isManual: true }}
+        />,
+      )
+      expect(screen.getByLabelText('accounts.balance')).toHaveValue(AMOUNT_MASK)
+      expect(container.ownerDocument.body.innerHTML).not.toMatch(/8[\s\u00a0\u202f]?642/)
+
+      fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+      await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+      expect(onSubmit.mock.calls[0][0]).toMatchObject({ currentBalance: 8642.5 })
+    } finally {
+      useAppStore.setState({ hideAmounts: false })
+    }
+  })
+
+  it('reads a balance typed with a comma as a number', async () => {
+    institutionSearch.current = { data: undefined }
+    const onSubmit = vi.fn()
+    render(<AccountForm open onOpenChange={vi.fn()} onSubmit={onSubmit} />)
+
+    fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Livret' } })
+    fireEvent.change(screen.getByLabelText('accounts.balance'), { target: { value: '1 250,50' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ currentBalance: 1250.5 })
+  })
+
+  it('asks for a name, and says when it is too long', async () => {
+    institutionSearch.current = { data: undefined }
+    const onSubmit = vi.fn()
+    render(<AccountForm open onOpenChange={vi.fn()} onSubmit={onSubmit} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(await screen.findByText('accounts.form.nameRequired')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'x'.repeat(101) } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(await screen.findByText('accounts.form.nameTooLong')).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('refuses a loan rate above 100 % on its field', async () => {
+    institutionSearch.current = { data: undefined }
+    const onSubmit = vi.fn()
+    render(<AccountForm open onOpenChange={vi.fn()} onSubmit={onSubmit} />)
+
+    await chooseType('LOAN')
+    fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Prêt immo' } })
+    fireEvent.change(screen.getByLabelText(/debt\.interestRate/), { target: { value: '120' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    expect(await screen.findByText('accounts.form.rateInvalid')).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('shows the error the caller passes, in the form that stays open', () => {
+    institutionSearch.current = { data: undefined }
+    render(<AccountForm open onOpenChange={vi.fn()} onSubmit={vi.fn()} error="Refusé par le serveur" />)
+
+    expect(screen.getByText('Refusé par le serveur').closest('[role="alert"]')).toBeInTheDocument()
+    expect(screen.getByLabelText('accounts.accountName')).toBeInTheDocument()
   })
 
   it('submits boolean isManual=true for LOAN and REAL_ESTATE accounts without mutating the checkbox on type switch back', async () => {
@@ -422,7 +508,7 @@ describe('AccountForm bank field', () => {
     render(<AccountForm open onOpenChange={vi.fn()} onSubmit={onSubmit} />)
 
     fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Appartement' } })
-    chooseSelectOption(screen.getByLabelText('accounts.accountType'), 'REAL_ESTATE')
+    await chooseType('REAL_ESTATE')
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
@@ -430,7 +516,7 @@ describe('AccountForm bank field', () => {
     expect(typeof onSubmit.mock.calls[0][0].isManual).toBe('boolean')
 
     // Switching back to CHECKING keeps the unchecked manual toggle intact.
-    chooseSelectOption(screen.getByLabelText('accounts.accountType'), 'CHECKING')
+    await chooseType('CHECKING')
     expect(screen.getByLabelText('accounts.manual')).not.toBeChecked()
   })
 })

@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type HTMLAttributes } from 'react'
+import type { TablePlugin } from '@astryxdesign/core/Table'
 import { getLocale } from '@/lib/utils'
 
 export type SortDirection = 'asc' | 'desc'
@@ -90,4 +91,23 @@ export function useTableSort<T, K extends string>(
     )
 
   return { rows: sorted, sort, toggle }
+}
+
+/**
+ * Sets `aria-sort` on the header cell of every column named in `keys`: the direction on the one in
+ * use, `none` on the others, so a screen reader hears which columns sort before the first press.
+ */
+export function useAriaSort<T extends Record<string, unknown>, K extends string>(
+  sort: SortState<K>,
+  keys: readonly K[],
+): TablePlugin<T> {
+  return useMemo(() => ({
+    transformHeaderCell: (props, column) => {
+      if (!(keys as readonly string[]).includes(column.key)) return props
+      const value: HTMLAttributes<HTMLTableCellElement>['aria-sort'] = column.key !== sort.key
+        ? 'none'
+        : sort.direction === 'asc' ? 'ascending' : 'descending'
+      return { ...props, htmlProps: { ...props.htmlProps, 'aria-sort': value } }
+    },
+  }), [sort, keys])
 }

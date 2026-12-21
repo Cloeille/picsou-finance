@@ -1,4 +1,5 @@
 import * as React from "react"
+import { TextInput, type TextInputProps } from "@astryxdesign/core/TextInput"
 
 import { Input } from "@/components/ui/input"
 
@@ -51,4 +52,27 @@ function NumericInput({
   )
 }
 
-export { NumericInput }
+/**
+ * The same tolerant number entry as an Astryx field, for the redesigned dialogs: a label, an
+ * optional hint and its error under it. The value stays the typed text, parsed by `parseAmount` on
+ * save, so "12,5", "12.5" and "1 234,50" all read as the member meant. Astryx's NumberInput was
+ * passed over: it shows `String(value)` at rest ("12.5" in French) and writes a small crypto
+ * price as "1e-7", which it then cannot read back.
+ */
+function NumericField({
+  onChange,
+  inputMode = "decimal",
+  ...props
+}: Omit<TextInputProps, "onChange" | "type"> & { onChange: (value: string) => void }) {
+  return (
+    <TextInput
+      {...props}
+      type="text"
+      inputMode={inputMode}
+      autoComplete={props.autoComplete ?? "off"}
+      onChange={(value) => onChange(sanitizeNumeric(value))}
+    />
+  )
+}
+
+export { NumericInput, NumericField }

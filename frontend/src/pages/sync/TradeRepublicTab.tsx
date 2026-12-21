@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent } from '@/components/ui/card'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Text } from '@astryxdesign/core/Text'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { UploadSimple } from '@phosphor-icons/react'
 import {
@@ -16,7 +16,7 @@ import { useConnectorError } from '@/features/sync/use-connector-error'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { formatTrAuthError, trErrorMessage } from '@/lib/errors'
 import { ConnectorErrorCard } from '@/components/sync/ConnectorDiagnostic'
-import { ConnectorSessionActions } from '@/components/sync/ConnectorControls'
+import { ConnectorNote, ConnectorSessionActions, ConnectorStatus } from '@/components/sync/ConnectorControls'
 import { TradeRepublicLogin } from '@/components/sync/TradeRepublicLogin'
 
 export function TradeRepublicTab() {
@@ -81,39 +81,17 @@ export function TradeRepublicTab() {
   }
 
   if (statusLoading) {
-    return <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+    return <Text type="supporting" color="secondary">{t('common.loading')}</Text>
   }
 
   return (
-    <div className="space-y-6">
-      {/* Session status card */}
-      <Card size="sm">
-        <CardContent>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              {isConnected ? (
-                <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                  {t('sync.tr.sessionActive')}
-                </Badge>
-              ) : (
-                <Badge variant="outline">
-                  {t('sync.tr.noSession')}
-                </Badge>
-              )}
-            </div>
-          </div>
-          {isSyncing && (
-            <p className="mt-2 text-sm text-muted-foreground">
-              {syncStatus === 'QUEUED' ? t('sync.tr.queued') : t('sync.tr.syncing')}
-            </p>
-          )}
-          {syncStatus === 'SUCCESS' && sessionStatus?.lastSyncCompletedAt && (
-            <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
-              {t('sync.tr.syncSuccess')}
-            </p>
-          )}
-        </CardContent>
-      </Card>
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus connected={isConnected} activeLabel={t('sync.tr.sessionActive')}>
+        {isSyncing && <ConnectorNote>{syncStatus === 'QUEUED' ? t('sync.tr.queued') : t('sync.tr.syncing')}</ConnectorNote>}
+        {syncStatus === 'SUCCESS' && sessionStatus?.lastSyncCompletedAt && (
+          <ConnectorNote tone="success">{t('sync.tr.syncSuccess')}</ConnectorNote>
+        )}
+      </ConnectorStatus>
 
       {visibleError && (
         <ConnectorErrorCard
@@ -128,10 +106,13 @@ export function TradeRepublicTab() {
           translationPrefix="sync.tr" syncing={requestingSync} disconnecting={logoutMutation.isPending}
           onSync={handleSync} onDisconnect={() => setConfirmingDisconnect(true)}
         >
-          <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={importCsvMutation.isPending}>
-            <UploadSimple />
-            {t('sync.tr.importCsv')}
-          </Button>
+          <Button
+            label={t('sync.tr.importCsv')}
+            icon={<Icon icon={UploadSimple} />}
+            variant="secondary"
+            isLoading={importCsvMutation.isPending}
+            onClick={() => fileInputRef.current?.click()}
+          />
           <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={handleCsvChange} />
         </ConnectorSessionActions>
       )}
@@ -150,7 +131,7 @@ export function TradeRepublicTab() {
       />
 
       {staleAccounts && !visibleError && (
-        <p className="text-sm text-muted-foreground">{t('sync.tr.staleAccounts')}</p>
+        <Text type="supporting" color="secondary">{t('sync.tr.staleAccounts')}</Text>
       )}
 
       {!isConnected && <TradeRepublicLogin variant="page" maskedPhone={sessionStatus?.maskedPhone ?? null} />}

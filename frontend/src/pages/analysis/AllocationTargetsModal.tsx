@@ -1,25 +1,19 @@
-import { useMemo, useRef, useState } from 'react'
-import type { Ref } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Lightbulb } from '@phosphor-icons/react'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { NumericInput } from '@/components/shared/NumericInput'
+import { Button } from '@astryxdesign/core/Button'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { DialogForm, DialogLayout } from '@/components/shared/DialogForm'
+import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { useEssentialExpenseEstimate, useSaveAllocationTargets } from '@/features/analysis/hooks'
 import { useRecurring } from '@/features/budget/hooks'
 import { useMoney } from '@/hooks/use-money'
 import { recurringSummary } from '@/pages/budget/recurring-summary'
 import { formatPercent, parseAmount } from '@/lib/utils'
 import { extractErrorMessage } from '@/lib/errors'
-import { cn } from '@/lib/utils'
 import type { AllocationTargets, AllocationTargetsRequest, WealthTier } from '@/types/api'
 
 /** The four tiers that carry a percentage target; the safety net is an absolute amount. */
@@ -27,19 +21,55 @@ const TARGET_TIERS = ['REAL_ESTATE', 'EQUITY', 'CRYPTO', 'ALTERNATIVE'] as const
 type TargetTier = (typeof TARGET_TIERS)[number]
 const EMPTY_CALENDAR: never[] = []
 const UNUSED_TODAY = new Date(0)
+/** The bounds the API enforces on the safety net, in whole months. */
+const MIN_MONTHS = 1
+const MAX_MONTHS = 24
 
 type ExpenseSuggestion =
   | { source: 'estimate'; amount: number; monthsObserved: number }
   | { source: 'recurring'; amount: number }
 
-/** parseAmount returns NaN for an empty or half-typed field; every arithmetic here wants 0. */
-function num(raw: string): number {
+/**
+ * A tier's share: empty reads as 0, so a member who holds no crypto can leave it blank; anything
+ * else must be a number from 0 to 100. Null marks the field as wrong.
+ */
+function parseShare(raw: string): number | null {
+  if (raw.trim() === '') return 0
   const parsed = parseAmount(raw)
-  return Number.isFinite(parsed) ? parsed : 0
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= 100 ? parsed : null
 }
 
 /**
- * The form body, mounted only while the dialog is open and keyed on the loaded targets.
+ * Whole months only: the API stores them as a small integer and refuses "6,5" outright, so the
+ * form says so under the field rather than after a failed save.
+ */
+function parseMonths(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const months = Number(trimmed)
+  return months >= MIN_MONTHS && months <= MAX_MONTHS ? months : null
+}
+
+/** A percentage as short as it can be: "20 %", or "12,5 %" when the tenths count. */
+function shortPercent(value: number): string {
+  const tenths = Math.round(value * 10) / 10
+  return formatPercent(tenths, { fractionDigits: Number.isInteger(tenths) ? 0 : 1 })
+}
+
+function FormSection({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <Heading level={3}>{title}</Heading>
+        {hint && <Text type="supporting" color="secondary">{hint}</Text>}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/**
+ * The form, mounted only while the dialog is open and keyed on the loaded targets.
  *
  * Every field seeds from props through a lazy `useState` initializer rather than an
  * `useEffect(…, [open])`, which is what the React Compiler's `set-state-in-effect` rule requires
@@ -49,14 +79,14 @@ function TargetsForm({
   targets,
   saving,
   error,
-  expensesInputRef,
+  focusExpenses,
   onSubmit,
   onClose,
 }: {
   targets: AllocationTargets
   saving: boolean
   error: string | null
-  expensesInputRef?: Ref<HTMLInputElement>
+  focusExpenses: boolean
   onSubmit: (body: AllocationTargetsRequest) => void
   onClose: () => void
 }) {
@@ -64,6 +94,7 @@ function TargetsForm({
   const money = useMoney()
   const estimate = useEssentialExpenseEstimate(true)
   const recurring = useRecurring()
+  const euros = (value: number) => money.amount(value, undefined, { maximumFractionDigits: 0 })
 
   const hasSavedExpenses = targets.monthlyEssentialExpenses != null
   const estimatePending = Boolean(estimate.isPending || estimate.isLoading)
@@ -108,166 +139,152 @@ function TargetsForm({
           ? String(suggestion.amount)
           : ''
   const [months, setMonths] = useState(() => String(targets.safetyNetMonths))
-  const [pcts, setPcts] = useState<Record<TargetTier, string>>(() => ({
+  const [shares, setShares] = useState<Record<TargetTier, string>>(() => ({
     REAL_ESTATE: String(targets.realEstatePct),
     EQUITY: String(targets.equityPct),
     CRYPTO: String(targets.cryptoPct),
     ALTERNATIVE: String(targets.alternativePct),
   }))
 
-  const sum = useMemo(
-    () => TARGET_TIERS.reduce((acc, tier) => acc + num(pcts[tier]), 0),
-    [pcts],
-  )
-  const tiersValid = useMemo(
-    () =>
-      TARGET_TIERS.every((tier) => {
-        const raw = pcts[tier].trim()
-        if (raw === '') return true
-        const parsed = parseAmount(raw)
-        return Number.isFinite(parsed) && parsed >= 0 && parsed <= 100
-      }),
-    [pcts],
-  )
-  const balanced = tiersValid && Math.abs(sum - 100) < 0.005
-
   // An empty field means "I do not know", which the backend stores as null and the score reads
-  // as "unrated". Non-empty values must be finite and >= 0 (matching the backend constraint).
-  const rawParsedExpenses = expenses.trim() === '' ? null : parseAmount(expenses)
-  const expensesValid =
-    rawParsedExpenses === null || (Number.isFinite(rawParsedExpenses) && rawParsedExpenses >= 0)
-  const parsedExpenses = expensesValid ? rawParsedExpenses : null
-  const parsedMonths = num(months)
-  const monthsValid = Number.isFinite(parsedMonths) && parsedMonths >= 1 && parsedMonths <= 24
+  // as "unrated". A typed value must be a finite amount of 0 or more (the backend's constraint).
+  const rawExpenses = expenses.trim() === '' ? null : parseAmount(expenses)
+  const expensesValid = rawExpenses === null || (Number.isFinite(rawExpenses) && rawExpenses >= 0)
+  const parsedExpenses = expensesValid ? rawExpenses : null
+  const parsedMonths = parseMonths(months)
+
+  const parsedShares = TARGET_TIERS.map((tier) => parseShare(shares[tier]))
+  const sharesValid = parsedShares.every((share) => share !== null)
+  const sum = parsedShares.reduce<number>((acc, share) => acc + (share ?? 0), 0)
+  // Under half a hundredth from 100 is 100: "33,33 + 33,33 + 33,34" must not read as a gap.
+  const gap = Math.round((100 - sum) * 100) / 100
+  const balanced = sharesValid && gap === 0
 
   const matchesSuggestion =
-    suggestion !== null &&
-    parsedExpenses !== null &&
-    Math.round(parsedExpenses) === suggestion.amount
+    suggestion !== null && parsedExpenses !== null && Math.round(parsedExpenses) === suggestion.amount
   const showSuggestion = suggestion !== null && !matchesSuggestion
+  const total = formatPercent(100, { fractionDigits: 0 })
 
   function submit() {
+    // Save stays pressable: every field already says under it what is wrong, and the total
+    // what is missing, so a press that cannot save does nothing more.
+    if (parsedMonths === null || !balanced || !expensesValid) return
+    const [realEstatePct, equityPct, cryptoPct, alternativePct] = parsedShares as number[]
     onSubmit({
       monthlyEssentialExpenses: parsedExpenses,
       safetyNetMonths: parsedMonths,
-      realEstatePct: num(pcts.REAL_ESTATE),
-      equityPct: num(pcts.EQUITY),
-      cryptoPct: num(pcts.CRYPTO),
-      alternativePct: num(pcts.ALTERNATIVE),
+      realEstatePct,
+      equityPct,
+      cryptoPct,
+      alternativePct,
     })
   }
 
   return (
-    <>
-      <div className="space-y-6">
-        <div className="space-y-2">
-          <Label htmlFor="essential-expenses">{t('analysis.targets.expenses')}</Label>
-          <NumericInput
-            ref={expensesInputRef}
-            id="essential-expenses"
+    <DialogForm
+      // No subtitle: the two section titles already say what the dialog sets, and without it
+      // the form fits a laptop screen with no scrolling.
+      title={t('analysis.targets.title')}
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel={t('common.save')}
+      submitting={saving}
+      error={error}
+    >
+      <FormSection title={t('analysis.tiers.SAFETY_NET')}>
+        <div className="flex flex-col gap-2">
+          <PrivateAmountField
+            label={t('analysis.targets.expenses')}
+            description={t('analysis.targets.expensesHint')}
             value={expenses}
-            placeholder={t('analysis.targets.expensesPlaceholder')}
-            onChange={(e) => setExpensesDraft(e.target.value)}
+            onChange={setExpensesDraft}
+            // From the scenario that needs the expenses, the member lands where they type them.
+            hasAutoFocus={focusExpenses}
+            status={expensesValid ? undefined : { type: 'error', message: t('analysis.targets.expensesInvalid') }}
+            width="100%"
           />
           {prefilled && suggestion !== null && (
-            <p className="text-sm text-muted-foreground">
+            <Text type="supporting" color="secondary">
               {suggestion.source === 'estimate'
                 ? t('analysis.targets.estimatePrefillHint', { count: suggestion.monthsObserved })
                 : t('analysis.targets.recurringPrefillHint')}
-            </p>
+            </Text>
           )}
           {showSuggestion && suggestion !== null && (
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted-foreground">
-              <span className="flex min-w-0 items-start gap-1.5">
-                <Lightbulb className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                <span>
-                  {suggestion.source === 'estimate' ? (
-                    <>
-                      {t('analysis.targets.suggestion')}{' '}
-                      <span className="font-medium text-foreground tabular-nums">
-                        {money.amount(suggestion.amount, undefined, { maximumFractionDigits: 0 })}
-                      </span>{' '}
-                      {t('analysis.targets.suggestionBasis', { count: suggestion.monthsObserved })}
-                    </>
-                  ) : (
-                    <>
-                      {t('analysis.targets.recurringSuggestion')}{' '}
-                      <span className="font-medium text-foreground tabular-nums">
-                        {money.amount(suggestion.amount, undefined, { maximumFractionDigits: 0 })}
-                      </span>
-                    </>
-                  )}
-                </span>
-              </span>
-              <button
-                type="button"
-                className="ml-auto shrink-0 cursor-pointer rounded-xs font-medium text-primary underline-offset-4 hover:underline"
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+              <Text type="supporting" color="secondary">
+                {suggestion.source === 'estimate' ? (
+                  <>
+                    {t('analysis.targets.suggestion')}{' '}
+                    <Text type="supporting" weight="medium">{euros(suggestion.amount)}</Text>{' '}
+                    {t('analysis.targets.suggestionBasis', { count: suggestion.monthsObserved })}
+                  </>
+                ) : (
+                  <>
+                    {t('analysis.targets.recurringSuggestion')}{' '}
+                    <Text type="supporting" weight="medium">{euros(suggestion.amount)}</Text>
+                  </>
+                )}
+              </Text>
+              <Button
+                label={t('analysis.targets.useSuggestion')}
+                variant="secondary"
+                size="sm"
                 onClick={() => setExpensesDraft(String(suggestion.amount))}
-              >
-                {t('analysis.targets.useSuggestion')}
-              </button>
-            </div>
-          )}
-          <p className="text-sm text-muted-foreground">{t('analysis.targets.expensesHint')}</p>
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="safety-net-months">{t('analysis.targets.months')}</Label>
-          <NumericInput
-            id="safety-net-months"
-            value={months}
-            onChange={(e) => setMonths(e.target.value)}
-          />
-        </div>
-
-        <div className="space-y-3">
-          <div className="flex items-baseline justify-between gap-3">
-            <Label>{t('analysis.targets.allocation')}</Label>
-            <span
-              className={cn(
-                'text-sm',
-                balanced ? 'text-muted-foreground' : 'text-destructive',
-              )}
-            >
-              {t('analysis.targets.sum', {
-                value: formatPercent(sum),
-                max: formatPercent(100, { fractionDigits: 0 }),
-              })}
-            </span>
-          </div>
-          {TARGET_TIERS.map((tier) => (
-            <div key={tier} className="flex items-center gap-3">
-              <Label htmlFor={`pct-${tier}`} className="w-40 shrink-0 font-normal">
-                {t(`analysis.tiers.${tier satisfies WealthTier}`)}
-              </Label>
-              <NumericInput
-                id={`pct-${tier}`}
-                value={pcts[tier]}
-                onChange={(e) => setPcts({ ...pcts, [tier]: e.target.value })}
+                className="picsou-touch-hit"
               />
             </div>
-          ))}
-          {!balanced && (
-            <p role="alert" className="text-sm text-destructive">{t('analysis.targets.allocationHint')}</p>
           )}
         </div>
-      </div>
+        <NumericField
+          label={t('analysis.targets.months')}
+          description={t('analysis.targets.monthsHint')}
+          value={months}
+          onChange={setMonths}
+          inputMode="numeric"
+          status={parsedMonths === null ? { type: 'error', message: t('analysis.targets.monthsInvalid') } : undefined}
+          width="100%"
+        />
+        {/* What the two fields make together, so the member sees the amount they are setting. */}
+        {parsedMonths !== null && expensesValid && (
+          <Text>
+            {parsedExpenses !== null && parsedExpenses > 0
+              ? t('analysis.targets.safetyNetTarget', { amount: euros(parsedExpenses * parsedMonths) })
+              : t('analysis.targets.safetyNetNoTarget')}
+          </Text>
+        )}
+      </FormSection>
 
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-
-      <DialogFooter>
-        <Button variant="outline" onClick={onClose}>
-          {t('common.cancel')}
-        </Button>
-        <Button onClick={submit} disabled={!balanced || !expensesValid || !monthsValid || saving}>
-          {t('common.save')}
-        </Button>
-      </DialogFooter>
-    </>
+      <FormSection title={t('analysis.targets.allocation')} hint={t('analysis.targets.allocationHint')}>
+        <div className="grid items-start gap-3 sm:grid-cols-2">
+          {TARGET_TIERS.map((tier, index) => (
+            <NumericField
+              key={tier}
+              label={t('analysis.targets.tierField', { label: t(`analysis.tiers.${tier satisfies WealthTier}`) })}
+              value={shares[tier]}
+              onChange={(value) => setShares((current) => ({ ...current, [tier]: value }))}
+              status={parsedShares[index] === null ? { type: 'error', message: t('analysis.targets.tierInvalid') } : undefined}
+              width="100%"
+            />
+          ))}
+        </div>
+        {/* Read out as it changes, politely: the member is still typing. Only a total over 100
+            is an overrun, the one case the destructive colour is for. */}
+        {sharesValid && (
+          <Text
+            role="status"
+            color={gap < 0 ? 'inherit' : gap > 0 ? 'primary' : 'secondary'}
+            className={gap < 0 ? 'text-destructive' : undefined}
+          >
+            {gap === 0
+              ? t('analysis.targets.sumOk', { total })
+              : gap > 0
+                ? t('analysis.targets.sumMissing', { value: shortPercent(gap), total })
+                : t('analysis.targets.sumOver', { value: shortPercent(-gap), total })}
+          </Text>
+        )}
+      </FormSection>
+    </DialogForm>
   )
 }
 
@@ -289,39 +306,33 @@ export function AllocationTargetsModal({
   // changes the remount key, the form unmounts, and TanStack Query then drops the callbacks
   // passed to mutate(). Owning the mutation here keeps a listener alive to close the dialog.
   const save = useSaveAllocationTargets()
-  const expensesInputRef = useRef<HTMLInputElement>(null)
-  const handleOpenChange = (next: boolean) => {
-    if (!next) save.reset?.()
-    onOpenChange(next)
+  const close = () => {
+    save.reset?.()
+    onOpenChange(false)
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent
-        className="sm:max-w-lg"
-        onOpenAutoFocus={(event) => {
-          if (initialFocus === 'expenses' && expensesInputRef.current) {
-            event.preventDefault()
-            expensesInputRef.current.focus()
-          }
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>{t('analysis.targets.title')}</DialogTitle>
-          <DialogDescription>{t('analysis.targets.description')}</DialogDescription>
-        </DialogHeader>
-        {open && targets && (
-          <TargetsForm
-            key={JSON.stringify(targets)}
-            targets={targets}
-            saving={save.isPending}
-            error={save.error ? extractErrorMessage(save.error, t('common.error')) : null}
-            expensesInputRef={expensesInputRef}
-            onSubmit={(body) => save.mutate(body, { onSuccess: () => handleOpenChange(false) })}
-            onClose={() => handleOpenChange(false)}
-          />
-        )}
-      </DialogContent>
+    <Dialog isOpen={open} onOpenChange={(next) => { if (!next) close() }} width={520} padding={6} purpose="form">
+      {open && targets ? (
+        <TargetsForm
+          key={JSON.stringify(targets)}
+          targets={targets}
+          saving={save.isPending}
+          error={save.error ? extractErrorMessage(save.error, t('common.error')) : null}
+          focusExpenses={initialFocus === 'expenses'}
+          onSubmit={(body) => save.mutate(body, { onSuccess: close })}
+          onClose={close}
+        />
+      ) : open ? (
+        // The page only offers the dialog once the targets are loaded; a refetch in between
+        // still gets a frame rather than an empty box.
+        <DialogLayout title={t('analysis.targets.title')} onClose={close}>
+          <div className="flex flex-col gap-5" aria-busy>
+            <Skeleton height={56} />
+            <Skeleton height={56} />
+          </div>
+        </DialogLayout>
+      ) : null}
     </Dialog>
   )
 }

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import {
   ALL_SCOPES,
@@ -72,38 +73,16 @@ describe('scopeI18nKey', () => {
 
 describe('scope vocabulary', () => {
   // Guard: the UI must offer exactly the scopes the backend honours. If either side
-  // drifts, key creation would 400 on an unknown scope — this fails loud instead.
-  it('mirrors the backend allowlist exactly (com.picsou.mcp.Scopes.ALL)', () => {
-    expect([...ALL_SCOPES].sort()).toEqual(
-      [
-        'accounts:read',
-        'transactions:read',
-        'goals:read',
-        'dashboard:read',
-        'prices:read',
-        'family:read',
-        'sync:read',
-        'analysis:read',
-        'budget:categories-read',
-        'budget:rules-read',
-        'budget:transactions-read',
-        'budget:recurring-read',
-        'budget:envelopes-read',
-        'budget:dashboard-read',
-        'oauth2:discover',
-        'oauth2:session-status',
-        'accounts:write',
-        'transactions:write',
-        'goals:write',
-        'sync:trigger',
-        'budget:categories-write',
-        'budget:rules-write',
-        'budget:transactions-write',
-        'budget:recurring-write',
-        'budget:envelopes-write',
-        'budget:ai-write',
-      ].sort(),
-    )
+  // drifts, key creation would 400 on an unknown scope, or a backend scope would be
+  // unreachable from the UI. This reads the Rust allowlist itself, so it fails loud.
+  it('mirrors the backend allowlist exactly (backend-rs/src/identity/scopes.rs, ALL)', () => {
+    const source = readFileSync(`${process.cwd()}/../backend-rs/src/identity/scopes.rs`, 'utf8')
+    const block = /pub const ALL: &\[&str\] = &\[([\s\S]*?)\];/.exec(source)
+    expect(block, 'the `pub const ALL` allowlist in scopes.rs').not.toBeNull()
+    const backendScopes = [...block![1].matchAll(/"([^"]+)"/g)].map((m) => m[1])
+
+    expect(backendScopes.length).toBeGreaterThan(0)
+    expect([...ALL_SCOPES].sort()).toEqual([...backendScopes].sort())
   })
 
   // Locale parity is checked elsewhere, so English having the entry covers every locale.

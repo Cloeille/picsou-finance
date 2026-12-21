@@ -1,6 +1,6 @@
 # Feature: La Banque Postale sync (sidecar, replaces Enable Banking)
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-19 (empty savings synthesis page)
 > Status: 🟢 **Live-validated by the author on a test stack; the maintainer's
 > live run is still pending.** In November 2026 the bank moved its login to a
 > new app that shows the strong-authentication screens in place; see
@@ -104,11 +104,21 @@ refuses the whole sync as a format change instead of being listed — nothing is
 partially imported. (When provisional kinds are introduced for LBP, they will
 be listed here like the BPCE parser does.)
 
-No real empty state has ever been observed: a synthesis page with an account-list
-container but zero cards only parses as `[]` together with an explicit
-"Aucun compte"-style message; without one it fails closed, so a customer holding
-only a current account may see the sync refused until such a marker is captured
-live.
+An imported account a complete snapshot no longer lists is closed at zero, not
+soft-deleted, so it can come back. It is found by its `lbp_` external id, since the
+member can edit the provider; one converted to a manual account is left alone while the bank no
+longer lists it. An account the bank still lists is synced again and stops being manual.
+
+An observed savings synthesis page for a customer with no savings products has
+no account cards and no explicit "Aucun compte" message. It is accepted as empty
+only when both its title (`Vos comptes épargne`) and heading (`Mes comptes et
+contrats : Épargne`) identify that page, and the page ends with its document
+closing markup (`</body>` or `</html>`). Markers inside comments, scripts or
+styles do not count, and truncated pages, pages with unparsed account markers or
+an unavailability message fail closed, like other cardless pages. HTTP failures
+while fetching the synthesis pages are reported as `UPSTREAM_UNAVAILABLE`; an
+unrecognised HTTP 200 page remains `UPSTREAM_FORMAT_CHANGED`. The sidecar logs
+only the synthesis path and HTTP status on a parse failure, never the page content.
 
 ### Login (built from two live captures)
 

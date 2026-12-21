@@ -1,68 +1,120 @@
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act } from 'react'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { ManageTab } from './ManageTab'
-import { chooseSelectOption } from '@/test/radix-select'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
+import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
 import type { BudgetSettings, CategorizationRule, Category } from '@/types/api'
+import { ManageTab } from './ManageTab'
 
 const mocks = vi.hoisted(() => ({
-  createRuleMutate: vi.fn(),
-  updateRuleMutate: vi.fn(),
-  deleteRuleMutateAsync: vi.fn(),
-  archiveCategoryMutate: vi.fn(),
+  updateSettings: { mutate: vi.fn(), isPending: false },
+  createRule: { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false, error: null as unknown },
+  updateRule: { mutate: vi.fn(), isPending: false, error: null as unknown },
+  deleteRule: { mutateAsync: vi.fn(), isPending: false },
+  createCategory: { mutate: vi.fn(), isPending: false, error: null as unknown },
+  updateCategory: { mutate: vi.fn(), isPending: false, error: null as unknown },
+  archive: { mutateAsync: vi.fn(), isPending: false },
+  unarchive: { mutateAsync: vi.fn(), isPending: false },
+  toast: { success: vi.fn(), error: vi.fn() },
 }))
 
 const state = vi.hoisted(() => ({
   rules: [] as CategorizationRule[],
   categories: [] as Category[],
   settings: undefined as BudgetSettings | undefined,
+  settingsLoading: false,
 }))
 
+// Each key shows what it was given, so a test reads which names and counts reached the sentence.
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, params?: Record<string, unknown>) =>
-      params && 'name' in params ? `${key}:${String(params.name)}` : key,
+    t: (key: string, opts?: Record<string, unknown>) =>
+      opts ? `${key}(${Object.values(opts).map(String).join('|')})` : key,
+    i18n: { resolvedLanguage: 'fr', language: 'fr' },
   }),
 }))
-
+vi.mock('sonner', () => ({ toast: mocks.toast }))
 vi.mock('@/features/budget/hooks', () => ({
-  useBudgetSettings: () => ({ data: state.settings, isLoading: false, isError: false, refetch: vi.fn() }),
-  useUpdateBudgetSettings: () => ({ mutate: vi.fn(), isPending: false }),
+  useBudgetSettings: () => ({ data: state.settings, isLoading: state.settingsLoading, isError: false, refetch: vi.fn() }),
+  useUpdateBudgetSettings: () => mocks.updateSettings,
   useCategories: () => ({ data: state.categories, isLoading: false, isError: false, refetch: vi.fn() }),
-  useCreateCategory: () => ({ mutate: vi.fn(), isPending: false }),
-  useUpdateCategory: () => ({ mutate: vi.fn(), isPending: false }),
-  useArchiveCategory: () => ({ mutate: mocks.archiveCategoryMutate, isPending: false }),
-  useUnarchiveCategory: () => ({ mutate: vi.fn(), isPending: false }),
+  useCreateCategory: () => mocks.createCategory,
+  useUpdateCategory: () => mocks.updateCategory,
+  useArchiveCategory: () => mocks.archive,
+  useUnarchiveCategory: () => mocks.unarchive,
   useRules: () => ({ data: state.rules, isLoading: false, isError: false, refetch: vi.fn() }),
-  useCreateRule: () => ({ mutate: mocks.createRuleMutate, isPending: false }),
-  useUpdateRule: () => ({ mutate: mocks.updateRuleMutate, isPending: false }),
-  useDeleteRule: () => ({ mutateAsync: mocks.deleteRuleMutateAsync, isPending: false }),
+  useCreateRule: () => mocks.createRule,
+  useUpdateRule: () => mocks.updateRule,
+  useDeleteRule: () => mocks.deleteRule,
 }))
 
-const GROCERIES: Category = {
-  id: 2, name: 'Groceries', kind: 'EXPENSE', color: '#22c55e', icon: null,
-  isDefault: true, archived: false, sortOrder: 1, parentId: null,
-}
+const category = (over: Partial<Category> & Pick<Category, 'id' | 'name'>): Category => ({
+  kind: 'EXPENSE', color: '#22c55e', icon: null, isDefault: true, archived: false, sortOrder: over.id, parentId: null, ...over,
+})
 
-const TRANSPORT: Category = {
-  id: 4, name: 'Transport', kind: 'EXPENSE', color: '#3b82f6', icon: null,
-  isDefault: true, archived: false, sortOrder: 2, parentId: null,
-}
+const GROCERIES = category({ id: 2, name: 'Groceries' })
+const BAKERY = category({ id: 3, name: 'Bakery', parentId: 2 })
+const TRANSPORT = category({ id: 4, name: 'Transport', sortOrder: 1 })
+const SALARY = category({ id: 6, name: 'Salary', kind: 'INCOME' })
+const OLD_HOBBY = category({ id: 9, name: 'Old hobby', archived: true })
 
 const SAMPLE_RULE: CategorizationRule = {
-  id: 17,
-  matchType: 'COUNTERPARTY',
-  pattern: 'ACME MARKET',
-  categoryId: 2,
-  categoryName: 'Groceries',
-  priority: 3,
-  source: 'USER',
+  id: 17, matchType: 'COUNTERPARTY', pattern: 'ACME MARKET', categoryId: 2, categoryName: 'Groceries', priority: 3, source: 'USER',
 }
 
-function renderTab(initialEntry = '/budget/settings') {
+const SETTINGS: BudgetSettings = {
+  cycleStartDay: 5,
+  logoFetchEnabled: false,
+  aiAvailable: true,
+  aiMode: 'AUTO_HIGH_CONFIDENCE',
+  aiConfidenceThreshold: 80,
+  currentCycleStart: '2026-12-05',
+  currentCycleEnd: '2027-01-04',
+}
+
+beforeAll(() => {
+  // jsdom has no matchMedia, which Astryx asks to choose between a menu and a bottom sheet.
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      matches: false, media: query, onchange: null,
+      addEventListener: () => {}, removeEventListener: () => {},
+      addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+    }),
+  })
+  // The kind's SegmentedControl measures its items to place the selection.
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+})
+
+beforeEach(() => {
+  useAuthStore.setState({ user: { username: 'sam', role: 'MEMBER', memberId: 2, displayName: 'Sam' }, isAuthenticated: true })
+  useAppStore.setState({ desktopMode: false, advancedMode: false, dateFormat: 'iso' })
+  state.rules = [SAMPLE_RULE]
+  state.categories = [GROCERIES, BAKERY, TRANSPORT, SALARY]
+  state.settings = SETTINGS
+  state.settingsLoading = false
+  mocks.updateSettings = { mutate: vi.fn(), isPending: false }
+  mocks.createRule = { mutate: vi.fn(), mutateAsync: vi.fn().mockResolvedValue(undefined), isPending: false, error: null }
+  mocks.updateRule = { mutate: vi.fn(), isPending: false, error: null }
+  mocks.deleteRule = { mutateAsync: vi.fn().mockResolvedValue(undefined), isPending: false }
+  mocks.createCategory = { mutate: vi.fn(), isPending: false, error: null }
+  mocks.updateCategory = { mutate: vi.fn(), isPending: false, error: null }
+  mocks.archive = { mutateAsync: vi.fn().mockResolvedValue(undefined), isPending: false }
+  mocks.unarchive = { mutateAsync: vi.fn().mockResolvedValue(undefined), isPending: false }
+  mocks.toast.success.mockReset()
+  mocks.toast.error.mockReset()
+  Element.prototype.scrollIntoView = vi.fn()
+})
+
+function renderTab(initialEntry = '/settings?tab=budget') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <ManageTab />
@@ -70,211 +122,272 @@ function renderTab(initialEntry = '/budget/settings') {
   )
 }
 
-describe('ManageTab — categorization rules', () => {
-  beforeEach(() => {
-    useAuthStore.setState({
-      user: { username: 'sam', role: 'MEMBER', memberId: 2, displayName: 'Sam' },
-      isAuthenticated: true,
-    })
-    useAppStore.setState({ desktopMode: false, advancedMode: false })
-    state.categories = [GROCERIES, TRANSPORT]
-    state.rules = [SAMPLE_RULE]
-    mocks.createRuleMutate.mockReset()
-    mocks.updateRuleMutate.mockReset()
-    mocks.deleteRuleMutateAsync.mockReset().mockResolvedValue(undefined)
-    mocks.archiveCategoryMutate.mockReset()
-    Element.prototype.scrollIntoView = vi.fn()
+async function chooseAction(name: string, action: string) {
+  const trigger = screen.getByRole('button', { name: `common.actionsFor(${name})` })
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
+  fireEvent.click(trigger)
+  fireEvent.click(await screen.findByRole('menuitem', { name: action }))
+}
+
+const submit = (label: string) => fireEvent.click(screen.getByRole('button', { name: label }))
+
+describe('ManageTab, budget preferences', () => {
+  it('names the budget month under way beside the pay day, and saves a new day with the rest kept', async () => {
+    renderTab()
+    expect(screen.getByText('budget.settings.cycleDescription(05-12-2026|04-01-2027)')).toBeInTheDocument()
+
+    await chooseSelectorOption(() => screen.getByRole('combobox', { name: /budget\.settings\.cycleTitle/ }), '25')
+    expect(mocks.updateSettings.mutate).toHaveBeenCalledWith(
+      { cycleStartDay: 25, logoFetchEnabled: false, aiMode: 'AUTO_HIGH_CONFIDENCE', aiConfidenceThreshold: 80 },
+      expect.anything(),
+    )
   })
 
-  function openMenuFor(name: string) {
-    fireEvent.pointerDown(
-      screen.getByRole('button', { name: `common.actionsFor:${name}` }),
-      { button: 0, ctrlKey: false },
-    )
-  }
-
-  it('pre-fills the rule form from the actions menu and saves the edited values with the rule id', () => {
-    mocks.updateRuleMutate.mockImplementation((_args, opts?: { onSuccess?: () => void }) => {
-      opts?.onSuccess?.()
-    })
-
+  it('turns the logos on while keeping the other preferences, the switch described by its hint', () => {
     renderTab()
+    const toggle = screen.getByRole('switch', { name: 'budget.settings.logoTitle' })
+    expect(toggle).not.toBeChecked()
+    expect(toggle).toHaveAccessibleDescription('budget.settings.logoHint')
 
-    openMenuFor('ACME MARKET')
-    fireEvent.click(screen.getByRole('menuitem', { name: 'common.edit' }))
+    fireEvent.click(toggle)
+    expect(mocks.updateSettings.mutate).toHaveBeenCalledWith(
+      { cycleStartDay: 5, logoFetchEnabled: true, aiMode: 'AUTO_HIGH_CONFIDENCE', aiConfidenceThreshold: 80 },
+      expect.anything(),
+    )
+  })
 
-    expect(screen.getByRole('heading', { name: 'budget.rule.edit' })).toBeInTheDocument()
-    const matchTrigger = screen.getByLabelText('budget.rule.matchType')
-    const patternInput = screen.getByLabelText('budget.rule.pattern')
-    const categoryTrigger = screen.getByLabelText('budget.rule.category')
+  // Each save sends every preference: a second one sent before the first lands could undo it.
+  it('holds the controls while a save is under way, and says so when one is refused', () => {
+    mocks.updateSettings.isPending = true
+    const { unmount } = renderTab()
+    const pending = screen.getByRole('switch', { name: 'budget.settings.logoTitle' })
+    // Astryx keeps a held switch focusable, marked rather than disabled.
+    expect(pending).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(pending)
+    expect(mocks.updateSettings.mutate).not.toHaveBeenCalled()
+    unmount()
 
-    expect(matchTrigger).toHaveAttribute('data-value', 'COUNTERPARTY')
-    expect(patternInput).toHaveValue('ACME MARKET')
-    expect(categoryTrigger).toHaveAttribute('data-value', '2')
+    mocks.updateSettings.isPending = false
+    mocks.updateSettings.mutate.mockImplementation((_data, opts?: { onError?: (e: Error) => void }) => opts?.onError?.(new Error('refused')))
+    renderTab()
+    fireEvent.click(screen.getByRole('switch', { name: 'budget.settings.logoTitle' }))
+    expect(mocks.toast.error).toHaveBeenCalledTimes(1)
+  })
 
-    chooseSelectOption(matchTrigger, 'KEYWORD')
-    fireEvent.change(patternInput, { target: { value: '  ALPHA TRANSIT  ' } })
-    chooseSelectOption(categoryTrigger, '4')
+  // A second, per-member AI switch used to have to be turned on before "Automate" offered anything.
+  it('has no AI switch, and explains each AI behaviour in its menu', async () => {
+    renderTab()
+    expect(screen.getAllByRole('switch')).toHaveLength(1)
+    expect(screen.getByText('budget.settings.aiAvailableHint')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    const list = within(await openSelector(() => screen.getByRole('combobox', { name: /budget\.settings\.aiModeLabel/ })))
+    expect(list.getByRole('option', { name: /budget\.settings\.aiModeOption\.SUGGEST/ })).toHaveTextContent('budget.settings.aiModeHint.SUGGEST')
+    expect(list.getByRole('option', { name: /budget\.settings\.aiModeOption\.AUTO_ALL/ })).toHaveTextContent('budget.settings.aiModeHint.AUTO_ALL')
+  })
 
-    expect(mocks.updateRuleMutate).toHaveBeenCalledTimes(1)
-    expect(mocks.updateRuleMutate).toHaveBeenCalledWith(
-      {
-        id: 17,
-        data: {
-          matchType: 'KEYWORD',
-          pattern: 'ALPHA TRANSIT',
-          categoryId: 4,
-        },
-      },
+  it('offers the confidence threshold when the AI applies what it is sure of, and saves it on release', () => {
+    renderTab()
+    const slider = screen.getByRole('slider', { name: /budget\.settings\.aiThresholdLabel/ })
+    expect(slider).toHaveAttribute('aria-valuenow', '80')
+    fireEvent.keyDown(slider, { key: 'ArrowRight' })
+    fireEvent.keyUp(slider, { key: 'ArrowRight' })
+    expect(mocks.updateSettings.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({ aiMode: 'AUTO_HIGH_CONFIDENCE', aiConfidenceThreshold: 85 }),
+      expect.anything(),
+    )
+  })
+
+  it('leaves the threshold out when the AI only suggests', () => {
+    state.settings = { ...SETTINGS, aiMode: 'SUGGEST' }
+    renderTab()
+    expect(screen.queryByRole('slider')).toBeNull()
+  })
+
+  it('points an admin at the AI configuration when no provider is set, and tells a member to ask', () => {
+    useAuthStore.setState({ user: { username: 'alice', role: 'ADMIN', memberId: 1, displayName: 'Alice' }, isAuthenticated: true })
+    state.settings = { ...SETTINGS, aiAvailable: false }
+    const { unmount } = renderTab()
+    expect(screen.getByText('budget.settings.aiMissingAdmin')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'budget.categorize.configureAi' })).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: /budget\.settings\.aiModeLabel/ })).toBeNull()
+    unmount()
+
+    useAuthStore.setState({ user: { username: 'sam', role: 'MEMBER', memberId: 2, displayName: 'Sam' }, isAuthenticated: true })
+    renderTab()
+    expect(screen.getByText('budget.settings.aiMissingMember')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'budget.categorize.configureAi' })).toBeNull()
+  })
+})
+
+describe('ManageTab, categorization rules', () => {
+  it('shows a rule written in capitals as a name, with how it matches and its category', () => {
+    renderTab()
+    expect(screen.getByText('Acme market')).toBeInTheDocument()
+    expect(screen.queryByText('ACME MARKET')).toBeNull()
+    expect(screen.getByText('budget.rule.match.counterparty · Groceries')).toBeInTheDocument()
+    expect(screen.getByText('budget.rule.summary(1)')).toBeInTheDocument()
+  })
+
+  it('names each missing field under it rather than greying out the button', () => {
+    renderTab()
+    fireEvent.click(screen.getByRole('button', { name: 'budget.rule.add' }))
+    submit('budget.rule.confirm')
+    expect(mocks.createRule.mutate).not.toHaveBeenCalled()
+    expect(screen.getByText('budget.rule.patternRequired')).toBeInTheDocument()
+    expect(screen.getByText('budget.rule.categoryRequired')).toBeInTheDocument()
+  })
+
+  it('creates a rule on a keyword, each criterion explained, the multi-word ones left to the review', async () => {
+    renderTab()
+    fireEvent.click(screen.getByRole('button', { name: 'budget.rule.add' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getAllByRole('radio')).toHaveLength(2)
+    expect(dialog.getByText('budget.rule.matchHint.keyword')).toBeInTheDocument()
+
+    fireEvent.change(dialog.getByLabelText(/^budget\.rule\.pattern/), { target: { value: '  Netflix  ' } })
+    fireEvent.click(dialog.getByRole('radio', { name: /budget\.rule\.match\.keyword/ }))
+    await chooseSelectorOption(() => dialog.getByRole('button', { name: /budget\.rule\.category/ }), /^Transport/)
+    submit('budget.rule.confirm')
+    expect(mocks.createRule.mutate).toHaveBeenCalledWith({ matchType: 'KEYWORD', pattern: 'Netflix', categoryId: 4 }, expect.anything())
+  })
+
+  it('edits a rule from its menu, starting from the text as saved', async () => {
+    renderTab()
+    await chooseAction('Acme market', 'common.edit')
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByRole('heading', { name: 'budget.rule.edit' })).toBeInTheDocument()
+    const pattern = dialog.getByLabelText(/^budget\.rule\.pattern/)
+    expect(pattern).toHaveValue('ACME MARKET')
+    expect(dialog.getByRole('radio', { name: /budget\.rule\.match\.counterparty/ })).toBeChecked()
+
+    fireEvent.change(pattern, { target: { value: 'ALPHA TRANSIT' } })
+    await chooseSelectorOption(() => dialog.getByRole('button', { name: /budget\.rule\.category/ }), /^Transport/)
+    submit('common.save')
+    expect(mocks.updateRule.mutate).toHaveBeenCalledWith(
+      { id: 17, data: { matchType: 'COUNTERPARTY', pattern: 'ALPHA TRANSIT', categoryId: 4 } },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     )
-    expect(mocks.createRuleMutate).not.toHaveBeenCalled()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('restores the empty create form after cancelling an edit', () => {
+  it('keeps the criterion of a multi-word rule, and the archived category it files into', async () => {
+    state.categories = [GROCERIES, TRANSPORT, OLD_HOBBY]
+    state.rules = [{ ...SAMPLE_RULE, id: 42, matchType: 'KEYWORDS_ALL', pattern: 'METRO PASS', categoryId: 9, categoryName: 'Old hobby', source: 'AUTO' }]
     renderTab()
-
-    openMenuFor('ACME MARKET')
-    fireEvent.click(screen.getByRole('menuitem', { name: 'common.edit' }))
-    expect(screen.getByLabelText('budget.rule.pattern')).toHaveValue('ACME MARKET')
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'budget.rule.add' }))
-
-    expect(screen.getByRole('heading', { name: 'budget.rule.add' })).toBeInTheDocument()
-    expect(screen.getByLabelText('budget.rule.matchType')).toHaveAttribute('data-value', 'COUNTERPARTY')
-    expect(screen.getByLabelText('budget.rule.pattern')).toHaveValue('')
-    expect(screen.getByLabelText('budget.rule.category')).toHaveAttribute('data-value', '')
+    await chooseAction('Metro pass', 'common.edit')
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getAllByRole('radio')).toHaveLength(3)
+    expect(dialog.getByRole('radio', { name: /budget\.rule\.match\.keywords_all/ })).toBeChecked()
+    expect(dialog.getByRole('button', { name: /budget\.rule\.category/ })).toHaveTextContent('Old hobby')
   })
 
-  it('pre-fills and edits multi-word rules created from the review picker', () => {
-    state.rules = [
-      {
-        ...SAMPLE_RULE,
-        id: 42,
-        matchType: 'KEYWORDS_ALL',
-        pattern: 'METRO PASS',
-        categoryId: 4,
-        categoryName: 'Transport',
-        source: 'AUTO',
-      },
-    ]
-
+  it('deletes at once and offers to undo, which writes the rule again with its priority', async () => {
     renderTab()
+    await chooseAction('Acme market', 'common.delete')
+    await waitFor(() => expect(mocks.toast.success).toHaveBeenCalled())
+    expect(mocks.deleteRule.mutateAsync).toHaveBeenCalledWith(17)
+    const [message, options] = mocks.toast.success.mock.calls[0]
+    expect(message).toBe('budget.rule.deleted(Acme market)')
+    expect(options.action.label).toBe('common.undo')
 
-    // AUTO rules render cleanly without a noisy "Auto" badge, and truncate long patterns with a title tooltip.
-    expect(screen.queryByText('budget.rule.learned')).not.toBeInTheDocument()
-    const pattern = screen.getByText('METRO PASS')
-    expect(pattern.className).toContain('truncate')
-    expect(pattern).toHaveAttribute('title', 'METRO PASS')
-
-    openMenuFor('METRO PASS')
-    fireEvent.click(screen.getByRole('menuitem', { name: 'common.edit' }))
-
-    expect(screen.getByLabelText('budget.rule.matchType')).toHaveAttribute('data-value', 'KEYWORDS_ALL')
-    expect(screen.getByLabelText('budget.rule.pattern')).toHaveValue('METRO PASS')
-    expect(screen.getByLabelText('budget.rule.category')).toHaveAttribute('data-value', '4')
+    await act(async () => options.action.onClick())
+    expect(mocks.createRule.mutateAsync).toHaveBeenCalledWith({ matchType: 'COUNTERPARTY', pattern: 'ACME MARKET', categoryId: 2, priority: 3 })
   })
 
-  it('requires confirmation before deleting a rule from the actions menu and supports archiving categories', async () => {
+  it('says so when the deletion fails, and offers nothing to undo', async () => {
+    mocks.deleteRule.mutateAsync.mockRejectedValue(new Error('Server error'))
     renderTab()
-
-    openMenuFor('ACME MARKET')
-    fireEvent.click(screen.getByRole('menuitem', { name: 'common.delete' }))
-    expect(mocks.deleteRuleMutateAsync).not.toHaveBeenCalled()
-    expect(screen.getByText('budget.rule.deleteTitle')).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
-    await waitFor(() => expect(mocks.deleteRuleMutateAsync).toHaveBeenCalledWith(17))
-
-    openMenuFor('Groceries')
-    fireEvent.click(screen.getByRole('menuitem', { name: 'budget.category.archive' }))
-    expect(mocks.archiveCategoryMutate).toHaveBeenCalledWith(2)
+    await chooseAction('Acme market', 'common.delete')
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalled())
+    expect(mocks.toast.success).not.toHaveBeenCalled()
   })
 
   it('scrolls the rules card into view when arriving with the #rules hash', () => {
-    renderTab('/budget/settings#rules')
-
-    const rulesCard = document.getElementById('rules')
-    expect(rulesCard).not.toBeNull()
+    renderTab('/settings?tab=budget#rules')
+    expect(document.getElementById('rules')).not.toBeNull()
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
   })
 
-  it('does not scroll when arriving without the #rules hash', () => {
-    renderTab('/budget/settings')
+  it('waits for the preferences above to load before scrolling to the rules', () => {
+    state.settingsLoading = true
+    const view = renderTab('/settings?tab=budget#rules')
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
 
+    state.settingsLoading = false
+    view.rerender(<MemoryRouter initialEntries={['/settings?tab=budget#rules']}><ManageTab /></MemoryRouter>)
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not scroll when arriving without the #rules hash', () => {
+    renderTab()
     expect(document.getElementById('rules')).not.toBeNull()
     expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
   })
 })
 
-describe('ManageTab AI categorization', () => {
-  const settings = (aiAvailable: boolean): BudgetSettings => ({
-    cycleStartDay: 1,
-    logoFetchEnabled: false,
-    aiAvailable,
-    aiMode: 'SUGGEST',
-    aiConfidenceThreshold: 75,
-    currentCycleStart: '2026-01-01',
-    currentCycleEnd: '2026-01-31',
+describe('ManageTab, categories', () => {
+  it('groups the categories by kind, spending first, each parent followed by its sub-categories', () => {
+    renderTab()
+    const groups = screen.getAllByText(/^budget\.categorize\.(expense|income|transfer)Group$/).map((el) => el.textContent)
+    expect(groups).toEqual(['budget.categorize.expenseGroup', 'budget.categorize.incomeGroup'])
+    const menus = screen.getAllByRole('button', { name: /^common\.actionsFor\((Transport|Groceries|Bakery|Salary)\)$/ })
+    expect(menus.map((b) => b.getAttribute('aria-label'))).toEqual([
+      'common.actionsFor(Transport)', 'common.actionsFor(Groceries)', 'common.actionsFor(Bakery)', 'common.actionsFor(Salary)',
+    ])
   })
 
-  beforeEach(() => {
-    state.rules = []
-    state.categories = []
-    useAppStore.setState({ advancedMode: true })
+  it('archives at once, saying the sub-categories go along, and Undo restores it', async () => {
+    renderTab()
+    await chooseAction('Groceries', 'budget.category.archive')
+    await waitFor(() => expect(mocks.toast.success).toHaveBeenCalled())
+    expect(mocks.archive.mutateAsync).toHaveBeenCalledWith(2)
+    const [message, options] = mocks.toast.success.mock.calls[0]
+    expect(message).toBe('budget.category.archivedWithChildren(Groceries|1)')
+
+    await act(async () => options.action.onClick())
+    expect(mocks.unarchive.mutateAsync).toHaveBeenCalledWith(2)
   })
 
-  // Configuring a provider used to be half the job: a second, per-member switch here had to be
-  // turned on before the Automate menu offered anything.
-  it('has no AI switch and shows the AI behaviour as soon as a provider is configured', () => {
-    useAuthStore.setState({ user: { username: 'alice', role: 'ADMIN', memberId: 1, displayName: 'Alice' }, isAuthenticated: true })
-    state.settings = settings(true)
-    render(<MemoryRouter><ManageTab /></MemoryRouter>)
-
-    expect(screen.queryByLabelText('budget.settings.aiEnableLabel')).not.toBeInTheDocument()
-    expect(screen.getAllByRole('switch')).toHaveLength(1)
-    expect(screen.getByText('budget.settings.aiAvailableHint')).toBeInTheDocument()
-    expect(screen.getByLabelText('budget.settings.aiModeLabel')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'budget.categorize.aiSettings' })).toBeInTheDocument()
+  it('folds the archived categories away at the end, where each can be restored', async () => {
+    state.categories = [GROCERIES, OLD_HOBBY]
+    renderTab()
+    const fold = screen.getByRole('button', { name: 'budget.category.archivedCount(1)' })
+    expect(fold).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(fold)
+    await chooseAction('Old hobby', 'budget.category.unarchive')
+    await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith('budget.category.restored(Old hobby)'))
+    expect(mocks.unarchive.mutateAsync).toHaveBeenCalledWith(9)
   })
 
-  // The behaviour menu sat in an inset grey panel, offset from the rest of the card, with the
-  // threshold squeezed beside it.
-  it('stacks the confidence threshold under the behaviour menu, with no inset panel', () => {
-    useAuthStore.setState({ user: { username: 'alice', role: 'ADMIN', memberId: 1, displayName: 'Alice' }, isAuthenticated: true })
-    state.settings = { ...settings(true), aiMode: 'AUTO_HIGH_CONFIDENCE' }
-    render(<MemoryRouter><ManageTab /></MemoryRouter>)
+  it('asks for a name, then creates the category with its kind, its parent and the first colour', async () => {
+    renderTab()
+    fireEvent.click(screen.getByRole('button', { name: 'budget.category.add' }))
+    submit('budget.category.create')
+    expect(mocks.createCategory.mutate).not.toHaveBeenCalled()
+    expect(screen.getByText('budget.category.nameRequired')).toBeInTheDocument()
 
-    const mode = screen.getByLabelText('budget.settings.aiModeLabel')
-    const threshold = screen.getByLabelText('budget.settings.aiThresholdLabel')
-    const group = mode.parentElement!.parentElement!
-    expect(group).toContainElement(threshold)
-    expect(group.className).not.toMatch(/\bbg-|\bp-\d|grid-cols/)
-    expect(mode.compareDocumentPosition(threshold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText(/^budget\.category\.name/), { target: { value: ' Bonus ' } })
+    fireEvent.click(dialog.getByRole('radio', { name: 'budget.kind.income' }))
+    // A parent shares the kind: only the income categories are offered.
+    const parents = within(await openSelector(() => dialog.getByRole('combobox', { name: /budget\.category\.parent/ })))
+    expect(parents.getAllByRole('option').map((o) => o.textContent)).toEqual(['budget.category.parentNone', 'Salary'])
+    fireEvent.click(parents.getByRole('option', { name: 'Salary' }))
+    submit('budget.category.create')
+    expect(mocks.createCategory.mutate).toHaveBeenCalledWith(
+      { name: 'Bonus', kind: 'INCOME', color: '#6366f1', parentId: 6 },
+      expect.anything(),
+    )
   })
 
-  it('points an admin at the AI configuration when no provider is set', () => {
-    useAuthStore.setState({ user: { username: 'alice', role: 'ADMIN', memberId: 1, displayName: 'Alice' }, isAuthenticated: true })
-    state.settings = settings(false)
-    render(<MemoryRouter><ManageTab /></MemoryRouter>)
-
-    expect(screen.getByText('budget.settings.aiMissingAdmin')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'budget.categorize.configureAi' })).toBeInTheDocument()
-    expect(screen.queryByLabelText('budget.settings.aiModeLabel')).not.toBeInTheDocument()
-  })
-
-  it('tells a member that the administrator has to add an AI', () => {
-    useAuthStore.setState({ user: { username: 'sam', role: 'MEMBER', memberId: 2, displayName: 'Sam' }, isAuthenticated: true })
-    state.settings = settings(false)
-    render(<MemoryRouter><ManageTab /></MemoryRouter>)
-
-    expect(screen.getByText('budget.settings.aiMissingMember')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'budget.categorize.configureAi' })).not.toBeInTheDocument()
+  it('keeps the kind of a category being edited, and a parent of others at the top', async () => {
+    renderTab()
+    await chooseAction('Groceries', 'common.edit')
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByRole('heading', { name: 'budget.category.edit' })).toBeInTheDocument()
+    expect(dialog.getByLabelText(/^budget\.category\.name/)).toHaveValue('Groceries')
+    expect(dialog.getByRole('radio', { name: 'budget.kind.expense' })).toBeChecked()
+    expect(dialog.getByRole('radio', { name: 'budget.kind.income' })).toHaveAttribute('aria-disabled', 'true')
+    expect(dialog.getByText('budget.category.kindLocked')).toBeInTheDocument()
+    expect(dialog.getByText('budget.category.parentLocked')).toBeInTheDocument()
   })
 })

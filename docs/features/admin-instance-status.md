@@ -1,6 +1,6 @@
 # Feature: Admin instance-status alert
 
-> Last updated: 2026-11-01
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -47,8 +47,9 @@ the check starts no counts and reports no sidecar issue.
   base images set `PICSOU_SIDECAR_BASE` (`services/base/Dockerfile`) and every base-built
   sidecar echoes it in `/health`. An image from before the base images answers
   `{"status":"ok"}` only, so it is caught.
-- amex-auth and revolut-auth report `sidecar-camoufox`; this detects an image from
-  before their Camoufox dependencies and Firefox browser were consolidated.
+- amex-auth reports `sidecar-python`: it runs a plain Firefox over VNC, with no Camoufox.
+  revolut-auth reports `sidecar-camoufox`; this detects an image from before its Camoufox
+  dependencies and Firefox browser were consolidated.
 
 **Update check.** `ReleaseCheckService` reads `tag_name` and `html_url` from
 `GET https://api.github.com/repos/Cloeille/picsou-finance/releases/latest` (5 s timeout) and
@@ -67,7 +68,8 @@ for the telemetry consent dialog, so two modals never stack. It waits only while
 is on screen (`useTelemetryConsentPrompt`): closing it unanswered leaves consent `UNSET` but
 lets the alert through for the rest of the page load. It lists each issue with the fix
 (`docker compose pull` then `docker compose up -d`, or `docker compose up -d --build` with
-Compose v2.33+) and the update with a link to the release notes. The build instructions
+Compose v2.33+) in copyable code blocks, and the update as the two versions with an arrow icon
+between them (an icon, not a typed arrow) and a link to the release notes. The build instructions
 name all three bases (`sidecar-python`, `sidecar-chromium` and `sidecar-camoufox`)
 in each supported language. Closing it stores a
 fingerprint (sorted `code:sidecar` plus the latest version) in the persisted app store; it
