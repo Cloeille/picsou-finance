@@ -898,7 +898,11 @@ async fn the_scheduled_sync_skips_a_connection_already_in_flight_and_still_queue
 
     let listed = sessions(&client, CE_BASE).await;
     let of = |id: i64| listed.iter().find(|r| r["id"] == id).unwrap().clone();
-    assert_eq!(of(running)["syncStatus"], "RUNNING", "the running one was left alone");
+    assert_eq!(
+        of(running)["syncStatus"],
+        "RUNNING",
+        "the running one was left alone"
+    );
     assert_eq!(of(idle)["syncStatus"], "SUCCESS");
 }
 
@@ -915,7 +919,12 @@ async fn the_scheduled_sync_asks_for_a_new_login_only_when_no_connection_is_acti
         .unwrap();
 
     let reported = scheduled_sync(&app, member_id).await;
-    assert_eq!(reported.status, SyncStatus::NeedsReauth, "{}", reported.message);
+    assert_eq!(
+        reported.status,
+        SyncStatus::NeedsReauth,
+        "{}",
+        reported.message
+    );
 
     // A second, active connection is synced even though the first one expired.
     store_connection(&app, member_id, "22222222").await;
