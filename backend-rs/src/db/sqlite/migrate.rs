@@ -1335,10 +1335,11 @@ mod tests {
     fn v21_lets_an_amex_session_keep_credentials_and_keeps_the_rows_and_index() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
+        // V22 also rebuilds the table: leave it out with V21, so the old CHECK is still there to refuse.
         let before_v21: Vec<SqliteMigration> =
-            all.iter().filter(|m| m.version != "21").cloned().collect();
+            all.iter().filter(|m| m.version != "21" && m.version != "22").cloned().collect();
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &before_v21)?, all.len() - 1);
+            assert_eq!(migrate_with(conn, &before_v21)?, all.len() - 2);
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
                  INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('CORUM', 1, 's', 'c');
@@ -1354,7 +1355,7 @@ mod tests {
             );
             assert!(refused.is_err(), "the old CHECK refuses AMEX credentials");
 
-            assert_eq!(migrate_with(conn, &all)?, 1);
+            assert_eq!(migrate_with(conn, &all)?, 2);
 
             let fk_on: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
             assert_eq!(fk_on, 1);
