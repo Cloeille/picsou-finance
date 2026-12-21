@@ -1,40 +1,40 @@
-import { useEffect, useRef, useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Plus, Trash, Copy, Check, HardDrives } from '@phosphor-icons/react'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { AlertBanner } from '@/components/shared/AlertBanner'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Badge } from '@/components/ui/badge'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { FieldStatus } from '@astryxdesign/core/FieldStatus'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Selector } from '@astryxdesign/core/Selector'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { Key, Plus, Prohibit } from '@phosphor-icons/react'
+import { CardHeader } from '@/components/shared/CardHeader'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { formatApiError } from '@/lib/errors'
-import { cn, formatDate, formatTimeAgo } from '@/lib/utils'
+import { CopyValue } from '@/components/shared/CopyValue'
+import { DialogActions, DialogForm, DialogLayout } from '@/components/shared/DialogForm'
 import { useAccessKeys, useCreateAccessKey, useRevokeAccessKey } from '@/features/accessKeys/hooks'
-import { ALL_SCOPES, READ_SCOPES, WRITE_SCOPES, scopeI18nKey } from '@/features/accessKeys/scopes'
+import { READ_SCOPES, WRITE_SCOPES, scopeI18nKey } from '@/features/accessKeys/scopes'
 import { keyStatus, type KeyStatus } from '@/features/accessKeys/status'
-import type { AccessKeyCreated } from '@/features/accessKeys/api'
+import { isPlainHttpRemote } from '@/features/accessKeys/transport'
+import type { AccessKey, AccessKeyCreated } from '@/features/accessKeys/api'
+import { formatApiError } from '@/lib/errors'
+import { formatDate, formatSince } from '@/lib/utils'
 import { useAppStore } from '@/stores/app-store'
+import { ActionRow } from '../security/ActionRow'
 import { McpQuickConnect } from './McpQuickConnect'
+import { scopeSummary } from './scope-summary'
 
-const STATUS_BADGE: Record<KeyStatus, { variant: 'secondary' | 'outline' | 'destructive'; key: string }> = {
-  active: { variant: 'secondary', key: 'statusActive' },
-  expired: { variant: 'outline', key: 'statusExpired' },
-  revoked: { variant: 'destructive', key: 'statusRevoked' },
+// Only a usable key is green: an expired or revoked one is a past state, not a failure to flag.
+const STATUS_BADGE: Record<KeyStatus, { variant: 'success' | 'neutral'; key: string }> = {
+  active: { variant: 'success', key: 'statusActive' },
+  expired: { variant: 'neutral', key: 'statusExpired' },
+  revoked: { variant: 'neutral', key: 'statusRevoked' },
 }
 
 const EXPIRY_PRESET_DAYS = [7, 30, 60, 90] as const
@@ -47,450 +47,110 @@ function resolveExpiryIso(preset: ExpiryPreset, nowMs = Date.now()): string | nu
   return new Date(nowMs + Number(preset) * MS_PER_DAY).toISOString()
 }
 
-// One accessible, checkbox-like toggle for a single scope. No native checkbox
-// primitive exists in the design system, so we expose a button with the proper
-// ARIA role/state instead of faking it with a styled div.
-function ScopeToggle({
-  scope,
-  checked,
-  onToggle,
-}: {
-  scope: string
-  checked: boolean
-  onToggle: () => void
-}) {
-  const { t } = useTranslation()
-  const k = scopeI18nKey(scope)
-  return (
-    <button
-      type="button"
-      role="checkbox"
-      aria-checked={checked}
-      onClick={onToggle}
-      className={cn(
-        'flex h-full w-full items-start gap-3 rounded-xl border p-3.5 text-left transition-colors cursor-pointer',
-        checked ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/50',
-      )}
-    >
-      <span
-        className={cn(
-          'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border',
-          checked ? 'border-primary bg-primary text-primary-foreground' : 'border-muted-foreground/40',
-        )}
-        aria-hidden
-      >
-        {checked && <Check className="size-3" />}
-      </span>
-      <span className="min-w-0 flex-1 space-y-1">
-        <span className="block text-sm font-medium leading-snug text-foreground">
-          {t(`accessKeys.scopes.${k}.label`)}
-        </span>
-        <span className="block text-xs leading-relaxed text-muted-foreground">
-          {t(`accessKeys.scopes.${k}.desc`)}
-        </span>
-      </span>
-    </button>
-  )
-}
-
+/**
+ * Applications' keys: the list with a way to revoke each, the dialog that creates one and shows
+ * its secret once, and the card that connects an assistant to Picsou with it.
+ */
 export function AccessKeysSection() {
   const { t } = useTranslation()
   const desktopMode = useAppStore((s) => s.desktopMode)
   const desktopLockEnabled = useAppStore((s) => s.desktopLockEnabled)
   const { data: keys, isLoading } = useAccessKeys()
-  const createKey = useCreateAccessKey()
   const revokeKey = useRevokeAccessKey()
 
   const [createOpen, setCreateOpen] = useState(false)
-  const [name, setName] = useState('')
-  const [selectedScopes, setSelectedScopes] = useState<string[]>([])
-  const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>(DEFAULT_EXPIRY_PRESET)
   const [created, setCreated] = useState<AccessKeyCreated | null>(null)
-  const [secretCopied, setSecretCopied] = useState(false)
-  const [endpointCopied, setEndpointCopied] = useState(false)
   const [revokingId, setRevokingId] = useState<number | null>(null)
-  const copyTimersRef = useRef<{
-    secret?: ReturnType<typeof setTimeout>
-    endpoint?: ReturnType<typeof setTimeout>
-  }>({})
-
-  useEffect(() => {
-    const timers = copyTimersRef.current
-    return () => {
-      if (timers.secret) clearTimeout(timers.secret)
-      if (timers.endpoint) clearTimeout(timers.endpoint)
-    }
-  }, [])
 
   const endpoint = `${window.location.origin}/mcp`
-
-  function openCreate() {
-    setName('')
-    setSelectedScopes([])
-    setExpiryPreset(DEFAULT_EXPIRY_PRESET)
-    setCreated(null)
-    createKey.reset()
-    setCreateOpen(true)
-  }
-
-  function toggleScope(scope: string) {
-    setSelectedScopes((prev) =>
-      prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope],
-    )
-  }
-
-  function toggleGroup(groupScopes: readonly string[]) {
-    setSelectedScopes((prev) => {
-      const allSelected = groupScopes.every((s) => prev.includes(s))
-      if (allSelected) {
-        return prev.filter((s) => !groupScopes.includes(s))
-      }
-      const next = new Set(prev)
-      for (const s of groupScopes) next.add(s)
-      return Array.from(next)
-    })
-  }
-
-  function handleCreate() {
-    const trimmed = name.trim()
-    if (!trimmed || selectedScopes.length === 0) return
-    createKey.mutate(
-      {
-        name: trimmed,
-        scopes: selectedScopes,
-        expiresAt: resolveExpiryIso(expiryPreset),
-      },
-      {
-        onSuccess: (result) => {
-          setCreateOpen(false)
-          setSecretCopied(false)
-          setCreated(result)
-        },
-      },
-    )
-  }
-
-  async function handleCopy(
-    text: string,
-    setFlag: (v: boolean) => void,
-    timerKey: 'secret' | 'endpoint',
-  ) {
-    try {
-      await navigator.clipboard.writeText(text)
-      setFlag(true)
-      const prev = copyTimersRef.current[timerKey]
-      if (prev) clearTimeout(prev)
-      copyTimersRef.current[timerKey] = setTimeout(() => {
-        setFlag(false)
-        delete copyTimersRef.current[timerKey]
-      }, 1500)
-    } catch {
-      /* clipboard may be unavailable over plain HTTP; the user can select-copy */
-    }
-  }
-
-  function closeSecretDialog() {
-    setCreated(null)
-    setSecretCopied(false)
-    if (copyTimersRef.current.secret) {
-      clearTimeout(copyTimersRef.current.secret)
-      delete copyTimersRef.current.secret
-    }
-  }
 
   function handleRevoke() {
     if (revokingId == null) return
     revokeKey.mutate(revokingId, { onSuccess: () => setRevokingId(null) })
   }
 
-  const canSubmit = !!name.trim() && selectedScopes.length > 0 && !createKey.isPending
-  const selectedReadCount = READ_SCOPES.filter((s) => selectedScopes.includes(s)).length
-  const selectedWriteCount = WRITE_SCOPES.filter((s) => selectedScopes.includes(s)).length
-  const allReadSelected = selectedReadCount === READ_SCOPES.length
-  const allWriteSelected = selectedWriteCount === WRITE_SCOPES.length
-
   return (
-    <div className="space-y-5">
-      {/* Create -------------------------------------------------------------- */}
-      <div className="flex justify-end">
-        <Button onClick={openCreate} className="w-full sm:w-auto">
-          <Plus className="size-4" />
-          {t('accessKeys.newKey')}
-        </Button>
-      </div>
-
-      {/* List ---------------------------------------------------------------- */}
-      {isLoading ? (
-        <p className="text-sm text-muted-foreground">{t('accessKeys.loading')}</p>
-      ) : !Array.isArray(keys) || keys.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t('accessKeys.empty')}</p>
-      ) : (
-        <ul className="divide-y rounded-lg border">
-          {keys.map((k) => {
-            const status = keyStatus(k)
-            const badge = STATUS_BADGE[status]
-            return (
-              <li
-                key={k.id}
-                className="flex flex-col gap-3 p-3 sm:flex-row sm:items-start sm:justify-between"
-              >
-                <div className="min-w-0 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium truncate">{k.name}</span>
-                    <Badge variant={badge.variant}>{t(`accessKeys.${badge.key}`)}</Badge>
-                    <code className="font-mono text-xs text-muted-foreground">{k.keyPrefix}…</code>
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {k.scopes.map((s) => (
-                      <Badge key={s} variant="secondary" className="text-xs">
-                        {s}
-                      </Badge>
-                    ))}
-                  </div>
-                  <p className="text-sm text-muted-foreground">
-                    {k.lastUsedAt
-                      ? t('accessKeys.lastUsed', { value: formatTimeAgo(k.lastUsedAt) })
-                      : t('accessKeys.lastUsedNever')}
-                    <span className="mx-2">·</span>
-                    {k.expiresAt
-                      ? t('accessKeys.expires', { value: formatDate(k.expiresAt) })
-                      : t('accessKeys.expiresNever')}
-                  </p>
-                </div>
-                {status !== 'revoked' && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="shrink-0 text-destructive hover:text-destructive"
-                    onClick={() => setRevokingId(k.id)}
-                  >
-                    <Trash className="size-3.5" />
-                    {t('accessKeys.revoke')}
-                  </Button>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-      )}
-
-      {/* Connect your MCP client -------------------------------------------- */}
-      <div className="space-y-4 rounded-xl border bg-muted/40 p-4">
-        <div className="flex items-center gap-2 text-base font-medium">
-          <HardDrives className="size-4 text-muted-foreground" />
-          {t('accessKeys.connectTitle')}
-        </div>
-        {desktopMode && !desktopLockEnabled && (
-          <div
-            role="status"
-            className="rounded-lg bg-background p-3 text-sm leading-relaxed text-muted-foreground ring-1 ring-foreground/10"
-          >
-            {t('desktop.oauthLogin.apiTabNote')}
+    <>
+      <Card padding={5}>
+        <CardHeader
+          title={t('accessKeys.sectionTitle')}
+          help={t('accessKeys.sectionDescription')}
+          actions={
+            <Button
+              label={t('accessKeys.newKey')}
+              icon={<Icon icon={Plus} />}
+              variant="primary"
+              size="sm"
+              onClick={() => setCreateOpen(true)}
+              className="picsou-touch-hit"
+            />
+          }
+        />
+        {isLoading ? (
+          <Skeleton height={64} />
+        ) : !Array.isArray(keys) || keys.length === 0 ? (
+          <Text type="supporting" color="secondary">{t('accessKeys.empty')}</Text>
+        ) : (
+          <div className="@container divide-y divide-border">
+            {keys.map((k) => (
+              <KeyRow key={k.id} accessKey={k} onRevoke={() => setRevokingId(k.id)} />
+            ))}
           </div>
         )}
+      </Card>
 
-        <p className="text-sm text-muted-foreground">{t('accessKeys.connectIntro')}</p>
-
-        <div className="space-y-2">
-          <Label className="text-muted-foreground">{t('accessKeys.connectEndpointLabel')}</Label>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <code className="flex min-h-10 flex-1 items-center break-all rounded-xl bg-background px-4 py-2 font-mono text-sm">
-              {endpoint}
-            </code>
-            <Button
-              variant="outline"
-              className="w-full shrink-0 sm:w-auto sm:min-w-36"
-              onClick={() => handleCopy(endpoint, setEndpointCopied, 'endpoint')}
-            >
-              {endpointCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-              {endpointCopied ? t('accessKeys.copied') : t('accessKeys.copy')}
-            </Button>
+      <Card padding={5}>
+        <CardHeader title={t('accessKeys.connectTitle')} help={t('accessKeys.connectIntro')} />
+        <div className="flex min-w-0 flex-col gap-5">
+          {desktopMode && !desktopLockEnabled && (
+            <Banner
+              status="info"
+              title={t('desktop.oauthLogin.apiTabNote')}
+              description={t('desktop.oauthLogin.apiTabNoteDetail')}
+              role="note"
+            />
+          )}
+          {isPlainHttpRemote(window.location) && (
+            <Banner
+              status="warning"
+              title={t('accessKeys.connectHttpsWarning')}
+              description={t('accessKeys.connectHttpsWarningDetail')}
+              role="note"
+            />
+          )}
+          <McpQuickConnect endpoint={endpoint} />
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Text type="label" color="secondary">{t('accessKeys.connectEndpointLabel')}</Text>
+            <CopyValue value={endpoint} copyLabel={t('accessKeys.copyEndpoint')} />
           </div>
         </div>
+      </Card>
 
-        <McpQuickConnect endpoint={endpoint} />
-
-      </div>
-
-      {/* Create dialog ------------------------------------------------------ */}
-      <Dialog open={createOpen} onOpenChange={(o) => { if (!o) setCreateOpen(false) }}>
-        <DialogContent size="lg" className="flex flex-col gap-0 overflow-hidden p-0 text-sm">
-          <DialogHeader className="shrink-0 border-b border-border/60 px-6 pt-5 pb-4 pr-14">
-            <DialogTitle>{t('accessKeys.createTitle')}</DialogTitle>
-            <DialogDescription>{t('accessKeys.createDescription')}</DialogDescription>
-          </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-5">
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
-                <div className="space-y-1.5">
-                  <Label htmlFor="ak-name">{t('accessKeys.nameLabel')}</Label>
-                  <Input
-                    id="ak-name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder={t('accessKeys.namePlaceholder')}
-                    maxLength={100}
-                    autoFocus
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="ak-expiry">{t('accessKeys.expiryLabel')}</Label>
-                  <Select value={expiryPreset} onValueChange={(v) => setExpiryPreset(v as ExpiryPreset)}>
-                    <SelectTrigger id="ak-expiry" className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {EXPIRY_PRESET_DAYS.map((days) => (
-                        <SelectItem key={days} value={String(days)}>
-                          {t('accessKeys.expiryDays', { count: days })}
-                        </SelectItem>
-                      ))}
-                      <SelectItem value="never">{t('accessKeys.expiryNever')}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <Label>{t('accessKeys.permissionsLabel')}</Label>
-                  <Badge variant="secondary" className="tabular-nums">
-                    {selectedScopes.length}/{ALL_SCOPES.length}
-                  </Badge>
-                </div>
-
-                <div role="group" aria-labelledby="ak-group-read" className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <p id="ak-group-read" className="text-sm font-semibold text-foreground">
-                      {t('accessKeys.groupRead')}{' '}
-                      <span className="text-xs font-normal text-muted-foreground tabular-nums">
-                        ({selectedReadCount}/{READ_SCOPES.length})
-                      </span>
-                    </p>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      aria-describedby="ak-group-read"
-                      className="text-muted-foreground hover:text-foreground"
-                      onClick={() => toggleGroup(READ_SCOPES)}
-                    >
-                      {allReadSelected ? t('accessKeys.selectNone') : t('accessKeys.selectAll')}
-                    </Button>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    {READ_SCOPES.map((s) => (
-                      <ScopeToggle
-                        key={s}
-                        scope={s}
-                        checked={selectedScopes.includes(s)}
-                        onToggle={() => toggleScope(s)}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                <div role="group" aria-labelledby="ak-group-write" className="space-y-2.5 pt-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <p id="ak-group-write" className="text-sm font-semibold text-foreground">
-                      {t('accessKeys.groupWrite')}{' '}
-                      <span className="text-xs font-normal text-muted-foreground tabular-nums">
-                        ({selectedWriteCount}/{WRITE_SCOPES.length})
-                      </span>
-                    </p>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      aria-describedby="ak-group-write"
-                      className="text-muted-foreground hover:text-foreground"
-                      onClick={() => toggleGroup(WRITE_SCOPES)}
-                    >
-                      {allWriteSelected ? t('accessKeys.selectNone') : t('accessKeys.selectAll')}
-                    </Button>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    {WRITE_SCOPES.map((s) => (
-                      <ScopeToggle
-                        key={s}
-                        scope={s}
-                        checked={selectedScopes.includes(s)}
-                        onToggle={() => toggleScope(s)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {createKey.isError && (
-                <AlertBanner variant="bordered" role="alert">
-                  {formatApiError(createKey.error, t, 'accessKeys.error')}
-                </AlertBanner>
-              )}
-            </div>
-          </div>
-          <DialogFooter className="shrink-0 flex-col border-t border-border/60 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
-            {selectedScopes.length === 0 && (
-              <p className="text-xs text-muted-foreground">{t('accessKeys.selectScopeHint')}</p>
-            )}
-            <div className="flex flex-col-reverse gap-2 sm:ml-auto sm:flex-row">
-              <Button variant="outline" onClick={() => setCreateOpen(false)} disabled={createKey.isPending}>
-                {t('accessKeys.cancel')}
-              </Button>
-              <Button onClick={handleCreate} disabled={!canSubmit}>
-                {createKey.isPending ? t('accessKeys.creating') : t('accessKeys.create')}
-              </Button>
-            </div>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* One-time secret reveal dialog -------------------------------------- */}
       <Dialog
-        open={created !== null}
-        onOpenChange={(o) => {
-          if (!o) closeSecretDialog()
-        }}
+        isOpen={createOpen}
+        onOpenChange={(open) => { if (!open) setCreateOpen(false) }}
+        width={600}
+        padding={6}
+        purpose="form"
       >
-        <DialogContent size="lg" className="flex flex-col gap-0 overflow-hidden p-0 text-sm">
-          {created && (
-            <>
-              <DialogHeader className="shrink-0 px-5 pt-5 pr-14">
-                <DialogTitle>{t('accessKeys.secretTitle')}</DialogTitle>
-                <DialogDescription>{t('accessKeys.secretWarning')}</DialogDescription>
-              </DialogHeader>
-              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-                <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-3">
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                    <code className="flex min-h-10 flex-1 items-center break-all rounded-xl bg-background px-4 py-2 font-mono text-sm">
-                      {created.secret}
-                    </code>
-                    <Button
-                      variant="outline"
-                      className="w-full shrink-0 sm:w-auto sm:min-w-36"
-                      onClick={() => handleCopy(created.secret, setSecretCopied, 'secret')}
-                    >
-                      {secretCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                      {secretCopied ? t('accessKeys.copied') : t('accessKeys.copy')}
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-4">
-                  <p className="text-sm font-semibold text-foreground">{t('accessKeys.connectQuickTitle')}</p>
-                  <McpQuickConnect endpoint={endpoint} token={created.secret} showTokenStatusHint />
-                </div>
-              </div>
-              <DialogFooter className="shrink-0 px-5 pb-5">
-                <Button onClick={closeSecretDialog}>{t('accessKeys.done')}</Button>
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
+        {/* Mounted only while open: each opening starts from an empty form. */}
+        {createOpen && (
+          <CreateKeyForm
+            onClose={() => setCreateOpen(false)}
+            onCreated={(result) => {
+              setCreateOpen(false)
+              setCreated(result)
+            }}
+          />
+        )}
       </Dialog>
 
-      {/* Revoke confirm ------------------------------------------------------ */}
+      {/* `required`: the secret is shown once, so neither Escape nor a click beside the dialog may
+          throw it away; only "Done" closes it, and the secret leaves the page with it. */}
+      <Dialog isOpen={created !== null} onOpenChange={() => {}} width={600} padding={6} purpose="required">
+        {created && <SecretView secret={created.secret} endpoint={endpoint} onDone={() => setCreated(null)} />}
+      </Dialog>
+
       <ConfirmDialog
         open={revokingId !== null}
         onOpenChange={(o) => { if (!o) { setRevokingId(null); revokeKey.reset() } }}
@@ -502,6 +162,238 @@ export function AccessKeysSection() {
         error={revokeKey.isError ? formatApiError(revokeKey.error, t) : undefined}
         variant="destructive"
       />
-    </div>
+    </>
+  )
+}
+
+function KeyRow({ accessKey, onRevoke }: { accessKey: AccessKey; onRevoke: () => void }) {
+  const { t } = useTranslation()
+  const status = keyStatus(accessKey)
+  const badge = STATUS_BADGE[status]
+  const use = accessKey.lastUsedAt
+    ? t('accessKeys.lastUsed', { value: formatSince(accessKey.lastUsedAt, t) })
+    : t('accessKeys.lastUsedNever')
+  // The date that matters for the key's state: when it stopped working, or when it will. A key
+  // without an end says nothing: no date already says it never expires.
+  const expiry =
+    status === 'revoked' && accessKey.revokedAt
+      ? t('accessKeys.revokedOn', { value: formatDate(accessKey.revokedAt) })
+      : status === 'expired' && accessKey.expiresAt
+        ? t('accessKeys.expiredOn', { value: formatDate(accessKey.expiresAt) })
+        : accessKey.expiresAt
+          ? t('accessKeys.expires', { value: formatDate(accessKey.expiresAt) })
+          : null
+
+  return (
+    <ActionRow
+      icon={Key}
+      label={
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="break-words">{accessKey.name}</span>
+          <Badge variant={badge.variant} label={t(`accessKeys.${badge.key}`)} />
+        </span>
+      }
+      description={
+        <>
+          {scopeSummary(accessKey.scopes, t).map((line) => (
+            <span key={line} className="block">{line}</span>
+          ))}
+          {/* One fact a line: joined by « · », the prefix, the last use and the date read as one
+              run. The prefix tells two keys of the same name apart, as the client's settings show it. */}
+          <span className="block">{use}</span>
+          {expiry && <span className="block">{expiry}</span>}
+          <span className="block font-mono">{accessKey.keyPrefix}…</span>
+        </>
+      }
+    >
+      {status !== 'revoked' && (
+        <Button
+          label={t('accessKeys.revoke')}
+          icon={<Icon icon={Prohibit} />}
+          variant="secondary"
+          size="sm"
+          // Several rows carry the same button: its name says which key it revokes.
+          aria-label={t('accessKeys.revokeNamed', { name: accessKey.name })}
+          onClick={onRevoke}
+          className="picsou-touch-hit"
+        />
+      )}
+    </ActionRow>
+  )
+}
+
+function CreateKeyForm({ onClose, onCreated }: { onClose: () => void; onCreated: (result: AccessKeyCreated) => void }) {
+  const { t } = useTranslation()
+  const createKey = useCreateAccessKey()
+  const [name, setName] = useState('')
+  const [selected, setSelected] = useState<string[]>([])
+  const [expiry, setExpiry] = useState<ExpiryPreset>(DEFAULT_EXPIRY_PRESET)
+  // Create stays pressable: a missing name or permission is said under its field once pressed,
+  // and each message goes as soon as its field is filled.
+  const [attempted, setAttempted] = useState(false)
+  const nameMissing = name.trim() === ''
+  const scopeMissing = selected.length === 0
+  const hintId = useId()
+  // The name first, as the old form did, but not on a phone: its keyboard would hide the form.
+  const [coarsePointer] = useState(() => window.matchMedia('(pointer: coarse)').matches)
+
+  function toggle(scope: string) {
+    setSelected((prev) => (prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope]))
+  }
+
+  // A partial group completes first, as a header checkbox does in any list; a full one empties.
+  function toggleGroup(group: readonly string[]) {
+    setSelected((prev) =>
+      group.every((s) => prev.includes(s))
+        ? prev.filter((s) => !group.includes(s))
+        : Array.from(new Set([...prev, ...group])),
+    )
+  }
+
+  function submit() {
+    if (nameMissing || scopeMissing) {
+      setAttempted(true)
+      return
+    }
+    createKey.mutate(
+      { name: name.trim(), scopes: selected, expiresAt: resolveExpiryIso(expiry) },
+      { onSuccess: onCreated },
+    )
+  }
+
+  return (
+    <DialogForm
+      title={t('accessKeys.createTitle')}
+      subtitle={t('accessKeys.createDescription')}
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel={t('accessKeys.create')}
+      submitting={createKey.isPending}
+      error={createKey.isError ? formatApiError(createKey.error, t, 'accessKeys.error') : null}
+    >
+      {/* One under the other: the name's hint would push its box below the expiry's beside it. */}
+      <TextInput
+        label={t('accessKeys.nameLabel')}
+        description={t('accessKeys.nameHint')}
+        value={name}
+        onChange={setName}
+        width="100%"
+        hasAutoFocus={!coarsePointer}
+        status={attempted && nameMissing ? { type: 'error', message: t('accessKeys.nameRequired') } : undefined}
+        {...({ maxLength: 100 } as Record<string, unknown>)}
+      />
+      <div className="sm:max-w-60">
+        <Selector
+          label={t('accessKeys.expiryLabel')}
+          width="100%"
+          presentation="adaptive"
+          options={[
+            ...EXPIRY_PRESET_DAYS.map((days) => ({ value: String(days), label: t('accessKeys.expiryDays', { count: days }) })),
+            { value: 'never', label: t('accessKeys.expiryNever') },
+          ]}
+          value={expiry}
+          onChange={(value) => { if (value) setExpiry(value as ExpiryPreset) }}
+        />
+      </div>
+
+      <div role="group" aria-labelledby={`${hintId}-title`} aria-describedby={hintId} className="flex flex-col gap-4">
+        <div className="flex flex-col gap-0.5">
+          <Heading level={3} id={`${hintId}-title`}>{t('accessKeys.permissionsLabel')}</Heading>
+          <Text id={hintId} type="supporting" color="secondary">{t('accessKeys.selectScopeHint')}</Text>
+        </div>
+        {attempted && scopeMissing && (
+          <FieldStatus type="error" variant="detached" message={t('accessKeys.scopeRequired')} />
+        )}
+        <ScopeGroup
+          label={t('accessKeys.groupRead')}
+          scopes={READ_SCOPES}
+          selected={selected}
+          onToggle={toggle}
+          onToggleAll={() => toggleGroup(READ_SCOPES)}
+        />
+        <ScopeGroup
+          label={t('accessKeys.groupWrite')}
+          scopes={WRITE_SCOPES}
+          selected={selected}
+          onToggle={toggle}
+          onToggleAll={() => toggleGroup(WRITE_SCOPES)}
+        />
+      </div>
+    </DialogForm>
+  )
+}
+
+// Astryx centres a checkbox on its label and hint together; a hint over two or three lines would
+// leave the box floating beside the middle of it, so it lines up with the label instead.
+const CHECKBOX_ON_LABEL = '[&>div]:items-start'
+
+/** A group's checkbox, ticked, empty or partly ticked, over its permissions, each with what it allows. */
+function ScopeGroup({
+  label,
+  scopes,
+  selected,
+  onToggle,
+  onToggleAll,
+}: {
+  label: string
+  scopes: readonly string[]
+  selected: string[]
+  onToggle: (scope: string) => void
+  onToggleAll: () => void
+}) {
+  const { t } = useTranslation()
+  const count = scopes.filter((s) => selected.includes(s)).length
+  const state = count === 0 ? false : count === scopes.length ? true : 'indeterminate'
+
+  return (
+    <section className="flex flex-col gap-2">
+      <CheckboxInput
+        label={label}
+        description={t('accessKeys.groupCount', { count, total: scopes.length })}
+        value={state}
+        onChange={onToggleAll}
+        className={CHECKBOX_ON_LABEL}
+      />
+      {/* Plain rows rather than a CheckboxList: its rows tint once ticked, and a whole group
+          ticked at once would turn into one green block. The group's name tells a screen reader
+          which "Accounts" it is in: reading and writing both have one. */}
+      <ul role="group" aria-label={label} className="ml-7 grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+        {scopes.map((scope) => {
+          const k = scopeI18nKey(scope)
+          return (
+            <li key={scope} className="min-w-0">
+              <CheckboxInput
+                label={t(`accessKeys.scopes.${k}.label`)}
+                description={t(`accessKeys.scopes.${k}.desc`)}
+                value={selected.includes(scope)}
+                onChange={() => onToggle(scope)}
+                className={CHECKBOX_ON_LABEL}
+              />
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+function SecretView({ secret, endpoint, onDone }: { secret: string; endpoint: string; onDone: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <DialogLayout
+      title={t('accessKeys.secretTitle')}
+      subtitle={t('accessKeys.secretWarning')}
+      footer={
+        <DialogActions>
+          <Button label={t('accessKeys.done')} variant="primary" onClick={onDone} className="picsou-touch-hit" />
+        </DialogActions>
+      }
+    >
+      <CopyValue value={secret} copyLabel={t('accessKeys.copySecret')} />
+      <section className="flex min-w-0 flex-col gap-3">
+        <Heading level={3}>{t('accessKeys.connectQuickTitle')}</Heading>
+        <McpQuickConnect endpoint={endpoint} token={secret} showTokenStatusHint />
+      </section>
+    </DialogLayout>
   )
 }

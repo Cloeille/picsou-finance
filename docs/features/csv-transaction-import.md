@@ -1,6 +1,6 @@
 # Feature: CSV transaction import (trades and bank/card statements)
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -48,7 +48,11 @@ Two phases, modelled on the Finary XLSX importer but mapping **columns** into an
 - `backend-rs/src/transfer/csv_import/mod.rs` —
   `POST /api/accounts/{id}/transactions/import/preview` (multipart) and
   `POST /api/accounts/{id}/transactions/import` (JSON, `201`). Member-scoped + `syncBuckets` throttle.
-- `frontend/src/components/shared/ImportTransactionsModal.tsx` — the 3-step wizard.
+- `frontend/src/components/shared/ImportTransactionsModal.tsx` — the 3-step wizard, one Astryx
+  dialog: a file drop zone, then how to read the file (separator, decimal mark, date format in
+  Selectors, the column of each field, a sample of the lines in a table that scrolls sideways),
+  then what was imported, with the skipped lines and their reason. A file that cannot be read
+  says so on the drop zone. The focus returns to the dialog's title at each step.
 - `frontend/src/features/accounts/{api,hooks}.ts` — `importPreview` / `importExecute` + hooks.
 
 ### Flow
@@ -156,7 +160,8 @@ Shares `manual_transactions::recompute_derived_state` with the hand-typed lines:
   checking and SCPI balances untouched, overlapping statement skips held lines, a repeat inside one
   file is kept, invert sign on a card.
 - `ImportTransactionsModal.test.tsx` — preview → mapping → import request → result; statement
-  mapping (debit/credit, invert sign, duplicates count).
+  mapping (debit/credit, invert sign, duplicates count); an unreadable file kept on the first
+  step with its reason; back to the file; skipped lines listed with their reason.
 
 ## Links
 

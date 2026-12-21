@@ -86,56 +86,30 @@ omits an account.
 
 ## Frontend display
 
-All user-facing error strings derived from an Axios error MUST go through
-`extractErrorMessage(err, fallback)` in `frontend/src/lib/errors.ts`. It walks the
-Axios error in priority order: `response.data.detail` (the RFC 7807 problem body,
-with embedded-JSON detection on adapter strings of the form
-`"Enable Banking auth failed: {...}"`) → `response.data.message` → `err.message`
-(skipping the Axios boilerplate `"Request failed with status code N"`) →
-caller-supplied `fallback`.
+Two helpers in `frontend/src/lib/errors.ts` turn an Axios error into a string. Both read the
+backend's own message through `safeBackendMessage`, which keeps it only when it is user-safe
+(`LEAK_PATTERN` in that file lists what is not: class names, stack traces, Axios boilerplate
+such as `"Request failed with status code N"`) and otherwise returns `null`.
 
-Don't:
+- **`formatApiError(err, t, fallbackKey?)`** is the default wherever `t` is in scope. It is
+  translated and status-aware: a network failure, 401, 429 and 5xx always get a `common.errors.*`
+  key. Another 4xx keeps the backend's specific reason when it is user-safe (for example
+  "Cannot delete the last administrator"), then `403` gets `common.errors.forbidden`, anything
+  else `fallbackKey` (default `common.error`).
+- **`extractErrorMessage(err, fallback)`** is `safeBackendMessage(err) ?? fallback`, with no
+  status mapping. Use it where no translator is in scope, or where the caller passes its own
+  translated fallback (as the sync panels do).
 
-- Render `err.message` directly — it is usually `"Request failed with status code N"`.
-- Render `err.response?.data?.detail` directly — adapter strings may end in a JSON
-  blob and dump it to the user.
-- Hand-roll a regex on the error body — nested upstream JSON objects break naive
-  patterns. The helper uses `indexOf('{') + slice + JSON.parse` for that reason.
+Never render `err.message` or `err.response?.data?.detail` yourself: the first is usually the
+Axios boilerplate and the second may end in a JSON blob. `design-guardrails.test.ts` refuses both
+in `pages/` and `components/`; hooks and `lib/` follow the same rule. Never hand-roll a regex on
+the error body: nested upstream JSON breaks naive patterns (the helper uses
+`indexOf('{')` + `slice` + `JSON.parse`).
 
-Status-to-message mapping (as in `formatTrAuthError` in `lib/errors.ts` and
-`formatSidecarError` in `features/sync/sidecar-errors.ts`) must happen **before** the helper — only the unmapped tail
-should fall through. Those formatters read the status/detail through the typed
-`unknown`-safe accessors `getErrorStatus(err): number | undefined` and
-`getErrorDetail(err): string | undefined` (same file) — never an inline
-`(err as any).response?.status` cast. These two helpers centralise the single
-`as { response?: … }` cast so call sites stay `unknown`-typed and lint-clean. Pages that need a domain-specific default pass it as the
-`fallback` argument (e.g. `t('sync.tr.errors.unknownError')`).
-
-### `formatApiError(err, t, fallbackKey?)` — the default for most call sites
-
-`extractErrorMessage` returns a *string fallback*; `formatApiError` (same file) is
-the **translated, status-aware** wrapper and is what new code should reach for. It
-maps the HTTP status to an i18n key and only falls back to a backend-supplied
-message when that message is genuinely user-safe:
-
-- **401 → `common.errors.unauthorized`, 429 → `common.errors.tooManyRequests`,
-  ≥500 → `common.errors.serverError`** — the backend body here is absent or the
-  deliberately-vague "An unexpected error occurred", so we always translate.
-- **Other 4xx →** the backend's *specific* reason **when it's user-safe** (e.g.
-  "Cannot delete the last administrator") — this is why guard messages survive —
-  otherwise `403 → common.errors.forbidden`, anything else → `fallbackKey`
-  (default `common.error`).
-
-"User-safe" is decided by `safeBackendMessage`, which rejects any string matching
-`LEAK_PATTERN` (`Exception`, `.java`, `java.`/`org.`/`com.picsou`, the axios
-`"Request failed with status code N"` boilerplate, "stack trace") and returns
-`null` so the caller substitutes a friendly translation. `extractErrorMessage` is
-now a thin `safeBackendMessage(err) ?? fallback`.
-
-**Rule of thumb:** in a component with `t` available, use `formatApiError(err, t)`
-(optionally a feature `fallbackKey`). Reserve bare `extractErrorMessage` for
-non-React contexts where no translator is in scope. Never display a `` `${status} — …` `` string
-directly (`design-guardrails.test.ts` already refuses `err.message` and `response.data.detail`).
+A status-to-message mapping (`formatTrAuthError` in `lib/errors.ts`, `formatSidecarError` in
+`features/sync/sidecar-errors.ts`) runs **before** the helper, so only the unmapped tail falls
+through. Those formatters read the status and detail through `getErrorStatus(err)` and
+`getErrorDetail(err)` (same file), never an inline `(err as any).response?.status` cast.
 
 The shared Axios client redirects ordinary GET 5xx errors to `/error/500`. Use
 `skipGlobalErrorRedirect: true` only for queries whose failure is expected to be

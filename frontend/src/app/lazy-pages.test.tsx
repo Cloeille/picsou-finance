@@ -2,13 +2,13 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import { StrictMode, Suspense } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { clearChunkReloadMarker, reloadOnceOnChunkError } from '@/lib/chunk-reload'
-import { BudgetLayout, BudgetTransactionsPage, SpendingPage } from './lazy-pages'
+import { BudgetLayout, BudgetTransactionsPage, EnvelopesPage } from './lazy-pages'
 import * as preloadable from './preloadable'
 import { prefetchRoute } from './route-prefetch'
 
 const mounted = vi.hoisted(() => vi.fn())
-vi.mock('@/pages/budget/SpendingPage', () => ({
-  SpendingPage: () => <div>spending</div>,
+vi.mock('@/pages/budget/EnvelopesPage', () => ({
+  EnvelopesPage: () => <div>envelopes</div>,
 }))
 vi.mock('@/pages/budget/BudgetLayout', () => ({
   BudgetLayout: () => <div>layout</div>,
@@ -46,17 +46,17 @@ it('renders both prefetched Budget chunks on the first commit without mounting o
 it('keeps a cold navigation local to the page and renders synchronously on return', async () => {
   const { unmount } = render(
     <Suspense fallback="outer boundary">
-      <SpendingPage />
+      <EnvelopesPage />
     </Suspense>,
   )
 
   // The delayed route placeholder owns this wait, even when there was no hover.
   expect(screen.queryByText('outer boundary')).toBeNull()
-  await screen.findByText('spending')
+  await screen.findByText('envelopes')
   unmount()
 
-  render(<SpendingPage />)
-  expect(screen.getByText('spending')).toBeTruthy()
+  render(<EnvelopesPage />)
+  expect(screen.getByText('envelopes')).toBeTruthy()
 })
 
 it('shares an in-flight import and never mounts a page after navigation away', async () => {

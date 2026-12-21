@@ -1,19 +1,16 @@
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Copy, ArrowSquareOut } from '@phosphor-icons/react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Button } from '@astryxdesign/core/Button'
+import { CodeBlock } from '@astryxdesign/core/CodeBlock'
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout'
+import { Link } from '@astryxdesign/core/Link'
+import { Text } from '@astryxdesign/core/Text'
 import { useInstanceStatus } from '@/features/admin/hooks'
 import { useAuthStore } from '@/stores/auth-store'
-import { useAppStore } from '@/stores/app-store'
+import { selectQuietDemo, useAppStore } from '@/stores/app-store'
 import {
+  PICSOU_RELEASES_URL,
   PICSOU_UPDATE_COMMAND,
   WHATS_NEW_RELEASES,
   releaseNotesUrl,
@@ -30,109 +27,107 @@ export function WhatsNewDialog({ open, onOpenChange }: WhatsNewDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = resolveWhatsNewLocale(i18n.resolvedLanguage ?? i18n.language)
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
-  const demoMode = useAppStore((s) => s.demoMode)
+  const quietDemo = useAppStore(selectQuietDemo)
   const desktopMode = useAppStore((s) => s.desktopMode)
-  const { data: instanceStatus } = useInstanceStatus(open && isAdmin && !demoMode)
-  const [copied, setCopied] = useState(false)
-
-  async function handleCopyUpdate() {
-    try {
-      await navigator.clipboard.writeText(PICSOU_UPDATE_COMMAND)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      // Clipboard API unavailable (non-HTTPS or blocked)
-    }
-  }
+  const { data: instanceStatus } = useInstanceStatus(open && isAdmin && !quietDemo)
+  const update = instanceStatus?.update
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{t('whatsNew.title')}</DialogTitle>
-          <DialogDescription>{t('whatsNew.subtitle')}</DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-5">
-          {instanceStatus?.update && (
-            <div className="space-y-2.5 rounded-xl border border-primary/25 bg-primary/5 p-3.5 text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold text-foreground">
-                  {t('whatsNew.updateAvailable', { version: `v${instanceStatus.update.latestVersion}` })}
-                </span>
-                <a
-                  href={instanceStatus.update.releaseUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                >
-                  <span>{t('whatsNew.viewReleaseNotes')}</span>
-                  <ArrowSquareOut className="size-3" aria-hidden="true" />
-                </a>
-              </div>
-              {!desktopMode && (
-                <>
-                  <p className="text-sm text-muted-foreground">{t('whatsNew.updateInstructions')}</p>
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background px-3 py-2">
-                    <code className="min-w-0 truncate font-mono text-xs text-foreground">
-                      {PICSOU_UPDATE_COMMAND}
-                    </code>
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={copied ? t('whatsNew.copied') : t('whatsNew.copy')}
-                      title={copied ? t('whatsNew.copied') : t('whatsNew.copy')}
-                      onClick={() => void handleCopyUpdate()}
-                    >
-                      {copied
-                        ? <Check className="size-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
-                        : <Copy className="size-3.5" aria-hidden="true" />}
-                    </Button>
+    // Padding 6 (24 px): one step above the cards' 5, as a modal sits above them.
+    <Dialog isOpen={open} onOpenChange={onOpenChange} width={520} padding={6} purpose="info">
+      {/* DialogHeader is a LayoutHeader: it carries its own inset and expects the body and the
+          actions in the matching Layout slots. Content placed next to it directly starts at the
+          dialog's edge while the title sits one inset further in. */}
+      <Layout
+        header={
+          <DialogHeader
+            title={t('whatsNew.title')}
+            subtitle={t('whatsNew.subtitle')}
+            onOpenChange={onOpenChange}
+          />
+        }
+        content={
+          <LayoutContent>
+            <div className="flex flex-col gap-6">
+              {update && (
+                <div className="flex flex-col gap-2.5 rounded-[var(--radius-container)] border border-[var(--color-border)] bg-[var(--color-background-muted)] p-4">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                    <Text weight="semibold">
+                      {t('whatsNew.updateAvailable', { version: `v${update.latestVersion}` })}
+                    </Text>
+                    <Link href={update.releaseUrl} isExternalLink type="supporting">
+                      {t('whatsNew.viewReleaseNotes')}
+                    </Link>
                   </div>
-                </>
-              )}
-            </div>
-          )}
-
-          <div className="divide-y divide-border/60">
-            {WHATS_NEW_RELEASES.map((release, idx) => (
-              <section key={release.version} className="py-5 first:pt-0 last:pb-0">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Badge variant={idx === 0 ? 'default' : 'secondary'} className="tabular-nums">
-                      v{release.version}
-                    </Badge>
-                    <span className="text-xs tabular-nums text-muted-foreground">
-                      {formatDate(release.date, getLocale())}
-                    </span>
-                  </div>
-                  <a
-                    href={releaseNotesUrl(release.version)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary hover:underline"
-                  >
-                    <span>{t('whatsNew.seeMore')}</span>
-                    <ArrowSquareOut className="size-3" aria-hidden="true" />
-                  </a>
-                </div>
-                <ul className="space-y-2 text-sm text-foreground/90">
-                  {release.highlights[locale].map((item, itemIdx) => (
-                    <li key={itemIdx} className="flex items-start gap-2.5">
-                      <span
-                        className="mt-2 size-1.5 shrink-0 rounded-full bg-primary/70"
-                        aria-hidden="true"
+                  {/* The Docker command means nothing to Desktop, which updates itself. */}
+                  {!desktopMode && (
+                    <>
+                      <Text type="supporting" color="secondary">{t('whatsNew.updateInstructions')}</Text>
+                      {/* Plain text: syntax colours would add hues the palette keeps off chrome. */}
+                      <CodeBlock
+                        code={PICSOU_UPDATE_COMMAND}
+                        language="plaintext"
+                        hasLanguageLabel={false}
+                        size="sm"
+                        width="100%"
+                        isWrapped
                       />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </div>
-        </div>
-      </DialogContent>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {WHATS_NEW_RELEASES.map((release) => (
+                <section key={release.version} className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                    <span className="inline-flex items-baseline gap-2">
+                      <Text as="h3" weight="semibold" hasTabularNumbers>{release.version}</Text>
+                      <Text type="supporting" color="secondary" hasTabularNumbers>
+                        {formatDate(release.date, getLocale())}
+                      </Text>
+                    </span>
+                    <Link href={releaseNotesUrl(release.version)} isExternalLink type="supporting">
+                      {t('whatsNew.seeMore')}
+                    </Link>
+                  </div>
+                  <ul className="flex list-disc flex-col gap-1.5 pl-5 text-[var(--color-text-primary)] marker:text-[var(--color-icon-accent)]">
+                    {release.highlights[locale].map((item) => (
+                      <li key={item}>
+                        <Text>{item}</Text>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter>
+            {/* Side by side from 640 px; below, the two labels no longer fit one row, so they
+                stack at full width with the primary action on top, under the thumb. The 12 px
+                gap lets each 32 px button take a 44 px touch area without overlap. */}
+            <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end [&>*]:w-full sm:[&>*]:w-auto">
+              <Button
+                label={t('whatsNew.fullChangelog')}
+                variant="secondary"
+                href={PICSOU_RELEASES_URL}
+                target="_blank"
+                rel="noreferrer"
+                // Astryx's Icon, not a bare Phosphor glyph: it takes the button's icon size.
+                endContent={<Icon icon="externalLink" />}
+                className="picsou-touch-hit"
+              />
+              <Button
+                label={t('common.close')}
+                variant="primary"
+                onClick={() => onOpenChange(false)}
+                className="picsou-touch-hit"
+              />
+            </div>
+          </LayoutFooter>
+        }
+      />
     </Dialog>
   )
 }

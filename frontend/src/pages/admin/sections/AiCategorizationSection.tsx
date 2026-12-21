@@ -1,44 +1,25 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useForm, useWatch, Controller } from 'react-hook-form'
-import { NativeSelect } from '@/components/shared/NativeSelect'
+import { toast } from 'sonner'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { Icon } from '@astryxdesign/core/Icon'
+import { NumberInput } from '@astryxdesign/core/NumberInput'
+import { Selector } from '@astryxdesign/core/Selector'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { PencilSimple, Plus, Trash } from '@phosphor-icons/react'
+import { CardHeader } from '@/components/shared/CardHeader'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { z } from 'zod'
-import {
-  Check,
-  CircleNotch,
-  Key as KeyRound,
-  PencilSimple,
-  Plus,
-  Trash,
-  X,
-} from '@phosphor-icons/react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { DialogForm } from '@/components/shared/DialogForm'
+import type { AdminAiSettings, AiTestResult } from '@/features/admin/api'
+import { useListAiModels, useTestAi, useUpdateAi } from '@/features/admin/hooks'
 import { extractErrorMessage } from '@/lib/errors'
-import { useUpdateAi, useTestAi, useListAiModels } from '@/features/admin/hooks'
-import type { AdminAiSettings } from '@/features/admin/api'
 import { useAppStore } from '@/stores/app-store'
-
-const schema = z.object({
-  provider: z.string().min(1),
-  model: z.string(),
-  baseUrl: z.string(),
-  apiKey: z.string(),
-  maxConcurrency: z.number().int().min(1).max(16).optional(),
-})
-
-type FormValues = z.infer<typeof schema>
 
 type ApiKeyRequirement = 'required' | 'optional' | 'none'
 
@@ -54,68 +35,17 @@ interface ProviderSpec {
 }
 
 const PROVIDERS: readonly ProviderSpec[] = [
-  {
-    value: 'anthropic',
-    label: 'Anthropic',
-    baseUrl: 'https://api.anthropic.com',
-    model: 'claude-haiku-4-5',
-    maxConcurrency: 8,
-    apiKey: 'required',
-  },
-  {
-    value: 'openai',
-    label: 'OpenAI',
-    baseUrl: 'https://api.openai.com',
-    model: 'gpt-4o-mini',
-    maxConcurrency: 8,
-    apiKey: 'required',
-  },
-  {
-    value: 'gemini',
-    label: 'Google Gemini',
-    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    model: 'gemini-flash-latest',
-    maxConcurrency: 4,
-    apiKey: 'required',
-  },
-  {
-    value: 'mistral',
-    label: 'Mistral',
-    baseUrl: 'https://api.mistral.ai',
-    model: 'mistral-small-latest',
-    maxConcurrency: 4,
-    apiKey: 'required',
-  },
-  {
-    value: 'openrouter',
-    label: 'OpenRouter',
-    baseUrl: 'https://openrouter.ai/api',
-    model: 'anthropic/claude-3.5-haiku',
-    maxConcurrency: 8,
-    apiKey: 'required',
-  },
-  {
-    value: 'ollama',
-    label: 'Ollama',
-    baseUrl: 'http://ollama:11434',
-    desktopBaseUrl: 'http://localhost:11434',
-    model: 'qwen3:0.6b',
-    maxConcurrency: 4,
-    apiKey: 'none',
-  },
-  {
-    value: 'custom',
-    labelKey: 'admin.ai.providerCustom',
-    baseUrl: '',
-    model: '',
-    maxConcurrency: 4,
-    apiKey: 'optional',
-  },
+  { value: 'anthropic', label: 'Anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-haiku-4-5', maxConcurrency: 8, apiKey: 'required' },
+  { value: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com', model: 'gpt-4o-mini', maxConcurrency: 8, apiKey: 'required' },
+  { value: 'gemini', label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-flash-latest', maxConcurrency: 4, apiKey: 'required' },
+  { value: 'mistral', label: 'Mistral', baseUrl: 'https://api.mistral.ai', model: 'mistral-small-latest', maxConcurrency: 4, apiKey: 'required' },
+  { value: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', model: 'anthropic/claude-3.5-haiku', maxConcurrency: 8, apiKey: 'required' },
+  // In Docker the model server is the `ollama` service; the desktop app reaches the one on the Mac.
+  { value: 'ollama', label: 'Ollama', baseUrl: 'http://ollama:11434', desktopBaseUrl: 'http://localhost:11434', model: 'qwen3:0.6b', maxConcurrency: 4, apiKey: 'none' },
+  { value: 'custom', labelKey: 'admin.ai.providerCustom', baseUrl: '', model: '', maxConcurrency: 4, apiKey: 'optional' },
 ]
 
-function getProviderSpec(value: string): ProviderSpec | undefined {
-  return PROVIDERS.find((p) => p.value === value)
-}
+const getProviderSpec = (value: string) => PROVIDERS.find((p) => p.value === value)
 
 function defaultBaseUrlFor(spec: ProviderSpec | undefined, desktopMode: boolean): string {
   if (!spec) return ''
@@ -131,199 +61,296 @@ function urlOrigin(raw: string): string | null {
   }
 }
 
+interface FormValues {
+  provider: string
+  model: string
+  baseUrl: string
+  apiKey: string
+  maxConcurrency: number
+}
+
 function formValuesFromSettings(settings: AdminAiSettings, desktopMode: boolean): FormValues {
-  const provider = settings.provider !== 'none' ? settings.provider : 'anthropic'
+  // With no service saved, the stored values are the server's blanks: the first service's own
+  // defaults apply, its number of requests at once included.
+  const saved = settings.provider !== 'none' ? settings : null
+  const provider = saved?.provider ?? 'anthropic'
   const spec = getProviderSpec(provider)
   return {
     provider,
-    model: settings.model || spec?.model || '',
-    baseUrl: settings.baseUrl || defaultBaseUrlFor(spec, desktopMode),
+    model: saved?.model || spec?.model || '',
+    baseUrl: saved?.baseUrl || defaultBaseUrlFor(spec, desktopMode),
     apiKey: '',
-    maxConcurrency: settings.maxConcurrency ?? spec?.maxConcurrency ?? 4,
+    maxConcurrency: saved?.maxConcurrency ?? spec?.maxConcurrency ?? 4,
   }
 }
 
+function useProviderLabel() {
+  const { t } = useTranslation()
+  return (value: string) => {
+    const spec = getProviderSpec(value)
+    if (!spec) return value
+    return spec.labelKey ? t(spec.labelKey) : (spec.label ?? value)
+  }
+}
+
+/** What a connection test said: the service's own words (often English) under our verdict. */
+function TestOutcome({ data, error }: { data: AiTestResult | undefined; error: unknown }) {
+  const { t } = useTranslation()
+  // The server words its outcome in English. A success needs no more than the title; a failure
+  // keeps the server's words, which carry the provider's own reason (a refused key, a wrong model).
+  if (data?.ok) return <Banner status="success" title={t('admin.ai.testOk')} />
+  if (data?.ok === false || error) {
+    return (
+      <Banner
+        status="error"
+        title={t('admin.ai.testFailed')}
+        description={data?.message ?? extractErrorMessage(error)}
+        role="alert"
+      />
+    )
+  }
+  return null
+}
+
+/**
+ * Administration → AI and categorisation: the optional service that sorts what the rules leave
+ * uncategorised. A summary of the saved service with its test, edit and removal, or a line saying
+ * there is none; choosing or editing one happens in a dialog.
+ */
 export function AiCategorizationSection({ settings }: { settings: AdminAiSettings }) {
   const { t } = useTranslation()
+  const providerLabel = useProviderLabel()
+  const update = useUpdateAi()
+  const testAi = useTestAi()
+  const [formOpen, setFormOpen] = useState(false)
+  const [confirmRemove, setConfirmRemove] = useState(false)
+
+  const desktopMode = useAppStore((state) => state.desktopMode)
+  const isConfigured = settings.provider !== 'none'
+  const savedSpec = getProviderSpec(settings.provider)
+  const displayedModel = settings.model || savedSpec?.model || ''
+  // The form saves the service's own address too; only one the admin changed is worth a line.
+  const customAddress =
+    settings.baseUrl && settings.baseUrl !== defaultBaseUrlFor(savedSpec, desktopMode) ? settings.baseUrl : ''
+
+  function openForm() {
+    testAi.reset?.()
+    setFormOpen(true)
+  }
+
+  async function removeProvider() {
+    try {
+      await update.mutateAsync({ provider: 'none', model: '', baseUrl: '', apiKey: '', maxConcurrency: 4 })
+    } catch {
+      // The confirmation stays open on the error it shows.
+      return
+    }
+    testAi.reset?.()
+    setConfirmRemove(false)
+    toast.success(t('admin.ai.removed'))
+  }
+
+  return (
+    <Card padding={5}>
+      <CardHeader
+        title={t('admin.ai.title')}
+        help={t('admin.ai.description')}
+        actions={
+          !isConfigured && (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Icon icon={Plus} />}
+              className="picsou-touch-hit"
+              label={t('admin.ai.addProvider')}
+              onClick={openForm}
+            />
+          )
+        }
+      />
+
+      {!isConfigured ? (
+        <Text type="supporting" color="secondary">{t('admin.ai.empty')}</Text>
+      ) : (
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Text weight="medium">{providerLabel(settings.provider)}</Text>
+                <Badge variant="success" label={t('admin.ai.statusActive')} />
+              </div>
+              {displayedModel && (
+                <Text type="supporting" color="secondary" className="break-all">
+                  {t('admin.ai.summaryModel', { model: displayedModel })}
+                </Text>
+              )}
+              {customAddress && (
+                <Text type="supporting" color="secondary" className="break-all">
+                  {t('admin.ai.summaryAddress', { address: customAddress })}
+                </Text>
+              )}
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="picsou-touch-hit"
+                label={t('admin.ai.test')}
+                isLoading={testAi.isPending}
+                onClick={() =>
+                  testAi.mutate({ provider: settings.provider, model: settings.model, baseUrl: settings.baseUrl, apiKey: '' })
+                }
+              />
+              {/* Kept together so the bin never wraps onto a line of its own on a phone. */}
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<Icon icon={PencilSimple} />}
+                  className="picsou-touch-hit"
+                  label={t('common.edit')}
+                  onClick={openForm}
+                />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  isIconOnly
+                  icon={<Icon icon={Trash} />}
+                  className="picsou-touch-hit"
+                  label={t('admin.ai.removeProvider')}
+                  onClick={() => setConfirmRemove(true)}
+                />
+              </div>
+            </div>
+          </div>
+          <TestOutcome data={testAi.data} error={testAi.isError ? testAi.error : null} />
+        </div>
+      )}
+
+      <Dialog isOpen={formOpen} onOpenChange={setFormOpen} width={560} padding={6} purpose="form">
+        {formOpen && <ProviderForm settings={settings} onClose={() => setFormOpen(false)} />}
+      </Dialog>
+
+      <ConfirmDialog
+        open={confirmRemove}
+        onOpenChange={setConfirmRemove}
+        title={t('admin.ai.removeProvider')}
+        description={t('admin.ai.removeProviderConfirm')}
+        confirmLabel={t('admin.ai.remove')}
+        variant="destructive"
+        error={update.error ? extractErrorMessage(update.error) : undefined}
+        onConfirm={() => void removeProvider()}
+        loading={update.isPending}
+      />
+    </Card>
+  )
+}
+
+type FieldErrors = Partial<Record<'baseUrl' | 'model' | 'apiKey', string>>
+
+/**
+ * Choosing or editing the service. Mounted only while its dialog is open, so each opening starts
+ * from the saved settings. The service's address and the number of requests at once are filled
+ * for each service and sit behind "Advanced", except for another OpenAI-compatible service, whose
+ * address only the member knows.
+ */
+function ProviderForm({ settings, onClose }: { settings: AdminAiSettings; onClose: () => void }) {
+  const { t } = useTranslation()
+  const providerLabel = useProviderLabel()
   const desktopMode = useAppStore((s) => s.desktopMode)
   const update = useUpdateAi()
   const testAi = useTestAi()
   const listModels = useListAiModels()
 
   const isConfigured = settings.provider !== 'none'
-  const [formOpen, setFormOpen] = useState(false)
-  const [confirmRemove, setConfirmRemove] = useState(false)
-  const [savedNotice, setSavedNotice] = useState(false)
-  const lastFetchedModelsKeyRef = useRef<string | null>(null)
-  const setLastFetchedModelsKey = (key: string | null) => {
-    lastFetchedModelsKeyRef.current = key
-  }
+  const [values, setValues] = useState<FormValues>(() => formValuesFromSettings(settings, desktopMode))
+  const [errors, setErrors] = useState<FieldErrors>({})
+  // The model list last asked for, so leaving a field twice does not ask the service twice.
+  const lastModelsKey = useRef<string | null>(null)
 
-  const {
-    register,
-    handleSubmit,
-    reset,
-    control,
-    getValues,
-    setValue,
-    setError,
-    clearErrors,
-    formState,
-  } = useForm<FormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: formValuesFromSettings(settings, desktopMode),
-  })
-
-  useEffect(() => {
-    if (!formOpen) {
-      lastFetchedModelsKeyRef.current = null
-      reset(formValuesFromSettings(settings, desktopMode))
-    }
-  }, [settings, desktopMode, formOpen, reset])
-
-  useEffect(() => () => {
-    lastFetchedModelsKeyRef.current = null
-  }, [])
-
-  const provider = useWatch({ control, name: 'provider' })
-  const currentSpec = getProviderSpec(provider)
-  const keyKept = settings.apiKeyPresent && provider === settings.provider
+  const spec = getProviderSpec(values.provider)
+  // The saved key is kept only for the provider it was saved with.
+  const keyKept = settings.apiKeyPresent && values.provider === settings.provider
   const modelSuggestions = listModels.data?.ok ? listModels.data.models : []
   const modelsFailed = listModels.isError || listModels.data?.ok === false
 
-  const providerLabel = (value: string) => {
-    const spec = getProviderSpec(value)
-    if (!spec) return value
-    return spec.labelKey ? t(spec.labelKey) : (spec.label ?? value)
-  }
-
-  const canFetchModelsFor = (
-    targetProvider: string,
-    targetBaseUrl: string,
-    targetApiKey: string,
-  ): boolean => {
-    const spec = getProviderSpec(targetProvider)
-    if (!spec) return false
-    if (spec.apiKey === 'required') {
+  function canFetchModelsFor(provider: string, baseUrl: string, apiKey: string): boolean {
+    const target = getProviderSpec(provider)
+    if (!target) return false
+    if (target.apiKey === 'required') {
+      // A saved key may be sent only back to the address it was saved for.
       const savedOrigin = urlOrigin(
         settings.baseUrl.trim() || defaultBaseUrlFor(getProviderSpec(settings.provider), desktopMode),
       )
       const kept =
         settings.apiKeyPresent &&
-        targetProvider === settings.provider &&
+        provider === settings.provider &&
         savedOrigin !== null &&
-        savedOrigin === urlOrigin(targetBaseUrl.trim() || defaultBaseUrlFor(spec, desktopMode))
-      return Boolean(targetApiKey.trim() || kept)
+        savedOrigin === urlOrigin(baseUrl.trim() || defaultBaseUrlFor(target, desktopMode))
+      return Boolean(apiKey.trim() || kept)
     }
-    if (targetProvider === 'custom') {
-      return Boolean(targetBaseUrl.trim())
-    }
+    if (provider === 'custom') return Boolean(baseUrl.trim())
     return true
   }
 
-  const requestModelList = (
-    targetProvider: string,
-    targetBaseUrl: string,
-    targetApiKey: string,
-    force = false,
-  ) => {
-    if (!canFetchModelsFor(targetProvider, targetBaseUrl, targetApiKey)) return
-    const payload = {
-      provider: targetProvider,
-      baseUrl: targetBaseUrl.trim(),
-      apiKey: targetProvider === 'ollama' ? '' : targetApiKey,
-    }
+  function requestModelList(provider: string, baseUrl: string, apiKey: string, force = false) {
+    if (!canFetchModelsFor(provider, baseUrl, apiKey)) return
+    const payload = { provider, baseUrl: baseUrl.trim(), apiKey: provider === 'ollama' ? '' : apiKey }
     const requestKey = `${payload.provider}\0${payload.baseUrl}\0${payload.apiKey}`
-    // Skip duplicate fetches while the same request is in flight or already loaded.
-    if (
-      !force &&
-      lastFetchedModelsKeyRef.current === requestKey &&
-      (listModels.isPending || listModels.data?.ok)
-    ) {
-      return
-    }
-    setLastFetchedModelsKey(requestKey)
+    if (!force && lastModelsKey.current === requestKey && (listModels.isPending || listModels.data?.ok)) return
+    lastModelsKey.current = requestKey
     listModels.mutate(payload)
   }
 
-  const openAddForm = () => {
-    setSavedNotice(false)
-    testAi.reset?.()
-    listModels.reset?.()
-    setLastFetchedModelsKey(null)
-    const spec = getProviderSpec('anthropic')
-    reset({
-      provider: 'anthropic',
-      model: spec?.model ?? '',
-      baseUrl: defaultBaseUrlFor(spec, desktopMode),
-      apiKey: '',
-      maxConcurrency: spec?.maxConcurrency ?? 8,
-    })
-    setFormOpen(true)
-  }
+  // An edit lists the saved provider's models at once, with its kept key.
+  const listSavedModels = useEffectEvent(() => {
+    if (isConfigured) requestModelList(values.provider, values.baseUrl, '', true)
+  })
+  useEffect(() => listSavedModels(), [])
 
-  const openEditForm = () => {
-    setSavedNotice(false)
-    testAi.reset?.()
-    listModels.reset?.()
-    setLastFetchedModelsKey(null)
-    const nextValues = formValuesFromSettings(settings, desktopMode)
-    reset(nextValues)
-    setFormOpen(true)
-    requestModelList(nextValues.provider, nextValues.baseUrl, '', true)
-  }
-
-  const closeForm = () => {
-    testAi.reset?.()
-    listModels.reset?.()
-    setLastFetchedModelsKey(null)
-    reset(formValuesFromSettings(settings, desktopMode))
-    setFormOpen(false)
-  }
-
-  const handleProviderChange = (nextProvider: string, onFieldChange: (value: string) => void) => {
-    const nextSpec = getProviderSpec(nextProvider)
+  function changeProvider(next: string) {
+    const nextSpec = getProviderSpec(next)
     // A URL or a model typed for one provider is wrong for another: each provider starts from its
     // defaults, and the saved provider from its saved values.
-    const saved = nextProvider === settings.provider ? settings : null
+    const saved = next === settings.provider ? settings : null
     const nextBaseUrl = saved?.baseUrl.trim() || defaultBaseUrlFor(nextSpec, desktopMode)
-
-    onFieldChange(nextProvider)
-    setValue('baseUrl', nextBaseUrl)
-    setValue('model', saved?.model.trim() || nextSpec?.model || '')
-    setValue('apiKey', '')
-    setValue('maxConcurrency', saved?.maxConcurrency ?? nextSpec?.maxConcurrency ?? 4)
-    clearErrors(['apiKey', 'baseUrl', 'model', 'maxConcurrency'])
+    setValues({
+      provider: next,
+      baseUrl: nextBaseUrl,
+      model: saved?.model.trim() || nextSpec?.model || '',
+      apiKey: '',
+      maxConcurrency: saved?.maxConcurrency ?? nextSpec?.maxConcurrency ?? 4,
+    })
+    setErrors({})
     testAi.reset?.()
     listModels.reset?.()
-    setLastFetchedModelsKey(null)
-
-    if (
-      nextProvider === 'ollama' ||
-      (settings.apiKeyPresent && nextProvider === settings.provider)
-    ) {
-      requestModelList(nextProvider, nextBaseUrl, '', true)
+    lastModelsKey.current = null
+    if (next === 'ollama' || (settings.apiKeyPresent && next === settings.provider)) {
+      requestModelList(next, nextBaseUrl, '', true)
     }
   }
 
-  const handleBlurFetchModels = () => {
-    const { provider: currentProvider, baseUrl, apiKey } = getValues()
-    requestModelList(currentProvider, baseUrl, apiKey)
+  function setField<K extends keyof FormValues>(field: K, value: FormValues[K]) {
+    setValues((prev) => ({ ...prev, [field]: value }))
+    setErrors((prev) => (field in prev ? { ...prev, [field]: undefined } : prev))
   }
 
-  const onSubmit = handleSubmit(async (values) => {
-    const spec = getProviderSpec(values.provider)
-    if (values.provider === 'custom' && !values.baseUrl.trim()) {
-      setError('baseUrl', { type: 'manual', message: t('admin.ai.baseUrlRequired') })
-      return
-    }
-    if (values.provider === 'custom' && !values.model.trim()) {
-      setError('model', { type: 'manual', message: t('admin.ai.modelRequired') })
-      return
-    }
-    const needsKey = spec ? spec.apiKey === 'required' : values.provider !== 'none'
-    if (needsKey && !keyKept && !values.apiKey.trim()) {
-      setError('apiKey', { type: 'manual', message: t('admin.ai.apiKeyRequired') })
+  const fetchModelsOnLeave = () => requestModelList(values.provider, values.baseUrl, values.apiKey)
+
+  function validate(): FieldErrors {
+    const found: FieldErrors = {}
+    const custom = values.provider === 'custom'
+    if (custom && !values.baseUrl.trim()) found.baseUrl = t('admin.ai.baseUrlRequired')
+    if (custom && !values.model.trim()) found.model = t('admin.ai.modelRequired')
+    if (spec?.apiKey === 'required' && !keyKept && !values.apiKey.trim()) found.apiKey = t('admin.ai.apiKeyRequired')
+    // The number of requests at once needs no check: its field keeps a whole number from 1 to 16.
+    return found
+  }
+
+  async function submit() {
+    const found = validate()
+    if (Object.values(found).some(Boolean)) {
+      setErrors(found)
       return
     }
     try {
@@ -335,367 +362,132 @@ export function AiCategorizationSection({ settings }: { settings: AdminAiSetting
         maxConcurrency: values.maxConcurrency,
       })
     } catch {
-      // Mutation state exposes update.error for the inline alert.
+      // The dialog stays open on the error DialogForm shows.
       return
     }
-    testAi.reset?.()
-    listModels.reset?.()
-    setFormOpen(false)
-    setSavedNotice(true)
-  })
-
-  const handleTestForm = () => {
-    const { provider: formProvider, model, baseUrl, apiKey } = getValues()
-    testAi.mutate({
-      provider: formProvider,
-      model,
-      baseUrl,
-      apiKey: formProvider === 'ollama' ? '' : apiKey,
-    })
+    toast.success(t('admin.ai.saved'))
+    onClose()
   }
 
-  const handleTestSaved = () => {
-    setSavedNotice(false)
-    testAi.mutate({
-      provider: settings.provider,
-      model: settings.model,
-      baseUrl: settings.baseUrl,
-      apiKey: '',
-    })
-  }
-
-  const handleRemoveProvider = async () => {
-    await update.mutateAsync({
-      provider: 'none',
-      model: '',
-      baseUrl: '',
-      apiKey: '',
-      maxConcurrency: 4,
-    })
-    testAi.reset?.()
-    listModels.reset?.()
-    setLastFetchedModelsKey(null)
-    setConfirmRemove(false)
-    setFormOpen(false)
-    setSavedNotice(false)
-  }
-
-  const displayedModel = settings.model || getProviderSpec(settings.provider)?.model || ''
-  const displayedBaseUrl = settings.baseUrl || ''
+  // Addresses and model names: no capitals, corrections or spell-check underlines.
+  const plainEntry = { autoCapitalize: 'none', hasAutoCorrect: false, hasSpellCheck: false } as const
+  const baseUrlField = (
+    <TextInput
+      label={t('admin.ai.baseUrl')}
+      description={values.provider === 'custom' ? undefined : t('admin.ai.baseUrlHint')}
+      value={values.baseUrl}
+      onChange={(value) => setField('baseUrl', value)}
+      status={errors.baseUrl ? { type: 'error', message: errors.baseUrl } : undefined}
+      width="100%"
+      {...plainEntry}
+      inputMode="url"
+      // Leaving the address asks the service for its models (the input takes the extra props).
+      {...({ onBlur: fetchModelsOnLeave } as Record<string, unknown>)}
+    />
+  )
 
   return (
-    <Card className="rounded-xl bg-card">
-      <CardHeader>
-        <CardTitle className="text-base font-semibold">
-            {t('admin.ai.title')}
-        </CardTitle>
-        <CardDescription>{t('admin.ai.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {!formOpen && !isConfigured && (
-          <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border/70 bg-muted/20 px-5 py-8 text-center">
-            <p className="text-sm text-muted-foreground">{t('admin.ai.empty')}</p>
-            <Button type="button" size="sm" onClick={openAddForm}>
-              <Plus className="size-4" aria-hidden="true" />
-              {t('admin.ai.addProvider')}
-            </Button>
-          </div>
-        )}
+    <DialogForm
+      title={isConfigured ? t('admin.ai.editProvider') : t('admin.ai.configureProvider')}
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel={t('common.save')}
+      submitting={update.isPending}
+      error={update.error ? extractErrorMessage(update.error) : null}
+    >
+      <Selector
+        label={t('admin.ai.provider')}
+        options={PROVIDERS.map((p) => ({ value: p.value, label: providerLabel(p.value) }))}
+        value={values.provider}
+        onChange={(next) => next && changeProvider(next)}
+        presentation="adaptive"
+      />
 
-        {!formOpen && isConfigured && (
-          <div className="space-y-3 rounded-xl border border-border/60 bg-muted/15 p-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0 space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold text-foreground">
-                    {providerLabel(settings.provider)}
-                  </span>
-                  <Badge
-                    variant="secondary"
-                    className="gap-1 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                  >
-                    <Check className="size-3" aria-hidden="true" />
-                    {t('admin.ai.statusActive')}
-                  </Badge>
-                </div>
+      {values.provider === 'custom' && baseUrlField}
 
-                {(displayedModel || displayedBaseUrl) && (
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-                    {displayedModel && (
-                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
-                        {displayedModel}
-                      </code>
-                    )}
-                    {displayedBaseUrl && (
-                      <span className="max-w-full truncate font-mono text-xs">{displayedBaseUrl}</span>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={testAi.isPending}
-                  onClick={handleTestSaved}
-                >
-                  {testAi.isPending ? t('admin.ai.testing') : t('admin.ai.test')}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={openEditForm}
-                >
-                  <PencilSimple className="size-3.5" aria-hidden="true" />
-                  {t('common.edit')}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="text-muted-foreground hover:text-destructive"
-                  aria-label={t('admin.ai.removeProvider')}
-                  title={t('admin.ai.removeProvider')}
-                  onClick={() => setConfirmRemove(true)}
-                >
-                  <Trash className="size-4" aria-hidden="true" />
-                </Button>
-              </div>
-            </div>
-
-            {savedNotice && (
-              <p className="text-sm text-emerald-700 dark:text-emerald-400">{t('admin.ai.saved')}</p>
-            )}
-            {testAi.data?.ok === true && (
-              <p className="text-sm text-emerald-700 dark:text-emerald-400">{testAi.data.message}</p>
-            )}
-            {(testAi.isError || testAi.data?.ok === false) && (
-              <p role="alert" className="text-sm text-destructive">
-                {testAi.data?.message ?? extractErrorMessage(testAi.error)}
-              </p>
-            )}
-          </div>
-        )}
-
-        {formOpen && (
-          <form
-            onSubmit={onSubmit}
-            className="space-y-4 rounded-xl border border-border/60 bg-muted/10 p-4 sm:p-5"
-            noValidate
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-foreground">
-                {isConfigured ? t('admin.ai.editProvider') : t('admin.ai.configureProvider')}
-              </h3>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t('common.close')}
-                onClick={closeForm}
-              >
-                <X className="size-4" aria-hidden="true" />
-              </Button>
-            </div>
-
-            {/* Provider select */}
-            <div className="space-y-1.5">
-              <Label htmlFor="admin-ai-provider">{t('admin.ai.provider')}</Label>
-              <Controller
-                name="provider"
-                control={control}
-                render={({ field }) => (
-                  <NativeSelect
-                    id="admin-ai-provider"
-                    value={field.value}
-                    onChange={(e) => handleProviderChange(e.target.value, field.onChange)}
-                  >
-                    {PROVIDERS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.labelKey ? t(opt.labelKey) : opt.label}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                )}
-              />
-            </div>
-
-            {/* Base URL */}
-            <div className="space-y-1.5">
-              <Label htmlFor="admin-ai-baseUrl">{t('admin.ai.baseUrl')}</Label>
-              <Input
-                id="admin-ai-baseUrl"
-                onBlurCapture={handleBlurFetchModels}
-                {...register('baseUrl', {
-                  onChange: () => {
-                    if (formState.errors.baseUrl) clearErrors('baseUrl')
-                  },
-                })}
-              />
-              {formState.errors.baseUrl && (
-                <p role="alert" className="text-sm text-destructive">
-                  {formState.errors.baseUrl.message}
-                </p>
-              )}
-            </div>
-
-            {/* Model */}
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Label htmlFor="admin-ai-model">{t('admin.ai.model')}</Label>
-                {listModels.isPending && (
-                  <span
-                    role="status"
-                    className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"
-                  >
-                    <CircleNotch className="size-3.5 animate-spin" aria-hidden="true" />
-                    {t('admin.ai.modelsLoading')}
-                  </span>
-                )}
-              </div>
-              <Input
-                id="admin-ai-model"
-                list={modelSuggestions.length > 0 ? 'admin-ai-model-suggestions' : undefined}
-                aria-describedby={modelsFailed ? 'admin-ai-models-error' : undefined}
-                {...register('model', {
-                  onChange: () => {
-                    if (formState.errors.model) clearErrors('model')
-                  },
-                })}
-              />
-              {modelSuggestions.length > 0 && (
-                <datalist id="admin-ai-model-suggestions">
-                  {modelSuggestions.map((modelId) => (
-                    <option key={modelId} value={modelId} />
-                  ))}
-                </datalist>
-              )}
-              {modelsFailed && (
-                <p
-                  id="admin-ai-models-error"
-                  aria-live="polite"
-                  className="text-sm text-muted-foreground"
-                >
-                  {t('admin.ai.modelsLoadFailed')}
-                </p>
-              )}
-              {formState.errors.model && (
-                <p role="alert" className="text-sm text-destructive">
-                  {formState.errors.model.message}
-                </p>
-              )}
-            </div>
-
-            {/* Max concurrency */}
-            <div className="space-y-1.5">
-              <Label htmlFor="admin-ai-maxConcurrency">{t('admin.ai.maxConcurrency')}</Label>
-              <Input
-                id="admin-ai-maxConcurrency"
-                type="number"
-                min={1}
-                max={16}
-                {...register('maxConcurrency', { valueAsNumber: true })}
-              />
-              <p className="text-sm text-muted-foreground">{t('admin.ai.maxConcurrencyHint')}</p>
-              {formState.errors.maxConcurrency && (
-                <p role="alert" className="text-sm text-destructive">
-                  {t('admin.ai.maxConcurrencyRange')}
-                </p>
-              )}
-            </div>
-
-            {/* API Key — hidden for Ollama */}
-            {currentSpec?.apiKey !== 'none' && (
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Label htmlFor="admin-ai-apiKey">{t('admin.ai.apiKey')}</Label>
-                  {keyKept && (
-                    <Badge
-                      variant="secondary"
-                      className="gap-1 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                    >
-                      <KeyRound className="size-3" aria-hidden="true" />
-                      {t('admin.ai.apiKeySaved')}
-                    </Badge>
-                  )}
-                </div>
-                <Input
-                  id="admin-ai-apiKey"
-                  type="password"
-                  placeholder={keyKept ? t('admin.ai.apiKeyPlaceholderKeep') : undefined}
-                  onBlurCapture={handleBlurFetchModels}
-                  {...register('apiKey', {
-                    onChange: () => {
-                      if (formState.errors.apiKey) clearErrors('apiKey')
-                    },
-                  })}
-                />
-                {keyKept && (
-                  <p className="text-sm text-muted-foreground">
-                    {t('admin.ai.apiKeyHintPresent')}
-                  </p>
-                )}
-                {formState.errors.apiKey && (
-                  <p role="alert" className="text-sm text-destructive">
-                    {formState.errors.apiKey.message}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Test result */}
-            {testAi.data?.ok === true && (
-              <p className="text-sm text-emerald-700 dark:text-emerald-400">{testAi.data.message}</p>
-            )}
-            {(testAi.isError || testAi.data?.ok === false) && (
-              <p role="alert" className="text-sm text-destructive">
-                {testAi.data?.message ?? extractErrorMessage(testAi.error)}
-              </p>
-            )}
-
-            {/* Save error */}
-            {update.error && (
-              <p role="alert" className="text-sm text-destructive">
-                {extractErrorMessage(update.error)}
-              </p>
-            )}
-
-            {/* Actions */}
-            <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={testAi.isPending}
-                onClick={handleTestForm}
-              >
-                {testAi.isPending ? t('admin.ai.testing') : t('admin.ai.test')}
-              </Button>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Button type="button" variant="outline" onClick={closeForm}>
-                  {t('common.cancel')}
-                </Button>
-                <Button type="submit" disabled={update.isPending}>
-                  {update.isPending ? t('admin.ai.saving') : t('admin.ai.save')}
-                </Button>
-              </div>
-            </div>
-          </form>
-        )}
-
-        <ConfirmDialog
-          open={confirmRemove}
-          onOpenChange={setConfirmRemove}
-          title={t('admin.ai.removeProvider')}
-          description={t('admin.ai.removeProviderConfirm')}
-          confirmLabel={t('common.delete')}
-          variant="destructive"
-          onConfirm={() => void handleRemoveProvider()}
-          loading={update.isPending}
+      <div className="flex flex-col gap-1">
+        <TextInput
+          label={t('admin.ai.model')}
+          description={t('admin.ai.modelHint')}
+          value={values.model}
+          onChange={(value) => setField('model', value)}
+          status={errors.model ? { type: 'error', message: errors.model } : undefined}
+          isLoading={listModels.isPending}
+          width="100%"
+          {...plainEntry}
+          aria-describedby={modelsFailed ? 'admin-ai-models-error' : undefined}
+          // The service's models as the browser's own suggestions; any other name stays allowed.
+          {...({ list: modelSuggestions.length > 0 ? 'admin-ai-model-suggestions' : undefined } as Record<string, unknown>)}
         />
-      </CardContent>
-    </Card>
+        {modelSuggestions.length > 0 && (
+          <datalist id="admin-ai-model-suggestions">
+            {modelSuggestions.map((modelId) => <option key={modelId} value={modelId} />)}
+          </datalist>
+        )}
+        {listModels.isPending && (
+          <Text role="status" type="supporting" color="secondary">{t('admin.ai.modelsLoading')}</Text>
+        )}
+        {modelsFailed && (
+          <Text id="admin-ai-models-error" aria-live="polite" type="supporting" color="secondary">
+            {t('admin.ai.modelsLoadFailed')}
+          </Text>
+        )}
+      </div>
+
+      {spec?.apiKey !== 'none' && (
+        <TextInput
+          label={t('admin.ai.apiKey')}
+          type="password"
+          description={keyKept ? t('admin.ai.apiKeyHintPresent') : t('admin.ai.apiKeyHint')}
+          value={values.apiKey}
+          onChange={(value) => setField('apiKey', value)}
+          status={errors.apiKey ? { type: 'error', message: errors.apiKey } : undefined}
+          width="100%"
+          // Not the member's password: no saved-password offer, and its models on leaving it.
+          {...({ autoComplete: 'off', onBlur: fetchModelsOnLeave } as Record<string, unknown>)}
+        />
+      )}
+
+      <Collapsible trigger={<Text weight="medium">{t('admin.ai.advanced')}</Text>} defaultIsOpen={false}>
+        <div className="flex flex-col gap-4 pt-2">
+          {values.provider !== 'custom' && baseUrlField}
+          <NumberInput
+            label={t('admin.ai.maxConcurrency')}
+            description={t('admin.ai.maxConcurrencyHint')}
+            value={values.maxConcurrency}
+            // Out-of-range entries clamp and an emptied field goes back to its value, so it never
+            // reports null; the fallback only satisfies the type.
+            onChange={(value) => setField('maxConcurrency', value ?? values.maxConcurrency)}
+            min={1}
+            max={16}
+            step={1}
+            isIntegerOnly
+            width="100%"
+          />
+        </div>
+      </Collapsible>
+
+      <div className="flex flex-col items-start gap-3">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          className="picsou-touch-hit"
+          label={t('admin.ai.test')}
+          isLoading={testAi.isPending}
+          onClick={() =>
+            testAi.mutate({
+              provider: values.provider,
+              model: values.model,
+              baseUrl: values.baseUrl,
+              apiKey: values.provider === 'ollama' ? '' : values.apiKey,
+            })
+          }
+        />
+        <div className="w-full empty:hidden">
+          <TestOutcome data={testAi.data} error={testAi.isError ? testAi.error : null} />
+        </div>
+      </div>
+    </DialogForm>
   )
 }

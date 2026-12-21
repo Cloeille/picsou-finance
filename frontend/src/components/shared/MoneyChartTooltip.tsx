@@ -20,8 +20,14 @@ export function MoneyChartTooltip({
   config,
   currency,
   indicator = 'dot',
+  isUnknown,
   ...props
-}: TooltipProps & { config: ChartConfig; currency?: string }) {
+}: TooltipProps & {
+  config: ChartConfig
+  currency?: string
+  /** A series whose amount is unknown at this point reads "—", never the 0 it is drawn at. */
+  isUnknown?: (name: string, payload: unknown) => boolean
+}) {
   const money = useMoney()
 
   return (
@@ -44,7 +50,7 @@ export function MoneyChartTooltip({
                 {config[name as string]?.label ?? name}
               </span>
               <span className="font-mono font-medium text-foreground tabular-nums">
-                {money.amount(Number(value), currency)}
+                {isUnknown?.(String(name), item?.payload) ? '\u2014' : money.amount(Number(value), currency)}
               </span>
             </div>
           </>

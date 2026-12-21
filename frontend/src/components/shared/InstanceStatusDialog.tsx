@@ -1,18 +1,19 @@
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { ArrowRight } from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { Code } from '@astryxdesign/core/Code'
+import { CodeBlock } from '@astryxdesign/core/CodeBlock'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Link } from '@astryxdesign/core/Link'
+import { Text } from '@astryxdesign/core/Text'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import { useInstanceStatus } from '@/features/admin/hooks'
 import type { InstanceStatusIssue } from '@/features/admin/api'
 import { useTelemetryConsentPrompt } from '@/features/telemetry/hooks'
-import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
+import { selectIsAdvancedMode, selectQuietDemo, useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { instanceStatusFingerprint } from './instance-status'
 
@@ -32,14 +33,14 @@ function explanationKey(issue: InstanceStatusIssue): string {
 export function InstanceStatusDialog() {
   const { t } = useTranslation()
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
-  const demoMode = useAppStore((s) => s.demoMode)
+  const quietDemo = useAppStore(selectQuietDemo)
   const desktopMode = useAppStore((s) => s.desktopMode)
   const isAdvancedMode = useAppStore(selectIsAdvancedMode)
   const dismissedFingerprint = useAppStore((s) => s.dismissedInstanceStatusFingerprint)
   const dismiss = useAppStore((s) => s.setDismissedInstanceStatusFingerprint)
   // Docker Compose sidecar diagnostics and manual release banners do not apply on Picsou Desktop
   // (where connectors run natively/bundled and Tauri handles app updates).
-  const enabled = isAdmin && !demoMode && !desktopMode && isAdvancedMode
+  const enabled = isAdmin && !quietDemo && !desktopMode && isAdvancedMode
   const { data: status } = useInstanceStatus(enabled)
   const telemetryConsent = useTelemetryConsentPrompt()
 
@@ -63,67 +64,67 @@ export function InstanceStatusDialog() {
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) remember() }}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{t('admin.instanceStatus.title')}</DialogTitle>
-          <DialogDescription>{t('admin.instanceStatus.description')}</DialogDescription>
-        </DialogHeader>
+    // "info": the alert explains and asks nothing; Escape, the close button and « Plus tard » all
+    // remember the fingerprint, so the same state does not come back on the next page.
+    <Dialog isOpen={open} onOpenChange={(next) => { if (!next) remember() }} width={560} padding={6} purpose="info">
+      {open && status && (
+        <DialogLayout
+          title={t('admin.instanceStatus.title')}
+          subtitle={t('admin.instanceStatus.description')}
+          onClose={remember}
+          footer={
+            <DialogActions>
+              <Button label={t('admin.instanceStatus.later')} variant="primary" onClick={remember} className="picsou-touch-hit" />
+            </DialogActions>
+          }
+        >
+          {status.issues.length > 0 && (
+            <section aria-labelledby="instance-issues" className="flex flex-col gap-3">
+              <Heading level={3} id="instance-issues">{t('admin.instanceStatus.issuesTitle')}</Heading>
+              <ul className="flex flex-col gap-3">
+                {status.issues.map((issue) => (
+                  <li key={`${issue.code}:${issue.sidecar}`} className="flex flex-col gap-0.5">
+                    <Text weight="semibold">{issue.sidecar}</Text>
+                    <Text type="supporting" color="secondary">{t(explanationKey(issue))}</Text>
+                    {issue.expectedBase != null && (
+                      <Text type="supporting" color="secondary">
+                        {t('admin.instanceStatus.expectedBase')}{' '}
+                        <Code>{issue.expectedBase}</Code>
+                      </Text>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixIntro')}</Text>
+              <Commands lines={['docker compose pull', 'docker compose up -d']} />
+              <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixBuildIntro')}</Text>
+              <Commands lines={['docker compose up -d --build']} />
+            </section>
+          )}
 
-        {status && (
-          <div className="space-y-4 text-sm">
-            {status.issues.length > 0 && (
-              <section className="space-y-2">
-                <h3 className="font-medium">{t('admin.instanceStatus.issuesTitle')}</h3>
-                <ul className="space-y-3">
-                  {status.issues.map((issue) => (
-                    <li key={`${issue.code}:${issue.sidecar}`}>
-                      <p className="font-medium">{issue.sidecar}</p>
-                      <p className="text-muted-foreground">{t(explanationKey(issue))}</p>
-                      {issue.expectedBase != null && (
-                        <p className="text-muted-foreground">
-                          {t('admin.instanceStatus.expectedBase')}{' '}
-                          <span className="font-medium text-foreground">{issue.expectedBase}</span>
-                        </p>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-                <p className="text-muted-foreground">{t('admin.instanceStatus.fixIntro')}</p>
-                <p><code className="font-mono text-xs">docker compose pull</code></p>
-                <p><code className="font-mono text-xs">docker compose up -d</code></p>
-                <p className="text-muted-foreground">{t('admin.instanceStatus.fixBuildIntro')}</p>
-                <p><code className="font-mono text-xs">docker compose up -d --build</code></p>
-              </section>
-            )}
-
-            {status.update && (
-              <section className="space-y-1">
-                <h3 className="font-medium">{t('admin.instanceStatus.updateTitle')}</h3>
-                <p>
-                  <span>{status.currentVersion}</span>
-                  {' → '}
-                  <span>{status.update.latestVersion}</span>
-                </p>
-                <a
-                  href={status.update.releaseUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-medium underline underline-offset-4"
-                >
-                  {t('admin.instanceStatus.releaseNotes')}
-                </a>
-              </section>
-            )}
-          </div>
-        )}
-
-        <DialogFooter>
-          <Button variant="outline" onClick={remember}>
-            {t('admin.instanceStatus.later')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
+          {status.update && (
+            <section aria-labelledby="instance-update" className="flex flex-col gap-1.5">
+              <Heading level={3} id="instance-update">{t('admin.instanceStatus.updateTitle')}</Heading>
+              {/* The two versions with an arrow icon between them, not a typed glyph. */}
+              <span className="inline-flex items-center gap-2">
+                <Text hasTabularNumbers>{status.currentVersion}</Text>
+                <Icon icon={ArrowRight} size="sm" color="secondary" aria-hidden />
+                <Text weight="semibold" hasTabularNumbers>{status.update.latestVersion}</Text>
+              </span>
+              <Link href={status.update.releaseUrl} isExternalLink type="supporting">
+                {t('admin.instanceStatus.releaseNotes')}
+              </Link>
+            </section>
+          )}
+        </DialogLayout>
+      )}
     </Dialog>
+  )
+}
+
+/** Commands to copy, one per line; plain text, since syntax colours would add hues the palette keeps off chrome. */
+function Commands({ lines }: { lines: string[] }) {
+  return (
+    <CodeBlock code={lines.join('\n')} language="plaintext" hasLanguageLabel={false} size="sm" width="100%" isWrapped />
   )
 }

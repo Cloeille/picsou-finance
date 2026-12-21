@@ -19,7 +19,6 @@ pub const POSITIONS_COUNT: usize = 6;
 pub const PAD_SIZE: i64 = 10;
 pub const PROCESS_ID_MAX: usize = 100;
 const KEYPAD_KEY_COUNT: usize = 10;
-const KEYPAD_COLUMNS: i32 = 5;
 
 /// A @RequestBody JsonNode: any JSON, checked by hand by the controller.
 #[derive(Debug, Deserialize)]
@@ -113,9 +112,11 @@ pub struct Keypad {
     pub columns: i32,
 }
 
-/// Ten distinct digit keys in five columns, or None: anything else means the page changed.
-pub fn safe_keypad(keypad: &RawKeypad) -> Option<Keypad> {
-    if keypad.columns != KEYPAD_COLUMNS {
+/// Ten distinct digit keys in the `columns` the connector expects, or None: anything else means
+/// the page changed.
+pub fn safe_keypad(keypad: &RawKeypad, columns: i32) -> Option<Keypad> {
+    debug_assert!((1..=KEYPAD_KEY_COUNT as i32).contains(&columns));
+    if keypad.columns != columns {
         return None;
     }
     let keys = keypad.keys.as_ref()?;
@@ -181,6 +182,73 @@ impl DeleteResponse {
             removed,
             bank_session_revoked: false,
             message,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw(keys: &[Option<&str>], columns: i32) -> RawKeypad {
+        RawKeypad {
+            keys: Some(keys.iter().map(|k| k.map(str::to_owned)).collect()),
+            columns,
+        }
+    }
+
+    fn digits(count: usize) -> Vec<Option<&'static str>> {
+        ["3", "7", "0", "9", "1", "6", "4", "2", "5", "8"][..count]
+            .iter()
+            .map(|d| Some(*d))
+            .collect()
+    }
+
+    #[test]
+    fn accepts_the_expected_column_count() {
+        let four = safe_keypad(&raw(&digits(10), 4), 4).expect("4 columns expected");
+        assert_eq!(four.columns, 4);
+        assert_eq!(four.keys.join(""), "3709164258");
+        assert_eq!(safe_keypad(&raw(&digits(10), 5), 5).unwrap().columns, 5);
+    }
+
+    #[test]
+    fn rejects_another_column_count() {
+        assert!(safe_keypad(&raw(&digits(10), 5), 4).is_none());
+        assert!(safe_keypad(&raw(&digits(10), 4), 5).is_none());
+    }
+
+    #[test]
+    fn rejects_a_key_count_other_than_ten() {
+        assert!(safe_keypad(&raw(&digits(9), 5), 5).is_none());
+        let mut eleven = digits(10);
+        eleven.push(Some("1"));
+        assert!(safe_keypad(&raw(&eleven, 5), 5).is_none());
+        assert!(
+            safe_keypad(
+                &RawKeypad {
+                    keys: None,
+                    columns: 5
+                },
+                5
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn rejects_a_duplicate_digit() {
+        let mut keys = digits(10);
+        keys[9] = Some("5");
+        assert!(safe_keypad(&raw(&keys, 5), 5).is_none());
+    }
+
+    #[test]
+    fn rejects_a_key_that_is_not_one_digit() {
+        for bad in [Some("a"), Some("12"), Some(""), Some("\u{661}"), None] {
+            let mut keys = digits(10);
+            keys[9] = bad;
+            assert!(safe_keypad(&raw(&keys, 5), 5).is_none(), "{bad:?}");
         }
     }
 }

@@ -304,6 +304,30 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         self.assertRegex(dockerfile, r"(?m)^USER amex$")
         self.assertRegex(dockerfile, r"chown -R amex:amex [^\n]*/data")
 
+    def test_the_admin_status_registry_expects_the_base_each_sidecar_is_built_on(self):
+        source = (ROOT / "backend-rs/src/admin/status.rs").read_text(encoding="utf-8")
+        bases = dict(re.findall(r'const (BASE_\w+): &str = "([\w-]+)";', source))
+        registry = source[source.index("const SIDECARS"):]
+        registry = registry[:registry.index("];")]
+        expected = {
+            name: bases[constant]
+            for name, constant in re.findall(r'"([\w-]+)",\s*(BASE_\w+)', registry)
+        }
+        self.assertTrue(expected)
+        for compose in (DOCKER_COMPOSE, SQLITE_COMPOSE):
+            services = _load(compose)["services"]
+            built = {
+                name: services[name]["build"]["args"]["SIDECAR_BASE"]
+                for name in expected
+                if name in services
+            }
+            with self.subTest(compose=compose.name):
+                self.assertEqual(built, {name: expected[name] for name in built})
+        for name, base in expected.items():
+            dockerfile = (ROOT / "services" / name / "Dockerfile").read_text(encoding="utf-8")
+            with self.subTest(dockerfile=name):
+                self.assertRegex(dockerfile, rf"(?m)^ARG SIDECAR_BASE=picsou-{re.escape(base)}$")
+
     def test_every_service_dockerfile_is_in_the_publish_matrix_exactly_once(self):
         workflow = _load(DOCKER_WORKFLOW)
         self.assertEqual(
@@ -1173,6 +1197,8 @@ class CiJobSelectionTest(unittest.TestCase):
             (i, step) for i, step in enumerate(steps) if "bun run build" in step.get("run", "")
         )
         self.assertEqual(build_step["if"], "matrix.task == 'lint'")
+        # The first-load budget checks the bundle the same step just built.
+        self.assertIn("bun run build && bun run budget", build_step["run"])
         self.assertLess(deps_idx, lint_idx)
         self.assertLess(lint_idx, build_idx)
         self.assertIn(
@@ -1364,7 +1390,7 @@ class JobTimeoutTest(unittest.TestCase):
 
     # Minutes a job may be given: about twice its slowest observed run. Per job overrides the file's cap.
     FILE_CAP = {"ci.yml": 20, "codeql.yml": 60, "docker.yml": 30, "desktop-release.yml": 40, "stale.yml": 10,
-                "pr-rules.yml": 5}
+                "pr-rules.yml": 5, "issue-labels.yml": 5}
     JOB_CAP = {
         ("ci.yml", "e2e"): 30,  # bimodal: most runs take 2 min, the slow tail 9-15 min
         # The Rust jobs with no dependency cache; a backend-rs leg then takes 10 min, under the file's cap.

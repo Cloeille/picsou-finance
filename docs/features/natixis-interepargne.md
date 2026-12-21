@@ -1,6 +1,6 @@
 # Feature: Natixis Interépargne sync
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-15
 
 ## Context
 
@@ -178,7 +178,10 @@ spending. The rows stay visible on the account page and in exports.
   left (an empty list, and a products total of 0) is a valid portfolio, and their
   old accounts close.
 - **A plan at 0 €** (an empty PERCO) is still listed and gets an account at 0. A
-  plan Natixis stops listing is closed at zero, as with CMES.
+  plan Natixis stops listing is closed at zero, as with CMES, whatever provider label
+  the member gave it, unless they converted it to a manual account. That holds only
+  while Natixis no longer lists the plan: a listed plan is synced again and its
+  account stops being manual.
 - **A login slot is reserved before Natixis sends the code.** A full pending store
   (16 attempts) refuses the login before any code goes out. `POST /cancel
   {processId}` frees an abandoned attempt at once; the backend calls it when a
@@ -217,6 +220,11 @@ spending. The rows stay visible on the account page and in exports.
   sidecars answer `401 INVALID_CREDENTIALS` instead of `MFA_TYPE_UNSUPPORTED`. When `companyNumber`
   is absent, the backend omits it from the sidecar payload so older external sidecar containers keep
   working unchanged.
+- **Caisse d’Épargne partner portal:** the generic portal returns `REDIRECT` during
+  login-mode discovery for some accounts. Both sidecars restart OAuth/SAML once when
+  Natixis names the exact Caisse d’Épargne portal. The retry starts with fresh cookies,
+  CSRF state and PKCE parameters. The partner redirect URI is kept through code exchange.
+  Other destinations and redirect loops fail before password submission.
 - **Accounts without a password login** (passkey only), or without an SMS, e-mail or
   voice channel, get `MFA_TYPE_UNSUPPORTED`.
 - **Natixis can ask a new device to register a passkey** after the password and the code:

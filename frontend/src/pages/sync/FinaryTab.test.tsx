@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
-import { getSelectOptionValues } from '@/test/radix-select'
+import { openSelector } from '@/test/astryx-selector'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { makeMoneyFormatter } from '@/lib/money'
@@ -103,9 +103,7 @@ function renderTab() {
 async function submitTotp() {
   const totpInput = await screen.findByLabelText('sync.finary.totp')
   fireEvent.change(totpInput, { target: { value: '123456' } })
-  const submit = totpInput.parentElement?.parentElement?.querySelector('button')
-  if (!submit) throw new Error('TOTP submit button not found')
-  fireEvent.click(submit)
+  fireEvent.click(screen.getByRole('button', { name: 'sync.finary.verify' }))
 }
 
 function servePreview(preview: FinaryPreviewResponse) {
@@ -114,6 +112,14 @@ function servePreview(preview: FinaryPreviewResponse) {
     if (url === '/finary/api-sync/execute') return Promise.resolve({ data: IMPORT_RESULT })
     return Promise.reject(new Error(`unexpected POST ${url}`))
   })
+}
+
+/** The accounts a target picker offers, by name; Escape closes it again for the next one. */
+async function offeredTargets(trigger: () => HTMLElement): Promise<string[]> {
+  const list = await openSelector(trigger)
+  const names = within(list).getAllByRole('option').map((option) => option.textContent ?? '')
+  fireEvent.keyDown(list, { key: 'Escape' })
+  return names
 }
 
 describe('FinaryTab', () => {
@@ -158,14 +164,48 @@ describe('FinaryTab', () => {
     renderTab()
     await submitTotp()
 
-    const mapButtons = await screen.findAllByRole('button', { name: 'sync.finary.mapExisting' })
-    fireEvent.click(mapButtons[1])
+    const mapChoices = await screen.findAllByRole('radio', { name: 'sync.finary.mapExisting' })
+    fireEvent.click(mapChoices[1])
 
-    const [ledgerPicker, courantPicker] = screen.getAllByRole('combobox')
-    const offered = (select: HTMLElement) =>
-      getSelectOptionValues(select).filter(Boolean)
-    expect(offered(ledgerPicker)).toEqual(['10', '20'])
-    expect(offered(courantPicker)).toEqual(['20'])
+    const pickers = () => screen.getAllByRole('combobox', { name: /^sync\.finary\.target/ })
+    expect(await offeredTargets(() => pickers()[0])).toEqual([expect.stringMatching(/^Ledger/), expect.stringMatching(/^Courant/)])
+    expect(await offeredTargets(() => pickers()[1])).toEqual([expect.stringMatching(/^Courant/)])
+  })
+
+  const REFUSED = {
+    response: { status: 422, data: { detail: 'Invalid Finary credentials. Please check your email and password.' } },
+  }
+
+  it('shows why Finary refused the login and keeps the form', async () => {
+    apiGet.mockResolvedValue({ data: { connected: false } })
+    apiPost.mockRejectedValue(REFUSED)
+    renderTab()
+
+    fireEvent.change(await screen.findByLabelText('sync.finary.email'), { target: { value: 'user@example.com' } })
+    fireEvent.change(screen.getByLabelText('sync.finary.password'), { target: { value: 'wrong' } })
+    fireEvent.click(screen.getByRole('button', { name: 'sync.finary.login' }))
+
+    expect(await screen.findByText(REFUSED.response.data.detail)).toBeInTheDocument()
+    expect(screen.getByLabelText('sync.finary.password')).toBeInTheDocument()
+    expect(apiPost).not.toHaveBeenCalledWith('/finary/api-sync/preview', expect.anything())
+  })
+
+  it('brings the login form back once a sync forgets refused credentials', async () => {
+    apiGet.mockResolvedValue({ data: { ...TOTP_REQUIRED_STATUS, status: 'CONNECTED' } })
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/finary/api-sync/auto') {
+        // The backend deleted the session along with the refusal.
+        apiGet.mockResolvedValue({ data: { connected: false } })
+        return Promise.reject(REFUSED)
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+    renderTab()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'sync.finary.sync' }))
+
+    expect(await screen.findByText(REFUSED.response.data.detail)).toBeInTheDocument()
+    expect(await screen.findByLabelText('sync.finary.password')).toBeInTheDocument()
   })
 
   it('names the password visibility toggle with aria-label', async () => {
@@ -173,7 +213,20 @@ describe('FinaryTab', () => {
     renderTab()
 
     const toggle = await screen.findByRole('button', { name: 'auth.showPassword' })
+    expect(screen.getByLabelText(/^sync\.finary\.password/)).toHaveAttribute('type', 'password')
     fireEvent.click(toggle)
     expect(screen.getByRole('button', { name: 'auth.hidePassword' })).toBeInTheDocument()
+    expect(screen.getByLabelText(/^sync\.finary\.password/)).toHaveAttribute('type', 'text')
+  })
+
+  it('asks for the code in place of Sync while Finary waits for one, without grabbing focus', async () => {
+    renderTab()
+
+    const code = await screen.findByLabelText('sync.finary.totp')
+    expect(code).not.toHaveFocus()
+    // Never greyed out: a press with no code says so under the field.
+    expect(screen.getByRole('button', { name: 'sync.finary.verify' })).not.toHaveAttribute('aria-disabled')
+    expect(screen.queryByRole('button', { name: 'sync.finary.sync' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'sync.finary.deleteConnection' })).toBeInTheDocument()
   })
 })

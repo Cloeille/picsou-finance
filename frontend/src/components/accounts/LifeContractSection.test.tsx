@@ -51,20 +51,20 @@ describe('LifeContractSection', () => {
     render(<LifeContractSection account={account()} />)
 
     expect(screen.getByText('March 12, 2020')).toBeInTheDocument()
-    expect(screen.getByText('accounts.lifeContract.taxAdvantageFrom').nextSibling).toHaveTextContent('March 12, 2028')
+    expect(screen.getByText('accounts.lifeContract.taxAdvantageFrom').closest('dt')?.nextElementSibling).toHaveTextContent('March 12, 2028')
   })
 
   it('lands a 29 February anniversary on the 28th when the year is not a leap year', () => {
     render(<LifeContractSection account={account({ openedAt: '2092-02-29' })} />)
 
-    expect(screen.getByText('accounts.lifeContract.taxAdvantageFrom').nextSibling).toHaveTextContent('February 28, 2100')
+    expect(screen.getByText('accounts.lifeContract.taxAdvantageFrom').closest('dt')?.nextElementSibling).toHaveTextContent('February 28, 2100')
   })
 
   it('shows the payments and the net invested, without repeating the gain', () => {
     render(<LifeContractSection account={account()} />)
 
-    expect(screen.getByText('accounts.lifeContract.paidIn').nextSibling).toHaveTextContent('10200')
-    expect(screen.getByText('accounts.lifeContract.netInvested').nextSibling).toHaveTextContent('10000')
+    expect(screen.getByText('accounts.lifeContract.paidIn').closest('dt')?.nextElementSibling).toHaveTextContent('10200')
+    expect(screen.getByText('accounts.lifeContract.netInvested').closest('dt')?.nextElementSibling).toHaveTextContent('10000')
     // The page's portfolio performance already shows the gain against the net invested.
     expect(screen.queryByText('accounts.lifeContract.gain')).not.toBeInTheDocument()
   })
@@ -72,7 +72,7 @@ describe('LifeContractSection', () => {
   it('shows the scheduled payment with its cadence', () => {
     render(<LifeContractSection account={account()} />)
 
-    expect(screen.getByText('accounts.lifeContract.scheduledPayment').nextSibling)
+    expect(screen.getByText('accounts.lifeContract.scheduledPayment').closest('dt')?.nextElementSibling)
       .toHaveTextContent('150accounts.lifeContract.perMonth')
   })
 

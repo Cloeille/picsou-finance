@@ -39,13 +39,14 @@ describe('HoldingPriceAliasField', () => {
   it('saves the instrument typed, trimmed, and only once something changed', () => {
     render(<HoldingPriceAliasField accountId={7} ticker="FR0000000001" open />)
     const save = screen.getByRole('button', { name: 'holdings.priceAlias.save' })
-    expect(save).toBeDisabled()
+    // Astryx keeps a disabled button focusable: aria-disabled, and it ignores the click.
+    expect(save).toHaveAttribute('aria-disabled', 'true')
     expect(screen.queryByRole('button', { name: 'holdings.priceAlias.clear' })).toBeNull()
 
     fireEvent.change(screen.getByLabelText('holdings.priceAlias.label'), {
       target: { value: ' fr0000000002 ' },
     })
-    expect(save).toBeEnabled()
+    expect(save).not.toHaveAttribute('aria-disabled')
     fireEvent.click(save)
 
     expect(mutate).toHaveBeenCalledWith(
@@ -77,8 +78,12 @@ describe('HoldingPriceAliasField', () => {
   it('cannot be edited while a save is pending', () => {
     isPending = true
     render(<HoldingPriceAliasField accountId={7} ticker="FR0000000001" open />)
-    expect(screen.getByLabelText('holdings.priceAlias.label')).toBeDisabled()
+    // Astryx keeps a disabled field in the tab order, read-only and marked aria-disabled.
+    const field = screen.getByLabelText('holdings.priceAlias.label')
+    expect(field).toHaveAttribute('aria-disabled', 'true')
+    expect(field).toHaveAttribute('readonly')
   })
+
   it('offers a retry when the alias could not be loaded', () => {
     loadFailed = true
     render(<HoldingPriceAliasField accountId={7} ticker="FR0000000001" open />)
@@ -95,10 +100,14 @@ describe('HoldingPriceAliasField', () => {
     expect(mutate).not.toHaveBeenCalled()
   })
 
-  it('shows a save error as an alert and clears it once the value changes', () => {
+  it('marks the field with a save error and clears it once the value changes', () => {
     saveFailed = true
     render(<HoldingPriceAliasField accountId={7} ticker="FR0000000001" open />)
-    expect(screen.getByRole('alert')).toHaveTextContent('holdings.priceAlias.error')
+    // Astryx announces a field's error through its own live region; on the page, the field is
+    // marked invalid and described by the message.
+    const field = screen.getByLabelText('holdings.priceAlias.label')
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(field).toHaveAccessibleDescription(/holdings\.priceAlias\.error/)
     fireEvent.change(screen.getByLabelText('holdings.priceAlias.label'), {
       target: { value: 'FR0000000003' },
     })

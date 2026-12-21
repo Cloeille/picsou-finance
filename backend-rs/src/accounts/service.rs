@@ -10,6 +10,7 @@ use chrono::{DateTime, Months, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+use super::connection::provider_names_the_bank;
 use super::dto::{AccountResponse, responses_for_viewer, to_response};
 use super::jdecimal;
 use super::query::Params;
@@ -525,7 +526,12 @@ pub async fn update(
     }
     account.name = req.name().to_owned();
     account.account_type = kind;
-    account.provider = req.provider.clone();
+    // An account converted to a type kept by hand leaves its sync, and takes any provider.
+    if !provider_names_the_bank(&account)
+        || matches!(kind, AccountType::Scpi | AccountType::PeerLoan)
+    {
+        account.provider = req.provider.clone();
+    }
     account.currency = req.currency.clone().unwrap_or_default();
     // refreshBankLogo: manual accounts only, and only when the bank changed or never resolved.
     if account.is_manual {

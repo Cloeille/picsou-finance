@@ -59,19 +59,6 @@
     radial-gradient(60rem 60rem at 80% 100%, color-mix(in oklab, var(--accent, var(--primary)) 8%, transparent), transparent 70%);
 }
 
-.font-homemade {
-  font-family: 'Homemade Apple', 'Segoe Script', 'Snell Roundhand', cursive;
-  font-weight: 400;
-  letter-spacing: -0.01em;
-}
-
-@font-face {
-  font-family: 'Homemade Apple';
-  src: url('/fonts/HomemadeApple-Regular.woff2') format('woff2');
-  font-weight: 400;
-  font-display: swap;
-}
-
 /* Confetti — pure CSS burst. No external lib. Each `.confetti-piece` is
  * positioned at the middle top of the parent and animates out to a random
  * angle+distance. Randomness is expressed via CSS custom properties set

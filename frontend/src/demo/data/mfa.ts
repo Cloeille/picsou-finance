@@ -1,0 +1,14 @@
+/**
+ * Two-factor authentication in the demo. The QR code encodes an `otpauth://` address for the
+ * secret below, the example secret of the TOTP documentation, so an authenticator app reads it,
+ * though the demo checks no code: any six digits pass.
+ */
+export const DEMO_MFA_SECRET = 'JBSWY3DPEHPK3PXP'
+
+export const DEMO_MFA_QR_URI =
+  'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41" shape-rendering="crispEdges"%3E%3Cpath fill="%23fff" d="M0 0h41v41h-41z"/%3E%3Cpath stroke="%23000" d="M2 2.5h7m1 0h1m1 0h4m1 0h1m1 0h3m1 0h2m1 0h2m2 0h1m1 0h7m-37 1h1m5 0h1m2 0h5m1 0h2m3 0h1m1 0h1m2 0h2m1 0h1m1 0h1m5 0h1m-37 1h1m1 0h3m1 0h1m2 0h2m5 0h6m1 0h1m3 0h1m2 0h1m1 0h3m1 0h1m-37 1h1m1 0h3m1 0h1m1 0h3m1 0h1m2 0h1m1 0h4m2 0h1m1 0h2m3 0h1m1 0h3m1 0h1m-37 1h1m1 0h3m1 0h1m1 0h1m1 0h1m3 0h1m3 0h1m1 0h2m1 0h1m1 0h2m1 0h1m1 0h1m1 0h3m1 0h1m-37 1h1m5 0h1m1 0h1m2 0h3m2 0h1m1 0h5m2 0h2m1 0h1m1 0h1m5 0h1m-37 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-29 1h1m2 0h1m3 0h4m1 0h1m1 0h3m-25 1h1m3 0h1m1 0h3m1 0h6m2 0h2m2 0h1m1 0h1m2 0h7m2 0h1m-37 1h3m1 0h1m2 0h1m1 0h1m3 0h1m2 0h2m1 0h3m4 0h2m4 0h1m2 0h1m-36 1h1m3 0h3m4 0h4m1 0h1m3 0h1m6 0h2m1 0h1m1 0h3m-34 1h3m1 0h1m1 0h1m3 0h2m4 0h1m3 0h1m2 0h1m1 0h1m1 0h1m1 0h2m2 0h2m-35 1h2m3 0h2m1 0h2m1 0h1m1 0h3m2 0h1m1 0h1m1 0h2m5 0h2m3 0h2m-37 1h1m7 0h1m4 0h2m1 0h3m3 0h2m2 0h2m3 0h2m2 0h2m-37 1h1m2 0h2m1 0h1m4 0h1m3 0h2m1 0h1m1 0h4m3 0h4m1 0h3m-34 1h1m1 0h2m3 0h2m3 0h3m4 0h2m1 0h2m1 0h3m3 0h1m1 0h2m-35 1h2m1 0h1m1 0h1m4 0h1m4 0h1m2 0h2m3 0h1m3 0h4m2 0h1m-35 1h3m2 0h1m5 0h1m6 0h2m1 0h2m1 0h6m1 0h2m1 0h2m-36 1h1m1 0h1m1 0h3m1 0h1m1 0h1m1 0h1m1 0h2m3 0h1m3 0h1m1 0h1m1 0h1m2 0h1m-30 1h2m1 0h1m3 0h3m1 0h1m1 0h4m1 0h3m1 0h1m2 0h2m2 0h1m2 0h2m1 0h1m-37 1h1m1 0h1m1 0h5m1 0h3m7 0h3m1 0h1m3 0h3m2 0h3m-36 1h1m2 0h1m3 0h1m1 0h4m3 0h1m4 0h3m1 0h1m1 0h3m1 0h2m3 0h1m-37 1h1m4 0h3m1 0h2m2 0h1m1 0h1m1 0h1m5 0h1m1 0h1m1 0h3m4 0h1m-35 1h1m1 0h2m3 0h4m1 0h1m3 0h4m2 0h1m3 0h2m2 0h1m1 0h1m1 0h1m-35 1h1m1 0h6m1 0h1m1 0h1m1 0h1m4 0h2m2 0h3m4 0h2m1 0h5m-37 1h3m1 0h2m1 0h1m1 0h2m3 0h1m1 0h1m2 0h2m3 0h2m1 0h3m2 0h1m-31 1h1m1 0h3m3 0h3m1 0h1m1 0h1m3 0h1m1 0h4m1 0h1m-26 1h2m1 0h1m3 0h1m7 0h2m2 0h1m1 0h2m1 0h2m1 0h1m2 0h1m1 0h2m-36 1h2m1 0h2m1 0h2m2 0h2m3 0h2m2 0h1m1 0h2m5 0h6m2 0h1m-29 1h2m3 0h1m1 0h1m1 0h1m5 0h6m3 0h2m2 0h1m-37 1h7m1 0h2m3 0h1m1 0h1m2 0h1m1 0h6m2 0h1m1 0h1m1 0h1m1 0h1m-35 1h1m5 0h1m2 0h2m2 0h1m1 0h2m2 0h1m1 0h1m1 0h2m1 0h1m1 0h1m3 0h1m1 0h2m-36 1h1m1 0h3m1 0h1m1 0h1m4 0h1m1 0h2m2 0h2m7 0h7m1 0h1m-37 1h1m1 0h3m1 0h1m4 0h1m6 0h2m2 0h2m2 0h6m4 0h1m-37 1h1m1 0h3m1 0h1m2 0h4m1 0h2m2 0h2m1 0h1m1 0h4m2 0h3m1 0h2m-35 1h1m5 0h1m3 0h1m1 0h1m1 0h8m2 0h1m1 0h1m2 0h1m4 0h2m-36 1h7m1 0h1m2 0h2m3 0h1m3 0h4m3 0h1m1 0h1m2 0h2m1 0h2"/%3E%3C/svg%3E'
+
+/** Ten codes of eight digits, the server's format. */
+export function demoRecoveryCodes(): string[] {
+  return Array.from({ length: 10 }, () => String(Math.floor(Math.random() * 100_000_000)).padStart(8, '0'))
+}

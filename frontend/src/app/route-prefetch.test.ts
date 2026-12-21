@@ -5,7 +5,7 @@ describe('normalizeRoutePath', () => {
   it('strips query strings, hashes, and trailing slashes while preserving root', () => {
     expect(normalizeRoutePath('/')).toBe('/')
     expect(normalizeRoutePath('/budget/')).toBe('/budget')
-    expect(normalizeRoutePath('/budget/spending/?month=2026-12#top')).toBe('/budget/spending')
+    expect(normalizeRoutePath('/budget/transactions/?month=2026-12#top')).toBe('/budget/transactions')
     expect(normalizeRoutePath('/settings#security')).toBe('/settings')
   })
 })
@@ -14,24 +14,24 @@ describe('createRoutePrefetcher', () => {
   it('deduplicates repeated prefetches and shares layout chunks across nested routes', async () => {
     const loadBudgetLayout = vi.fn().mockResolvedValue({})
     const loadBudgetOverview = vi.fn().mockResolvedValue({})
-    const loadBudgetSpending = vi.fn().mockResolvedValue({})
+    const loadBudgetTransactions = vi.fn().mockResolvedValue({})
 
     const prefetch = createRoutePrefetcher(
       {
         '/budget': [loadBudgetLayout, loadBudgetOverview],
-        '/budget/spending': [loadBudgetLayout, loadBudgetSpending],
+        '/budget/transactions': [loadBudgetLayout, loadBudgetTransactions],
       },
       () => false,
     )
 
     prefetch('/budget')
     prefetch('/budget/')
-    prefetch('/budget/spending?tab=1')
+    prefetch('/budget/transactions?tab=1')
 
     await vi.waitFor(() => {
       expect(loadBudgetLayout).toHaveBeenCalledTimes(1)
       expect(loadBudgetOverview).toHaveBeenCalledTimes(1)
-      expect(loadBudgetSpending).toHaveBeenCalledTimes(1)
+      expect(loadBudgetTransactions).toHaveBeenCalledTimes(1)
     })
   })
 

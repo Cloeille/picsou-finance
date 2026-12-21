@@ -2,8 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import RFB from '@novnc/novnc'
 import { ArrowElbowDownLeft, ArrowLineRight, Backspace, CaretDown, CaretUp, type Icon } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon as AstryxIcon } from '@astryxdesign/core/Icon'
+import { Spinner } from '@astryxdesign/core/Spinner'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
 import { remoteViewport } from '@/components/sync/remote-browser-viewport'
 import { managedMemberId } from '@/lib/managed-member'
 
@@ -78,6 +81,9 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
   const composing = useRef(false)
   const [viewport] = useState(remoteViewport)
   const [phase, setPhase] = useState<Phase>('connecting')
+  // Only an IME composition stays in the field, while it is being edited; anything else is
+  // forwarded at once and wiped, so the field reads empty.
+  const [draft, setDraft] = useState('')
 
   const sendWheel = useCallback(
     (bit: number, ticks: number) => {
@@ -274,52 +280,79 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
   }, [])
 
   const keepFocus = (event: React.PointerEvent) => event.preventDefault()
+  /**
+   * Sends what the field holds to the remote page and empties it, so nothing is sent twice. The
+   * field is wiped at once, not at the next render: a second input event (or the one Safari fires
+   * after compositionend) must find it empty.
+   */
+  const forwardLanded = () => {
+    const input = inputRef.current
+    if (input?.value) {
+      typeText(rfbRef.current, input.value)
+      input.value = ''
+    }
+    setDraft('')
+  }
   const onButton = (button: ControlButton) => {
     if (button.wheel !== undefined) sendWheel(button.wheel, WHEEL_TICKS_PER_BUTTON)
     else if (button.key !== undefined) rfbRef.current?.sendKey(button.key)
   }
 
   return (
-    <div className="space-y-2">
-      <div
-        ref={screenRef}
-        role="group"
-        aria-label={t('sync.remoteView.screen')}
-        className="w-full touch-none overflow-hidden bg-black"
-        style={{ height: viewport.height }}
-      />
-      <div className="flex items-center gap-1.5 px-3">
-        <Input
+    <div className="flex flex-col gap-2">
+      <div className="relative">
+        <div
+          ref={screenRef}
+          role="group"
+          aria-label={t('sync.remoteView.screen')}
+          className="w-full touch-none overflow-hidden bg-black"
+          style={{ height: viewport.height }}
+        />
+        {/* While there is no picture the black screen says why, over itself: the bar below has a
+            fixed height (INPUT_BAR_PX), counted once to size the screen, with no room for a line. */}
+        {phase !== 'live' && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
+            <span role="status" className="flex items-center gap-2 rounded-full bg-background px-3 py-1.5">
+              <Spinner size="sm" />
+              <Text type="supporting" color="secondary">
+                {phase === 'retrying' ? t('sync.remoteView.reconnecting') : t('sync.remoteView.connecting')}
+              </Text>
+            </span>
+          </div>
+        )}
+      </div>
+      {/* The large size: these keys are tapped often, with a thumb, while the keyboard is open. */}
+      <div className="flex items-end gap-1 px-3">
+        <TextInput
           ref={inputRef}
-          type="text"
-          className="flex-1 text-base"
+          size="lg"
+          label={t('sync.remoteView.input')}
+          isLabelHidden
           placeholder={t('sync.remoteView.placeholder')}
-          aria-label={t('sync.remoteView.input')}
           autoComplete="off"
-          autoCorrect="off"
           autoCapitalize="off"
-          spellCheck={false}
+          hasAutoCorrect={false}
+          hasSpellCheck={false}
           enterKeyHint="send"
-          onInput={(event) => {
-            // What landed in the input (non-cancelable beforeinput, composition): forward it once, then clear.
-            // While a composition is open the text is still being edited: wait for its end.
-            const input = event.currentTarget
-            if (composing.current) return
-            if (input.value) {
-              typeText(rfbRef.current, input.value)
-              input.value = ''
-            }
+          containerClassName="min-w-0 flex-1"
+          value={draft}
+          // The field's value follows the DOM only while an IME composes, so a render never
+          // wipes text the IME is still editing.
+          onChange={(value) => {
+            if (composing.current) setDraft(value)
+          }}
+          // The raw input event, which React fires whatever its value tracker thinks: what landed
+          // in the field (non-cancelable beforeinput) is forwarded once, then cleared. While a
+          // composition is open the text is still being edited: it goes at compositionend.
+          onInput={() => {
+            if (!composing.current) forwardLanded()
           }}
           onCompositionStart={() => {
             composing.current = true
           }}
-          onCompositionEnd={(event) => {
+          onCompositionEnd={() => {
             composing.current = false
-            const input = event.currentTarget
-            if (input.value) {
-              typeText(rfbRef.current, input.value)
-              input.value = ''
-            }
+            forwardLanded()
           }}
           onKeyDown={(event) => {
             // Enter or Backspace inside an IME composition edits the candidate, not the remote page:
@@ -334,26 +367,23 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
             }
           }}
         />
+        {/* Pressing a key must not take the focus from the field: the phone keyboard would close. */}
         {CONTROL_BUTTONS.map((button) => (
           <Button
             key={button.id}
-            type="button"
-            variant="outline"
-            size="icon"
-            aria-label={t(button.labelKey)}
+            label={t(button.labelKey)}
+            icon={<AstryxIcon icon={button.icon} />}
+            isIconOnly
+            variant="secondary"
+            size="lg"
             onPointerDown={keepFocus}
             onClick={() => onButton(button)}
-          >
-            <button.icon aria-hidden />
-          </Button>
+          />
         ))}
       </div>
-      <p className="px-3 text-xs text-muted-foreground">{t('sync.remoteView.hint')}</p>
-      {phase !== 'live' && (
-        <p className="px-3 text-xs text-muted-foreground" role="status">
-          {phase === 'retrying' ? t('sync.remoteView.reconnecting') : t('sync.remoteView.connecting')}
-        </p>
-      )}
+      <div className="px-3">
+        <Text type="supporting" color="secondary">{t('sync.remoteView.hint')}</Text>
+      </div>
     </div>
   )
 }

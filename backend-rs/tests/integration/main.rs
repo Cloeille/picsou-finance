@@ -1,6 +1,10 @@
 //! The single integration-test binary. Each module has its own file; a track adds tests to its
 //! file only.
 
+/// Held by every test that captures logs: two scoped `tracing` subscribers at once race the
+/// global callsite cache, and a capture can then come back empty.
+pub static LOG_CAPTURE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 mod accounts;
 mod admin;
 mod ai;

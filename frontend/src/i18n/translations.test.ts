@@ -21,6 +21,15 @@ async function translatorFor(lng: keyof typeof resources) {
 }
 
 describe('translations', () => {
+  // French puts a space before ? ! : ; and inside « », and that space must not break: a lone
+  // « ? » or « : » at the start of a line reads as a typo (the 375 px consent title showed one).
+  it('fr never lets its punctuation start a line', () => {
+    const offenders = Object.entries(flatten(fr)).filter(
+      ([, value]) => typeof value === 'string' && /( [?!:;»]|« )/.test(value),
+    )
+    expect(offenders.map(([key]) => key)).toEqual([])
+  })
+
   it.each([
     ['fr', '1 autre objectif', '2 autres objectifs'],
     ['en', '1 other goal', '2 other goals'],
@@ -74,10 +83,10 @@ describe('translations', () => {
   it('picks the setup integrations hint from the count', async () => {
     const t = await translatorFor('fr')
     expect(t('setup.integrations.hint.some', { count: 1 })).toBe(
-      '1 intégration sélectionnée. Nous allons vous guider pour sa configuration.',
+      '1 service coché. Picsou vous guide ensuite pour le connecter.',
     )
     expect(t('setup.integrations.hint.some', { count: 2 })).toBe(
-      "2 intégrations sélectionnées. Nous allons vous guider pour chacune d'elles.",
+      '2 services cochés. Picsou vous guide ensuite pour les connecter un par un.',
     )
   })
 
@@ -88,13 +97,11 @@ describe('translations', () => {
   })
 
   it.each([
-    ['de', 'Automatisch bestätigt · 95 % Sicherheit', 'KI: Lebensmittel · 80 %', 'Jahreszins (%)', 'Quellensteuer (%)'],
-    ['es', 'Confirmado automáticamente · 95 % de confianza', 'IA: Lebensmittel · 80 %', 'Tipo anual (%)', 'Retención fiscal (%)'],
-  ] as const)('%s no longer shows the English subscription, AI and savings labels', async (lng, auto, ai, rate, tax) => {
+    ['de', 'Variabler Betrag', 'KI: Lebensmittel · 80 %', 'Jahreszins (%)', 'Quellensteuer (%)'],
+    ['es', 'Importe variable', 'IA: Lebensmittel · 80 %', 'Tipo anual (%)', 'Retención fiscal (%)'],
+  ] as const)('%s no longer shows the English subscription, AI and savings labels', async (lng, variable, ai, rate, tax) => {
     const t = await translatorFor(lng)
-    expect(t('budget.recurring.autoConfirmedConfident', { percent: '95 %' })).toBe(auto)
-    // The same badge without a confidence figure.
-    expect(auto.startsWith(t('budget.recurring.activity.autoConfirmed'))).toBe(true)
+    expect(t('budget.recurring.variable')).toBe(variable)
     expect(t('budget.categorize.aiSuggested', { name: 'Lebensmittel', confidence: '80 %' })).toBe(ai)
     expect(t('savings.annualRate')).toBe(rate)
     expect(t('savings.taxRate')).toBe(tax)
@@ -102,7 +109,7 @@ describe('translations', () => {
 
   it('addresses the French member as "vous" and names crypto platforms one way', async () => {
     const t = await translatorFor('fr')
-    expect(t('budget.settings.aiHint')).toMatch(/^Laissez un modèle /)
+    expect(t('budget.settings.aiAvailableHint')).toMatch(/^Lancez-la /)
     expect(t('setup.integrations.cards.crypto.title')).toBe(t('sync.exchanges.title'))
   })
 })

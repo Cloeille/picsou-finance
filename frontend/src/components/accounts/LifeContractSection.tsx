@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
+import { Card } from '@astryxdesign/core/Card'
+import { Heading } from '@astryxdesign/core/Heading'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { formatLocalDate, localeFromLanguage } from '@/lib/utils'
 import type { Account, RecurringCadence } from '@/types/api'
@@ -30,16 +31,6 @@ function anniversary(date: string, years: number): string | null {
   return `${year}-${m[2]}-${day}`
 }
 
-/** One label/value pair of the contract's definition list. */
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="font-medium tabular-nums text-foreground">{children}</dd>
-    </div>
-  )
-}
-
 /**
  * The contract-level figures an insurer reports for an assurance-vie. The gain is not repeated
  * here: the page's portfolio performance already shows it against the same net invested amount
@@ -60,32 +51,27 @@ export function LifeContractSection({ account }: { account: Account }) {
     : null
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">{t('accounts.lifeContract.title')}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <dl className="grid grid-cols-2 gap-4 text-sm">
-          {openedAt && (
-            <Row label={t('accounts.lifeContract.openedAt')}>{formatLocalDate(openedAt, locale)}</Row>
-          )}
-          {taxDate && (
-            <Row label={t('accounts.lifeContract.taxAdvantageFrom')}>{formatLocalDate(taxDate, locale)}</Row>
-          )}
-          {contract.paidInEur != null && (
-            <Row label={t('accounts.lifeContract.paidIn')}><CurrencyDisplay value={contract.paidInEur} /></Row>
-          )}
-          {net != null && (
-            <Row label={t('accounts.lifeContract.netInvested')}><CurrencyDisplay value={net} /></Row>
-          )}
-          {schedule && (
-            <Row label={t('accounts.lifeContract.scheduledPayment')}>
-              <CurrencyDisplay value={schedule.amount} />
-              {t(CADENCE_SUFFIX_KEY[schedule.cadence])}
-            </Row>
-          )}
-        </dl>
-      </CardContent>
+    // Laid out as the other facts of an account page (a loan, an SCPI): one fact a line.
+    <Card padding={5}>
+      <Heading level={2}>{t('accounts.lifeContract.title')}</Heading>
+      <FactTable className="mt-4">
+        {openedAt && (
+          <FactRow label={t('accounts.lifeContract.openedAt')} value={formatLocalDate(openedAt, locale)} />
+        )}
+        {taxDate && (
+          <FactRow label={t('accounts.lifeContract.taxAdvantageFrom')} value={formatLocalDate(taxDate, locale)} />
+        )}
+        {contract.paidInEur != null && (
+          <FactRow label={t('accounts.lifeContract.paidIn')} value={<CurrencyDisplay value={contract.paidInEur} />} />
+        )}
+        {net != null && (
+          <FactRow label={t('accounts.lifeContract.netInvested')} value={<CurrencyDisplay value={net} />} />
+        )}
+        {schedule && (
+          <FactRow label={t('accounts.lifeContract.scheduledPayment')} value={<><CurrencyDisplay value={schedule.amount} />
+            {t(CADENCE_SUFFIX_KEY[schedule.cadence])}</>} />
+        )}
+      </FactTable>
     </Card>
   )
 }

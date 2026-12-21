@@ -30,6 +30,16 @@ describe('MerchantAvatar', () => {
     expect(screen.getByText('•')).toBeInTheDocument()
   })
 
+  it('stays neutral without a brand colour, whatever the label', () => {
+    render(<><MerchantAvatar label="Carrefour" /><MerchantAvatar label="Spotify" /></>)
+    // jsdom resolves no custom property, so the inline declaration is what can be read.
+    for (const text of ['CA', 'SP']) {
+      const tile = screen.getByText(text)
+      expect(tile.style.getPropertyValue('background-color')).toBe('var(--color-background-gray)')
+      expect(tile.style.getPropertyValue('color')).toBe('var(--color-text-secondary)')
+    }
+  })
+
   it('uses the brand colour as background when provided', () => {
     render(<MerchantAvatar label="Carrefour" color="#0055ff" />)
     expect(screen.getByText('CA')).toHaveStyle({ backgroundColor: '#0055ff' })

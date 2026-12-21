@@ -9,9 +9,10 @@ interface HelloGreetingProps {
 }
 
 /**
- * Cycles through localized greetings in a handwritten-feel font, then
- * calls {@code onFinish} and fades out. The cadence (transition-in →
- * dwell → transition-out) lands at about 1.2s per word — calm, not rushed.
+ * Cycles through the greetings of the four languages Picsou speaks, the reader's own first, then
+ * calls {@code onFinish} and fades out. The word is set in the heading face, as the title that
+ * follows it: DESIGN.md's Two-Family Rule has no exception. The cadence (transition-in → dwell →
+ * transition-out) lands at about 0.9 s per word, so the four words take under 4 s.
  *
  * Interaction:
  *   — click or keypress during the animation skips straight to the end
@@ -73,7 +74,7 @@ export function HelloGreeting({
       window.clearTimeout(t1)
       window.clearTimeout(t2)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the cycle advances on index only; skip is a fresh closure every render
   }, [index])
 
   useEffect(() => {
@@ -90,7 +91,7 @@ export function HelloGreeting({
       window.removeEventListener('click', onClick)
       window.clearTimeout(watchdog)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- bound once at mount; skip is a fresh closure, finishedRef makes it run once
   }, [])
 
   if (finished) return null
@@ -106,7 +107,7 @@ export function HelloGreeting({
       <span
         key={`${index}-${phase}`}
         className={cn(
-          'font-homemade text-5xl sm:text-7xl tracking-tight text-foreground',
+          'font-heading text-5xl font-semibold tracking-tight text-foreground sm:text-7xl',
           !prefersReducedMotion && (phase === 'in' ? 'animate-hello-in' : 'animate-hello-out')
         )}
       >

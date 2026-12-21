@@ -151,7 +151,7 @@ describe('AmundiTab', () => {
 
     fireEvent.click(await screen.findByText('sync.amundi.clearSession'))
     expect(apiDelete).not.toHaveBeenCalled()
-    const dialog = screen.getByRole('dialog')
+    const dialog = screen.getByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'sync.amundi.clearSession' }))
 
     await vi.waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/amundi/session'))

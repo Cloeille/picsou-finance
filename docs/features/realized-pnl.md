@@ -1,6 +1,6 @@
 # Feature: Realized P&L on closed positions
 
-> Last updated: 2026-07-20
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -40,7 +40,7 @@ data. Nothing is persisted — the transaction stream is the source of truth (sa
 - `backend-rs/src/accounts/realized_pnl.rs` — `currency`, `realizedTotal`,
   `byTicker[]`, `lots[]`.
 - `AccountController#getRealizedPnl` — `GET /api/accounts/{id}/realized-pnl` (member-scoped, read-only).
-- `frontend/src/components/shared/RealizedPnlSection.tsx` — closed-lot table + green/red total.
+- `frontend/src/components/shared/RealizedPnlSection.tsx` — closed-lot table (an Astryx Table sorted as the positions are, see `accounts-overview.md`) + green/red total. Its columns say what they hold in plain words, as the positions table does: « Prix moyen d'achat » rather than PMP, « Montant de la vente » rather than « Produit », « Gain ».
 - `frontend/src/features/accounts/hooks.ts#useRealizedPnl`.
 
 ## Technical choices
