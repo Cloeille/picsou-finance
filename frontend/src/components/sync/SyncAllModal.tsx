@@ -345,7 +345,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       // last run that broke -- so without `failed` an errored IBKR row would read as healthy.
       type: 'ibkr' as const, name: 'Interactive Brokers', provider: 'Interactive Brokers',
       active: ibkrStatus?.connected ?? false, lastSyncedAt: ibkrStatus?.lastSyncedAt ?? null,
-      failed: ibkrStatus?.status === 'ERROR',
+      failed: ibkrStatus?.status === 'ERROR' || ibkrStatus?.status === 'REAUTH_REQUIRED',
+      // A refused Flex token (expired, revoked or mistyped) only clears with a new one, pasted on the IBKR tab.
+      reauth: ibkrStatus?.status === 'REAUTH_REQUIRED',
     },
     {
       type: 'simplefin' as const, name: 'SimpleFIN', provider: 'SimpleFIN',

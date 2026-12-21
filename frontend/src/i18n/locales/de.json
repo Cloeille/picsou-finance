@@ -1521,12 +1521,16 @@
       "disconnectConfirm": "Gespeicherte Interactive-Brokers-Verbindung entfernen?",
       "connected": "Verbunden",
       "statusError": "Letzte Synchronisierung fehlgeschlagen",
+      "statusTokenRefused": "Token abgelehnt",
+      "replaceTokenHint": "Interactive Brokers hat das gespeicherte Flex-Token abgelehnt: Es ist möglicherweise abgelaufen, wurde widerrufen oder falsch eingefügt. Prüfen Sie es oder erzeugen Sie im Client Portal (Flex Web Service Configuration) ein neues und fügen Sie es hier mit der Flex-Query-ID ein, um die Synchronisierung fortzusetzen.",
+      "replaceToken": "Token ersetzen",
       "lastSync": "Letzte Sync",
       "neverSynced": "Nie synchronisiert",
       "syncedToast": "Interactive Brokers synchronisiert: {{count}} Konto/Konten",
       "errors": {
         "connectFailed": "Verbindung konnte nicht gespeichert werden. Prüfen Sie Token und Abfrage-ID.",
         "syncFailed": "Interactive-Brokers-Synchronisierung fehlgeschlagen. Prüfen Sie Ihr Token oder versuchen Sie es erneut.",
+        "tokenRefused": "Interactive Brokers hat das Flex-Token abgelehnt: Es ist möglicherweise abgelaufen, wurde widerrufen oder falsch eingefügt. Prüfen Sie es oder erzeugen Sie im Client Portal ein neues und fügen Sie es in diesem Tab ein.",
         "disconnectFailed": "Verbindung konnte nicht entfernt werden. Bitte versuchen Sie es erneut."
       },
       "guide": {

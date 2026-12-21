@@ -269,7 +269,7 @@ fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() 
     assert_eq!(
         status(
             "ibkr",
-            None,
+            Some("SESSION_EXPIRED"),
             "Interactive Brokers: Token has expired. (code 1012)"
         ),
         SyncStatus::NeedsReauth
@@ -277,7 +277,7 @@ fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() 
     assert_eq!(
         status(
             "ibkr",
-            None,
+            Some("SESSION_EXPIRED"),
             "Interactive Brokers: Token is invalid. (code 1015)"
         ),
         SyncStatus::NeedsReauth
