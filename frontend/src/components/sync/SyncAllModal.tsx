@@ -132,6 +132,18 @@ type SessionProvider = Pick<SyncConnection,
   reauth?: boolean
   isLoading?: boolean
   hasSession?: boolean
+  /**
+   * A read of the connections of a bank that holds several is in flight. The read is what shows a
+   * connection that completed next to a failed one (the aggregate stays FAILED), so the modal
+   * stays mounted until it settles, even if the dialog was closed meanwhile.
+   */
+  readingConnections?: boolean
+  /**
+   * Another connection of the same bank is active and did not fail. The aggregate status then
+   * says FAILED with the error of the connection that did, and still asks for a sign-in the
+   * healthy one does not need.
+   */
+  healthyConnection?: boolean
 }
 
 const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{ className?: string }>> = {
@@ -245,7 +257,8 @@ function SyncTime({ label, at }: { label: string, at: string }) {
 // only run the last mutate call's callbacks, leaving the other rows spinning.
 // `listConnections` is given by the banks that hold several connections per member: the status
 // is then only their aggregate, so a connection that completes next to a failed one is only seen
-// through that list, which also refreshes the account views.
+// through that list, which also refreshes the account views. Only a mounted modal runs that
+// check, so `readingConnections` keeps it mounted while the list is read.
 function useSidecarRow(
   id: SidecarProviderId,
   name: string,
@@ -255,7 +268,7 @@ function useSidecarRow(
 ): SessionProvider {
   const { data, isLoading, isError, error, refetch, dataUpdatedAt } = useProviderStatus(id)
   const { mutate } = useProviderSync(id)
-  useBpceSessions(
+  const connections = useBpceSessions(
     id,
     listConnections,
     dataUpdatedAt,
@@ -278,6 +291,9 @@ function useSidecarRow(
     failureCode: unavailable ? extractTypedErrorCode(error)
       : failed ? sanitizeConnectorErrorCode(data.lastSyncError) : undefined,
     running: isJobRunning(data?.syncStatus),
+    readingConnections: listConnections !== undefined && connections.isFetching,
+    healthyConnection: Array.isArray(connections.data)
+      && connections.data.some(row => row.isActive === true && row.syncStatus !== 'FAILED'),
     syncSidecar: mutate,
   }
 }
@@ -454,7 +470,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     || reconnectBankMutation.isPending
     // A sidecar or Trade Republic sync answers QUEUED at once and keeps running server-side: keep
     // the status hooks mounted until it ends so they refresh the account views when it completes.
-    || sessionProviders.some(p => p.running)
+    || sessionProviders.some(p => p.running || p.readingConnections)
     || isJobRunning(trStatus?.syncStatus)
 
   useEffect(() => {
@@ -536,9 +552,11 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     const failureCode = requestCode ?? provider.failureCode
     const { retryStatus } = provider
     // A live session can have a failed job. Only a rejected session or an
-    // explicit provider instruction should lead the user through login again.
-    const needsReauth = !retryStatus && (!provider.active || provider.reauth === true
-      || failureCode === 'SESSION_EXPIRED' || failureCode === 'INVALID_SESSION_STATE')
+    // explicit provider instruction should lead the user through login again, and not while
+    // another connection of the same bank works: its sync is what this dialog can run.
+    const needsReauth = !retryStatus && provider.healthyConnection !== true
+      && (!provider.active || provider.reauth === true
+        || failureCode === 'SESSION_EXPIRED' || failureCode === 'INVALID_SESSION_STATE')
     let status = provider.active ? 'active' : 'SESSION_EXPIRED'
     if (provider.failed || requestCode) status = 'FAILED'
     if (retryStatus) status = 'ERROR'

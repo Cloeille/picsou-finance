@@ -1,8 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { SIDECAR_PROVIDER_TO_CONNECTOR_ID } from '@/lib/connector-report'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useAuthStore } from '@/stores/auth-store'
@@ -904,6 +904,99 @@ describe('SyncAllModal session providers', () => {
     } finally {
       invalidate.mockRestore()
     }
+  })
+
+  it('still refreshes the account views when the dialog is closed while a connection runs and its sibling stays failed', async () => {
+    // The dashboard mounts the modal only while it is open or reports an active sync, so the
+    // connection list that shows the completion must be read before the modal can go.
+    const connection = (id: number, syncStatus: string, completedAt: string | null) => ({
+      id, syncStatus, lastSyncCompletedAt: completedAt, isActive: true,
+    })
+    const stuck = connection(2, 'FAILED', '2026-10-01T10:00:00Z')
+    caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'RUNNING' }
+    caisseEpargneConnections = [connection(1, 'RUNNING', null), stuck]
+    const client = makeClient()
+    function Dashboard() {
+      const [open, setOpen] = useState(true)
+      const [active, setActive] = useState(false)
+      return (
+        <QueryClientProvider client={client}>
+          <TooltipProvider>
+            <button type="button" onClick={() => setOpen(false)}>close dialog</button>
+            {(open || active) && (
+              <SyncAllModal open={open} onOpenChange={setOpen} onActiveSyncChange={setActive} />
+            )}
+          </TooltipProvider>
+        </QueryClientProvider>
+      )
+    }
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
+    try {
+      render(<Dashboard />)
+      await screen.findByText("Caisse d'Epargne")
+      await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/caisse-epargne/sessions', expect.anything()))
+      fireEvent.click(screen.getByText('close dialog'))
+
+      // The aggregate leaves RUNNING for FAILED and the list read that follows is slow.
+      let release!: () => void
+      const read = { promise: new Promise<void>((resolve) => { release = resolve }) }
+      const answerOf = apiGet.getMockImplementation()!
+      apiGet.mockImplementation((url: string, ...rest: unknown[]) =>
+        url === '/caisse-epargne/sessions'
+          ? read.promise.then(() => answerOf(url, ...rest))
+          : answerOf(url, ...rest),
+      )
+      caisseEpargneStatus = { ...caisseEpargneStatus, syncStatus: 'FAILED', lastSyncError: 'SESSION_EXPIRED' }
+      caisseEpargneConnections = [connection(1, 'SUCCESS', '2026-10-02T10:00:00Z'), stuck]
+      await act(async () => {
+        await client.refetchQueries({ queryKey: ['sync', 'caisse-epargne'], predicate: (q) => q.queryKey.length === 2 })
+      })
+      expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['accounts'] })
+
+      release()
+
+      await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['accounts'] }))
+    } finally {
+      invalidate.mockRestore()
+    }
+  })
+
+  describe('Caisse d\'Epargne with several connections', () => {
+    const connection = (id: number, syncStatus: string, lastSyncError: string | null = null) => ({
+      id, syncStatus, lastSyncError, lastSyncCompletedAt: '2026-10-01T10:00:00Z', isActive: true,
+    })
+    const unreadable = { ...connection(2, 'FAILED', 'INVALID_SESSION_STATE') }
+
+    it('syncs from its row and from Sync all while another connection works next to an unreadable one', async () => {
+      accountsFixture = [TR_ACCOUNT, CAISSE_EPARGNE_ACCOUNT]
+      caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'FAILED', lastSyncError: 'INVALID_SESSION_STATE' }
+      caisseEpargneConnections = [connection(1, 'SUCCESS'), unreadable]
+      apiPost.mockResolvedValue({ data: caisseEpargneStatus })
+      renderModal()
+
+      const row = (await screen.findByText("Caisse d'Epargne")).closest('li') as HTMLElement
+      await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/caisse-epargne/sessions', expect.anything()))
+      fireEvent.click(await within(row).findByRole('button', { name: /sync\.all\.syncOne/ }))
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
+      expect(navigate).not.toHaveBeenCalled()
+
+      apiPost.mockClear()
+      fireEvent.click(screen.getByText('sync.all.syncAll'))
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
+    })
+
+    it('still routes to the login when the unreadable connection is the only one', async () => {
+      accountsFixture = [TR_ACCOUNT, CAISSE_EPARGNE_ACCOUNT]
+      caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'FAILED', lastSyncError: 'INVALID_SESSION_STATE' }
+      caisseEpargneConnections = [unreadable]
+      renderModal()
+
+      const row = (await screen.findByText("Caisse d'Epargne")).closest('li') as HTMLElement
+      await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/caisse-epargne/sessions', expect.anything()))
+      fireEvent.click(within(row).getByRole('button', { name: 'sync.all.reconnect' }))
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=caisse-epargne'))
+      expect(apiPost).not.toHaveBeenCalledWith('/caisse-epargne/sync')
+    })
   })
 
   it('lists and syncs a live Banque Populaire session', async () => {
