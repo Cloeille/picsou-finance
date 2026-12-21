@@ -288,8 +288,9 @@ shared secret: the sidecars run in separate containers and
 cannot read the app's `/data/.secrets/` volume.
 
 - The backend sends it as `X-Picsou-Sidecar-Key` on HTTP calls through `SidecarHttp`.
-  Configure the final sidecar URL directly. The backend treats redirects as errors,
-  even on the same origin. A blank key allows the backend to start without sending
+  Configure the final sidecar URL directly. The backend treats redirects as transport
+  errors, even on the same origin. It ignores any login or session error in a redirect
+  body. A blank key allows the backend to start without sending
   the header. A running sidecar then answers 401, which surfaces as `SIDECAR_UNAUTHORIZED`.
 - Each sidecar refuses to start when it is missing or whitespace-only. Every
   route except the exact `/health` path, including `/docs` and

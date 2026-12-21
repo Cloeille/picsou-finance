@@ -58,18 +58,24 @@ async fn every_request_carries_the_trimmed_shared_key() {
 
 #[tokio::test]
 async fn sidecar_calls_stop_at_redirects() {
-    // A redirect can change the method or replay the body. Neither is a sidecar response.
-    for (status, same_origin) in [(302, false), (307, false), (307, true)] {
+    // A 3xx reply cannot establish that the bank rejected credentials or a session.
+    for (status, same_origin, detail) in [
+        (302, false, Some("INVALID_CREDENTIALS")),
+        (307, false, Some("SESSION_EXPIRED")),
+        (307, true, None),
+    ] {
         let sidecar = MockServer::start().await;
         let other = MockServer::start().await;
         let target = if same_origin { &sidecar } else { &other };
+        let mut reply = ResponseTemplate::new(status)
+            .insert_header("Location", format!("{}/next", target.uri()));
+        if let Some(detail) = detail {
+            reply = reply.set_body_json(json!({ "detail": detail }));
+        }
         Mock::given(method("POST"))
             .and(path("/initiate"))
             .and(header("X-Picsou-Sidecar-Key", "the-key"))
-            .respond_with(
-                ResponseTemplate::new(status)
-                    .insert_header("Location", format!("{}/next", target.uri())),
-            )
+            .respond_with(reply)
             .expect(1)
             .mount(&sidecar)
             .await;
