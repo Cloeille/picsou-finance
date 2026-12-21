@@ -1099,6 +1099,7 @@
     "type": "Type",
     "assetPrice": "Asset price",
     "myPosition": "My position",
+    "followedPrice": "Price of {{target}}",
     "evolution": "Evolution",
     "capitalInvested": "Capital invested",
     "avgBuyIn": "Avg buy-in",

@@ -1089,6 +1089,7 @@
     "type": "Tipo",
     "assetPrice": "Cotización",
     "myPosition": "Mi posición",
+    "followedPrice": "Cotización de {{target}}",
     "evolution": "Evolución",
     "capitalInvested": "Capital invertido",
     "avgBuyIn": "Precio medio de compra",
