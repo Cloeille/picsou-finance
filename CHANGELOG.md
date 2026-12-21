@@ -3124,7 +3124,7 @@ includes new PostgreSQL and SQLite migrations.
   longer run in the job that pushes the Docker images. Dependabot proposes the updates weekly.
 
 
-## [1.1.0] — 2026-06-09
+## [1.1.0] — 2026-10-30
 
 Minor release: a complete **Budget & Cashflow** module — zero-config and "Apple-like". Fed by
 Enable Banking transaction sync with a full manual fallback (it works with no synced bank at all),
