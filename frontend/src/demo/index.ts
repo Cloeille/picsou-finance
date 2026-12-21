@@ -1904,37 +1904,64 @@ handlers.set(key('DELETE', '/bnp/session'), () => {
 // would look like a new sync to useProviderStatus and refetch the account views forever.
 // The first sync also adds the connector's accounts, and later syncs and reconnects leave them
 // be; disconnecting resets the status and the stamp but keeps the accounts, as the backend does.
-let demoBanquePopulaireState: 'idle' | 'connected' | 'synced' = 'idle'
-let demoBanquePopulaireSyncedAt: string | null = null
+// Each login stores its own connection, as the backend does: a second identifier adds a row, the
+// same identifier again replaces its own, and ids are never handed out twice. The aggregate status
+// is SUCCESS once every connection synced, and a connection that has not synced yet keeps it IDLE.
+interface DemoBanquePopulaireConnection { id: number, hint: string, syncedAt: string | null }
+let demoBanquePopulaireConnections: DemoBanquePopulaireConnection[] = []
+let demoBanquePopulaireNextId = 1
+let demoBanquePopulairePendingHint = '123'
 const demoBanquePopulaireStatus = () => {
-  if (demoBanquePopulaireState === 'idle') return { ...demoCaisseEpargneStatus }
-  if (demoBanquePopulaireState === 'connected') return { ...demoCaisseEpargneStatus, isActive: true }
+  const rows = demoBanquePopulaireConnections
+  if (rows.length === 0) return { ...demoCaisseEpargneStatus }
+  const syncedAt = rows.every(row => row.syncedAt !== null)
+    ? rows.map(row => row.syncedAt as string).sort().at(-1) ?? null
+    : null
+  if (syncedAt === null) return { ...demoCaisseEpargneStatus, isActive: true }
   return {
     ...demoCaisseEpargneStatus,
     isActive: true,
     syncStatus: 'SUCCESS',
-    lastSyncStartedAt: demoBanquePopulaireSyncedAt,
-    lastSyncCompletedAt: demoBanquePopulaireSyncedAt,
+    lastSyncStartedAt: syncedAt,
+    lastSyncCompletedAt: syncedAt,
   }
 }
+const demoBanquePopulaireSessions = () =>
+  demoBanquePopulaireConnections.map(row => ({
+    ...demoCaisseEpargneStatus,
+    id: row.id,
+    identifierHint: row.hint,
+    isActive: true,
+    ...(row.syncedAt === null
+      ? {}
+      : { syncStatus: 'SUCCESS', lastSyncStartedAt: row.syncedAt, lastSyncCompletedAt: row.syncedAt }),
+  }))
 handlers.set(key('GET', '/banque-populaire/status'), () => demoBanquePopulaireStatus())
-handlers.set(key('GET', '/banque-populaire/sessions'), () => demoConnections(demoBanquePopulaireStatus()))
-handlers.set(key('POST', '/banque-populaire/auth/initiate'), () => ({
-  processId: 'demo',
-  keypad: { images: Array.from({ length: 10 }, () => DEMO_PAD_PNG), columns: 5 },
-  expiresInSeconds: 90,
-}))
+handlers.set(key('GET', '/banque-populaire/sessions'), () => demoBanquePopulaireSessions())
+handlers.set(key('POST', '/banque-populaire/auth/initiate'), (config) => {
+  // An empty identifier reuses the remembered one: the demo then keeps the last hint.
+  const body = typeof config.data === 'string' ? (JSON.parse(config.data) as { customerId?: string }) : {}
+  const identifier = (body.customerId ?? '').trim()
+  if (identifier !== '') demoBanquePopulairePendingHint = identifier.slice(-3)
+  return {
+    processId: 'demo',
+    keypad: { images: Array.from({ length: 10 }, () => DEMO_PAD_PNG), columns: 5 },
+    expiresInSeconds: 90,
+  }
+})
 handlers.set(key('POST', '/banque-populaire/auth/keypad'), () => ({
   processId: 'demo', status: 'SECURPASS_PENDING',
 }))
 handlers.set(key('POST', '/banque-populaire/auth/complete'), () => {
-  demoBanquePopulaireState = 'connected'
+  demoBanquePopulaireConnections = [
+    ...demoBanquePopulaireConnections.filter(row => row.hint !== demoBanquePopulairePendingHint),
+    { id: demoBanquePopulaireNextId++, hint: demoBanquePopulairePendingHint, syncedAt: null },
+  ]
   return { connected: true }
 })
 handlers.set(key('POST', '/banque-populaire/sync'), () => {
-  demoBanquePopulaireState = 'synced'
   const syncedAt = new Date().toISOString()
-  demoBanquePopulaireSyncedAt = syncedAt
+  demoBanquePopulaireConnections = demoBanquePopulaireConnections.map(row => ({ ...row, syncedAt }))
   // A later sync restamps the accounts it already made (createdAt kept) and adds none twice.
   const fixtureIds = new Set(mockBanquePopulaireAccounts.map(a => a.id))
   const known = new Set(_demoAccounts.map(a => a.id))
@@ -1951,10 +1978,19 @@ for (const { id } of mockBanquePopulaireAccounts) {
   handlers.set(key('GET', `/accounts/${id}`), () => _demoAccounts.find(a => a.id === id))
   handlers.set(key('GET', `/accounts/${id}/transactions`), () => [])
 }
-handlers.set(key('DELETE', '/banque-populaire/session'), () => {
-  demoBanquePopulaireState = 'idle'
-  demoBanquePopulaireSyncedAt = null
-  return { removed: true, bankSessionRevoked: false, message: '' }
+// With a `sessionId` only that connection goes, and an unknown one leaves the others alone; without
+// one every connection is removed.
+handlers.set(key('DELETE', '/banque-populaire/session'), (config) => {
+  const raw = (config.params as { sessionId?: number | string } | undefined)?.sessionId
+  const before = demoBanquePopulaireConnections.length
+  demoBanquePopulaireConnections = raw === undefined
+    ? []
+    : demoBanquePopulaireConnections.filter(row => row.id !== Number(raw))
+  return {
+    removed: raw === undefined || demoBanquePopulaireConnections.length < before,
+    bankSessionRevoked: false,
+    message: '',
+  }
 })
 
 // Demo authentication bypasses the bank's mobile/SMS confirmation.

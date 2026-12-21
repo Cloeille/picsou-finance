@@ -110,6 +110,75 @@ describe('demo Banque Populaire session contracts', () => {
   })
 })
 
+describe('demo Banque Populaire connections', () => {
+  let call: <T = unknown>(method: string, url: string, extra?: { data?: unknown, params?: unknown }) => Promise<T>
+
+  beforeEach(async () => {
+    vi.resetModules()
+    const { createDemoAdapter: freshAdapter } = await import('./index')
+    const adapter = freshAdapter()
+    call = <T = unknown>(method: string, url: string, extra: { data?: unknown, params?: unknown } = {}) =>
+      adapter({
+        method,
+        url,
+        headers: new AxiosHeaders(),
+        data: extra.data === undefined ? undefined : JSON.stringify(extra.data),
+        params: extra.params,
+      }).then((response) => response.data as T)
+  })
+
+  const login = async (customerId: string) => {
+    await call('POST', '/banque-populaire/auth/initiate', { data: { customerId, region: 'BRED' } })
+    await call('POST', '/banque-populaire/auth/complete')
+  }
+  const sessions = () => call<Array<{ id: number, identifierHint: string }>>('GET', '/banque-populaire/sessions')
+
+  it('keeps the first connection when a second login uses another identifier', async () => {
+    await login('A1234')
+    await login('B5678')
+
+    expect(await sessions()).toMatchObject([
+      { id: 1, identifierHint: '234' },
+      { id: 2, identifierHint: '678' },
+    ])
+  })
+
+  it('replaces a connection when the same identifier signs in again, and never reuses an id', async () => {
+    await login('A1234')
+    await login('A1234')
+
+    expect(await sessions()).toMatchObject([{ id: 2, identifierHint: '234' }])
+  })
+
+  it('removes only the connection named by sessionId and leaves the others when it is unknown', async () => {
+    await login('A1234')
+    await login('B5678')
+
+    const unknown = await call<{ removed: boolean }>('DELETE', '/banque-populaire/session', { params: { sessionId: 99 } })
+    expect(unknown.removed).toBe(false)
+    expect(await sessions()).toHaveLength(2)
+
+    const one = await call<{ removed: boolean }>('DELETE', '/banque-populaire/session', { params: { sessionId: 1 } })
+    expect(one.removed).toBe(true)
+    expect(await sessions()).toMatchObject([{ id: 2 }])
+    expect(await call('GET', '/banque-populaire/status')).toMatchObject({ isActive: true })
+
+    await call('DELETE', '/banque-populaire/session')
+    expect(await sessions()).toEqual([])
+    expect(await call('GET', '/banque-populaire/status')).toMatchObject({ isActive: false })
+  })
+
+  it('reports SUCCESS for the aggregate only once every connection synced', async () => {
+    await login('A1234')
+    await call('POST', '/banque-populaire/sync')
+    await login('B5678')
+
+    expect(await call('GET', '/banque-populaire/status')).toMatchObject({ isActive: true, syncStatus: 'IDLE' })
+    await call('POST', '/banque-populaire/sync')
+    expect(await call('GET', '/banque-populaire/status')).toMatchObject({ syncStatus: 'SUCCESS' })
+  })
+})
+
 describe('demo Banque Populaire accounts', () => {
   let call: <T = unknown>(method: string, url: string) => Promise<T>
   const fixtureIds = mockBanquePopulaireAccounts.map((account) => account.id)
