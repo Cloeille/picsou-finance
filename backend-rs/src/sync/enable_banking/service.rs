@@ -1002,7 +1002,8 @@ async fn upsert_all(
         .collect();
     let offset = settled.len();
     settled.extend(one_resource);
-    let found = statements::tag_settlements(conn, &settled, req.id, req.member_id, now).await?;
+    let found =
+        statements::tag_settlements(conn, &settled, req.id, req.member_id, &categories).await?;
     for (index, range) in one_resource_cards {
         let debited: Vec<_> = range
             .map(|i| i + offset)

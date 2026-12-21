@@ -35,6 +35,7 @@ pub struct TransactionData {
     pub external_id: Option<String>,
     pub date: Option<NaiveDate>,
     pub description: Option<String>,
+    pub counterparty: Option<String>,
     pub amount: Option<Decimal>,
     pub currency: Option<String>,
     pub category: Option<String>,
@@ -329,6 +330,7 @@ fn select_against(
             bounded_text(data.description.as_deref().unwrap_or_default()),
             normalize_amount(amount),
         );
+        row.counterparty = data.counterparty.as_deref().map(bounded_text);
         row.category = data.category.as_deref().map(|c| clip(c, CATEGORY_MAX));
         row.native_currency = currency_of(data, account).to_owned();
         row.external_transaction_id = Some(dedup_key(data));

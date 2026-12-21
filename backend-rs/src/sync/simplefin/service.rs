@@ -620,6 +620,7 @@ fn to_transactions(rows: &[SimplefinTransaction], currency: &str) -> Vec<Transac
         .map(|tx| TransactionData {
             external_id: tx.external_id.clone(),
             date: Some(tx.date),
+            counterparty: tx.payee.clone(),
             description: Some(if java_is_blank(&tx.description) {
                 "Transaction".to_owned()
             } else {

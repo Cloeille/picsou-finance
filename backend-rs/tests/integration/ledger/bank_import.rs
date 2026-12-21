@@ -178,6 +178,7 @@ fn tx_data(
         external_id: id.map(str::to_owned),
         date: Some(on),
         description: description.map(str::to_owned),
+        counterparty: None,
         amount: Some(value),
         currency: currency.map(str::to_owned),
         category: None,
@@ -636,6 +637,20 @@ async fn import_provided_long_description_is_clipped_to_the_column() {
         assert_eq!(rows[0].description, "x".repeat(255));
         assert_eq!(rows[0].external_transaction_id.as_deref(), Some("tx-1"));
     }
+}
+
+#[tokio::test]
+async fn case_conversion_must_not_overflow_the_merchant_column() {
+    let f = Fixture::new().await;
+    let account = f.usd_account().await;
+    // The dotted I lowercases to two code points.
+    f.import_provided(&account, &[row("tx-1", Some(&"İ".repeat(255)))])
+        .await;
+    let rows = f.rows(&account).await;
+    assert_eq!(
+        rows[0].merchant_label.as_ref().unwrap().chars().count(),
+        255
+    );
 }
 
 #[tokio::test]

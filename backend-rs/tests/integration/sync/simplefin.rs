@@ -121,7 +121,7 @@ fn account(id: &str, currency: &str, balance: &str) -> Value {
         "currency": currency,
         "balance": balance,
         "transactions": [
-            { "id": "TX1", "posted": POSTED, "amount": "-12.34", "description": "Coffee" },
+            { "id": "TX1", "posted": POSTED, "amount": "-12.34", "description": "Coffee", "payee": "Cafe Test" },
             { "id": "TX2", "posted": POSTED, "amount": "-5.00", "description": "Pending", "pending": true },
         ],
     })
@@ -445,7 +445,7 @@ async fn sync_creates_a_checking_account_with_its_bank_balance_and_transactions(
 #[tokio::test]
 async fn a_resync_keeps_the_members_type_and_inserts_nothing_new() {
     let f = Fixture::new().await;
-    let groceries = super::keyword_rule(&f.app, f.member_id, "coffee").await;
+    let groceries = super::rule(&f.app, f.member_id, "COUNTERPARTY", "cafe test").await;
     f.connect().await;
     f.accounts_answer(200, account_set(vec![account("A1", "EUR", "100.00")]))
         .await;

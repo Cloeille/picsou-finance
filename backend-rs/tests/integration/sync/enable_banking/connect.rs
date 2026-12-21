@@ -177,7 +177,8 @@ fn exchange(session_id: &str) -> Mock {
 #[tokio::test]
 async fn complete_links_the_accounts_imports_transactions_and_clears_the_nonce() {
     let b = bank().await;
-    let groceries = super::super::keyword_rule(&b.app, b.member_id, "boulangerie").await;
+    let groceries = super::super::rule(&b.app, b.member_id, "KEYWORD", "boulangerie").await;
+    super::super::rule(&b.app, b.member_id, "COUNTERPARTY", "employeur sa").await;
     let id = requisition(
         &b.app,
         b.member_id,
@@ -207,7 +208,7 @@ async fn complete_links_the_accounts_imports_transactions_and_clears_the_nonce()
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"transactions": [
             {"entry_reference": "E1", "transaction_amount": {"amount": "-12.34", "currency": "EUR"},
              "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-10",
-             "remittance_information": ["CARTE", " BOULANGERIE "]},
+             "creditor": {"name": "Bakery"}, "remittance_information": ["CARTE", " BOULANGERIE "]},
             {"transaction_amount": {"amount": "5.00", "currency": "EUR"}, "credit_debit_indicator": "DBIT",
              "status": "PDNG", "booking_date": "2026-01-14"},
             {"entry_reference": "E2", "transaction_amount": {"amount": 100, "currency": "EUR"},
@@ -257,15 +258,22 @@ async fn complete_links_the_accounts_imports_transactions_and_clears_the_nonce()
     .unwrap();
     assert_eq!(rows.len(), 2, "the pending entry is skipped");
     assert_eq!(rows[0].1, "CARTE BOULANGERIE");
-    let category: Option<i64> = picsou::db::query_scalar(
-        "SELECT category_id FROM transaction WHERE description = 'CARTE BOULANGERIE'",
+    let purchase: (Option<String>, Option<i64>) = picsou::db::query_as(
+        "SELECT counterparty, category_id FROM transaction WHERE description = 'CARTE BOULANGERIE'",
     )
     .fetch_one(&b.app.state.db)
     .await
     .unwrap();
-    assert_eq!(category, Some(groceries));
+    assert_eq!(purchase, (Some("Bakery".into()), Some(groceries)));
     assert_eq!(rows[0].2, "-12.34".parse().unwrap());
     assert_eq!(rows[1].1, "Employeur SA");
+    let payee: (Option<String>, Option<i64>) = picsou::db::query_as(
+        "SELECT counterparty, category_id FROM transaction WHERE description = 'Employeur SA'",
+    )
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(payee, (Some("Employeur SA".into()), Some(groceries)));
     let (iban, req_link): (Option<String>, Option<i64>) =
         picsou::db::query_as("SELECT iban, requisition_id FROM account")
             .fetch_one(&b.app.state.db)

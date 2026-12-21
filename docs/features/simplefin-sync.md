@@ -35,7 +35,8 @@ which dedups on the provider id and cuts a description longer than 255 character
 ledger column. The download always asks for the shared history window, clamped to 89 days on the
 UTC date: the bridge rejects an inclusive 90-day span, and `start-date` is sent as midnight UTC.
 Every account shares that one response. Only newly posted rows go through the member's budget
-rules and merchant matching. A resync preserves prior manual category choices.
+rules and merchant matching. Exact counterparty rules use the optional `payee` field.
+Without it, keyword rules can still match the description. A resync preserves manual choices.
 
 The claim URL and the access URL must be `https://beta-bridge.simplefin.org`, on the default port
 or 443. Any other scheme, host or port is refused before a request is sent, so a pasted token
