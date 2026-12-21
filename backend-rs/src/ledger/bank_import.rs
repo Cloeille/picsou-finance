@@ -10,6 +10,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use super::categorize::{self, CategorizationContext};
 use super::decimal::{HALF_UP, set_scale};
 use super::model::{Account, NewTransaction};
 use super::sidecar_import::is_sidecar_key;
@@ -78,6 +79,7 @@ pub async fn import_fetched(
     window_start: NaiveDate,
     fetched: &[TransactionData],
     now: DateTime<Utc>,
+    ctx: &CategorizationContext,
 ) -> sqlx::Result<usize> {
     if account.external_account_id.is_none() || fetched.is_empty() {
         return Ok(0);
@@ -87,14 +89,15 @@ pub async fn import_fetched(
         .filter(|d| java_trim(currency_of(d, account)).eq_ignore_ascii_case(DEFAULT_CURRENCY))
         .cloned()
         .collect();
-    let to_insert = select_new(&mut *conn, account, window_start, &eur_only).await?;
+    let mut to_insert = select_new(&mut *conn, account, window_start, &eur_only).await?;
     save_all(
         &mut conn.as_handle(),
         account,
-        &to_insert,
+        &mut to_insert,
         fetched.len(),
         window_start,
         now,
+        ctx,
     )
     .await
 }
@@ -107,19 +110,21 @@ pub async fn import_provided(
     today: NaiveDate,
     initial_history_days: u64,
     now: DateTime<Utc>,
+    ctx: &CategorizationContext,
 ) -> sqlx::Result<usize> {
     if fetched.is_empty() {
         return Ok(0);
     }
     let start = window_start(&mut *conn, account.id, today, initial_history_days).await?;
-    let to_insert = select_new(&mut *conn, account, start, fetched).await?;
+    let mut to_insert = select_new(&mut *conn, account, start, fetched).await?;
     save_all(
         &mut conn.as_handle(),
         account,
-        &to_insert,
+        &mut to_insert,
         fetched.len(),
         start,
         now,
+        ctx,
     )
     .await
 }
@@ -127,10 +132,11 @@ pub async fn import_provided(
 async fn save_all(
     conn: &mut DbHandle<'_>,
     account: &Account,
-    rows: &[NewTransaction],
+    rows: &mut [NewTransaction],
     fetched: usize,
     since: NaiveDate,
     now: DateTime<Utc>,
+    ctx: &CategorizationContext,
 ) -> sqlx::Result<usize> {
     if rows.is_empty() {
         tracing::debug!(
@@ -138,6 +144,10 @@ async fn save_all(
             account.id
         );
         return Ok(0);
+    }
+    // Only new rows reach this point. A resync must leave manual categories and labels alone.
+    for row in rows.iter_mut() {
+        categorize::auto_categorize(row, ctx);
     }
     // saveAll: all rows or none (a savepoint inside the caller's transaction).
     let mut batch = conn.begin().await?;

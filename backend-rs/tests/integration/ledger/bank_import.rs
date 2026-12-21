@@ -50,6 +50,7 @@ fn amount() -> Decimal {
 struct Fixture {
     app: TestApp,
     member_id: i64,
+    categories: categorize::CategorizationContext,
 }
 
 impl Fixture {
@@ -60,7 +61,20 @@ impl Fixture {
             .unwrap()
             .unwrap()
             .member_id;
-        Self { app, member_id }
+        let kb = app
+            .state
+            .ledger
+            .knowledge_base(&app.state.db)
+            .await
+            .unwrap();
+        let categories = categorize::load_context(&app.state.db, kb, member_id, now())
+            .await
+            .unwrap();
+        Self {
+            app,
+            member_id,
+            categories,
+        }
     }
 
     async fn conn(&self) -> picsou::db::DbConn {
@@ -115,7 +129,7 @@ impl Fixture {
     /// importFor after the fetch: the window it would have requested, then the fetched rows.
     async fn import_for(&self, account: &Account, fetched: &[TransactionData]) -> usize {
         let mut conn = self.conn().await;
-        import_for_on(&mut conn.as_handle(), account, fetched).await
+        import_for_on(&mut conn.as_handle(), account, fetched, &self.categories).await
     }
 
     async fn import_provided(&self, account: &Account, fetched: &[TransactionData]) -> usize {
@@ -127,6 +141,7 @@ impl Fixture {
             ledger_today(),
             DEFAULT_INITIAL_HISTORY_DAYS,
             now(),
+            &self.categories,
         )
         .await
         .unwrap()
@@ -137,6 +152,7 @@ async fn import_for_on(
     conn: &mut DbHandle<'_>,
     account: &Account,
     fetched: &[TransactionData],
+    categories: &categorize::CategorizationContext,
 ) -> usize {
     let start = bank_import::window_start(
         &mut *conn,
@@ -146,7 +162,7 @@ async fn import_for_on(
     )
     .await
     .unwrap();
-    bank_import::import_fetched(conn, account, start, fetched, now())
+    bank_import::import_fetched(conn, account, start, fetched, now(), categories)
         .await
         .unwrap()
 }
@@ -705,6 +721,7 @@ async fn a_late_constraint_failure_rolls_back_every_batch_but_not_the_callers_tr
         ledger_today(),
         DEFAULT_INITIAL_HISTORY_DAYS,
         now(),
+        &f.categories,
     )
     .await;
     assert!(result.is_err());
@@ -951,7 +968,7 @@ async fn a_manual_category_survives_a_re_sync_unchanged() {
 
     let mut conn = f.app.state.db.begin().await.unwrap();
     assert_eq!(
-        import_for_on(&mut conn.as_handle(), &account, &fetched).await,
+        import_for_on(&mut conn.as_handle(), &account, &fetched, &f.categories).await,
         0
     );
     conn.commit().await.unwrap();

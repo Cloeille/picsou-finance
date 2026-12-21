@@ -445,10 +445,16 @@ async fn sync_creates_a_checking_account_with_its_bank_balance_and_transactions(
 #[tokio::test]
 async fn a_resync_keeps_the_members_type_and_inserts_nothing_new() {
     let f = Fixture::new().await;
+    let groceries = super::keyword_rule(&f.app, f.member_id, "coffee").await;
     f.connect().await;
     f.accounts_answer(200, account_set(vec![account("A1", "EUR", "100.00")]))
         .await;
     let id = f.sync().await.json()[0]["id"].as_i64().unwrap();
+    let category: Option<i64> = picsou::db::query_scalar("SELECT category_id FROM transaction")
+        .fetch_one(&f.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(category, Some(groceries));
     picsou::db::query("UPDATE account SET type = 'SAVINGS' WHERE id = $1")
         .bind(id)
         .execute(&f.app.state.db)
