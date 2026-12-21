@@ -2592,3 +2592,30 @@ async fn a_single_day_of_cash_from_the_opening_is_no_proof() {
         Some("20260107".to_owned())
     );
 }
+
+#[tokio::test]
+async fn a_lone_stored_day_of_cash_does_not_ask_the_opening_again() {
+    let f = Fixture::new().await;
+    let id = synced_without_cash(&f).await;
+    // Imported before the cash was stored, with a single day of cash since: a one-day summary
+    // row, which a query without "Breakout by Day" gives too.
+    f.forget_cash_from_opening().await;
+    let mut tx = f.app.state.db.begin().await.unwrap();
+    ibkr::connection::record_cash_days(
+        &mut tx.as_handle(),
+        id,
+        &[(
+            chrono::NaiveDate::from_ymd_opt(2026, 1, 14).unwrap(),
+            dec("60"),
+        )],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    f.sync_again("20260114", TRADES).await;
+    assert_eq!(
+        f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
+        Some("20260107".to_owned())
+    );
+}

@@ -955,7 +955,7 @@ async fn fetch_trade_history(
         // row. A fetch that brought no cash stores none, so it is not asked again before then.
         let last_cash_day = last_cash_days.first().copied();
         let breaks_cash_out = |progress: &connection::TradeProgress| {
-            last_cash_days.len() == 2
+            last_cash_days.len() >= 2
                 && last_cash_day
                     .is_some_and(|day| progress.cash_asked_through.is_none_or(|asked| day > asked))
         };
