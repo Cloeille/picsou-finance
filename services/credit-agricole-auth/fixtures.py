@@ -135,7 +135,7 @@ def number_body(family: str, items: list[dict], soldes: list[str]) -> bytes:
     return text.encode()
 
 
-# PROBE MOCK: the sitemap nesting was not posted from a live run; the walk accepts both forms.
+# GUESSED: the sitemap nesting was not posted from a live run; the walk accepts both forms.
 SITEMAP = [{"id_parcours": "DETAIL-COMPTE-DAV", "remote": {"url_parcours": DAV_PAGE}},
            {"id_parcours": "TITR", "url_parcours": "https://titr.credit-agricole.fr/"}]
 
@@ -158,7 +158,8 @@ def operation(ident: str, montant, label: str, when: str = "lundi 7 décembre 20
 
 
 def operations_page(has_next: bool = False) -> dict:
-    """LIVE: one cumulative page of `operations/imputees`, blocks of one day each."""
+    """LIVE: the keys of an `operations/imputees` answer, blocks of one day each. Its cumulative paging is POSTED
+    (#794), `hasNext` true never seen on the owner's account."""
     first = [operation("00000000-0000-4000-8000-0000000000a1", -42.1, "PRLV SEPA EXEMPLE"),
              dict(operation("00000000-0000-4000-8000-0000000000a2", 1500, "VIR SALAIRE EXEMPLE"),
                   libelleEnrichi="Salaire Exemple")]
@@ -207,7 +208,8 @@ class FakeBank:
         self.journey_elsewhere = False
         self.logout_status = 200
         self.on_imputees = None
-        self.dav_cookie: str | None = None  # another cookie the journey's login sets
+        self.dav_cookie: str | list[str] | None = None  # other cookies the journey's login sets
+        self.unused_read_error: Exception | None = None
 
     def paths(self, path: str) -> list[tuple]:
         return [c for c in self.calls if c[2] == path]
@@ -433,7 +435,7 @@ class FakeBank:
         assert request.headers.get("x-xsrf-token") == "dav-xsrf-0001", "the journey's own XSRF token"
         if endpoint == "security/login":
             assert request.method == "POST" and body == {"code": DAV_CODE, "state": DAV_STATE, "redirectUrl": DAV_PAGE}
-            extra = (self.dav_cookie,) if self.dav_cookie else ()
+            extra = [self.dav_cookie] if isinstance(self.dav_cookie, str) else self.dav_cookie or []
             return self.json({}, cookies=("DAVSID=fake-dav-session; Path=/; Secure", *extra))
         if not logged:
             return httpx.Response(401)
@@ -445,7 +447,9 @@ class FakeBank:
             return self.json({"codeCR": "99999", "marche": "particulier", "codeCharte": "V",
                               "listeHabilitations": [], "navigation": None, "hasAlreadySession": False})
         if endpoint in ("compte/detail", "operations/a-venir/information"):
-            # LIVE (shape): read before the operations; the sidecar uses only the status.
+            if self.unused_read_error:
+                raise self.unused_read_error
+            # LIVE: read before the operations. GUESSED: this body, as the sidecar uses only the status.
             return self.json({"hasError": False, "nombreOperations": 2, "montant": -12.0})
         if endpoint == "operations/imputees":
             assert self.paths("/ca-test/bff/compte/detail"), "read in the probe's order"

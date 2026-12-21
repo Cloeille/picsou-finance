@@ -53,7 +53,7 @@ class AccountsRouteTest(BankTestCase):
                     "name": name, "balance": balance, "currency": "EUR", **extra}
 
         # The current account's operations are checked in test_operations.py.
-        balances = [{k: v for k, v in a.items() if k != "transactions"} for a in body["accounts"]]
+        balances = [{k: v for k, v in a.items() if not k.startswith("transaction")} for a in body["accounts"]]
         self.assertEqual(balances, [
             account("00000000001", "CURRENT_ACCOUNT", "COMPTE DE DEPOT TEST", "1234.56"),
             account("00000000002", "LIVRET_A", "LIVRET A TEST", "10000.10"),
@@ -71,9 +71,8 @@ class AccountsRouteTest(BankTestCase):
         self.assertIsNone(body["actionRequired"])
         self.assertIs(body["listingComplete"], True)
         self.assertEqual(body["completeFamilies"], ["COMPTES", "EPARGNE", "PLACEMENTS"])
-        self.assertIs(body["transactionsIncomplete"], False)
-        self.assertEqual(set(body), {"accounts", "unsupported", "actionRequired", "transactionsIncomplete",
-                                     "listingComplete", "completeFamilies", "sessionState"})
+        self.assertEqual(set(body), {"accounts", "unsupported", "actionRequired", "listingComplete",
+                                     "completeFamilies", "sessionState"})
         self.assertIn("SESSION_ID", body["sessionState"])
         text = "\n".join(logs.output)
         for secret in ("1234.56", "10000.10", "2500.00", "15.25", "8000.00", "1520.35", "3000.50", "120.25",

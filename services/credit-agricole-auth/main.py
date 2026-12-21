@@ -4,8 +4,8 @@
   POST /initiate {customerId, structureId}   -> {processId, keypad: {keys[10], columns}, expiresInSeconds}
   POST /keypad   {processId, positions[6]}   -> {processId, status: AUTHENTICATED | APPROVAL_PENDING | CODE_REQUIRED}
   POST /complete {processId, code?}          -> {sessionState} | {processId, status} (another factor asked)
-  POST /accounts {sessionState}              -> {accounts, unsupported, actionRequired, transactionsIncomplete,
-                                                 listingComplete, completeFamilies, sessionState}
+  POST /accounts {sessionState}              -> {accounts, unsupported, actionRequired, listingComplete,
+                                                 completeFamilies, sessionState}
 
 Every route but /health needs the shared key. The identifier, positions and SMS code are held in
 memory for one login and never logged or returned; the cookie jar leaves only as `sessionState`,

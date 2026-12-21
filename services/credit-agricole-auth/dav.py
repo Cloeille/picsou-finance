@@ -5,7 +5,7 @@ The customer space opens the journey by single sign-on: `context/sso/v1`, the jo
 CA-Connect `authorize` with the journey's client id, `security/login`) and its launch `context`.
 Seen live: the hop, `operations/imputees` (the first call returned every operation, `hasNext` false) and
 the operation keys. Not seen: a pending operation (`operationBlocs` were null), so pending ones are
-counted and skipped, and an answer with `hasNext` true.
+counted and skipped, and an answer with `hasNext` true (#794 describes cumulative pages).
 
 Any failure here costs the account its operations, never its balance. Logs carry stages, statuses and
 counts only.
@@ -36,6 +36,10 @@ MAX_PAGES = 10
 MAX_OPERATIONS = 5000
 MAX_HOPS = 8
 MIN_SECONDS_FOR_A_HOP = 10
+UNUSED_READ_SECONDS = 10
+# Per account, as the BoursoBank sidecar names them.
+UNAVAILABLE = "TRANSACTIONS_UNAVAILABLE"
+INCOMPLETE = "TRANSACTIONS_INCOMPLETE"
 MONTHS = {
     "janvier": 1, "fevrier": 2, "mars": 3, "avril": 4, "mai": 5, "juin": 6, "juillet": 7, "aout": 8,
     "septembre": 9, "octobre": 10, "novembre": 11, "decembre": 12,
@@ -98,6 +102,12 @@ KEY_FIELDS = ("dateOperationAffichee", "dateValeurAffichee", "montant", "codeTyp
               "idCreancier", "idEmetteur")
 
 
+def _number(value: Any) -> str:
+    """An amount in one spelling: 1500, 1500.0 and 1500.00 are the same operation."""
+    text = format(Decimal(value), "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 def _content_key(op: dict, when: date) -> str:
     parts = [when.isoformat()]
     for field in KEY_FIELDS[1:]:
@@ -106,56 +116,78 @@ def _content_key(op: dict, when: date) -> str:
             value = french_date(value)
             value = value.isoformat() if value else ""
         elif field == "montant":
-            value = format(Decimal(value), "f") if isinstance(value, (int, Decimal)) and not isinstance(value, bool) else ""
+            value = _number(value)  # checked by the caller
         else:
             value = " ".join(str(value).split()) if value is not None else ""
         parts.append(value)
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()[:32]
 
 
+def _page_operations(page: dict) -> tuple[dict[str, dict], dict[str, int]]:
+    """One page's booked operations by key, and its unreadable items counted by field name."""
+    rows: dict[str, dict] = {}
+    skipped: dict[str, int] = {}
+    ids: set[str] = set()
+    ranks: dict[str, int] = {}
+
+    def skip(problem: str) -> None:
+        skipped[problem] = skipped.get(problem, 0) + 1
+
+    for bloc in page.get("operationBlocs") or []:
+        details = (bloc.get("operationDetails") or []) if isinstance(bloc, dict) else None
+        if not isinstance(details, list):
+            skip("shape")
+            continue
+        for op in details:
+            if not isinstance(op, dict):
+                skip("shape")
+                continue
+            ident = op.get("id")
+            when = french_date(op.get("dateOperationAffichee")) or french_date(bloc.get("dateOperationAffichee"))
+            amount = op.get("montant")
+            problem = ("id" if not isinstance(ident, str) or not ident.strip()
+                       else "date" if when is None
+                       else "montant" if isinstance(amount, bool) or not isinstance(amount, (int, Decimal))
+                       else None)
+            if problem:
+                skip(problem)
+                continue
+            if ident in ids:
+                continue
+            ids.add(ident)
+            base = _content_key(op, when)
+            rank = ranks.get(base, 0)
+            ranks[base] = rank + 1
+            key = f"c{base}-{rank}"
+            rows[key] = {
+                "externalId": key,
+                "date": when.isoformat(),
+                "description": _description(op),
+                "amount": format(Decimal(amount), "f"),
+                "kind": _text(op.get("libelleTypeOperation"))[:40] or None,
+            }
+    return rows, skipped
+
+
 def operations(pages: list[Any]) -> tuple[list[dict], dict[str, int], int]:
-    """Booked operations as sidecar transactions, deduplicated by the session's id across the cumulative pages.
+    """Booked operations as sidecar transactions, merged by key across the cumulative pages.
 
-    `externalId` is a digest of the operation's booked content plus its rank among identical operations, so
-    the same operation keeps the same key from one session to the next.
+    `externalId` is a digest of the operation's booked content plus its rank among the page's identical
+    operations, so the same operation keeps the same key from one session to the next, and from one page to the
+    next even if the bank's id changed in between.
 
-    Returns (rows, skipped, cut): `skipped` counts unreadable operations by field name, `cut` the
-    operations dropped past MAX_OPERATIONS.
+    Returns (rows, skipped, cut): `skipped` counts unreadable items by field name (the worst page: pages are
+    cumulative), `cut` the operations dropped past MAX_OPERATIONS.
     """
     rows: dict[str, dict] = {}
     skipped: dict[str, int] = {}
     for page in pages:
-        for bloc in page.get("operationBlocs") or []:
-            if not isinstance(bloc, dict):
-                continue
-            for op in bloc.get("operationDetails") or []:
-                if not isinstance(op, dict):
-                    continue
-                ident = op.get("id")
-                when = french_date(op.get("dateOperationAffichee")) or french_date(bloc.get("dateOperationAffichee"))
-                amount = op.get("montant")
-                problem = ("id" if not isinstance(ident, str) or not ident.strip()
-                           else "date" if when is None
-                           else "montant" if isinstance(amount, bool) or not isinstance(amount, (int, Decimal))
-                           else None)
-                if problem:
-                    skipped[problem] = skipped.get(problem, 0) + 1
-                    continue
-                rows[ident.strip()] = {
-                    "externalId": _content_key(op, when),
-                    "date": when.isoformat(),
-                    "description": _description(op),
-                    "amount": format(Decimal(amount), "f"),
-                    "kind": _text(op.get("libelleTypeOperation"))[:40] or None,
-                }
-    found = list(rows.values())
-    seen: dict[str, int] = {}
-    for row in found:
-        base = row["externalId"]
-        rank = seen.get(base, 0)
-        seen[base] = rank + 1
-        row["externalId"] = f"c{base}-{rank}"
-    return found[:MAX_OPERATIONS], skipped, max(0, len(found) - MAX_OPERATIONS)
+        found, unread = _page_operations(page)
+        rows.update(found)
+        for problem, count in unread.items():
+            skipped[problem] = max(count, skipped.get(problem, 0))
+    merged = list(rows.values())
+    return merged[:MAX_OPERATIONS], skipped, max(0, len(merged) - MAX_OPERATIONS)
 
 
 def journeys(sitemap: Any) -> dict[str, str]:
@@ -190,8 +222,10 @@ class Hop:
         self.until = until
 
     async def call(self, stage: str, method: str, url: str, *, headers: dict, body: dict | None = None,
-                   accept: str = "application/json") -> httpx.Response:
+                   accept: str = "application/json", limit: float | None = None) -> httpx.Response:
         remaining = self.until - _now()
+        if limit is not None:
+            remaining = min(remaining, limit)
         if remaining < 1:
             raise Stop(f"{stage}_budget")
         if not bank.is_bank_url(url):
@@ -272,7 +306,12 @@ class Hop:
         await self.json("context", "GET", f"{bff}/context?{urlencode(query)}", host)
         # The order the probe verified live; their content is not used.
         for name in ("compte/detail", "operations/a-venir/information"):
-            resp = await self.call(name, "GET", f"{bff}/{name}", headers=self.headers(host))
+            try:
+                resp = await self.call(name, "GET", f"{bff}/{name}", headers=self.headers(host),
+                                       limit=UNUSED_READ_SECONDS)
+            except (Stop, httpx.HTTPError) as exc:
+                log.warning("Crédit Agricole %s skipped: %s", name, type(exc).__name__)
+                continue
             if resp.status_code != 200:
                 log.warning("Crédit Agricole %s answered %s", name, resp.status_code)
 
@@ -300,8 +339,9 @@ class Hop:
             log.warning("Crédit Agricole operations past the cap dropped: %d", cut)
             complete = False
         announced = pages[-1].get("nombreOperations")
-        if not rows and isinstance(announced, int) and not isinstance(announced, bool) and announced > 0:
-            log.warning("Crédit Agricole operations: %d announced, none read", announced)
+        read = len(rows) + cut + sum(skipped.values())
+        if isinstance(announced, int) and not isinstance(announced, bool) and announced > read:
+            log.warning("Crédit Agricole operations: %d announced, %d read", announced, read)
             complete = False
         await self.pending(bff, host)
         log.info("Crédit Agricole operations read: %d (pages=%d)", len(rows), len(pages))
@@ -373,29 +413,32 @@ class Hop:
 
 
 async def attach(client: httpx.AsyncClient, rows: list[dict], public: list[dict], until: float,
-                 action_required: str | None = None) -> bool:
-    """Adds `transactions` to each current account read through detail-dav; True when all were read whole.
+                 action_required: str | None = None) -> None:
+    """Adds `transactions` and `transactionWarning` to each current account, read through detail-dav.
 
-    A current account whose operations could not be read keeps its balance and has no `transactions`
-    key (not fetched), unlike `[]` (fetched, none). A partial list is kept, and returns False. A cookie the
-    hop set that could not be sent back is dropped, so it never spoils the returned session.
+    An account whose operations could not be read keeps its balance, has no `transactions` key (not fetched,
+    unlike `[]`) and warns TRANSACTIONS_UNAVAILABLE. A list known to be partial is kept and warns
+    TRANSACTIONS_INCOMPLETE. A cookie the hop set that could not be sent back is dropped, so it never spoils the
+    returned session.
     """
     before = bank.jar_snapshot(client)
     try:
-        return await _attach(client, rows, public, until, action_required)
+        await _attach(client, rows, public, until, action_required)
     finally:
         bank.drop_unsendable(client, before, "operations")
 
 
 async def _attach(client: httpx.AsyncClient, rows: list[dict], public: list[dict], until: float,
-                  action_required: str | None) -> bool:
+                  action_required: str | None) -> None:
     targets = [(row, out) for row, out in zip(rows, public) if row["kind"] == "CURRENT_ACCOUNT"]
     if not targets:
-        return True
+        return
+    for _, out in targets:
+        out["transactionWarning"] = UNAVAILABLE  # until read
     if action_required:
         # A pending interstitial blocks every journey (sso/v1 answers 403): not even tried.
         log.warning("Crédit Agricole operations not read: %s", action_required)
-        return False
+        return
     try:
         resp = await Hop(client, until).call("sitemap", "GET", f"{bank.EC}/navigation/sitemap",
                                              headers=bank.ec_headers(client))
@@ -404,27 +447,21 @@ async def _attach(client: httpx.AsyncClient, rows: list[dict], public: list[dict
             log.warning("Crédit Agricole operations: sitemap answered %s", resp.status_code)
     except Exception as exc:
         log.warning("Crédit Agricole operations: sitemap failed (%s)", getattr(exc, "stage", type(exc).__name__))
-        return False
-    complete = True
+        return
     for row, out in targets:
         journey = row.get("id_parcours") or DEFAULT_JOURNEY
         url = urls.get(journey)
         if url is None or not bank.is_bank_url(url):
             log.warning("Crédit Agricole operations: journey %s not in the sitemap", bank._enum(journey))
-            complete = False
             continue
         if until - _now() < MIN_SECONDS_FOR_A_HOP:
             log.warning("Crédit Agricole operations: no time left for another account")
-            complete = False
             continue
         try:
             out["transactions"], whole = await Hop(client, until).run(row, url)
-            complete = complete and whole
+            out["transactionWarning"] = None if whole else INCOMPLETE
         except Stop as exc:
             log.warning("Crédit Agricole operations not read (stage=%s, status=%s)", exc.stage,
                         exc.status if exc.status is not None else "-")
-            complete = False
         except Exception as exc:  # the balances must survive any failure here
             log.warning("Crédit Agricole operations not read (%s)", type(exc).__name__)
-            complete = False
-    return complete

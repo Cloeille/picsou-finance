@@ -18,7 +18,7 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
 | `POST /initiate` | `{customerId (6-16 digits), structureId}` | `{processId, keypad: {keys[10], columns: 4}, expiresInSeconds}` |
 | `POST /keypad` | `{processId, positions[6]}` (each 0..9) | `{processId, status: "AUTHENTICATED"\|"APPROVAL_PENDING"\|"CODE_REQUIRED"}` |
 | `POST /complete` | `{processId, code?}` (code only for `CODE_REQUIRED`) | `{sessionState}`, or `{processId, status}` when the bank asks for another factor |
-| `POST /accounts` | `{sessionState}` | `{accounts, unsupported, actionRequired, transactionsIncomplete, listingComplete, completeFamilies, sessionState}` |
+| `POST /accounts` | `{sessionState}` | `{accounts, unsupported, actionRequired, listingComplete, completeFamilies, sessionState}` |
 
 - `keypad.keys`: the ten digits in the bank's `keys_layout` order, a grid of 4 columns (live: 4 x 3, the bank's
   backspace filling the last two cells). A position is the index of the clicked digit in `keys`.
@@ -44,12 +44,15 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   most 20 s (a hung answer leaves the next reads their time unless the reads before it were slow too); then the
   reads `/accounts` can do without (the interstitials, the families only listed), each with at most 10 s of what
   is left. A failed tolerant or optional read is skipped; a cookie it sets that cannot be sent back is dropped.
-- `sessionState`: the customer space's and CA-Connect's cookies as compact JSON. CA-Connect's session cookie is
-  kept: the detail-dav hop signs the journey in through a silent `authorize`. The journeys' own cookies are left
-  out (each hop logs in again). It lasts about one hour; the bank's keep-alive does not extend it.
-- `accounts[]`: `{externalId, kind, family, name, balance, currency, cashBalance?, transactions?}`, `family` the
+- `sessionState`: as compact JSON, the customer space's own cookies and, by name, CA-Connect's session cookie
+  (`MAUI_J_SESSION_ID`), without which the detail-dav hop's silent `authorize` fails. That cookie can open any of
+  the bank's journeys without the keypad while the session lives, so `sessionState` must be stored encrypted. No
+  other CA-Connect or parent-domain cookie is kept, nor any a journey sets (each hop logs in again). It lasts
+  about one hour; the bank's keep-alive does not extend it.
+- `accounts[]`: `{externalId, kind, family, name, balance, currency, cashBalance?, transactions?,
+  transactionWarning?}`, `family` the
   synthesis family it was read in (`COMPTES`, `EPARGNE` or `PLACEMENTS`), `balance` a decimal string, from the
-  synthesis (no positions); `transactions` on current accounts only, below. Products are keyed by family and
+  synthesis (no positions); the last two on current accounts only, below. Products are keyed by family and
   code, kinds named as the BNP sidecar names them (parts sociales as the BPCE sidecars do):
 
   | family | code | product | `kind` | seen |
@@ -82,26 +85,30 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   `numero_compte`, stable across logins by construction (`id_element_contrat` was never shown to be). It is an
   unsalted digest: the number is not stored in clear, but it is short enough to be found again from its digest.
 - `completeFamilies`: the imported families (`COMPTES`, `EPARGNE`, `PLACEMENTS`) that listed every account; the
-  backend may close a missing account only when the family it was last read in is in it. Each must answer a list (`[]` included):
-  an empty body or `null` says nothing. Live, a family with no product answers an empty body, so `PLACEMENTS` is
-  never complete for a member without placements; when a member's last placement ends, it stays at its last
-  balance until the member removes it. A family is incomplete when it could not be read (for `PLACEMENTS`, any
-  status but 200, a transport error, a time-out or another shape, none of which fails the call), when one of its
-  mapped products was listed unsupported, or when one of its items has an unreadable product code. `listingComplete` is true when all three are complete.
-  `CREDITS` and `ASSURANCES` are read only to list their products: an unreadable answer there is logged and
-  changes neither the balances nor completeness.
-- `accounts[].transactions` (current accounts only): the booked operations, read through the detail-dav journey
-  as the site opens it (single sign-on, then the journey's own silent login), one hop per account:
-  `{externalId, date (YYYY-MM-DD from the French date in words), description, amount (signed decimal string),
-  kind}`. `externalId` is a digest of the booked content plus the rank among identical operations: the bank's
-  operation uuid changes every session. Pending operations are counted in the log and not imported: their item
-  shape was never seen, and they would come back booked under another id. When the hop fails (a pending
-  interstitial answers 403, the journey is missing from the sitemap, a format change, a pending `actionRequired`,
-  which skips the hop), the account keeps its balance and has **no** `transactions` key (not fetched, unlike
-  `[]`), and `transactionsIncomplete` is true. It is also true, with the list kept, when the list is known to be
-  partial (more pages past the bound, the cap, a skipped operation, the bank's `hasError`, operations announced
-  but none read). `description` is `libelleEnrichi` or `libelleOperation`, then ` – libelleComplementaire` when
-  new. A cookie the hop sets that cannot be sent back is dropped.
+  backend may close a missing account only when the family it was last read in is in it. Each must answer a list
+  (`[]` included): an empty body or `null` says nothing. Live, a family with no product answers an empty body,
+  so `PLACEMENTS` is never complete for a member without placements; when a member's last placement ends, it
+  stays at its last balance until the member removes it. A family is incomplete when it could not be read (for
+  `PLACEMENTS`, any status but 200, a transport error, a time-out or another shape, none of which fails the
+  call), when one of its mapped products was listed unsupported, or when one of its items has an unreadable
+  product code. `listingComplete` is true when all three are complete. `CREDITS` and `ASSURANCES` are read only
+  to list their products: an unreadable answer there is logged and changes neither the balances nor
+  completeness.
+- `accounts[].transactions` (current accounts only): the booked operations, read through the detail-dav journey as
+  the site opens it (single sign-on, then the journey's own silent login), one hop per account: `{externalId,
+  date (YYYY-MM-DD from the French date in words), description, amount (signed decimal string), kind}`,
+  `description` and `kind` null when the bank gives none. `externalId` is a digest of the booked content plus
+  the rank among identical operations: the bank's operation uuid changes every session. Pending operations are
+  counted in the log and not imported: their item shape was never seen, and they would come back booked under
+  another id. When the hop fails (a pending interstitial answers 403, the journey is missing from the sitemap, a
+  format change, a pending `actionRequired`, which skips the hop), the account keeps its balance and has **no**
+  `transactions` key (not fetched, unlike `[]`).
+- `accounts[].transactionWarning` (current accounts only, codes as the BoursoBank sidecar's):
+  `TRANSACTIONS_UNAVAILABLE` when they were not read; `TRANSACTIONS_INCOMPLETE`, with the list kept, when it is
+  known to be partial (more pages past the bound, the cap, a skipped item, the bank's `hasError`, fewer
+  operations read than announced); `null` when the list is whole. `description` is `libelleEnrichi` or
+  `libelleOperation`, then ` – libelleComplementaire` when new. A cookie the hop sets that cannot be sent back
+  is dropped.
 - `actionRequired`: `FIRST_VISIT_PENDING` or `ACTION_REQUIRED` when a post-login interstitial is pending, `null`
   when none is or the sequence could not be read. The balances are still returned; the sidecar never
   acknowledges an interstitial.

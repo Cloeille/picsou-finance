@@ -48,6 +48,8 @@ KEYPAD_COLUMNS = 4  # live: 4 x 3, backspace in the last two cells
 MAX_HOPS = 8
 MAX_STEPS = 60  # steps other than SécuriPass polls, which the approval deadline bounds
 MAX_COOKIES = 200
+CA_CONNECT_SESSION = "MAUI_J_SESSION_ID"  # live, set on the parent domain
+PARENT_DOMAIN = "credit-agricole.fr"
 BANKS_CACHE_SECONDS = 24 * 3600
 # The bank's own page polls SécuriPass after 10 s, then every 5 s (public JavaScript).
 SECURIPASS_FIRST_POLL_SECONDS = float(os.environ.get("CA_SECURIPASS_FIRST_POLL_SECONDS", "10"))
@@ -167,20 +169,18 @@ def header_safe(name: str, value: str) -> bool:
     return bool(_COOKIE_NAME.fullmatch(name) and _HEADER_VALUE.fullmatch(value))
 
 
-def _reaches(domain: str, host: str) -> bool:
-    domain = domain.lstrip(".")
-    return host == domain or host.endswith("." + domain)
+def _kept(cookie: http.cookiejar.Cookie) -> bool:
+    domain = cookie.domain.lstrip(".")
+    return domain == HOST_EC or (cookie.name == CA_CONNECT_SESSION and domain == PARENT_DOMAIN)
 
 
 def dump_session(client: httpx.AsyncClient) -> str:
-    """The cookies the customer space and CA-Connect read. CA-Connect's session (`MAUI_J_SESSION_ID`) is kept:
-    the detail-dav hop signs the journey in through a silent `authorize` (see dav.py). The journeys' own
-    cookies are left out: each hop logs in again."""
+    """The customer space's own cookies, and by name CA-Connect's session: the detail-dav hop signs the journey in
+    through a silent `authorize` (see dav.py). That cookie can open any journey without the keypad for as long as
+    the session lives. Nothing else on the shared parent domain is kept, where a journey could set a cookie too."""
     cookies = [
         {"name": c.name, "value": c.value or "", "domain": c.domain, "path": c.path or "/", "expires": c.expires}
-        for c in client.cookies.jar
-        if is_bank_url(f"https://{c.domain.lstrip('.')}/")
-        and (_reaches(c.domain, HOST_EC) or _reaches(c.domain, HOST_CAC))
+        for c in client.cookies.jar if _kept(c)
     ]
     if not cookies or len(cookies) > MAX_COOKIES or not all(header_safe(c["name"], c["value"]) for c in cookies):
         # Never a session the next /accounts would refuse as INVALID_SESSION_STATE: the bank sent it.
@@ -817,13 +817,11 @@ async def read_accounts(session_state: str) -> dict:
         log.info("Crédit Agricole synthesis read: %d accounts, %d unsupported, actionRequired=%s",
                  len(found), len(unsupported), action or "-")
         public = [accounts.public(row) for row in found]
-        complete = await dav.attach(client, found, public, until, action)
+        await dav.attach(client, found, public, until, action)
         return {
             "accounts": public,
             "unsupported": unsupported,
             "actionRequired": action,
-            # True when a current account came back without `transactions` (not fetched).
-            "transactionsIncomplete": not complete,
             "listingComplete": listing_complete,
             "completeFamilies": complete_families,
             "sessionState": dump_session(client),

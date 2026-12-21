@@ -6,6 +6,8 @@ from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
 
+import httpx
+
 import bank
 import dav
 import fixtures
@@ -27,10 +29,15 @@ class HopTest(BankTestCase):
     def current(self, body):
         return next(a for a in body["accounts"] if a["kind"] == "CURRENT_ACCOUNT")
 
+    def warning(self, body):
+        # Only current accounts carry one.
+        self.assertEqual({a["kind"] for a in body["accounts"] if "transactionWarning" in a}, {"CURRENT_ACCOUNT"})
+        return self.current(body)["transactionWarning"]
+
     def check_not_read(self, stage):
         with self.assertLogs("credit-agricole-auth", level="WARNING") as logs:
             body = self.read()
-        self.assertTrue(body["transactionsIncomplete"])
+        self.assertEqual(self.warning(body), dav.UNAVAILABLE)
         self.assertNotIn("transactions", self.current(body))
         self.assertEqual(self.current(body)["balance"], "1234.56")
         self.assertIn(f"stage={stage}", "\n".join(logs.output))
@@ -40,7 +47,7 @@ class HopTest(BankTestCase):
         # The journey config holds a float: read as text, never re-serialised.
         with self.assertLogs(level="DEBUG") as logs:
             body = self.read()
-        self.assertFalse(body["transactionsIncomplete"])
+        self.assertIsNone(self.warning(body))
         rows = self.current(body)["transactions"]
         self.assertEqual([{k: v for k, v in r.items() if k != "externalId"} for r in rows], [
             {"date": "2026-12-07", "description": "PRLV SEPA EXEMPLE – REF 0001", "amount": "-42.1",
@@ -101,7 +108,7 @@ class HopTest(BankTestCase):
     def test_a_pending_action_skips_the_hop(self):
         self.bank.interstitials = fixtures.FIRST_VISIT
         body = self.read()
-        self.assertTrue(body["transactionsIncomplete"])
+        self.assertEqual(self.warning(body), dav.UNAVAILABLE)
         self.assertNotIn("transactions", self.current(body))
         self.assertEqual(self.bank.paths("/bff/api/context/sso/v1"), [])
 
@@ -110,13 +117,13 @@ class HopTest(BankTestCase):
             with self.subTest(change=change):
                 self.bank.dav_pages = [{**fixtures.operations_page(), **change}]
                 body = self.read()
-                self.assertTrue(body["transactionsIncomplete"])
+                self.assertEqual(self.warning(body), dav.INCOMPLETE)
                 self.assertIn("transactions", self.current(body))
 
     def test_the_cap_marks_a_partial_list(self):
         with patch.object(dav, "MAX_OPERATIONS", 2), self.assertLogs("credit-agricole-auth", "WARNING") as logs:
             body = self.read()
-        self.assertTrue(body["transactionsIncomplete"])
+        self.assertEqual(self.warning(body), dav.INCOMPLETE)
         self.assertEqual(len(self.current(body)["transactions"]), 2)
         self.assertIn("past the cap dropped: 1", "\n".join(logs.output))
 
@@ -135,12 +142,13 @@ class HopTest(BankTestCase):
             body = self.read()
         currents = [a for a in body["accounts"] if a["kind"] == "CURRENT_ACCOUNT"]
         self.assertEqual(["transactions" in a for a in currents], [True, False])
-        self.assertTrue(body["transactionsIncomplete"])
+        # Each account says for itself what is missing.
+        self.assertEqual([a["transactionWarning"] for a in currents], [None, dav.UNAVAILABLE])
         self.assertEqual(len(self.bank.paths("/bff/api/context/sso/v1")), 1)
 
     def test_the_returned_session_opens_the_next_hop(self):
         body = self.post("/accounts", {"sessionState": self.read()["sessionState"]}).json()
-        self.assertFalse(body["transactionsIncomplete"])
+        self.assertIsNone(self.warning(body))
         self.assertIn("transactions", self.current(body))
 
     def test_an_unsendable_cookie_from_the_hop_never_spoils_the_session(self):
@@ -150,6 +158,47 @@ class HopTest(BankTestCase):
         self.assertNotIn("BAD", body["sessionState"])
         self.assertIn("operations set cookies that cannot be sent back", "\n".join(logs.output))
 
+    def test_no_cookie_a_journey_sets_leaves_in_the_session(self):
+        before = {(c["name"], c["domain"]) for c in json.loads(session_state())["cookies"]
+                  if c["domain"] != fixtures.CAC}
+        self.bank.dav_cookie = [f"JOURNEY{n}=x; Domain=.credit-agricole.fr; Path=/; Secure" for n in range(150)]
+        self.bank.dav_cookie += [f"JOURNEY{n}=y; Domain=.credit-agricole.fr; Path=/other; Secure" for n in range(150)]
+        body = self.read()  # more than MAX_COOKIES: still no failure
+        self.assertIsNone(self.warning(body))
+        self.assertEqual({(c["name"], c["domain"]) for c in json.loads(body["sessionState"])["cookies"]}, before)
+
+    def test_a_mangled_journey_id_never_costs_the_balances(self):
+        for journey in (["DETAIL-COMPTE-DAV"], {"id": 1}, 7, None, ""):
+            with self.subTest(journey=journey):
+                item = dict(synthesis_item("00001", "COMPTES", "ec-0001", None, numero="00000000001"), id_parcours=journey)
+                self.bank.synthesis["COMPTES"] = number_body("COMPTES", [item], ["1234.56"])
+                body = self.read()  # the default journey
+                self.assertEqual(self.current(body)["balance"], "1234.56")
+                self.assertEqual(len(self.current(body)["transactions"]), 3)
+
+    def test_a_shape_change_or_missing_operations_mark_a_partial_list(self):
+        def blocks(page, value):
+            page["operationBlocs"][0] = value
+
+        def details(page, value):
+            page["operationBlocs"][0]["operationDetails"] = value
+        for change in (lambda p: blocks(p, "x"), lambda p: details(p, {"0": {}}), lambda p: details(p, ["x"]),
+                       lambda p: p.update(nombreOperations=50)):
+            page = fixtures.operations_page()
+            change(page)
+            self.bank.dav_pages = [page]
+            with self.subTest(page=str(page)[:80]), self.assertLogs("credit-agricole-auth", level="WARNING"):
+                body = self.read()
+                self.assertEqual(self.warning(body), dav.INCOMPLETE)
+                self.assertTrue(self.current(body)["transactions"])
+
+    def test_a_failure_of_an_unused_read_keeps_the_operations(self):
+        self.bank.unused_read_error = httpx.ReadError("connection reset")
+        with self.assertLogs("credit-agricole-auth", level="WARNING"):
+            body = self.read()
+        self.assertIsNone(self.warning(body))
+        self.assertEqual(len(self.current(body)["transactions"]), 3)
+
     def test_a_nav_context_id_travels_when_given(self):
         self.bank.nav_context_id = "00000000-0000-4000-8000-0000000000c3"
         self.assertEqual(len(self.current(self.read())["transactions"]), 3)
@@ -158,7 +207,7 @@ class HopTest(BankTestCase):
         self.bank.dav_pages = [fixtures.operations_page(has_next=True)]
         body = self.read()
         self.assertEqual(len(self.current(body)["transactions"]), 3)  # deduplicated by id
-        self.assertTrue(body["transactionsIncomplete"])  # still more after the bound
+        self.assertEqual(self.warning(body), dav.INCOMPLETE)  # still more after the bound
         self.assertEqual(len(self.bank.paths("/ca-test/bff/operations/imputees")), dav.MAX_PAGES)
 
     def test_a_second_page_adds_operations(self):
@@ -174,7 +223,7 @@ class HopTest(BankTestCase):
         self.bank.sso_status = 403
         with self.assertLogs("credit-agricole-auth", level="WARNING") as logs:
             body = self.read()
-        self.assertTrue(body["transactionsIncomplete"])
+        self.assertEqual(self.warning(body), dav.UNAVAILABLE)
         self.assertEqual(self.current(body)["balance"], "1234.56")
         self.assertNotIn("transactions", self.current(body))
         self.assertIn("stage=sso_v1, status=403", "\n".join(logs.output))
@@ -183,20 +232,19 @@ class HopTest(BankTestCase):
     def test_a_journey_missing_from_the_sitemap_keeps_the_balances(self):
         self.bank.sitemap = [{"id_parcours": "TITR", "url_parcours": "https://titr.credit-agricole.fr/"}]
         body = self.read()
-        self.assertTrue(body["transactionsIncomplete"])
+        self.assertEqual(self.warning(body), dav.UNAVAILABLE)
         self.assertEqual([a["kind"] for a in body["accounts"]], ALL_KINDS)  # every balance is still returned
         self.assertEqual(self.bank.paths("/bff/api/context/sso/v1"), [])
 
     def test_a_journey_config_without_client_keeps_the_balances(self):
         self.bank.dav_config = {k: v for k, v in fixtures.DAV_CONFIG.items() if k != "clientId"}
         body = self.read()
-        self.assertTrue(body["transactionsIncomplete"])
+        self.assertEqual(self.warning(body), dav.UNAVAILABLE)
         self.assertNotIn("transactions", self.current(body))
 
     def test_no_current_account_means_no_hop(self):
         self.bank.synthesis["COMPTES"] = b""
-        body = self.read()
-        self.assertFalse(body["transactionsIncomplete"])
+        self.read()
         self.assertEqual(self.bank.paths("/bff/api/navigation/sitemap"), [])
 
     def test_two_current_accounts_each_get_their_hop(self):
@@ -223,7 +271,7 @@ class HopTest(BankTestCase):
         with self.assertLogs("credit-agricole-auth", level="WARNING") as logs:
             body = self.read()
         rows = self.current(body)["transactions"]
-        self.assertTrue(body["transactionsIncomplete"])
+        self.assertEqual(self.warning(body), dav.INCOMPLETE)
         self.assertEqual(len(rows), 3)  # the operation's own date wins over its block's
         self.assertIn("{'date': 1, 'montant': 1}", "\n".join(logs.output))
 
@@ -274,6 +322,13 @@ class OperationsParserTest(unittest.TestCase):
             with self.subTest(op=op):
                 self.assertEqual(dav._description(op), expected)
 
+    def test_pages_merge_by_key_even_if_the_bank_renews_the_ids(self):
+        def page(prefix, count):
+            return {"operationBlocs": [{"operationDetails": [
+                operation(f"{prefix}{n}", Decimal("-2.2"), "CB CAFE") for n in range(count)]}]}
+        rows, _, _ = dav.operations([page("a", 2), page("b", 3)])
+        self.assertEqual([r["externalId"][-2:] for r in rows], ["-0", "-1", "-2"])
+
     def test_missing_id_is_skipped(self):
         rows, skipped, _ = dav.operations([{"operationBlocs": [{"operationDetails": [operation("", 1, "X")]}]}])
         self.assertEqual((rows, skipped), ([], {"id": 1}))
@@ -284,10 +339,6 @@ class OperationsParserTest(unittest.TestCase):
     def test_journeys_found_at_any_depth(self):
         self.assertEqual(dav.journeys({"menu": [{"items": fixtures.SITEMAP}]}),
                          {"DETAIL-COMPTE-DAV": fixtures.DAV_PAGE, "TITR": "https://titr.credit-agricole.fr/"})
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class OperationKeyTest(unittest.TestCase):
@@ -319,8 +370,20 @@ class OperationKeyTest(unittest.TestCase):
         again = self.key(fixtures.operation("u9", Decimal("-2.2"), "CB CAFE"), fixtures.operation("u8", Decimal("-2.2"), "CB CAFE"))
         self.assertEqual(sorted(keys), sorted(again))
 
+    def test_the_key_is_the_documented_digest(self):
+        # Pinned: another digest would import every operation again under a new key.
+        self.assertEqual(self.key(fixtures.operation("u1", Decimal("-9.5"), "CB EXEMPLE")), ["c3c151adbd0497e6ce6256fc8ec0cc323-0"])
+
+    def test_the_spelling_of_an_amount_does_not_change_the_key(self):
+        self.assertEqual(len({self.key(fixtures.operation("u", amount, "X"))[0]
+                              for amount in (1500, Decimal("1500.0"), Decimal("1500.00"))}), 1)
+        self.assertEqual([dav._number(Decimal(v)) for v in ("100", "-0.50", "1E+3")], ["100", "-0.5", "1000"])
+
     def test_a_different_amount_or_label_changes_the_key(self):
         base = self.key(fixtures.operation("u1", Decimal("-2.2"), "CB CAFE"))
         self.assertNotEqual(base, self.key(fixtures.operation("u1", Decimal("-2.3"), "CB CAFE")))
         self.assertNotEqual(base, self.key(fixtures.operation("u1", Decimal("-2.2"), "CB THE")))
 
+
+if __name__ == "__main__":
+    unittest.main()

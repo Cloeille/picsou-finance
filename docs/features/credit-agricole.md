@@ -41,7 +41,8 @@ The website shows a Friendly Captcha widget on its login page. Live, the usernam
 | `externalId` = `n` + the first 32 hex characters of SHA-256(`credit-agricole:` + `numero_compte`) | An account number is stable between logins | `id_element_contrat`, whose stability was never shown |
 | Per-family completeness (`completeFamilies`) | A missing account is closed only when its family listed every account | One flag for the whole synthesis |
 | Customer-space login finished inside `/keypad` | The `code` in `redirect_url` is short-lived | Waiting for `/complete` |
-| `sessionState` with CA-Connect's session cookie, without the journeys' own | The detail-dav hop's silent `authorize` needs it; each hop logs the journey in again | The customer space's cookies only, which lose the operations |
+| `sessionState` with one CA-Connect cookie, `MAUI_J_SESSION_ID`, kept by name | The detail-dav hop's silent `authorize` needs it on every sync. It widens what a stolen `sessionState` could open (any journey, without the keypad) but not for how long (about one hour) | The customer space's cookies only, which lose the operations; every parent-domain cookie, where the journeys' own would leak in |
+| `transactionWarning` per account | One of several current accounts can be partial | One flag for the whole answer |
 | Operation keys from the booked content plus the rank among identical ones | Live, the bank's operation uuid changes every session | The uuid, which re-imported every operation on each sync |
 | Pending operations counted, not imported | Their item shape was never seen, and they come back booked under another key | Importing them as they are |
 | Interstitials reported as `actionRequired`, never acknowledged | Finishing a bank step for the member is not the connector's call | POSTing `*/done` |
@@ -63,7 +64,7 @@ The website shows a Friendly Captcha widget on its login page. Live, the usernam
 - The securities account and the PEA-PME come with their synthesis balance only; `cashBalance` comes without
   positions, so a controller must not check positions plus cash against the balance.
 - A failed detail-dav hop costs the account its operations, never its balance: it comes back with **no**
-  `transactions` key (unlike `[]`, nothing was read), and `transactionsIncomplete` is true. A controller must not
+  `transactions` key (unlike `[]`, nothing was read) and a `transactionWarning`. A controller must not
   read a missing key as "no operations".
 - The bank's keep-alive does not extend the session; there is no unattended login.
 

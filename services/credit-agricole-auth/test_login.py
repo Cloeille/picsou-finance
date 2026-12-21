@@ -174,9 +174,11 @@ class NoSecondFactorTest(BankTestCase):
         cookies = {(c["name"], c["domain"]): c["value"] for c in json.loads(session)["cookies"]}
         self.assertEqual(cookies[("SESSION_ID", fixtures.EC)], "fake-session-live")
         self.assertEqual(cookies[("XSRF-TOKEN", fixtures.EC)], "ec-xsrf-0002")
-        # CA-Connect's session is kept for the detail-dav hop's silent authorize; nothing else leaves the login.
+        # CA-Connect's session is kept by name, for the detail-dav hop's silent authorize. Nothing else of
+        # CA-Connect's leaves the login (its XSRF token and browserId stay behind), nor of the parent domain.
+        self.assertEqual({c for c in cookies if c[1].lstrip(".") != fixtures.EC},
+                         {("MAUI_J_SESSION_ID", ".credit-agricole.fr")})
         self.assertEqual(cookies[("MAUI_J_SESSION_ID", ".credit-agricole.fr")], "fake-maui-0001")
-        self.assertLessEqual({c[1] for c in cookies}, {fixtures.EC, "." + fixtures.EC, fixtures.CAC, ".credit-agricole.fr"})
         # Consumed.
         self.assert_error(self.post("/complete", {"processId": answer["processId"]}), 410, "AUTH_ATTEMPT_EXPIRED")
 

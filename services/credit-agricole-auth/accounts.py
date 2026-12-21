@@ -193,7 +193,6 @@ def _pair_pea_cash(rows: list[dict], unsupported: list[dict], peas: int, cash: l
 
 
 def _row(item: dict, kind: str, family: str, seen: set[str]) -> dict | None:
-    ident = item.get("id_element_contrat")
     number = item.get("numero_compte")
     number = str(number).strip() if isinstance(number, (str, int)) and not isinstance(number, bool) else ""
     external_id = account_key(number) if number else ""
@@ -217,8 +216,8 @@ def _row(item: dict, kind: str, family: str, seen: set[str]) -> dict | None:
         "currency": currency,
         # In memory only, for the detail-dav hop; `public` leaves them out.
         "numero_compte": item.get("numero_compte"),
-        "id_element_contrat": ident,
-        "id_parcours": item.get("id_parcours"),
+        "id_element_contrat": item.get("id_element_contrat"),
+        "id_parcours": _text(item.get("id_parcours"), 100) or None,
     }
 
 
@@ -231,5 +230,5 @@ PUBLIC_KEYS = ("externalId", "kind", "family", "name", "balance", "currency", "c
 
 
 def public(row: dict) -> dict:
-    """What the backend reads; `transactions` is added on a current account read through detail-dav."""
+    """What the backend reads; dav.attach adds `transactions` and `transactionWarning` to current accounts."""
     return {key: row[key] for key in PUBLIC_KEYS if key in row}
