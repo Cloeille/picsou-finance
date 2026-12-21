@@ -1232,6 +1232,7 @@ async fn an_unknown_confirmation_state_is_named_in_the_log() {
         poll_states: vec!["REFUSED"],
         cancelled: AtomicUsize::new(0),
         dashboard_status: 200,
+        saver_space: cmes::SAVER_SPACE,
     });
     Mock::given(wiremock::matchers::any())
         .respond_with(CmesResponder(fake.clone()))
