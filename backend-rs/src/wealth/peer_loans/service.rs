@@ -932,8 +932,8 @@ async fn sync_repayment_leg(
             update_transaction(
                 conn,
                 ctx.entry(),
-                linked.id,
-                cash_id,
+                &ctx.categorization.knowledge_base,
+                (linked.id, cash_id),
                 ctx.member_id,
                 &leg,
                 no_instrument,
