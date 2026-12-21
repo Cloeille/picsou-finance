@@ -23,8 +23,8 @@ service and no row in `sidecars.tsv`. `config.rs` registers it as native-only
   the stored credentials and the unattended re-login, the sync strategy
 - `backend-rs/src/connectors/linxea/write.rs` — checks the sidecar's answer again and writes
   accounts, holdings, past snapshots and operations
-- `backend-rs/migrations/V175__linxea_sidecar_session.sql`,
-  `backend-rs/src/db/sqlite/migrations/V22__linxea_sidecar_session.sql` — `LINXEA` in the
+- `backend-rs/migrations/V176__linxea_sidecar_session.sql`,
+  `backend-rs/src/db/sqlite/migrations/V23__linxea_sidecar_session.sql` — `LINXEA` in the
   `sidecar_session` CHECKs (bank, codes, stored credentials)
 - `frontend/src/components/sync/LinxeaPanel.tsx` — `SidecarSessionPanel` with the e-mail code
   and the opt-in "remember my credentials" box
