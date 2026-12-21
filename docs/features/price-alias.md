@@ -61,23 +61,21 @@ sync day.
   changes nothing. One savepoint per account; a failure is logged and leaves that account
   unchanged, the alias stays saved.
 
-- **Charts.** `GET /api/prices/{ticker}/history` and `/intraday` take optional `accountId` and
-  `line`: the account the line is on and the line's ticker (the holding panel sends both; it asks
-  for prices by ISIN when the line has one). The daily history then reads the target's prices on
-  the days the line has none of its own, as the reconstruction does (an own price wins, one hop);
-  the hourly series draws the target's only when the line has none at all: an ISIN, or a ticker no
-  price was ever recorded for. A priced line whose market is closed stays empty ("markets
-  closed"), and a line following an ISIN shows no day curve. Borrowed points carry `followed`, the
-  target. The alias is the account owner's and is only read for a line the account holds. With
-  `line`, that held line's own alias, if the line is listed under the key, as valuation and the
-  reconstruction key it, so two tickers of one account sharing an ISIN each draw their own;
-  without it, the lines held under the key (ticker or ISIN), their ticker's alias before one keyed
-  on the ISIN string. Without `accountId`, nothing is borrowed: a caller that does not say which
-  line it draws (an older panel still open during an upgrade) keeps the instrument's own prices.
-  Keys are trimmed; a malformed `accountId` is a 400, an account the caller cannot read a 404. The
-  panel writes "Price of <target>" under the curve when it draws a borrowed point, in the four
-  locales. Demo mode follows its in-memory aliases the same way, with an account and a line (keyed
-  by the line's ticker). Saving or removing an alias refreshes the panel's curve.
+- **Charts.** The panel sends the account ID and line ticker as optional `accountId` and
+  `line` parameters on `GET /api/prices/{ticker}/history` and `/intraday`. It requests the
+  ISIN when available. Daily prices for an aliased line use the requested instrument first,
+  then the named line's ticker, then the alias target. The chart follows a single hop.
+  Borrowed points carry `followed`, which the panel uses to credit the source below the curve.
+  Saving or removing an alias refreshes that curve. Demo mode uses in-memory aliases.
+- **Access.** Both routes check read access, the holding and its owner's alias together.
+  A named line must belong to the account and match the requested ticker or ISIN. Without
+  a line, only tickers held under that key can supply an alias. Without an account the
+  instrument keeps its own prices. A malformed account ID returns 400 and an unreadable
+  account returns 404.
+- **Intraday.** Try the requested instrument first, even before its first daily backfill.
+  An ISIN with no hourly provider skips that request. A ticker with a stored daily price
+  and no hourly points keeps the markets-closed view. An unpriced ticker can cost one more
+  provider request to fetch the target's hourly prices.
 - **UI.** On the holding detail panel of a PEA or securities line, behind its folded "Advanced"
   section (few lines need it), a "Follows the price of" field (Astryx `TextInput`, ISIN or ticker,
   one-to-one hint), in the four locales; read-only for a co-owner (`editable: false`), locked while
@@ -94,17 +92,6 @@ sync day.
 - A ratio other than one to one, and detecting loyalty-bonus lines automatically.
 - Removing an alias on an account where nothing else has a price leaves the days it drew: with no
   price at all, the replay cannot run, so it changes nothing.
-
-## Known limits
-
-- **Charts read access and the held line separately.** A co-owner's chart request checks the
-  share, then whether the account holds the line, in two reads. A request that passes the share
-  check just before the share is revoked, while the owner adds that line, could return the
-  line's alias target once. The alias read route has the same order; a later request is refused.
-- **The hourly fallback reads the daily store.** "No hourly series" is taken as "an ISIN, or a
-  ticker never priced": an aliased ticker that has a live hourly quote but no recorded daily
-  price would draw the target's day instead of its own. The price backfills record a daily
-  price for every held ticker a provider quotes, so such a line is not expected in practice.
 
 ## Tests
 

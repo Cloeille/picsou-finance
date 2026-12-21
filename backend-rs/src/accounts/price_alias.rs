@@ -81,42 +81,30 @@ pub async fn followed_for_chart(
     let Some(account_id) = account_id else {
         return Ok(None);
     };
-    let account = access::require_readable(conn, account_id, member_id).await?;
     let upper = java_trim(key).to_uppercase();
     let line = line
         .map(|l| java_trim(l).to_uppercase())
-        .filter(|l| !l.is_empty());
-    let tickers: Vec<String> = match &line {
-        // The named line, and only if it is listed under the instrument charted: one line's
-        // alias never fills another instrument's curve.
-        Some(line) => db::query_scalar(
-            "SELECT upper(ticker) FROM account_holding WHERE account_id = $1 \
-             AND upper(ticker) = $2 AND (upper(ticker) = $3 OR upper(isin) = $3) ORDER BY id",
-        )
-        .bind(account.id)
-        .bind(line)
-        .bind(&upper),
-        None => db::query_scalar(
-            "SELECT upper(ticker) FROM account_holding WHERE account_id = $1 \
-             AND (upper(ticker) = $2 OR upper(isin) = $2) ORDER BY id",
-        )
-        .bind(account.id)
-        .bind(&upper),
-    }
-    .fetch_all(&mut *conn)
+        .unwrap_or_default();
+    // Read access, the holding and its alias in one statement. A revoked share must never
+    // authorize a later lookup. No account row means 404, a readable account with no matching
+    // holding or alias returns NULL. An ISIN can match the chart key but never grants access
+    // to the alias of a different line whose ticker happens to equal that ISIN.
+    let target: Option<Option<String>> = db::query_scalar(
+        "SELECT (SELECT p.target FROM account_holding h \
+                 JOIN price_alias p ON p.member_id = a.member_id AND p.ticker = upper(h.ticker) \
+                 WHERE h.account_id = a.id AND (upper(h.ticker) = $3 OR upper(h.isin) = $3) \
+                 AND ($4 = '' OR upper(h.ticker) = $4) ORDER BY h.id LIMIT 1) \
+         FROM account a WHERE a.id = $1 AND a.deleted_at IS NULL \
+         AND (a.member_id = $2 OR EXISTS (SELECT 1 FROM account_ownership o \
+              WHERE o.account_id = a.id AND o.member_id = $2 AND o.share_percent > 0))",
+    )
+    .bind(account_id)
+    .bind(member_id)
+    .bind(upper)
+    .bind(line)
+    .fetch_optional(&mut *conn)
     .await?;
-    if tickers.is_empty() {
-        return Ok(None);
-    }
-    let aliases = aliases_of(&mut *conn, account.member_id).await?;
-    let own = tickers
-        .iter()
-        .find_map(|ticker| aliases.get(ticker).cloned());
-    Ok(if line.is_some() {
-        own
-    } else {
-        own.or_else(|| aliases.get(&upper).cloned())
-    })
+    target.ok_or_else(crate::ledger::accounts::account_not_found)
 }
 
 async fn find<'e>(

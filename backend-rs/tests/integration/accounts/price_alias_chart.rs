@@ -159,6 +159,15 @@ async fn a_line_asked_by_its_isin_follows_the_alias_of_its_ticker() {
         .await;
         assert_eq!(history[0]["followed"], json!(target), "{line}");
     }
+    // A panel requests the ISIN, but the history can have an own quote under the ticker.
+    priced(&app, "AIPRIME", &[("2026-01-14", "186.5")]).await;
+    let quoted = get_json(
+        &client,
+        &format!("/api/prices/{LOYALTY}/history?accountId={cto}&line=aiprime"),
+    )
+    .await;
+    assert_eq!(quoted[0]["priceEur"].as_f64(), Some(186.5));
+    assert!(quoted[0].get("followed").is_none());
     // A named line the account does not hold borrows nothing.
     let absent = get_json(
         &client,
@@ -180,7 +189,7 @@ async fn a_co_owner_charts_the_owners_alias_and_a_stranger_gets_a_404() {
     holding(&app, pea, LOYALTY, "10", None).await;
     alias(&app, alice, LOYALTY, ORDINARY).await;
     // Alice's alias of a line her shared account does not hold stays hers.
-    alias(&app, alice, "SECRET", "PSY").await;
+    alias(&app, alice, "FR0000000001", "PSY").await;
     priced(&app, ORDINARY, &[("2026-01-14", "182")]).await;
     priced(&app, "PSY", &[("2026-01-14", "7")]).await;
 
@@ -195,10 +204,23 @@ async fn a_co_owner_charts_the_owners_alias_and_a_stranger_gets_a_404() {
     assert_eq!(own, json!([]));
     let probe = get_json(
         &bob_client,
-        &format!("/api/prices/SECRET/history?accountId={pea}"),
+        &format!("/api/prices/FR0000000001/history?accountId={pea}"),
     )
     .await;
     assert_eq!(probe, json!([]));
+    // A held ISIN can also be the ticker of a private line. Its alias is keyed by ticker.
+    holding(&app, pea, "SHARED", "1", None).await;
+    sql(
+        &app,
+        &format!("UPDATE account_holding SET isin = 'FR0000000001' WHERE account_id = {pea} AND ticker = 'SHARED'"),
+    )
+    .await;
+    let shared_isin = get_json(
+        &bob_client,
+        &format!("/api/prices/FR0000000001/history?accountId={pea}"),
+    )
+    .await;
+    assert_eq!(shared_isin, json!([]));
     let stranger = carol_client
         .get(&format!("/api/prices/{LOYALTY}/history?accountId={pea}"))
         .send()
@@ -233,6 +255,28 @@ async fn a_line_without_an_hourly_series_draws_the_one_it_follows() {
         .await;
     let (alice, client) = signed_in(&app, "alice").await;
     let cto = simple(&app, alice, "COMPTE_TITRES", "0").await;
+    // An hourly series can be available before the first successful daily backfill.
+    let coin = "GOLD:NAPOLEON-20F";
+    holding(&app, cto, coin, "1", None).await;
+    alias(&app, alice, coin, "OTHER").await;
+    let own = get_json(
+        &client,
+        &format!("/api/prices/{coin}/intraday?accountId={cto}"),
+    )
+    .await;
+    assert_eq!(own.as_array().unwrap().len(), 25);
+    assert!(
+        own.as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p.get("followed").is_none())
+    );
+    sql(
+        &app,
+        "DELETE FROM price_alias WHERE ticker = 'GOLD:NAPOLEON-20F'",
+    )
+    .await;
+
     holding(&app, cto, "COIN", "2", None).await;
     alias(&app, alice, "COIN", "GOLD:NAPOLEON-20F").await;
 

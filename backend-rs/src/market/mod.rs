@@ -281,22 +281,32 @@ async fn price_history_of(
         line.as_deref(),
     )
     .await?;
-    let mut keys = vec![key.clone()];
-    keys.extend(followed.iter().cloned());
-    let rows = price_history(&mut conn, &keys, from, to).await?;
-    // An own price always wins: the target's only fills the days the line has none.
-    let mut days: BTreeMap<NaiveDate, (Decimal, Option<&str>)> = BTreeMap::new();
-    for r in &rows {
-        if r.ticker.eq_ignore_ascii_case(&key) {
-            days.insert(r.date, (r.price_eur, None));
+    // The panel asks by ISIN first. Only a verified aliased line can add its ticker
+    // as a second source of own prices. Older requests keep their single chart key.
+    let mut keys = vec![key];
+    if let Some(target) = &followed {
+        if let Some(line) = line {
+            let ticker = crate::ledger::sync_values::java_trim(&line).to_uppercase();
+            if !ticker.is_empty() && ticker != keys[0] {
+                keys.push(ticker);
+            }
         }
+        keys.push(target.clone());
     }
-    if let Some(target) = followed.as_deref() {
+    let rows = price_history(&mut conn, &keys, from, to).await?;
+    let mut days = BTreeMap::new();
+    for (index, instrument) in keys.iter().enumerate() {
+        // First available quote wins, with the alias always last.
+        let source = if index + 1 == keys.len() {
+            followed.as_deref()
+        } else {
+            None
+        };
         for r in rows
             .iter()
-            .filter(|r| r.ticker.eq_ignore_ascii_case(target))
+            .filter(|r| r.ticker.eq_ignore_ascii_case(instrument))
         {
-            days.entry(r.date).or_insert((r.price_eur, Some(target)));
+            days.entry(r.date).or_insert((r.price_eur, source));
         }
     }
     Ok(axum::Json(
@@ -335,27 +345,29 @@ async fn intraday(
         line.as_deref(),
     )
     .await?;
-    let followed = match followed {
-        Some(target)
-            if has_no_hourly_series(&key)
-                || crate::ledger::prices::priced_tickers(&mut conn, std::slice::from_ref(&key))
-                    .await?
-                    .is_empty() =>
-        {
-            Some(target)
-        }
-        _ => None,
-    };
     let to = state.clock.local_now();
     let from = to - chrono::Duration::hours(24);
-    let series = hourly(&state, followed.as_deref().unwrap_or(&key), from, to).await;
+    // The provider may already have hourly prices while the daily backfill is still missing.
+    // Once we have daily prices, an empty day can just mean this line's market is closed.
+    let mut series = hourly(&state, &key, from, to).await;
+    let mut borrowed = None;
+    if series.is_empty()
+        && let Some(target) = followed
+        && (has_no_hourly_series(&key)
+            || crate::ledger::prices::priced_tickers(&mut conn, std::slice::from_ref(&key))
+                .await?
+                .is_empty())
+    {
+        series = hourly(&state, &target, from, to).await;
+        borrowed = Some(target);
+    }
     Ok(axum::Json(
         series
             .into_iter()
             .map(|(at, price)| {
                 let mut point =
                     json!({"timestamp": num::java_local_date_time(at), "priceEur": number(price)});
-                if let Some(target) = &followed {
+                if let Some(target) = &borrowed {
                     point["followed"] = json!(target);
                 }
                 point
