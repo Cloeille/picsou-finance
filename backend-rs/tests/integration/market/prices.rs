@@ -713,3 +713,81 @@ async fn a_yahoo_history_older_than_five_years_asks_for_its_own_dates() {
 
     assert_eq!(saved, 1, "the 2018 close is recorded");
 }
+
+#[tokio::test]
+async fn todays_quote_alone_does_not_cover_the_days_before_it() {
+    use chrono::NaiveDate;
+
+    let yahoo = MockServer::start().await;
+    let coingecko = MockServer::start().await;
+    let app = app(&yahoo, &coingecko).await;
+    // The hourly refresh recorded today's quote only; the line was bought three days ago.
+    picsou::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ('AI.PA', $1, 150, $2)",
+    )
+    .bind(NaiveDate::from_ymd_opt(2026, 1, 15).unwrap())
+    .bind(app.state.clock.now())
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let day = |d: u32| {
+        chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 1, d, 16, 0, 0)
+            .unwrap()
+            .timestamp()
+    };
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/AI.PA"))
+        .and(query_param("range", "5d"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 150.0},
+                "timestamp": [day(12), day(13), day(14)],
+                "indicators": {"quote": [{"close": [147.0, 148.0, 149.0]}]}
+            }]}})),
+        )
+        .mount(&yahoo)
+        .await;
+
+    let saved = app
+        .state
+        .market
+        .prices()
+        .backfill_historical_prices(
+            &BTreeSet::from(["AI.PA".to_owned()]),
+            NaiveDate::from_ymd_opt(2026, 1, 12).unwrap(),
+            false,
+        )
+        .await;
+
+    assert_eq!(saved, 3, "the three past closes are recorded");
+
+    // A quote dated yesterday alone (a fund NAV filed by its date) does not cover them either.
+    picsou::db::query("DELETE FROM price_snapshot WHERE ticker = 'AI.PA' AND date <> '2026-01-14'")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let saved = app
+        .state
+        .market
+        .prices()
+        .backfill_historical_prices(
+            &BTreeSet::from(["AI.PA".to_owned()]),
+            NaiveDate::from_ymd_opt(2026, 1, 12).unwrap(),
+            false,
+        )
+        .await;
+    assert_eq!(saved, 2, "the closes before yesterday's are asked again");
+
+    // An operation dated ahead has no range to fetch yet.
+    let saved = app
+        .state
+        .market
+        .prices()
+        .backfill_historical_prices(
+            &BTreeSet::from(["AI.PA".to_owned()]),
+            NaiveDate::from_ymd_opt(2026, 1, 20).unwrap(),
+            false,
+        )
+        .await;
+    assert_eq!(saved, 0);
+}

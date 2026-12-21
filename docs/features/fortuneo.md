@@ -349,15 +349,20 @@ import.
 
 Like the IBKR sync, each instrument's prices are asked from its first operation,
 not from a trailing year. The operations read are the ones the response carries
-(the whole history the provider shows) and the ones already stored for the account,
-since an empty answer leaves the stored ledger in place and the replay still walks
-it (cash accounts are skipped: they hold no instrument). A held line is dated by
+(the whole history the provider shows) and the ones already stored for the account
+(cash accounts are skipped: they hold no instrument). An empty answer leaves the
+stored ledger in place and is not reconstructed after the commit (`after_commit`
+only rebuilds accounts whose answer carried operations, all with stable ids), but
+its prices are still
+fetched, so the next sync that returns operations draws those days. A held line is dated by
 its own account's operations only; one that no operation names is asked from the
 account's first operation on an instrument, or from a year back when the account
 has none. Instruments with the same first day share one
 request, so an instrument first traded later is not fetched again on every sync
 just because an earlier start never looks covered. An instrument whose stored
-prices already cover its range with no hole wider than a week is skipped. Yahoo is
+prices already cover its range with no hole wider than a week is skipped; a range
+of two weeks or less is always asked, so the recent quotes the hourly refresh wrote
+never pass for the history of a line first traded a few days ago. Yahoo is
 asked for the exact dates once the range passes a year (a named range stops at
 five years). Prices already stored are never replaced (insert-if-absent). The
 reconstruction that follows only fills empty days: MANUAL rows, the rows earlier
@@ -368,7 +373,9 @@ A delisted line (a share cancelled in a restructuring, for example) is often mis
 from the public sources before some date, or entirely. The request still starts at
 its first operation, but each source returns only what it has, so every day the line
 is held without a price stays undrawn for the whole account. A gap in the curve
-there means "not established", never "worth nothing". Such a line never reads as
+there means "not established", never "worth nothing". The exception is a line held
+today that no source has ever priced: when the provider reports its value, it is a
+fixed line (see above) and its days are drawn at that value. A delisted line never reads as
 covered, so the sync asks for its whole range again each time, as the IBKR sync
 does; that is the only cost. The same holds for any series that starts after the
 line's first operation or has a hole wider than a week (a long trading suspension). Once the

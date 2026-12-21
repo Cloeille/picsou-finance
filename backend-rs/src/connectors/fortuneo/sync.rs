@@ -603,8 +603,9 @@ fn invested_amount(
 /// reconstruction has something to value its days with. As the IBKR sync does, each instrument is
 /// asked from its own first operation, not a trailing year: the replay walks from the first trade,
 /// and a day with a held line it cannot price is not drawn. The operations are the ones this
-/// response carries and the ones already stored for the account (an empty answer leaves the
-/// stored ledger in place, and the replay still walks it), within its own account. A held line
+/// response carries and the ones already stored for the account, within its own account: an
+/// empty answer (or one without stable ids) is not reconstructed (`after_commit`), but
+/// its prices are fetched for the next sync that returns operations. A held line
 /// no operation names is asked from the account's first operation on an instrument, a year back
 /// when the account has none. Outside any transaction, and never fatal:
 /// the prices draw the history, they are not the import.

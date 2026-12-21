@@ -67,7 +67,9 @@ distinct `account_holding.isin` on live non-crypto accounts.
 
 - **Daily backfill.** `price_backfill` calls `PriceService::backfill_isin_history`, which fills
   twelve months from `IsinPriceService::daily_history` and skips an ISIN whose recorded series has
-  no hole wider than a week, as for tickers.
+  no hole wider than a week, as for tickers. A range of two weeks or less is always asked (a
+  connector's backfill from a recent first trade): the NAV the hourly refresh filed a day or two
+  back must not pass for the days before it.
 - **Hourly refresh.** `scheduler::refresh_prices` calls `refresh_isin_prices`, which records the
   ISIN quote on the date its source gives it (never later than today, read once the lookups
   finish, so a refresh crossing midnight files the quote under the new day). This feeds the
