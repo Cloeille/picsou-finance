@@ -943,7 +943,7 @@ async fn logs_never_hold_a_secret_an_identifier_or_an_amount() {
         "/api/",
         "/idp/",
     ] {
-        assert!(!logs.contains(secret), "logs hold {secret}");
+        super::assert_log_excludes(&logs, secret);
     }
 }
 

@@ -58,8 +58,9 @@ async fn a_member_only_sees_their_own_accounts() {
 - **A test must not depend on another test having run in its process**: CI shards the binary.
 
 When checking captured logs for numeric secrets or amounts, use `.without_time()`
-on the test subscriber. Timestamp digits can match a fixture by chance. Keep raw
-log output out of failures in case the assertion catches a real leak.
+on the test subscriber. Timestamp digits can match a fixture by chance. Report the
+fixture and the line number. Keep raw log output out of failures in case the
+assertion catches a real leak.
 
 ### Tests that guard a rule
 
