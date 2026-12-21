@@ -288,9 +288,9 @@ describe('DashboardPage balance sheet', () => {
     serve({ ...EMPTY, totalNetWorth: 100000, totalLiabilities: 50000, totalMonthlyPayment: 900 })
     renderDashboard()
 
-    expect(screen.getByText('dashboard.owned').nextSibling).toHaveTextContent(amount(eur(150000, 0)))
-    expect(screen.getByText('dashboard.owed').nextSibling).toHaveTextContent(amount(eur(50000, 0)))
-    expect(screen.getByText('dashboard.repayments').nextSibling).toHaveTextContent(amount(`dashboard.perMonth ${eur(900, 0)}`))
+    expect(screen.getByText('dashboard.owned').closest('dt')?.nextElementSibling).toHaveTextContent(amount(eur(150000, 0)))
+    expect(screen.getByText('dashboard.owed').closest('dt')?.nextElementSibling).toHaveTextContent(amount(eur(50000, 0)))
+    expect(screen.getByText('dashboard.repayments').closest('dt')?.nextElementSibling).toHaveTextContent(amount(`dashboard.perMonth ${eur(900, 0)}`))
   })
 
   it('leaves the repayments out when no loan has a monthly payment', () => {

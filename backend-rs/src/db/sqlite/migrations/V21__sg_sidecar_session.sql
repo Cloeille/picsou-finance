@@ -1,4 +1,4 @@
--- Société Générale sessions in sidecar_session (PostgreSQL V173__sg_sidecar_session). SQLite
+-- Société Générale sessions in sidecar_session (PostgreSQL V174__sg_sidecar_session). SQLite
 -- cannot alter a CHECK constraint in place, so the table is rebuilt with the same columns
 -- (skipped_accounts from V6 and last_successful_sync_at from V18 included), constraints and index,
 -- and only SOCIETE_GENERALE added to the bank list and to the codes check.

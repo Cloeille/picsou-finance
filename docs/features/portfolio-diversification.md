@@ -154,8 +154,8 @@ member-owned `accountId` — omitted when the member only co-owns the holding so
 `NO_PROFILE`, `LOOKUP_FAILED`, `NO_DATA`, or `INCOMPLETE_COMPOSITION` when published slices fall
 below the 50 % floor). The headline `coveragePercent` and `unclassifiedValueEur` come from the
 leading axis (higher rounded `classifiedValueEur`, breaking ties by lower `unclassifiedValueEur`,
-defaulting to sectors), matching the frontend's default dialog tab. In the UI, the overall `"X €
-unclassified"` badge and each dimension's badge render only when their amount is > 0 and open
+defaulting to sectors), matching the frontend's default dialog tab. In the UI, each dimension's
+`"X € unclassified"` badge renders only when its amount is > 0 and opens
 `UnclassifiedBreakdownDialog`, where `NO_PROFILE`, `LOOKUP_FAILED`, and `NO_DATA` rows with an
 owned `accountId` offer `"Classify"` (wired to `HoldingClassificationModal`) while
 `INCOMPLETE_COMPOSITION` rows explain that the published composition is partial rather than
@@ -179,14 +179,15 @@ lands in a dozen slices across two axes.
 The tab opens on **one sentence**: the largest named slice of the axis with the lower score
 (« Votre plus forte dépendance : États-Unis, 60 % de vos actions et ETF »), or, once both axes
 score 75 or more, that the holdings are well spread. A share is something a member can weigh;
-"71 out of 100" is not. Under it, what the breakdown covers and the amount it could not place,
-then the **lines to classify**, before any chart, since they are what the member can act on.
-Each is one row with its amount in a column of its own and Classify beside it; a line whose fund
-published only part of its composition says so instead, at body size.
+"71 out of 100" is not. Under it, one row gives the coverage (« Couverture 93 % »), the sentence
+saying what it covers behind its info icon, then the **lines to classify**, before any chart,
+since they are what the member can act on. Each is a row that opens Classify when pressed, with
+its amount in a column of its own and a chevron; a line whose fund published only part of its
+composition says so instead, at body size, and has no chevron.
 
-Each axis then gives its score as « 78 sur 100 » with what the effective count means (« Comme 4,7
-secteurs de même poids ; la note est pleine à partir de 6 »), not "4.7 effective positions / 6
-targeted". The unclassified lines open in a side panel (a sheet on a phone) with one tab per axis.
+Each axis then gives its score as « 78 sur 100 », with what the effective count means behind an
+info icon beside it (« Comme 4,7 secteurs de même poids ; la note est pleine à partir de 6 »), not
+"4.7 effective positions / 6 targeted". The unclassified lines open in a side panel (a sheet on a phone) with one tab per axis.
 
 ### Ways to draw it
 

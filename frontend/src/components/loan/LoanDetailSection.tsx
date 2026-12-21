@@ -1,13 +1,12 @@
 import { useMemo } from 'react'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { useTranslation } from 'react-i18next'
 import { Card } from '@astryxdesign/core/Card'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Link } from '@astryxdesign/core/Link'
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { ValueChart } from '@/components/shared/ValueChart'
 import { useAccounts, useLoanSummary } from '@/features/accounts/hooks'
 import { useMoney } from '@/hooks/use-money'
-import { useWidthTier } from '@/hooks/use-width-tier'
 import { formatDate, formatPercent, localeFromLanguage, toDate } from '@/lib/utils'
 import type { Account, DebtInfo, LoanInstallment, LoanSummary } from '@/types/api'
 import { loanDuration } from './loan-duration'
@@ -92,8 +91,6 @@ function LoanTermsCard({ summary, debt }: { summary: LoanSummary; debt: DebtInfo
   const { data: accounts } = useAccounts()
   const linked = debt?.linkedAccountId != null ? accounts?.find((a) => a.id === debt.linkedAccountId) : undefined
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
-  // Two columns on a phone, three wider, as a property's characteristics.
-  const [measure, tier] = useWidthTier<HTMLDivElement>()
 
   const costs = [summary.totalInterestCost, summary.totalInsuranceCost, summary.fileFees].filter((cost) => cost > 0)
   const months = summary.totalInstallments
@@ -101,38 +98,31 @@ function LoanTermsCard({ summary, debt }: { summary: LoanSummary; debt: DebtInfo
   return (
     <Card padding={5}>
       <Heading level={2}>{t('debt.terms')}</Heading>
-      <MetadataList ref={measure} columns={tier === 'narrow' ? 2 : 3} className="mt-4">
-        <MetadataListItem label={t('debt.borrowedAmount')}>{money.amount(summary.totalCapitalCost)}</MetadataListItem>
+      <FactTable className="mt-4">
+        <FactRow label={t('debt.borrowedAmount')} value={money.amount(summary.totalCapitalCost)} />
         {debt?.interestRate != null && (
-          <MetadataListItem label={t('debt.interestRate')}>{formatRate(debt.interestRate, locale)}</MetadataListItem>
+          <FactRow label={t('debt.interestRate')} value={formatRate(debt.interestRate, locale)} />
         )}
         {debt?.startDate && (
-          <MetadataListItem label={t('debt.startDate')}>{formatDate(debt.startDate, locale)}</MetadataListItem>
+          <FactRow label={t('debt.startDate')} value={formatDate(debt.startDate, locale)} />
         )}
-        {months > 0 && <MetadataListItem label={t('debt.duration')}>{loanDuration(months, t)}</MetadataListItem>}
-        <MetadataListItem label={t('debt.interest')}>{money.amount(summary.totalInterestCost)}</MetadataListItem>
+        {months > 0 && <FactRow label={t('debt.duration')} value={loanDuration(months, t)} />}
+        <FactRow label={t('debt.interest')} value={money.amount(summary.totalInterestCost)} />
         {summary.totalInsuranceCost > 0 && (
-          <MetadataListItem label={t('debt.insurance')}>{money.amount(summary.totalInsuranceCost)}</MetadataListItem>
+          <FactRow label={t('debt.insurance')} value={money.amount(summary.totalInsuranceCost)} />
         )}
         {summary.fileFees > 0 && (
-          <MetadataListItem label={t('debt.fileFees')}>{money.amount(summary.fileFees)}</MetadataListItem>
+          <FactRow label={t('debt.fileFees')} value={money.amount(summary.fileFees)} />
         )}
         {costs.length > 1 && (
-          <MetadataListItem label={t('debt.creditCost')}>
-            {money.amount(costs.reduce((sum, cost) => sum + cost, 0))}
-          </MetadataListItem>
+          <FactRow label={t('debt.creditCost')} value={money.amount(costs.reduce((sum, cost) => sum + cost, 0))} />
         )}
-        <MetadataListItem label={t('debt.paidSoFar')}>{money.amount(summary.totalRepaid)}</MetadataListItem>
+        <FactRow label={t('debt.paidSoFar')} value={money.amount(summary.totalRepaid)} />
         {/* A name, often long: on a row of its own rather than wrapped into a narrow column. */}
         {linked && (
-          <MetadataListItem
-            label={t(linked.type === 'REAL_ESTATE' ? 'debt.financedProperty' : 'debt.paidFrom')}
-            className="col-span-full"
-          >
-            <Link href={`/accounts/${linked.id}`}>{linked.name}</Link>
-          </MetadataListItem>
+          <FactRow label={t(linked.type === 'REAL_ESTATE' ? 'debt.financedProperty' : 'debt.paidFrom')} value={<><Link href={`/accounts/${linked.id}`}>{linked.name}</Link></>} />
         )}
-      </MetadataList>
+      </FactTable>
     </Card>
   )
 }

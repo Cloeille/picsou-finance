@@ -166,4 +166,5 @@
 166	170	premiere brique sidecar session	SQL	V170__premiere_brique_sidecar_session.sql	1709428253	t
 167	171	last successful sidecar sync	SQL	V171__last_successful_sidecar_sync.sql	-1118444734	t
 168	172	bricks sidecar session	SQL	V172__bricks_sidecar_session.sql	535955577	t
-169	173	sg sidecar session	SQL	V173__sg_sidecar_session.sql	-1463828533	t
+169	173	crowdfunding loan	SQL	V173__crowdfunding_loan.sql	1431038735	t
+170	174	sg sidecar session	SQL	V174__sg_sidecar_session.sql	-1463828533	t

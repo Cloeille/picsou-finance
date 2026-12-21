@@ -7,7 +7,7 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
 import { Tooltip } from '@astryxdesign/core/Tooltip'
 import { DialogForm } from '@/components/shared/DialogForm'
-import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import {
   useDeleteManualContribution,
   useDeleteMonthOverride,
@@ -337,7 +337,7 @@ function MonthDialog({
     >
       {/* A month to come has nothing put aside yet: only what it will ask can change. */}
       {!isFuture && (
-        <NumericField
+        <PrivateAmountField
           label={t('goals.months.savedField')}
           description={
             entry.actual != null
@@ -350,7 +350,7 @@ function MonthDialog({
           width="100%"
         />
       )}
-      <NumericField
+      <PrivateAmountField
         label={t('goals.months.objectiveField')}
         description={t('goals.months.objectiveHint', { amount: exact(computedObjective) })}
         value={objective}

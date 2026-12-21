@@ -67,12 +67,12 @@ describe('LiabilitiesCard', () => {
     expect(screen.getByText('118200 EUR')).toBeInTheDocument()
   })
 
-  it('shows the repaid share and the monthly payment of a configured loan', () => {
+  it('shows the repaid share of a configured loan, and leaves its payment to the net worth card', () => {
     const { container } = renderCard([{ ...baseLoan, monthlyPayment: 1050, percentPaid: 32.4 }])
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '32.4')
-    // Each at its end of the line: joined, the two figures ran on as one.
+    // One fact under the bar: the month's repayments are a line of the net worth card.
     expect(screen.getByText('dashboard.debts.repaid(share=32 %)')).toBeInTheDocument()
-    expect(screen.getByText('dashboard.debts.monthly(amount=1050 EUR)')).toBeInTheDocument()
+    expect(container).not.toHaveTextContent('1050')
     expect(container).not.toHaveTextContent('·')
   })
 

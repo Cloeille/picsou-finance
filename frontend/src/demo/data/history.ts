@@ -3,6 +3,7 @@ import type { Account } from '@/types/api'
 import { mockAccounts } from './accounts'
 import { daysBeforeToday, isoDate, monthStartFromToday } from './dates'
 import { holdingsCostBasis, holdingsValue, mockHoldings } from './holdings'
+import { DEMO_CROWDFUNDING_ACCOUNT_ID, DEMO_CROWDFUNDING_WALLET_ID, demoCrowdfundingBalanceAt } from './crowdfunding'
 import { demoLoanSchedule } from './loans'
 import { demoPeerLoanBalanceAt } from './peer-loans'
 
@@ -45,6 +46,9 @@ export const mockBalanceHistory: Record<number, number[]> = {
   // Banque Populaire checking and Livret A, added by the connector's demo sync
   18: [980, 1420, 1100, 1530, 1190, 1380, 1050, 1470, 1160, 1340, 1210, 1250],
   19: [3500, 3560, 3620, 3680, 3740, 3800, 3860, 3920, 3980, 4040, 4170, 4300],
+  // La Première Brique: the capital its loans owed on each month start; its wallet between them.
+  [DEMO_CROWDFUNDING_ACCOUNT_ID]: Array.from({ length: 12 }, (_, i) => demoCrowdfundingBalanceAt(monthStartFromToday(i - 11))),
+  [DEMO_CROWDFUNDING_WALLET_ID]: [180, 420, 95, 310, 150, 260, 75, 330, 210, 120, 290, 240],
   ...Object.fromEntries(mockAccounts.filter((account) => account.type === 'LOAN').map((account) => [
     account.id,
     Array.from({ length: 12 }, (_, i) =>
@@ -98,7 +102,9 @@ export function netWorthHistory(accountIds: number[], months: number, split: boo
       // A receivable is an asset but neither invested nor gain: HistoryService zeroes both.
       const receivable = account?.type === 'PEER_LOAN'
       const total = account?.type === 'LOAN' ? -balance : balance
-      const invested = liability || receivable ? 0 : id in mockHoldings ? holdingsCostBasis(id) : balance
+      // A loan is worth the capital it still owes: a crowdfunding account's cost is its value.
+      const atCost = account?.type === 'CROWDFUNDING'
+      const invested = liability || receivable ? 0 : !atCost && id in mockHoldings ? holdingsCostBasis(id) : balance
       const pnl = liability || receivable ? 0 : total - invested
       sums.total += total
       sums.invested += invested

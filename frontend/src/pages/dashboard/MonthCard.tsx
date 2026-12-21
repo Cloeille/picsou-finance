@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { Card } from '@astryxdesign/core/Card'
 import { ProgressBar } from '@astryxdesign/core/ProgressBar'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
@@ -29,16 +30,18 @@ export function MonthCard() {
   } else {
     body = (
       <div className="flex flex-col gap-4">
-        <div className="grid grid-cols-2 gap-4">
-          <div className="flex flex-col gap-0.5">
-            <Text type="supporting">{t('dashboard.month.in')}</Text>
-            <Text weight="semibold" size="lg" hasTabularNumbers>{whole(data.income)}</Text>
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <Text type="supporting">{t('dashboard.month.out')}</Text>
-            <Text weight="semibold" size="lg" hasTabularNumbers>{whole(data.expense)}</Text>
-          </div>
-        </div>
+        {/* One figure a line, as the net worth card beside it: two columns read as one pair.
+            What is left closes the table as a row of its own rather than a sentence under the
+            bar: the card's help already says what it takes off. */}
+        <FactTable>
+          <FactRow id="in" label={t('dashboard.month.in')} value={whole(data.income)} />
+          <FactRow id="out" label={t('dashboard.month.out')} value={whole(data.expense)} />
+          <FactRow
+            id="left"
+            label={t(data.leftAtEnd >= 0 ? 'dashboard.month.left' : 'dashboard.month.over', { date: formatLocalDate(data.to) })}
+            value={whole(Math.abs(data.leftAtEnd))}
+          />
+        </FactTable>
         <ProgressBar
           label={t('dashboard.month.spentShare')}
           value={data.income > 0 ? Math.min(100, (data.expense / data.income) * 100) : 100}
@@ -47,11 +50,6 @@ export function MonthCard() {
           variant={data.income - data.expense < 0 ? 'error' : 'accent'}
           isLabelHidden
         />
-        <Text color="secondary">
-          {data.leftAtEnd >= 0
-            ? t('dashboard.month.left', { amount: whole(data.leftAtEnd), date: formatLocalDate(data.to) })
-            : t('dashboard.month.over', { amount: whole(-data.leftAtEnd), date: formatLocalDate(data.to) })}
-        </Text>
       </div>
     )
   }

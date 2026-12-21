@@ -228,6 +228,7 @@ async fn link_session(
     requisitions::save(&mut tx, &requisition, now).await?;
     tx.commit().await?;
     detect_recurring(state, requisition.member_id).await;
+    back_propagate_history(state, requisition.member_id).await;
     tracing::info!(
         "Completed Enable Banking sync for {}: {} accounts linked",
         requisition.institution_name.as_deref().unwrap_or("null"),
@@ -319,6 +320,7 @@ async fn retry_sync_inner(
     requisitions::save(&mut tx, &req, now).await?;
     tx.commit().await?;
     detect_recurring(state, member_id).await;
+    back_propagate_history(state, member_id).await;
     tracing::info!(
         "Retry sync OK for {}: {} accounts linked",
         req.institution_name.as_deref().unwrap_or("null"),
@@ -622,6 +624,7 @@ async fn resync_latest(
     requisitions::save(&mut tx, &req, now).await?;
     tx.commit().await?;
     detect_recurring(state, member_id).await;
+    back_propagate_history(state, member_id).await;
     tracing::info!(
         "Refreshed {} accounts for {}",
         responses.len(),
@@ -650,6 +653,18 @@ fn mark_retryable_if_empty(req: &mut Requisition, data: &[AccountData], operatio
         req.id
     );
     true
+}
+
+/// A connection that imports accounts for the first time writes one point dated today; the
+/// imported window (≈90 days of booked rows) is walked back from it into the balance curves right
+/// away, exactly as the scheduled cycle sweep (`member_sync::after_import`) does. Called after
+/// every commit that can create accounts outside that cycle: the OAuth callback, its replay on an
+/// already-used code, and a manual retry. A failure is logged and never fails the connection.
+async fn back_propagate_history(state: &AppState, member_id: i64) {
+    if let Err(e) = crate::ledger::reconstruct::reconstruct_member_accounts(state, member_id).await
+    {
+        tracing::warn!("Enable Banking history reconstruction failed (member={member_id}): {e}");
+    }
 }
 
 async fn detect_recurring(state: &AppState, member_id: i64) {

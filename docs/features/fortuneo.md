@@ -210,18 +210,38 @@ IDs for idempotent reconciliation.
 
 ## Balance-history reconstruction
 
-After transaction import, `BalanceHistoryReconstructor` rebuilds daily balances
-backwards from the provider's current balance.
+After the import commits, `Fortuneo::Strategy::after_commit` calls
+`ledger::reconstruct::reconstruct_accounts` on the Fortuneo accounts whose
+ledger was reconciled in full (skipping accounts that fell back to the id-less
+90-day rolling window and never touching accounts synced by other connectors).
+The sweep runs in its own transaction serialized with Fortuneo's commit through
+the member row lock (`family_member FOR UPDATE`), so a reconstruction failure
+never rolls back the import.
 
-For cash accounts, each transaction amount is reversed from the current balance
-to recover earlier closing balances. Days without activity carry the prior
+Other sources are swept only when their feed is proven complete over its window
+(the affirmative allow-list `COMPLETE_LEDGER_PREFIXES` / `COMPLETE_LEDGER_PROVIDERS`
+in `ledger/providers.rs`, each entry with the doc line that proves it): the
+member-wide sweep after a sync cycle covers Enable Banking accounts (requisition id)
+and the allow-listed providers, and a sidecar bank's own job sweeps its accounts
+post-commit only when its prefix is allow-listed. The opening-balance and
+per-stored-day reconciles skip accounts whose ledger contradicts a stored
+snapshot, but an anchor-only history (no older snapshot to compare against)
+cannot prove completeness, which is exactly why unproven feeds stay out.
+
+For cash accounts, each transaction amount is reversed from the anchor -- the
+latest stored snapshot on or before today, using its balance and its date (the
+provider's current balance only when that snapshot holds it; ledger movements
+newer than the anchor belong to later snapshots and do not change the earlier
+reconstructed balances) -- to recover earlier closing balances. Days without activity carry the prior
 closing balance. Existing snapshots for the ledger range are loaded once before
 the replay, so long histories do not issue one repository query per movement.
 
 Only the synced ledger is walked: manual rows on a synced account are annotations
 and never move the balance. Account types whose balance is not a ledger sum, and
 liabilities (whose rows include pending card lines that are not settled
-movements), are skipped. A foreign-currency account is walked in its native
+movements), are skipped -- with one exception: PEA and CTO accounts are
+non-ledger accounts too, but they are handled by the securities replay described
+below. A foreign-currency account is walked in its native
 currency (converting any row booked in another currency through EUR at the same
 rate) and each derived day is converted to EUR once, so the anchor and the
 derived days share the same rate basis. Before any row is written, the walk is
@@ -302,8 +322,7 @@ earlier version keep their figures.
 
 Prices for every traded or held ticker and existing account snapshots are loaded in
 two range queries before the daily replay. The day loop performs no repository
-lookup, keeping long-lived accounts from generating a query per ticker and day
-while preserving the import transaction's atomicity.
+lookup, keeping long-lived accounts from generating a query per ticker and day.
 
 The cost basis is replayed alongside the quantities and written to the
 snapshot's `invested_amount`: a purchase adds `quantity x execution price` plus

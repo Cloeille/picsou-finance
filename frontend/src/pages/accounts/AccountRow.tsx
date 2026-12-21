@@ -5,6 +5,7 @@ import { ListItem } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
 import {
   Bank,
+  ArrowsClockwise,
   ChartLineUp,
   Coins,
   CreditCard,
@@ -13,6 +14,7 @@ import {
   HandCoins,
   PiggyBank,
   Receipt,
+  UsersThree,
   Wallet,
   Warning,
   type Icon as PhosphorIcon,
@@ -45,6 +47,7 @@ export const GROUP_ICON: Record<AssetGroup, PhosphorIcon> = {
   CRYPTO: CurrencyBtc,
   METALS: Coins,
   REAL_ESTATE: Buildings,
+  CROWDFUNDING: UsersThree,
   RECEIVABLES: HandCoins,
   OTHER: Wallet,
   DEBTS: Receipt,
@@ -91,11 +94,14 @@ function AccountMark({ account }: { account: Account }) {
 }
 
 /**
- * A line only when a figure has gone stale: "Synced 9 days ago" for a connected account, the
- * valuation date for a property not revalued in two months. A healthy figure needs no line;
- * every card used to carry its sync date in green, which told nothing until it went wrong.
+ * How old the figure is. A connected account always says when it last synced, in muted ink while
+ * fresh and as a warning once stale: with no line at all, a healthy connected account read exactly
+ * like a balance typed by hand, and the member could not tell which accounts sync (#1421). A
+ * property says its valuation date only once it is two months old: its estimate comes from a
+ * monthly job, not a session the member keeps alive. Colour is never the only signal: a glyph and a
+ * sentence carry it, the old cards' green date told nothing until it went wrong.
  */
-function StaleFigure({ account }: { account: Account }) {
+function FigureAge({ account }: { account: Account }) {
   const { t } = useTranslation()
   // Read once, then every five minutes: a tab left open crosses the threshold without a reload.
   const [now, setNow] = useState(() => Date.now())
@@ -121,13 +127,17 @@ function StaleFigure({ account }: { account: Account }) {
   // A figure the member types in has no session to lose: only a connected account warns.
   if (account.isManual || !account.lastSyncedAt) return null
   const level = freshnessLevel(account.lastSyncedAt, SYNC_FRESHNESS_BOUNDS_MS, now)
-  if (level !== 'stale' && level !== 'old') return null
+  const stale = level === 'stale' || level === 'old'
+  const Glyph = stale ? Warning : ArrowsClockwise
   // No tooltip: the whole row is a link, and a tab stop inside a link is a second, nested
   // control. The account's page, one click away, has the reconnect button.
   return (
-    <span className={cn('flex items-center gap-1 text-xs', FRESHNESS_TEXT_CLASS[level])}>
-      <Warning className="size-3.5 shrink-0" aria-hidden />
-      {t('accounts.syncStale', { time: formatSince(account.lastSyncedAt, t) })}
+    <span
+      className={cn('flex items-center gap-1 text-xs', stale ? FRESHNESS_TEXT_CLASS[level] : 'text-muted-foreground')}
+      data-sync-stale={stale || undefined}
+    >
+      <Glyph className="size-3.5 shrink-0" aria-hidden />
+      {t('accounts.syncedSince', { time: formatSince(account.lastSyncedAt, t) })}
     </span>
   )
 }
@@ -232,7 +242,7 @@ export function AccountRow({ account, peerLoan, controls, faded = false, showTyp
               </span>
             </span>
           )}
-          <StaleFigure account={account} />
+          <FigureAge account={account} />
         </span>
       }
       endContent={

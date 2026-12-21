@@ -49,7 +49,9 @@ const V17_PREMIERE_BRIQUE_SIDECAR_SESSION: &str =
 const V18_LAST_SUCCESSFUL_SIDECAR_SYNC: &str =
     include_str!("migrations/V18__last_successful_sidecar_sync.sql");
 const V19_BRICKS_SIDECAR_SESSION: &str = include_str!("migrations/V19__bricks_sidecar_session.sql");
-const V20_SG_SIDECAR_SESSION: &str = include_str!("migrations/V20__sg_sidecar_session.sql");
+const V20_CROWDFUNDING_LOAN: &str = include_str!("migrations/V20__crowdfunding_loan.sql");
+
+const V21_SG_SIDECAR_SESSION: &str = include_str!("migrations/V21__sg_sidecar_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -251,9 +253,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "20",
+            description: "crowdfunding loan",
+            sql: V20_CROWDFUNDING_LOAN,
+            checksum: sha256_checksum(V20_CROWDFUNDING_LOAN),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "21",
             description: "sg sidecar session",
-            sql: V20_SG_SIDECAR_SESSION,
-            checksum: sha256_checksum(V20_SG_SIDECAR_SESSION),
+            sql: V21_SG_SIDECAR_SESSION,
+            checksum: sha256_checksum(V21_SG_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -1315,7 +1324,7 @@ mod tests {
     }
 
     #[test]
-    fn v20_accepts_sg_and_keeps_existing_rows() {
+    fn v21_accepts_sg_and_keeps_existing_rows() {
         let db = super::super::SqliteDb::open_in_memory().expect("open");
         let all = migrations();
         type Stored = (
@@ -1336,7 +1345,7 @@ mod tests {
             .collect()
         };
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &all[..19])?, 19);
+            assert_eq!(migrate_with(conn, &all[..20])?, 20);
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
                  INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
@@ -1353,13 +1362,13 @@ mod tests {
             let before = read(conn)?;
             assert_eq!(before.len(), 2);
 
-            assert_eq!(migrate_with(conn, &all[..20])?, 1);
+            assert_eq!(migrate_with(conn, &all[..21])?, 1);
 
             assert_eq!(read(conn)?, before);
             conn.execute(sg, [])?;
             assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
             Ok(())
         })
-        .expect("v20");
+        .expect("v21");
     }
 }

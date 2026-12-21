@@ -110,7 +110,8 @@ describe('EnableBankingDebugSection', () => {
     render(<EnableBankingDebugSection />)
     openLog()
 
-    const [first, second] = screen.getAllByRole('button', { expanded: false })
+    // Each row's own toggle: the card title's info button is another collapsed button.
+    const [first, second] = screen.getAllByRole('listitem').map((row) => within(row).getByRole('button'))
     expect(screen.queryByText(/FR00SYNTHETIC/)).not.toBeInTheDocument()
     fireEvent.click(second)
     expect(second).toHaveAttribute('aria-expanded', 'true')

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { useLocation, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
 import { Icon } from '@astryxdesign/core/Icon'
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { Text } from '@astryxdesign/core/Text'
 import { ArrowDownLeft, Coins, PencilSimple, Trash } from '@phosphor-icons/react'
 import type { Category, Transaction } from '@/types/api'
@@ -16,7 +16,7 @@ import { formatApiError } from '@/lib/errors'
 import { transactionDescription } from '@/lib/transactions'
 import { formatLocalDate, localeFromLanguage } from '@/lib/utils'
 import { CategoryPicker } from '@/pages/budget/CategoryPicker'
-import { categoryOptions } from '@/pages/budget/operations'
+import { categoryIdOf, categoryNameOf, categoryOptions } from '@/pages/budget/operations'
 
 interface TransactionDetailSheetProps {
   transaction: Transaction | null
@@ -102,8 +102,9 @@ export function TransactionDetailSheet({
   const canStartLoan = !!onCreatePeerLoan && (canCreatePeerLoan ? canCreatePeerLoan(tx) : tx.amount < 0)
   const canAssign = !!onAssignRepayment && (canAssignRepayment ? canAssignRepayment(tx) : tx.amount > 0)
 
-  const facts = Number(!!tx.accountName) + Number(!canCategorize && !!tx.category)
-  const currentId = tx.categoryId ?? categories?.find((c) => c.name === tx.category)?.id
+  const currentId = categoryIdOf(tx)
+  const currentName = categoryNameOf(tx, categories)
+  const facts = Number(!!tx.accountName) + Number(!canCategorize && !!currentName)
   const loanAction = (icon: typeof Coins, label: string, onClick: () => void) => (
     <Button label={label} variant="secondary" icon={<Icon icon={icon} />} onClick={onClick} className="w-full" />
   )
@@ -123,13 +124,12 @@ export function TransactionDetailSheet({
       </div>
 
       {facts > 0 && (
-        // One fact takes the whole width: half of a narrow sheet would wrap an account's name.
-        <MetadataList columns={facts} label={{ position: 'top' }}>
-          {tx.accountName && <MetadataListItem label={t('transactions.account')}>{tx.accountName}</MetadataListItem>}
-          {!canCategorize && tx.category && (
-            <MetadataListItem label={t('common.category')}>{tx.category}</MetadataListItem>
+        <FactTable>
+          {tx.accountName && <FactRow label={t('transactions.account')} value={tx.accountName} />}
+          {!canCategorize && currentName && (
+            <FactRow label={t('common.category')} value={currentName} />
           )}
-        </MetadataList>
+        </FactTable>
       )}
 
       {canCategorize && (
@@ -139,8 +139,8 @@ export function TransactionDetailSheet({
             appearance="field"
             label={t('budget.operations.categoryOf', { label })}
             value={currentId != null ? String(currentId) : undefined}
-            shown={tx.category ?? t('budget.categorize.selectCategory')}
-            isEmpty={tx.category == null}
+            shown={currentName ?? t('budget.categorize.selectCategory')}
+            isEmpty={currentName == null}
             options={options}
             onChange={(id) => { onCategorize!(tx, Number(id)); onClose() }}
           />

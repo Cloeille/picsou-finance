@@ -141,7 +141,6 @@ function SeriesFields({ editing, onOpenChange }: { editing: RecurringSeries | nu
         value={amount}
         onChange={(value) => { setAmount(value); clearError('amount') }}
         status={errorStatus(fieldErrors.amount)}
-        isSaved={editing != null}
       />
 
       <div className="grid gap-4 sm:grid-cols-2">

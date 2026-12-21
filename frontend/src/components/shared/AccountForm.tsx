@@ -14,6 +14,7 @@ import type { ISODateString } from '@astryxdesign/core/utils'
 import type { Account, AccountType } from '@/types/api'
 import { DialogForm } from '@/components/shared/DialogForm'
 import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { LogoPicker } from '@/components/shared/LogoPicker'
 import { BankPicker } from '@/components/shared/BankPicker'
 import { ASSET_GROUP_OF, ASSET_GROUP_ORDER, assetGroupLabelKey } from '@/features/accounts/asset-groups'
@@ -283,13 +284,18 @@ function AccountFormBody({ title, onOpenChange, onSubmit, defaultValues, canTake
     }
   }
 
-  /** An amount field bound to the form: the text it shows, and the check it failed. */
-  const amountField = (field: AmountField, label: string, extra?: { isOptional?: boolean }) => (
+  /**
+   * An amount field bound to the form: the text it shows, and the check it failed. A balance or a
+   * loan's figures are masked with the amounts; the rate gives no amount away.
+   */
+  const amountField = (field: AmountField, label: string, extra?: { isOptional?: boolean }) => {
+    const Field = field === 'interestRatePct' ? NumericField : PrivateAmountField
+    return (
     <Controller
       name={field}
       control={control}
       render={({ field: f }) => (
-        <NumericField
+        <Field
           ref={f.ref}
           label={label}
           value={f.value ?? ''}
@@ -300,7 +306,8 @@ function AccountFormBody({ title, onOpenChange, onSubmit, defaultValues, canTake
         />
       )}
     />
-  )
+    )
+  }
 
   const dateField = (name: 'openedAt' | 'startDate' | 'endDate', label: string, extra?: { description?: string }) => (
     <Controller
