@@ -167,3 +167,4 @@
 167	171	last successful sidecar sync	SQL	V171__last_successful_sidecar_sync.sql	-1118444734	t
 168	172	bricks sidecar session	SQL	V172__bricks_sidecar_session.sql	535955577	t
 169	173	crowdfunding loan	SQL	V173__crowdfunding_loan.sql	1431038735	t
+170	174	amex stored credentials	SQL	V174__amex_stored_credentials.sql	1649572439	t

@@ -99,6 +99,7 @@ async fn the_session_check_has_one_branch_per_bank_stored_there() {
 
 /// The banks ck_sidecar_session_credentials lets keep an encrypted login.
 const STORES_CREDENTIALS: &[SidecarBank] = &[
+    SidecarBank::Amex,
     SidecarBank::BanquePopulaire,
     SidecarBank::Bourso,
     SidecarBank::CaisseEpargne,
