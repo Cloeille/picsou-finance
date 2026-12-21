@@ -228,7 +228,7 @@ docker run -d --name picsou --restart unless-stopped \
 
 Everything persists under `/data` (`picsou.db`, `.secrets/`, and `keys/`).
 
-`APP_NATIVE_SIDECARS=true` only covers the 5 pure-HTTP connectors (`bourso`, `cic`, `cmes`, `degiro`, `natixis`). Sofidy always runs in-process, on every stack. Browser-based connectors — including **Trade Republic** (`tr`, Chromium) — are **not** covered by `APP_NATIVE_SIDECARS=true` and run as opt-in sidecar containers behind Compose profiles in `docker/compose.sqlite.yml`:
+`APP_NATIVE_SIDECARS=true` only covers the 5 pure-HTTP connectors (`bourso`, `cic`, `cmes`, `degiro`, `natixis`). Sofidy runs in-process by default, on every stack, with no `APP_NATIVE_SIDECARS` needed; an explicit `SOFIDY_AUTH_URL=http://…` still routes it to a container you run yourself. Browser-based connectors — including **Trade Republic** (`tr`, Chromium) — are **not** covered by `APP_NATIVE_SIDECARS=true` and run as opt-in sidecar containers behind Compose profiles in `docker/compose.sqlite.yml`:
 
 - **Chromium profiles:** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
 - **Camoufox profiles:** `bnp`, `revolut`

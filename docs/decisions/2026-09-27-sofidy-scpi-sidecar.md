@@ -207,5 +207,6 @@ The Rust port (`backend-rs/src/native_sidecars/sofidy.rs`) keeps point 1's contr
 (routes, two-step login, error codes, parser checks) inside the app. After a real-account
 run on a fresh Docker install, which imported the same account, fund code, share count,
 withdrawal price and balance as the Python sidecar and kept a session the Python sidecar
-had opened, `SOFIDY_AUTH_URL` defaults to `native://sofidy-auth` and `services/sofidy-auth`
-is deleted. The decisions above stand; only where the code runs changed.
+had opened (all the same day: reuse of a session stored the day before depends on how long
+Sofidy keeps it open, and was not measured), `SOFIDY_AUTH_URL` defaults to
+`native://sofidy-auth` and `services/sofidy-auth` is deleted. The decisions above stand; only where the code runs changed.

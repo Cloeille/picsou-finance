@@ -408,7 +408,8 @@ Five pure-HTTP bank connectors (`bourso-auth`, `cic-auth`, `cmes-auth`,
 binary. By default `nativeSidecars` stays `false` for backwards compatibility
 until the next release. Set `nativeSidecars: true` to run those five connectors
 in-process and stop deploying their deprecated Python sidecar pods. Sofidy
-always runs in-process and has no sidecar pod:
+runs in-process by default, with no sidecar pod and no `nativeSidecars` needed (an
+explicit `app.env.SOFIDY_AUTH_URL=http://…` still routes it to a service you run yourself):
 
 ```yaml
 nativeSidecars: true

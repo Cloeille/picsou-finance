@@ -300,7 +300,7 @@ sidecarDefaults:
 # Run the 5 pure-HTTP bank connectors (bourso-auth, cic-auth, cmes-auth,
 # degiro-auth, natixis-auth) natively in-process in the app container (sets
 # APP_NATIVE_SIDECARS="true" and skips deploying those 5 deprecated Python
-# sidecar pods). Sofidy always runs in-process. Stays false by default until the next
+# sidecar pods). Sofidy runs in-process by default. Stays false by default until the next
 # release; explicit app.env.<BANK>_AUTH_URL overrides still take precedence.
 nativeSidecars: false
 
