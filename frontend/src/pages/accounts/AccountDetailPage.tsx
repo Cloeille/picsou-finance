@@ -881,6 +881,7 @@ export function AccountDetailPage() {
         onSubmit={handleEditSubmit}
         error={editError}
         defaultValues={editDefaultValues}
+        fixedProvider={account?.providerLocked ? account.provider ?? undefined : undefined}
         canTakeOver={account?.canTakeOver}
         accounts={accounts}
         title={t('accounts.editAccount')}

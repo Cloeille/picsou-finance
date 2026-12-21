@@ -877,7 +877,9 @@ def parse_life_insurance_positions(html: str) -> list[dict[str, Any]]:
             units = _cell_decimal(cells[index["units"]], "quantity")
             nav = _cell_decimal(cells[index["nav"]], "currentPrice")
             cost = _cell_decimal(cells[index["cost"]], "buyingPriceEur")
-            if units is None or nav is None:
+            if (units is None) != (nav is None):
+                raise PortfolioFormatError("life insurance row is missing units or nav")
+            if units is None and nav is None:
                 # Euro fund: a plain amount.
                 positions.append({
                     "isin": None,

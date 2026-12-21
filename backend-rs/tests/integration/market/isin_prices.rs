@@ -92,7 +92,7 @@ async fn justetf_daily_history_reads_the_series_in_range() {
     Mock::given(method("GET"))
         .and(path(format!("/api/etfs/{LU}/performance-chart")))
         .and(query_param("currency", "EUR"))
-        .and(query_param("dateFrom", "2026-11-17"))
+        .and(query_param("dateFrom", "2026-11-01"))
         .and(query_param("dateTo", "2026-11-19"))
         .respond_with(json_body(CHART_LU1829219390))
         .mount(&server)

@@ -106,7 +106,8 @@ export function DashboardPage() {
     />
   )
 
-  if (isError) {
+  // A failed refresh still has cached figures. Keep the dialogs mounted so a draft survives.
+  if (isError && !data) {
     return (
       <div className="space-y-6">
         <PageHeader title={t('dashboard.title')} />
@@ -154,6 +155,8 @@ export function DashboardPage() {
   return (
     <div className="@container space-y-6">
       {header}
+
+      {isError && <ErrorState title={t('common.error')} onRetry={() => void refetch()} />}
 
       {/* First-account call to action for an empty space */}
       {hasNoAccounts && (

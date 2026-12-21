@@ -661,8 +661,10 @@ async fn zero_legacy_duplicate_pea_accounts(
     member_id: i64,
     synced_at: DateTime<Utc>,
 ) -> AppResult<()> {
+    // A concurrent manual takeover must be visible before deleting holdings. Avoid
+    // locking cleared accounts while sync owns the session that deletion may need.
     let candidates =
-        accounts::find_all_by_member_and_external_id_prefix(&mut *conn, member_id, "tr_pea_")
+        accounts::lock_nonempty_synced_accounts(&mut *conn, member_id, "tr_pea_", AccountType::Pea)
             .await?;
     let ctx = SnapshotContext {
         prices: &*state.ledger.prices,
@@ -670,22 +672,10 @@ async fn zero_legacy_duplicate_pea_accounts(
         now: synced_at,
     };
     for account in candidates {
-        if account.is_manual || account.account_type != AccountType::Pea {
-            continue;
-        }
         let Some(external_id) = account.external_account_id.as_deref() else {
             continue;
         };
         if !is_legacy_duplicate_pea_id(external_id) {
-            continue;
-        }
-        let has_holdings = !holdings::find_by_account(&mut *conn, account.id)
-            .await?
-            .is_empty();
-        if account.current_balance.is_zero()
-            && account.cash_balance.is_none_or(|c| c.is_zero())
-            && !has_holdings
-        {
             continue;
         }
         tracing::info!(

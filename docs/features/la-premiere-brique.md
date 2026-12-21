@@ -76,7 +76,9 @@ provider label. One the member turned manual, or retyped (no longer
 `CROWDFUNDING`), is theirs: it is neither migrated nor deleted, with what its type carries (loan
 terms, a loan to a relative's settlement account, a liability); its loan may then count next to the
 loans account's line, as the member made it. The next import migrates them into the loans account, in the same transaction as
-the rest of the import (`migrate_accounts_per_loan`):
+the rest of the import (`migrate_accounts_per_loan`). They are read without a row lock: one the
+member makes manual meanwhile is caught by the guarded `DELETE` (step 5), which rolls the import
+back:
 
 1. their history, by the import that creates the loans account only, and only that of the old
    accounts hidden as the loans account is (a hidden one counts in no net worth; one restored
@@ -249,8 +251,10 @@ sharing an amount and a second).
 
 LPB credits a repayment gross, then debits the CSG / CRDS and the income-tax advance (12.8 %) as
 operations of their own; each is a transaction of its own, in the taxes category (`impots`), typed
-as a fee so transfer pairing never retypes it (the expense views still count it; interest has no
-such type outside the shared pairing code and stays pairable, like any connector's income). Only
+as a fee so transfer pairing never retypes it (the expense views still count it). The gross
+interest (a repayment's, the wallet's) is typed `INTEREST` (#1309): it stays in capital income,
+transfer pairing leaves it alone and the dividend views do not read it (interest stored before
+that keeps no type: nothing is backfilled). Only
 the withholdings in the export are written, no rate
 is ever computed: a non-resident has none, a member exempted from the income-tax advance has no
 income-tax line, and neither is an error.
@@ -333,8 +337,13 @@ opening and closing values. One that does not is replaced by the closing value w
 written after its day (a reconstruction, an earlier fill, the per-loan accounts' history copied at
 the migration to one account); when it was read live (typed by hand, or written on its own day by a
 sync or the daily snapshot, which are DERIVED too), nothing is written and a warning is logged. A
-loss LPB states later is dated on the loan's last payment: the filled days after it are rewritten
-lower, and a live point there stops the rebuild.
+loss LPB states later is dated on the loan's last payment: the days after it are rewritten lower.
+A point a sync or the daily snapshot read live there still counts the lost capital, so it is
+replaced too when it falls back in its day's range once the sum of some of the losses dated before
+that day is taken off (a cent of tolerance); each such replacement is logged with its day and both
+values. A point typed by hand (`MANUAL`) is never replaced, nor deleted (the delete only takes a
+point still `DERIVED`): one that does not fit stops the rebuild, as does any other live point no
+loss explains.
 
 ### Sidecar
 

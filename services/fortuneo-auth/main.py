@@ -1658,6 +1658,7 @@ def _portfolio_snapshot(html: str) -> dict[str, Any] | None:
 
 # Matches the backend's own check, so positions it would reject are never sent.
 LIFE_INSURANCE_RECONCILE_TOLERANCE_EUR = Decimal("0.05")
+LIFE_INSURANCE_CLOSE_TIMEOUT_S = 5.0
 LIFE_INSURANCE_URL_TEMPLATE = (
     f"{BASE_URL}/mon-espace/patrimoine/assurance-vie/{{web_id}}/valorisation"
 )
@@ -1699,7 +1700,7 @@ async def _fetch_life_insurance_positions(
     finally:
         if av_page is not None:
             try:
-                await asyncio.wait_for(av_page.close(), timeout=5.0)
+                await asyncio.wait_for(av_page.close(), timeout=LIFE_INSURANCE_CLOSE_TIMEOUT_S)
             except (PlaywrightError, TimeoutError):
                 log.warning("Fortuneo life insurance page close failed", exc_info=True)
     total = sum((p["currentValueEur"] for p in positions), start=Decimal("0"))

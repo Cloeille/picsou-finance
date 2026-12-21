@@ -1473,6 +1473,14 @@ class LifeInsurancePositionsTest(unittest.TestCase):
         with self.assertRaises(PortfolioFormatError):
             parse_life_insurance_positions(broken)
 
+    def test_row_with_only_one_of_units_or_nav_is_rejected(self):
+        missing_nav = LIFE_INSURANCE_HTML.format(cost="-").replace("<td>110,00 €</td>", "<td>-</td>")
+        with self.assertRaises(PortfolioFormatError):
+            parse_life_insurance_positions(missing_nav)
+        missing_units = LIFE_INSURANCE_HTML.format(cost="-").replace("<td>10,00</td>", "<td>-</td>")
+        with self.assertRaises(PortfolioFormatError):
+            parse_life_insurance_positions(missing_units)
+
 
 class LifeInsuranceFetchTest(unittest.IsolatedAsyncioTestCase):
     @staticmethod
@@ -1537,11 +1545,14 @@ class LifeInsuranceFetchTest(unittest.IsolatedAsyncioTestCase):
         page.close.assert_awaited_once()
 
     async def test_close_timeout_does_not_override_result(self):
+        import asyncio
         from main import _fetch_life_insurance_positions
 
         ctx, page = self._context_with(LIFE_INSURANCE_HTML.format(cost="-"))
-        page.close = AsyncMock(side_effect=TimeoutError())
-        positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("2100"))
+        hang = asyncio.Event()
+        page.close = AsyncMock(side_effect=hang.wait)
+        with patch("main.LIFE_INSURANCE_CLOSE_TIMEOUT_S", 0.05):
+            positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("2100"))
         self.assertEqual(2, len(positions))
         page.close.assert_awaited_once()
 

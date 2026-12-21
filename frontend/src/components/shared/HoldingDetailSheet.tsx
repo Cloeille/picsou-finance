@@ -103,10 +103,16 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
   const { data: insight } = useSecurityInsight(shown?.ticker ?? null, shown?.name ?? null, line != null)
 
   const is24H = range === '24H'
+  // The line drawn, so the price it follows is its own alias, not another line's sharing its ISIN.
+  const priceLine = useMemo(
+    () => (shown ? { accountId: shown.accountId, ticker: shown.ticker ?? null } : null),
+    [shown],
+  )
   const { data: rawHistory, isLoading } = usePriceHistory(
     shown?.isin ?? shown?.ticker ?? null,
     monthsFor(range, now),
     range,
+    priceLine,
   )
 
   const quantity = shown?.quantity ?? 0
@@ -116,24 +122,34 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
   // the dated purchases are not known here.
   const invested = mode === 'holding' ? (shown?.costBasisEur ?? null) : null
 
-  const points = useMemo((): ValuePoint[] | null => {
+  const shownHistory = useMemo(() => {
     if (!rawHistory) return null
     const start = is24H ? null : rangeStart(range, now)?.getTime() ?? null
     return rawHistory
-      .map((p) => ({ t: toDate(p.date).getTime(), price: p.priceEur }))
+      .map((p) => ({ t: toDate(p.date).getTime(), price: p.priceEur, followed: p.followed }))
       .filter((p) => start == null || p.t >= start)
+  }, [rawHistory, is24H, range, now])
+
+  // The instrument whose price the curve borrows, when the line follows one (#1034): said under
+  // the curve, so a quote that is not the line's own is not taken for it.
+  const followed = shownHistory?.find((p) => p.followed)?.followed ?? null
+
+  const points = useMemo((): ValuePoint[] | null => {
+    if (!shownHistory) return null
+    return shownHistory
       .map((p) => ({
         t: p.t,
         total: mode === 'holding' ? p.price * quantity : p.price,
         ...(invested != null ? { plan: invested } : {}),
       }))
-  }, [rawHistory, is24H, range, now, mode, quantity, invested])
+  }, [shownHistory, mode, quantity, invested])
 
-  // A change needs two readings, both from the curve: the line's own figure above can come from
-  // another source (a synced value, a price alias), and set against the curve's first reading it
-  // could show a change that never happened.
-  const first = points && points.length >= 2 ? points[0].total : null
-  const last = points && points.length >= 2 ? points[points.length - 1].total : null
+  // The headline can come from sync, and even the curve can switch from a followed
+  // instrument to the line's own quote. Comparing different sources invents a return.
+  const comparable = shownHistory && shownHistory.length >= 2 &&
+    shownHistory[0].followed === shownHistory[shownHistory.length - 1].followed
+  const first = comparable && points ? points[0].total : null
+  const last = comparable && points ? points[points.length - 1].total : null
   const delta = first != null && last != null ? last - first : null
   const share = first && last != null ? (last - first) / Math.abs(first) : null
 
@@ -211,6 +227,9 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
                   label={valueLabel}
                   planLabel={invested != null ? t('holdings.capitalInvested') : undefined}
                 />
+              )}
+              {followed && points != null && points.length >= 2 && (
+                <Text type="supporting" color="secondary">{t('holdings.followedPrice', { target: followed })}</Text>
               )}
             </div>
 
