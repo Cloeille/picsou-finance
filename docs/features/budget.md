@@ -133,16 +133,19 @@ left at end = left so far + Σ signed recurring dues from today to the cycle's l
 ```
 
 `left so far` is the flow diagram's unspent (or shortfall) node, so the figure and the diagram below
-it never disagree. The parts are listed under the figure, each with its sign; a part that is zero
-(nothing saved, nothing sent out) is left out. A past cycle has no dues ahead: it shows what was left
+it never disagree. The parts are a table (`FactTable`) beside the figure from a 48rem card, under it
+below, one a line with its sign; a part that is zero (nothing saved, nothing sent out) is left out.
+Under the figure, only its date (« Au 31 décembre 2026 »): how it is reached is behind its info
+icon. A past cycle has no dues ahead: it shows what was left
 on its last day, and the envelopes and dues cards make way for a note. The home page's This month
 card reads the same `useMonthOutlook`, so both pages give one amount.
 
-- **Envelopes**: the four with the highest share spent, green while they hold, red once overspent,
-  each saying what is left or by how much it is overspent; the link opens the Envelopes tab.
+- **Envelopes**: what the cycle spent of what was planned, as one row (« Dépensé ce cycle »), then
+  the four with the highest share spent, green while they hold, red once overspent, each saying
+  what is left or by how much it is overspent; the link opens the Envelopes tab.
 - **Dues**: the recurring payments and income still due this cycle, by date, six at most. The
-  dividends expected by the cycle's end that count in the budget (`countsInBudget`) get one line
-  under them, with a help note: they are gross estimates, often paid into a brokerage account, so
+  dividends expected by the cycle's end that count in the budget (`countsInBudget`) get one row
+  under them, with an info icon: they are gross estimates, often paid into a brokerage account, so
   they stay out of the amount left.
 - The savings stock and the 60-day capital income card of 1.3 are gone from this tab: the stock is a
   balance, not money of the month, and lives on Accounts; dividends have their line under the dues.
@@ -378,12 +381,10 @@ left untouched.
   transaction count drop under the name, and a card's title row puts its link or period choice
   under the title when both do not fit (`CardTitleRow`), rather than break the title. Grids take their columns from the tab's width, not
   the screen's, since the sidebar takes 300px of it: the parts of the amount left are a receipt (one
-  line each between dividers, amount at the end) below a 40rem card; from there each is a block of
-  its own on a muted ground, all of one height, in rows that fill the card (five parts: three then
-  two; four: two by two) and in one row from 56rem. A part is a label and an amount, nothing more:
-  the count of dues under "Upcoming" broke the blocks' symmetry, and the dues card beside lists
-  them. The envelopes and dues cards sit side by side from 48rem; a recurring row narrower than
-  28rem puts its date on a line of its own under its details instead of under its amount, and a to-categorize row puts its controls beside
+  line each between dividers, amount at the end) at every width, beside the figure from a 48rem
+  card. They were blocks side by side until 2026-12-17: five different figures on one line read as
+  one run. A part is a label and an amount, nothing more: the dues card beside lists the dues. The
+  envelopes and dues cards sit side by side from 48rem, and a to-categorize row puts its controls beside
   the title only from a 54rem list.
   `e2e/narrow-cards.spec.ts` checks these at 360, 768 and 1024px, with a check that no text in the
   page is cut by its card or drawn over other text.
@@ -406,8 +407,8 @@ after every member sync (`MemberSyncService`) and at the end of each Fortuneo an
   Hidden accounts (often a second connector's copy) and loan and peer-loan accounts are left out:
   a repayment stays a `credit` expense.
 - **Legs**: a debit and a credit on two different accounts, same currency, exactly opposite
-  amounts, booked at most 3 days apart. Only cash legs qualify: no buy, sell, dividend or fee,
-  no Trade Republic `TRADING` row, no budget-neutral row.
+  amounts, booked at most 3 days apart. Only cash legs qualify: no buy, sell, dividend, fee or
+  interest (#1309), no Trade Republic `TRADING` row, no budget-neutral row.
 - **Manual wins**: a leg with `category_manual = true`, or a hand-entered row saved with a
   category, never takes part, so its partner is not paired either.
 - **Ambiguity**: a pair is taken only when each leg is the other's single candidate. Two debits
@@ -557,12 +558,13 @@ silently**, with a safety net so silent ≠ unexplained.
   `GET /api/recurring/activity`, `POST /api/recurring/{id}/undo`, plus the existing
   detect/confirm/ignore/CRUD.
 - **Frontend**: the web page no longer shows the activity feed; what it said is on the rows
-  themselves (`RecurringRow`). Its details are two words, the cadence and the category, with the
-  next date beside them under the amount (on a line of its own in a narrow row); a range, the date
-  a late one was expected or a stale one last seen, and the bank's leftover wording each take a
-  line of their own. Since the 2026-12 redesign a series the detector confirmed no longer says
-  "Added automatically" on every row. A price step reads "Went from 10.99 € to 13.49 € on 13 Dec." under them until the
-  member picks "Stop showing this price change" (`useUndoRecurring`, which acknowledges the step).
+  themselves (`RecurringRow`). Since the 2026-12-17 design pass a row says one thing under its
+  name, when it is next due: a date, "In 3 days", "Late since …" or "Inactive since …". Its amounts
+  sit in one column at the end, the cadence under the amount only when it is not monthly; the range
+  of a variable amount and the bank's leftover wording are behind an info icon beside it, and a
+  price step is an arrow beside the amount whose tooltip reads "Went from 10.99 € to 13.49 € on
+  13 Dec." until the member picks "Stop showing this price change" (`useUndoRecurring`, which
+  acknowledges the step). A series the detector confirmed no longer says "Added automatically".
   Ignoring a followed series happens at once, with Undo in the notice for 10 seconds; an ignored
   one can be followed again from its menu. The MCP tools still read `GET /api/recurring/activity`.
 - **Editing a series**: the row's menu has **Edit**, which opens `RecurringForm` (the same
@@ -583,11 +585,10 @@ silently**, with a safety net so silent ≠ unexplained.
   income, heaviest monthly weight first, each headed by its monthly total from
   `pages/budget/recurring-summary.ts`, which normalises each cadence to a month and counts only
   `CONFIRMED` series that are not `STALE` (the same set the upcoming calendar projects). Under
-  them, the ignored series fold behind their count. A row gives its amount, then the next date
-  (`dueState`): "Late" with a red dot, "Inactive" for a stale series, which is greyed and left out
-  of the totals, a count of days within the week, else the date. The details name the cadence and
-  the category; the range of a variable amount, and the date a late payment was expected or a
-  stale one last seen, each take a line of their own. The last card lists the dues of the next 30 days with their total, and
+  them, the ignored series fold behind their count, what ignoring does behind an info icon. The
+  monthly totals open the card as a table whose amounts line up with the rows' (`RowAlignedAmount`
+  leaves the menu's width after them). A stale series is greyed and left out of the totals. The
+  last card lists the dues of the next 30 days, closed by their total as a row, and
   the home page's "To do" card counts the suggestions with a link here. Labels go through `lib/bank-label.ts` (`formatBankLabel`), which hides SEPA
   creditor / mandate / reference noise and rewords French transfer labels for display only; the raw
   label stays in the `title` attribute, and any synthesized wording comes from

@@ -5,6 +5,8 @@ import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
 import { ACCOUNT_TYPES } from '@/lib/constants'
 import { StubImage } from '@/test/stubImage'
 import type { Account } from '@/types/api'
+import { AMOUNT_MASK } from '@/lib/money'
+import { useAppStore } from '@/stores/app-store'
 
 const { institutionSearch } = vi.hoisted(() => ({
   institutionSearch: { current: { data: undefined as unknown } },
@@ -216,6 +218,48 @@ describe('AccountForm bank field', () => {
     }
   })
 
+  it('explains the fixed bank and keeps it when switching back from the loan editor', async () => {
+    const onSubmit = vi.fn()
+    render(
+      <AccountForm
+        open
+        onOpenChange={vi.fn()}
+        onSubmit={onSubmit}
+        fixedProvider="CIC"
+        defaultValues={{ name: 'Livret', type: 'SAVINGS', provider: 'CIC', currentBalance: 50, isManual: false }}
+      />,
+    )
+
+    const bank = screen.getByLabelText(/^accounts\.provider/)
+    expect(bank).toHaveAttribute('readonly')
+    expect(bank).toHaveValue('CIC')
+    expect(screen.getByText('accounts.providerFromSync')).toBeInTheDocument()
+
+    // A loan has its own editable lender. Its value must not leak into the locked provider.
+    await chooseType('LOAN')
+    fireEvent.change(screen.getByLabelText(/^debt\.lenderName/), { target: { value: 'Other' } })
+    await chooseType('SAVINGS')
+    expect(screen.getByLabelText(/^accounts\.provider/)).toHaveValue('CIC')
+    fireEvent.submit(screen.getByLabelText('accounts.accountName').closest('form')!)
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ provider: 'CIC', isManual: false })
+  })
+
+  it('allows correcting a synced bank label when the server leaves it editable', () => {
+    render(
+      <AccountForm
+        open
+        onOpenChange={vi.fn()}
+        onSubmit={vi.fn()}
+        defaultValues={{ name: 'Livret', type: 'SAVINGS', provider: 'Custom', isManual: false }}
+      />,
+    )
+    const bank = screen.getByLabelText(/^accounts\.provider/)
+    fireEvent.change(bank, { target: { value: 'CIC' } })
+    expect(bank).toHaveValue('CIC')
+    expect(screen.queryByText('accounts.providerFromSync')).not.toBeInTheDocument()
+  })
+
   it('explains taking a synced Enable Banking cash account over by hand and submits it as manual (#560)', async () => {
     institutionSearch.current = { data: undefined }
     const onSubmit = vi.fn()
@@ -425,6 +469,30 @@ describe('AccountForm bank field', () => {
     expect(await screen.findByText('accounts.form.amountInvalid')).toBeInTheDocument()
     expect(screen.getByLabelText('accounts.balance')).toHaveAttribute('aria-invalid', 'true')
     expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('keeps a saved balance masked while amounts are hidden, and saves it as stored', async () => {
+    institutionSearch.current = { data: undefined }
+    useAppStore.setState({ hideAmounts: true })
+    const onSubmit = vi.fn()
+    try {
+      const { container } = render(
+        <AccountForm
+          open
+          onOpenChange={vi.fn()}
+          onSubmit={onSubmit}
+          defaultValues={{ name: 'Livret', type: 'CHECKING', currentBalance: 8642.5, isManual: true }}
+        />,
+      )
+      expect(screen.getByLabelText('accounts.balance')).toHaveValue(AMOUNT_MASK)
+      expect(container.ownerDocument.body.innerHTML).not.toMatch(/8[\s\u00a0\u202f]?642/)
+
+      fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+      await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+      expect(onSubmit.mock.calls[0][0]).toMatchObject({ currentBalance: 8642.5 })
+    } finally {
+      useAppStore.setState({ hideAmounts: false })
+    }
   })
 
   it('reads a balance typed with a comma as a number', async () => {

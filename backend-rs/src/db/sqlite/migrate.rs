@@ -48,9 +48,10 @@ const V17_PREMIERE_BRIQUE_SIDECAR_SESSION: &str =
 const V18_LAST_SUCCESSFUL_SIDECAR_SYNC: &str =
     include_str!("migrations/V18__last_successful_sidecar_sync.sql");
 const V19_BRICKS_SIDECAR_SESSION: &str = include_str!("migrations/V19__bricks_sidecar_session.sql");
-
 const V20_CROWDFUNDING_LOAN: &str = include_str!("migrations/V20__crowdfunding_loan.sql");
-const V21_SAXO_SIDECAR_SESSION: &str = include_str!("migrations/V21__saxo_sidecar_session.sql");
+const V21_AMEX_STORED_CREDENTIALS: &str =
+    include_str!("migrations/V21__amex_stored_credentials.sql");
+const V23_SAXO_SIDECAR_SESSION: &str = include_str!("migrations/V23__saxo_sidecar_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -259,9 +260,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "21",
+            description: "amex stored credentials",
+            sql: V21_AMEX_STORED_CREDENTIALS,
+            checksum: sha256_checksum(V21_AMEX_STORED_CREDENTIALS),
+            mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "23",
             description: "saxo sidecar session",
-            sql: V21_SAXO_SIDECAR_SESSION,
-            checksum: sha256_checksum(V21_SAXO_SIDECAR_SESSION),
+            sql: V23_SAXO_SIDECAR_SESSION,
+            checksum: sha256_checksum(V23_SAXO_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -1125,8 +1133,8 @@ mod tests {
     }
 
     #[test]
-    fn v21_accepts_saxo_and_keeps_the_sessions_of_the_other_banks() {
-        // Every bank V20 accepts, with the columns only some may fill. The rebuild copies each row
+    fn v23_accepts_saxo_and_keeps_the_sessions_of_the_other_banks() {
+        // Every bank V21 accepts, with the columns only some may fill. The rebuild copies each row
         // through the new CHECKs, so a bank lost from one of them fails here.
         const BANKS: [&str; 16] = [
             "AMEX",
@@ -1146,7 +1154,8 @@ mod tests {
             "SOFIDY",
             "TRADE_REPUBLIC",
         ];
-        const WITH_CREDENTIALS: [&str; 6] = [
+        const WITH_CREDENTIALS: [&str; 7] = [
+            "AMEX",
             "BANQUE_POPULAIRE",
             "BOURSO",
             "CAISSE_EPARGNE",
@@ -1169,12 +1178,14 @@ mod tests {
             "INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('SAXO', 1, '{}')";
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
-        let before_v21: Vec<SqliteMigration> =
-            all.iter().filter(|m| m.version != "21").cloned().collect();
+        let v23 = all
+            .iter()
+            .position(|m| m.version == "23")
+            .expect("V23 is registered");
         db.with_conn(|conn| {
-            migrate_with(conn, &before_v21)?;
+            migrate_with(conn, &all[..v23])?;
             conn.execute_batch(
-                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);",
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0), (2, 'Eve', 0);",
             )?;
             for bank in BANKS {
                 conn.execute(
@@ -1191,6 +1202,11 @@ mod tests {
                     ],
                 )?;
             }
+            // A deleted row leaves its id in the sequence only.
+            conn.execute_batch(
+                "INSERT INTO sidecar_session (id, bank, member_id, session_state) VALUES (50, 'AMEX', 2, 's');
+                 DELETE FROM sidecar_session WHERE id = 50;",
+            )?;
             assert!(conn.execute(SAXO, []).is_err(), "the old CHECK refuses SAXO");
             let before: String = conn.query_row(STORED, [], |r| r.get(0))?;
             assert_eq!(before.split('|').count(), BANKS.len());
@@ -1201,7 +1217,7 @@ mod tests {
             )?;
             assert_eq!(columns as usize, COLUMNS, "a new column must be added to STORED");
 
-            assert_eq!(migrate_with(conn, &all)?, 1);
+            assert_eq!(migrate_with(conn, &all[..=v23])?, 1);
 
             let after: String = conn.query_row(STORED, [], |r| r.get(0))?;
             assert_eq!(after, before);
@@ -1212,16 +1228,21 @@ mod tests {
             )?;
             assert_eq!(columns as usize, COLUMNS);
             conn.execute(SAXO, [])?;
+            assert!(
+                conn.last_insert_rowid() > 50,
+                "the id of a deleted row is not reused after the rebuild"
+            );
             let index: i64 = conn.query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'ix_sidecar_session_member'",
                 [],
                 |r| r.get(0),
             )?;
             assert_eq!(index, 1);
+            migrate_with(conn, &all)?;
             Ok(())
         })
-        .expect("v21");
-        db.verify_schema().expect("schema parity after V21");
+        .expect("v23");
+        db.verify_schema().expect("schema parity after V23");
     }
 
     #[test]
@@ -1420,5 +1441,87 @@ mod tests {
             Ok(())
         })
         .expect("v19");
+    }
+
+    #[test]
+    fn v21_lets_an_amex_session_keep_credentials_and_keeps_the_rows_and_index() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        // Later rebuilds repeat V21's check, so only the versions below it make the old shape.
+        let v21 = all
+            .iter()
+            .position(|m| m.version == "21")
+            .expect("V21 is registered");
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..v21])?, v21);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('CORUM', 1, 's', 'c');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts) VALUES ('BOURSO', 1, 's', 'x');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, last_successful_sync_at) VALUES ('PREMIERE_BRIQUE', 1, 's', '2026-01-02T03:04:05.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('BRICKS', 1, 'b');
+                 INSERT INTO sidecar_session (id, bank, member_id, session_state) VALUES (50, 'SOFIDY', 1, 's');
+                 DELETE FROM sidecar_session WHERE id = 50;",
+            )?;
+            let refused = conn.execute(
+                "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('AMEX', 1, 's', 'c')",
+                [],
+            );
+            assert!(refused.is_err(), "the old CHECK refuses AMEX credentials");
+
+            assert_eq!(migrate_with(conn, &all[..=v21])?, 1);
+
+            let fk_on: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
+            assert_eq!(fk_on, 1);
+            let kept: (String, Option<String>) = conn.query_row(
+                "SELECT (SELECT encrypted_credentials FROM sidecar_session WHERE bank = 'CORUM'), skipped_accounts \
+                 FROM sidecar_session WHERE bank = 'BOURSO'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!(kept, ("c".to_owned(), Some("x".to_owned())));
+            let last_success: Option<String> = conn.query_row(
+                "SELECT last_successful_sync_at FROM sidecar_session WHERE bank = 'PREMIERE_BRIQUE'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(
+                last_success.as_deref(),
+                Some("2026-01-02T03:04:05.000000Z"),
+                "the column V18 added and the bank V17 added survive the rebuild"
+            );
+            let bricks: i64 = conn.query_row(
+                "SELECT count(*) FROM sidecar_session WHERE bank = 'BRICKS'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(bricks, 1, "the bank V19 added survives the rebuild"
+            );
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+
+            conn.execute(
+                "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('AMEX', 1, 's', 'c')",
+                [],
+            )?;
+            assert!(
+                conn.last_insert_rowid() > 50,
+                "the id of a deleted row is not reused after the rebuild"
+            );
+            let other = conn.execute(
+                "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('TRADE_REPUBLIC', 1, 's', 'c')",
+                [],
+            );
+            assert!(other.is_err(), "banks without a stored login are still refused");
+            let index: i64 = conn.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'ix_sidecar_session_member'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(index, 1);
+            migrate_with(conn, &all)?;
+            Ok(())
+        })
+        .expect("v21");
+        db.verify_schema().expect("schema parity after V21");
     }
 }

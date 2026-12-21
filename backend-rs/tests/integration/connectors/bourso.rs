@@ -499,6 +499,31 @@ async fn the_transactions_of_a_cash_account_are_imported_once() {
 }
 
 #[tokio::test]
+async fn the_synced_ledger_is_back_propagated_into_the_curve_after_the_job_commits() {
+    // The app clock starts at 2026-01-15: the day of a movement is drawn at its end-of-day balance.
+    let mut account = checking("100");
+    account["transactions"] = json!([
+        { "externalId": "op-1", "date": "2026-01-13", "description": "CB BOULANGERIE", "amount": n("-10") }
+    ]);
+    let (app, _, _, after, _sidecar) = synced(json!([account])).await;
+    assert_eq!(after["syncStatus"], "SUCCESS");
+
+    let snapshots: Vec<(String, Decimal)> =
+        picsou::db::query_as("SELECT date::text, balance FROM balance_snapshot ORDER BY date")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        snapshots,
+        vec![
+            ("2026-01-13".to_owned(), d("100")),
+            ("2026-01-15".to_owned(), d("100")),
+        ],
+        "Bourso is on the complete-ledger allow-list: the day of the movement is drawn"
+    );
+}
+
+#[tokio::test]
 async fn a_legacy_account_with_the_same_verified_iban_is_taken_over() {
     let sidecar = MockServer::start().await;
     answer(&sidecar, "/accounts", json!([checking("20810.50")])).await;

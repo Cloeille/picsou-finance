@@ -1235,13 +1235,14 @@ pub async fn update_transaction(
     Json(req): Json<TransactionRequest>,
 ) -> AppResult<axum::Json<TransactionResponse>> {
     let preresolved = pre_resolve_isin(&state, id, auth.member_id, Some(tx_id), &req).await?;
+    let kb = state.ledger.knowledge_base(&state.db).await?;
     prefetch_entry_prices(&state, id, auth.member_id, &req, preresolved.as_ref()).await?;
     let mut tx = state.db.begin().await?;
     let response = manual_transactions::update_transaction(
         &mut tx.as_handle(),
         entry_ctx(&state),
-        id,
-        tx_id,
+        &kb,
+        (id, tx_id),
         auth.member_id,
         &req,
         async move |isin: &str| {

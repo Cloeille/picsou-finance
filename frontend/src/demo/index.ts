@@ -949,24 +949,41 @@ handlers.set(key('GET', '/prices'), (config) => {
 })
 
 // Both series end exactly on the live quote, so the chart's last point matches the table.
+// A line without a demo price of its own draws the one its alias follows (#1034), marked; only
+// for a request that names its account and line, as the backend does.
+function demoQuoteOf(ticker: string, params: { accountId?: unknown; line?: unknown } | undefined): { price: number; followed?: string } | null {
+  const own = demoPrices[ticker]
+  if (own != null) return { price: own }
+  const line = params?.line
+  if (params?.accountId == null || typeof line !== 'string' || !line) return null
+  const target = demoPriceAliases.get(line.toUpperCase())
+  const followed = target != null ? demoPrices[target] : undefined
+  return target != null && followed != null ? { price: followed, followed: target } : null
+}
+
 handlers.set(key('GET', '/prices/:ticker/history'), (config, { ticker }) => {
-  const price = demoPrices[ticker]
-  if (price == null) return []
+  const quote = demoQuoteOf(ticker, config.params)
+  if (quote == null) return []
   const days = Math.round((Number(config.params?.months) || 12) * 30.4)
   return Array.from({ length: days + 1 }, (_, i) => {
     const back = days - i
-    return { date: daysFromToday(-back), priceEur: quoteDaysAgo(price, back) }
+    return {
+      date: daysFromToday(-back),
+      priceEur: quoteDaysAgo(quote.price, back),
+      ...(quote.followed ? { followed: quote.followed } : {}),
+    }
   })
 })
 
-handlers.set(key('GET', '/prices/:ticker/intraday'), (_config, { ticker }) => {
-  const price = demoPrices[ticker]
-  if (price == null) return []
+handlers.set(key('GET', '/prices/:ticker/intraday'), (config, { ticker }) => {
+  const quote = demoQuoteOf(ticker, config.params)
+  if (quote == null) return []
   return Array.from({ length: 24 }, (_, i) => {
     const back = 23 - i
     return {
       timestamp: hoursAgo(back),
-      priceEur: quoteHoursAgo(price, back),
+      priceEur: quoteHoursAgo(quote.price, back),
+      ...(quote.followed ? { followed: quote.followed } : {}),
     }
   })
 })
@@ -1989,6 +2006,8 @@ const demoIdleSidecar = {
 }
 handlers.set(key('GET', '/bourse-direct/status'), () => ({ ...demoIdleSidecar, expiresAt: null }))
 handlers.set(key('GET', '/amex/status'), () => demoIdleSidecar)
+handlers.set(key('PUT', '/amex/auto-reconnect'), () => demoIdleSidecar)
+handlers.set(key('DELETE', '/amex/auto-reconnect'), () => demoIdleSidecar)
 handlers.set(key('POST', '/amex/webview/start'), () => ({
   processId: 'demo',
   status: 'WAITING_LOGIN',

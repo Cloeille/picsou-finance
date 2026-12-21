@@ -25,7 +25,7 @@ carry no Authorization header.
    `/initiate` types the identifier and password, `/complete` takes the six-digit code (or no code
    for an app approval, waited for up to 120 s), `/accounts` reads the portfolio. The identifier,
    password and code are never stored; the session is Playwright's storage state plus the
-   platform's sessionStorage, encrypted by the backend in `sidecar_session` (bank `SAXO`, V174).
+   platform's sessionStorage, encrypted by the backend in `sidecar_session` (bank `SAXO`, V176).
 2. **The sign-in signal is the platform's traffic, not its screens**: a successful OpenAPI call
    that carries a bearer, or any successful portfolio (`/port/`) call, under one of the two known
    bases. It gives the base and the Authorization header the data calls repeat.
@@ -93,7 +93,7 @@ the shape Saxo documents.
 
 - `services/saxo-auth` (Chromium), the `saxo` Compose profile in both stacks, `SAXO_AUTH_URL` in
   `sidecars.tsv` (dev port 8021), the Helm value, the admin instance status.
-- V174 (PostgreSQL) and SQLite V21 (table rebuild from the V20 shape) add `SAXO` to the `sidecar_session` CHECKs.
+- V176 (PostgreSQL) and SQLite V23 (table rebuild from the V21 shape) add `SAXO` to the `sidecar_session` CHECKs.
 - `SidecarBank::Saxo`, the `saxo` source in the member sync and MCP broker tools, the Saxo page on the
   Connections list, its Add Account entry and Sync All row.
 

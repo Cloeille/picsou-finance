@@ -5,7 +5,6 @@ import {
   MONEY_AXIS_WIDTH,
   NEGATIVE_AMOUNT_CLASS,
   POSITIVE_AMOUNT_CLASS,
-  formatCurrencyUnmasked,
   makeMoneyFormatter,
   signedAmountClass,
 } from './money'
@@ -159,12 +158,6 @@ describe('tick', () => {
     expect(tick('de-DE', -1_250_000)).toBe('-1,25 Mio. €')
     expect(MONEY_AXIS_WIDTH - TICK_MARGIN - TICK_SIZE - GERMAN_LABEL_PX).toBeGreaterThanOrEqual(4)
     expect(MONEY_AXIS_WIDTH - TICK_MARGIN - TICK_SIZE - GERMAN_MILLION_LABEL_PX).toBeGreaterThanOrEqual(4)
-  })
-})
-
-describe('formatCurrencyUnmasked', () => {
-  it('ignores privacy mode — it is the audited escape hatch, not a default', () => {
-    expect(formatCurrencyUnmasked(1234.5, 'EUR', 'fr-FR')).toContain('234')
   })
 })
 

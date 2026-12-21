@@ -16,15 +16,18 @@ pub struct IbkrConnection {
     pub token: String,
     /// CryptoEncryption ciphertext of the Flex Query id.
     pub query_id: String,
-    /// "CONNECTED" or "ERROR" (the last sync outcome).
+    /// "CONNECTED", "ERROR" or "REAUTH_REQUIRED" (the last sync outcome).
     pub status: String,
     pub last_synced_at: Option<DateTime<Utc>>,
-    /// Bumped on every reconnection: a background import started before it no longer owns the
-    /// connection.
+    /// A reconnect or a token refusal invalidates imports already in flight.
     pub credentials_generation: i32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
+
+pub const STATUS_ERROR: &str = "ERROR";
+/// IBKR refused the token. Reconnecting or a later successful retry clears the prompt.
+pub const STATUS_REAUTH_REQUIRED: &str = "REAUTH_REQUIRED";
 
 const COLUMNS: &str = "id, member_id, token, query_id, status, last_synced_at, \
      credentials_generation, created_at, updated_at";
@@ -135,18 +138,30 @@ pub async fn clear_trades_fetched<'e>(db: impl DbExec<'e>, member_id: i64) -> sq
     Ok(())
 }
 
-/// IbkrStatusWriter.markError: false when the row is gone (deleted mid-sync).
+/// A refusal invalidates older replies even for the same token. Bump the generation in
+/// the status write, so an import that has already locked the row finishes before it,
+/// and an import that has not locked it yet must discard its reply. A failed daily retry
+/// cannot downgrade a recorded refusal to a generic error.
 pub async fn mark_error<'e>(
     db: impl DbExec<'e>,
     id: i64,
+    generation: i32,
+    status: &str,
     now: DateTime<Utc>,
 ) -> sqlx::Result<bool> {
-    let result =
-        db::query("UPDATE ibkr_connection SET status = 'ERROR', updated_at = $2 WHERE id = $1")
-            .bind(id)
-            .bind(now)
-            .execute(db)
-            .await?;
+    let result = db::query(
+        "UPDATE ibkr_connection SET status = $3, updated_at = $4, \
+         credentials_generation = credentials_generation + $5 \
+         WHERE id = $1 AND credentials_generation = $2 \
+         AND (status <> 'REAUTH_REQUIRED' OR $3 = 'REAUTH_REQUIRED')",
+    )
+    .bind(id)
+    .bind(generation)
+    .bind(status)
+    .bind(now)
+    .bind(i32::from(status == STATUS_REAUTH_REQUIRED))
+    .execute(db)
+    .await?;
     Ok(result.rows_affected() > 0)
 }
 

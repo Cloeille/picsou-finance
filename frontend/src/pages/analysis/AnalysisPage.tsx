@@ -48,13 +48,15 @@ export function AnalysisPage() {
   const hasWealth = pyramid.data != null && (
     pyramid.data.totalAssetsEur !== 0 ||
     pyramid.data.safetyNet.valueEur + pyramid.data.safetyNet.dailyCashEur !== 0 ||
-    pyramid.data.tiers.some((tier) => tier.accounts.some((line) => line.valueEur !== 0))
+    pyramid.data.tiers.some((tier) =>
+      tier.accounts.some((line) => line.valueEur !== 0 || (line.grossValueEur ?? 0) !== 0),
+    )
   )
 
   const tabs: AnalysisTab[] = ['pyramid', 'diversification', 'projection', 'simulation']
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-6">
+    <div className="flex min-h-0 flex-1 flex-col space-y-6">
       <PageHeader
         title={t('analysis.title')}
         actions={

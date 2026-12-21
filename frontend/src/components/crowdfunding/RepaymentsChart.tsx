@@ -1,14 +1,13 @@
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts'
+import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from 'recharts'
 import { useTranslation } from 'react-i18next'
 import { ChartContainer, ChartTooltip, type ChartConfig } from '@/components/ui/chart'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { EmptyChartState } from '@/components/shared/EmptyChartState'
 import { MoneyChartTooltip } from '@/components/shared/MoneyChartTooltip'
 import { useMoney } from '@/hooks/use-money'
-import { AXIS_PROPS } from '@/lib/chart-axis'
-import { MONEY_AXIS_WIDTH } from '@/lib/money'
+import { AXIS_PROPS, yAxisWidth } from '@/lib/chart-axis'
 import { capitalizeFirst, localeFromLanguage } from '@/lib/utils'
-import type { RepaymentBar } from './repayment-series'
+import { hasPayment, type RepaymentBar } from './repayment-series'
 
 /**
  * What the loans paid back each month, capital (deep) under gross gains (light), on the same chart
@@ -32,7 +31,7 @@ export function RepaymentsChart({ bars, lastPaidMonth }: {
     gain: { label: t('crowdfunding.history.gain'), color: 'var(--chart-4)' },
   } satisfies ChartConfig
 
-  if (!bars.some(bar => bar.capital !== 0 || bar.gain !== 0)) {
+  if (!bars.some(bar => hasPayment({ capitalEur: bar.capital, gainEur: bar.gain, capitalPartial: bar.capitalPartial, gainPartial: bar.gainPartial }))) {
     // Nothing yet at all, or nothing in this period: then say when the last payment was.
     return (
       <EmptyChartState
@@ -48,11 +47,15 @@ export function RepaymentsChart({ bars, lastPaidMonth }: {
       <BarChart data={bars} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
         <CartesianGrid strokeDasharray="3 3" vertical={false} />
         <XAxis dataKey="month" {...AXIS_PROPS} tickFormatter={(value) => monthLabel(String(value), 'short')} />
-        <YAxis {...AXIS_PROPS} tickFormatter={money.tick} width={MONEY_AXIS_WIDTH} />
+        <YAxis {...AXIS_PROPS} tickFormatter={money.tick} width={yAxisWidth(bars.flatMap(bar => [bar.capital, bar.gain, bar.capital + bar.gain]), money.tick)} />
         <ChartTooltip
           content={
             <MoneyChartTooltip
               config={chartConfig}
+              isUnknown={(name, payload) => {
+                const bar = payload as RepaymentBar
+                return name === 'capital' ? bar.capitalPartial && bar.capital === 0 : name === 'gain' && bar.gainPartial && bar.gain === 0
+              }}
               labelFormatter={(value, payload) => {
                 const bar = payload?.[0]?.payload as RepaymentBar | undefined
                 return (
@@ -61,7 +64,10 @@ export function RepaymentsChart({ bars, lastPaidMonth }: {
                     {bar && (
                       <>
                         {' · '}{t('crowdfunding.history.total')}{' '}
-                        <CurrencyDisplay value={bar.capital + bar.gain} />
+                        {/* A part left out makes the total unknown: never the known parts shown whole. */}
+                        {bar.capitalPartial || bar.gainPartial
+                          ? <>{'\u2014'}{' · '}{t('crowdfunding.history.partial')}</>
+                          : <CurrencyDisplay value={bar.capital + bar.gain} />}
                       </>
                     )}
                   </span>
@@ -70,8 +76,13 @@ export function RepaymentsChart({ bars, lastPaidMonth }: {
             />
           }
         />
-        <Bar dataKey="capital" stackId="repaid" fill="var(--color-capital)" />
-        <Bar dataKey="gain" stackId="repaid" fill="var(--color-gain)" radius={[3, 3, 0, 0]} />
+        {/* A month with a part left unknown is drawn faded: its bar shows the known parts only. */}
+        <Bar dataKey="capital" stackId="repaid" fill="var(--color-capital)">
+          {bars.map(bar => <Cell key={bar.month} fillOpacity={bar.capitalPartial || bar.gainPartial ? 0.45 : 1} />)}
+        </Bar>
+        <Bar dataKey="gain" stackId="repaid" fill="var(--color-gain)" radius={[3, 3, 0, 0]}>
+          {bars.map(bar => <Cell key={bar.month} fillOpacity={bar.capitalPartial || bar.gainPartial ? 0.45 : 1} />)}
+        </Bar>
       </BarChart>
     </ChartContainer>
   )

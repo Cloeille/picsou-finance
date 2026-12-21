@@ -10,8 +10,9 @@ import { TextInput } from '@astryxdesign/core/TextInput'
 import type { ISODateString } from '@astryxdesign/core/utils'
 import { DialogForm } from '@/components/shared/DialogForm'
 import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { editableAmount, localeFromLanguage, parseAmount, toLocalIsoDate } from '@/lib/utils'
-import { formatCurrencyUnmasked } from '@/lib/money'
+import { useMoney } from '@/hooks/use-money'
 import { extractErrorMessage } from '@/lib/errors'
 import type { AccountType, TransactionRequest } from '@/types/api'
 import { INVESTMENT_ACCOUNT_TYPES } from '@/lib/constants'
@@ -68,6 +69,7 @@ interface TransactionFormProps {
 function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoading, initialValues }: TransactionFormProps) {
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
+  const money = useMoney()
   const isInvestmentTx = initialValues?.txType === 'BUY' || initialValues?.txType === 'SELL'
   // A line that is not a trade (deposit, withdrawal, dividend, fee) keeps the cash form when
   // edited on an investment account: the buy/sell form would save it as a trade.
@@ -91,9 +93,15 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
     setFieldErrors(prev => (prev[field] ? { ...prev, [field]: undefined } : prev))
 
   // Cash fields
-  const [txDirection, setTxDirection] = useState<'deposit' | 'withdrawal'>(() =>
+  const initialDirection: 'deposit' | 'withdrawal' =
     !isInvestmentTx && initialValues?.amount != null && Number(initialValues.amount) < 0 ? 'withdrawal' : 'deposit'
-  )
+  const [txDirection, setTxDirection] = useState(initialDirection)
+  // A cash line typed otherwise (interest, dividend, fee) keeps its type while its direction does:
+  // saved as a plain deposit, transfer pairing could take it again (#1309).
+  const keptCashType = !isInvestmentTx && initialValues?.txType != null
+    && initialValues.txType !== 'DEPOSIT' && initialValues.txType !== 'WITHDRAWAL'
+    ? initialValues.txType
+    : null
   const [cashAmount, setCashAmount] = useState(() =>
     !isInvestmentTx && initialValues?.amount != null ? editableAmount(Math.abs(Number(initialValues.amount)), locale) : ''
   )
@@ -209,7 +217,9 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
         date,
         description: description.trim(),
         amount,
-        txType: txDirection === 'deposit' ? 'DEPOSIT' : 'WITHDRAWAL',
+        txType: keptCashType && txDirection === initialDirection
+          ? keptCashType
+          : txDirection === 'deposit' ? 'DEPOSIT' : 'WITHDRAWAL',
         categoryId: categoryId !== '' ? categoryId : undefined,
       }
     }
@@ -305,7 +315,7 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
             </>
           )}
           <div className="grid gap-4 sm:grid-cols-2">
-            <NumericField
+            <PrivateAmountField
               label={quantityLabel}
               value={quantity}
               onChange={value => { setQuantity(value); clearError('quantity') }}
@@ -318,18 +328,18 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
               status={errorStatus(fieldErrors.price)}
             />
           </div>
-          <NumericField
+          <PrivateAmountField
             label={t('accounts.fees')}
             value={fees}
             onChange={value => { setFees(value); clearError('fees') }}
             isOptional
             status={errorStatus(fieldErrors.fees)}
           />
-          {/* Shown once both factors are typed. Deliberately unmasked in privacy mode: both
-              operands are already on screen, so masking the product would protect nothing. */}
+          {/* Shown once both factors are typed, and masked with the amounts: the quantity of an
+              edited trade is masked, and quantity times a public price would give it back. */}
           {total != null && Number.isFinite(total) && (
             <Text color="secondary" hasTabularNumbers>
-              {t('common.labelColon', { label: t('accounts.total') })} {formatCurrencyUnmasked(total, 'EUR', locale)}
+              {t('common.labelColon', { label: t('accounts.total') })} {money.amount(total, 'EUR')}
             </Text>
           )}
         </>
@@ -342,7 +352,7 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
             autoComplete="off"
             status={errorStatus(fieldErrors.description)}
           />
-          <NumericField
+          <PrivateAmountField
             label={t('accounts.amount')}
             value={cashAmount}
             onChange={value => { setCashAmount(value); clearError('amount') }}

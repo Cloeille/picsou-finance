@@ -25,7 +25,7 @@ legacy content match. A match consumes one stored occurrence. A complete row
 without an id still takes its slot in the synthetic sequence when the currency
 filter skips it, keeping previously stored keys stable.
 
-Since 1.1.0 the sync also ingests **transactions**, not just balances. After upserting balances, `SyncService` calls `BankConnectorPort.fetchTransactions(sessionId, externalAccountId, from)` for each Enable Banking account (`GET /accounts/{id}/transactions`, mapping creditor/debtor → `counterparty`, remittance → `description`). Transactions are deduplicated by `(account, externalId)` plus content, then by the same id, date and amount when one description extends the other, as Boursorama re-sends a movement with its reference suffix added or removed (#1096); the rest overlaps by content (date, amount, description), one for one, and asymmetrically: an incoming row without a usable id may match any stored row still unclaimed, while an incoming row with a stable id only matches a stored row without one. A positional reference, one that only says where the entry sits in the bank's answer, counts as no id (`bank_import::is_positional_reference`): La Banque Postale numbers each day's entries in the order of the current answer (`2026-11-30.1`), Caixa Geral sends `9__15` then `13__15` (#442), so the same movement comes back under another reference on the next sync. Banks with stable references are not affected: a new movement identical to a stored one with another stable id is always imported. Rows are persisted with `isManual=false`, then categorized by `CategorizationService.apply`. Ingestion is incremental on `lastSyncedAt`; the first attach pulls the maximum available window (≈90 days). This feeds the entire Budget module — see [budget.md](./budget.md).
+Since 1.1.0 the sync also ingests **transactions**, not just balances. After upserting balances, `SyncService` calls `BankConnectorPort.fetchTransactions(sessionId, externalAccountId, from)` for each Enable Banking account (`GET /accounts/{id}/transactions`, mapping creditor/debtor → `counterparty`, remittance → `description`). Transactions are deduplicated by `(account, externalId)` plus content, then by the same id, date and amount when one description extends the other, as Boursorama re-sends a movement with its reference suffix added or removed (#1096); the rest overlaps by content (date, amount, description), one for one, and asymmetrically: an incoming row without a usable id may match any stored row still unclaimed, while an incoming row with a stable id only matches a stored row without one. A positional reference, one that only says where the entry sits in the bank's answer, counts as no id (`bank_import::is_positional_reference`): La Banque Postale numbers each day's entries in the order of the current answer (`2026-11-30.1`), Caixa Geral sends `9__15` then `13__15` (#442), so the same movement comes back under another reference on the next sync. Banks with stable references are not affected: a new movement identical to a stored one with another stable id is always imported. New rows pass through `categorize::auto_categorize` before insertion with `isManual=false`. Enable Banking and SimpleFIN load the member’s rules and merchant data once per sync transaction. The creditor on a debit or debtor on a credit supplies the exact counterparty even when remittance text is present. Resync preserves manual choices. When a deferred card statement arrives, a matching settlement can replace a reproducible automatic category with an internal transfer so the purchases count once. Ingestion is incremental on `lastSyncedAt`; the first attach pulls the maximum available window (≈90 days). This feeds the entire Budget module — see [budget.md](./budget.md).
 
 `BankTransactionImportService` also stores SimpleFIN's transactions, which arrive with the
 balances (`importProvided`); see [simplefin-sync.md](./simplefin-sync.md). For both providers it
@@ -73,7 +73,9 @@ Picsou now handles this with a two-pronged strategy:
    and converting the snapshot. This repairs legacy accounts found by uid whose currency
    was misparsed before IBANs were imported. Their original rows remain separate on later
    syncs, and the current day's snapshot is corrected using the reconciled currency.
-   Historical snapshots remain unchanged because the provider supplies only the current balance.
+   The provider supplies only the current balance, so this step writes no history itself; the days
+   before the sync are rebuilt from the synced ledger afterwards for the sources on the
+   allow-list (see [Balance-history reconstruction by source](#balance-history-reconstruction-by-source)).
    Revolut discovery, persistence, and IBAN-based deletion checks use the same currency-aware
    identity when matching accounts previously imported by Enable Banking.
    - New column: `account.iban VARCHAR(34)`, added by `V46__account_iban.sql`.
@@ -279,6 +281,10 @@ Live bank behavior remains unverified.
 
 ### Country selection
 
+The Enable Banking picker ignores case and accents. For example, `credit agricole`
+finds regional entries spelled `Crédit Agricole`. The first 30 distinct results keep
+their original names and IDs. Logo and consent lookups still use the catalog spelling.
+
 Bank search is not restricted to France — `GET /api/sync/institutions?query=...&country=CC` accepts any ISO 3166-1 alpha-2 code, and `GET /api/sync/countries` lists what the active provider actually supports. It has its **own** rate-limit bucket, separate from `POST /api/sync/initiate`'s (`SyncController.checkSyncRateLimit` keys buckets by `ip + endpoint name`) — sharing one bucket would let a passive, auto-fetched read (the picker populating on every "Add Account" open) exhaust the budget meant for an explicit user action like connecting a bank. The frontend's `BankCountrySelect` (`frontend/src/components/shared/BankCountrySelect.tsx`) populates its options live from that endpoint rather than a hardcoded list, so it never drifts from real coverage; it snaps back to the first available option if the current selection isn't in the loaded list (e.g. a provider without France coverage), and a visible error — while staying functional on the France-only fallback — is shown whenever it's genuinely stuck there (in bank search, `InstitutionSearch` passes `silentFallback` to the select and renders that error full-width below the search row, since the narrow select column wrapped it): the request failed, *or* it succeeded but came back empty (both cases are indistinguishable from "no other countries exist" without an explicit message). That error is intentionally **not** shown just because a background refetch failed while good data from a prior fetch is still being rendered — the message would then be false ("showing France only" while the full list is on screen). `BankConnectorPort.DEFAULT_COUNTRY` ("FR") is the single named fallback used by the controller's `@RequestParam defaultValue` and by every caller that needs a concrete country — previously this was scattered across independent `"FR"` string literals, one of which could silently mis-resolve a bank with a blank country field.
 
 `BankConnectorPort.parseInstitutionId()` is the shared, provider-agnostic parser used by `SyncService.parseCountry` (which backs logo backfill). It reads the **country as the second segment** of the id, which is the position it occupies in both the current `name::country::psuType` form and the legacy `name::country` one (see [PSU types](#psu-types-retail-vs-business-banks)) — reading the *last* segment instead would silently return `"business"` as the country for every three-segment id. It returns a blank name/country (rather than throwing) for a `null` input. Callers decide their own fallback for a blank/absent country: `parseCountry` returns `null`, so an unknown-country logo lookup searches unfiltered across all countries rather than narrowing to France and possibly missing the real institution, while `EnableBankingBankConnector.initiateConnection` needs a concrete value to send upstream and therefore uses its own PSU-aware `parseInstitutionId`, which falls back to `DEFAULT_COUNTRY`. `SyncController.InitiateRequest`'s fields are `@NotBlank`-validated (422 on a missing `institutionId`/`institutionName`), so the parser's null-safety is defense in depth, not the primary guard.
@@ -377,6 +383,15 @@ session needs a new login and is skipped by the batch. A temporary outage leaves
 a live session available for retry. If the first status check fails for an
 existing account, Retry reads the status again without submitting credentials
 or starting an import. This UI does not schedule imports or replay credentials.
+
+Linxea, Sofidy and Euro-Information keep the original login deadline while
+checking a code or approval. If that deadline passes before a retry can be
+saved, the same request returns `AUTH_ATTEMPT_EXPIRED` (410). A full store
+still reports the connector's temporary error (503).
+
+Linxea checks the page count and item count across the entire portfolio read.
+If either changes, the import fails with `PORTFOLIO_INCOMPLETE` so a partial
+list cannot replace the last complete one.
 
 #### Last successful import
 
@@ -707,6 +722,47 @@ Known gaps (#664 follow-ups):
   sharing `(iban, currency)` and break the current account's own uid-rotation fallback. An IBAN
   stored before the card was recognised is cleared on its next sync. A rotated card uid therefore
   creates a second card. This predates #664 (the rows were `CHECKING` without an IBAN too).
+
+### Balance-history reconstruction by source
+
+After a sync commits, past balance snapshots are rebuilt from the synced ledger (see
+[fortuneo.md](./fortuneo.md) for the securities replay). Participation is an **affirmative
+allow-list**, not a default: a feed that silently drops rows would offset every earlier day,
+and since `ON CONFLICT DO NOTHING` keeps written rows for good, only feeds proven complete
+over their window are reconstructed. The lists live in `ledger/providers.rs`
+(`COMPLETE_LEDGER_PREFIXES`, `COMPLETE_LEDGER_PROVIDERS`), each entry with the doc line that
+proves it:
+
+- **Enable Banking** (identified by the requisition id, never by the institution name in
+  `provider`): bank-sync.md:28 — the first attach pulls the maximum available window (≈90 days)
+  of booked rows, so the walk-back from today's balance is exact within that window. The first
+  connection (callback, replayed callback, manual retry) and the scheduled cycle all reconstruct it
+  the same way; days before the window are never invented. Covered by the once-per-cycle member
+  sweep (`member_sync::after_import`).
+- **Revolut**: revolut-sidecar.md:96 — the bounded 90-day window is fetched for every real
+  pocket; non-EUR pockets import no transactions at all, so their ledger is empty and nothing
+  is drawn for them. Covered by the member-wide sweep, and right after a first import is
+  confirmed.
+- **BoursoBank** (`bourso_` prefix, per-job sweep): bourso-bank.md:34,59-60 — 90 days of
+  transactions per account from its own `/mouvements` page; aggregated third-party accounts are
+  excluded entirely, so they have no account row and no ledger to walk.
+- **Fortuneo**: its own post-commit pass (`ft_` prefix), scoped to accounts whose ledger was
+  reconciled in full.
+- **IBKR**: excluded from the shared sweep; its guarded trade-history importer
+  (`fetched_through`, holdings revision) is the only writer of its history, with the cash it
+  reports day by day.
+
+Every other source (Trade Republic, whose ledger is "deliberately partial",
+trade-republic.md:159; Wise, SimpleFIN, Finary, Louve, the exchanges and wallets; and the
+sidecar banks not yet listed above) stays out of the sweeps until its doc proves a complete
+window — adding one is a one-line entry plus its proving doc line.
+
+Safety guards: backfill inserts never overwrite a stored snapshot, on the cash and the securities
+path alike (`ON CONFLICT DO NOTHING` — a same-day sync upsert can still update that day's stored
+row, only the backfill is fill-only). Two further checks exist on the **cash path only**
+(`reconstruct.rs::cash`): derived days that already have a stored snapshot are reconciled against
+it within 0.01 EUR (a mismatch skips the whole account), and the opening balance is checked
+against the last snapshot before the first movement. The securities replay has neither check.
 
 ### Key files
 

@@ -43,7 +43,7 @@ V{n}__description.sql
      The `every_migration_has_a_unique_version` test fails on a duplicate version.
 2. **Write the SQL in both files:**
    - PostgreSQL (`backend-rs/migrations/V{next}__<name>.sql`): plain SQL, explicit constraints,
-     indexes and foreign keys, `CREATE TYPE ... AS ENUM (...)` at the top for new enums, and
+     indexes and foreign keys, `VARCHAR` plus `CHECK (col IN (...))` for new enums (no new `CREATE TYPE`), and
      `IF NOT EXISTS` / `IF EXISTS` where practical so an unmerged migration stays replayable if
      renumbered.
    - SQLite (`backend-rs/src/db/sqlite/migrations/V{sqlite_next}__<name>.sql`): store `NUMERIC`
@@ -58,15 +58,13 @@ V{n}__description.sql
    applied migrations.
 4. Run `make test-backend` (both engines).
 
-**Never rename or renumber a migration that is on `main`, or that any deployed database may have
-applied**, even to fix a version collision. Flyway resolves applied rows by version: the old row stops matching any file
-and the renamed file runs a second time. When it happened anyway (commit 2839c94 moved 1.1.0's
-V80, V81 and V86–V88 to V93–V99), the repair is a startup step that rewrites those history rows
-before validation, matching old version, description and checksum together. Merging main into
-1.1.0 did it again to the 1.0.x releases' V38 and V54–V64 (#265), and also edited comments in
-applied files: a comment change alters the checksum just like a SQL change. See
-the legacy renumbering in `backend-rs/src/db/flyway.rs` and
-[the upgrade note](../features/docker-deployment.md#upgrading-a-110-install-that-applied-the-old-v80v88-numbering).
+**Never edit, rename or renumber a migration that is on `main`, or that any deployed database may
+have applied**, not even a comment or to fix a version collision. Flyway matches applied rows by
+version and checksum: the old row stops matching and the file runs a second time. CI refuses it
+(`.github/scripts/pr_rules.py`). For the one time it happened (1.1.0's V80 to V88), the repair
+is in `backend-rs/src/db/flyway.rs` and
+[the upgrade note](../features/docker-deployment.md#upgrading-a-110-install-that-applied-the-old-v80v88-numbering)
+tells operators what to do.
 
 ## Rows and queries
 
@@ -135,10 +133,3 @@ Reads outside a transaction use the WAL reader pool and are not affected.
 
 Response types carry `#[serde_with::skip_serializing_none]` (a `null` field is omitted) and
 `#[serde(rename_all = "camelCase")]`. Dates and timestamps are ISO-8601 strings.
-
-## Don'ts
-
-- **Never change the schema outside a migration.**
-- **Never use `f32` or `f64` for monetary values** — always `Decimal` / `NUMERIC(20, 8)`.
-- **Never skip `ON DELETE CASCADE`** on child table FKs unless orphan rows are intentional.
-- **Never use unnamed constraints** — always `CONSTRAINT uk_{table}_{columns}` / `idx_{table}_{columns}`.

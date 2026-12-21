@@ -61,6 +61,8 @@ ACCOUNTS_SECONDS = 90
 # A read /accounts can do without (interstitials, families only listed): at most this long, so the reads that
 # carry the balances keep their time.
 OPTIONAL_READ_SECONDS = 10
+# PLACEMENTS carries balances but is read tolerantly: capped so a hung answer leaves the interstitials their time.
+PLACEMENTS_READ_SECONDS = 20
 # Kept after the last SécuriPass poll for the steps that open the session.
 POLL_RESERVE_SECONDS = 20
 
@@ -701,11 +703,13 @@ async def _ec_get(client: httpx.AsyncClient, stage: str, path: str, until: float
     return resp
 
 
-async def _optional_get(client: httpx.AsyncClient, stage: str, path: str, until: float) -> httpx.Response | None:
+async def _optional_get(client: httpx.AsyncClient, stage: str, path: str, until: float,
+                        limit: float | None = None) -> httpx.Response | None:
     """A read whose failure only loses what it adds: another status than 200, a transport error or its own
-    time limit gives None, logged by type. Cookies it sets that could not be sent back are dropped, whatever the
-    answer; the others are kept, even on an error, so the reads after it never send a stale token."""
-    seconds = min(OPTIONAL_READ_SECONDS, until - time.monotonic() - 1)
+    time limit (`limit`, OPTIONAL_READ_SECONDS by default) gives None, logged by type. Cookies it sets that could
+    not be sent back are dropped, whatever the answer; the others are kept, even on an error, so the reads after it
+    never send a stale token."""
+    seconds = min(OPTIONAL_READ_SECONDS if limit is None else limit, until - time.monotonic() - 1)
     if seconds <= 0:
         log.warning("Crédit Agricole %s skipped: no time left", stage)
         return None
@@ -751,43 +755,50 @@ async def read_accounts(session_state: str) -> dict:
             raise fail(401, "SESSION_EXPIRED", "security_user_anonymous")
 
         families: dict[str, list[dict]] = {}
-        # Only a family that listed every account lets the backend close its missing ones.
-        listed: set[str] = set()
+        # How each family answered: only a family that listed every account lets the backend close its missing ones.
+        answers: dict[str, str] = {}
 
-        async def read_family(family: str, required: bool) -> None:
+        async def read_family(family: str, required: bool, limit: float | None = None) -> None:
             path = f"synthesis/contract/data?code_grande_famille={family}"
             resp = await (_ec_get(client, "synthesis", path, until) if required
-                          else _optional_get(client, f"family {family}", path, until))
+                          else _optional_get(client, f"family {family}", path, until, limit))
+            answers[family] = accounts.UNREADABLE
             if resp is None:
                 return
             try:
                 if resp.status_code != 200:
                     raise accounts.FormatError("synthesis_status")
                 families[family] = accounts.family_items(family, resp.content)
-                if accounts.family_listed(family, resp.content):
-                    listed.add(family)
+                answers[family] = accounts.LISTED if accounts.family_listed(family, resp.content) else accounts.EMPTY
             except accounts.FormatError as exc:
                 if required:
                     raise fail(502, "UPSTREAM_FORMAT_CHANGED", f"synthesis_{exc.field}",
                                step=family, http_status=resp.status_code) from None
-                # A family read only to list its products: the balances are never lost for it.
+                # Read tolerantly: the other balances are never lost for it.
                 log.warning("Crédit Agricole family %s unreadable (%s, status=%s)", family, exc.field, resp.status_code)
 
         # The balances first: the optional reads (the interstitials, then the families only listed) get what is
-        # left, so a slow one never costs them.
-        for family in accounts.IMPORTED_FAMILIES:
+        # left, so a slow one never costs them. PLACEMENTS carries balances too, read tolerantly and capped at
+        # PLACEMENTS_READ_SECONDS: a hung answer only leaves its family incomplete and, unless the reads before it
+        # were slow too, leaves the interstitials their time.
+        for family in accounts.REQUIRED_FAMILIES:
             await read_family(family, required=True)
+        await read_family("PLACEMENTS", required=False, limit=PLACEMENTS_READ_SECONDS)
         # Read only: the interstitials are the member's to finish (never POST */done).
         resp = await _optional_get(client, "interstitials", "interstitials/post_authentication_journey_sequence", until)
         action = accounts.action_required(parse_json(resp.content) if resp is not None else None)
         for family in accounts.LISTED_FAMILIES:
             await read_family(family, required=False)
         found, unsupported = accounts.rows(families)
-        complete_families = accounts.complete_families(listed, unsupported)
+        complete_families = accounts.complete_families(answers, unsupported)
         listing_complete = len(complete_families) == len(accounts.IMPORTED_FAMILIES)
         if not listing_complete:
-            log.warning("Crédit Agricole account listing incomplete (complete: %s), no other account may be closed",
-                        ",".join(complete_families) or "-")
+            # Most members hold no placement, and an empty family answers an empty body: not worth a warning.
+            no_placements = (answers.get("PLACEMENTS") == accounts.EMPTY
+                             and set(accounts.IMPORTED_FAMILIES) - set(complete_families) == {"PLACEMENTS"})
+            (log.info if no_placements else log.warning)(
+                "Crédit Agricole account listing incomplete (complete: %s), no other account may be closed",
+                ",".join(complete_families) or "-")
         log.info("Crédit Agricole synthesis read: %d accounts, %d unsupported, actionRequired=%s",
                  len(found), len(unsupported), action or "-")
         return {

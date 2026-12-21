@@ -73,7 +73,7 @@ function mockStatusEndpoints(exchanges: unknown[] = [], sidecars?: Map<string, u
       case '/degiro/status':
         return Promise.resolve({ data: { isActive: false, status: null, lastSyncedAt: null } })
       case '/ibkr/status':
-        return Promise.resolve({ data: { connected: false, connectionId: null, status: null, lastSyncedAt: null, maskedToken: null } })
+        return Promise.resolve({ data: ibkrStatus })
       case '/simplefin/status':
         return Promise.resolve({ data: simplefinStatus })
       case '/yomoni/status':
@@ -118,6 +118,7 @@ let amundiStatus: Record<string, unknown>
 let simplefinStatus: Record<string, unknown>
 let yomoniStatus: Record<string, unknown>
 let wiseStatus: Record<string, unknown>
+let ibkrStatus: Record<string, unknown>
 let accountsFixture: unknown[]
 let revolutStatus: Record<string, unknown>
 let revolutProgress: Record<string, unknown>
@@ -237,6 +238,7 @@ function resetFixtures() {
   simplefinStatus = SIMPLEFIN_DISCONNECTED
   yomoniStatus = { connected: false, status: null, lastSyncedAt: null }
   wiseStatus = SIMPLEFIN_DISCONNECTED
+  ibkrStatus = SIMPLEFIN_DISCONNECTED
   amexStatus = AMUNDI_INACTIVE
   caisseEpargneStatus = { ...AMUNDI_INACTIVE, unsupported: [], unsupportedCount: 0 }
   banquePopulaireStatus = { ...AMUNDI_INACTIVE, unsupported: [], unsupportedCount: 0 }
@@ -507,6 +509,18 @@ describe('SyncAllModal session providers', () => {
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=wise'))
     expect(apiPost).not.toHaveBeenCalledWith('/wise/sync')
+  })
+
+  it('sends an Interactive Brokers row whose Flex token expired to its tab and says to reconnect', async () => {
+    ibkrStatus = { ...SIMPLEFIN_DISCONNECTED, connected: true, connectionId: 1, status: 'REAUTH_REQUIRED' }
+    renderModal()
+
+    const row = (await screen.findByText('Interactive Brokers')).closest('li') as HTMLElement
+    expect(within(row).getByText('sync.failure.reconnect')).toBeInTheDocument()
+    fireEvent.click(within(row).getByRole('button'))
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=ibkr'))
+    expect(apiPost).not.toHaveBeenCalledWith('/ibkr/sync')
   })
 
   it('spins a row while its server-side sync job is queued or running', async () => {

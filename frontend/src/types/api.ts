@@ -418,6 +418,8 @@ export interface Account {
   isInsurerContract?: boolean
   /** True when the member can switch this synced Enable Banking cash-ledger account to manual (#560). */
   canTakeOver?: boolean
+  /** The bank connection determines the provider. Omitted when editable. */
+  providerLocked?: boolean
 }
 
 /**
@@ -1687,7 +1689,12 @@ export type AmundiAuthInitResponse = SidecarAuthInitResponse<'APP_PUSH' | 'SMS'>
 
 // --- American Express ---
 
-export type AmexSessionStatus = SidecarSessionStatusOf<AmexErrorCode>
+/**
+ * `autoReconnect` is present only where the remote browser exists (server/Docker, never the
+ * desktop app): `true` once the member stored credentials so an expired session logs in again.
+ * The login and password are never returned.
+ */
+export type AmexSessionStatus = SidecarSessionStatusOf<AmexErrorCode, { autoReconnect?: boolean }>
 
 export type AmexErrorCode =
   | 'INVALID_CREDENTIALS'
@@ -1900,7 +1907,7 @@ export interface Transaction {
   nativeCurrency: string
   isManual: boolean
   /** Omitted from the JSON for a plain cash movement (`non_null`). */
-  txType?: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | null
+  txType?: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | 'INTEREST' | null
   ticker: string | null
   name: string | null
   quantity: number | null
@@ -1927,7 +1934,7 @@ export interface TransactionRequest {
   date: string          // ISO date "YYYY-MM-DD"
   description: string
   amount: number        // signed: positive=deposit, negative=withdrawal
-  txType: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | null
+  txType: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | 'INTEREST' | null
   ticker?: string
   name?: string
   quantity?: number
@@ -2033,7 +2040,7 @@ export interface UncategorizedTransaction {
   nativeCurrency: string
   createdAt: string
   isManual: boolean
-  txType: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | null
+  txType: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | 'INTEREST' | null
   ticker: string | null
   quantity: number | null
   pricePerUnit: number | null
@@ -2516,8 +2523,14 @@ export interface UpcomingCrowdfundingInstalment extends CrowdfundingInstalment {
 export interface LoanRepaymentMonth {
   /** `YYYY-MM`; only the months with a payment are listed. */
   month: string
+  /** The capital paid back that month: the known parts only when `capitalPartial`. */
   capitalEur: number
+  /** The gross gains of the month: the known parts only when `gainPartial`. */
   gainEur: number
+  /** A paid line of the month gave no capital (sent by the API; absent reads as known). */
+  capitalPartial?: boolean
+  /** A paid line of the month gave no interest, bonus nor penalty (`interestEur` unknown). */
+  gainPartial?: boolean
 }
 
 // --- Realized P&L (closed positions) ---
@@ -2558,6 +2571,7 @@ export interface TierAccount {
   name: string
   color: string
   valueEur: number
+  grossValueEur?: number
 }
 
 /** Only the four investment tiers appear; the cushion is measured in euros, not as a share. */

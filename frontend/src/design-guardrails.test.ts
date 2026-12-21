@@ -90,11 +90,10 @@ function jsxClassNames(source: string, tags: readonly string[]): Array<{ index: 
 
 /**
  * Blocking UI & copy guardrails enforced in CI (`make test-frontend`).
- * Every rule below mirrors CONTRIBUTING.md ("UI, Design & Copy Standards") and DESIGN.md
- * so pull requests cannot silently regress typography, native OS widgets, modal layouts,
- * z-index stacking, color restraint, or French copy standards.
+ * Every rule below mirrors DESIGN.md, so pull requests cannot silently regress typography, native
+ * OS widgets, modal layouts, z-index stacking, color restraint, or French copy standards.
  */
-describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () => {
+describe('UI & design system guardrails (see DESIGN.md)', () => {
   it('bundles exactly Libre Franklin for headings and figures and Hubot Sans for text with no remote fonts', () => {
     const fontsourceImports = [...indexCss.matchAll(/@import\s+["'](@fontsource[^"']+)["']/g)]
       .map((m) => m[1])
@@ -218,7 +217,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Raw <select> renders OS-native popups. Use @/components/ui/select or @/components/shared/NativeSelect instead (see CONTRIBUTING.md).',
+      'Raw <select> renders OS-native popups. Use @/components/ui/select or @/components/shared/NativeSelect instead (see DESIGN.md).',
     ).toEqual([])
   })
 
@@ -234,7 +233,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Do not use native <details>/<summary> or raw Unicode triangles. Build collapsible sections with a button and Phosphor CaretDown (see CONTRIBUTING.md).',
+      'Do not use native <details>/<summary> or raw Unicode triangles. Build collapsible sections with a button and Phosphor CaretDown (see DESIGN.md).',
     ).toEqual([])
   })
 
@@ -251,7 +250,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Yellow/amber/orange/violet/purple UI chrome is forbidden in Picsou. Use neutral muted surfaces, Emerald primary, or destructive red (see DESIGN.md & CONTRIBUTING.md).',
+      'Yellow/amber/orange/violet/purple UI chrome is forbidden in Picsou. Use neutral muted surfaces, Emerald primary, or destructive red (see DESIGN.md).',
     ).toEqual([])
   })
 
@@ -365,7 +364,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Blue/indigo/sky/cyan UI chrome is forbidden in Picsou. Use Emerald (primary) or neutral surfaces (see DESIGN.md & CONTRIBUTING.md).',
+      'Blue/indigo/sky/cyan UI chrome is forbidden in Picsou. Use Emerald (primary) or neutral surfaces (see DESIGN.md).',
     ).toEqual([])
 
     const nonSliceCss = indexCss
@@ -421,7 +420,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Do not use bare variant="link" buttons. Use variant="outline" or variant="ghost" buttons instead (see CONTRIBUTING.md).',
+      'Do not use bare variant="link" buttons. Use variant="outline" or variant="ghost" buttons instead (see DESIGN.md).',
     ).toEqual([])
   })
 
@@ -457,7 +456,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Do not render floating min-h-[calc(100vh-14rem)] empty states. Wrap EmptyState in <Card><CardContent><EmptyState className="py-8" ... /></CardContent></Card> (see CONTRIBUTING.md).',
+      'Do not render floating min-h-[calc(100vh-14rem)] empty states. Wrap EmptyState in <Card><CardContent><EmptyState className="py-8" ... /></CardContent></Card> (see DESIGN.md).',
     ).toEqual([])
   })
 
