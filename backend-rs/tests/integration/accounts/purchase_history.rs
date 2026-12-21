@@ -616,3 +616,84 @@ async fn a_loan_that_outgrows_a_balance_is_saved_without_a_past() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.text());
     assert_eq!(sources(&app, loan).await.len(), 1);
 }
+
+#[tokio::test]
+async fn the_daily_job_carries_back_only_what_was_saved_before_this_existed() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let house = create(&admin, "Chalet", "REAL_ESTATE", 275000).await;
+    let loan = create(&admin, "Prêt", "LOAN", 1000).await;
+    let redrawn = create(&admin, "Studio", "REAL_ESTATE", 90000).await;
+    put_property(&admin, house, 240000, Some("2017-09-18")).await;
+    put_debt(&admin, loan, "2024-01-15", "2025-01-15").await;
+    put_property(&admin, redrawn, 80000, Some("2020-01-01")).await;
+    exec(
+        &app,
+        &format!(
+            "DELETE FROM balance_snapshot WHERE carried_back = TRUE AND account_id IN ({house}, {loan}); \
+             UPDATE balance_snapshot SET balance = 79000 WHERE carried_back = TRUE AND account_id = {redrawn}"
+        ),
+    )
+    .await;
+
+    picsou::jobs::scheduler::daily_snapshots(&app.state)
+        .await
+        .unwrap();
+    assert_eq!(
+        history(&admin, house).await[0],
+        point("2017-09-18", "240000")
+    );
+    assert_eq!(sources(&app, loan).await.len(), 14);
+    assert_eq!(
+        history(&admin, redrawn).await[0],
+        point("2020-01-01", "79000"),
+        "one already carried back waits for its next save"
+    );
+}
+
+#[tokio::test]
+async fn the_daily_job_leaves_a_loan_until_the_property_it_finances_has_a_purchase() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let house = create(&admin, "Chalet", "REAL_ESTATE", 275000).await;
+    let loan = create(&admin, "Prêt", "LOAN", 1000).await;
+    let r = admin
+        .put(&format!("/api/accounts/{loan}/debt"))
+        .json(&json!({"linkedAccountId": house, "borrowedAmount": 12000, "interestRate": 0, "startDate": "2024-01-15", "endDate": "2025-01-15"}))
+        .send()
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text());
+    // As it stood before this existed.
+    exec(
+        &app,
+        &format!("DELETE FROM balance_snapshot WHERE carried_back = TRUE AND account_id = {loan}"),
+    )
+    .await;
+    let daily = || picsou::jobs::scheduler::daily_snapshots(&app.state);
+
+    daily().await.unwrap();
+    assert_eq!(sources(&app, loan).await.len(), 1, "no metadata at all");
+    put_property(&admin, house, 240000, None).await;
+    daily().await.unwrap();
+    assert_eq!(sources(&app, loan).await.len(), 1, "no purchase date");
+    put_property(&admin, house, 0, Some("2024-01-15")).await;
+    daily().await.unwrap();
+    assert_eq!(sources(&app, loan).await.len(), 1, "no price");
+
+    // Dated without the form, which would draw the loan itself.
+    exec(
+        &app,
+        &format!(
+            "UPDATE real_estate_metadata SET purchase_price = 240000, purchase_date = '2024-01-15' \
+             WHERE account_id = {house}"
+        ),
+    )
+    .await;
+    app.clock.advance(std::time::Duration::from_secs(86400));
+    daily().await.unwrap();
+    let admin = app.login_admin().await;
+    assert_eq!(
+        history(&admin, loan).await[0],
+        point("2024-01-15", "-12000")
+    );
+}

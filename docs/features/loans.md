@@ -72,6 +72,9 @@ insurer's last statement does, so a purchase older than the window still counts 
   replaces every DERIVED row) and after a Finary import rebuilds a mapped loan. The result does not
   depend on whether the terms or the transactions came first, and a deleted transaction gives its
   days back to the schedule.
+- **Accounts saved before this existed.** The daily job carries back each property and loan that has
+  no carried-back point (`purchase_history::fill_missing`), and leaves the others to the redraws
+  above, so a foreign currency's past is not converted again every day.
 - **Never anyone else's row.** The points are marked `balance_snapshot.carried_back` (V176/V23);
   only marked DERIVED rows are ever deleted. A day a sync writes in place (`snapshots::upsert`)
   loses the mark and is kept; a statement typed over a carried-back day stays MANUAL. The account

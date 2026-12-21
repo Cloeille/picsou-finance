@@ -18,9 +18,9 @@ use rust_decimal::Decimal;
 use super::accounts;
 use super::decimal::{HALF_UP, set_scale};
 use super::model::{Account, AccountType, Debt, SnapshotSource};
-use super::prices::PriceRead;
+use super::prices::{PriceNeeds, PriceRead};
 use super::{liabilities, loans, manual_ledger};
-use crate::db::{DbExec, DbHandle};
+use crate::db::{AsDbHandle, Db, DbExec, DbHandle};
 
 /// `balance_snapshot.balance` is a NUMERIC(20, 8).
 const BALANCE_LIMIT: Decimal = Decimal::from_parts(0xD4A5_1000, 0xE8, 0, false, 0);
@@ -100,6 +100,41 @@ pub async fn refresh(
         _ => return Ok(0),
     };
     rewrite(conn, prices, account.id, &currency, &points, today, now).await
+}
+
+/// Carries back a property or a loan that has no carried-back point yet: one saved before this
+/// existed, or while its currency had no rate. One that has some is left to [`refresh`]'s callers,
+/// so a foreign currency's past is not converted again every day.
+pub async fn fill_missing(
+    db: &Db,
+    prices: &dyn PriceRead,
+    account: &Account,
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> sqlx::Result<u64> {
+    if !matches!(
+        account.account_type,
+        AccountType::RealEstate | AccountType::Loan
+    ) {
+        return Ok(0);
+    }
+    let carried: i64 = crate::db::query_scalar(
+        "SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1 AND carried_back = $2",
+    )
+    .bind(account.id)
+    .bind(true)
+    .fetch_one(db)
+    .await?;
+    if carried > 0 {
+        return Ok(0);
+    }
+    let mut needs = PriceNeeds::default();
+    needs.currency(&account.currency);
+    prices.prefetch(&needs, today).await;
+    let mut tx = db.begin().await?;
+    let written = refresh(&mut tx.as_handle(), prices, account, today, now).await?;
+    tx.commit().await?;
+    Ok(written)
 }
 
 /// The loans that finance the property, in a stable order: their past follows its purchase, so

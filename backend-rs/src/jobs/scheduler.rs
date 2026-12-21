@@ -108,6 +108,20 @@ pub async fn daily_snapshots(state: &AppState) -> AppResult<usize> {
             }
         };
         for account in member_accounts {
+            if let Err(e) = purchase_history::fill_missing(
+                &state.db,
+                &*state.ledger.prices,
+                &account,
+                today,
+                now,
+            )
+            .await
+            {
+                tracing::error!(
+                    "Account {} (member {member_id}) not carried back to its purchase: {e}",
+                    account.id
+                );
+            }
             let existing = match snapshots::find_by_account_and_date(&state.db, account.id, today)
                 .await
             {
