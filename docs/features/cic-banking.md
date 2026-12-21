@@ -1,6 +1,6 @@
 # Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-15
 
 ## Context
 
@@ -156,7 +156,14 @@ login says which site it is for.
 - **Accounts**: a `LIVRET BLEU`, the name Crédit Mutuel gives its Livret A, is typed `LIVRET_A`.
   `account.provider` is `Crédit Mutuel`, which also names the connection
   (`connectionLabel`); the external id keeps the connector's `cic_` prefix. A sync only closes unlisted accounts of its own site: accounts imported from the
-  other site by an earlier connection are left as they were.
+  other site by an earlier connection are left as they were. The provider is the only record
+  of an account's site, so editing a synced `cic_` account keeps it, unless the edit converts the
+  account to an SCPI or a peer loan. The form shows the bank read-only when the server sends
+  `providerLocked`. A loan's separate lender field remains editable.
+  An unlisted account relabelled before that rule is closed once
+  its provider is set back to the site's name; one labelled with the other site's name cannot be set
+  back, and is deleted by hand. A manual account is never closed, but only while the site no
+  longer lists it: one the site still lists is synced again and stops being manual.
 - **Going back to an older version**: a version that predates this ignores the stored `bank` and
   would replay Crédit Mutuel credentials at `www.cic.fr` on its next unattended re-login. A member
   connected to Crédit Mutuel disconnects before the downgrade.

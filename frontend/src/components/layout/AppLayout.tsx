@@ -1,48 +1,69 @@
+import { useState } from 'react'
 import { Outlet } from 'react-router'
+import { AppShell } from '@astryxdesign/core/AppShell'
+import { useMediaQuery } from '@astryxdesign/core/hooks'
+import { LinkProvider } from '@astryxdesign/core/Link'
+import { TopNav } from '@astryxdesign/core/TopNav'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
+import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
 import { AppSidebar } from './AppSidebar'
 import { MobileBottomNav } from './MobileBottomNav'
+import { useHideAmountsShortcut } from '@/hooks/use-hide-amounts-shortcut'
+import { PrivacyToggle } from './PrivacyToggle'
+import { RouterLink } from './RouterLink'
 import { DegradedModeBanner } from '@/components/shared/DegradedModeBanner'
 import { DesktopUpdateBanner } from '@/components/shared/DesktopUpdateBanner'
 import { TelemetryRuntime } from '@/components/shared/TelemetryRuntime'
 import { InstanceStatusDialog } from '@/components/shared/InstanceStatusDialog'
 import { TelemetryConsentDialog } from '@/components/shared/TelemetryConsentDialog'
 
+/**
+ * The app frame: Astryx's AppShell with the menu at the side from 1024 px. Below that, a top bar
+ * keeps the logo and the privacy eye in reach, and the tab bar's More button opens the same menu
+ * as a drawer. A tablet gets the phone's frame: a 260 px menu would leave its pages too little
+ * room.
+ *
+ * AppShell owns the skip link and the main landmark, and its main region is the only element
+ * that scrolls: the document never does, so the frame cannot slide (e2e/app-shell-scroll).
+ */
 export function AppLayout() {
   const { t } = useTranslation()
+  const [menuOpen, setMenuOpen] = useState(false)
+  // AppShell's own switch point (`breakpoint: 'lg'`): the top bar exists only without the menu.
+  const compact = useMediaQuery('(width < 1024px)')
+  useHideAmountsShortcut()
+
   return (
-    <div className="flex h-screen md:p-4 md:gap-4">
-      {/* Keyboard skip-link: first focusable element, jumps past the nav straight to <main>. */}
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:shadow-md focus:outline-none focus:ring-2 focus:ring-ring"
+    <LinkProvider component={RouterLink}>
+      <AppShell
+        variant="surface"
+        sideNav={<AppSidebar />}
+        topNav={compact ? (
+          <TopNav
+            label={t('nav.topBar')}
+            className="px-4 md:px-6"
+            heading={<Link to="/" className="block rounded-md"><PicsouWordmark className="h-6" /></Link>}
+            endContent={<PrivacyToggle />}
+          />
+        ) : undefined}
+        banner={<DegradedModeBanner />}
+        mobileNav={{ breakpoint: 'lg', hasToggle: false, isOpen: menuOpen, onOpenChange: setMenuOpen }}
       >
-        {t('common.skipToContent')}
-      </a>
-      <AppSidebar />
-      <main id="main-content" tabIndex={-1}
-        className="flex min-w-0 flex-1 flex-col overflow-hidden pb-[calc(5rem+env(safe-area-inset-bottom))] outline-none md:pb-0">
-        <DegradedModeBanner />
-        {/* Mobile: main stops where the fixed bottom nav starts (64px bar + bottom-4 + safe area);
-            the p-4 gutter matches the nav's inset-x-4 and keeps the last card off its edge.
-            This is the only element that scrolls the page. `relative` makes it the containing
-            block of absolutely positioned content (sr-only labels and tables): without it they
-            are placed against the window and, below the fold, stretch the document, which then
-            scrolls too (e2e/app-shell-scroll.spec.ts). tabIndex={-1} lets a click on the content
-            focus this element rather than <main>, which does not scroll, so the arrow, Page and
-            space keys scroll the page: with no scrollbar drawn, they are the keyboard's only way. */}
-        <div tabIndex={-1}
-          className="relative flex flex-1 flex-col overflow-auto p-4 outline-none md:px-6 md:py-[var(--main-content-pad-y)] lg:px-8">
-          <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col">
-            <DesktopUpdateBanner />
-            <Outlet />
-          </div>
+        {/* `relative`: the containing block of absolutely positioned content (sr-only labels and
+            tables). Without it they are placed against the window and, below the fold, stretch
+            the document, which then scrolls too. Below 1024 px the 5rem bottom padding holds the
+            fixed tab bar (57 px) and leaves the last card at least 16 px above it, plus the
+            safe area (e2e/mobile-layout). */}
+        <div className="relative mx-auto flex min-h-full w-full max-w-7xl flex-col px-4 pt-4 pb-[calc(5rem+env(safe-area-inset-bottom))] md:px-6 lg:px-8 lg:pt-6 lg:pb-8">
+          <DesktopUpdateBanner />
+          <Outlet />
         </div>
-      </main>
-      <MobileBottomNav />
+      </AppShell>
+      <MobileBottomNav menuOpen={menuOpen} onOpenMenu={() => setMenuOpen(true)} />
       <TelemetryRuntime />
       <TelemetryConsentDialog />
       <InstanceStatusDialog />
-    </div>
+    </LinkProvider>
   )
 }

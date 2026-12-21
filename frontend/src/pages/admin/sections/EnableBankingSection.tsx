@@ -1,363 +1,308 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useForm } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { z } from 'zod'
-import {
-  Warning,
-  Check,
-  CheckCircle,
-  Copy,
-  DownloadSimple,
-  Key as KeyRound,
-  CircleNotch,
-  UploadSimple,
-} from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
-import { extractErrorMessage } from '@/lib/errors'
+import { toast } from 'sonner'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
+import { FileInput } from '@astryxdesign/core/FileInput'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Link } from '@astryxdesign/core/Link'
+import { Step, Stepper } from '@astryxdesign/core/Stepper'
+import { Text } from '@astryxdesign/core/Text'
+import { TextArea } from '@astryxdesign/core/TextArea'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { Key } from '@phosphor-icons/react'
+import { CardHeader } from '@/components/shared/CardHeader'
+import { EnableBankingPublicKey } from '@/components/shared/EnableBankingPublicKey'
+import type { AdminEnableBankingSettings } from '@/features/admin/api'
 import {
   useGenerateEnableBankingKeyPair,
   useImportEnableBankingPrivateKey,
   useUpdateEnableBanking,
 } from '@/features/admin/hooks'
-import type { AdminEnableBankingSettings } from '@/features/admin/api'
 import {
   DESKTOP_ENABLE_BANKING_REDIRECT_URI,
   isDesktopEnableBankingMode,
 } from '@/features/desktop/enable-banking'
+import { extractErrorMessage } from '@/lib/errors'
 import { useAppStore } from '@/stores/app-store'
 
-const schema = z.object({
-  applicationId: z.string().min(1),
-  redirectUri: z.string().url(),
-})
+// Where an administrator signs in to Enable Banking; the first-run wizard opens the same page.
+const ENABLE_BANKING_SIGN_IN = 'https://enablebanking.com/sign-in/'
 
-type FormValues = z.infer<typeof schema>
+const isHttpUrl = (value: string) => {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' || url.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
 
+/**
+ * Administration → Banks and integrations: Enable Banking, set up in two steps that each save on
+ * their own. The application (its ID and the return address the bank sends people back to), then
+ * the application's key. The steps read the stored settings, not the fields being edited, so a
+ * check means the server has it.
+ */
 export function EnableBankingSection({ settings }: { settings: AdminEnableBankingSettings }) {
-  const { t, i18n } = useTranslation()
-  const update = useUpdateEnableBanking()
-  const desktopMode = isDesktopEnableBankingMode(useAppStore((s) => s.desktopMode))
-
-  const { register, handleSubmit, getValues, reset, formState } = useForm<FormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: {
-      applicationId: settings.applicationId,
-      redirectUri: settings.redirectUri,
-    },
-  })
-
-  // Sync server refreshes into a pristine form without wiping unsaved edits on
-  // background refetches (60s staleness, keypair updates, or sibling saves).
-  const syncIfClean = useEffectEvent((next: FormValues) => {
-    if (formState.isDirty) return
-    const current = getValues()
-    if (current.applicationId === next.applicationId && current.redirectUri === next.redirectUri) {
-      return
-    }
-    reset(next)
-  })
-
-  useEffect(() => {
-    syncIfClean({
-      applicationId: settings.applicationId,
-      redirectUri: settings.redirectUri,
-    })
-  }, [settings.applicationId, settings.redirectUri])
-
-  const onSubmit = handleSubmit(async (values) => {
-    try {
-      await update.mutateAsync(values)
-    } catch {
-      return
-    }
-    reset(values)
-  })
-
-  const FIELDS: { name: keyof FormValues; labelKey: string; placeholder?: string; hintKey?: string }[] = [
-    { name: 'applicationId', labelKey: 'admin.enableBanking.applicationId', hintKey: 'admin.enableBanking.applicationIdHint' },
-    {
-      name: 'redirectUri',
-      labelKey: 'admin.enableBanking.redirectUri',
-      placeholder: desktopMode ? DESKTOP_ENABLE_BANKING_REDIRECT_URI : 'https://app.com/sync/callback',
-      hintKey: desktopMode ? 'setup.enablebanking.redirect.desktopNote' : undefined,
-    },
-  ]
-
-  // Which of the required pieces are missing — computed from the persisted
-  // settings, not the dirty form, so the banner reflects the server's truth.
-  // The Key ID isn't listed: it's derived from the Application ID server-side.
-  const missing: string[] = []
-  if (!settings.applicationId) missing.push(t('admin.enableBanking.missing.applicationId'))
-  if (!settings.redirectUri) missing.push(t('admin.enableBanking.missing.redirectUri'))
-  if (!settings.privateKeyPresent) missing.push(t('admin.enableBanking.missing.privateKey'))
-  const missingFormatted = missing.length > 0
-    ? new Intl.ListFormat(i18n.resolvedLanguage ?? i18n.language, { style: 'long', type: 'conjunction' }).format(missing)
-    : ''
+  const { t } = useTranslation()
+  const appDone = settings.applicationId.length > 0 && settings.redirectUri.length > 0
+  const keyDone = settings.privateKeyPresent
+  // Past the last step once both are stored, so both show as done.
+  const activeStep = !appDone ? 0 : !keyDone ? 1 : 2
 
   return (
-    <Card className="rounded-xl bg-card">
-      <CardHeader>
-        <CardTitle className="text-base font-semibold">
-          {t('admin.enableBanking.title')}
-        </CardTitle>
-        <CardDescription>{t('admin.enableBanking.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        {/* Readiness banner — names every missing piece, not just the key. */}
-        {missing.length === 0 ? (
-          <div className="flex items-start gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-3 text-sm text-emerald-700 dark:text-emerald-400">
-            <CheckCircle className="mt-0.5 size-4 shrink-0" />
-            <span>{t('admin.enableBanking.ready')}</span>
-          </div>
+    <Card padding={5}>
+      <CardHeader title={t('admin.enableBanking.title')} help={t('admin.enableBanking.description')} />
+      <div className="flex flex-col gap-5">
+        {appDone && keyDone ? (
+          <Banner status="success" title={t('admin.enableBanking.ready')} description={t('admin.enableBanking.readyDetail')} />
         ) : (
-          <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3.5 text-sm text-foreground">
-            <Warning className="mt-0.5 size-4 shrink-0" />
-            <span>{t('admin.enableBanking.incomplete', { fields: missingFormatted })}</span>
-          </div>
+          <Banner status="warning" title={t('admin.enableBanking.incomplete')} description={t('admin.enableBanking.incompleteDetail')} />
         )}
 
-        <p className="text-sm text-muted-foreground">
-          {t('admin.enableBanking.restrictedModeNote')}
-        </p>
+        <Stepper orientation="vertical" activeStep={activeStep} label={t('admin.enableBanking.stepsLabel')}>
+          <Step step={0} label={t('admin.enableBanking.app.title')}>
+            <ApplicationStep settings={settings} />
+          </Step>
+          <Step step={1} label={t('admin.enableBanking.key.title')}>
+            <KeyStep present={keyDone} />
+          </Step>
+        </Stepper>
 
-        <form onSubmit={onSubmit} className="space-y-4" noValidate>
-          {FIELDS.map(({ name, labelKey, placeholder, hintKey }) => (
-            <div key={name} className="space-y-1.5">
-              <Label htmlFor={`admin-eb-${name}`}>{t(labelKey)}</Label>
-              <Input
-                id={`admin-eb-${name}`}
-                placeholder={placeholder}
-                aria-invalid={!!formState.errors[name]}
-                {...register(name)}
-              />
-              {formState.errors[name] ? (
-                <p className="text-sm text-destructive">{formState.errors[name]?.message}</p>
-              ) : hintKey ? (
-                <p className="text-sm text-muted-foreground">{t(hintKey)}</p>
-              ) : null}
-            </div>
-          ))}
-
-          {update.error && (
-            <p role="alert" className="text-sm text-destructive">
-              {extractErrorMessage(update.error)}
-            </p>
-          )}
-
-          <Button type="submit" disabled={update.isPending || !formState.isDirty}>
-            {update.isPending ? t('admin.enableBanking.saving') : t('admin.enableBanking.save')}
-          </Button>
-          {update.isSuccess && !formState.isDirty && (
-            <span className="ml-3 text-sm text-emerald-700 dark:text-emerald-400">{t('admin.enableBanking.saved')}</span>
-          )}
-        </form>
-
-        <Separator />
-
-        <KeypairPanel privateKeyPresent={settings.privateKeyPresent} />
-      </CardContent>
+        <Text type="supporting" color="secondary">{t('admin.enableBanking.restrictedModeNote')}</Text>
+      </div>
     </Card>
   )
 }
 
-type Mode = 'generate' | 'import'
+interface ApplicationValues {
+  applicationId: string
+  redirectUri: string
+}
 
-/**
- * Self-contained private-key manager for the admin page. Mirrors the setup
- * wizard's EBStep3Keypair (generate → show/copy/download public PEM, or import
- * a .pem) but talks to the admin endpoints, which — unlike the wizard's — are
- * not gated by "setup not complete", so an operator can recover a lost key
- * after first-run. Generating is idempotent and never invalidates a public key
- * already uploaded to the Enable Banking dashboard.
- */
-function KeypairPanel({ privateKeyPresent }: { privateKeyPresent: boolean }) {
+const sameValues = (a: ApplicationValues, b: ApplicationValues) =>
+  a.applicationId === b.applicationId && a.redirectUri === b.redirectUri
+
+function ApplicationStep({ settings }: { settings: AdminEnableBankingSettings }) {
   const { t } = useTranslation()
-  const generate = useGenerateEnableBankingKeyPair()
-  const importKey = useImportEnableBankingPrivateKey()
+  const update = useUpdateEnableBanking()
+  const desktopMode = isDesktopEnableBankingMode(useAppStore((s) => s.desktopMode))
 
-  const [mode, setMode] = useState<Mode>('generate')
-  const [publicPem, setPublicPem] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
-  const [privatePem, setPrivatePem] = useState('')
-  const [importError, setImportError] = useState<string | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const stored = { applicationId: settings.applicationId, redirectUri: settings.redirectUri }
+  // What the server holds, against which the fields are dirty.
+  const [saved, setSaved] = useState(stored)
+  const [values, setValues] = useState(stored)
+  const [triedInvalid, setTriedInvalid] = useState(false)
+  const dirty = !sameValues(values, saved)
 
-  const handleGenerate = () => {
-    generate.mutate(undefined, { onSuccess: (data) => setPublicPem(data.publicKeyPem) })
-  }
-
-  const handleCopy = async () => {
-    if (!publicPem) return
-    try {
-      await navigator.clipboard.writeText(publicPem)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard unavailable — the PEM is visible for manual copy */
+  // A refetch (the key step's save, another tab) is taken in only while nothing is being edited,
+  // and only when it says something new: the fields keep their focus otherwise.
+  const [lastStored, setLastStored] = useState(stored)
+  if (!sameValues(stored, lastStored)) {
+    setLastStored(stored)
+    if (!dirty) {
+      setSaved(stored)
+      setValues(stored)
     }
   }
 
-  const handleDownload = () => {
-    if (!publicPem) return
-    const blob = new Blob([publicPem], { type: 'application/x-pem-file' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'picsou-enablebanking-public.pem'
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
-  }
+  const applicationId = values.applicationId.trim()
+  const redirectUri = values.redirectUri.trim()
+  const idInvalid = triedInvalid && applicationId.length === 0
+  const uriInvalid = triedInvalid && !isHttpUrl(redirectUri)
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>): void => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = (ev) => setPrivatePem((ev.target?.result as string) ?? '')
-    reader.readAsText(file)
-  }
-
-  const handleImport = () => {
-    if (!privatePem.trim()) return
-    setImportError(null)
-    importKey.mutate(privatePem.trim(), {
-      onSuccess: (data) => { setPublicPem(data.publicKeyPem); setPrivatePem('') },
-      onError: (err) => setImportError(extractErrorMessage(err) || t('admin.enableBanking.keypair.importError')),
+  function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (applicationId.length === 0 || !isHttpUrl(redirectUri)) {
+      setTriedInvalid(true)
+      return
+    }
+    setTriedInvalid(false)
+    const payload = { applicationId, redirectUri }
+    update.mutate(payload, {
+      onSuccess: () => {
+        setSaved(payload)
+        setValues(payload)
+        toast.success(t('admin.enableBanking.app.saved'))
+      },
     })
   }
 
-  const switchMode = (next: Mode) => {
-    setMode(next)
-    setPrivatePem('')
-    setImportError(null)
-    setPublicPem(null)
+  // Pasted IDs and addresses: no capitals, corrections or spell-check underlines.
+  const plainEntry = { autoCapitalize: 'none', hasAutoCorrect: false, hasSpellCheck: false } as const
+
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-4 pt-1 pb-2" noValidate>
+      <div className="flex flex-col items-start gap-2">
+        <Text type="supporting" color="secondary">{t('admin.enableBanking.app.description')}</Text>
+        <Link href={ENABLE_BANKING_SIGN_IN} isExternalLink type="supporting">
+          {t('admin.enableBanking.app.open')}
+        </Link>
+      </div>
+      <div className="sm:max-w-md">
+        <TextInput
+          label={t('admin.enableBanking.app.applicationId')}
+          description={t('admin.enableBanking.app.applicationIdHint')}
+          value={values.applicationId}
+          onChange={(applicationId) => setValues((prev) => ({ ...prev, applicationId }))}
+          status={idInvalid ? { type: 'error', message: t('admin.enableBanking.app.applicationIdRequired') } : undefined}
+          width="100%"
+          {...plainEntry}
+        />
+      </div>
+      <div className="sm:max-w-md">
+        <TextInput
+          label={t('admin.enableBanking.app.redirectUri')}
+          // On the desktop app the address is fixed and never loads: the window catches it.
+          description={t(desktopMode ? 'setup.enablebanking.redirect.desktopNote' : 'admin.enableBanking.app.redirectUriHint')}
+          placeholder={desktopMode ? DESKTOP_ENABLE_BANKING_REDIRECT_URI : 'https://picsou.example.com/sync/callback'}
+          value={values.redirectUri}
+          onChange={(redirectUri) => setValues((prev) => ({ ...prev, redirectUri }))}
+          status={uriInvalid ? { type: 'error', message: t('admin.enableBanking.app.redirectUriInvalid') } : undefined}
+          width="100%"
+          {...plainEntry}
+          inputMode="url"
+        />
+      </div>
+      {update.error && (
+        <Banner status="error" title={t('common.error')} description={extractErrorMessage(update.error)} role="alert" />
+      )}
+      <div className="flex justify-end">
+        <Button type="submit" variant="primary" label={t('common.save')} isLoading={update.isPending} isDisabled={!dirty} />
+      </div>
+    </form>
+  )
+}
+
+/**
+ * The application's key. The usual path is the file Enable Banking downloaded when the
+ * application was created: choosing it imports it at once. Pasting it, or letting the server make
+ * a key whose public part goes to Enable Banking, is behind "Advanced". Making a key returns the
+ * stored one's public part when there is one, so it never breaks a key already registered.
+ */
+function KeyStep({ present }: { present: boolean }) {
+  const { t } = useTranslation()
+  const importKey = useImportEnableBankingPrivateKey()
+  const generate = useGenerateEnableBankingKeyPair()
+
+  const [file, setFile] = useState<File | null>(null)
+  const [fileError, setFileError] = useState<string | null>(null)
+  const [pasted, setPasted] = useState('')
+  const [pasteError, setPasteError] = useState<string | null>(null)
+  const [publicPem, setPublicPem] = useState<string | null>(null)
+  const [importing, setImporting] = useState<'file' | 'paste' | null>(null)
+
+  async function importPem(pem: string, source: 'file' | 'paste') {
+    setImporting(source)
+    try {
+      await importKey.mutateAsync(pem)
+      // A public part shown for an earlier server key no longer matches the stored key.
+      setPublicPem(null)
+      toast.success(t('admin.enableBanking.key.imported'))
+      return true
+    } catch {
+      // The server's reason is about PKCS#8 parsing; what to do next is the useful part.
+      return false
+    } finally {
+      setImporting(null)
+    }
+  }
+
+  async function chooseFile(chosen: File | File[] | null) {
+    const next = Array.isArray(chosen) ? (chosen[0] ?? null) : chosen
+    setFile(next)
+    setFileError(null)
+    if (!next) return
+    const ok = await importPem((await next.text()).trim(), 'file')
+    if (ok) setFile(null)
+    else setFileError(t('admin.enableBanking.key.importError'))
+  }
+
+  async function importPasted() {
+    // Import is never greyed out: pressed with nothing pasted, it says so under the field.
+    if (pasted.trim().length === 0) {
+      setPasteError(t('admin.enableBanking.key.pasteEmpty'))
+      return
+    }
+    setPasteError(null)
+    const ok = await importPem(pasted.trim(), 'paste')
+    if (ok) setPasted('')
+    else setPasteError(t('admin.enableBanking.key.pasteError'))
   }
 
   return (
-    <div className="space-y-4">
-      <div className="space-y-1">
-        <h3 className="text-sm font-medium">
-            {t('admin.enableBanking.keypair.title')}
-        </h3>
-        <p className="text-sm text-muted-foreground">
-          {privateKeyPresent
-            ? t('admin.enableBanking.keypair.statusPresent')
-            : t('admin.enableBanking.keypair.statusMissing')}
-        </p>
-      </div>
+    <div className="flex flex-col gap-4 pt-1 pb-2">
+      <Text type="supporting" color="secondary">{t('admin.enableBanking.key.description')}</Text>
+      {present && <Text type="supporting">{t('admin.enableBanking.key.present')}</Text>}
+      <FileInput
+        label={t('admin.enableBanking.key.file')}
+        isLabelHidden
+        mode="dropzone"
+        accept=".pem,application/x-pem-file,text/plain"
+        value={file}
+        onChange={(chosen) => void chooseFile(chosen)}
+        placeholder={t('admin.enableBanking.key.choose')}
+        isLoading={importing === 'file'}
+        status={fileError ? { type: 'error', message: fileError } : undefined}
+      />
 
-      {/* Mode toggle */}
-      <div className="flex gap-1 rounded-lg bg-muted p-1">
-        {(['generate', 'import'] as Mode[]).map((m) => (
-          <button
-            key={m}
-            type="button"
-            onClick={() => switchMode(m)}
-            className={`flex-1 rounded-xl px-6 py-2 text-sm font-medium transition-colors ${
-              mode === m
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {m === 'generate'
-              ? t('admin.enableBanking.keypair.modeGenerate')
-              : t('admin.enableBanking.keypair.modeImport')}
-          </button>
-        ))}
-      </div>
+      <Collapsible trigger={<Text weight="medium">{t('admin.enableBanking.key.advanced')}</Text>} defaultIsOpen={false}>
+        <div className="flex flex-col gap-5 pt-2">
+          <div className="flex flex-col items-start gap-3">
+            <div className="w-full">
+              <TextArea
+                label={t('admin.enableBanking.key.pasteLabel')}
+                description={t('admin.enableBanking.key.pasteHint')}
+                value={pasted}
+                onChange={(value) => {
+                  setPasted(value)
+                  setPasteError(null)
+                }}
+                placeholder={'-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----'}
+                rows={5}
+                hasSpellCheck={false}
+                status={pasteError ? { type: 'error', message: pasteError } : undefined}
+                width="100%"
+              />
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="picsou-touch-hit"
+              label={t('admin.enableBanking.key.pasteImport')}
+              isLoading={importing === 'paste'}
+              onClick={() => void importPasted()}
+            />
+          </div>
 
-      {mode === 'generate' && (
-        <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">{t('admin.enableBanking.keypair.body')}</p>
-          {generate.isError && (
-            <p role="alert" className="text-sm text-destructive">{extractErrorMessage(generate.error)}</p>
-          )}
-          {!publicPem && (
-            <Button type="button" onClick={handleGenerate} disabled={generate.isPending} className="w-full sm:w-auto">
-              {generate.isPending ? (
-                <><CircleNotch className="size-4 animate-spin" />{t('admin.enableBanking.keypair.generating')}</>
-              ) : (
-                <><KeyRound className="size-4" />{
-                  privateKeyPresent
-                    ? t('admin.enableBanking.keypair.regenerate')
-                    : t('admin.enableBanking.keypair.generate')
-                }</>
-              )}
-            </Button>
-          )}
-        </div>
-      )}
-
-      {mode === 'import' && !publicPem && (
-        <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">{t('admin.enableBanking.keypair.importBody')}</p>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pem,application/x-pem-file,text/plain"
-            className="hidden"
-            onChange={handleFileChange}
-          />
-          <Button type="button" variant="outline" className="w-full" onClick={() => fileInputRef.current?.click()}>
-            <UploadSimple className="size-4" />
-            {t('admin.enableBanking.keypair.chooseFile')}
-          </Button>
-          <p className="text-center text-sm text-muted-foreground">{t('admin.enableBanking.keypair.orPaste')}</p>
-          <textarea
-            value={privatePem}
-            onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setPrivatePem(e.target.value)}
-            placeholder={'-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----'}
-            className="min-h-[140px] w-full resize-none rounded-xl border border-input bg-input/20 p-3 font-mono text-sm leading-snug placeholder:text-muted-foreground/80 dark:bg-input/30"
-          />
-          {importError && <p role="alert" className="text-sm text-destructive">{importError}</p>}
-          <Button
-            className="w-full sm:w-auto"
-            disabled={!privatePem.trim() || importKey.isPending}
-            onClick={handleImport}
-          >
-            {importKey.isPending ? (
-              <><CircleNotch className="size-4 animate-spin" />{t('admin.enableBanking.keypair.importing')}</>
-            ) : (
-              t('admin.enableBanking.keypair.importCta')
+          <div className="flex flex-col items-start gap-3 border-t border-border pt-5">
+            <div className="flex flex-col gap-1">
+              <Text weight="medium">{t('admin.enableBanking.key.serverTitle')}</Text>
+              <Text type="supporting" color="secondary">{t('admin.enableBanking.key.serverBody')}</Text>
+            </div>
+            {!publicPem && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                icon={<Icon icon={Key} />}
+                className="picsou-touch-hit"
+                label={t(present ? 'admin.enableBanking.key.showPublic' : 'admin.enableBanking.key.generate')}
+                isLoading={generate.isPending}
+                onClick={() => generate.mutate(undefined, { onSuccess: (data) => setPublicPem(data.publicKeyPem) })}
+              />
             )}
-          </Button>
-        </div>
-      )}
-
-      {/* Public PEM result (shared by both modes) */}
-      {publicPem && (
-        <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">{t('admin.enableBanking.keypair.uploadInstruction')}</p>
-          <pre className="max-h-64 overflow-auto rounded-xl border border-border/60 bg-muted/40 p-4 text-xs leading-relaxed whitespace-pre-wrap break-all">
-            {publicPem}
-          </pre>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Button type="button" variant="outline" size="sm" onClick={handleCopy} className="w-full sm:w-auto">
-              {copied ? (
-                <><Check className="size-4" />{t('admin.enableBanking.keypair.copied')}</>
-              ) : (
-                <><Copy className="size-4" />{t('admin.enableBanking.keypair.copy')}</>
-              )}
-            </Button>
-            <Button type="button" variant="outline" size="sm" onClick={handleDownload} className="w-full sm:w-auto">
-              <DownloadSimple className="size-4" />
-              {t('admin.enableBanking.keypair.download')}
-            </Button>
+            {generate.error && (
+              <Banner status="error" title={t('common.error')} description={extractErrorMessage(generate.error)} role="alert" />
+            )}
+            {publicPem && <EnableBankingPublicKey pem={publicPem} />}
           </div>
         </div>
-      )}
+      </Collapsible>
     </div>
   )
 }

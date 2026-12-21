@@ -18,7 +18,8 @@ import type { AllocationTargetsRequest, HoldingClassificationRequest } from '@/t
  *   `yyyy-MM-dd`, so someone who had chosen `DD-MM-YYYY` in Settings saw `2042-08-31` here and
  *   `31-08-2042` everywhere else.
  * - **It carries the member's age**, when a birth date is known. "2042" is an abstraction; "at
- *   58" is the thing being decided about. `MemberProfileResponse.age` is today's age and no use
+ *   58" is the thing being decided about. Apart from the date, so a tooltip puts it on a line of
+ *   its own: a date and an age joined by « · » read as one run. `MemberProfileResponse.age` is today's age and no use
  *   here — this is the age *on that date*, which only the client can work out per point.
  *
  * Lives here rather than beside the charts so the two tabs of one card cannot drift apart, and
@@ -35,10 +36,12 @@ export function useProjectionDateLabel() {
   const birthDate = profile?.birthDate ?? null
 
   return useCallback(
-    (date: string) => {
-      const formatted = formatDate(date, locale, dateFormat)
+    (date: string): { date: string; age: string | null } => {
       const age = birthDate == null ? null : ageAt(birthDate, date)
-      return age == null ? formatted : `${formatted} · ${t('analysis.projection.atAge', { age })}`
+      return {
+        date: formatDate(date, locale, dateFormat),
+        age: age == null ? null : t('analysis.projection.atAge', { age }),
+      }
     },
     [locale, dateFormat, birthDate, t],
   )
@@ -165,8 +168,9 @@ export function useSetPriceAlias() {
       ticker: string
       target: string | null
     }) => analysisApi.setPriceAlias(accountId, ticker, target),
-    // The account's history is rebuilt server-side: every chart reading it is stale.
-    invalidates: [['analysis'], ['accounts'], ['dashboard']],
+    // The account's history is rebuilt server-side: every chart reading it is stale, the line's
+    // own price curve too, which borrows the followed instrument's prices.
+    invalidates: [['analysis'], ['accounts'], ['dashboard'], ['price-history']],
     awaitRefresh: true,
   })
 }

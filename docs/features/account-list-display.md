@@ -49,6 +49,7 @@ syncing, exporting, and counting in every total, budget and chart.
   loans subtracted like the header total) with a "still counted everywhere" note.
 - Totals, PnL, the stacked chart and every other tab keep using the unfiltered lists,
   so collapsed accounts never leave a figure. Pockets stay nested under their wallet;
-  collapsing a wallet folds the whole group.
+  collapsing a wallet folds the whole group. A pocket follows its wallet's asset tab,
+  even when its own type differs. Only top-level accounts determine which tabs appear.
 - The same per-member row also holds the dashboard pin, see
   [dashboard-favourite-accounts.md](./dashboard-favourite-accounts.md).

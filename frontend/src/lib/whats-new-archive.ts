@@ -7,6 +7,106 @@ import type { WhatsNewRelease } from './whats-new-latest'
  */
 export const WHATS_NEW_ARCHIVE: readonly WhatsNewRelease[] = [
   {
+    version: '1.3.14',
+    date: '2026-12-17',
+    summary: {
+      fr: 'Toutes les pages et les fenêtres de Picsou ont été redessinées. Chaque bouton dit ce qu’il fait, et sur téléphone vous passez d’une page à l’autre par des onglets nommés en bas de l’écran.',
+      en: 'Every page and window of Picsou has been redrawn. Each button says what it does, and on a phone you move between pages with named tabs at the bottom of the screen.',
+      de: 'Alle Seiten und Fenster von Picsou wurden neu gestaltet. Jede Schaltfläche sagt, was sie tut, und auf dem Handy wechselst du die Seiten über benannte Tabs am unteren Bildschirmrand.',
+      es: 'Todas las páginas y ventanas de Picsou se han rediseñado. Cada botón dice lo que hace y, en el móvil, cambias de página con pestañas con nombre en la parte inferior de la pantalla.',
+    },
+    highlights: {
+      fr: [
+        'L’accueil réunit votre patrimoine, son évolution sur la période choisie et sa courbe dans une seule carte. À côté, « À traiter » liste ce qui attend une décision : une banque à reconnecter, des opérations à classer, un paiement récurrent à confirmer.',
+        'Dans Budget, une opération se classe en un geste, et un classement peut être annulé.',
+        'Les opérations de votre portefeuille La Première Brique sont importées comme des transactions.',
+      ],
+      en: [
+        'The home page puts your net worth, its change over the chosen period and its curve in one card. Beside it, “To do” lists what awaits a decision: a bank to reconnect, operations to categorize, a recurring payment to confirm.',
+        'In Budget, an operation is categorized in one gesture, and a categorization can be undone.',
+        'The operations of your La Première Brique wallet are imported as transactions.',
+      ],
+      de: [
+        'Die Startseite zeigt dein Vermögen, seine Entwicklung im gewählten Zeitraum und seinen Verlauf in einer Karte. Daneben listet „Zu erledigen“ auf, was auf eine Entscheidung wartet: eine Bank, die neu verbunden werden muss, Umsätze zum Kategorisieren, eine wiederkehrende Zahlung zum Bestätigen.',
+        'Im Budget kategorisierst du einen Umsatz mit einem Handgriff, und eine Kategorisierung lässt sich rückgängig machen.',
+        'Die Umsätze deiner La-Première-Brique-Geldbörse werden als Transaktionen importiert.',
+      ],
+      es: [
+        'El inicio reúne tu patrimonio, su evolución en el periodo elegido y su curva en una sola tarjeta. Al lado, «Pendiente» muestra lo que espera una decisión: un banco que reconectar, movimientos que clasificar, un pago recurrente que confirmar.',
+        'En Presupuesto, un movimiento se clasifica con un solo gesto y una clasificación se puede deshacer.',
+        'Los movimientos de tu monedero de La Première Brique se importan como transacciones.',
+      ],
+    },
+  },
+  {
+    version: '1.3.13',
+    date: '2026-12-15',
+    summary: {
+      fr: 'Dans les paramètres de la version web, choisissez « Installer Picsou » pour ouvrir Picsou depuis votre écran d’accueil ou le menu Démarrer.',
+      en: 'Choose “Install Picsou” in the web app’s settings to launch Picsou from your home screen or Start menu.',
+      de: 'Wähle in den Einstellungen der Web-App „Picsou installieren“, um Picsou vom Home-Bildschirm oder über das Startmenü zu öffnen.',
+      es: 'Elige «Instalar Picsou» en los ajustes de la versión web para abrir Picsou desde la pantalla de inicio o el menú Inicio.',
+    },
+    highlights: {
+      fr: [
+        'Sur iPhone ou iPad, le guide vous montre comment ajouter Picsou à l’écran d’accueil depuis le menu Partager de Safari.',
+        'Sous Windows, confirmez l’installation dans Edge ou Chrome. Si le navigateur ne propose pas l’installation directement, Picsou vous indique où la trouver.',
+      ],
+      en: [
+        'On iPhone or iPad, the guide shows you how to add Picsou to your home screen from Safari’s Share menu.',
+        'On Windows, confirm the installation in Edge or Chrome. If the browser doesn’t show a prompt, Picsou shows you where to find the install option.',
+      ],
+      de: [
+        'Auf dem iPhone oder iPad zeigt dir die Anleitung, wie du Picsou über das Teilen-Menü in Safari zum Home-Bildschirm hinzufügst.',
+        'Unter Windows bestätigst du die Installation in Edge oder Chrome. Falls der Browser keinen Dialog öffnet, zeigt dir Picsou, wo du die Installationsoption findest.',
+      ],
+      es: [
+        'En el iPhone o el iPad, la guía te explica cómo añadir Picsou a la pantalla de inicio desde el menú Compartir de Safari.',
+        'En Windows, confirma la instalación en Edge o Chrome. Si el navegador no muestra el aviso, Picsou te indica dónde encontrar la opción de instalación.',
+      ],
+    },
+  },
+  {
+    version: '1.3.12',
+    date: '2026-12-14',
+    summary: {
+      fr: 'La synchronisation conserve mieux les sessions bancaires. Vous pouvez aussi connecter La Première Brique et modifier vos paiements récurrents dans Budget.',
+      en: 'Picsou keeps more bank sessions available after failed imports. You can also connect La Première Brique and edit recurring payments in Budget.',
+      de: 'Picsou behält Banksitzungen nach fehlgeschlagenen Importen häufiger bei. Sie können La Première Brique verbinden und wiederkehrende Zahlungen im Budget bearbeiten.',
+      es: 'Picsou conserva más sesiones bancarias tras un fallo de importación. También puedes conectar La Première Brique y editar pagos recurrentes en Presupuesto.',
+    },
+    highlights: {
+      fr: [
+        'En cas d’échec, la page Synchronisation affiche le dernier import réussi, la cause et l’action à effectuer. Le code technique reste accessible.',
+        'Les imports programmés incluent Caisse d’Épargne, Banque Populaire, DEGIRO et Sofidy. Picsou réutilise la session tant que l’établissement l’accepte. Une nouvelle validation peut rester nécessaire.',
+        'La Première Brique importe les prêts en cours, les souscriptions et le portefeuille sur Docker et Kubernetes. Fortuneo retrouve les PEA accessibles depuis la page du portefeuille en temps réel.',
+        'Dans Budget, ouvrez le menu d’un paiement récurrent pour modifier son montant, sa fréquence ou sa prochaine échéance. Sur mobile, les champs de date et de catégorie restent côte à côte sans se chevaucher.',
+        'Le tableau de bord et Budget s’ouvrent plus vite. Les codes de récupération restent affichés jusqu’à ce que vous confirmiez leur sauvegarde.',
+      ],
+      en: [
+        'If a sync fails, the Sync page shows the last successful import, the cause and what to do next. You can reveal the technical code for troubleshooting.',
+        'Scheduled imports now include Caisse d’Épargne, Banque Populaire, DEGIRO and Sofidy. Picsou reuses the saved session while the provider accepts it. The provider may still ask you to sign in again.',
+        'On Docker and Kubernetes, La Première Brique imports outstanding loans, subscriptions and the wallet. Fortuneo recognises PEA accounts linked from the real-time portfolio page.',
+        'Use a recurring payment’s menu in Budget to edit its amount, frequency or next due date. On phones, the date and category fields no longer overlap.',
+        'The dashboard and Budget open faster. Recovery codes stay visible until you confirm you saved them.',
+      ],
+      de: [
+        'Bei einem Fehler zeigt die Synchronisierung den letzten erfolgreichen Import, die Ursache und den nächsten Schritt an. Den technischen Fehlercode können Sie einblenden.',
+        'Die geplanten Importe umfassen jetzt Caisse d’Épargne, Banque Populaire, DEGIRO und Sofidy. Picsou nutzt die gespeicherte Sitzung, solange der Anbieter sie akzeptiert. Eine erneute Anmeldung kann nötig sein.',
+        'Unter Docker und Kubernetes importiert La Première Brique laufende Kredite, Zeichnungen und das Guthaben. Fortuneo erkennt PEA-Konten über die Echtzeitansicht des Portfolios.',
+        'Im Menü einer wiederkehrenden Zahlung können Sie Betrag, Intervall oder nächste Fälligkeit ändern. Auf dem Smartphone überlappen sich die Felder für Datum und Kategorie nicht mehr.',
+        'Dashboard und Budget öffnen sich schneller. Wiederherstellungscodes bleiben sichtbar, bis Sie bestätigen, dass Sie sie gespeichert haben.',
+      ],
+      es: [
+        'Si la sincronización falla, verás la última importación correcta, el motivo del error y cómo resolverlo. Puedes consultar el código técnico cuando lo necesites.',
+        'Las importaciones programadas incluyen ahora Caisse d’Épargne, Banque Populaire, DEGIRO y Sofidy. Picsou reutiliza la sesión mientras la entidad la acepte. Es posible que debas volver a iniciar sesión.',
+        'En Docker y Kubernetes, La Première Brique importa los préstamos pendientes, las suscripciones y el saldo del monedero. Fortuneo reconoce las cuentas PEA desde la página de cartera en tiempo real.',
+        'En el menú de un pago recurrente puedes cambiar el importe, la frecuencia o el próximo vencimiento. En el móvil, los campos de fecha y categoría ya no se superponen.',
+        'El panel y Presupuesto se abren más rápido. Los códigos de recuperación siguen visibles hasta que confirmas que los has guardado.',
+      ],
+    },
+  },
+  {
     version: '1.3.11',
     date: '2026-12-13',
     summary: {

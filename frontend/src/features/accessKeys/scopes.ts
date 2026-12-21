@@ -1,6 +1,6 @@
 /**
- * The access-key scope vocabulary, mirroring the backend allowlist
- * `com.picsou.mcp.Scopes#ALL`. The UI must offer exactly these — a scope the
+ * The access-key scope vocabulary, mirroring the backend allowlist (`pub const ALL` in
+ * `backend-rs/src/identity/scopes.rs`). The UI must offer exactly these — a scope the
  * backend doesn't recognise would make key creation fail with HTTP 400.
  *
  * Most read scopes end in `:read`; `budget:*` reads end in `-read` instead

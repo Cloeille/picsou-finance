@@ -1,23 +1,20 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { DownloadSimple, CircleNotch } from '@phosphor-icons/react'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
-import { AccountTypeBadge } from '@/components/shared/AccountTypeBadge'
+import { DownloadSimple } from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { EmptyState } from '@astryxdesign/core/EmptyState'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Text } from '@astryxdesign/core/Text'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { EmptyState } from '@/components/shared/EmptyState'
+import { DialogActions, DialogForm, DialogLayout } from '@/components/shared/DialogForm'
+import { ASSET_GROUP_OF, ASSET_GROUP_ORDER, assetGroupLabelKey } from '@/features/accounts/asset-groups'
 import { useExportAccountsXlsx } from '@/features/export/hooks'
 import { sheetLabels } from '@/features/export/labels'
-import { extractErrorMessage } from '@/lib/errors'
+import { accountTypeLabelKey } from '@/lib/constants'
+import { formatApiError } from '@/lib/errors'
 import type { Account } from '@/types/api'
 
 interface ExportAccountsModalProps {
@@ -27,106 +24,125 @@ interface ExportAccountsModalProps {
 }
 
 export function ExportAccountsModal({ open, onOpenChange, accounts }: ExportAccountsModalProps) {
-  const { t } = useTranslation()
-
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{t('accounts.export.title')}</DialogTitle>
-          <DialogDescription>{t('accounts.export.description')}</DialogDescription>
-        </DialogHeader>
-        {/* Mounted only while open, so the selection starts fresh each time from a lazy
-            initializer rather than from a reset-on-open effect. */}
-        {open && <ExportPicker accounts={accounts} onDone={() => onOpenChange(false)} />}
-      </DialogContent>
+    <Dialog isOpen={open} onOpenChange={onOpenChange} width={560} padding={6} purpose="form">
+      {/* Mounted only while open, so the selection starts fresh each time from a lazy
+          initializer rather than from a reset-on-open effect. */}
+      {open && <ExportPicker accounts={accounts} onClose={() => onOpenChange(false)} />}
     </Dialog>
   )
 }
 
-function ExportPicker({ accounts, onDone }: { accounts: Account[]; onDone: () => void }) {
+function ExportPicker({ accounts, onClose }: { accounts: Account[]; onClose: () => void }) {
   const { t } = useTranslation()
   const exportAccounts = useExportAccountsXlsx()
+  const [error, setError] = useState<string | null>(null)
+  // Export stays pressable with nothing ticked: pressing it says why under the list's box.
+  const [attempted, setAttempted] = useState(false)
 
   // Everything selected on open: exporting the lot is the common intent, and unticking the two
   // accounts you do not want beats ticking the eight you do.
-  const [selected, setSelected] = useState<Set<number>>(() => new Set(accounts.map(a => a.id)))
+  const [selected, setSelected] = useState<Set<number>>(() => new Set(accounts.map((a) => a.id)))
 
-  const allSelected = accounts.length > 0 && selected.size === accounts.length
-  const sorted = useMemo(
-    () => [...accounts].sort((a, b) => a.name.localeCompare(b.name)),
-    [accounts]
+  // Filed as on the Accounts page, each group in its order and by name within it, so an account
+  // is found where the member already looks for it.
+  const groups = useMemo(
+    () =>
+      ASSET_GROUP_ORDER.map((group) => ({
+        group,
+        accounts: accounts
+          .filter((account) => ASSET_GROUP_OF[account.type] === group)
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      })).filter((entry) => entry.accounts.length > 0),
+    [accounts],
   )
 
+  if (accounts.length === 0) {
+    return (
+      <DialogLayout
+        title={t('accounts.export.title')}
+        onClose={onClose}
+        footer={
+          <DialogActions>
+            <Button label={t('common.close')} variant="secondary" onClick={onClose} className="picsou-touch-hit" />
+          </DialogActions>
+        }
+      >
+        <EmptyState title={t('accounts.export.empty')} icon={<Icon icon={DownloadSimple} />} isCompact />
+      </DialogLayout>
+    )
+  }
+
+  const allState = selected.size === accounts.length ? true : selected.size === 0 ? false : 'indeterminate'
+
   function toggle(id: number) {
-    setSelected(prev => {
+    setSelected((prev) => {
       const next = new Set(prev)
       if (!next.delete(id)) next.add(id)
       return next
     })
   }
 
-  function toggleAll() {
-    setSelected(allSelected ? new Set() : new Set(accounts.map(a => a.id)))
-  }
-
   function submit() {
+    if (selected.size === 0) {
+      setAttempted(true)
+      return
+    }
+    setError(null)
     exportAccounts.mutate(
       { accountIds: [...selected], labels: sheetLabels(t) },
       {
         onSuccess: ({ filename }) => {
           toast.success(t('accounts.export.success', { filename }))
-          onDone()
+          onClose()
         },
-        onError: error => toast.error(extractErrorMessage(error)),
-      }
+        // Said in the window, which keeps the selection for a retry.
+        onError: (err) => setError(formatApiError(err, t)),
+      },
     )
   }
 
-  if (accounts.length === 0) {
-    return <EmptyState icon={<DownloadSimple className="size-12" />} title={t('accounts.export.empty')} />
-  }
-
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <Button variant="ghost" size="sm" onClick={toggleAll}>
-          {allSelected ? t('accounts.export.selectNone') : t('accounts.export.selectAll')}
-        </Button>
-        <span className="text-sm text-muted-foreground">
-          {t('accounts.export.selected', { count: selected.size })}
-        </span>
-      </div>
-
-      <div className="max-h-80 overflow-y-auto rounded-lg border">
-        <ul className="divide-y">
-          {sorted.map(account => (
-            <li key={account.id}>
-              <label className="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-muted">
-                <Checkbox
-                  checked={selected.has(account.id)}
-                  onCheckedChange={() => toggle(account.id)}
+    <DialogForm
+      title={t('accounts.export.title')}
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel={t('accounts.export.submit')}
+      submitting={exportAccounts.isPending}
+      error={error}
+    >
+      <Text type="supporting" color="secondary">{t('accounts.export.description')}</Text>
+      <CheckboxInput
+        label={t('accounts.export.all')}
+        description={t('accounts.export.selected', { count: selected.size })}
+        value={allState}
+        // A partial selection completes first, as a header checkbox does in any list.
+        onChange={() => setSelected(allState === true ? new Set() : new Set(accounts.map((a) => a.id)))}
+        // Gone as soon as one account is ticked again.
+        status={attempted && selected.size === 0 ? { type: 'error', message: t('accounts.export.noneSelected') } : undefined}
+      />
+      {groups.map(({ group, accounts: groupAccounts }) => (
+        // Plain rows rather than a CheckboxList: its rows tint once ticked, and every row starts
+        // ticked here, which turned the whole list into one green block.
+        <section key={group} aria-labelledby={`export-group-${group}`} className="flex flex-col gap-1">
+          <Text type="label" id={`export-group-${group}`} color="secondary">{t(assetGroupLabelKey(group))}</Text>
+          <ul className="divide-y divide-border">
+            {groupAccounts.map((account) => (
+              <li key={account.id} className="flex items-center justify-between gap-3 py-2">
+                <CheckboxInput
+                  label={account.name}
+                  description={t(accountTypeLabelKey(account.type))}
+                  value={selected.has(account.id)}
+                  onChange={() => toggle(account.id)}
+                  className="min-w-0"
                 />
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">{account.name}</span>
-                <AccountTypeBadge type={account.type} />
-                <CurrencyDisplay
-                  value={account.currentBalanceEur}
-                  className="text-sm tabular-nums text-foreground"
-                />
-              </label>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      <DialogFooter>
-        <Button onClick={submit} disabled={selected.size === 0 || exportAccounts.isPending}>
-          {exportAccounts.isPending
-            ? <CircleNotch className="size-4 animate-spin" />
-            : <DownloadSimple className="size-4" />}
-          {t('accounts.export.submit')}
-        </Button>
-      </DialogFooter>
-    </div>
+                {/* A balance, not a variation: never coloured, a debt included. */}
+                <CurrencyDisplay value={account.currentBalanceEur} className="shrink-0 text-sm tabular-nums" />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </DialogForm>
   )
 }

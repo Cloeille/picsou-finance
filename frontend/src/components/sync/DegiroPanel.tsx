@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react"
 import { User } from '@phosphor-icons/react'
 import { useTranslation } from "react-i18next"
-import { Badge } from "@/components/ui/badge"
-import { Card, CardContent } from "@/components/ui/card"
-import { ConnectorField, ConnectorSessionActions, ConnectorSubmit } from "./ConnectorControls"
+import { Text } from "@astryxdesign/core/Text"
+import { ConnectorField, ConnectorNote, ConnectorSessionActions, ConnectorStatus, ConnectorSubmit } from "./ConnectorControls"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { ConnectorErrorCard } from "./ConnectorDiagnostic"
 import {
@@ -77,34 +76,21 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
   }, [onConnected, connected])
 
   if (status.isLoading) {
-    return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+    return <Text type="supporting" color="secondary">{t("common.loading")}</Text>
   }
 
   return (
-    <div className="space-y-6">
-      <Card size="sm">
-        <CardContent>
-          <div className="flex flex-wrap items-center gap-3">
-            {connected ? (
-              <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                {t("sync.degiro.sessionActive")}
-              </Badge>
-            ) : needsReauth ? (
-              <Badge variant="secondary">
-                {t("sync.degiro.reauthRequired")}
-              </Badge>
-            ) : (
-              <Badge variant="outline">{t("sync.degiro.noSession")}</Badge>
-            )}
-            {status.data?.lastSyncedAt && (
-              <span className="text-sm text-muted-foreground">
-                {t("sync.degiro.lastSyncedAt")} {formatDate(status.data.lastSyncedAt)}
-              </span>
-            )}
-          </div>
-          <p className="mt-2 text-sm text-muted-foreground">{t("sync.degiro.scope")}</p>
-        </CardContent>
-      </Card>
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus
+        connected={connected}
+        activeLabel={t("sync.degiro.sessionActive")}
+        attention={!connected && needsReauth ? { label: t("sync.degiro.reauthRequired"), severity: "warning" } : undefined}
+        scope={t("sync.degiro.scope")}
+      >
+        {status.data?.lastSyncedAt && (
+          <ConnectorNote>{t("sync.degiro.lastSyncedAt")} {formatDate(status.data.lastSyncedAt)}</ConnectorNote>
+        )}
+      </ConnectorStatus>
 
       {visibleError && (
         <ConnectorErrorCard
@@ -165,7 +151,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
 
       {(!connected || needsReauth) && authState !== "AWAITING_TOTP" && (
         <form
-          className="space-y-4"
+          className="flex flex-col gap-4"
           onSubmit={event => {
             event.preventDefault()
             setError(null)
@@ -201,24 +187,21 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
             )
           }}
         >
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <ConnectorField
-                id="degiro-panel-username" kind="login" icon={User} label={t("sync.degiro.username")}
-                value={username} onChange={setUsername}
-              />
-              <ConnectorField
-                id="degiro-panel-password" kind="password" label={t("sync.degiro.password")}
-                value={password} onChange={setPassword}
-              />
-              <ConnectorSubmit busy={initiate.isPending} label={t("sync.degiro.connect")} />
-            </CardContent>
-          </Card>
+          <ConnectorField
+            id="degiro-panel-username" kind="login" icon={User} label={t("sync.degiro.username")}
+            value={username} onChange={setUsername}
+          />
+          <ConnectorField
+            id="degiro-panel-password" kind="password" label={t("sync.degiro.password")}
+            value={password} onChange={setPassword}
+          />
+          <ConnectorSubmit busy={initiate.isPending} label={t("sync.degiro.connect")} />
         </form>
       )}
 
       {authState === "AWAITING_TOTP" && (
         <form
+          className="flex flex-col gap-4"
           onSubmit={event => {
             event.preventDefault()
             if (!processId) return
@@ -244,16 +227,12 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
             )
           }}
         >
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <p className="text-sm text-muted-foreground">{t("sync.degiro.totpPrompt")}</p>
-              <ConnectorField
-                id="degiro-panel-totp" kind="otp" label={t("sync.degiro.totpCode")}
-                minLength={6} maxLength={6} value={totpCode} onChange={setTotpCode}
-              />
-              <ConnectorSubmit busy={complete.isPending} disabled={totpCode.length !== 6} label={t("sync.degiro.connect")} />
-            </CardContent>
-          </Card>
+          <Text type="supporting" color="secondary">{t("sync.degiro.totpPrompt")}</Text>
+          <ConnectorField
+            id="degiro-panel-totp" kind="otp" label={t("sync.degiro.totpCode")}
+            minLength={6} maxLength={6} value={totpCode} onChange={setTotpCode}
+          />
+          <ConnectorSubmit busy={complete.isPending} label={t("sync.degiro.connect")} />
         </form>
       )}
     </div>

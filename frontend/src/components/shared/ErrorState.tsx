@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Warning } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@astryxdesign/core/Button'
 
 interface ErrorStateProps {
   /** Heading; defaults to a localized "Error". */
@@ -21,9 +21,7 @@ export function ErrorState({ title, message, onRetry, messageOnly }: ErrorStateP
         <p className={messageOnly ? 'text-sm text-muted-foreground' : 'mt-1 text-sm text-muted-foreground'}>{message}</p>
       )}
       {onRetry && (
-        <Button variant="outline" onClick={onRetry} className="mt-4">
-          {t('common.retry')}
-        </Button>
+        <Button label={t('common.retry')} variant="secondary" onClick={onRetry} className="mt-4" />
       )}
     </div>
   )

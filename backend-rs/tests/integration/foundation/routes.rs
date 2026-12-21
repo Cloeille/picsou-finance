@@ -59,6 +59,14 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/api/yomoni/connection"),
     ("GET", "/api/caisse-epargne/sessions"),
     ("GET", "/api/banque-populaire/sessions"),
+    // The Bricks.co connector (#902), written after the Java backend.
+    ("POST", "/api/bricks/auth/initiate"),
+    ("POST", "/api/bricks/auth/complete"),
+    ("POST", "/api/bricks/sync"),
+    ("GET", "/api/bricks/status"),
+    ("DELETE", "/api/bricks/session"),
+    ("PUT", "/api/amex/auto-reconnect"),
+    ("DELETE", "/api/amex/auto-reconnect"),
 ];
 
 /// Spring and axum share the {name} syntax; a regex constraint ({id:\d+}) and the variable name

@@ -1,6 +1,6 @@
 # Feature: Manual Transactions
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-21
 
 ## Context
 
@@ -17,7 +17,7 @@ Five new columns on the `transaction` table (all nullable or defaulted, backward
 ```sql
 ALTER TABLE transaction
   ADD COLUMN is_manual      BOOLEAN       NOT NULL DEFAULT FALSE,
-  ADD COLUMN tx_type        VARCHAR(20)   NULL,  -- DEPOSIT | WITHDRAWAL | BUY | SELL | DIVIDEND | FEE
+  ADD COLUMN tx_type        VARCHAR(20)   NULL,  -- DEPOSIT | WITHDRAWAL | BUY | SELL | DIVIDEND | FEE | INTEREST
   ADD COLUMN ticker         VARCHAR(30)   NULL,
   ADD COLUMN quantity       NUMERIC(20,8) NULL,
   ADD COLUMN price_per_unit NUMERIC(20,8) NULL;
@@ -53,7 +53,10 @@ ALTER TABLE transaction
 
 ### Transaction types
 
-`TransactionType` enum: `DEPOSIT`, `WITHDRAWAL`, `BUY`, `SELL`, `DIVIDEND`, `FEE`.
+`TransactionType` enum: `DEPOSIT`, `WITHDRAWAL`, `BUY`, `SELL`, `DIVIDEND`, `FEE`, `INTEREST`.
+`INTEREST` (#1309) is interest received: income, but neither a dividend (the dividend views do not
+read it) nor a transfer candidate (pairing only retypes untyped, `DEPOSIT` and `WITHDRAWAL` rows).
+There is no `CHECK` on `tx_type` on either engine, so a new value needs no migration.
 
 - Cash accounts (CHECKING, SAVINGS, LEP, OTHER): use DEPOSIT / WITHDRAWAL. The `amount` field is signed (positive = deposit, negative = withdrawal).
 - Investment accounts (PEA, COMPTE_TITRES, CRYPTO, ASSURANCE_VIE, PER, PRECIOUS_METALS, BROKERAGE): use BUY / SELL. The `amount` is signed (negative for BUY, positive for SELL, reflecting cash flow).
@@ -190,13 +193,20 @@ Bank-synced transactions (`isManual = false`) are read-only for amount, date, an
 
 ### Frontend
 
-`AddTransactionModal` is account-type-aware:
+`AddTransactionModal` is account-type-aware. It is an Astryx dialog built on `DialogForm`
+(see [the frontend convention](../conventions/frontend.md#astryx)); the direction is a
+`SegmentedControl` and the date an Astryx `DateInput`.
 
 **Cash accounts (CHECKING, SAVINGS, LEP, OTHER):**
-- Date, DEPOSIT/WITHDRAWAL toggle, Description, Amount (always positive — toggle sets sign), Category (optional dropdown — pre-filled from existing category when editing)
+- Date, Deposit/Withdrawal, Description, Amount (always positive — the direction sets the sign), Category (optional; a searchable Selector grouped by kind, a bottom sheet on a phone, pre-filled from the existing category when editing)
 
 **Investment accounts (PEA, COMPTE_TITRES, CRYPTO, ASSURANCE_VIE, PER, PRECIOUS_METALS, BROKERAGE):**
-- Date, BUY/SELL toggle, **Ticker ou ISIN** (a ticker like `IWDA.AS` or a 12-char ISIN like `IE00B4L5Y983`), Name (auto-filled from existing holdings when the ticker matches; otherwise resolved from the ISIN backend-side), Quantity, Price per unit, **Fees (optional, folded into the PMP)**, Total (read-only)
+- Date, Buy/Sell, **Ticker ou ISIN** (a ticker like `IWDA.AS` or a 12-char ISIN like `IE00B4L5Y983`), Name (auto-filled from existing holdings when the ticker matches; otherwise resolved from the ISIN backend-side), Quantity, Price per unit, **Fees (optional, folded into the PMP)**, and the total under them once it can be computed. A precious-metals account picks its product from the catalogue in a Selector, with a Retry button when the catalogue failed.
+
+Amounts take a comma or a point. Saving checks each field and writes what is missing or wrong
+under it (no date, no ticker or product, a quantity of zero, a negative price or fee, no
+description, an amount of zero), then focuses the first; a refusal from the server stays in the
+dialog, which stays open.
 
 The Transactions list groups rows by booking date. Headings stay compact for a single-year list;
 when the visible list spans multiple calendar years, every heading includes its year. It shows a
@@ -206,6 +216,10 @@ frontend i18n. Provider descriptions on synced transactions remain unchanged. Ta
 a detail sheet/dialog; for synced transactions the **category chip there is tappable** and opens
 the category picker, while all other fields remain display-only.
 
+Changing a manual description, including one imported from a CSV statement, refreshes the
+merchant label and brand shown in the list and details. A name with no matching brand clears
+the previous logo. The edit keeps the category unless the member selects another one.
+
 After submit, `useAddTransaction` / `useUpdateTransaction` / `useDeleteTransaction` hooks invalidate `accounts` (covering the account list, portfolio, account detail, transactions, holdings, account history, and realized P&L), `dashboard`, `history`, `pnl`, `net-worth-intraday`, `analysis`, `goals`, `dividends`, and `budget` queries.
 
 ### Key files
@@ -214,7 +228,7 @@ After submit, `useAddTransaction` / `useUpdateTransaction` / `useDeleteTransacti
 |------|------|
 | `backend-rs/migrations/V24__manual_transactions.sql` | Schema extension (is_manual, tx_type, ticker, quantity, price_per_unit) |
 | `backend-rs/migrations/V36__transaction_security_name.sql` | Adds `transaction.name` (position label) |
-| `backend-rs/src/ledger/model.rs` | Enum (DEPOSIT, WITHDRAWAL, BUY, SELL, DIVIDEND, FEE) |
+| `backend-rs/src/ledger/model.rs` | Enum (DEPOSIT, WITHDRAWAL, BUY, SELL, DIVIDEND, FEE, INTEREST) |
 | `backend-rs/src/ledger/holding_compute.rs` | Derives holdings (qty, VWAP, **name**) from BUY/SELL transactions |
 | `backend-rs/src/ledger/manual_transactions.rs` | Orchestrates add/edit/delete + re-derivation; persists `fees`; delegates ISIN/ticker/description to `InstrumentFieldResolver` |
 | `InstrumentFieldResolver.java` | Shared ISIN→ticker/name resolver with language-neutral persisted descriptions (reused by the CSV importer) |
@@ -252,5 +266,6 @@ After submit, `useAddTransaction` / `useUpdateTransaction` / `useDeleteTransacti
 - `HoldingComputeServiceTest` — 11 unit tests: BUY-only, multi-BUY VWAP, BUY+SELL, fully-sold position, null ticker/quantity skipping, multiple tickers, existing holding update, plus position name = newest transaction's name and name-preserved-when-transactions-have-none.
 - `ManualTransactionServiceTest` (`tests/integration/ledger/manual_transactions.rs`) — manual cash add (balance anchored via the helper + snapshots rebuilt), synced cash add (transaction saved, balance/snapshots untouched), investment add (holdings recomputed, for both manual and synced accounts), non-owned account rejection, manual delete, synced-account delete (no reconstruct), synced-transaction delete rejection, not-found rejection, ISIN input → resolved ticker/name/description, plain-ticker uppercased with the user "Nom" winning, omitted/blank currency defaulting to the account currency, explicit foreign currency converting the balance without snapshot drift, blank currency on update preserving the stored currency, and HTTP endpoint rollback with 422 on missing FX rate.
 - `FinaryPersistenceHelperTest` (`tests/integration/ledger/manual_ledger.rs`) — statement preservation: hand-entered snapshots survive a rebuild (never deleted, dates skipped, no derived row before the oldest statement, a manual today wins over the anchor); balance anchoring (no statement → sum of every transaction, statement → statement plus later transactions, foreign-currency anchor converted back, foreign-currency transactions converted into the account currency with 422 on missing/zero rate).
-- `TransactionsList.test.tsx` — localized BUY, SELL, DIVIDEND, and FEE fallbacks, provider-description preservation, localized search, and date-heading behavior.
+- `AddTransactionModal.test.tsx` — the fields per account type, the product picker, edit seeds, and the checks: missing cash fields, a mark cleared by typing, a withdrawal saved as money out under its category, a server refusal kept in the open dialog.
+- `TransactionsList.test.tsx` — localized BUY, SELL, DIVIDEND, FEE, and INTEREST fallbacks, provider-description preservation, localized search, date-heading behavior, and one account's ledger by month (the next month with a transaction, a search across every month, no account name, the title left to a tab).
 - `OpenFigiIsinConverterTest` — 4 unit tests for the `isIsin()` detector: valid ISINs, case/whitespace normalization, rejects tickers/non-ISIN strings, rejects null/blank.

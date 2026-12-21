@@ -1384,3 +1384,66 @@ async fn kraken_errors_save_nothing_and_a_rejected_key_says_which_permission() {
     }
     assert_eq!(session_count(&app).await, 0);
 }
+
+#[tokio::test]
+async fn a_kraken_nano_holding_synced_before_the_xno_rename_keeps_its_cost_basis() {
+    let server = MockServer::start().await;
+    kraken(&server, json!({"error": [], "result": {"NANO": "10"}})).await;
+    let app = app_with(&server).await;
+    price(&app, "XNO", "1.20").await;
+    let client = app.login_admin().await;
+    let account_id = add(
+        &client,
+        json!({"type": "KRAKEN", "apiKey": KEY, "apiSecret": KRAKEN_SECRET}),
+    )
+    .await
+    .json()["id"]
+        .as_i64()
+        .unwrap();
+    // A sync from before the rename stored the coin as NANO, and the member set its cost basis.
+    picsou::db::query(
+        "UPDATE account_holding SET ticker = 'NANO', name = 'NANO', average_buy_in = 0.70 \
+         WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let holding_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account_holding WHERE account_id = $1 AND ticker = 'NANO'",
+    )
+    .bind(account_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let session_id: i64 = picsou::db::query_scalar("SELECT id FROM crypto_exchange_session")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+
+    let response = client
+        .post(&format!("{EXCHANGE}/{session_id}/sync"))
+        .send()
+        .await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    type Row = (i64, String, Option<String>, Decimal, Option<Decimal>);
+    let rows: Vec<Row> = picsou::db::query_as(
+        "SELECT id, ticker, name, quantity, average_buy_in FROM account_holding WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![(
+            holding_id,
+            "XNO".to_owned(),
+            Some("XNO".to_owned()),
+            d("10"),
+            Some(d("0.70"))
+        )],
+        "the NANO holding carries over to XNO with the member's cost basis"
+    );
+}

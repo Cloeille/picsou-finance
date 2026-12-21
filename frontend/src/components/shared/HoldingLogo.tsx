@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { useDarkTheme } from '@/hooks/use-dark-theme'
 import { bundledHoldingLogoUrl } from '@/lib/provider-logos'
@@ -31,6 +31,8 @@ import { cn, deriveMonogram } from '@/lib/utils'
  *   black logo (Apple's) on the light variant would otherwise vanish against a dark table.
  * - A holding the backend has no mark for may still get a bundled one from its ticker prefix
  *   (`bundledHoldingLogoUrl`): a CORUM Life fund line shows CORUM's mark instead of initials.
+ * - A caller may pass its own `fallback`: the accounts page's positions card draws the kind of
+ *   asset, as its account rows do, where two-letter initials told Amazon from Apple ("AI") badly.
  */
 export function HoldingLogo({
   logoUrl,
@@ -38,6 +40,7 @@ export function HoldingLogo({
   ticker,
   name,
   className,
+  fallback,
 }: {
   logoUrl: string | null | undefined
   logoUrlDark?: string | null
@@ -46,6 +49,8 @@ export function HoldingLogo({
   /** The holding's name, whose initials stand in for a missing mark. Blank, or equal to the ticker, the disc stays empty. */
   name?: string | null
   className?: string
+  /** What stands in for a missing mark, in place of the name's initials. */
+  fallback?: ReactNode
 }) {
   const dark = useDarkTheme()
   const url = (dark && logoUrlDark) || logoUrl || bundledHoldingLogoUrl(ticker, name)
@@ -68,7 +73,7 @@ export function HoldingLogo({
         />
       )}
       <AvatarFallback aria-hidden className="bg-muted text-[0.6rem] font-semibold">
-        {monogram}
+        {fallback ?? monogram}
       </AvatarFallback>
     </Avatar>
   )

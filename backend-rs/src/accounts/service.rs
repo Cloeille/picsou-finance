@@ -10,6 +10,7 @@ use chrono::{DateTime, Months, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+use super::connection::provider_names_the_bank;
 use super::dto::{AccountResponse, responses_for_viewer, to_response};
 use super::jdecimal;
 use super::query::Params;
@@ -525,7 +526,12 @@ pub async fn update(
     }
     account.name = req.name().to_owned();
     account.account_type = kind;
-    account.provider = req.provider.clone();
+    // An account converted to a type kept by hand leaves its sync, and takes any provider.
+    if !provider_names_the_bank(&account)
+        || matches!(kind, AccountType::Scpi | AccountType::PeerLoan)
+    {
+        account.provider = req.provider.clone();
+    }
     account.currency = req.currency.clone().unwrap_or_default();
     // refreshBankLogo: manual accounts only, and only when the bank changed or never resolved.
     if account.is_manual {
@@ -1229,13 +1235,14 @@ pub async fn update_transaction(
     Json(req): Json<TransactionRequest>,
 ) -> AppResult<axum::Json<TransactionResponse>> {
     let preresolved = pre_resolve_isin(&state, id, auth.member_id, Some(tx_id), &req).await?;
+    let kb = state.ledger.knowledge_base(&state.db).await?;
     prefetch_entry_prices(&state, id, auth.member_id, &req, preresolved.as_ref()).await?;
     let mut tx = state.db.begin().await?;
     let response = manual_transactions::update_transaction(
         &mut tx.as_handle(),
         entry_ctx(&state),
-        id,
-        tx_id,
+        &kb,
+        (id, tx_id),
         auth.member_id,
         &req,
         async move |isin: &str| {

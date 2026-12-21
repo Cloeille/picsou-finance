@@ -635,7 +635,7 @@ fn pick_dominant(ticker: &str, ranked: &[&MarketEntry]) -> Option<Coin> {
     Some(Coin { id, name })
 }
 
-fn local_start_of_day_epoch(zone: chrono_tz::Tz, date: NaiveDate) -> i64 {
+pub(crate) fn local_start_of_day_epoch(zone: chrono_tz::Tz, date: NaiveDate) -> i64 {
     let naive = date.and_hms_opt(0, 0, 0).expect("midnight");
     local_datetime_epoch(zone, naive)
 }

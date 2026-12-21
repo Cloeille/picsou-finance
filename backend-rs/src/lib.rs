@@ -63,7 +63,7 @@ pub struct Inner {
     pub jwt: Jwt,
     pub crypto: CryptoEncryption,
     pub limits: RateLimiter,
-    /// Outbound HTTP (providers, sidecars); tests point base URLs at wiremock through Config.
+    /// Provider HTTP. Calls to sidecars use the connector pool with redirects disabled.
     pub http: reqwest::Client,
     pub setup_complete: AtomicBool,
     /// The CORS origins and secure-cookie mode the middleware reads on every request.
@@ -117,6 +117,12 @@ impl Deref for AppState {
     }
 }
 
+fn http_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .user_agent(concat!("picsou/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(10))
+}
+
 impl AppState {
     pub(crate) fn downgrade(&self) -> Weak<Inner> {
         Arc::downgrade(&self.0)
@@ -138,10 +144,7 @@ impl AppState {
         let desktop_gate_cookie_secret = hex::encode(desktop_gate_bytes);
         let connectors = connectors::Connectors::new(&config, db.clone())?;
         let crypto = CryptoEncryption::new(&config.crypto_key)?;
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("picsou/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .build()?;
+        let http = http_client_builder().build()?;
         let market = market::Market::new(&config, &db, &http, &clock);
         let wealth = wealth::Wealth::new(&config, &db, &http, &clock);
         let jobs = jobs::JobsState::new(db.clone(), clock.clone());

@@ -11,6 +11,7 @@ mod bnp;
 mod bourse_direct;
 mod bourso;
 mod bpce_connections;
+mod bricks;
 mod caisse_epargne;
 mod cic;
 mod cmes;

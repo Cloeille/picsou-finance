@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
+import { SHOWN } from '@/test/visible-text'
 
 const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -242,29 +243,33 @@ describe('CaisseEpargneTab', () => {
     it('Clear empties the entry', async () => {
       await openKeypad()
       pressKeys(1, 2, 3, 4, 5, 6)
-      expect(validateButton()).toBeEnabled()
+      expect(validateButton()).not.toHaveAttribute('aria-disabled', 'true')
 
       fireEvent.click(screen.getByText('sync.caisseEpargne.keypad.clear'))
 
       expect(dots().querySelectorAll('[data-dot]')).toHaveLength(0)
-      expect(validateButton()).toBeDisabled()
+      fireEvent.click(validateButton())
+      expect(screen.getAllByText('sync.keypad.incomplete').length).toBeGreaterThan(0)
     })
 
-    it('enables Validate only for 6 to 12 clicks', async () => {
+    // Validate is never greyed out: under six clicks, a press says digits are missing.
+    it('validates only 6 to 12 clicks, and says digits are missing before', async () => {
       await openKeypad()
-      expect(validateButton()).toBeDisabled()
+      const calls = apiPost.mock.calls.length
+      const incomplete = () => screen.queryByText('sync.keypad.incomplete', SHOWN)
 
       pressKeys(0, 1, 2, 3, 4)
-      expect(validateButton()).toBeDisabled()
+      fireEvent.click(validateButton())
+      expect(incomplete()).toBeInTheDocument()
+      expect(apiPost).toHaveBeenCalledTimes(calls)
       pressKeys(5)
-      expect(validateButton()).toBeEnabled()
+      expect(incomplete()).not.toBeInTheDocument()
       pressKeys(6, 7, 8, 9, 0, 1)
       expect(dots().querySelectorAll('[data-dot]')).toHaveLength(12)
-      expect(validateButton()).toBeEnabled()
 
       pressKeys(2)
       expect(dots().querySelectorAll('[data-dot]')).toHaveLength(12)
-      expect(validateButton()).toBeEnabled()
+      expect(incomplete()).not.toBeInTheDocument()
     })
 
     it('counts down from expiresInSeconds', async () => {
@@ -1101,7 +1106,8 @@ describe('CaisseEpargneTab', () => {
 
         await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1))
         expect(invalidate).toHaveBeenCalledWith({ queryKey: ['accounts'] })
-        expect(screen.getByText('sync.caisseEpargne.errors.sessionExpired', { selector: 'p' })).toBeInTheDocument()
+        const rowsShown = screen.getAllByRole('listitem').filter((li) => /connectionLabel/.test(li.textContent ?? ''))
+        expect(rowsShown.filter((li) => li.textContent?.includes('sync.caisseEpargne.errors.sessionExpired'))).toHaveLength(1)
       })
     })
 
@@ -1122,7 +1128,7 @@ describe('CaisseEpargneTab', () => {
         renderTab()
         const connect = await openAddForm()
 
-        expect(connect).toBeDisabled()
+        expect(connect).toHaveAttribute('aria-disabled', 'true')
         fireEvent.submit(connect.closest('form')!)
         await act(async () => {})
         expect(apiPost).not.toHaveBeenCalled()
@@ -1141,7 +1147,7 @@ describe('CaisseEpargneTab', () => {
         const connect = await openAddForm()
 
         const retry = await screen.findByText('common.retry')
-        expect(connect).toBeDisabled()
+        expect(connect).toHaveAttribute('aria-disabled', 'true')
         fireEvent.submit(connect.closest('form')!)
         await act(async () => {})
         expect(apiPost).not.toHaveBeenCalled()
@@ -1149,7 +1155,7 @@ describe('CaisseEpargneTab', () => {
         listing = 'working'
         fireEvent.click(retry)
         await screen.findByText(/connectionLabel.*123/)
-        await waitFor(() => expect(connect).toBeEnabled())
+        await waitFor(() => expect(connect).not.toHaveAttribute('aria-disabled', 'true'))
         fireEvent.click(connect)
 
         await waitFor(() =>

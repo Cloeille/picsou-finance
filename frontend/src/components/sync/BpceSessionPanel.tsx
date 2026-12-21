@@ -1,27 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import {
-  Bank,
-  ArrowsClockwise,
-  Plus,
-  SignOut,
-  DeviceMobile,
-} from '@phosphor-icons/react'
+import { Bank, DeviceMobile, Plus, SignOut } from '@phosphor-icons/react'
 import { useTranslation } from "react-i18next"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { ConnectorField, ConnectorSessionActions, ConnectorSubmit } from "./ConnectorControls"
-import { Label } from "@/components/ui/label"
+import { Badge } from "@astryxdesign/core/Badge"
+import { Button } from "@astryxdesign/core/Button"
+import { Icon } from "@astryxdesign/core/Icon"
+import { Selector } from "@astryxdesign/core/Selector"
+import { Text } from "@astryxdesign/core/Text"
+import { Token } from "@astryxdesign/core/Token"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+  ConnectorField, ConnectorNote, ConnectorSection, ConnectorSessionActions, ConnectorStatus, ConnectorSubmit,
+  ConnectorWaiting,
+} from "./ConnectorControls"
+import { ConnectorKeypad } from "./ConnectorKeypad"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
-import { NativeSelect } from "@/components/shared/NativeSelect"
 import { ConnectorErrorCard } from "./ConnectorDiagnostic"
 import {
   useBpceClearSession,
@@ -36,8 +27,8 @@ import { useSidecarErrors, formatCountdown, isLostRequest } from "@/features/syn
 import type { BpceAuthInitResponse, CaisseEpargneSessionStatus } from "@/types/api"
 
 /**
- * `KEYPAD` is a pop-up showing the bank's virtual keypad: the user reads the
- * pad and clicks his own digits. Picsou never sees the password, only the
+ * `KEYPAD` shows the bank's virtual keypad in place of the form: the user reads
+ * the pad and clicks their own digits. Picsou never sees the password, only the
  * positions of the clicked keys, held in component state until Validate.
  * `AWAITING_APP` has no form: the bank pushes a Sécur'Pass notification and the
  * completion request stays open until the user approves it on their phone.
@@ -169,6 +160,8 @@ export function BpceSessionPanel({
   const [knownConnectionIds, setKnownConnectionIds] = useState<ReadonlySet<number> | null>(null)
   // Synchronous guard: state updates are async, so a fast double click could
   // otherwise reach the bank twice.
+  // Set by the first press of Connect: the region list then says when nothing is picked.
+  const [regionAttempted, setRegionAttempted] = useState(false)
   const submitting = useRef(false)
   // Set once the login completed and its first sync was queued: the caller is told
   // "connected" only when that sync succeeded, so the accounts exist by then.
@@ -290,7 +283,7 @@ export function BpceSessionPanel({
   }, [authState])
 
   // The pad is stable for a short time only: once it is out of date nothing may
-  // be sent, so the pop-up closes and everything the user clicked is dropped.
+  // be sent, so the keypad goes away and everything the user clicked is dropped.
   useEffect(() => {
     if (authState !== "KEYPAD") return
     const timer = setInterval(() => setKeypadSecondsLeft((value) => Math.max(0, value - 1)), 1_000)
@@ -409,51 +402,34 @@ export function BpceSessionPanel({
     }
   }
 
-  if (status.isLoading)
-    return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+  if (status.isLoading) return <Text type="supporting" color="secondary">{t("common.loading")}</Text>
 
-  const showForm = (!connected || adding) && authState !== "AWAITING_APP"
+  const keypadUp = authState === "KEYPAD" && pad !== null
+  const showForm = (!connected || adding) && authState !== "AWAITING_APP" && !keypadUp
   const pending =
     authState === "SUBMITTING" || authState === "KEYPAD" || authState === "SENDING_KEYPAD"
   // With a region step, nothing goes out before both choices are made.
   const incomplete = !useRememberedIdentifier && regions !== undefined && (region === "" || customerId === "")
 
   return (
-    <div className="space-y-6">
-      <Card size="sm">
-        <CardContent>
-          <Badge
-            className={
-              connected ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : undefined
-            }
-            variant={connected ? "default" : "outline"}
-          >
-            {connected
-              ? t(key("sessionActive"))
-              : t(key("noSession"))}
-          </Badge>
-          <p className="mt-2 text-sm text-muted-foreground">{t(key("scope"))}</p>
-          {isSyncing && (
-            <p className="mt-2 text-sm text-muted-foreground">
-              {syncStatus === "QUEUED"
-                ? t(key("queued"))
-                : t(key("syncing"))}
-            </p>
-          )}
-          {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
-            <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
-              {t(key("syncSuccess"))}
-              {/* The list it points to is only rendered for a live session. */}
-              {connected && unsupportedCount > 0 && (
-                <span className="text-muted-foreground">
-                  {" "}
-                  {t("sync.bpceContracts.notImported", { count: unsupportedCount })}
-                </span>
-              )}
-            </p>
-          )}
-        </CardContent>
-      </Card>
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus connected={connected} activeLabel={t(key("sessionActive"))} scope={t(key("scope"))}>
+        {isSyncing && (
+          <ConnectorNote>{syncStatus === "QUEUED" ? t(key("queued")) : t(key("syncing"))}</ConnectorNote>
+        )}
+        {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
+          <ConnectorNote tone="success">
+            {t(key("syncSuccess"))}
+            {/* The list it points to is only rendered for a live session. */}
+            {connected && unsupportedCount > 0 && (
+              <span className="text-muted-foreground">
+                {" "}
+                {t("sync.bpceContracts.notImported", { count: unsupportedCount })}
+              </span>
+            )}
+          </ConnectorNote>
+        )}
+      </ConnectorStatus>
 
       {visibleError && (
         <ConnectorErrorCard
@@ -486,248 +462,179 @@ export function BpceSessionPanel({
             onDisconnect={() => setConfirmingDisconnect(true)}
           >
             {!adding && (
-              <Button type="button" variant="outline" onClick={() => setAdding(true)}>
-                <Plus aria-hidden="true" />
-                {t(key("addConnection"))}
-              </Button>
+              <Button
+                type="button"
+                label={t(key("addConnection"))}
+                icon={<Icon icon={Plus} />}
+                variant="secondary"
+                onClick={() => setAdding(true)}
+              />
             )}
           </ConnectorSessionActions>
 
           {unsupportedCount > 0 && (
-            <Card size="sm">
-              <CardContent className="space-y-2">
-                <p className="text-sm font-medium">{t(key("unsupportedTitle"))}</p>
-                <p className="text-sm text-muted-foreground">
-                  {t(key("unsupportedHint"))}
-                </p>
-                {/* Family and sub-family codes only: the contract id is never shown. */}
-                <ul className="flex flex-wrap gap-2">
-                  {status.data?.unsupported.map((contract, index) => {
-                    const code = contract.subFamilyCode
-                      ? `${contract.familyCode}/${contract.subFamilyCode}`
-                      : contract.familyCode
-                    const nameKey = KNOWN_UNSUPPORTED_CONTRACTS.get(code)
-                    return (
-                      <li key={`${contract.familyCode}-${index}`}>
-                        <Badge variant="outline">
-                          <span>{nameKey ? `${t(nameKey)} (${code})` : code}</span>
-                        </Badge>
-                      </li>
-                    )
-                  })}
-                </ul>
-              </CardContent>
-            </Card>
+            <ConnectorSection className="gap-2">
+              <Text weight="medium">{t(key("unsupportedTitle"))}</Text>
+              <Text type="supporting" color="secondary">{t(key("unsupportedHint"))}</Text>
+              {/* Family and sub-family codes only: the contract id is never shown. */}
+              <ul className="flex flex-wrap gap-2">
+                {status.data?.unsupported.map((contract, index) => {
+                  const code = contract.subFamilyCode
+                    ? `${contract.familyCode}/${contract.subFamilyCode}`
+                    : contract.familyCode
+                  const nameKey = KNOWN_UNSUPPORTED_CONTRACTS.get(code)
+                  return (
+                    <li key={`${contract.familyCode}-${index}`}>
+                      <Token label={nameKey ? `${t(nameKey)} (${code})` : code} />
+                    </li>
+                  )
+                })}
+              </ul>
+            </ConnectorSection>
           )}
         </>
       )}
 
       {/* Listed even when none is active, so an expired connection can still be removed. */}
       {sessions.data && sessions.data.length > 0 && (
-        <ul className="space-y-2">
-          {sessions.data.map((row) => (
-            <li key={row.id ?? undefined} className="flex items-center justify-between gap-3 text-sm">
-              <span className="font-mono">{t(key("connectionLabel"), { hint: row.identifierHint ?? "" })}</span>
-              {(!row.isActive || row.syncStatus !== "IDLE") && (
-                <Badge variant="outline">
-                  {!row.isActive
-                    ? t(key("errors.sessionExpired"))
-                    : row.syncStatus === "QUEUED"
-                      ? t(key("queued"))
-                      : row.syncStatus === "RUNNING"
-                        ? t(key("syncing"))
-                        : row.syncStatus === "SUCCESS"
-                          ? t(key("syncSuccess"))
-                          : (messageForCode(row.lastSyncError, "sync") ?? t(key("errors.serverError")))}
-                </Badge>
-              )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t(key("clearSession"))}
-                disabled={disconnectOne.isPending || row.id == null}
-                onClick={() => setRemovingId(row.id ?? null)}
-              >
-                <SignOut aria-hidden="true" />
-              </Button>
-            </li>
-          ))}
+        <ul className="flex flex-col gap-2">
+          {sessions.data.map((row) => {
+            const rowBadge = !row.isActive
+              ? t(key("errors.sessionExpired"))
+              : row.syncStatus === "QUEUED"
+                ? t(key("queued"))
+                : row.syncStatus === "RUNNING"
+                  ? t(key("syncing"))
+                  : row.syncStatus === "SUCCESS"
+                    ? t(key("syncSuccess"))
+                    : (messageForCode(row.lastSyncError, "sync") ?? t(key("errors.serverError")))
+            return (
+              <li key={row.id ?? undefined} className="flex items-center justify-between gap-3">
+                <Text type="supporting" className="font-mono">
+                  {t(key("connectionLabel"), { hint: row.identifierHint ?? "" })}
+                </Text>
+                {(!row.isActive || row.syncStatus !== "IDLE") && <Badge variant="neutral" label={rowBadge} />}
+                <Button
+                  type="button"
+                  label={t(key("clearSession"))}
+                  icon={<Icon icon={SignOut} />}
+                  isIconOnly
+                  variant="ghost"
+                  size="sm"
+                  isDisabled={disconnectOne.isPending || row.id == null}
+                  onClick={() => setRemovingId(row.id ?? null)}
+                />
+              </li>
+            )
+          })}
         </ul>
       )}
 
       {showForm && (
         <form
-          className="space-y-4"
+          className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
+            if (incomplete || baselineMissing) return
             void submit()
           }}
         >
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              {regions && !useRememberedIdentifier && (
-                <div className="space-y-2">
-                  <Label htmlFor={`${fieldIdPrefix}-region`}>{t(key("region"))}</Label>
-                  <NativeSelect
-                    id={`${fieldIdPrefix}-region`}
-                    value={region}
-                    onChange={(event) => setRegion(event.target.value)}
-                    required
-                  >
-                    <option value="" disabled>
-                      {t(key("regionPlaceholder"))}
-                    </option>
-                    {regions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </NativeSelect>
+          {regions && !useRememberedIdentifier && (
+            <Selector
+              id={`${fieldIdPrefix}-region`}
+              label={t(key("region"))}
+              placeholder={t(key("regionPlaceholder"))}
+              options={regions.map((option) => ({ value: option.value, label: option.label }))}
+              value={region || undefined}
+              onChange={setRegion}
+              status={regionAttempted && region === "" ? { type: "error", message: t("sync.field.chooseOne") } : undefined}
+              hasSearch={regions.length > 8}
+              searchPlaceholder={t("common.search")}
+              presentation="adaptive"
+              width="100%"
+            />
+          )}
+          {useRememberedIdentifier ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5">
+                <Icon icon={Bank} size="sm" color="secondary" />
+                <Text>{t(key("rememberedIdentifier"))}</Text>
+              </span>
+              <Button
+                type="button"
+                label={t(key("useAnotherIdentifier"))}
+                variant="ghost"
+                size="sm"
+                onClick={() => setTypingIdentifier(true)}
+              />
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <ConnectorField
+                id={`${fieldIdPrefix}-customer-id`} kind="text" icon={Bank} label={t(key("customerId"))}
+                format={alphanumericIdentifier ? "alphanumeric" : "digits"}
+                value={customerId} onChange={setCustomerId}
+              />
+              {status.data?.remembered === true && !adding && (
+                <div className="-ms-2 flex">
+                  <Button
+                    type="button"
+                    label={t(key("backToRememberedIdentifier"))}
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setTypingIdentifier(false)}
+                  />
                 </div>
               )}
-              <div className="space-y-2">
-                {useRememberedIdentifier ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="flex items-center text-sm">
-                      <Bank className="mr-1 inline-block size-4" />
-                      {t(key("rememberedIdentifier"))}
-                    </p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      onClick={() => setTypingIdentifier(true)}
-                    >
-                      {t(key("useAnotherIdentifier"))}
-                    </Button>
-                  </div>
-                ) : (
-                  <>
-                    <ConnectorField
-                      id={`${fieldIdPrefix}-customer-id`} kind="text" icon={Bank} label={t(key("customerId"))}
-                      format={alphanumericIdentifier ? "alphanumeric" : "digits"}
-                      value={customerId} onChange={setCustomerId}
-                    />
-                    {status.data?.remembered === true && !adding && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        onClick={() => setTypingIdentifier(false)}
-                      >
-                        {t(key("backToRememberedIdentifier"))}
-                      </Button>
-                    )}
-                  </>
-                )}
-              </div>
-              <ConnectorSubmit
-                busy={pending} disabled={incomplete || baselineMissing} label={t(key("connect"))} busyLabel={t(key("connecting"))}
-              />
-            </CardContent>
-          </Card>
+            </div>
+          )}
+          <ConnectorSubmit
+            busy={pending} label={t(key("connect"))} busyLabel={t(key("connecting"))}
+            isDisabled={baselineMissing}
+            onPress={() => setRegionAttempted(true)}
+          />
         </form>
       )}
 
-      {(!connected || adding) && authState === "AWAITING_APP" && (
-        <Card size="sm">
-          <CardContent className="flex items-center gap-3">
-            <DeviceMobile className="size-5 shrink-0 text-muted-foreground" />
-            <div className="flex-1 space-y-1">
-              <p className="text-sm">{t(key("securPassPrompt"))}</p>
-              <p className="text-sm text-muted-foreground">
-                {t(key("securPassHint"))}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {t(key("countdownLabel"))}{" "}
-                <span data-testid={`${fieldIdPrefix}-countdown`} className="tabular-nums font-medium">
-                  {formatCountdown(secondsLeft)}
-                </span>
-              </p>
-            </div>
-            <ArrowsClockwise className="size-4 shrink-0 animate-spin text-muted-foreground" />
-          </CardContent>
-        </Card>
+      {keypadUp && pad && (
+        <ConnectorKeypad
+          testIdPrefix={fieldIdPrefix}
+          title={t(key("keypad.title"))}
+          description={t(key("keypad.description"))}
+          columns={pad.columns}
+          // Plain <img src> only: the pad comes from the bank, nothing is injected as HTML.
+          // Names are ranks ("Key 1"), never digits, so assistive tech cannot leak them.
+          keys={pad.images.map((src) => (
+            <img src={src} alt="" draggable={false} className="size-full object-contain" />
+          ))}
+          keyLabel={(index) => t(key("keypad.key"), { n: index + 1 })}
+          enteredCount={positions.length}
+          enteredLabel={t(key("keypad.entered"), { count: positions.length })}
+          countdownLabel={t(key("keypad.countdownLabel"))}
+          secondsLeft={keypadSecondsLeft}
+          canValidate={positions.length >= MIN_POSITIONS && positions.length <= MAX_POSITIONS}
+          onPress={pressKey}
+          onClear={() => setPositions([])}
+          onCancel={cancelKeypad}
+          onValidate={() => void validateKeypad()}
+          labels={{
+            cancel: t(key("keypad.cancel")),
+            clear: t(key("keypad.clear")),
+            validate: t(key("keypad.validate")),
+          }}
+        />
       )}
-      <Dialog
-        open={authState === "KEYPAD"}
-        onOpenChange={(open) => {
-          if (!open) cancelKeypad()
-        }}
-      >
-        <DialogContent
-          showCloseButton={false}
-          className="sm:max-w-md"
-          onInteractOutside={(event) => event.preventDefault()}
-        >
-          <DialogHeader>
-            <DialogTitle>{t(key("keypad.title"))}</DialogTitle>
-            <DialogDescription>{t(key("keypad.description"))}</DialogDescription>
-          </DialogHeader>
-          {pad && (
-            <>
-              {/* Plain <img src> only: the pad comes from the bank, nothing is injected as HTML.
-                  Names are ranks ("Key 1"), never digits, so assistive tech cannot leak them. */}
-              <div
-                data-testid={`${fieldIdPrefix}-keypad-grid`}
-                className="grid gap-2"
-                style={{ gridTemplateColumns: `repeat(${pad.columns}, minmax(0, 1fr))` }}
-              >
-                {pad.images.map((src, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    aria-label={t(key("keypad.key"), { n: index + 1 })}
-                    className="flex aspect-square items-center justify-center rounded-lg border bg-background p-1 hover:bg-muted"
-                    onClick={() => pressKey(index)}
-                  >
-                    <img src={src} alt="" draggable={false} className="size-full object-contain" />
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <div
-                  data-testid={`${fieldIdPrefix}-keypad-dots`}
-                  role="img"
-                  aria-label={t(key("keypad.entered"), { count: positions.length })}
-                  className="flex min-h-4 flex-wrap items-center gap-1.5"
-                >
-                  {positions.map((_, index) => (
-                    <span key={index} data-dot className="size-2.5 rounded-full bg-foreground" />
-                  ))}
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  {t(key("keypad.countdownLabel"))}{" "}
-                  <span data-testid={`${fieldIdPrefix}-keypad-countdown`} className="tabular-nums font-medium">
-                    {formatCountdown(keypadSecondsLeft)}
-                  </span>
-                </p>
-              </div>
-              <DialogFooter className="gap-2">
-                <Button type="button" variant="outline" onClick={cancelKeypad}>
-                  {t(key("keypad.cancel"))}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={positions.length === 0}
-                  onClick={() => setPositions([])}
-                >
-                  {t(key("keypad.clear"))}
-                </Button>
-                <Button
-                  type="button"
-                  disabled={positions.length < MIN_POSITIONS || positions.length > MAX_POSITIONS}
-                  onClick={() => void validateKeypad()}
-                >
-                  {t(key("keypad.validate"))}
-                </Button>
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+
+      {(!connected || adding) && authState === "AWAITING_APP" && (
+        <ConnectorWaiting icon={DeviceMobile} title={t(key("securPassPrompt"))} hint={t(key("securPassHint"))}>
+          <Text type="supporting" color="secondary">
+            {t(key("countdownLabel"))}{" "}
+            <span data-testid={`${fieldIdPrefix}-countdown`} className="font-medium tabular-nums">
+              {formatCountdown(secondsLeft)}
+            </span>
+          </Text>
+        </ConnectorWaiting>
+      )}
 
       <ConfirmDialog
         open={removingId !== null}

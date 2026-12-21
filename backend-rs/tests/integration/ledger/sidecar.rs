@@ -99,6 +99,7 @@ async fn the_session_check_has_one_branch_per_bank_stored_there() {
 
 /// The banks ck_sidecar_session_credentials lets keep an encrypted login.
 const STORES_CREDENTIALS: &[SidecarBank] = &[
+    SidecarBank::Amex,
     SidecarBank::BanquePopulaire,
     SidecarBank::Bourso,
     SidecarBank::CaisseEpargne,
@@ -230,7 +231,7 @@ fn coded(source: &str, code: SidecarErrorCode) -> SyncStatus {
 
 #[test]
 fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() {
-    use SidecarErrorCode::{InvalidCredentials, SessionExpired};
+    use SidecarErrorCode::{InvalidCredentials, InvalidSessionState, SessionExpired};
     assert_eq!(
         status("trade-republic", Some("SESSION_EXPIRED"), "expired session"),
         SyncStatus::NeedsReauth
@@ -256,6 +257,9 @@ fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() 
         ("amundi", SessionExpired),
         ("fortuneo", SessionExpired),
         ("amex", SessionExpired),
+        ("bricks", SessionExpired),
+        ("bricks", InvalidCredentials),
+        ("bricks", InvalidSessionState),
     ] {
         assert_eq!(
             coded(source, code),
@@ -266,7 +270,7 @@ fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() 
     assert_eq!(
         status(
             "ibkr",
-            None,
+            Some("SESSION_EXPIRED"),
             "Interactive Brokers: Token has expired. (code 1012)"
         ),
         SyncStatus::NeedsReauth
@@ -274,7 +278,7 @@ fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() 
     assert_eq!(
         status(
             "ibkr",
-            None,
+            Some("SESSION_EXPIRED"),
             "Interactive Brokers: Token is invalid. (code 1015)"
         ),
         SyncStatus::NeedsReauth
@@ -327,6 +331,7 @@ fn sync_exception_status_keeps_transient_unknown_and_non_auth_errors_failed() {
         "fortuneo",
         "amex",
         "lbp",
+        "bricks",
     ] {
         assert_eq!(
             status(source, None, "temporary provider outage"),

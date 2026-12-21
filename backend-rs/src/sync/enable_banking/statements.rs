@@ -28,11 +28,11 @@ use super::entries::Statement;
 use super::error::EbError;
 use super::service::AskedTransactions;
 use super::wire::fingerprint;
-use crate::db::{self, DbHandle};
+use crate::db::{self, DbFromRow, DbHandle};
 use crate::ledger::accounts;
 use crate::ledger::bank_import::TransactionData;
-use crate::ledger::categorize::{self, TRANSFER_SLUG};
-use crate::ledger::model::{Account, AccountType, CardNature, CategoryKind};
+use crate::ledger::categorize::{self, CategorizationContext, TRANSFER_SLUG};
+use crate::ledger::model::{Account, AccountType, CardNature, CategoryKind, NewTransaction};
 
 /// What a sync writes once the statements of each card are folded together.
 pub(super) struct Folded {
@@ -411,20 +411,44 @@ pub(super) async fn finish(
     Ok(Some(accounts::update(&mut *conn, &account, now).await?))
 }
 
-/// A settlement candidate: id, account, label, category, day and bank reference.
-type Candidate = (i64, i64, String, Option<i64>, NaiveDate, Option<String>);
+#[derive(DbFromRow)]
+struct SettlementRow {
+    id: i64,
+    account_id: i64,
+    description: String,
+    category_id: Option<i64>,
+    category_manual: bool,
+    counterparty: Option<String>,
+    date: NaiveDate,
+    amount: Decimal,
+    external_transaction_id: Option<String>,
+}
 
-/// A current-account operation a settlement may be: id, account, label, category, date, amount
-/// and bank reference.
-type SettlementRow = (
-    i64,
-    i64,
-    String,
-    Option<i64>,
-    NaiveDate,
-    Decimal,
-    Option<String>,
-);
+impl SettlementRow {
+    fn same_operation(&self, other: &Self) -> bool {
+        self.external_transaction_id.is_some()
+            && self.external_transaction_id == other.external_transaction_id
+            && self.account_id == other.account_id
+            && self.date == other.date
+            && self.description == other.description
+    }
+
+    fn can_tag(&self, categories: &CategorizationContext) -> bool {
+        if self.category_manual {
+            return false;
+        }
+        if self.category_id.is_none() {
+            return true;
+        }
+        // A statement can arrive after its debit. Only replace a category the importer
+        // can reproduce, so even older choices without a manual marker survive.
+        let mut debit =
+            NewTransaction::new(self.account_id, self.date, &self.description, self.amount);
+        debit.counterparty.clone_from(&self.counterparty);
+        categorize::auto_categorize(&mut debit, categories);
+        debit.category_id == self.category_id
+    }
+}
 
 /// Days a one-resource card's statement closes at least before its debit date: more than a long
 /// weekend, which a bank booking on the next business day groups on one date (observed at
@@ -439,7 +463,7 @@ const GENERIC_NAME: &str = "Account";
 
 /// Tags the current-account debit of each settled statement as an internal transfer: the debit
 /// day, exactly the statement's amount, on a non-card account of the same connection, still
-/// uncategorised and synced. All the candidates must be one operation (one account, one label):
+/// synced and without a manual category. All the candidates must be one operation (one account, one label):
 /// the same debit imported twice is still that debit, two different ones are left alone. Whether
 /// each statement's debit was found, in order.
 pub(super) async fn tag_settlements(
@@ -447,15 +471,15 @@ pub(super) async fn tag_settlements(
     settled: &[(NaiveDate, Decimal)],
     requisition_id: i64,
     member_id: i64,
-    now: DateTime<Utc>,
+    categories: &CategorizationContext,
 ) -> Result<Vec<bool>, EbError> {
     let mut found = vec![false; settled.len()];
     if settled.is_empty() {
         return Ok(found);
     }
-    let transfer = categorize::categories_by_slug_on(&mut *conn, member_id, now)
-        .await?
-        .remove(TRANSFER_SLUG)
+    let transfer = categories
+        .categories_by_slug
+        .get(TRANSFER_SLUG)
         .filter(|c| c.kind == CategoryKind::Transfer);
     if transfer.is_none() {
         // The debits are still looked for: a card's payment due follows the one found.
@@ -470,7 +494,7 @@ pub(super) async fn tag_settlements(
         // Amounts compare in Rust: SQLite stores them as text, where `-120.00` and
         // `-120.00000000` differ. Only a current account pays a card.
         let rows: Vec<SettlementRow> = db::query_as(
-            "SELECT t.id, t.account_id, t.description, t.category_id, t.date, t.amount, \
+            "SELECT t.id, t.account_id, t.description, t.category_id, t.category_manual, t.counterparty, t.date, t.amount, \
              t.external_transaction_id FROM transaction t \
              JOIN account a ON a.id = t.account_id \
              WHERE a.requisition_id = $1 AND a.member_id = $2 AND a.deleted_at IS NULL \
@@ -486,55 +510,48 @@ pub(super) async fn tag_settlements(
         // holding the amount is the settlement.
         let matching: Vec<_> = rows
             .into_iter()
-            .filter(|(id, .., value, _)| value == amount && !used.contains(id))
+            .filter(|row| row.amount == *amount && !used.contains(&row.id))
             .collect();
-        let nearest = matching
-            .iter()
-            .map(|(_, _, _, _, day, ..)| (*day - *date).num_days().abs())
-            .min();
-        let candidates: Vec<Candidate> = matching
+        let distance = |row: &SettlementRow| (row.date - *date).num_days().abs();
+        let nearest = matching.iter().map(distance).min();
+        let candidates: Vec<_> = matching
             .into_iter()
-            .filter(|(_, _, _, _, day, ..)| Some((*day - *date).num_days().abs()) == nearest)
-            .map(|(id, account, label, category, day, _, reference)| {
-                (id, account, label, category, day, reference)
-            })
+            .filter(|row| Some(distance(row)) == nearest)
             .collect();
-        // One debit, or copies of one: the same bank reference on the same account, day and
-        // label. Two debits that only share an amount, a day and a label are left alone, as are
-        // two on either side of the debit date.
+        // Copies need the same bank reference, account, day and label. Two independent
+        // debits on equally near days remain ambiguous.
         let one_operation = match candidates.as_slice() {
-            [_] => true,
-            [(_, account, label, _, day, Some(reference)), rest @ ..] => {
-                rest.iter().all(|(_, a, l, _, d, r)| {
-                    a == account
-                        && l == label
-                        && d == day
-                        && r.as_deref() == Some(reference.as_str())
-                })
-            }
-            _ => false,
+            [first, rest @ ..] => rest.iter().all(|other| first.same_operation(other)),
+            [] => false,
         };
         if !one_operation {
             left += 1;
             continue;
         }
-        // A debit the member put in another category was no settlement.
-        found[index] = candidates.iter().all(|(_, _, _, category, ..)| {
-            category.is_none_or(|c| transfer.as_ref().is_some_and(|t| t.id == c))
-        });
+        used.extend(candidates.iter().map(|row| row.id));
+        let already_tagged =
+            |row: &SettlementRow| transfer.is_some_and(|t| row.category_id == Some(t.id));
+        found[index] = candidates
+            .iter()
+            .all(|row| already_tagged(row) || row.can_tag(categories));
+        let Some(transfer) = transfer.filter(|_| found[index]) else {
+            continue;
+        };
         let mut changed = false;
-        for (id, _, _, category, ..) in &candidates {
-            used.push(*id);
-            if let (None, Some(transfer)) = (category, &transfer) {
-                db::query(
-                    "UPDATE transaction SET category_id = $2 WHERE id = $1 AND category_id IS NULL",
-                )
-                .bind(*id)
-                .bind(transfer.id)
-                .execute(&mut *conn)
-                .await?;
-                changed = true;
-            }
+        for row in candidates.iter().filter(|row| !already_tagged(row)) {
+            // A manual edit can commit between selection and update.
+            let written = db::query(
+                "UPDATE transaction SET category_id = $2 WHERE id = $1 AND category_manual = false \
+                 AND (category_id IS NULL OR category_id = $3)",
+            )
+            .bind(row.id)
+            .bind(transfer.id)
+            .bind(row.category_id)
+            .execute(&mut *conn)
+            .await?
+            .rows_affected();
+            found[index] &= written > 0;
+            changed |= written > 0;
         }
         if changed {
             tagged += 1;

@@ -102,18 +102,6 @@ export interface PropertyValuation {
   adjustments: PropertyAdjustment[]
 }
 
-export interface PropertyValuationHistoryEntry {
-  valuedAt: string
-  estimatedValue: number
-  lowValue: number | null
-  highValue: number | null
-  pricePerSqm: number | null
-  provider: string
-  confidence: ValuationConfidence | null
-  sampleSize: number | null
-  sourceYear: number | null
-}
-
 export interface MemberShare {
   memberId: number
   displayName: string
@@ -430,6 +418,8 @@ export interface Account {
   isInsurerContract?: boolean
   /** True when the member can switch this synced Enable Banking cash-ledger account to manual (#560). */
   canTakeOver?: boolean
+  /** The bank connection determines the provider. Omitted when editable. */
+  providerLocked?: boolean
 }
 
 /**
@@ -1690,7 +1680,12 @@ export type AmundiAuthInitResponse = SidecarAuthInitResponse<'APP_PUSH' | 'SMS'>
 
 // --- American Express ---
 
-export type AmexSessionStatus = SidecarSessionStatusOf<AmexErrorCode>
+/**
+ * `autoReconnect` is present only where the remote browser exists (server/Docker, never the
+ * desktop app): `true` once the member stored credentials so an expired session logs in again.
+ * The login and password are never returned.
+ */
+export type AmexSessionStatus = SidecarSessionStatusOf<AmexErrorCode, { autoReconnect?: boolean }>
 
 export type AmexErrorCode =
   | 'INVALID_CREDENTIALS'
@@ -1895,12 +1890,15 @@ export interface Transaction {
   description: string
   amount: number
   type: string | null
+  /** The bank's own free-text category, kept from the import; not the Budget's category. */
   category: string | null
   categoryId?: number | null
+  /** The Budget category's name, sent with `categoryId`. */
+  categoryName?: string | null
   nativeCurrency: string
   isManual: boolean
   /** Omitted from the JSON for a plain cash movement (`non_null`). */
-  txType?: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | null
+  txType?: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | 'INTEREST' | null
   ticker: string | null
   name: string | null
   quantity: number | null
@@ -1927,7 +1925,7 @@ export interface TransactionRequest {
   date: string          // ISO date "YYYY-MM-DD"
   description: string
   amount: number        // signed: positive=deposit, negative=withdrawal
-  txType: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | null
+  txType: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | 'INTEREST' | null
   ticker?: string
   name?: string
   quantity?: number
@@ -1948,7 +1946,6 @@ export type RecurringStatus = 'SUGGESTED' | 'CONFIRMED' | 'IGNORED'
 /** Computed (never stored) urgency of a series' next due date — drives the late / due-soon badges. */
 export type RecurringRuntimeStatus = 'STALE' | 'LATE' | 'DUE_SOON' | 'SCHEDULED'
 /** The kind of change surfaced in the recurring "what changed" activity feed. */
-export type RecurringActivityType = 'AUTO_CONFIRMED' | 'PRICE_CHANGE'
 export type AssetClass = 'CURRENT' | 'SAVINGS' | 'INVESTMENT' | 'OTHER'
 export type CashflowPeriod = 'CYCLE' | 'YTD'
 
@@ -1994,9 +1991,10 @@ export interface CategorizationRuleRequest {
 
 /** Assign a category to a transaction, optionally learning a rule from it. */
 export interface CategorizeRequest {
-  categoryId: number
+  /** `null` puts the operation back among the ones to categorize (the undo of a first choice). */
+  categoryId: number | null
   createRule: boolean
-  /** Explicit rule pattern from RuleWordPicker (KEYWORDS_ALL/KEYWORDS_ANY). When set, ruleMatchType must also be set. */
+  /** Explicit rule pattern from RuleDialog (KEYWORDS_ALL/KEYWORDS_ANY). When set, ruleMatchType must also be set. */
   rulePattern?: string
   /** Match type for the explicit rule pattern. */
   ruleMatchType?: RuleMatchType
@@ -2033,7 +2031,7 @@ export interface UncategorizedTransaction {
   nativeCurrency: string
   createdAt: string
   isManual: boolean
-  txType: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | null
+  txType: 'DEPOSIT' | 'WITHDRAWAL' | 'BUY' | 'SELL' | 'DIVIDEND' | 'FEE' | 'INTEREST' | null
   ticker: string | null
   quantity: number | null
   pricePerUnit: number | null
@@ -2348,25 +2346,6 @@ export interface RecurringOccurrence {
   creditCardPayment?: boolean
 }
 
-/**
- * One entry in the recurring "what changed" activity feed — derived from series state, not a stored
- * log. {@link RecurringActivityType#PRICE_CHANGE} carries the pre-change `previousAmount`; an
- * {@link RecurringActivityType#AUTO_CONFIRMED} entry leaves it null. Each entry is reversible.
- */
-export interface RecurringActivity {
-  seriesId: number
-  label: string
-  type: RecurringActivityType
-  occurredOn: string | null
-  expectedAmount: number
-  previousAmount: number | null
-  cadence: RecurringCadence
-  categoryId: number | null
-  categoryName: string | null
-  categoryColor: string | null
-  categoryIcon: string | null
-}
-
 export interface AiCallLog {
   id: number
   createdAt: string
@@ -2456,6 +2435,95 @@ export interface TransactionImportResultResponse {
   duplicates: number
 }
 
+// --- Crowdfunding loans (La Première Brique) ---
+
+/** One loan of a crowdfunding account. Every figure is gross of tax. */
+export interface CrowdfundingLoan {
+  id: number
+  provider: string
+  product: string
+  name: string
+  /** The platform's own wording, shown as it is; absent for a platform without statuses. */
+  status?: string
+  /** The ticker of the account line this loan is (`LPB-OPERATION-…`), to tie the two together. */
+  ticker?: string
+  ratePercent?: number
+  collectedOn?: string
+  maturityOn?: string
+  investedEur: number
+  capitalRepaidEur: number
+  remainingEur: number
+  /** Interest received, bonus and penalty included: the total, never to be added to. */
+  interestEur: number
+  /** Parts of `interestEur`, for detail only. */
+  bonusEur: number
+  penaltyEur: number
+  /** Equals `interestEur`. */
+  gainEur: number
+  /** Gain over the invested amount; absent when nothing was invested. */
+  gainPercent?: number
+  /** On a repaid loan only: repaid capital + interest − invested. */
+  realizedEur?: number
+  repaid: boolean
+  late: boolean
+  /** Our state of the loan, from the platform's: running, late or finished. */
+  state?: 'ONGOING' | 'LATE' | 'FINISHED'
+  /** The loan's details are older than the account's last import (read on `lastSyncedAt`). */
+  stale?: boolean
+  /** On a late loan: the oldest unpaid instalment's due date, else the first extended one's. */
+  lateSince?: string
+  /** On a late loan: how many past instalments with an amount are unpaid. */
+  overdueCount?: number
+  nextDueOn?: string
+  lastSyncedAt: string
+}
+
+/** One instalment of a loan's schedule, paid or scheduled. Amounts are gross. */
+export interface CrowdfundingInstalment {
+  number?: number
+  /** The platform's own wording, shown as it is. */
+  status: string
+  paid: boolean
+  /** Scheduled and past its due date. */
+  overdue: boolean
+  dueOn?: string
+  paidOn?: string
+  amountEur?: number
+  capitalOwedBeforeEur?: number
+  capitalEur?: number
+  /** Bonus and penalty included, as on a loan. */
+  interestEur?: number
+  bonusEur?: number
+  penaltyEur?: number
+  /** Falls in an extension of the loan. */
+  extended: boolean
+}
+
+export interface CrowdfundingLoanDetail extends CrowdfundingLoan {
+  /** The whole schedule, by due date. */
+  instalments: CrowdfundingInstalment[]
+}
+
+export interface UpcomingCrowdfundingInstalment extends CrowdfundingInstalment {
+  loanId: number
+  name: string
+  product: string
+}
+
+/** What an account's loans paid back in one month: capital, and gross gains (interest, bonus, penalty). */
+export interface LoanRepaymentMonth {
+  /** `YYYY-MM`; only the months with a payment are listed. */
+  month: string
+  /** The capital paid back that month: the known parts only when `capitalPartial`. */
+  capitalEur: number
+  /** The gross gains of the month: the known parts only when `gainPartial`. */
+  gainEur: number
+  /** A paid line of the month gave no capital (sent by the API; absent reads as known). */
+  capitalPartial?: boolean
+  /** A paid line of the month gave no interest, bonus nor penalty (`interestEur` unknown). */
+  gainPartial?: boolean
+}
+
 // --- Realized P&L (closed positions) ---
 
 export interface RealizedLot {
@@ -2494,6 +2562,7 @@ export interface TierAccount {
   name: string
   color: string
   valueEur: number
+  grossValueEur?: number
 }
 
 /** Only the four investment tiers appear; the cushion is measured in euros, not as a share. */
