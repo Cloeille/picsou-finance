@@ -293,6 +293,12 @@ fn show_error(app: &tauri::AppHandle, failed: Failed) {
     }
 }
 
+// On macOS each macro expansion embeds a global Info.plist symbol. The app and
+// the capability test need fresh contexts from a single expansion in the binary.
+fn app_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
 fn main() {
     let _ = picsou::PROCESS_START.set(Instant::now());
     #[cfg(windows)]
@@ -420,7 +426,7 @@ fn main() {
             });
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(app_context())
         .expect("Picsou could not start its window");
 
     // Quit, logout and shutdown all end here or in a signal; PR_SET_PDEATHSIG covers the signal.
@@ -610,7 +616,7 @@ mod tests {
         static_files.sort();
         assert_eq!(static_files, vec!["error-page.json"]);
 
-        let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let mut context = app_context();
         let authority = context.runtime_authority_mut();
         let remote = |s: &str| tauri::ipc::Origin::Remote {
             url: Url::parse(s).unwrap(),
