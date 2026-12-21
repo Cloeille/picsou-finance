@@ -176,6 +176,18 @@ impl Validate for PriceAliasRequest {
     }
 }
 
+/// Whether the account holds a line under `ticker` (upper-cased): what a co-owner may read the
+/// owner's alias of.
+pub async fn holds<'e>(db: impl DbExec<'e>, account_id: i64, ticker: &str) -> sqlx::Result<bool> {
+    db::query_scalar::<bool>(
+        "SELECT EXISTS (SELECT 1 FROM account_holding WHERE account_id = $1 AND upper(ticker) = $2)",
+    )
+    .bind(account_id)
+    .bind(ticker)
+    .fetch_one(db)
+    .await
+}
+
 /// Readable, not owner-gated: looking at which price a shared line follows is not a write. The
 /// alias read is the owner's, since the owner's aliases are the ones that value the account.
 async fn view(
@@ -188,16 +200,7 @@ async fn view(
     let upper = java_trim(&ticker).to_uppercase();
     // Aliases are member-wide: a co-owner may only read the one of a line this account holds,
     // never probe the owner's aliases of lines on accounts that are not shared.
-    if account.member_id != auth.member_id
-        && !db::query_scalar::<bool>(
-            "SELECT EXISTS (SELECT 1 FROM account_holding WHERE account_id = $1 \
-             AND upper(ticker) = $2)",
-        )
-        .bind(account.id)
-        .bind(&upper)
-        .fetch_one(&mut conn)
-        .await?
-    {
+    if account.member_id != auth.member_id && !holds(&mut conn, account.id, &upper).await? {
         return Err(AppError::NotFound("Holding not found".to_owned()));
     }
     let found = find(&mut conn, account.member_id, &upper).await?;

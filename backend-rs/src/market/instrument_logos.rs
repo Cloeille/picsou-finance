@@ -134,11 +134,12 @@ impl InstrumentLogos {
                 if self.cooldown.active() {
                     return Ok(stored);
                 }
-                let resolved = self.openfigi.resolve_fresh(ticker).await.ticker;
+                let resolved = self.openfigi.resolve_uncached(ticker).await.ticker;
+                // A 429 while verifying the symbol arms the cooldown: the answer is no verdict.
+                if self.cooldown.active() {
+                    return Ok(stored);
+                }
                 if resolved.eq_ignore_ascii_case(ticker) {
-                    if self.cooldown.active() {
-                        return Ok(stored);
-                    }
                     // No quoted symbol yet, or OpenFIGI did not answer: asked again later.
                     self.record(ticker, "FAILED", None).await?;
                     continue;
@@ -151,6 +152,11 @@ impl InstrumentLogos {
                 Ok(mark) => {
                     self.record(ticker, "STORED", Some(&mark)).await?;
                     stored += 1;
+                }
+                // A symbol resolved from an ISIN may be OpenFIGI's unverified pick (Yahoo did not
+                // answer its probe): its miss settles nothing, the ISIN is asked again later.
+                Err(Miss::Absent(_)) if symbol != *ticker => {
+                    self.record(ticker, "FAILED", None).await?
                 }
                 Err(Miss::Absent(_)) => self.record(ticker, "ABSENT", None).await?,
                 Err(Miss::Unavailable(reason)) => {

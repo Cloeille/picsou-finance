@@ -2770,8 +2770,10 @@ export interface HoldingClassificationView {
   countryKey: string | null
   inferredSectorKey: string | null
   inferredCountryKey: string | null
-  /** The instrument whose price the line follows, when the inferred values come from its profile. */
-  inferredFrom?: string | null
+  /** The instrument whose price the line follows, when the inferred sector comes from its profile. */
+  inferredSectorFrom?: string | null
+  /** The same for the inferred country. */
+  inferredCountryFrom?: string | null
   profileLooked: boolean
 }
 

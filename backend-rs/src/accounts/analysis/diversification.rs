@@ -398,9 +398,14 @@ pub async fn diversification(
                 .get(&account.member_id)
                 .and_then(|owned| owned.get(&ticker))
             {
-                followed
-                    .entry(ticker.clone())
-                    .or_insert_with(|| target.clone());
+                // The viewer's own alias wins over a co-owner's, as in the editor of their line.
+                if account.member_id == member_id {
+                    followed.insert(ticker.clone(), target.clone());
+                } else {
+                    followed
+                        .entry(ticker.clone())
+                        .or_insert_with(|| target.clone());
+                }
             }
             match value_by_ticker.iter_mut().find(|(t, _)| *t == ticker) {
                 Some((_, v)) => *v += value,
@@ -495,8 +500,9 @@ pub async fn diversification(
         let over = overrides.get(ticker);
         // The line's own ISIN names it, even when the followed instrument's profile classifies it.
         let profile_isin = loaded.get(ticker).and_then(|p| p.isin.as_deref());
-        let (raw_profile, _) =
-            profiles::for_line(&loaded, ticker, followed.get(ticker).map(String::as_str));
+        let line = profiles::for_line(&loaded, ticker, followed.get(ticker).map(String::as_str));
+        let borrowed = line.borrowed();
+        let raw_profile = line.profile;
         let origin = origins.get(ticker);
         let mut placed_sector = false;
         let mut placed_country = false;
@@ -513,7 +519,10 @@ pub async fn diversification(
             country_mixed = true;
             placed_country = true;
         }
-        let Some(profile) = raw_profile.as_ref().filter(|p| p.was_looked_up()) else {
+        let Some(profile) = raw_profile
+            .as_ref()
+            .filter(|p| borrowed || p.was_looked_up())
+        else {
             if !placed_sector {
                 push_axis_unclassified(
                     &mut sector_unclassified,
@@ -549,8 +558,12 @@ pub async fn diversification(
             }
             continue;
         };
+        // The line's own lookup explains an axis nothing placed, even when the other one was
+        // borrowed from the instrument it follows.
         let missing_reason = if profile.status == "FAILED" {
             UnclassifiedReason::LookupFailed
+        } else if !profile.was_looked_up() {
+            UnclassifiedReason::NoProfile
         } else {
             UnclassifiedReason::NoData
         };
@@ -636,7 +649,7 @@ pub async fn diversification(
                 value,
                 !placed_sector,
                 !placed_country,
-                true,
+                profile.was_looked_up(),
             );
         }
     }

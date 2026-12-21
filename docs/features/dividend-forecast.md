@@ -38,15 +38,16 @@ days, a failure retried after 3 days. The threshold sits under the weekly cron p
 purpose: `refreshedAt` is stamped after the fetch, so a 7-day threshold would skip every source
 on the next Sunday and refresh it only every other week. A failed fetch keeps the stored
 events, and a Nasdaq failure never discards the Yahoo history. A stored future declaration
-stays unless Nasdaq actually returned that ex-date.
+stays unless Nasdaq actually returned that ex-date. When both sources have that future ex-date
+and a rate exists, the Nasdaq amount replaces the Yahoo one.
 
 The pass also walks the instruments [price aliases](./price-alias.md) follow (#1034). Yahoo
 charts symbols, not ISINs: an ISIN an alias follows is asked under the symbol OpenFIGI resolves
-it to (verified against Yahoo, `resolve_fresh`), and its history is kept under the ISIN. An ISIN
-no symbol quotes is recorded `FAILED` and retried after 3 days; a Yahoo cooldown before or during
-the resolution stops the pass and records nothing. A line held under its own ISIN is still asked
-under the ISIN, as before. When both sources have that future ex-date
-and a rate exists, the Nasdaq amount replaces the Yahoo one.
+it to (verified against Yahoo, `resolve_uncached`, outside the process cache), and its history is
+kept under the ISIN. An ISIN no symbol quotes, or whose resolved symbol Yahoo does not chart, is
+recorded `FAILED` (its stored events are kept) and retried after 3 days; a Yahoo cooldown before
+or during the resolution stops the pass and records nothing. A line held under its own ISIN is
+still asked under the ISIN, as before.
 
 ### Forecast (on the fly, read-only)
 

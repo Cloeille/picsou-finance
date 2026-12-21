@@ -180,7 +180,7 @@ A pass looks up at most 10 tickers that are:
 2. a Yahoo-quotable symbol (`YahooFinance::supports`) that the crypto registry does not claim,
    the same split the price service prices by, so coins, ISINs and contract addresses never cost
    a request. An ISIN an alias follows is the exception: the pass resolves it to the symbol that
-   quotes it (`OpenFigi::resolve_fresh`, verified against Yahoo) and stores that symbol's mark
+   quotes it (`OpenFigi::resolve_uncached`, verified against Yahoo, never read from or written to the process cache the syncs use) and stores that symbol's mark
    under the ISIN; without a symbol the ISIN is recorded `FAILED` and the pass goes on, unless the
    Yahoo cooldown is armed, which stops the pass and records nothing;
 3. **priced at least once** (`price_snapshot` has a row). This is the request-free proof that

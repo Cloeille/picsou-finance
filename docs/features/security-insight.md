@@ -20,7 +20,9 @@ The position panel also sends `accountId` and `line`, the line shown. When that 
 another instrument's price ([price alias](./price-alias.md), #1034, the owner's alias, checked
 like the price chart's: a line the caller cannot read is a 404) and its own insight is `UNKNOWN`
 without a composition, the endpoint answers the followed instrument's insight instead, one hop,
-with `followed` naming it; the panel shows the kind as "Stock (from <instrument>)". The borrowed
+with `followed` naming it; the panel shows the kind as "Stock (from <instrument>)", and the
+composition section starts with "Composition of <instrument>" under its title, composition or
+not. The borrowed
 answer is never cached under the line.
 
 - **Type detection** — `SecurityInsightService.classify()`: crypto if the ticker is

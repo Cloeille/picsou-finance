@@ -121,17 +121,18 @@ describe('HoldingClassificationModal', () => {
     )
   })
 
-  it('names the followed instrument when its profile stands in, and keeps the field automatic', async () => {
-    // A line with no profile of its own is classified like the instrument whose price it follows:
-    // still Picsou's decision, so nothing is pre-selected and saving untouched sends no override.
-    const followed = { ...view, inferredFrom: 'FR0000120073' }
+  it('names the followed instrument on the axis it gave, and keeps the field automatic', async () => {
+    // The sector comes from the instrument whose price the line follows, the country from the
+    // line itself: still Picsou's decision, so nothing is pre-selected and an untouched field
+    // sends no override.
+    const followed = { ...view, inferredSectorFrom: 'FR0000120073', inferredCountryFrom: null }
     holdingClassification.mockResolvedValue(followed)
     classifyHolding.mockResolvedValue(followed)
 
     renderModal(vi.fn())
 
-    expect(await screen.findAllByText('analysis.classification.inferredFrom')).toHaveLength(2)
-    expect(screen.queryByText('analysis.classification.inferred')).toBeNull()
+    expect(await screen.findAllByText('analysis.classification.inferredFrom')).toHaveLength(1)
+    expect(screen.getAllByText('analysis.classification.inferred')).toHaveLength(1)
     await chooseHealthcare()
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
     await waitFor(() =>

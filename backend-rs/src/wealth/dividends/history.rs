@@ -183,19 +183,31 @@ async fn fetch(state: &AppState, ticker: &str, followed: bool, today: NaiveDate)
         if cooldown.active() {
             return Fetched::NotAsked;
         }
-        let resolved = state.market.openfigi().resolve_fresh(ticker).await.ticker;
+        let resolved = state
+            .market
+            .openfigi()
+            .resolve_uncached(ticker)
+            .await
+            .ticker;
+        // A 429 while verifying the symbol arms the cooldown: the answer is no verdict.
+        if cooldown.active() {
+            return Fetched::NotAsked;
+        }
         if resolved.eq_ignore_ascii_case(ticker) {
-            if cooldown.active() {
-                return Fetched::NotAsked;
-            }
             return Fetched::Failed("no quoted symbol for the ISIN".to_owned());
         }
         resolved
     } else {
         ticker.to_owned()
     };
+    let resolved = symbol != ticker;
     let ticker = symbol.as_str();
     let history = match state.market.yahoo().fetch_dividend_history(ticker).await {
+        // A symbol Yahoo does not chart answers without a currency. Resolved from an ISIN, it
+        // may be OpenFIGI's unverified pick: no verdict, so the events kept under the ISIN stay.
+        Ok(history) if resolved && history.currency.is_none() && history.events.is_empty() => {
+            return Fetched::Failed(format!("Yahoo does not chart {ticker}"));
+        }
         Ok(history) => history,
         Err(e) => return Fetched::Failed(e.to_string()),
     };

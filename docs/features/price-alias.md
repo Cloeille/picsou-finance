@@ -80,7 +80,8 @@ sync day.
 - **Classification.** Axis by axis, a sector or a country the line's own profile does not give
   is taken from the followed instrument's profile when a provider placed that one there: key and
   look-through in the [diversification](./portfolio-diversification.md), and the inferred values
-  of the classification editor, which names the instrument (`inferredFrom`). It stays automatic:
+  of the classification editor, which names the instrument on the axis it gave
+  (`inferredSectorFrom`, `inferredCountryFrom`; for a co-owner, only on a line the account holds). It stays automatic:
   nothing is written to `holding_classification`, and a manual classification wins. The wealth
   pyramid reads no profile, so the line's tier is unchanged. The weekly and on-demand profile
   refreshes include every alias target.
@@ -103,6 +104,16 @@ sync day.
   in memory.
 
 ## Out of scope
+
+- **Which accounts borrow.** The diversification and the classification editor read aliases on
+  equity-tier accounts only (the breakdown covers no other). The dividend forecast reads them on
+  the investment and employee-savings accounts it forecasts. The logo, the kind and the chart
+  follow the alias wherever the line is, like the price itself.
+- **Aliases of lines sold since.** An alias outlives its line on purpose (resyncs replace the
+  holdings), so its target stays in the profile, logo and dividend passes until it is removed.
+- **Delay after saving.** Saving an alias fetches the target's prices at once. Its profile,
+  logo and dividend history come with the next passes (logos hourly, profiles and dividends
+  weekly); the analysis page's manual profile refresh brings the profile sooner.
 
 - **Live valuation**: unchanged; so is the unit price above the chart and the positions table,
   which come from the line's value (for a synced line, the bank's). A synced line keeps the bank's own value (#690); a line with no

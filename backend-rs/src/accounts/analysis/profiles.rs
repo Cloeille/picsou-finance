@@ -73,42 +73,75 @@ const FOUND: &str = "OK";
 const SECTOR: &str = "SECTOR";
 const COUNTRY: &str = "COUNTRY";
 
+/// What classifies a line, and on which axis the followed instrument gave the placement.
+#[derive(Debug, Default)]
+pub struct LineProfile {
+    /// The line's own status is kept when an axis is borrowed: a reader checks `borrowed()`
+    /// before `was_looked_up()`.
+    pub profile: Option<SecurityProfile>,
+    /// The followed instrument, when it gave the sector.
+    pub sector_from: Option<String>,
+    /// The followed instrument, when it gave the country.
+    pub country_from: Option<String>,
+}
+
+impl LineProfile {
+    /// Whether the followed instrument gave an axis.
+    pub fn borrowed(&self) -> bool {
+        self.sector_from.is_some() || self.country_from.is_some()
+    }
+}
+
 /// The profile that classifies a line. Axis by axis (sector, country), the line's own placement
 /// wins; an axis it lacks is taken from the instrument whose price the line follows (price
-/// aliases, #1034), when a provider placed that one there. One hop, as for prices. The second
-/// value is the followed instrument when it gave an axis, so a reader can say where the
-/// classification comes from. The line's own ISIN is kept.
+/// aliases, #1034), when a provider placed that one there. One hop, as for prices. Each axis
+/// names the followed instrument when it gave it, so a reader can say where the classification
+/// comes from. The line's own ISIN is kept.
 pub fn for_line(
     loaded: &HashMap<String, SecurityProfile>,
     ticker: &str,
     followed: Option<&str>,
-) -> (Option<SecurityProfile>, Option<String>) {
+) -> LineProfile {
     let own = loaded.get(&ticker.to_uppercase());
-    let Some((target, name)) = followed.and_then(|t| loaded.get(&t.to_uppercase()).map(|p| (p, t)))
+    let Some((target, name)) =
+        followed.and_then(|t| loaded.get(&t.to_uppercase()).map(|p| (p, t.to_uppercase())))
     else {
-        return (own.cloned(), None);
+        return LineProfile {
+            profile: own.cloned(),
+            ..LineProfile::default()
+        };
     };
+    // The line's own status stays: it tells, for an axis nothing gives, whether the line was
+    // looked up and how that went.
     let mut line = match own {
         Some(p) if p.status == FOUND => p.clone(),
         _ => SecurityProfile {
-            status: FOUND.to_owned(),
+            status: own.map_or_else(|| NEVER_FETCHED.to_owned(), |p| p.status.clone()),
             sector_key: None,
             country_key: None,
             isin: own.and_then(|p| p.isin.clone()),
             slices: Vec::new(),
         },
     };
-    let mut borrowed = false;
-    for kind in [SECTOR, COUNTRY] {
-        if !line.places(kind) && target.places(kind) {
+    let mut borrow = |kind: &str| {
+        let borrowed = !line.places(kind) && target.places(kind);
+        if borrowed {
             line.take(kind, target);
-            borrowed = true;
         }
+        borrowed.then(|| name.clone())
+    };
+    let sector_from = borrow(SECTOR);
+    let country_from = borrow(COUNTRY);
+    if sector_from.is_none() && country_from.is_none() {
+        return LineProfile {
+            profile: own.cloned(),
+            ..LineProfile::default()
+        };
     }
-    if borrowed {
-        (Some(line), Some(name.to_uppercase()))
-    } else {
-        (own.cloned(), None)
+    LineProfile {
+        profile: Some(line),
+        sector_from,
+        country_from,
     }
 }
 
@@ -121,7 +154,13 @@ pub async fn refresh_tickers(db: &Db) -> sqlx::Result<BTreeSet<String>> {
         .into_iter()
         .collect();
     tickers.extend(crate::accounts::tracked_fund::profile_tickers(db).await?);
-    tickers.extend(crate::accounts::price_alias::all_targets(db).await?);
+    // A crypto pseudo-ISIN has no profile to look up, as in the logo and dividend passes.
+    tickers.extend(
+        crate::accounts::price_alias::all_targets(db)
+            .await?
+            .into_iter()
+            .filter(|t| !crate::market::openfigi::is_tr_crypto_isin(t)),
+    );
     Ok(tickers)
 }
 

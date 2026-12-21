@@ -90,7 +90,8 @@ async fn a_line_without_a_profile_is_classified_like_the_instrument_it_follows()
     .await;
     assert_eq!(view["inferredSectorKey"], "basic-materials");
     assert_eq!(view["inferredCountryKey"], "FR");
-    assert_eq!(view["inferredFrom"], ORDINARY);
+    assert_eq!(view["inferredSectorFrom"], ORDINARY);
+    assert_eq!(view["inferredCountryFrom"], ORDINARY);
     assert_eq!(view["profileLooked"], true);
     assert_eq!(view["sectorKey"], Value::Null);
     let own = get_json(
@@ -99,7 +100,8 @@ async fn a_line_without_a_profile_is_classified_like_the_instrument_it_follows()
     )
     .await;
     assert_eq!(own["inferredSectorKey"], "technology");
-    assert!(own.get("inferredFrom").is_none(), "{own}");
+    assert!(own.get("inferredSectorFrom").is_none(), "{own}");
+    assert!(own.get("inferredCountryFrom").is_none(), "{own}");
     let manual: i64 = picsou::db::query_scalar("SELECT count(*) FROM holding_classification")
         .fetch_one(&app.state.db)
         .await
@@ -134,6 +136,22 @@ async fn a_line_without_a_profile_is_classified_like_the_instrument_it_follows()
         slices(&shared["countries"])[0],
         ("FR".to_owned(), "900.00".to_owned())
     );
+    // The co-owner's editor names the followed instrument of a line the account holds, but
+    // never reveals the owner's alias of a line it does not hold.
+    alias(&app, alice, "PRIVATE", ORDINARY).await;
+    let held = get_json(
+        &bob_client,
+        &format!("/api/accounts/{pea}/holdings/{LOYALTY}/classification"),
+    )
+    .await;
+    assert_eq!(held["inferredSectorFrom"], ORDINARY);
+    let probed = get_json(
+        &bob_client,
+        &format!("/api/accounts/{pea}/holdings/PRIVATE/classification"),
+    )
+    .await;
+    assert!(probed.get("inferredSectorFrom").is_none(), "{probed}");
+    assert!(probed.get("inferredSectorKey").is_none(), "{probed}");
 }
 
 #[tokio::test]
@@ -187,7 +205,9 @@ async fn a_followed_instrument_without_a_found_profile_leaves_the_line_unclassif
     .await;
     assert_eq!(view["inferredSectorKey"], "basic-materials");
     assert_eq!(view["inferredCountryKey"], "BE");
-    assert_eq!(view["inferredFrom"], ORDINARY);
+    // Only the axis the followed instrument gave names it.
+    assert_eq!(view["inferredSectorFrom"], ORDINARY);
+    assert!(view.get("inferredCountryFrom").is_none(), "{view}");
 }
 
 #[tokio::test]
@@ -303,4 +323,74 @@ async fn the_security_insight_of_a_line_says_nothing_falls_back_to_the_followed_
     );
     // An account the caller cannot read gives nothing away.
     assert_eq!(stranger.get(&followed).send().await.status, 404);
+}
+
+#[tokio::test]
+async fn an_axis_nothing_gives_keeps_the_lines_own_lookup_state() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    holding(&app, pea, LOYALTY, "10", None).await;
+    price(&app, LOYALTY, "180").await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO security_profile (ticker, asset_type, isin, sector_key, status, created_at, updated_at) VALUES \
+             ('{LOYALTY}', 'UNKNOWN', '{LOYALTY}', NULL, 'FAILED', now(), now()), \
+             ('{ORDINARY}', 'STOCK', '{ORDINARY}', 'basic-materials', 'OK', now(), now())"
+        ),
+    )
+    .await;
+    alias(&app, alice, LOYALTY, ORDINARY).await;
+
+    let body = get_json(&client, "/api/analysis/diversification").await;
+    // The sector comes from the followed share; the country nobody gives stays the line's
+    // failed lookup, to be retried, not a lookup that found nothing.
+    assert_eq!(
+        slices(&body["sectors"]),
+        [("basic-materials".to_owned(), "1800.00".to_owned())]
+    );
+    assert_eq!(
+        body["countries"]["unclassified"][0]["reason"],
+        "LOOKUP_FAILED"
+    );
+    let view = get_json(
+        &client,
+        &format!("/api/accounts/{pea}/holdings/{LOYALTY}/classification"),
+    )
+    .await;
+    assert_eq!(view["inferredSectorFrom"], ORDINARY);
+    assert_eq!(view["profileLooked"], true);
+}
+
+#[tokio::test]
+async fn the_viewers_own_alias_decides_a_ticker_held_on_several_owners_accounts() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let (bob, _) = signed_in(&app, "bob").await;
+    // Bob's shared account comes first: without the rule, his alias would decide.
+    let shared = simple(&app, bob, "PEA", "0").await;
+    share(&app, shared, bob, "50").await;
+    share(&app, shared, alice, "50").await;
+    let own = simple(&app, alice, "PEA", "0").await;
+    holding(&app, shared, LOYALTY, "10", None).await;
+    holding(&app, own, LOYALTY, "10", None).await;
+    price(&app, LOYALTY, "100").await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO security_profile (ticker, asset_type, sector_key, country_key, status, created_at, updated_at) VALUES \
+             ('{ORDINARY}', 'STOCK', 'basic-materials', 'FR', 'OK', now(), now()), \
+             ('OTHER', 'STOCK', 'energy', 'US', 'OK', now(), now())"
+        ),
+    )
+    .await;
+    alias(&app, bob, LOYALTY, "OTHER").await;
+    alias(&app, alice, LOYALTY, ORDINARY).await;
+
+    let body = get_json(&client, "/api/analysis/diversification").await;
+    assert_eq!(
+        slices(&body["sectors"]),
+        [("basic-materials".to_owned(), "1500.00".to_owned())]
+    );
 }

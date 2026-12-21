@@ -1103,6 +1103,7 @@
     "editTitle": "Editar {{ticker}}",
     "perShare": "/ participación",
     "insight": {
+      "followed": "Composición de {{target}}",
       "title": "Composición",
       "companies": "Empresas",
       "countries": "Países",

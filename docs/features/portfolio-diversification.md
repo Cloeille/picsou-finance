@@ -80,13 +80,17 @@ is placed axis by axis: on the sector, and apart on the country, the line's own 
 up, `NO_DATA`, `FAILED`, or `OK` without that axis) is taken from the instrument it follows, when
 a provider placed that one there. One hop, as for prices. The aliases read are the account owner's, as for the
 valuation, so a co-owner sees the same placement. A ticker held on several accounts is one line
-of the breakdown: the first account that has an alias for it decides what it follows. The
+of the breakdown: the viewer's own alias decides what it follows, else the first co-owner's. An
+axis nothing gives keeps the line's own lookup state (`LOOKUP_FAILED`, `NO_PROFILE` or
+`NO_DATA`). The
 member's own override of the followed instrument is not carried over to the line. The
 classification editor reads the alias on equity accounts only, as the breakdown does. This is still Picsou's own inference: nothing is written to
 `holding_classification`, and the member's override keeps winning field by field. When the
 followed profile is not usable either, the line is reported unclassified with its own lookup
-state. The classification editor's `inferredFrom` names the followed instrument, and the hints
-read "Detected automatically from <instrument>".
+state. The classification editor's `inferredSectorFrom` and `inferredCountryFrom` name the followed
+instrument on the axis it gave, whose hint reads "Detected automatically from <instrument>". A
+co-owner gets them only for a line the shared account holds, so the owner's other aliases cannot
+be probed.
 
 For an ETF whose profile carries positive slices on an axis (`SECTOR` or `COUNTRY`):
 

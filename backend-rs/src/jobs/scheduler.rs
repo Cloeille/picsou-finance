@@ -294,7 +294,14 @@ pub async fn refresh_dividend_history_pass(state: &AppState) -> AppResult<usize>
     let mut tickers: BTreeSet<String> = BTreeSet::new();
     // The instruments price aliases follow (#1034): a line without a history of its own is
     // forecast with its target's, which nobody may hold directly.
-    tickers.extend(crate::accounts::price_alias::all_targets(&state.db).await?);
+    // A crypto pseudo-ISIN pays no dividend. A symbol is kept even when a coin shares it: the
+    // registry knows symbols, not which security a line follows.
+    tickers.extend(
+        crate::accounts::price_alias::all_targets(&state.db)
+            .await?
+            .into_iter()
+            .filter(|t| !crate::market::openfigi::is_tr_crypto_isin(t)),
+    );
     for ticker in held {
         if ticker.trim().is_empty() {
             continue;

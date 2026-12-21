@@ -858,3 +858,85 @@ async fn a_followed_isin_is_neither_resolved_nor_recorded_while_yahoo_pauses() {
 
     assert!(rows(&app).await.is_empty());
 }
+
+#[tokio::test]
+async fn a_429_on_yahoos_search_while_resolving_a_followed_isin_records_nothing() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"warning": "No identifier found."}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/finance/search"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "60"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", server.uri())
+        .env("YAHOO_QUOTE_PAGE_BASE_URL", server.uri())
+        .env("OPENFIGI_BASE_URL", server.uri())
+        .spawn()
+        .await;
+    holding(&app, AccountType::Pea, &["FR0014010OO5", "LINE2"]).await;
+    follows(&app, "FR0014010OO5", "FR0000120073").await;
+    follows(&app, "LINE2", "FR0000120271").await;
+    priced(&app, &["FR0000120073", "FR0000120271"]).await;
+
+    let logos = app.state.market.instrument_logos();
+    assert_eq!(logos.resolve_pending().await.expect("pass"), 0);
+
+    // The 429 is no verdict: nothing is recorded, the pause is armed, the rest of the batch waits.
+    assert!(rows(&app).await.is_empty());
+    assert!(app.state.market.cooldown().active());
+}
+
+#[tokio::test]
+async fn a_miss_on_a_symbol_yahoo_could_not_verify_leaves_the_followed_isin_for_later() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!([{"data": [{"ticker": "AI", "exchCode": "FP", "name": "AIR LIQUIDE SA"}]}]),
+        ))
+        .mount(&server)
+        .await;
+    // Yahoo cannot confirm the pick (a 503 arms no pause), then has no page for it.
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/AI.PA"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    serve(&server, "/quote/AI.PA/", ResponseTemplate::new(404)).await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_QUOTE_PAGE_BASE_URL", server.uri())
+        .env("YAHOO_LOGO_IMAGE_BASE_URL", server.uri())
+        .env("YAHOO_FINANCE_BASE_URL", server.uri())
+        .env("OPENFIGI_BASE_URL", server.uri())
+        .spawn()
+        .await;
+    holding(&app, AccountType::Pea, &["FR0014010OO5"]).await;
+    follows(&app, "FR0014010OO5", "FR0000120073").await;
+    priced(&app, &["FR0000120073"]).await;
+    let now = app.state.clock.now();
+
+    let logos = app.state.market.instrument_logos();
+    assert_eq!(logos.resolve_pending().await.expect("pass"), 0);
+
+    assert_eq!(
+        rows(&app).await,
+        [(
+            "FR0000120073".to_owned(),
+            "FAILED".to_owned(),
+            None,
+            None,
+            now,
+            None
+        )]
+    );
+}

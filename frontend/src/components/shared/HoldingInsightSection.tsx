@@ -59,6 +59,10 @@ export function HoldingInsightSection({ ticker, name, open, line = null }: Holdi
           </SegmentedControl>
         )}
       </div>
+      {/* Borrowed from the instrument whose price the line follows: said before anything of it. */}
+      {data.followed && (
+        <Text type="supporting" color="secondary">{t('holdings.insight.followed', { target: data.followed })}</Text>
+      )}
       {composition ? (
         <div className="flex flex-col gap-4">
           <CompositionBar view={view} title={t('holdings.insight.companies')} slices={composition.companies} t={t} language={language} />

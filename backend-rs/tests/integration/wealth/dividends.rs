@@ -727,3 +727,107 @@ async fn the_history_pass_covers_alias_targets_and_asks_yahoo_for_an_isins_symbo
         ]
     );
 }
+
+#[tokio::test]
+async fn a_429_while_resolving_a_followed_isin_stops_the_pass_and_records_nothing() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"[{"warning":"No identifier found."}]"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/finance/search"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "60"))
+        .mount(&server)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", server.uri())
+        .env("OPENFIGI_BASE_URL", server.uri())
+        .env("NASDAQ_BASE_URL", server.uri())
+        .spawn()
+        .await;
+    let admin = app.login_admin().await;
+    let f = Fixture {
+        member: picsou::db::query_scalar("SELECT member_id FROM app_user WHERE username = 'admin'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap(),
+        app,
+        admin,
+    };
+    let pea = f.cto("PEA", None).await;
+    f.holding(pea, LOYALTY, "Air Liquide prime", "10").await;
+    f.follows(LOYALTY, ORDINARY).await;
+
+    picsou::jobs::scheduler::refresh_dividend_history_pass(&f.app.state)
+        .await
+        .unwrap();
+
+    // The 429 is no verdict on the ISIN, and the pause holds the rest of the pass.
+    let sources: i64 = picsou::db::query_scalar("SELECT count(*) FROM dividend_source")
+        .fetch_one(&f.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(sources, 0);
+    assert!(f.app.state.market.cooldown().active());
+}
+
+#[tokio::test]
+async fn a_resolved_symbol_yahoo_does_not_chart_keeps_the_followed_isins_events() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"[{"data":[{"ticker":"AI","exchCode":"FP","name":"AIR LIQUIDE SA"}]}]"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    // Yahoo charts nothing under OpenFIGI's pick, and its search finds nothing either.
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", server.uri())
+        .env("OPENFIGI_BASE_URL", server.uri())
+        .env("NASDAQ_BASE_URL", server.uri())
+        .spawn()
+        .await;
+    let admin = app.login_admin().await;
+    let f = Fixture {
+        member: picsou::db::query_scalar("SELECT member_id FROM app_user WHERE username = 'admin'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap(),
+        app,
+        admin,
+    };
+    let pea = f.cto("PEA", None).await;
+    f.holding(pea, LOYALTY, "Air Liquide prime", "10").await;
+    f.follows(LOYALTY, ORDINARY).await;
+    f.source(ORDINARY, &[("2025-05-14", "3.30", None, false)])
+        .await;
+
+    picsou::jobs::scheduler::refresh_dividend_history_pass(&f.app.state)
+        .await
+        .unwrap();
+
+    let rows: Vec<(String, i64)> = picsou::db::query_as(
+        "SELECT s.status, (SELECT count(*) FROM dividend_event e WHERE e.source_id = s.id) \
+         FROM dividend_source s WHERE s.ticker = $1",
+    )
+    .bind(ORDINARY)
+    .fetch_all(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(rows, [("FAILED".to_owned(), 1)]);
+}

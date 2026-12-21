@@ -160,6 +160,18 @@ impl OpenFigi {
         }
     }
 
+    /// resolve, read and written nowhere: the background passes (logos, dividend history) ask
+    /// it while Yahoo may pause halfway, and a half-verified answer must never replace the
+    /// mapping the syncs and imports rely on. Asks OpenFIGI every time.
+    pub async fn resolve_uncached(&self, isin: &str) -> TickerResult {
+        let Some(normalized) = normalize(isin) else {
+            return blank(isin);
+        };
+        match self.lookup(&normalized).await {
+            Lookup::Answered(result) | Lookup::Failed(result) => result,
+        }
+    }
+
     /// The ticker of `normalized`, uncached; `Failed` when OpenFIGI did not answer and nothing
     /// else quotes the ISIN, so the ISIN-as-ticker fallback is no verdict.
     async fn lookup(&self, normalized: &str) -> Lookup {

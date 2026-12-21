@@ -83,9 +83,11 @@ pub struct HoldingClassificationView {
     country_key: Option<String>,
     inferred_sector_key: Option<String>,
     inferred_country_key: Option<String>,
-    /// The instrument whose price the line follows, when the inferred values are its profile's
+    /// The instrument whose price the line follows, when the inferred sector is its profile's
     /// because the line has none of its own (price aliases, #1034).
-    inferred_from: Option<String>,
+    inferred_sector_from: Option<String>,
+    /// The same for the inferred country.
+    inferred_country_from: Option<String>,
     profile_looked: bool,
 }
 
@@ -134,8 +136,14 @@ async fn view(
     let upper = java_trim(&ticker).to_uppercase();
     let found = find(&mut conn, auth.member_id, &upper).await?;
     // The owner's alias values the account, so it is the one whose profile stands in.
-    // Only on the equity accounts the breakdown reads aliases for, so the two always agree.
-    let followed = if WealthTier::of(account.account_type) == WealthTier::Equity {
+    // Only on the equity accounts the breakdown reads aliases for, with the owner's alias, as the
+    // line's valuation (the breakdown merges a ticker across accounts and prefers the viewer's). A
+    // co-owner only reads the alias of a line the account holds, never probes the owner's
+    // aliases of lines that are not shared (as for the price alias itself).
+    let followed = if WealthTier::of(account.account_type) == WealthTier::Equity
+        && (account.member_id == auth.member_id
+            || price_alias::holds(&mut conn, account.id, &upper).await?)
+    {
         price_alias::target_of(&mut conn, account.member_id, &upper).await?
     } else {
         None
@@ -145,14 +153,19 @@ async fn view(
         std::iter::once(upper.as_str()).chain(followed.as_deref()),
     )
     .await?;
-    let (profile, inferred_from) = profiles::for_line(&loaded, &upper, followed.as_deref());
+    let profiles::LineProfile {
+        profile,
+        sector_from,
+        country_from,
+    } = profiles::for_line(&loaded, &upper, followed.as_deref());
     Ok(axum::Json(HoldingClassificationView {
         wealth_tier: found.as_ref().and_then(|c| c.wealth_tier),
         sector_key: found.as_ref().and_then(|c| c.sector_key.clone()),
         country_key: found.as_ref().and_then(|c| c.country_key.clone()),
         inferred_sector_key: profile.as_ref().and_then(|p| p.sector_key.clone()),
         inferred_country_key: profile.as_ref().and_then(|p| p.country_key.clone()),
-        inferred_from,
+        inferred_sector_from: sector_from,
+        inferred_country_from: country_from,
         profile_looked: profile
             .as_ref()
             .is_some_and(profiles::SecurityProfile::was_looked_up),
