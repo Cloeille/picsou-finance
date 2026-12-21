@@ -384,6 +384,10 @@ a live session available for retry. If the first status check fails for an
 existing account, Retry reads the status again without submitting credentials
 or starting an import. This UI does not schedule imports or replay credentials.
 
+Linxea checks the page count and item count across the entire portfolio read.
+If either changes, the import fails with `PORTFOLIO_INCOMPLETE` so a partial
+list cannot replace the last complete one.
+
 #### Last successful import
 
 The 16 connectors with a job status share two timestamps. A job that commits

@@ -665,12 +665,25 @@ async fn a_list_over_several_pages_is_read_whole_and_any_inconsistent_one_is_ref
         .unwrap();
     assert_eq!(read["contracts"].as_array().unwrap().len(), 2);
 
+    // A genuinely empty list can report zero pages.
+    state.lock().unwrap().contract_pages = vec![contracts_page(0, 0, 0, json!([]))];
+    let session = login_with_code(&sidecar).await;
+    let empty = post(&sidecar, "/portfolio", json!({ "sessionState": session }))
+        .await
+        .unwrap();
+    assert_eq!(empty["contracts"], json!([]));
+
     let mut missing_total = contracts_page(1, 1, 1, json!([0]));
     missing_total
         .as_object_mut()
         .unwrap()
         .remove("totalItemCount");
     for (pages, code) in [
+        // A zero-page response cannot contain a nonempty portfolio.
+        (
+            vec![contracts_page(1, 0, 1, json!([0]))],
+            "PORTFOLIO_INCOMPLETE",
+        ),
         // A page lost an item.
         (
             vec![
@@ -684,6 +697,21 @@ async fn a_list_over_several_pages_is_read_whole_and_any_inconsistent_one_is_ref
             vec![
                 contracts_page(1, 2, 2, json!([0])),
                 contracts_page(2, 2, 1, json!([])),
+            ],
+            "PORTFOLIO_INCOMPLETE",
+        ),
+        // A changed page count must fail even when the item total still matches.
+        (
+            vec![
+                contracts_page(1, 2, 2, json!([0])),
+                contracts_page(1, 0, 2, json!([1])),
+            ],
+            "PORTFOLIO_INCOMPLETE",
+        ),
+        (
+            vec![
+                contracts_page(1, 3, 2, json!([0])),
+                contracts_page(2, 2, 2, json!([1])),
             ],
             "PORTFOLIO_INCOMPLETE",
         ),
