@@ -49,6 +49,25 @@ function account(id: number, type: Account['type'], currentBalanceEur: number): 
 }
 
 describe('simulate', () => {
+  it('shocks the full property price even when the pyramid reports equity per account', () => {
+    const home = {
+      ...pyramid.tiers[0],
+      valueEur: 30000,
+      accounts: [{ accountId: 8, name: 'Home', color: '#000', valueEur: 30000, grossValueEur: 300000 }],
+    }
+    const result = simulate(
+      { ...pyramid, tiers: [home], totalAssetsEur: 42000, allocatableEur: 30000 },
+      [],
+      { shocks: { REAL_ESTATE: -20 }, incomeLossMonths: 0 },
+      assumptions,
+      TODAY,
+    )
+    expect(result.byClass.find(c => c.cls === 'REAL_ESTATE')).toMatchObject({ beforeEur: 30000, afterEur: -30000 })
+    expect(result.byAccount.find(a => a.kind === 'propertyDebt')).toMatchObject({ beforeEur: -270000, afterEur: -270000 })
+    expect(result.byAccount.find(a => a.accountId === 8)).toMatchObject({ beforeEur: 300000, afterEur: 240000 })
+    expect(result.recoveryMonths).toBe(60)
+  })
+
   it('splits a preset equity crash by class and by account from the current exposure', () => {
     const crash = PRESETS.find((p) => p.id === 'equity35')!.scenario
     const result = simulate(pyramid, [], crash, assumptions, TODAY)

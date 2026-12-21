@@ -3,21 +3,21 @@ name: Picsou
 description: Self-hosted personal-finance dashboard — credible, calm, private.
 colors:
   vault-light: "oklch(1 0 0)"
-  vault-dark: "oklch(0.145 0 0)"
+  vault-dark: "oklch(0.22 0 0)"
   card-light: "oklch(1 0 0)"
-  card-dark: "oklch(0.205 0 0)"
+  card-dark: "oklch(0.26 0 0)"
   emerald: "oklch(0.471 0.094 166.5)"
   emerald-dark: "oklch(0.75 0.13 166)"
   emerald-foreground: "oklch(1 0 0)"
   emerald-foreground-dark: "oklch(0.256 0.046 168.5)"
   ledger-ink: "oklch(0.145 0 0)"
-  ledger-ink-dark: "oklch(0.985 0 0)"
+  ledger-ink-dark: "oklch(0.93 0 0)"
   quiet-slate: "oklch(0.45 0 0)"
-  quiet-slate-dark: "oklch(0.708 0 0)"
+  quiet-slate-dark: "oklch(0.72 0 0)"
   soft-secondary: "oklch(0.967 0.001 286.375)"
-  soft-secondary-dark: "oklch(0.274 0.006 286.033)"
+  soft-secondary-dark: "oklch(0.32 0 0)"
   muted-surface: "oklch(0.97 0 0)"
-  muted-surface-dark: "oklch(0.269 0 0)"
+  muted-surface-dark: "oklch(0.32 0 0)"
   alert-red: "oklch(0.577 0.245 27.325)"
   alert-red-dark: "oklch(0.704 0.191 22.216)"
   hairline-border: "oklch(0.922 0 0)"
@@ -82,13 +82,13 @@ One deep emerald, honest neutrals, and a reserved growth ramp for charts. The pa
 
 ### Primary
 - **Emerald** (`#0B6B4F`, `oklch(0.471 0.094 166.5)`, foreground `#FFFFFF` `oklch(1 0 0)`): the brand anchor. A deep, composed emerald that carries identity without aggression (6.45:1 on white canvas and card, 5.91:1 on muted tracks). Used on primary actions, active tabs, links, and focus rings (`--ring`). Its rarity is the point — it appears on the small fraction of the screen that *does* something. Brand accents in the coin wordmark and brand collateral include Tranche (`#06452F`), Liseré (`#5FBF98`), and Encre (`#0E1116`).
-- **Emerald (dark)** (`#49C89B`, `oklch(0.75 0.13 166)`, foreground Forest `#062A1F` `oklch(0.256 0.046 168.5)`): the dark-mode counterpart, lifted so primary text, tinted badges and progress fills clear WCAG AA on the dark card (8.52:1 as text, 7.19:1 against a muted track). Primary fills take a deep Forest label (7.36:1 at rest, and 4.89:1 on the translucent `bg-primary/80` hover over the dark canvas). Ink drawn on a member's own avatar colour is white, never `primary-foreground`.
+- **Emerald (dark)** (`#49C89B`, `oklch(0.75 0.13 166)`, foreground Forest `#062A1F` `oklch(0.256 0.046 168.5)`): the dark-mode counterpart, lifted so primary text, tinted badges and progress fills clear WCAG AA on the dark card (7.4:1 as text, 6.0:1 against a muted track). Primary fills take a deep Forest label (7.36:1 at rest, and above 4.5:1 on the translucent `bg-primary/80` hover over the dark canvas). Ink drawn on a member's own avatar colour is white, never `primary-foreground`.
 
 ### Neutral
 - **Vault Light / Ledger Ink** (`oklch(1 0 0)` background, `oklch(0.145 0 0)` ink): the canvas and its text. True white and near-black, achromatic — no warm drift, no cream. The clarity is deliberate: financial figures read against pure contrast.
-- **Card Light** (`oklch(1 0 0)`, dark: `oklch(0.205 0 0)`): the surface for grouped content. Identical to the canvas in light mode (cards read via their hairline border, not a tint shift), one step lifted in dark mode.
-- **Quiet Slate** (`oklch(0.45 0 0)`, dark: `oklch(0.708 0 0)`): secondary text. Held at 0.45 lightness specifically so it clears WCAG AA (4.5:1) even on a muted surface — the value was tuned down from the shadcn default for exactly this reason. Critical figures (amounts, balances) use Ledger Ink, never Quiet Slate.
-- **Muted Surface** (`oklch(0.97 0 0)`, dark: `oklch(0.269 0 0)`): the resting state for inactive nav items, ghost-button hovers, and muted containers. Achromatic, one breath off the canvas.
+- **Card Light** (`oklch(1 0 0)`, dark: `oklch(0.26 0 0)`): the surface for grouped content. Identical to the canvas in light mode (cards read via their hairline border, not a tint shift), one step lifted in dark mode.
+- **Quiet Slate** (`oklch(0.45 0 0)`, dark: `oklch(0.72 0 0)`): secondary text. Held at 0.45 lightness specifically so it clears WCAG AA (4.5:1) even on a muted surface — the value was tuned down from the shadcn default for exactly this reason. Critical figures (amounts, balances) use Ledger Ink, never Quiet Slate.
+- **Muted Surface** (`oklch(0.97 0 0)`, dark: `oklch(0.32 0 0)`): the resting state for inactive nav items, ghost-button hovers, and muted containers. Achromatic, one breath off the canvas.
 - **Soft Secondary** (`oklch(0.967 0.001 286.375)`): a near-neutral with the faintest violet whisper, used for secondary buttons and badges. Close enough to read as neutral, tinted enough to distinguish from Muted.
 - **Hairline Border** (`oklch(0.922 0 0)`): the structural line. Borders and inputs share this value; in dark mode it becomes `oklch(1 0 0 / 10%)` — a hair of white, not a gray.
 
@@ -131,7 +131,7 @@ Both families are licensed under the SIL Open Font License and bundled locally w
 
 Picsou is flat by default. Depth is conveyed by **tonal layering** and a **hairline border**, not by drop shadows. This is the doctrine: shadows are reserved for elements that physically detach from the surface — floating dialogs, sheets, dropdown menus, popovers — and even there they stay soft and diffuse. A card at rest has no shadow; it has a 1px border (`border border-border/60`) that defines its edge against the canvas.
 
-In dark mode the same logic holds: the card surface lifts one tonal step (`oklch(0.205)` against `oklch(0.145)` background) and the border becomes a hair of white at 10% opacity (the dark `--border` token).
+In dark mode the same logic holds, on a dark grey rather than black: the canvas sits at `oklch(0.22)`, and each surface nearer the eye is one tonal step lighter — card `oklch(0.26)`, popover `oklch(0.29)`, muted fills `oklch(0.32)` — so a card never sinks below the page and a track still shows on a card. The border becomes a hair of white at 10% opacity (the dark `--border` token), and the ink is a soft white (`oklch(0.93)`): pure white on grey glares. Near-black canvases (`oklch(0.145)`) were tried and read as a hole with the cards lost in it.
 
 ### Named Rules
 **The Flat-By-Default Rule.** Surfaces are flat at rest. A hairline border or a tonal step separates them from the canvas. Shadows appear only on elements that float above the page (dialogs, sheets, popovers) — never on cards, inputs, or buttons in their resting state.
@@ -155,7 +155,7 @@ Shape, sizing and variants are defined in `frontend/src/components/ui/{button,ba
 - **Selects & Disclosures:** always Radix `Select` / `NativeSelect` and custom Phosphor `CaretDown` disclosure buttons — never OS-native `<select>` or `<details>` elements.
 - **Empty states:** framed inside a `Card` with compact `py-8` padding and no duplicate primary CTA when the page header already provides one.
 - **Progress bars:** unified `h-2 w-full rounded-full bg-muted` pill track (`Progress` default) across goals, envelopes, loans, liabilities, budget breakdown, and analysis panels. Only fixed viewport top-edge setup bars use `h-1 rounded-none`.
-- **Z-index tiers & popover containers:** `MobileBottomNav`, the phone tab bar (`z-40`) < `Dialog`/`Sheet` (`z-50`) < `DropdownMenu`/`Select` (`z-[60]`, `rounded-xl`, `collisionPadding={16}`) < `Tooltip` (`z-[70]`).
+- **Z-index tiers & popover containers:** `MobileBottomNav`, the phone tab bar (`z-40`) < `Dialog`/`Sheet` (`z-50`) < `DropdownMenu`/`Select` (`z-[60]`, `rounded-xl`, `collisionPadding={16}`) < `Tooltip` (`z-[70]`, `collisionPadding={12}`).
 
 ### Navigation
 - **Frame:** Astryx `AppShell` (`AppLayout`). From 1024 px, a full-height side menu (Astryx `SideNav`): the Picsou coin wordmark at top, Home, Accounts, Budget, Goals and Analysis, then a "Household" group (Family, Settings), and at the bottom the release card above the account row (account menu: profile switcher for admins, Sync, Administration, Sign out) and the privacy eye.
@@ -174,6 +174,11 @@ Shape, sizing and variants are defined in `frontend/src/components/ui/{button,ba
 - **Grid:** hairline, low-contrast — the data owns the chart, the grid only orients.
 - **Tooltips:** inverted surface (`bg-foreground text-background`), `rounded-md`, no shadow.
 
+### Named Rules
+**The One Fact a Line Rule.** Different figures never share a line. A card's facts are a table (`FactTable` / `FactRow` in `components/shared/FactTable.tsx`): the label at the start, the figure at the end, one row each between hairlines, on a phone and on a wide screen alike. Three facts side by side, or five tiles in a row, read as one run of numbers; a column of rows reads down and compares at a glance. A sentence that carries figures ("you will have X left on D, once Y") becomes rows too. A wide card may set the table beside its headline figure, never its rows side by side.
+
+**The Info Icon Rule.** An explanation — how a figure is computed, what it leaves out, what an action does — sits behind a small info icon (Astryx `InfoTip`) beside the label it explains, not as a paragraph under it. What stays in view is what the member acts on or must notice: a state, an empty list's next step, an error, a delay. Inside a clickable row, the icon goes at the row's end, never inside the row's own button.
+
 ## 6. Do's and Don'ts
 
 ### Do:
@@ -185,6 +190,12 @@ Shape, sizing and variants are defined in `frontend/src/components/ui/{button,ba
 - **Do** use only the two bundled typefaces — Libre Franklin Variable for the logo, headings and figures, Hubot Sans Variable for everything else — and build hierarchy from weight and size.
 - **Do** respect `prefers-reduced-motion` — it is enforced globally in the base stylesheet, and feature motion must work inside that net.
 - **Do** make charts distinguishable beyond hue: the Growth Green ramp steps lightness, never relying on hue alone.
+- **Do** write descriptions, hints, banners and form help text at `text-sm`. Keep `text-xs` for compact metadata: dates, counters, badges, table column headers.
+- **Do** keep icons in neutral containers neutral (`bg-muted text-foreground` or `text-muted-foreground`), never a saturated box inside a saturated card.
+- **Do** put every data `<table>` in an `overflow-x-auto` (or `overflow-auto`) wrapper, so a narrow viewport scrolls the table, not the page.
+- **Do** lay settings and management rows out as full-width cards: label on the left, compact control on the right. Save a single-field preference (cycle start day, a toggle) on selection, with no floating Save button.
+- **Do** write French copy in sentence case, with `et` instead of `&` and complete natural labels. `fr.json` is also checked for em dashes, arrows and the "IA" abbreviation.
+- **Do** keep the word "star" in the GitHub star label of every locale (`Laisser une star sur GitHub`, `Star on GitHub`, `Star auf GitHub geben`, `Dar una star en GitHub`).
 
 ### Don't:
 - **Don't** use violet gradients, neon accents, or flat-design illustrations — Picsou is not generic fintech flash.
@@ -197,5 +208,6 @@ Shape, sizing and variants are defined in `frontend/src/components/ui/{button,ba
 - **Don't** introduce a third typeface or load fonts from an external CDN. Libre Franklin for headings, logo and figures, Hubot Sans for everything else — weights and sizes carry the rest of the hierarchy.
 - **Don't** use yellow or amber UI chrome (banners, badges, alerts, cards, buttons) or bare `variant="link"` buttons.
 - **Don't** ship OS-native `<select>` popups, native `<details>` triangles, unframed full-height `EmptyState` voids, or permanent validation hints when a form is already valid.
+- **Don't** add clutter text: subtitles that repeat the card or dialog title, or filler disclaimers at the bottom of cards.
 - **Don't** enlarge card titles past 1rem. The grid of confident small labels is what makes the dashboard scannable.
 - **Don't** put Quiet Slate on critical figures. It is for supporting prose only.

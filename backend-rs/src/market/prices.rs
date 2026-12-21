@@ -28,7 +28,8 @@ use crate::ledger::sync_values::java_is_blank;
 
 const CACHE_TTL: chrono::Duration = chrono::Duration::seconds(900);
 const MISS_CACHE_TTL: chrono::Duration = chrono::Duration::seconds(60);
-/// A recorded series with a hole wider than this is fetched again by the backfill.
+/// A recorded series with a hole wider than this is fetched again by the backfill; a range of
+/// twice this or less is always fetched (`already_covered`).
 const MAX_HISTORY_GAP_DAYS: i64 = 7;
 /// A definitive answer (Yahoo quotes it, or CoinGecko refused it) is not re-asked for a day.
 const DECIDED_RETRY: chrono::Duration = chrono::Duration::hours(24);
@@ -483,7 +484,8 @@ impl PriceService {
     }
 
     /// backfillHistoricalPrices: fills price_snapshot from the provider's daily series for every
-    /// ticker whose recorded series has a hole wider than a week; returns the rows written.
+    /// ticker whose recorded series has a hole wider than a week, or whose range is two weeks
+    /// or less (`already_covered`); returns the rows written.
     pub async fn backfill_historical_prices(
         &self,
         tickers: &BTreeSet<String>,
@@ -566,7 +568,7 @@ impl PriceService {
 
     /// The ISIN counterpart of `backfill_historical_prices` (#702): fills price_snapshot under
     /// each ISIN from the ISIN sources' daily closes, skipping an ISIN whose recorded series has
-    /// no hole wider than a week; returns the rows written.
+    /// no hole wider than a week over a range longer than two weeks; returns the rows written.
     pub async fn backfill_isin_history(&self, isins: &BTreeSet<String>, from: NaiveDate) -> usize {
         let normalized: BTreeSet<String> = isins
             .iter()
@@ -620,8 +622,15 @@ impl PriceService {
         from: NaiveDate,
         to: NaiveDate,
     ) -> sqlx::Result<bool> {
+        // A range that starts after today (an operation dated ahead) has nothing to fetch yet.
+        if from > to {
+            return Ok(true);
+        }
         let rows = prices::price_history(&self.db, &[ticker.to_owned()], from, to).await?;
-        if rows.is_empty() {
+        // A range of two gap tolerances or less is always asked: the quotes the refresh writes
+        // (today's, or a fund NAV dated a day or two back) would otherwise pass for its history,
+        // and a line first traded a few days ago would never get the days before them.
+        if rows.is_empty() || (to - from).num_days() <= 2 * MAX_HISTORY_GAP_DAYS {
             return Ok(false);
         }
         let mut cursor = from;

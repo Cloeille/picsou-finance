@@ -1,6 +1,6 @@
 # Feature: Navigation (app frame, menu and tab bar)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-20
 
 ## Context
 
@@ -17,7 +17,10 @@ of reach there; the tab bar and the top bar answer both.
 `AppSidebar.tsx` renders an Astryx `SideNav`:
 
 - **Header**: the Picsou coin wordmark, a link home (`PicsouWordmark`, inline SVG whose letters
-  follow `text-foreground` while the coin keeps its emerald fills in both themes).
+  follow `text-foreground` while the coin keeps its emerald fills in both themes). From 1024 px its
+  spacing sets it on the page title's line and the first destination level with the top of the
+  page's first card; `PageHeader` keeps one 24 px gap under every title for that (stack it with
+  `space-y-*`, never a flex `gap-*`, which adds to its margin).
 - **Destinations**: `NAV_ITEMS` (Home, Accounts, Budget, Goals, Analysis) in a section whose
   heading is hidden, then the **Household** group (`HOUSEHOLD_NAV_ITEMS`: Family, Settings).
   Both lists live in `sidebar-nav-items.ts`, the one registry the tab bar also reads. A row is
@@ -35,7 +38,8 @@ anchor.
 
 - **Top bar** (Astryx `TopNav`, landmark "Quick access"): the wordmark and the privacy eye, on
   every page. It only exists below 1024 px (`useMediaQuery('(width < 1024px)')`, AppShell's
-  own switch point), since the menu carries both above.
+  own switch point), since the menu carries both above. The logo and the privacy button
+  align with the page gutters, 16 px on phones and 24 px from 768 px to 1023 px.
 - **Tab bar** (`MobileBottomNav.tsx`, landmark "Main navigation", fixed, `z-40`): Home,
   Accounts, Budget, Goals (`TAB_BAR_ITEMS`, the first four `NAV_ITEMS`), each with its icon
   and its visible name, then **More**. A tab is at least 56 px tall; on a tablet the five sit
@@ -46,6 +50,8 @@ anchor.
   stays current on the connections page, which keeps its `/sync` address for the providers'
   OAuth callbacks. The tabs are plain links with their own `aria-current`, since a `NavLink`
   only knows its own path. The bar pads itself by `env(safe-area-inset-bottom)` for the home indicator.
+  `frontend/index.html` opts the page into the full screen with `viewport-fit=cover`; without it
+  iOS reports every `env(safe-area-inset-*)` as 0 and the bar sits under the home indicator.
 - **Drawer**: More opens AppShell's mobile navigation (`mobileNav={ breakpoint: 'lg',
   hasToggle: false, isOpen, onOpenChange }`), a modal dialog from the right that holds the same
   `AppSidebar`. It closes on Escape, on its close button, and when a row navigates; focus

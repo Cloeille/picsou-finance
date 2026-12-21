@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { Link, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { Icon } from '@astryxdesign/core/Icon'
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
@@ -103,10 +103,16 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
   const { data: insight } = useSecurityInsight(shown?.ticker ?? null, shown?.name ?? null, line != null)
 
   const is24H = range === '24H'
+  // The line drawn, so the price it follows is its own alias, not another line's sharing its ISIN.
+  const priceLine = useMemo(
+    () => (shown ? { accountId: shown.accountId, ticker: shown.ticker ?? null } : null),
+    [shown],
+  )
   const { data: rawHistory, isLoading } = usePriceHistory(
     shown?.isin ?? shown?.ticker ?? null,
     monthsFor(range, now),
     range,
+    priceLine,
   )
 
   const quantity = shown?.quantity ?? 0
@@ -116,24 +122,34 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
   // the dated purchases are not known here.
   const invested = mode === 'holding' ? (shown?.costBasisEur ?? null) : null
 
-  const points = useMemo((): ValuePoint[] | null => {
+  const shownHistory = useMemo(() => {
     if (!rawHistory) return null
     const start = is24H ? null : rangeStart(range, now)?.getTime() ?? null
     return rawHistory
-      .map((p) => ({ t: toDate(p.date).getTime(), price: p.priceEur }))
+      .map((p) => ({ t: toDate(p.date).getTime(), price: p.priceEur, followed: p.followed }))
       .filter((p) => start == null || p.t >= start)
+  }, [rawHistory, is24H, range, now])
+
+  // The instrument whose price the curve borrows, when the line follows one (#1034): said under
+  // the curve, so a quote that is not the line's own is not taken for it.
+  const followed = shownHistory?.find((p) => p.followed)?.followed ?? null
+
+  const points = useMemo((): ValuePoint[] | null => {
+    if (!shownHistory) return null
+    return shownHistory
       .map((p) => ({
         t: p.t,
         total: mode === 'holding' ? p.price * quantity : p.price,
         ...(invested != null ? { plan: invested } : {}),
       }))
-  }, [rawHistory, is24H, range, now, mode, quantity, invested])
+  }, [shownHistory, mode, quantity, invested])
 
-  // A change needs two readings, both from the curve: the line's own figure above can come from
-  // another source (a synced value, a price alias), and set against the curve's first reading it
-  // could show a change that never happened.
-  const first = points && points.length >= 2 ? points[0].total : null
-  const last = points && points.length >= 2 ? points[points.length - 1].total : null
+  // The headline can come from sync, and even the curve can switch from a followed
+  // instrument to the line's own quote. Comparing different sources invents a return.
+  const comparable = shownHistory && shownHistory.length >= 2 &&
+    shownHistory[0].followed === shownHistory[shownHistory.length - 1].followed
+  const first = comparable && points ? points[0].total : null
+  const last = comparable && points ? points[points.length - 1].total : null
   const delta = first != null && last != null ? last - first : null
   const share = first && last != null ? (last - first) / Math.abs(first) : null
 
@@ -212,14 +228,14 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
                   planLabel={invested != null ? t('holdings.capitalInvested') : undefined}
                 />
               )}
+              {followed && points != null && points.length >= 2 && (
+                <Text type="supporting" color="secondary">{t('holdings.followedPrice', { target: followed })}</Text>
+              )}
             </div>
 
-            <MetadataList columns={2} label={{ position: 'top' }}>
-              <MetadataListItem label={t('holdings.quantity')}>
-                <span className="tabular-nums">{money.quantity(formatQuantity(shown.quantity))}</span>
-              </MetadataListItem>
-              <MetadataListItem label={t('holdings.capitalInvested')}>
-                {shown.costBasisEur != null ? (
+            <FactTable>
+              <FactRow label={t('holdings.quantity')} value={<><span className="tabular-nums">{money.quantity(formatQuantity(shown.quantity))}</span></>} />
+              <FactRow label={t('holdings.capitalInvested')} value={shown.costBasisEur != null ? (
                   <span className="flex flex-col">
                     <span className="tabular-nums">{money.amount(shown.costBasisEur)}</span>
                     {shown.averageBuyIn != null && (
@@ -228,23 +244,19 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
                       </Text>
                     )}
                   </span>
-                ) : '–'}
-              </MetadataListItem>
+                ) : '–'} />
               {/* Since the money went in, not over the period: named, and apart from the change
                   under the figure. Its share goes under it, as the price per share goes under
-                  what went in: a phone's half column cannot hold both on one line. */}
+                  what went in. */}
               {shown.pnlEur != null && (
-                <MetadataListItem label={t('accounts.unrealisedGain')}>
-                  <span className={cn('flex flex-col tabular-nums', signedAmountClass(shown.pnlEur))}>
+                <FactRow label={t('accounts.unrealisedGain')} value={<><span className={cn('flex flex-col tabular-nums', signedAmountClass(shown.pnlEur))}>
                     <span>{shown.pnlEur > 0 ? '+' : ''}{money.amount(shown.pnlEur)}</span>
                     {shown.pnlPercent != null && (
                       <span className="text-sm">{formatPercent(shown.pnlPercent, { signed: true })}</span>
                     )}
-                  </span>
-                </MetadataListItem>
+                  </span></>} />
               )}
-              <MetadataListItem label={t('holdings.account')}>
-                {canNavigateToAccount && accountPath ? (
+              <FactRow label={t('holdings.account')} value={canNavigateToAccount && accountPath ? (
                   <Link
                     to={accountPath}
                     state={buildBackState(location)}
@@ -253,17 +265,12 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
                   >
                     {shown.accountName}
                   </Link>
-                ) : shown.accountName}
-              </MetadataListItem>
+                ) : shown.accountName} />
               {insight?.assetType && insight.assetType !== 'UNKNOWN' && (
-                <MetadataListItem label={t('holdings.kind')}>
-                  {t(`holdings.insight.assetTypes.${insight.assetType}`)}
-                </MetadataListItem>
+                <FactRow label={t('holdings.kind')} value={t(`holdings.insight.assetTypes.${insight.assetType}`)} />
               )}
-              <MetadataListItem label={t('holdings.lastUpdated')}>
-                {shown.priceUpdatedAt ? formatDate(shown.priceUpdatedAt) : '–'}
-              </MetadataListItem>
-            </MetadataList>
+              <FactRow label={t('holdings.lastUpdated')} value={shown.priceUpdatedAt ? formatDate(shown.priceUpdatedAt) : '–'} />
+            </FactTable>
 
             <HoldingInsightSection ticker={shown.ticker} name={shown.name} open={line != null} />
 

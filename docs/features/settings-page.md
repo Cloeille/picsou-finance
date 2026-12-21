@@ -1,6 +1,6 @@
 # Feature: Settings page (a list of sections)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-19
 
 ## Context
 
@@ -19,7 +19,9 @@ Applications waits for advanced mode, Administration for an administrator in adv
 app is always in advanced mode; the desktop app turns it on from Appearance.
 
 At every width, `/settings` is the list alone, each row leading to its section, which opens on a
-page of its own under its name. Its Back link returns to the page that sent the member there (the
+page of its own under its name. A click anywhere on the row, padding included, opens it: Astryx
+keeps the action on an inner control around the label, and `index.css` stretches that control's
+hit area over the row. Its Back link returns to the page that sent the member there (the
 Budget, for its AI button) or to the list. The list used to stand beside the section shown on a wide
 screen; with the app's sidebar on its left, that made two columns of links side by side.
 

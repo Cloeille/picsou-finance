@@ -436,7 +436,7 @@ Backend (H2, `make test-backend`):
 - `model/AccessKeyTest` — `isUsable` (revoked / expired / live).
 
 Frontend (`make test-frontend`):
-- `frontend/src/features/accessKeys/scopes.test.ts` — scope grouping, i18n-key mapping, a **vocabulary guard** asserting the frontend list equals backend `Scopes.ALL`, and a label guard so no scope reaches the consent screen as a raw key.
+- `frontend/src/features/accessKeys/scopes.test.ts` — scope grouping, i18n-key mapping, a **vocabulary guard** reading `pub const ALL` in `backend-rs/src/identity/scopes.rs` and asserting the frontend list equals it, and a label guard so no scope reaches the consent screen as a raw key.
 - `frontend/src/features/accessKeys/status.test.ts` — `keyStatus` (revoked > expired > active, boundary at "now").
 - `frontend/src/features/accessKeys/snippets.test.ts` — one-command CLI snippets, flag ordering, IPv6 shell quoting, and Claude Desktop JSON preservation.
 - `frontend/src/pages/settings/sections/AccessKeysSection.test.tsx` — key rows in words with their state's date and named revoke buttons, client tabs wired to their panel, the plain-HTTP warning, group checkboxes (mixed, complete, empty), expiry presets, the one-time secret that Escape cannot close and Done clears, the endpoint copy, the revoke confirmation.

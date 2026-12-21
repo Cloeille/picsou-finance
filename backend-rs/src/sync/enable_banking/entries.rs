@@ -143,6 +143,7 @@ pub fn to_transactions(items: Option<Vec<Option<TransactionItem>>>) -> Vec<Trans
         };
         result.push(TransactionData {
             external_id: external_id(&item),
+            counterparty: counterparty(&item).map(str::to_owned),
             date: Some(date),
             description: Some(truncate_utf16(&describe(&item), MAX_DESCRIPTION_LENGTH)),
             amount: Some(amount),
@@ -211,17 +212,25 @@ fn describe(item: &TransactionItem) -> String {
             return joined;
         }
     }
+    counterparty(item)
+        .map(str::to_owned)
+        .or_else(|| category(item))
+        .unwrap_or_else(|| "Transaction".to_owned())
+}
+
+// Free-form remittance text belongs in the description. An exact payee rule needs
+// the other party's name even when the bank also sends a payment reference.
+fn counterparty(item: &TransactionItem) -> Option<&str> {
     let counterparty = if is_debit(item) {
         &item.creditor
     } else {
         &item.debtor
     };
-    if let Some(name) = counterparty.as_ref().and_then(|p| p.name.as_deref())
-        && !java_is_blank(name)
-    {
-        return java_trim(name).to_owned();
-    }
-    category(item).unwrap_or_else(|| "Transaction".to_owned())
+    counterparty
+        .as_ref()
+        .and_then(|p| p.name.as_deref())
+        .filter(|name| !java_is_blank(name))
+        .map(java_trim)
 }
 
 fn category(item: &TransactionItem) -> Option<String> {

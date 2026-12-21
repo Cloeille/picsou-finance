@@ -309,5 +309,46 @@ class IdentifierShapeTest(BanquePopulaireLoginTest):
         self.assertClean()
 
 
+class LoginFailureLoggingTest(BanquePopulaireLoginTest):
+    async def test_region_and_identifier_failures_log_stage_and_cause_without_secrets(self):
+        from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
+        cases = (
+            (
+                "picker_missing",
+                lambda w: setattr(w, "region_options", None),
+                "login failed: UPSTREAM_FORMAT_CHANGED stage=region_picker cause=picker_missing host=login path=identifier blocked=0",
+            ),
+            (
+                "option_missing",
+                lambda w: setattr(w, "region_options", ["SYNTHETIC ONE"]),
+                "login failed: UPSTREAM_FORMAT_CHANGED stage=region_option cause=option_missing host=login path=identifier blocked=0",
+            ),
+            (
+                "choice_not_shown",
+                lambda w: setattr(w, "region_select_works", False),
+                "login failed: UPSTREAM_FORMAT_CHANGED stage=region_confirm cause=choice_not_shown host=login path=identifier blocked=0",
+            ),
+            (
+                "identifier_fill_timeout",
+                lambda w: w.fail_on.update(fill=PlaywrightTimeoutError(f"timeout {CUSTOMER_ID}")),
+                "login failed: UPSTREAM_FORMAT_CHANGED stage=identifier_fill cause=timeout host=login path=identifier blocked=0",
+            ),
+        )
+        for name, configure, expected in cases:
+            with self.subTest(name):
+                self.world = bp_world()
+                configure(self.world)
+                with self.assertLogs(login.log, level="WARNING") as captured:
+                    await self.assertFails(502, "UPSTREAM_FORMAT_CHANGED", self.initiate())
+                text = "\n".join(captured.output)
+                self.assertIn(expected, text)
+                self.assertNotIn(CUSTOMER_ID, text)
+                self.assertNotIn(LABEL, text)
+                self.assertNotIn("SYNTHETIC", text)
+                self.assertNotIn("banquepopulaire.fr", text)
+                self.assertClean()
+
+
 if __name__ == "__main__":
     unittest.main()

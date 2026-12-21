@@ -34,7 +34,7 @@ export function TelemetrySection({ settings }: { settings: TelemetrySettings }) 
 
   return (
     <Card padding={5}>
-      <CardHeader title={t('telemetry.section.title')} hint={t('telemetry.section.description')} />
+      <CardHeader title={t('telemetry.section.title')} help={t('telemetry.section.description')} />
       <div className="flex flex-col gap-4">
         <div className="flex items-start justify-between gap-4">
           <div className="flex min-w-0 flex-col gap-1">

@@ -47,8 +47,9 @@ the check starts no counts and reports no sidecar issue.
   base images set `PICSOU_SIDECAR_BASE` (`services/base/Dockerfile`) and every base-built
   sidecar echoes it in `/health`. An image from before the base images answers
   `{"status":"ok"}` only, so it is caught.
-- amex-auth and revolut-auth report `sidecar-camoufox`; this detects an image from
-  before their Camoufox dependencies and Firefox browser were consolidated.
+- amex-auth reports `sidecar-python`: it runs a plain Firefox over VNC, with no Camoufox.
+  revolut-auth reports `sidecar-camoufox`; this detects an image from before its Camoufox
+  dependencies and Firefox browser were consolidated.
 
 **Update check.** `ReleaseCheckService` reads `tag_name` and `html_url` from
 `GET https://api.github.com/repos/Cloeille/picsou-finance/releases/latest` (5 s timeout) and

@@ -49,7 +49,7 @@ export function BudgetLayout() {
   }, [countWidth])
 
   return (
-    <div ref={rootRef} className="flex flex-col gap-6">
+    <div ref={rootRef} className="flex flex-col space-y-6">
       <PageHeader title={t('budget.title')} />
 
       {/* A navigation strip, not a tablist: each tab is a link to its own address, which the

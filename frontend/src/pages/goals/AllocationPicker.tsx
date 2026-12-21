@@ -4,7 +4,7 @@ import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
 import { useHoldingsWithLivePrices } from '@/features/accounts/hooks'
-import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { useMoney } from '@/hooks/use-money'
 import {
   allocatedTotal,
@@ -107,7 +107,7 @@ export function AllocationPicker({
                     className="min-w-0"
                   />
                   {line && (
-                    <NumericField
+                    <PrivateAmountField
                       label={t('goals.allocation.amountFor', { ticker: h.ticker })}
                       isLabelHidden
                       value={line.amount}

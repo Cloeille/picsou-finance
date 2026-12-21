@@ -51,6 +51,7 @@ struct Upstream {
     contract_pages: Vec<Value>,
     /// The code check's answer, in place of the normal one.
     verify_answer: Option<(u16, Value)>,
+    expire_during_verification: Option<Arc<FixedClock>>,
     /// The status of the code request, in place of 200.
     send_code_status: u16,
     /// How long every operations page takes.
@@ -71,6 +72,7 @@ impl Default for Upstream {
             api_failure: None,
             contract_pages: Vec::new(),
             verify_answer: None,
+            expire_during_verification: None,
             send_code_status: 200,
             operations_delay: Duration::ZERO,
         }
@@ -161,6 +163,9 @@ impl Respond for FakeLinxea {
                 ResponseTemplate::new(200).set_body_json(json!({ "cooldownUntil": null, "sentTo": "m***@example.org" }))
             }
             ("POST", "/idp/mfa/verify/complete") => {
+                if let Some(clock) = st.expire_during_verification.take() {
+                    clock.advance(Duration::from_secs(PENDING_TTL_SECONDS));
+                }
                 if let Some((status, answer)) = &st.verify_answer {
                     let response = ResponseTemplate::new(*status)
                         .insert_header("set-cookie", format!("{DEVICE_COOKIE}=device-value; path=/"));
@@ -551,6 +556,28 @@ async fn an_attempt_ends_when_linxea_has_no_try_left_or_after_five_wrong_codes()
 }
 
 #[tokio::test]
+async fn a_wrong_code_reports_expiry_if_the_attempt_elapsed_during_verification() {
+    let clock = Arc::new(FixedClock::new(
+        Utc.with_ymd_and_hms(2026, 12, 5, 9, 0, 0).unwrap(),
+    ));
+    let (_server, sidecar, state) = linxea_with(|c| c.with_clock(clock.clone())).await;
+    let login = start_login(&sidecar).await.unwrap();
+    state.lock().unwrap().expire_during_verification = Some(clock);
+    for code in ["000000", CODE] {
+        let response = post(
+            &sidecar,
+            "/complete",
+            json!({ "processId": login["processId"], "code": code }),
+        )
+        .await;
+        assert_eq!(
+            response.unwrap_err(),
+            (StatusCode::GONE, "AUTH_ATTEMPT_EXPIRED".to_owned())
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_full_store_refuses_before_sending_a_code_and_a_parked_login_expires() {
     let clock = Arc::new(FixedClock::new(
         Utc.with_ymd_and_hms(2026, 12, 5, 9, 0, 0).unwrap(),
@@ -665,12 +692,25 @@ async fn a_list_over_several_pages_is_read_whole_and_any_inconsistent_one_is_ref
         .unwrap();
     assert_eq!(read["contracts"].as_array().unwrap().len(), 2);
 
+    // A genuinely empty list can report zero pages.
+    state.lock().unwrap().contract_pages = vec![contracts_page(0, 0, 0, json!([]))];
+    let session = login_with_code(&sidecar).await;
+    let empty = post(&sidecar, "/portfolio", json!({ "sessionState": session }))
+        .await
+        .unwrap();
+    assert_eq!(empty["contracts"], json!([]));
+
     let mut missing_total = contracts_page(1, 1, 1, json!([0]));
     missing_total
         .as_object_mut()
         .unwrap()
         .remove("totalItemCount");
     for (pages, code) in [
+        // A zero-page response cannot contain a nonempty portfolio.
+        (
+            vec![contracts_page(1, 0, 1, json!([0]))],
+            "PORTFOLIO_INCOMPLETE",
+        ),
         // A page lost an item.
         (
             vec![
@@ -684,6 +724,21 @@ async fn a_list_over_several_pages_is_read_whole_and_any_inconsistent_one_is_ref
             vec![
                 contracts_page(1, 2, 2, json!([0])),
                 contracts_page(2, 2, 1, json!([])),
+            ],
+            "PORTFOLIO_INCOMPLETE",
+        ),
+        // A changed page count must fail even when the item total still matches.
+        (
+            vec![
+                contracts_page(1, 2, 2, json!([0])),
+                contracts_page(1, 0, 2, json!([1])),
+            ],
+            "PORTFOLIO_INCOMPLETE",
+        ),
+        (
+            vec![
+                contracts_page(1, 3, 2, json!([0])),
+                contracts_page(2, 2, 2, json!([1])),
             ],
             "PORTFOLIO_INCOMPLETE",
         ),
@@ -907,7 +962,9 @@ async fn noisy_run() {
 #[tokio::test]
 async fn logs_never_hold_a_secret_an_identifier_or_an_amount() {
     let writer = CaptureWriter::default();
+    // Timestamp digits can match the synthetic values checked below.
     let subscriber = tracing_subscriber::fmt()
+        .without_time()
         .with_max_level(tracing::Level::DEBUG)
         .with_ansi(false)
         .with_writer(writer.clone())
@@ -941,7 +998,7 @@ async fn logs_never_hold_a_secret_an_identifier_or_an_amount() {
         "/api/",
         "/idp/",
     ] {
-        assert!(!logs.contains(secret), "logs hold {secret}");
+        super::assert_log_excludes(&logs, secret);
     }
 }
 

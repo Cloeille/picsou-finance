@@ -4,13 +4,16 @@
 //! carries a reCAPTCHA, so an expired session waits for the member and `CAPTCHA_BLOCKED` is never
 //! retried. The session is rewritten on every read, so each import stores the refreshed one.
 //!
-//! An import writes one `CROWDFUNDING` account per loan still owing capital (a loan kept at 0
-//! once repaid), one per subscription to a project still collecting (LPB lists the loan only once
-//! the collection closes; the account then becomes that loan's), and the wallet as a `CHECKING`
-//! account. Balances are LPB's own figures: the capital still owed, the amount subscribed, the
-//! wallet's balance.
+//! An import writes one `CROWDFUNDING` account with a line per loan still owing capital and per
+//! subscription to a project still collecting (LPB lists the loan only once the collection
+//! closes), and the wallet as a `CHECKING` account. Values are LPB's own figures: the capital
+//! still owed, the amount subscribed, the wallet's balance. The accounts per loan earlier imports
+//! wrote are removed by the next one.
 
+mod history;
+mod loans;
 mod names;
+mod portfolio;
 mod sync;
 mod wallet;
 
@@ -21,6 +24,12 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 pub use names::display_name;
+
+/// The ticker of the loans account's line for a loan, from its product and project key: the
+/// same function writes the line.
+pub fn line_ticker(product: &str, project_key: &str) -> String {
+    portfolio::loan_ticker(&(product.to_owned(), project_key.to_owned()))
+}
 pub use sync::{
     forget_member, get_status, queue_sync, recover_interrupted_syncs, resync_reporting,
 };

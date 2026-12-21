@@ -1,6 +1,6 @@
 # Feature: Accounts Overview (type tabs, summary card, grouped list)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-20 (connected accounts show their sync line again, #1421)
 
 ## Context
 
@@ -29,7 +29,8 @@ buttons then crushed its title to a letter a line.
 
 The page lists accounts as rows, not cards: one Astryx `Card` per asset group, in
 `ASSET_GROUP_ORDER` (everyday money first, debts last), each with a heading, the group's total
-and one `ListItem` per account (`AccountGroupList`, `AccountRow`). Under a type's tab only one
+and one `ListItem` per account (`AccountGroupList`, `AccountRow`). A click anywhere on the row,
+padding included, opens the account. Under a type's tab only one
 group is left, so the heading and its total are dropped: the summary card above already says both.
 From a 65rem-wide container the groups flow into two CSS columns, so a row does not stretch
 its name and its amount 1,200px apart. A single group takes the whole width: alone in the first
@@ -41,7 +42,7 @@ column, it left the second one empty.
 | Name | `name`, wrapping instead of being cut, then a "Your share: 50 %" badge below 100 % and a "Closed" badge for a settled peer loan | same |
 | Subtitle | type (only in a group that mixes several), bank (left out when the name already contains it): two words at most, so the bridge behind a bank is left to the account's page | property kind and city, joined by ` · ` |
 | Amount | `listedAmount`: the member's share, a debt read positive under "Debts" | same |
-| Warning | only when the sync is `stale` or `old`, and only on a connected account | only when the valuation is `stale` or `old` |
+| Age | on a connected account, always: "Synced 3 hours ago" in muted ink, a `Warning` glyph once `stale` or `old` | only when the valuation is `stale` or `old` |
 
 A `LOAN` row adds what was borrowed under its subtitle, in whole euros, so how far along the
 loan is reads beside what is left. A `PEER_LOAN` row adds how much is repaid ("43 % repaid"),
@@ -53,9 +54,12 @@ own currency, and count nowhere in the group's total, since the parent's balance
 
 **Colour is not the signal.** The cards used to print every sync date in green, which said
 nothing until it went wrong; a group of categories told apart by hue said nothing to a
-colour-blind reader. The mark is neutral, the row shows no date while the figure is fresh, and
-a stale one gets a `Warning` glyph and a sentence ("Synced 9 days ago"). Red
-(`FRESHNESS_TEXT_CLASS.old`) is kept for that failure; a debt being repaid is never red.
+colour-blind reader. The mark is neutral. A connected account says when it last synced in muted
+ink beside an `ArrowsClockwise` glyph; a stale one swaps it for a `Warning` glyph in body ink
+("Synced 3 days ago"), red (`FRESHNESS_TEXT_CLASS.old`) past a week. 1.3.14 showed no line while
+the sync was fresh, so a healthy connected account read like a balance typed by hand and members
+could not tell which accounts sync (#1421). A manual account has no line: it has no session to
+lose. A debt being repaid is never red.
 
 The warning has no tooltip: the whole row is a link, and a tab stop inside a link is a second,
 nested control. The account's page, one click away, has the reconnect button.
@@ -66,8 +70,8 @@ cadences** — a scale that cries wolf is one users learn to ignore:
 
 | Level | `lastSyncedAt` (daily jobs) | `lastValuedAt` (monthly job) | Row |
 |---|---|---|---|
-| `fresh` | < 24 h | < 35 d | nothing |
-| `recent` | < 48 h | < 60 d | nothing |
+| `fresh` | < 24 h | < 35 d | sync: muted line; valuation: nothing |
+| `recent` | < 48 h | < 60 d | sync: muted line; valuation: nothing |
 | `stale` | < 7 d | < 90 d | warning, body ink |
 | `old` | beyond | beyond | warning, red |
 
@@ -163,8 +167,8 @@ now "European banks", so it no longer repeats its group's heading.
 ### Account page
 
 `/accounts/:id` is laid out by what the account is, `accountTemplate(type)` in
-`account-template.ts`: cash (current accounts, livrets, crowdfunding, other), investment (every
-`HOLDING_ACCOUNT_TYPES` type), SCPI, card, property, loan and loan to a relative. One page for all
+`account-template.ts`: cash (current accounts, livrets, other), investment (every
+`HOLDING_ACCOUNT_TYPES` type, crowdfunding included: its money moves in the platform's wallet), SCPI, card, property, loan and loan to a relative. One page for all
 of them called a house's value a "current balance", repeated it under three more labels, drew two
 curves of the same estimate and listed an empty ledger and monthly statements under it.
 
@@ -372,7 +376,8 @@ label's last word when the label wraps.
 The gain's test is `hasPnl`, and it covers two different sources of a basis:
 
 - **an investment account** — `HOLDING_ACCOUNT_TYPES` (PEA, COMPTE_TITRES, CRYPTO,
-  EMPLOYEE_SAVINGS, ASSURANCE_VIE, PER), whose basis is the sum of its holdings' cost
+  EMPLOYEE_SAVINGS, ASSURANCE_VIE, PER, CROWDFUNDING), whose basis is the sum of its holdings'
+  cost (a crowdfunding account without lines falls back to its balance, so its gain is 0)
 - **a property** — `hasMeasurableGain(account)`, i.e. a `REAL_ESTATE` account whose
   `realEstate.costBasis` is positive
 
@@ -441,11 +446,14 @@ tab list sets it itself (1rem, the smallest gutter: the move stops at a tab's ow
 | CHECKING | CHECKING |
 | CRYPTO | CRYPTO |
 | REAL_ESTATE | REAL_ESTATE, SCPI |
+| CROWDFUNDING | CROWDFUNDING |
 | RECEIVABLES | PEER_LOAN |
 | DEBTS | LOAN, CREDIT_CARD |
-| OTHER | OTHER, CROWDFUNDING |
+| OTHER | OTHER |
 
-The types come from `features/accounts/asset-groups.ts`.
+The types come from `features/accounts/asset-groups.ts`. Crowdfunding has a tab of its own rather
+than sitting under OTHER: a platform account such as La Première Brique carries dozens of loans, no
+longer a marginal "other"; its accounts take the group's mark (`GROUP_ICON`) like any other.
 
 ### History fetching
 

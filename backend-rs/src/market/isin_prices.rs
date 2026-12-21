@@ -187,9 +187,10 @@ impl IsinPriceSource for JustEtfIsinPriceSource {
         let Some(isin) = normalize(isin) else {
             return BTreeMap::new();
         };
+        let start = super::history_request_start(from);
         let endpoint = format!(
             "performance-chart?locale=en&currency=EUR&valuesType=MARKET_VALUE\
-             &reduceData=false&includeDividends=false&dateFrom={from}&dateTo={to}"
+             &reduceData=false&includeDividends=false&dateFrom={start}&dateTo={to}"
         );
         let Some(body) = self.get(&isin, &endpoint).await else {
             return BTreeMap::new();

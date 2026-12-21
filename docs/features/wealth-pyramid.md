@@ -1,6 +1,6 @@
 # Feature: Wealth pyramid (Analysis)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-21
 
 ## Context
 
@@ -79,6 +79,15 @@ property card disagree about the same house. `summarizeVisible` is `summarize` o
 accounts as above: a hidden property is left out, and so is a loan whose account is hidden.
 Otherwise a hidden house's mortgage would be subtracted without the house.
 
+Each physical property or SCPI account carries its own equity. The member's share of each
+visible loan is deducted once from the member's share of the asset. Financed properties
+also carry `grossValueEur` for scenarios that change prices while keeping debt fixed.
+The concentration alert
+ranks these net amounts alongside the other accounts. For example, a property worth 300,000
+with 270,000 outstanding and a 50,000 securities account give the securities account 62.5%.
+Negative equity reduces net wealth. Only positive balances, including positive daily cash,
+enter the concentration denominator. Nonpositive total wealth still produces no alerts.
+
 ### The safety net, and the allocation base
 
 The cushion's target is an **absolute amount** (`monthlyEssentialExpenses × safetyNetMonths`),
@@ -143,7 +152,7 @@ which no edit to a target can silence:
 
 | Code | Fires when |
 |---|---|
-| `SINGLE_ASSET_CONCENTRATION` | one account is more than 40 % of total assets |
+| `SINGLE_ASSET_CONCENTRATION` | one account is more than 40 % of positive account balances |
 | `EMPTY_TIER` | an investment tier holds exactly zero — an absence, not a small gap |
 | `CUSHION_OVERFUNDED` | coverage above 1.20 **and** the excess is more than 1 % of total assets |
 
@@ -159,21 +168,22 @@ The tab is named **Équilibre** (Balance), not Pyramid: the word describes what 
 the pyramid is how Picsou sorts the accounts. It opens on **one sentence**, the most pressing fact
 first: no score yet, then a cushion short of its target (« Votre matelas de sécurité couvre 50 % de
 sa cible »), then money to move once `misplacedPercent` reaches 5, else « Votre patrimoine suit vos
-cibles ». The score sits under it as « Note : 91 sur 100 », nothing more: what it weighs is in the
-fold. Its parts
-(cushion, allocation, the crypto penalty and the leverage bonus when they bite) fold under
-« Comment la note est calculée », which also says the score cannot judge the targets themselves.
+cibles ». Under it, a table: the score (« 91 sur 100 », how it is computed behind its info icon,
+which also says the score cannot judge the targets themselves), then its parts, one a row
+(cushion, allocation, and the crypto penalty and the leverage bonus when they bite). The cushion
+card gives its amount alone in large, then its target, the excess (explained behind an info icon)
+and the money on current accounts as rows.
 
-Each tier is one green bar with its target marked on the same bar, the tier's value, its target
-in percent and in euros, and, past 5 points, the gap in euros (« 17 200 € en dessous de la
-cible »). Tiers carry no colour of their own: their names say which is which, and the app's one
+Each tier is one green bar with its target marked on the same bar, the tier's share, and one
+line under the bar: past 5 points, the gap in euros against the target (« 17 200 € en dessous de
+la cible de 50 % »), else the target alone. Tiers carry no colour of their own: their names say which is which, and the app's one
 saturated colour stays emerald. A cushion short of its target shows in amber, the colour of a risk
 to watch; red is kept for failures.
 
 ### Essential-expense estimate
 
 There is **no transfer marker in the schema** — `TransactionType` runs
-DEPOSIT/WITHDRAWAL/BUY/SELL/DIVIDEND/FEE and `category` is free text only the Finary importer
+DEPOSIT/WITHDRAWAL/BUY/SELL/DIVIDEND/FEE/INTEREST and `category` is free text only the Finary importer
 fills — so internal movements are inferred, and every rule leans towards *over*-estimating: an
 over-sized emergency fund costs a little yield, an under-sized one is the failure the figure
 exists to prevent.
@@ -269,7 +279,7 @@ GET /api/analysis/pyramid
        │    ├─ no holdings → valuation().liveEur() × share → tracked fund's tier ▸ account's tier
        │    └─ holdings    → per line: override ▸ provider tier ▸ CoinGecko ▸ account tier
        │                     + residual (envelope cash, unpriced lines) → account tier
-       ├─ RealEstateSummaryService.summarize → subtract mortgage debt from REAL_ESTATE
+       ├─ visible_property_debt → deduct each loan from its linked property
        └─ assemble(): safety target → allocatable → tier vector → half-L1 → score
 ```
 
@@ -277,7 +287,7 @@ GET /api/analysis/pyramid
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
-| Assets only, not net worth | The dashboard's rule already; counting property net of its mortgage would penalise exactly the leverage the pyramid is intended to maximise — LTV is surfaced beside the tier instead | Net-worth-based tiers |
+| Property equity | Use each property’s share of visible mortgage debt for allocation and report physical loan-to-value separately | Gross property values |
 | Absolute safety-net target | Six months of rent does not scale with the portfolio | A percentage target like the other four |
 | Passbooks only in the cushion | A current account holds money already committed to this month | Counting every liquid euro |
 | Cushion kept out of the allocation bars | It is measured in euros; a second line as a share of something else contradicts it on screen | A `SAFETY_NET` line carrying the excess at target 0 |
