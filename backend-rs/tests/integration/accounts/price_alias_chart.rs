@@ -273,7 +273,18 @@ async fn a_line_without_an_hourly_series_draws_the_one_it_follows() {
     );
     sql(
         &app,
-        "DELETE FROM price_alias WHERE ticker = 'GOLD:NAPOLEON-20F'",
+        &format!("UPDATE account_holding SET isin = '{LOYALTY}' WHERE account_id = {cto} AND ticker = '{coin}'"),
+    )
+    .await;
+    let own_by_isin = get_json(
+        &client,
+        &format!("/api/prices/{LOYALTY}/intraday?accountId={cto}&line={coin}"),
+    )
+    .await;
+    assert_eq!(own_by_isin, own);
+    sql(
+        &app,
+        &format!("DELETE FROM price_alias WHERE member_id = {alice} AND ticker = '{coin}'"),
     )
     .await;
 
@@ -317,6 +328,20 @@ async fn a_line_without_an_hourly_series_draws_the_one_it_follows() {
     )
     .await;
     assert_eq!(closed, json!([]));
+    // The panel sends an ISIN when available. It must keep the same closed-market view.
+    sql(
+        &app,
+        &format!("UPDATE account_holding SET isin = '{ORDINARY}' WHERE account_id = {cto} AND ticker = 'PRICED'"),
+    )
+    .await;
+    for suffix in ["&line=priced", ""] {
+        let closed_by_isin = get_json(
+            &client,
+            &format!("/api/prices/{ORDINARY}/intraday?accountId={cto}{suffix}"),
+        )
+        .await;
+        assert_eq!(closed_by_isin, json!([]));
+    }
     // The account is checked whatever the series: a stranger gets a 404.
     let (_, carol) = signed_in(&app, "carol").await;
     let stranger = carol

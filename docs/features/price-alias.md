@@ -64,7 +64,7 @@ sync day.
 - **Charts.** The panel sends the account ID and line ticker as optional `accountId` and
   `line` parameters on `GET /api/prices/{ticker}/history` and `/intraday`. It requests the
   ISIN when available. Daily prices for an aliased line use the requested instrument first,
-  then the named line's ticker, then the alias target. The chart follows a single hop.
+  then the verified holding’s ticker, then the alias target. The chart follows a single hop.
   Borrowed points carry `followed`, which the panel uses to credit the source below the curve.
   Saving or removing an alias refreshes that curve. Demo mode uses in-memory aliases.
 - **Access.** Both routes check read access, the holding and its owner's alias together.
@@ -72,9 +72,10 @@ sync day.
   a line, only tickers held under that key can supply an alias. Without an account the
   instrument keeps its own prices. A malformed account ID returns 400 and an unreadable
   account returns 404.
-- **Intraday.** Try the requested instrument first, even before its first daily backfill.
-  An ISIN with no hourly provider skips that request. A ticker with a stored daily price
-  and no hourly points keeps the markets-closed view. An unpriced ticker can cost one more
+- **Intraday.** For a verified alias, request the held ticker’s hourly prices even when the
+  panel uses the ISIN, including before the first daily backfill. An ISIN with no hourly
+  provider skips that request. A daily quote under either key keeps the markets-closed
+  view when the ticker has no hourly prices. An unpriced ticker can cost one more
   provider request to fetch the target's hourly prices.
 - **UI.** On the holding detail panel of a PEA or securities line, behind its folded "Advanced"
   section (few lines need it), a "Follows the price of" field (Astryx `TextInput`, ISIN or ticker,

@@ -281,24 +281,20 @@ async fn price_history_of(
         line.as_deref(),
     )
     .await?;
-    // The panel asks by ISIN first. Only a verified aliased line can add its ticker
-    // as a second source of own prices. Older requests keep their single chart key.
-    let mut keys = vec![key];
-    if let Some(target) = &followed {
-        if let Some(line) = line {
-            let ticker = crate::ledger::sync_values::java_trim(&line).to_uppercase();
-            if !ticker.is_empty() && ticker != keys[0] {
-                keys.push(ticker);
-            }
+    // ISIN first, then the verified ticker. Only the last source is borrowed.
+    let mut keys = vec![key.clone()];
+    if let Some(alias) = &followed {
+        if alias.ticker != key {
+            keys.push(alias.ticker.clone());
         }
-        keys.push(target.clone());
+        keys.push(alias.target.clone());
     }
     let rows = price_history(&mut conn, &keys, from, to).await?;
     let mut days = BTreeMap::new();
     for (index, instrument) in keys.iter().enumerate() {
         // First available quote wins, with the alias always last.
         let source = if index + 1 == keys.len() {
-            followed.as_deref()
+            followed.as_ref().map(|alias| alias.target.as_str())
         } else {
             None
         };
@@ -347,19 +343,20 @@ async fn intraday(
     .await?;
     let to = state.clock.local_now();
     let from = to - chrono::Duration::hours(24);
-    // The provider may already have hourly prices while the daily backfill is still missing.
-    // Once we have daily prices, an empty day can just mean this line's market is closed.
-    let mut series = hourly(&state, &key, from, to).await;
+    // An ISIN in the URL does not imply a missing hourly series. Use the held ticker,
+    // even before its first daily backfill. An empty day on a priced line can just mean
+    // the market is closed, so check both storage keys before borrowing.
+    let own = followed.as_ref().map_or(&key, |alias| &alias.ticker);
+    let mut series = hourly(&state, own, from, to).await;
     let mut borrowed = None;
     if series.is_empty()
-        && let Some(target) = followed
-        && (has_no_hourly_series(&key)
-            || crate::ledger::prices::priced_tickers(&mut conn, std::slice::from_ref(&key))
-                .await?
-                .is_empty())
+        && let Some(alias) = followed
+        && crate::ledger::prices::priced_tickers(&mut conn, &[key, alias.ticker])
+            .await?
+            .is_empty()
     {
-        series = hourly(&state, &target, from, to).await;
-        borrowed = Some(target);
+        series = hourly(&state, &alias.target, from, to).await;
+        borrowed = Some(alias.target);
     }
     Ok(axum::Json(
         series

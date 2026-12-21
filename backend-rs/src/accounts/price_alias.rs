@@ -63,21 +63,22 @@ pub async fn all_targets<'e>(db: impl DbExec<'e>) -> sqlx::Result<Vec<String>> {
     Ok(upper)
 }
 
-/// The instrument whose prices a line's chart borrows, for the price history routes: `key` is
-/// what the chart asks for (the line's ISIN, else its ticker), `line` the ticker of the line the
-/// panel shows. The alias is the account owner's (the one that values the account) and is only
-/// read for a line the account holds, so a co-owner cannot probe the owner's other aliases. With
-/// `line`, that line and its own alias, as valuation and the reconstruction key it: two tickers
-/// of one account sharing an ISIN each chart their own. Without it, the lines held under `key`
-/// (ticker or ISIN). Without an account, none: a caller that cannot say which line it draws
-/// (an older panel) keeps the instrument's own prices.
-pub async fn followed_for_chart(
+/// Keep the verified ticker with its target. The chart key can be the holding's ISIN,
+/// while the provider and the daily store know this line by ticker.
+pub(crate) struct ChartAlias {
+    pub ticker: String,
+    pub target: String,
+}
+
+/// A named line must be held under the chart key. Older callers without an account
+/// continue to get the requested instrument's own prices only.
+pub(crate) async fn followed_for_chart(
     conn: &mut db::DbHandle<'_>,
     member_id: i64,
     key: &str,
     account_id: Option<i64>,
     line: Option<&str>,
-) -> AppResult<Option<String>> {
+) -> AppResult<Option<ChartAlias>> {
     let Some(account_id) = account_id else {
         return Ok(None);
     };
@@ -89,14 +90,16 @@ pub async fn followed_for_chart(
     // authorize a later lookup. No account row means 404, a readable account with no matching
     // holding or alias returns NULL. An ISIN can match the chart key but never grants access
     // to the alias of a different line whose ticker happens to equal that ISIN.
-    let target: Option<Option<String>> = db::query_scalar(
-        "SELECT (SELECT p.target FROM account_holding h \
-                 JOIN price_alias p ON p.member_id = a.member_id AND p.ticker = upper(h.ticker) \
-                 WHERE h.account_id = a.id AND (upper(h.ticker) = $3 OR upper(h.isin) = $3) \
-                 AND ($4 = '' OR upper(h.ticker) = $4) ORDER BY h.id LIMIT 1) \
-         FROM account a WHERE a.id = $1 AND a.deleted_at IS NULL \
+    let row: Option<(Option<String>, Option<String>)> = db::query_as(
+        "SELECT p.ticker, p.target FROM account a \
+         LEFT JOIN account_holding h ON h.account_id = a.id \
+             AND (upper(h.ticker) = $3 OR upper(h.isin) = $3) \
+             AND ($4 = '' OR upper(h.ticker) = $4) \
+         LEFT JOIN price_alias p ON p.member_id = a.member_id AND p.ticker = upper(h.ticker) \
+         WHERE a.id = $1 AND a.deleted_at IS NULL \
          AND (a.member_id = $2 OR EXISTS (SELECT 1 FROM account_ownership o \
-              WHERE o.account_id = a.id AND o.member_id = $2 AND o.share_percent > 0))",
+              WHERE o.account_id = a.id AND o.member_id = $2 AND o.share_percent > 0)) \
+         ORDER BY (p.target IS NULL), h.id LIMIT 1",
     )
     .bind(account_id)
     .bind(member_id)
@@ -104,7 +107,10 @@ pub async fn followed_for_chart(
     .bind(line)
     .fetch_optional(&mut *conn)
     .await?;
-    target.ok_or_else(crate::ledger::accounts::account_not_found)
+    let (ticker, target) = row.ok_or_else(crate::ledger::accounts::account_not_found)?;
+    Ok(ticker
+        .zip(target)
+        .map(|(ticker, target)| ChartAlias { ticker, target }))
 }
 
 async fn find<'e>(
