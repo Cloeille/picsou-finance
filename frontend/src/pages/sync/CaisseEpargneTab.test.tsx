@@ -1258,8 +1258,11 @@ describe('CaisseEpargneTab', () => {
         )
         settle([KNOWN, { ...FRESH, syncStatus: 'SUCCESS', lastSyncCompletedAt: '2026-10-08T08:00:00Z' }])
         await act(async () => {
-          await queryClient.invalidateQueries()
+          await queryClient.refetchQueries({ queryKey: ['sync', 'caisse-epargne'] })
         })
+        // The awaited connection is SUCCESS before the removal fails, and the removal is still
+        // pending, so nothing may have been told yet.
+        await waitFor(() => expect(screen.getAllByText('sync.caisseEpargne.syncSuccess').length).toBeGreaterThan(0))
         expect(onConnected).not.toHaveBeenCalled()
 
         await act(async () => {
