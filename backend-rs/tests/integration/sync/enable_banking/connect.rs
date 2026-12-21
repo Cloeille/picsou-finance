@@ -89,17 +89,24 @@ async fn initiate_asks_the_consent_length_the_bank_grants() {
         })))
         .mount(&b.server)
         .await;
+    // A broad search for Credit also matches the first 30 banks. The selected
+    // bank must still be found by its own name when fetching its consent limit.
+    let mut banks: Vec<_> = (0..30)
+        .map(|i| json!({"name": format!("Crédit {i}"), "country": "FR"}))
+        .collect();
+    banks.push(json!({
+        "name": "Credit", "country": "FR", "psu_types": ["personal"],
+        "maximum_consent_validity": 15_552_000
+    }));
     Mock::given(method("GET"))
         .and(path("/aspsps"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"aspsps": [
-            {"name": "N26", "country": "FR", "psu_types": ["personal"], "maximum_consent_validity": 15_552_000}
-        ]})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"aspsps": banks})))
         .mount(&b.server)
         .await;
     let response = b
         .admin
         .post("/api/sync/initiate")
-        .json(&json!({"institutionId": "N26::FR::personal", "institutionName": "N26"}))
+        .json(&json!({"institutionId": "Credit::FR::personal", "institutionName": "Credit"}))
         .send()
         .await;
     assert_eq!(response.status, StatusCode::OK);

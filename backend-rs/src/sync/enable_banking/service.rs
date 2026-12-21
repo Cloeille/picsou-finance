@@ -5,7 +5,7 @@ use crate::db::DbHandle;
 use serde::Serialize;
 
 use super::balances::AccountData;
-use super::connector::{self, FetchedBalances, InstitutionData};
+use super::connector::{self, FetchedBalances, InstitutionData, InstitutionQuery};
 use super::entries;
 use super::error::{self, EbError};
 use super::requisitions::{self, NewRequisition, Requisition, RequisitionStatus};
@@ -242,7 +242,7 @@ pub async fn search_institutions(
     query: &str,
     country: &str,
 ) -> Result<Vec<InstitutionData>, EbError> {
-    connector::search_institutions(state, Some(query), Some(country)).await
+    connector::search_institutions(state, InstitutionQuery::Search(query), Some(country)).await
 }
 
 pub async fn list_countries(state: &AppState) -> Result<Vec<String>, EbError> {
@@ -714,7 +714,9 @@ pub async fn logo_url(
     institution_id: Option<&str>,
     institution_name: Option<&str>,
 ) -> Result<Option<String>, EbError> {
-    let matches = connector::search_institutions(state, institution_name, country).await?;
+    let matches =
+        connector::search_institutions(state, InstitutionQuery::Catalog(institution_name), country)
+            .await?;
     Ok(find_institution(&matches, institution_id, institution_name)
         .and_then(|i| i.logo_url.clone()))
 }
@@ -736,7 +738,13 @@ async fn catalog_entry_or_null(
     institution_id: Option<&str>,
     institution_name: Option<&str>,
 ) -> Option<InstitutionData> {
-    match connector::search_institutions(state, institution_name, country).await {
+    match connector::search_institutions(
+        state,
+        InstitutionQuery::Catalog(institution_name),
+        country,
+    )
+    .await
+    {
         Ok(matches) => find_institution(&matches, institution_id, institution_name).cloned(),
         Err(e) => {
             tracing::warn!(
