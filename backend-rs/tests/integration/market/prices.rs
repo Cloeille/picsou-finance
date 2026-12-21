@@ -778,7 +778,9 @@ async fn todays_quote_alone_does_not_cover_the_days_before_it() {
         .await;
     assert_eq!(saved, 2, "the closes before yesterday's are asked again");
 
-    // An operation dated ahead has no range to fetch yet.
+    // A future range also saves nothing if a request slips through and every bar is
+    // filtered out. Check the mock directly so the test catches that wasted request.
+    let before = yahoo.received_requests().await.unwrap().len();
     let saved = app
         .state
         .market
@@ -790,4 +792,5 @@ async fn todays_quote_alone_does_not_cover_the_days_before_it() {
         )
         .await;
     assert_eq!(saved, 0);
+    assert_eq!(yahoo.received_requests().await.unwrap().len(), before);
 }

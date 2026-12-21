@@ -353,18 +353,16 @@ not from a trailing year. The operations read are the ones the response carries
 (cash accounts are skipped: they hold no instrument). An empty answer leaves the
 stored ledger in place and is not reconstructed after the commit (`after_commit`
 only rebuilds accounts whose answer carried operations, all with stable ids), but
-its prices are still
-fetched, so the next sync that returns operations draws those days. A held line is dated by
-its own account's operations only; one that no operation names is asked from the
-account's first operation on an instrument, or from a year back when the account
-has none. Instruments with the same first day share one
-request, so an instrument first traded later is not fetched again on every sync
-just because an earlier start never looks covered. An instrument whose stored
-prices already cover its range with no hole wider than a week is skipped; a range
-of two weeks or less is always asked, so the recent quotes the hourly refresh wrote
-never pass for the history of a line first traded a few days ago. Yahoo is
-asked for the exact dates once the range passes a year (a named range stops at
-five years). Prices already stored are never replaced (insert-if-absent). The
+its prices are still fetched, so the next sync that returns operations draws those
+days. Each account dates its positions from its own operations. A position without
+a matching trade uses the first trade in the account or, if there are none, a year
+of history. Instruments with the same first day share one backfill call. The price
+service checks coverage and fetches missing data separately for each instrument.
+For ranges longer than two weeks, coverage gaps of at most a week are acceptable.
+A range of two weeks or less always triggers a fetch, since a recent quote alone
+cannot tell us the prices on the days before it. For periods longer than a year,
+Picsou requests exact dates from Yahoo to get past the five-year limit on named
+ranges. Prices already stored are never replaced (insert-if-absent). The
 reconstruction that follows only fills empty days: MANUAL rows, the rows earlier
 syncs wrote and the days an earlier reconstruction drew keep their figures. So a
 history cut a year before the first sync fills its older days at the next sync.
