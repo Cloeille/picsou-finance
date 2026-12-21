@@ -89,17 +89,24 @@ async fn initiate_asks_the_consent_length_the_bank_grants() {
         })))
         .mount(&b.server)
         .await;
+    // A broad search for Credit also matches the first 30 banks. The selected
+    // bank must still be found by its own name when fetching its consent limit.
+    let mut banks: Vec<_> = (0..30)
+        .map(|i| json!({"name": format!("Crédit {i}"), "country": "FR"}))
+        .collect();
+    banks.push(json!({
+        "name": "Credit", "country": "FR", "psu_types": ["personal"],
+        "maximum_consent_validity": 15_552_000
+    }));
     Mock::given(method("GET"))
         .and(path("/aspsps"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"aspsps": [
-            {"name": "N26", "country": "FR", "psu_types": ["personal"], "maximum_consent_validity": 15_552_000}
-        ]})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"aspsps": banks})))
         .mount(&b.server)
         .await;
     let response = b
         .admin
         .post("/api/sync/initiate")
-        .json(&json!({"institutionId": "N26::FR::personal", "institutionName": "N26"}))
+        .json(&json!({"institutionId": "Credit::FR::personal", "institutionName": "Credit"}))
         .send()
         .await;
     assert_eq!(response.status, StatusCode::OK);
@@ -713,4 +720,157 @@ async fn complete_rejects_cross_member_and_independent_member_oauth_states() {
         .await;
     assert_eq!(own_resp.status, StatusCode::OK, "{}", own_resp.text());
     assert_eq!(status_of(&b_own.app, own_req).await.0, "LINKED");
+}
+
+/// The account's session and a three-movement 90-day ledger ending on 2026-01-12, for a balance
+/// of 1234.50 (the frozen clock reads 2026-01-15).
+async fn mount_ninety_day_ledger(b: &super::support::Bank, session_id: &str) {
+    session(
+        &b.server,
+        session_id,
+        "uid-1",
+        "FR7630006000011234567890189",
+        "1234.50",
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/accounts/uid-1/transactions"))
+        .and(query_param("date_from", "2025-10-17"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"transactions": [
+            {"entry_reference": "E1", "transaction_amount": {"amount": "-12.34", "currency": "EUR"},
+             "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-10",
+             "remittance_information": ["CARTE BOULANGERIE"]},
+            {"entry_reference": "E2", "transaction_amount": {"amount": 100, "currency": "EUR"},
+             "credit_debit_indicator": "CRDT", "status": "BOOK", "value_date": "2026-01-11",
+             "debtor": {"name": "Employeur SA"}},
+            {"entry_reference": "E3", "transaction_amount": {"amount": "-50.00", "currency": "EUR"},
+             "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-12",
+             "remittance_information": ["LOYER"]}
+        ]})))
+        .mount(&b.server)
+        .await;
+    empty_catalog(&b.server).await;
+}
+
+/// The 90-day window is walked back from today's balance: within the window the walk is exact
+/// (each day = anchor minus everything booked after it), so a first connection reconstructs the
+/// same history the scheduled cycle sweep would.
+async fn assert_ninety_day_history(b: &super::support::Bank) {
+    let tx_count: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM \"transaction\"")
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(tx_count, 3, "transactions are still imported for Budget");
+    let snapshots: Vec<(String, rust_decimal::Decimal, rust_decimal::Decimal)> =
+        picsou::db::query_as(
+            "SELECT date::text, balance, invested_amount FROM balance_snapshot ORDER BY date",
+        )
+        .fetch_all(&b.app.state.db)
+        .await
+        .unwrap();
+    let d = |s: &str| s.parse::<rust_decimal::Decimal>().unwrap();
+    assert_eq!(
+        snapshots,
+        vec![
+            ("2026-01-10".to_string(), d("1184.50"), d("1184.50")),
+            ("2026-01-11".to_string(), d("1284.50"), d("1284.50")),
+            ("2026-01-12".to_string(), d("1234.50"), d("1234.50")),
+            ("2026-01-15".to_string(), d("1234.50"), d("1234.50")),
+        ],
+        "the 90-day window is back-propagated from today's anchor, frozen clock"
+    );
+}
+
+#[tokio::test]
+async fn complete_reconstructs_history_from_the_90_day_window() {
+    let b = bank().await;
+    let id = requisition(
+        &b.app,
+        b.member_id,
+        "auth-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Created,
+        Some("nonce-1"),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/sessions"))
+        .and(body_partial_json(json!({"code": "code-1"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"session_id": "sess-1"})))
+        .mount(&b.server)
+        .await;
+    mount_ninety_day_ledger(&b, "sess-1").await;
+
+    let response = b
+        .admin
+        .post("/api/sync/complete")
+        .json(&json!({"code": "code-1", "state": "nonce-1"}))
+        .send()
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert_eq!(status_of(&b.app, id).await.0, "LINKED");
+
+    assert_ninety_day_history(&b).await;
+}
+
+#[tokio::test]
+async fn a_replayed_callback_reconstructs_history_like_the_first_one() {
+    let b = bank().await;
+    requisition(
+        &b.app,
+        b.member_id,
+        "sess-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Linked,
+        None,
+    )
+    .await;
+    requisition(
+        &b.app,
+        b.member_id,
+        "auth-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Created,
+        Some("nonce-1"),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/sessions"))
+        .respond_with(
+            ResponseTemplate::new(422).set_body_string("{\"error\":\"ALREADY_AUTHORIZED\"}"),
+        )
+        .mount(&b.server)
+        .await;
+    mount_ninety_day_ledger(&b, "sess-1").await;
+
+    let response = b
+        .admin
+        .post("/api/sync/complete")
+        .json(&json!({"code": "code-1", "state": "nonce-1"}))
+        .send()
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+
+    assert_ninety_day_history(&b).await;
+}
+
+#[tokio::test]
+async fn a_manual_retry_reconstructs_history_like_the_first_connection() {
+    let b = bank().await;
+    let id = requisition(
+        &b.app,
+        b.member_id,
+        "sess-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Failed,
+        None,
+    )
+    .await;
+    mount_ninety_day_ledger(&b, "sess-1").await;
+
+    let retried = b.admin.post(&format!("/api/sync/{id}/retry")).send().await;
+    assert_eq!(retried.status, StatusCode::OK, "{}", retried.text());
+    assert_eq!(status_of(&b.app, id).await.0, "LINKED");
+
+    assert_ninety_day_history(&b).await;
 }

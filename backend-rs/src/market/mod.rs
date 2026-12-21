@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use crate::db::Db;
 use axum::extract::State;
-use chrono::{Months, NaiveDate};
+use chrono::{Datelike, Months, NaiveDate};
 use rust_decimal::Decimal;
 use serde_json::{Map, Value, json};
 
@@ -48,6 +48,12 @@ use crate::http::json::Path;
 use crate::ledger::prices::{PriceRead, price_history};
 use crate::routes::Routes;
 use crate::wealth::params::{self, Query};
+
+/// A backfill can start on a member's first trade. Send a month boundary to price
+/// providers and filter their response locally to the exact dates the ledger needs.
+fn history_request_start(from: NaiveDate) -> NaiveDate {
+    from.with_day(1).expect("first of month")
+}
 
 pub fn register(routes: &mut Routes) {
     routes

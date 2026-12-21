@@ -2548,7 +2548,9 @@ impl<'a> MakeWriter<'a> for CaptureWriter {
 #[tokio::test]
 async fn log_hygiene_never_logs_sensitive_values() {
     let writer = CaptureWriter::default();
+    // Timestamp digits can match the synthetic values checked below.
     let subscriber = tracing_subscriber::fmt()
+        .without_time()
         .with_max_level(tracing::Level::DEBUG)
         .with_ansi(false)
         .with_writer(writer.clone())
@@ -2608,10 +2610,7 @@ async fn log_hygiene_never_logs_sensitive_values() {
         REFRESH_TOKEN,
         VERIFICATION_ID,
     ] {
-        assert!(
-            !logged.contains(secret),
-            "sensitive value leaked into logs: {secret}"
-        );
+        super::assert_log_excludes(&logged, secret);
     }
 }
 
@@ -2631,7 +2630,9 @@ async fn login_step_rejections_log_sanitized_error_codes() {
     let secret_msg = "upstream-message-must-not-be-logged";
 
     let writer = CaptureWriter::default();
+    // Timestamp digits can match the synthetic values checked below.
     let subscriber = tracing_subscriber::fmt()
+        .without_time()
         .with_max_level(tracing::Level::WARN)
         .with_ansi(false)
         .with_writer(writer.clone())
@@ -2703,10 +2704,10 @@ async fn login_step_rejections_log_sanitized_error_codes() {
         let logged = String::from_utf8(writer.buf.lock().unwrap().clone()).unwrap();
         assert!(
             logged.contains(&format!("{step} answered {up_status} codes=[{up_code}]")),
-            "{logged}"
+            "expected the sanitized rejection for step {step}"
         );
         for forbidden in [secret_msg, "bad-code", EMAIL, PASSWORD, CODE, CSRF] {
-            assert!(!logged.contains(forbidden), "leaked {forbidden:?}");
+            super::assert_log_excludes(&logged, forbidden);
         }
     }
 

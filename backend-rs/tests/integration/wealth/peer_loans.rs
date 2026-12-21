@@ -385,6 +385,44 @@ async fn interest_accrues_at_actual_365_and_caps_an_interest_repayment() {
 }
 
 #[tokio::test]
+async fn an_interest_repayment_leg_is_typed_interest_so_pairing_leaves_it_in_income() {
+    let f = Fixture::new().await;
+    // 10 days at 36.5 % on 1000: 10.00 of interest accrued by 2026-01-15.
+    let (loan, cash) = f.loan(0.365).await;
+    for body in [
+        json!({"paidOn": "2026-01-15", "amount": 5, "kind": "INTEREST"}),
+        json!({"paidOn": "2026-01-15", "amount": 100}),
+    ] {
+        let response = f.repay(loan, body).await;
+        assert_eq!(response.status, 201, "{}", response.text());
+    }
+
+    let rows: Vec<(String, Option<String>, Option<String>)> = picsou::db::query_as(
+        "SELECT t.description, t.tx_type, c.slug FROM \"transaction\" t \
+         LEFT JOIN category c ON c.id = t.category_id WHERE t.account_id = $1 ORDER BY t.id",
+    )
+    .bind(cash)
+    .fetch_all(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows[1..],
+        [
+            (
+                "Intérêts — Alice".to_owned(),
+                Some("INTEREST".to_owned()),
+                None
+            ),
+            (
+                "Remboursement — Alice".to_owned(),
+                Some("DEPOSIT".to_owned()),
+                Some("virement-interne".to_owned())
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn the_repayment_that_clears_the_capital_closes_the_loan_and_deleting_it_reopens() {
     let f = Fixture::new().await;
     let (loan, _) = f.loan(0.0).await;

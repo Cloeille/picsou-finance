@@ -33,9 +33,9 @@ sync day.
 - **Prices of the target.** Saving an alias first fetches the target's daily prices from the
   line's first ledger row (a year at least), outside the transaction: by ISIN for an ISIN (Yahoo
   refuses ISINs; stored under the ISIN, #702), by ticker otherwise. The Fortuneo and IBKR
-  backfills add the targets of the lines they import (IBKR from the line's first trade), the
-  market backfill splits ISINs from tickers the same way, and the startup backfill includes every
-  alias target.
+  backfills add the targets of the lines they import, from the line's first operation (its first
+  trade for IBKR), the market backfill splits ISINs from tickers the same way, and the startup
+  backfill includes every alias target.
 - **History.** `reconstruct::securities` reads, for each line with an alias, the target's daily
   prices on the days the line has no price of its own (an own price always wins). A traded line
   is valued with the positions. A line the trades never move (loyalty-bonus shares attributed,
