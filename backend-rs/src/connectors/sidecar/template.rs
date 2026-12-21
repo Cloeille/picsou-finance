@@ -104,8 +104,7 @@ impl SyncJob {
         // is held while a just-woken device or a restarting sidecar comes back.
         tokio::time::sleep(Duration::from_secs(5)).await;
         // By id: a bank that holds several connections has no single row to ask for.
-        let current =
-            session::find_by_id(&state.db, self.session_id, self.member_id, bank).await?;
+        let current = session::find_by_id(&state.db, self.session_id, self.member_id, bank).await?;
         if !current.is_some_and(|s| s.active && s.is_running()) {
             return first;
         }
@@ -579,11 +578,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
 
     /// What the scheduled member sync reports for `result`: a failure to queue is classified,
     /// never raised, and never carries more than a code.
-    pub fn report(
-        &self,
-        member_id: i64,
-        result: AppResult<SourceSyncResult>,
-    ) -> SourceSyncResult {
+    pub fn report(&self, member_id: i64, result: AppResult<SourceSyncResult>) -> SourceSyncResult {
         let label = self.bank.label();
         let source = self.bank.source();
         match result {

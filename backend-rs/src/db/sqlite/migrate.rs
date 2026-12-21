@@ -1336,8 +1336,11 @@ mod tests {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
         // V22 also rebuilds the table: leave it out with V21, so the old CHECK is still there to refuse.
-        let before_v21: Vec<SqliteMigration> =
-            all.iter().filter(|m| m.version != "21" && m.version != "22").cloned().collect();
+        let before_v21: Vec<SqliteMigration> = all
+            .iter()
+            .filter(|m| m.version != "21" && m.version != "22")
+            .cloned()
+            .collect();
         db.with_conn(|conn| {
             assert_eq!(migrate_with(conn, &before_v21)?, all.len() - 2);
             conn.execute_batch(

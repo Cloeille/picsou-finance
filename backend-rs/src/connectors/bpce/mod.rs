@@ -103,7 +103,13 @@ impl Bank {
             let (rank, result) = if row.active {
                 match queue_member_sync_row(state, self, member_id, row.id).await {
                     Ok(true) => (3, Ok(outcome(SyncStatus::Queued, ""))),
-                    Ok(false) => (0, Ok(outcome(SyncStatus::SkippedNotConnected, "No active session"))),
+                    Ok(false) => (
+                        0,
+                        Ok(outcome(
+                            SyncStatus::SkippedNotConnected,
+                            "No active session",
+                        )),
+                    ),
                     Err(e) => (2, Err(e)),
                 }
             } else if let Some(error) = row.last_sync_error {
@@ -114,14 +120,25 @@ impl Bank {
                 };
                 (1, Ok(outcome(status, error.as_str())))
             } else {
-                (0, Ok(outcome(SyncStatus::SkippedNotConnected, "No active session")))
+                (
+                    0,
+                    Ok(outcome(
+                        SyncStatus::SkippedNotConnected,
+                        "No active session",
+                    )),
+                )
             };
             if best.as_ref().is_none_or(|(held, _)| rank > *held) {
                 best = Some((rank, result));
             }
         }
         best.map_or_else(
-            || Ok(outcome(SyncStatus::SkippedNotConnected, "No active session")),
+            || {
+                Ok(outcome(
+                    SyncStatus::SkippedNotConnected,
+                    "No active session",
+                ))
+            },
             |(_, result)| result,
         )
     }
