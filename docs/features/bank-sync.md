@@ -281,6 +281,10 @@ Live bank behavior remains unverified.
 
 ### Country selection
 
+The Enable Banking picker ignores case and accents. For example, `credit agricole`
+finds regional entries spelled `Crédit Agricole`. The first 30 distinct results keep
+their original names and IDs. Logo and consent lookups still use the catalog spelling.
+
 Bank search is not restricted to France — `GET /api/sync/institutions?query=...&country=CC` accepts any ISO 3166-1 alpha-2 code, and `GET /api/sync/countries` lists what the active provider actually supports. It has its **own** rate-limit bucket, separate from `POST /api/sync/initiate`'s (`SyncController.checkSyncRateLimit` keys buckets by `ip + endpoint name`) — sharing one bucket would let a passive, auto-fetched read (the picker populating on every "Add Account" open) exhaust the budget meant for an explicit user action like connecting a bank. The frontend's `BankCountrySelect` (`frontend/src/components/shared/BankCountrySelect.tsx`) populates its options live from that endpoint rather than a hardcoded list, so it never drifts from real coverage; it snaps back to the first available option if the current selection isn't in the loaded list (e.g. a provider without France coverage), and a visible error — while staying functional on the France-only fallback — is shown whenever it's genuinely stuck there (in bank search, `InstitutionSearch` passes `silentFallback` to the select and renders that error full-width below the search row, since the narrow select column wrapped it): the request failed, *or* it succeeded but came back empty (both cases are indistinguishable from "no other countries exist" without an explicit message). That error is intentionally **not** shown just because a background refetch failed while good data from a prior fetch is still being rendered — the message would then be false ("showing France only" while the full list is on screen). `BankConnectorPort.DEFAULT_COUNTRY` ("FR") is the single named fallback used by the controller's `@RequestParam defaultValue` and by every caller that needs a concrete country — previously this was scattered across independent `"FR"` string literals, one of which could silently mis-resolve a bank with a blank country field.
 
 `BankConnectorPort.parseInstitutionId()` is the shared, provider-agnostic parser used by `SyncService.parseCountry` (which backs logo backfill). It reads the **country as the second segment** of the id, which is the position it occupies in both the current `name::country::psuType` form and the legacy `name::country` one (see [PSU types](#psu-types-retail-vs-business-banks)) — reading the *last* segment instead would silently return `"business"` as the country for every three-segment id. It returns a blank name/country (rather than throwing) for a `null` input. Callers decide their own fallback for a blank/absent country: `parseCountry` returns `null`, so an unknown-country logo lookup searches unfiltered across all countries rather than narrowing to France and possibly missing the real institution, while `EnableBankingBankConnector.initiateConnection` needs a concrete value to send upstream and therefore uses its own PSU-aware `parseInstitutionId`, which falls back to `DEFAULT_COUNTRY`. `SyncController.InitiateRequest`'s fields are `@NotBlank`-validated (422 on a missing `institutionId`/`institutionName`), so the parser's null-safety is defense in depth, not the primary guard.
@@ -379,6 +383,10 @@ session needs a new login and is skipped by the batch. A temporary outage leaves
 a live session available for retry. If the first status check fails for an
 existing account, Retry reads the status again without submitting credentials
 or starting an import. This UI does not schedule imports or replay credentials.
+
+Linxea checks the page count and item count across the entire portfolio read.
+If either changes, the import fails with `PORTFOLIO_INCOMPLETE` so a partial
+list cannot replace the last complete one.
 
 #### Last successful import
 

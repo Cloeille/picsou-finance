@@ -1081,7 +1081,7 @@ impl NativeLinxea {
         }
         let mut items = Vec::new();
         let mut page: u64 = 1;
-        let mut expected: Option<u64> = None;
+        let mut expected = None;
         loop {
             let response = client
                 .get(format!("{}{path}", self.inner.config.api_base))
@@ -1116,7 +1116,9 @@ impl NativeLinxea {
                     .ok_or_else(|| LinxeaError::format(format!("API page has no {key}")))
             };
             let (total_pages, total_items) = (number("totalPageCount")?, number("totalItemCount")?);
-            if *expected.get_or_insert(total_items) != total_items {
+            // A later zero page count would skip the page check and end the read early.
+            let counts = (total_pages, total_items);
+            if *expected.get_or_insert(counts) != counts || (total_pages == 0 && total_items != 0) {
                 return Err(LinxeaError::new(
                     StatusCode::BAD_GATEWAY,
                     "PORTFOLIO_INCOMPLETE",

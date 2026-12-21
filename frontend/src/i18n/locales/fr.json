@@ -320,6 +320,7 @@
     "peerLoanSetupHint": "Le montant prêté et le compte de trésorerie se renseignent à l'étape suivante, sur la page du prêt.",
     "accountType": "Type de compte",
     "provider": "Établissement",
+    "providerFromSync": "La connexion bancaire détermine cet établissement.",
     "bankPickerHint": "Choisissez votre banque dans la liste pour afficher son logo.",
     "insurerPlaceholder": "CNP Assurances, Suravenir…",
     "insurerBadge": "Assureur",
@@ -1950,12 +1951,16 @@
       "disconnectConfirm": "Supprimer la connexion Interactive Brokers enregistrée ?",
       "connected": "Connecté",
       "statusError": "Échec de la dernière synchronisation",
+      "statusTokenRefused": "Jeton refusé",
+      "replaceTokenHint": "Interactive Brokers a refusé le jeton Flex enregistré : il a peut-être expiré, été révoqué ou été mal collé. Vérifiez-le, ou générez-en un nouveau dans Client Portal (Flex Web Service Configuration), puis collez-le ici avec l'identifiant de la Flex Query pour reprendre la synchronisation.",
+      "replaceToken": "Remplacer le jeton",
       "lastSync": "Dernière synchronisation",
       "neverSynced": "Jamais synchronisé",
       "syncedToast": "Interactive Brokers synchronisé : {{count}} compte(s)",
       "errors": {
         "connectFailed": "Impossible d'enregistrer la connexion. Vérifiez le jeton et l'ID de requête.",
         "syncFailed": "Échec de la synchronisation Interactive Brokers. Vérifiez votre jeton ou réessayez.",
+        "tokenRefused": "Interactive Brokers a refusé le jeton Flex : il a peut-être expiré, été révoqué ou été mal collé. Vérifiez-le, ou générez-en un nouveau dans Client Portal, et collez-le dans cet onglet.",
         "disconnectFailed": "Impossible de supprimer la connexion. Réessayez."
       },
       "guide": {

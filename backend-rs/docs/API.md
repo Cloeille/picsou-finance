@@ -446,6 +446,10 @@ Errors redirect with `ssoError={CODE}` to the page the flow came from: `/login` 
 ]
 ```
 
+`providerLocked` is present and true when the bank connection determines the provider.
+The account editor shows that bank read-only. Converting to an SCPI or a peer loan
+ends the sync and releases the provider. A loan's lender is a separate field.
+
 `logoUrl` is the bank logo captured from the sync provider's institution catalog (Enable
 Banking only). `logoKey` names a logo bundled with the frontend — set on on-chain wallet
 accounts, whose `provider` is a bare ticker, and settable by a client only on an account

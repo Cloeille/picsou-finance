@@ -8,8 +8,8 @@ use axum::http::header::USER_AGENT;
 use chrono::{Datelike, Days, NaiveDate, Weekday};
 use rust_decimal::Decimal;
 
-use super::sync_error;
 use super::xml::{self, Element};
+use super::{session_expired, sync_error};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::sync_values::{java_is_blank, java_trim};
@@ -30,6 +30,8 @@ const MAX_RATE_LIMIT_RETRIES: u32 = 3;
 /// Pause between two dated requests, to stay under the rate limit.
 const WINDOW_PAUSE: Duration = Duration::from_secs(3);
 const RATE_LIMIT_WAIT: Duration = Duration::from_secs(10);
+/// "Token has expired." (1012) and "Token is invalid." (1015): only a new token helps.
+const TOKEN_REFUSED: [&str; 2] = ["1012", "1015"];
 
 /// One open position as IBKR reports it; amounts in the security's native currency, which
 /// fx_rate_to_base converts to the account's IBKR base currency.
@@ -277,9 +279,14 @@ fn fail_from_error(root: &Element, context: &str) -> AppError {
         code.as_deref().unwrap_or("null"),
         message.as_deref().unwrap_or("null")
     );
+    let token_refused = code.as_deref().is_some_and(|c| TOKEN_REFUSED.contains(&c));
     let detail = message.as_deref().unwrap_or(context);
     let suffix = code.map(|c| format!(" (code {c})")).unwrap_or_default();
-    sync_error(format!("Interactive Brokers: {detail}{suffix}"))
+    let detail = format!("Interactive Brokers: {detail}{suffix}");
+    if token_refused {
+        return session_expired(detail);
+    }
+    sync_error(detail)
 }
 
 async fn get(state: &AppState, url: &str) -> AppResult<String> {
@@ -798,7 +805,7 @@ mod tests {
             <FlexStatement accountId="U1234567"><OpenPositions/></FlexStatement>
             </FlexStatements></FlexQueryResponse>"#;
         let error = parse_open_positions(xml).expect_err("refused");
-        let detail = super::super::sync_error_message(&error).expect("sync error");
+        let (_, detail) = super::super::sync_error_message(&error).expect("sync error");
         assert!(detail.contains("U1234567"), "{detail}");
         assert!(detail.contains("Last Business Day"), "{detail}");
     }

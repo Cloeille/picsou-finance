@@ -218,6 +218,48 @@ describe('AccountForm bank field', () => {
     }
   })
 
+  it('explains the fixed bank and keeps it when switching back from the loan editor', async () => {
+    const onSubmit = vi.fn()
+    render(
+      <AccountForm
+        open
+        onOpenChange={vi.fn()}
+        onSubmit={onSubmit}
+        fixedProvider="CIC"
+        defaultValues={{ name: 'Livret', type: 'SAVINGS', provider: 'CIC', currentBalance: 50, isManual: false }}
+      />,
+    )
+
+    const bank = screen.getByLabelText(/^accounts\.provider/)
+    expect(bank).toHaveAttribute('readonly')
+    expect(bank).toHaveValue('CIC')
+    expect(screen.getByText('accounts.providerFromSync')).toBeInTheDocument()
+
+    // A loan has its own editable lender. Its value must not leak into the locked provider.
+    await chooseType('LOAN')
+    fireEvent.change(screen.getByLabelText(/^debt\.lenderName/), { target: { value: 'Other' } })
+    await chooseType('SAVINGS')
+    expect(screen.getByLabelText(/^accounts\.provider/)).toHaveValue('CIC')
+    fireEvent.submit(screen.getByLabelText('accounts.accountName').closest('form')!)
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ provider: 'CIC', isManual: false })
+  })
+
+  it('allows correcting a synced bank label when the server leaves it editable', () => {
+    render(
+      <AccountForm
+        open
+        onOpenChange={vi.fn()}
+        onSubmit={vi.fn()}
+        defaultValues={{ name: 'Livret', type: 'SAVINGS', provider: 'Custom', isManual: false }}
+      />,
+    )
+    const bank = screen.getByLabelText(/^accounts\.provider/)
+    fireEvent.change(bank, { target: { value: 'CIC' } })
+    expect(bank).toHaveValue('CIC')
+    expect(screen.queryByText('accounts.providerFromSync')).not.toBeInTheDocument()
+  })
+
   it('explains taking a synced Enable Banking cash account over by hand and submits it as manual (#560)', async () => {
     institutionSearch.current = { data: undefined }
     const onSubmit = vi.fn()

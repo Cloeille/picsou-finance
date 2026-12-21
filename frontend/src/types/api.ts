@@ -418,6 +418,8 @@ export interface Account {
   isInsurerContract?: boolean
   /** True when the member can switch this synced Enable Banking cash-ledger account to manual (#560). */
   canTakeOver?: boolean
+  /** The bank connection determines the provider. Omitted when editable. */
+  providerLocked?: boolean
 }
 
 /**
