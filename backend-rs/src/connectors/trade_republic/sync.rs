@@ -661,9 +661,12 @@ async fn zero_legacy_duplicate_pea_accounts(
     member_id: i64,
     synced_at: DateTime<Utc>,
 ) -> AppResult<()> {
-    let candidates =
-        accounts::find_all_by_member_and_external_id_prefix(&mut *conn, member_id, "tr_pea_")
-            .await?;
+    // Keep the eligibility check and the holdings deletion under the same row lock. A manual
+    // takeover or deletion that commits first must be visible before we clear anything.
+    let candidates = accounts::find_all_by_member_and_external_id_prefix_for_update(
+        &mut *conn, member_id, "tr_pea_",
+    )
+    .await?;
     let ctx = SnapshotContext {
         prices: &*state.ledger.prices,
         today: state.clock.today(),

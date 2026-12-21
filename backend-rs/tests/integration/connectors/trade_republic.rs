@@ -2026,9 +2026,67 @@ async fn sync_zeroes_legacy_duplicate_pea_accounts_preserving_past_snapshots_and
     .unwrap();
     store_state(&app, member_id, "plain-state", true, "IDLE").await;
 
-    let status = sync(&app, &client).await;
-
+    // A member is taking over a fourth duplicate while this same sync clears the third.
+    let taken: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, current_balance, external_account_id, is_manual) \
+         VALUES ($1, 'Fourth', 'PEA', 99, 'tr_pea_4', false) RETURNING id",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let mut edit = app.state.db.begin().await.unwrap();
+    picsou::db::query(
+        "UPDATE account SET is_manual = true, external_account_id = NULL WHERE id = $1",
+    )
+    .bind(taken)
+    .execute(&mut edit)
+    .await
+    .unwrap();
+    let status = if app.state.db.is_sqlite() {
+        // SQLite serializes writers before cleanup can read the row.
+        edit.commit().await.unwrap();
+        sync(&app, &client).await
+    } else {
+        let finish_edit = async {
+            // Release the row only once this writer actually blocks the sync.
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let blocked: bool = picsou::db::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() \
+                         AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+                    )
+                    .fetch_one(&mut edit)
+                    .await
+                    .unwrap();
+                    if blocked {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.expect("sync must wait for the pending edit");
+            edit.commit().await.unwrap();
+        };
+        let (status, ()) = tokio::join!(sync(&app, &client), finish_edit);
+        status
+    };
     assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+    let kept: (bool, Option<String>, Decimal) = picsou::db::query_as(
+        "SELECT is_manual, external_account_id, current_balance FROM account WHERE id = $1",
+    )
+    .bind(taken)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(kept, (true, None, d("99")));
+    assert_eq!(
+        count(
+            &app,
+            &format!("SELECT count(*) FROM balance_snapshot WHERE account_id = {taken}")
+        )
+        .await,
+        0
+    );
     // tr_pea carries all positions, cash pocket, and balance; its existing transaction stays.
     let (_, _, _, pea_balance, pea_cash) = account(&app, member_id, "tr_pea").await.unwrap();
     assert_eq!((pea_balance, pea_cash), (d("1730"), Some(d("80"))));
