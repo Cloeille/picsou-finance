@@ -204,7 +204,8 @@ async fn property_enters_net_of_its_mortgage_and_reports_the_loan_to_value() {
     assert_eq!(num(&pyramid["score"]["leverageBonus"]), "5.00");
     // One flat is the whole patrimoine: named whatever the targets say.
     assert_eq!(pyramid["alerts"][0]["code"], "SINGLE_ASSET_CONCENTRATION");
-    assert_eq!(num(&pyramid["alerts"][0]["percent"]), "400.00");
+    assert_eq!(num(&pyramid["alerts"][0]["percent"]), "100.00");
+    assert_eq!(dec(&pyramid["alerts"][0]["valueEur"]), d("50000"));
 
     sql(
         &app,
@@ -214,6 +215,83 @@ async fn property_enters_net_of_its_mortgage_and_reports_the_loan_to_value() {
     let hidden = get_json(&client, "/api/analysis/pyramid").await;
     assert_eq!(num(&hidden["totalAssetsEur"]), "0.00");
     assert!(hidden["score"].get("loanToValue").is_none());
+}
+
+#[tokio::test]
+async fn property_concentration_compares_each_equity_with_the_other_assets() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let flat = simple(&app, alice, "REAL_ESTATE", "300000").await;
+    let loan = simple(&app, alice, "LOAN", "270000").await;
+    simple(&app, alice, "COMPTE_TITRES", "50000").await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO debt (member_id, account_id, linked_account_id, borrowed_amount) \
+             VALUES ({alice}, {loan}, {flat}, 290000)"
+        ),
+    )
+    .await;
+
+    let pyramid = get_json(&client, "/api/analysis/pyramid").await;
+    assert_eq!(dec(&pyramid["totalAssetsEur"]), d("80000"));
+    let property = tier(&pyramid, "REAL_ESTATE");
+    assert_eq!(dec(&property["accounts"][0]["valueEur"]), d("30000"));
+    assert_eq!(dec(&property["accounts"][0]["grossValueEur"]), d("300000"));
+    assert_eq!(dec(&property["valueEur"]), d("30000"));
+    let alert = &pyramid["alerts"][0];
+    assert_eq!(alert["code"], "SINGLE_ASSET_CONCENTRATION");
+    assert_eq!(alert["label"], "COMPTE_TITRES account");
+    assert_eq!(dec(&alert["valueEur"]), d("50000"));
+    assert_eq!(dec(&alert["percent"]), d("62.5"));
+
+    // Negative equity still reduces wealth but cannot inflate another asset's share.
+    sql(
+        &app,
+        &format!("UPDATE account SET current_balance = 260000 WHERE id = {flat}"),
+    )
+    .await;
+    let underwater = get_json(&client, "/api/analysis/pyramid").await;
+    assert_eq!(dec(&underwater["totalAssetsEur"]), d("40000"));
+    assert_eq!(
+        dec(&tier(&underwater, "REAL_ESTATE")["accounts"][0]["valueEur"]),
+        d("-10000")
+    );
+    assert_eq!(dec(&underwater["alerts"][0]["percent"]), d("100"));
+}
+
+#[tokio::test]
+async fn scpi_equity_uses_the_loan_share_once_and_excludes_hidden_debt() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let shares = simple(&app, alice, "SCPI", "10000").await;
+    let loan = simple(&app, alice, "LOAN", "4000").await;
+    share(&app, shares, alice, "50").await;
+    share(&app, loan, alice, "25").await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO debt (member_id, account_id, linked_account_id, borrowed_amount) \
+             VALUES ({alice}, {loan}, {shares}, 5000)"
+        ),
+    )
+    .await;
+    let pyramid = get_json(&client, "/api/analysis/pyramid").await;
+    let property = tier(&pyramid, "REAL_ESTATE");
+    assert_eq!(dec(&property["accounts"][0]["valueEur"]), d("4000"));
+    assert_eq!(dec(&property["accounts"][0]["grossValueEur"]), d("5000"));
+    assert_eq!(dec(&pyramid["totalAssetsEur"]), d("4000"));
+    assert!(pyramid["score"].get("loanToValue").is_none());
+    sql(
+        &app,
+        &format!("UPDATE account SET hidden = true WHERE id = {loan}"),
+    )
+    .await;
+    let hidden = get_json(&client, "/api/analysis/pyramid").await;
+    assert_eq!(
+        dec(&tier(&hidden, "REAL_ESTATE")["accounts"][0]["valueEur"]),
+        d("5000")
+    );
 }
 
 #[tokio::test]
@@ -1460,7 +1538,10 @@ async fn detected_inflow_excludes_dividends_and_interest() {
              ({broker_cash}, '2025-12-22', 'Intereses abonados', 30, NULL, NULL, 'DEPOSIT', NULL), \
              ({pea},         '2025-10-25', 'Coupon trimestriel', 40, NULL, NULL, 'DEPOSIT', {capital_cat_id}), \
              ({pea},         '2025-11-25', 'Coupon trimestriel', 40, NULL, NULL, 'DEPOSIT', {capital_cat_id}), \
-             ({pea},         '2025-12-25', 'Coupon trimestriel', 40, NULL, NULL, 'DEPOSIT', {capital_cat_id})"
+             ({pea},         '2025-12-25', 'Coupon trimestriel', 40, NULL, NULL, 'DEPOSIT', {capital_cat_id}), \
+             ({broker_cash}, '2025-10-28', 'Crédit BrokerAlpha', 35, NULL, NULL, 'INTEREST', NULL), \
+             ({broker_cash}, '2025-11-28', 'Crédit BrokerAlpha', 35, NULL, NULL, 'INTEREST', NULL), \
+             ({broker_cash}, '2025-12-28', 'Crédit BrokerAlpha', 35, NULL, NULL, 'INTEREST', NULL)"
         ),
     )
     .await;

@@ -378,6 +378,24 @@ test.describe('Mobile layout', () => {
     await expect(tabBar(page).locator('[aria-current="page"]')).toHaveCount(0)
   })
 
+  test('the top bar follows the page gutters on phones and tablets', async ({ page }) => {
+    await page.goto('/accounts')
+    const bar = page.getByRole('navigation', { name: 'Accès rapide' })
+    const logo = bar.getByRole('img', { name: 'Picsou' })
+    const eye = bar.getByRole('button', { name: /Masquer les montants|Afficher les montants/ })
+    for (const width of [390, 768, 1023]) {
+      await page.setViewportSize({ width, height: 844 })
+      await expect(logo).toBeVisible()
+      const content = await contentBox(page)
+      const wordmark = (await logo.boundingBox())!
+      const button = (await eye.boundingBox())!
+      expect(wordmark.x).toBeCloseTo(content.left, 0)
+      expect(button.x + button.width).toBeCloseTo(content.right, 0)
+    }
+    await page.setViewportSize({ width: 1024, height: 844 })
+    await expect(bar).toBeHidden()
+  })
+
   test('the privacy eye stays in the top bar on every page', async ({ page }) => {
     for (const route of ['/', '/budget', '/settings']) {
       await page.goto(route)

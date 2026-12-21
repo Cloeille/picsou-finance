@@ -12,6 +12,7 @@ use super::holding_compute;
 use super::holdings;
 use super::instrument::{self, TickerResult};
 use super::manual_ledger;
+use super::merchants::KnowledgeBase;
 use super::model::{Account, AccountType, Category, NewTransaction, Transaction, TransactionType};
 use super::prices::PriceRead;
 use super::sync_values::{java_is_blank, java_trim};
@@ -383,8 +384,8 @@ pub async fn add_transaction(
 pub async fn update_transaction(
     conn: &mut DbHandle<'_>,
     ctx: ManualEntryContext<'_>,
-    account_id: i64,
-    tx_id: i64,
+    knowledge_base: &KnowledgeBase,
+    (account_id, tx_id): (i64, i64),
     member_id: i64,
     req: &TransactionRequest,
     lookup: impl AsyncFnOnce(&str) -> TickerResult,
@@ -401,7 +402,7 @@ pub async fn update_transaction(
     validate_fees(req.fees)?;
 
     tx.date = required.date;
-    tx.description = required.description;
+    let previous_description = std::mem::replace(&mut tx.description, required.description);
     tx.amount = required.amount;
     if req.tx_type.is_some() {
         tx.tx_type = req.tx_type;
@@ -423,6 +424,13 @@ pub async fn update_transaction(
         tx.ticker = Some(resolved.ticker);
         tx.name = resolved.name;
         tx.description = resolved.description;
+    }
+    if tx.description != previous_description {
+        // The list displays the normalized label first. Enrichment keeps an existing brand
+        // on a miss, so discard the previous merchant before matching the final description.
+        tx.merchant_label = None;
+        tx.merchant_brand_id = None;
+        categorize::enrich(&mut tx, knowledge_base);
     }
     if let Some(category_id) = req.category_id {
         let category = resolve_category(&mut *conn, category_id, member_id).await?;

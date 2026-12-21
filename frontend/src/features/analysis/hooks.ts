@@ -168,8 +168,9 @@ export function useSetPriceAlias() {
       ticker: string
       target: string | null
     }) => analysisApi.setPriceAlias(accountId, ticker, target),
-    // The account's history is rebuilt server-side: every chart reading it is stale.
-    invalidates: [['analysis'], ['accounts'], ['dashboard']],
+    // The account's history is rebuilt server-side: every chart reading it is stale, the line's
+    // own price curve too, which borrows the followed instrument's prices.
+    invalidates: [['analysis'], ['accounts'], ['dashboard'], ['price-history']],
     awaitRefresh: true,
   })
 }

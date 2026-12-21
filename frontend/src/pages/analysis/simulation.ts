@@ -239,12 +239,14 @@ export function simulate(
     const f = factor(scenario, tier.tier)
     let gross = 0
     for (const line of tier.accounts) {
-      gross += line.valueEur
+      // Older responses already carry gross account values. New ones also expose equity.
+      const exposure = line.grossValueEur ?? line.valueEur
+      gross += exposure
       const row = accounts.get(line.accountId) ?? {
         kind: 'account', accountId: line.accountId, name: line.name, beforeEur: 0, afterEur: 0,
       }
-      row.beforeEur += line.valueEur
-      row.afterEur += line.valueEur * f
+      row.beforeEur += exposure
+      row.afterEur += exposure * f
       accounts.set(line.accountId, row)
     }
     // The tier is net of the mortgage; the debt does not fall with the property.

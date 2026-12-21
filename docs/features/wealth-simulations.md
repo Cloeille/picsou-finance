@@ -14,7 +14,8 @@ labelled Scénarios.
 The tab reads four payloads the app already loads and computes everything in the browser:
 
 - `GET /api/analysis/pyramid`: value per class (`tiers[]`, net of the property loan), per account
-  inside each class (`tiers[].accounts[]`, gross), the cushion and current-account cash.
+  inside each class (`tiers[].accounts[]`, net), the cushion and current-account cash.
+  A financed asset also carries `grossValueEur`, the amount exposed to a price change.
 - `GET /api/goals`: savings goals, their linked accounts, current total and observed pace
   (`avgMonthlyContribution`).
 - `GET /api/analysis/projection?years=20`: the assumed return (the `REFERENCE` scenario's blended
@@ -27,8 +28,8 @@ the scenario, the assumptions and today's date:
 
 1. Each class value is multiplied by `1 + shock / 100`. Cash (cushion plus current accounts) is a
    class of its own.
-2. Property falls on its gross value; the loan does not fall with it. The loan is
-   `sum(accounts) - tier.valueEur` and appears as its own row in the per-account table.
+2. Property falls on its gross value while the loan stays fixed. The loan is
+   `sum(grossValueEur ?? valueEur) - tier.valueEur` and appears as its own row in the per-account table.
 3. Loss of income for N months removes N × monthly expenses and pauses savings for N months.
    The expenses appear as their own row in both tables, so each table adds up to the result.
 4. Recovery is the number of months for the shocked wealth to reach today's level again, saving

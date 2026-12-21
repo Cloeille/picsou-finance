@@ -92,6 +92,10 @@ pub mod policies {
         AMEX_WEBVIEW = "amexWebviewBuckets": [10 / 15];
         // The view socket reconnects by itself (5 s, doubling): a login needs a handful, a flood is refused.
         AMEX_WEBVIEW_VIEW = "amexWebviewViewBuckets": [30 / 15];
+        // Typing the stored login into AMEX, per member: each attempt is one more AMEX login.
+        AMEX_RELOGIN = "amexReloginBuckets": [3 / 60];
+        // Saving or replacing the stored login, per client: no AMEX call, typos are expected.
+        AMEX_AUTO_RECONNECT = "amexAutoReconnectBuckets": [10 / 15];
         IBKR_SYNC = "ibkrSyncBuckets": [6 / 1];
         SIMPLEFIN_REQUEST = "simplefinRequestBuckets": [6 / 1];
         YOMONI_REQUEST = "yomoniRequestBuckets": [6 / 1];

@@ -157,8 +157,8 @@ categorization queue leave hidden accounts out).
   - `setHidden_throws_whenAccountNotOwnedByMember()`
 
 - `AccountsVisibilityTab.test.tsx` (frontend) -- grouping by provider with a pocket under its
-  wallet, a switch that moves before the save answers, and one that moves back with a notice
-  when the save fails
+  wallet, both directions of the visibility switch and the corresponding `hidden` values,
+  optimistic updates and rollback with a notice when a save fails.
 
 ## Links
 

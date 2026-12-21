@@ -1,4 +1,4 @@
--- IBKR cash history backfill (SQLite counterpart: V21__ibkr_cash_history_backfill.sql).
+-- IBKR cash history backfill (SQLite counterpart: V22__ibkr_cash_history_backfill.sql).
 --
 -- An account whose trade history was imported before the day-by-day cash was stored (V169) has
 -- its cash only from the week before its first sync after it, and its past days were drawn

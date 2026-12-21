@@ -501,6 +501,23 @@ export function useRecoverAmexHistory() {
   })
 }
 
+export function useEnableAmexAutoReconnect() {
+  return useInvalidatingMutation({
+    mutationFn: ({ login, password }: { login: string; password: string }) =>
+      amexApi.enableAutoReconnect(login, password),
+    writesTo: sidecarProviders.amex.queryKey,
+    invalidates: [sidecarProviders.amex.queryKey],
+  })
+}
+
+export function useDisableAmexAutoReconnect() {
+  return useInvalidatingMutation({
+    mutationFn: () => amexApi.disableAutoReconnect(),
+    writesTo: sidecarProviders.amex.queryKey,
+    invalidates: [sidecarProviders.amex.queryKey],
+  })
+}
+
 // ---------------------------------------------------------------------------
 // Interactive Brokers
 // ---------------------------------------------------------------------------
@@ -529,6 +546,8 @@ export function useConnectIbkr() {
 export function useSyncIbkr() {
   return useInvalidatingMutation({
     mutationFn: ibkrApi.sync,
+    // A failed sync stores ERROR or REAUTH_REQUIRED on the connection: refresh either way.
+    when: 'settled',
     invalidates: [syncKeys.ibkr(), ...ACCOUNT_VIEWS],
   })
 }

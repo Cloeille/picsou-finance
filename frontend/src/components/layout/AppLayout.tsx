@@ -42,6 +42,7 @@ export function AppLayout() {
         topNav={compact ? (
           <TopNav
             label={t('nav.topBar')}
+            className="px-4 md:px-6"
             heading={<Link to="/" className="block rounded-md"><PicsouWordmark className="h-6" /></Link>}
             endContent={<PrivacyToggle />}
           />

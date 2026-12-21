@@ -249,8 +249,10 @@ sharing an amount and a second).
 
 LPB credits a repayment gross, then debits the CSG / CRDS and the income-tax advance (12.8 %) as
 operations of their own; each is a transaction of its own, in the taxes category (`impots`), typed
-as a fee so transfer pairing never retypes it (the expense views still count it; interest has no
-such type outside the shared pairing code and stays pairable, like any connector's income). Only
+as a fee so transfer pairing never retypes it (the expense views still count it). The gross
+interest (a repayment's, the wallet's) is typed `INTEREST` (#1309): it stays in capital income,
+transfer pairing leaves it alone and the dividend views do not read it (interest stored before
+that keeps no type: nothing is backfilled). Only
 the withholdings in the export are written, no rate
 is ever computed: a non-resident has none, a member exempted from the income-tax advance has no
 income-tax line, and neither is an error.
