@@ -320,6 +320,7 @@
     "peerLoanSetupHint": "Le montant prêté et le compte de trésorerie se renseignent à l'étape suivante, sur la page du prêt.",
     "accountType": "Type de compte",
     "provider": "Établissement",
+    "providerFromSync": "La connexion bancaire détermine cet établissement.",
     "bankPickerHint": "Choisissez votre banque dans la liste pour afficher son logo.",
     "insurerPlaceholder": "CNP Assurances, Suravenir…",
     "insurerBadge": "Assureur",

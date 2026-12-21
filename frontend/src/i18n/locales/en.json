@@ -320,6 +320,7 @@
     "peerLoanSetupHint": "The amount lent and the cash account are entered on the next step, on the loan page.",
     "accountType": "Account type",
     "provider": "Provider",
+    "providerFromSync": "The bank connection sets this provider.",
     "bankPickerHint": "Pick your bank from the list to show its logo.",
     "insurerPlaceholder": "CNP Assurances, Suravenir…",
     "insurerBadge": "Insurer",

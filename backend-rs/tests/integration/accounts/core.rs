@@ -12,6 +12,46 @@ use crate::writer_free::{Slow, stays_writable_while};
 use super::support::{PASSWORD, account, admin_member, d, exec, ids, num, share};
 
 #[tokio::test]
+async fn only_accounts_whose_provider_identifies_the_synced_bank_lock_the_picker() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let member = admin_member(&app).await;
+    for (external_id, provider, manual, locked) in [
+        ("bnp_one", "BNP Paribas", false, true),
+        ("bnp_two", "Hello bank!", false, true),
+        ("cic_one", "CIC", false, true),
+        ("cic_two", "Crédit Mutuel", false, true),
+        ("bnp_manual", "BNP Paribas", true, false),
+        ("cic_old", "Custom", false, false),
+        ("other", "CIC", false, false),
+    ] {
+        let id = account(&app, member, "Savings", "SAVINGS", "50").await;
+        picsou::db::query(
+            "UPDATE account SET external_account_id = $1, provider = $2, is_manual = $3 \
+             WHERE id = $4 AND member_id = $5",
+        )
+        .bind(external_id)
+        .bind(provider)
+        .bind(manual)
+        .bind(id)
+        .bind(member)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+        let response = admin.get(&format!("/api/accounts/{id}")).send().await;
+        assert_eq!(response.status, StatusCode::OK);
+        let row = response.json();
+        assert_eq!(
+            row.get("providerLocked"),
+            locked.then(|| json!(true)).as_ref(),
+            "{external_id}"
+        );
+        assert!(row.get("externalAccountId").is_none());
+    }
+}
+
+#[tokio::test]
 async fn create_stores_a_manual_cards_amount_owed_as_a_negative_debt_with_its_first_snapshot() {
     let app = TestApp::with_admin().await;
     let admin = app.login_admin().await;
