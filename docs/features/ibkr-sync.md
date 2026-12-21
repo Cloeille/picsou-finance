@@ -236,17 +236,15 @@ See the [ADR](../decisions/2026-07-19-ibkr-flex-web-service.md) for the full API
   shows "Token refused" with the form to paste a new token and query id
   (`/api/ibkr/connect` sets the status back to `CONNECTED`). The panel blocks token replacement
   and removal while either request is pending, even if the member closes the confirmation
-  dialog. Any other sync failure flips the status to
-  `ERROR`, with IBKR's message and code as the detail. The failure status is written only while
-  the connection keeps the credentials generation the sync started with, so a token pasted
-  during a failing sync stays `CONNECTED`. Only the positions request flips the status: a
-  token refused during the background trade-history import is logged and the history stops,
-  and the next sync reports it. `IbkrSyncService` is
-  `@Transactional`, so a plain save-then-rethrow in the catch block would be rolled back
-  on the manual sync path (the exception marks the transaction rollback-only before it
-  reaches the controller) — `IbkrStatusWriter.markError` runs in its own `REQUIRES_NEW`
-  transaction instead, so the `ERROR` / `REAUTH_REQUIRED` status commits independently of the outer
-  rollback on both the manual and scheduled paths.
+  dialog. Other sync failures set `ERROR` and keep IBKR's message and code as the detail.
+  Before writing positions, the sync locks the same credentials generation it used to
+  request the statement. A reconnect or disconnect during the fetch discards the old
+  statement, so an earlier success cannot clear a newer refusal. After a failure,
+  `connection::mark_error` writes the status independently of the rolled-back import,
+  also checking the generation. If that write fails, the API reports the refusal
+  while the stored status may stay stale until the next sync.
+  A token refusal during the background trade-history import stops that import and is
+  logged. The next positions sync reports it.
 - **`GetStatement` `q` parameter.** Uses the **reference code** returned by `SendRequest`
   (not the query id). Confirmed against a live statement on 2026-07-21.
 

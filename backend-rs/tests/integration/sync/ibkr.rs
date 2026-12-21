@@ -578,6 +578,49 @@ async fn a_token_pasted_while_the_old_one_is_refused_stays_connected() {
 }
 
 #[tokio::test]
+async fn stale_positions_cannot_clear_a_new_tokens_refusal() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.flex(&[]).await;
+    let (statement, asked) =
+        Slow::answering(ResponseTemplate::new(200).set_body_string(statement(CASH_REPORT, "")));
+    Mock::given(method("GET"))
+        .and(path("/GetStatement"))
+        .respond_with(statement)
+        .mount(&f.server)
+        .await;
+    let replacement = "replacement-token";
+    Mock::given(method("GET"))
+        .and(path("/SendRequest"))
+        .and(query_param("t", replacement))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1015</ErrorCode>\
+             <ErrorMessage>Token is invalid.</ErrorMessage></FlexStatementResponse>",
+        ))
+        .mount(&f.server)
+        .await;
+
+    // The old request already owns its statement reference when the new token is refused.
+    let reconnect = async {
+        tokio::time::timeout(std::time::Duration::from_secs(10), asked.notified())
+            .await
+            .expect("the old statement was never requested");
+        let response = f
+            .admin
+            .post("/api/ibkr/connect")
+            .json(&json!({"token": replacement, "queryId": QUERY}))
+            .send()
+            .await;
+        assert_eq!(response.status, StatusCode::NO_CONTENT);
+        assert_eq!(f.sync().await.1["code"], "SESSION_EXPIRED");
+    };
+    let (stale, ()) = tokio::join!(f.sync(), reconnect);
+    assert_eq!(f.status().await["status"], "REAUTH_REQUIRED");
+    assert_eq!(f.account_count().await, 0);
+    assert_eq!(stale.0, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
 async fn another_flex_refusal_is_an_uncoded_error() {
     let f = Fixture::new().await;
     f.connect().await;

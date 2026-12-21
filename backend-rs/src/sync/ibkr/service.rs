@@ -168,8 +168,8 @@ fn result(status: SyncStatus, message: &str) -> SourceSyncResult {
     }
 }
 
-/// Any failure leaves the connection in ERROR, or REAUTH_REQUIRED when IBKR refused the token,
-/// written outside the sync's (rolled back) transaction, as IbkrStatusWriter's REQUIRES_NEW does.
+/// After rollback, record a refusal or a generic failure only for the credentials we tried.
+/// The caller still receives the sync error if the connection changed or the status write failed.
 async fn sync_with_connection(
     state: &AppState,
     connection: &IbkrConnection,
@@ -259,6 +259,14 @@ async fn do_sync(
     let mut tx = state.db.begin().await?;
     // Never interleaved with a background trade-history import of the same member.
     members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
+    // The positions and CONNECTED status belong to the same credentials. Lock the
+    // generation before either write, just as the background trade import does.
+    if !connection::still_owned(&mut tx, connection.id, connection.credentials_generation).await? {
+        tx.rollback().await?;
+        return Err(sync_error(
+            "The Interactive Brokers connection changed during sync. The statement was discarded.",
+        ));
+    }
     let mut responses = Vec::with_capacity(statement.len());
     // The holdings each written account received from this statement, which the background
     // trade history compares with the holdings in place before drawing.
