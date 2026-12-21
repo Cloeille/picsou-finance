@@ -468,10 +468,26 @@ async fn import_trade_history(
         // once later days of cash are stored (see fetch_trade_history), never in a loop. A single
         // day is no proof: without the option, a one-day window still gives one summary row. A
         // first import covering a single business day is asked from the opening once more.
-        let from_opening = covered
-            .opened
-            .is_some_and(|opened| history.fetched_from <= opened);
-        let days_of_cash: HashSet<NaiveDate> = cash_days.iter().map(|(day, _)| *day).collect();
+        let from_opening = !covered.asked_again_failed
+            && covered
+                .opened
+                .is_some_and(|opened| history.fetched_from <= opened);
+        // Counted in the request that reached the opening: two one-day requests would give two
+        // summary rows without the option.
+        let reached_apart = history.opening_fetched
+            && covered
+                .opened
+                .is_some_and(|opened| opened < history.usual_from);
+        let days_of_cash: HashSet<NaiveDate> = if reached_apart {
+            history
+                .opening_cash_days
+                .iter()
+                .filter(|day| day.account_id == covered.ibkr_id)
+                .map(|day| day.date)
+                .collect()
+        } else {
+            cash_days.iter().map(|(day, _)| *day).collect()
+        };
         let cash_from_opening =
             covered.cash_from_opening || (from_opening && days_of_cash.len() > 1);
         connection::mark_trades_fetched(
@@ -484,7 +500,7 @@ async fn import_trade_history(
                 cash_drawn: covered.cash_drawn,
                 // Through the last day of cash stored too: a fetch ending earlier than it (another
                 // account's statement ends sooner) must not read that day as a later one.
-                cash_asked_through: if from_opening {
+                cash_asked_through: if from_opening || covered.asked_again_failed {
                     Some(
                         covered
                             .last_cash_day
@@ -536,6 +552,17 @@ async fn import_trade_history(
         // today's balance, which counts the cash too.
         let cash_by_day = connection::cash_history(&mut tx.as_handle(), account.id).await?;
         let as_of = history.fetched_through + Days::new(1);
+        // Positions older than a purchase an earlier import stored (that import reached further):
+        // the replay would read it as shares gone and lower every day it draws. Nothing is drawn
+        // until they catch up; the redraw with the cash waits too, unmarked.
+        if reconstruct::stores_a_purchase_from(&mut tx.as_handle(), account.id, as_of).await? {
+            tracing::info!(
+                "IBKR: the positions of account {} predate a stored purchase; its history is \
+                 drawn once they catch up",
+                masked_account(&covered.ibkr_id)
+            );
+            continue;
+        }
         if redraw {
             let mut savepoint = tx.begin().await?;
             let redrawn = async {
@@ -557,9 +584,11 @@ async fn import_trade_history(
                         &cash_by_day,
                     )
                     .await?
-                    .map_or(Redraw::NoReplay, Redraw::Drawn)
                 } else {
-                    Redraw::NothingDrawn
+                    reconstruct::Redrawn::Drawn {
+                        written: 0,
+                        undrawn: 0,
+                    }
                 };
                 // Drawn once, whatever it could draw: never replayed again for nothing.
                 connection::mark_cash_drawn(&mut savepoint, account.id).await?;
@@ -569,18 +598,19 @@ async fn import_trade_history(
             match redrawn {
                 Ok(outcome) => {
                     match outcome {
-                        Redraw::NoReplay => tracing::warn!(
+                        reconstruct::Redrawn::NoReplay => tracing::warn!(
                             "IBKR: the past days of account {} could not be drawn again with \
                              their cash and keep their balance",
                             masked_account(&covered.ibkr_id)
                         ),
-                        Redraw::Drawn(redrawn) if redrawn.undrawn > 0 => tracing::warn!(
-                            "IBKR: {} past day(s) of account {} could not be drawn again with \
-                             their cash and keep their balance",
-                            redrawn.undrawn,
-                            masked_account(&covered.ibkr_id)
-                        ),
-                        Redraw::Drawn(_) | Redraw::NothingDrawn => {}
+                        reconstruct::Redrawn::Drawn { undrawn, .. } if undrawn > 0 => {
+                            tracing::warn!(
+                                "IBKR: {undrawn} past day(s) of account {} could not be drawn \
+                                 again with their cash and keep their balance",
+                                masked_account(&covered.ibkr_id)
+                            )
+                        }
+                        reconstruct::Redrawn::Drawn { .. } => {}
                     }
                     savepoint.commit().await?;
                 }
@@ -613,15 +643,6 @@ async fn import_trade_history(
     }
     tx.commit().await?;
     Ok(())
-}
-
-/// What drawing the past again with its cash did.
-enum Redraw {
-    /// No day drawn before: a first import draws its days with the cash.
-    NothingDrawn,
-    /// No replay could run (no trade the replay accepts, no price): the days keep their balance.
-    NoReplay,
-    Drawn(reconstruct::Redrawn),
 }
 
 /// Empties the `ibkr_` account an older parser created when the query exported Open Positions
@@ -865,6 +886,12 @@ struct Covered {
     cash_asked_through: Option<NaiveDate>,
     /// The last day of its cash stored before this fetch.
     last_cash_day: Option<NaiveDate>,
+    /// Whether this fetch asks its history from its opening again.
+    asked_again: bool,
+    /// Whether its days before the usual range are fetched apart (asked again, opened earlier).
+    opening_apart: bool,
+    /// Whether that fetch from the opening failed (the last days were fetched all the same).
+    asked_again_failed: bool,
 }
 
 /// What the trade-history fetch brought back.
@@ -881,6 +908,11 @@ struct TradeHistory {
     /// Each covered account's cash by day, through `fetched_through` (Cash Report broken out by
     /// day; empty without it).
     cash_days: Vec<flex::IbkrCashDay>,
+    /// Those of them the fetch of the days before the usual range brought.
+    opening_cash_days: Vec<flex::IbkrCashDay>,
+    /// Where the usual range starts, and whether the days before it were fetched too.
+    usual_from: NaiveDate,
+    opening_fetched: bool,
 }
 
 /// The trades of every account whose query carries the Trades section, through the day the
@@ -905,7 +937,8 @@ async fn fetch_trade_history(
     let statement = &written.statement;
     let mut accounts = Vec::new();
     let mut statement_days: Vec<NaiveDate> = Vec::new();
-    let mut from: Option<NaiveDate> = None;
+    // Where the fetch starts, without the accounts asked from their opening again.
+    let mut incremental_from: Option<NaiveDate> = None;
     for data in statement {
         if !data.reports_trades || require_eur_base_currency(data).is_err() {
             continue;
@@ -962,17 +995,13 @@ async fn fetch_trade_history(
         let asked_again = progress
             .is_some_and(|progress| !progress.cash_from_opening && breaks_cash_out(&progress))
             && data.date_opened.is_some();
-        let start = match (progress, data.date_opened) {
-            // Imported before the day-by-day cash was stored: its cash starts at its first sync
-            // after that. Asked once more from the opening, so the days already drawn get theirs,
-            // as soon as the query proves it breaks the cash out by day: a query without it would
-            // be asked from the opening for nothing.
-            (Some(_), Some(opened)) if asked_again => opened,
+        let incremental = match (progress, data.date_opened) {
             (Some(progress), opened) => {
-                if opened.is_none() && !progress.cash_from_opening && breaks_cash_out(&progress) {
+                if opened.is_none() && !progress.cash_from_opening {
                     tracing::warn!(
-                        "IBKR: account {} reports no dateOpened; its past cash cannot be asked \
-                         again, enable it in the Flex Query's Account Information section",
+                        "IBKR: account {} reports no dateOpened; if its query breaks the cash \
+                         out by day, its past cash cannot be asked again: enable dateOpened in \
+                         the Flex Query's Account Information section",
                         masked_account(&data.account_id)
                     );
                 }
@@ -997,7 +1026,7 @@ async fn fetch_trade_history(
         else {
             continue;
         };
-        from = Some(from.map_or(start, |from| from.min(start)));
+        incremental_from = Some(incremental_from.map_or(incremental, |from| from.min(incremental)));
         accounts.push(Covered {
             ibkr_id: data.account_id.clone(),
             picsou_id: account.id,
@@ -1008,6 +1037,9 @@ async fn fetch_trade_history(
             cash_drawn: progress.is_some_and(|progress| progress.cash_drawn),
             cash_asked_through: progress.and_then(|progress| progress.cash_asked_through),
             last_cash_day,
+            asked_again,
+            opening_apart: false,
+            asked_again_failed: false,
         });
         statement_days.push(statement_day);
     }
@@ -1023,14 +1055,68 @@ async fn fetch_trade_history(
     } else {
         to
     };
-    let from = from.filter(|from| *from <= to)?;
-    let trades = match flex::fetch_trades(state, token, query_id, from, to).await {
-        Ok(trades) => trades,
-        Err(e) => {
-            tracing::warn!("IBKR: trade history not fetched, positions still synced: {e}");
-            return None;
-        }
+    let incremental = incremental_from.filter(|from| *from <= to);
+    // Imported before the day-by-day cash was stored: its cash starts at its first sync after
+    // that. Asked once more from the opening, so the days already drawn get theirs, as soon as
+    // the query proves it breaks the cash out by day. The days before the usual range only, in a
+    // fetch of their own: one IBKR refuses (an old window) does not stop the last days; the
+    // attempt is recorded, and asked again once later days of cash are stored.
+    let usual_from = incremental.unwrap_or(to + Days::new(1));
+    for covered in accounts.iter_mut() {
+        covered.opening_apart =
+            covered.asked_again && covered.opened.is_some_and(|opened| opened < usual_from);
+    }
+    let opening = accounts
+        .iter()
+        .filter(|covered| covered.opening_apart)
+        .filter_map(|covered| covered.opened)
+        .min();
+    if incremental.is_none() && opening.is_none() {
+        return None;
+    }
+    let mut trades = match incremental {
+        Some(from) => match flex::fetch_trades(state, token, query_id, from, to).await {
+            Ok(trades) => trades,
+            Err(e) => {
+                tracing::warn!("IBKR: trade history not fetched, positions still synced: {e}");
+                return None;
+            }
+        },
+        None => flex::IbkrTrades::default(),
     };
+    let mut fetched_from = usual_from;
+    let mut opening_cash_days = Vec::new();
+    let mut opening_fetched = false;
+    if let Some(opening) = opening {
+        let before = usual_from - Days::new(1);
+        if incremental.is_some() {
+            // IBKR allows about one request a second per token.
+            tokio::time::sleep(flex::WINDOW_PAUSE).await;
+        }
+        match flex::fetch_trades(state, token, query_id, opening, before).await {
+            Ok(older) => {
+                trades.executions.extend(older.executions);
+                trades.cancelled.extend(older.cancelled);
+                opening_cash_days = older.cash_days;
+                fetched_from = opening;
+                opening_fetched = true;
+            }
+            // Nothing else fetched: nothing recorded, the next sync asks again.
+            Err(e) if incremental.is_none() => {
+                tracing::warn!("IBKR: trade history not fetched, positions still synced: {e}");
+                return None;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "IBKR: the history before {usual_from} was not fetched again for its cash, \
+                     the last days were: {e}"
+                );
+                for covered in accounts.iter_mut().filter(|covered| covered.opening_apart) {
+                    covered.asked_again_failed = true;
+                }
+            }
+        }
+    }
     let cancelled: HashSet<String> = trades.cancelled.into_iter().collect();
     let mut lines = Vec::new();
     for trade in trades.executions {
@@ -1061,25 +1147,32 @@ async fn fetch_trade_history(
         });
     }
     tracing::info!(
-        "IBKR: {} trade(s) reported since {from} for member {member_id}",
+        "IBKR: {} trade(s) reported since {fetched_from} for member {member_id}",
         lines.len()
     );
+    let covered_day = |day: &flex::IbkrCashDay| {
+        day.date <= to
+            && accounts
+                .iter()
+                .any(|covered| covered.ibkr_id == day.account_id)
+    };
+    let opening_cash_days: Vec<flex::IbkrCashDay> =
+        opening_cash_days.into_iter().filter(covered_day).collect();
     let cash_days = trades
         .cash_days
         .into_iter()
-        .filter(|day| day.date <= to)
-        .filter(|day| {
-            accounts
-                .iter()
-                .any(|covered| covered.ibkr_id == day.account_id)
-        })
+        .filter(covered_day)
+        .chain(opening_cash_days.iter().cloned())
         .collect();
     Some(TradeHistory {
         lines,
         cancelled,
         accounts,
-        fetched_from: from,
+        fetched_from,
         fetched_through: to,
+        opening_cash_days,
+        usual_from,
+        opening_fetched,
         cash_days,
     })
 }

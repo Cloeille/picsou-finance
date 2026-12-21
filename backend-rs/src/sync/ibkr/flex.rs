@@ -28,7 +28,7 @@ const WINDOW_DAYS: u64 = 365;
 const RATE_LIMITED: &str = "1018";
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
 /// Pause between two dated requests, to stay under the rate limit.
-const WINDOW_PAUSE: Duration = Duration::from_secs(3);
+pub const WINDOW_PAUSE: Duration = Duration::from_secs(3);
 const RATE_LIMIT_WAIT: Duration = Duration::from_secs(10);
 /// "Token has expired." (1012) and "Token is invalid." (1015): only a new token helps.
 const TOKEN_REFUSED: [&str; 2] = ["1012", "1015"];

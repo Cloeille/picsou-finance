@@ -171,7 +171,10 @@ sync, and sold lines stay visible.
   (`cash_drawn`): replayed from the sync's holdings, as a price alias rebuild is, written up to the
   day the trades were fetched through, and only over the rows a reconstruction wrote. A sync's point
   of its day and MANUAL rows stay, and a day the replay cannot draw (its price gone) keeps its row,
-  with a warning; it is done once, whatever it could draw. An account whose first import came after
+  with a warning; it is done once, whatever it could draw, but waits while a stored purchase is
+  later than the positions (the replay would read it as shares gone; the holes wait too). The days
+  before the usual range are fetched apart from it: one IBKR refuses does not stop the last days,
+  and is asked again once later days of cash are stored. An account whose first import came after
   V169, or covered a single business day, is asked and drawn once more for nothing, as the stored
   rows do not say whether its cash reaches its opening. A first import draws its days with the cash
   it stores. An account without `dateOpened` cannot be asked again (a warning says so, at each

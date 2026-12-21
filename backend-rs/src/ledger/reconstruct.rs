@@ -86,8 +86,7 @@ pub async fn reconstruct_with_cash(
 /// that sync, and an older anchor would leave today's unpriced lines out of every day. Only the
 /// rows a reconstruction wrote are redrawn ([`persist_replacing`]), never removed: the day's own
 /// sync points and MANUAL rows stay as they were, a day the replay no longer draws keeps its row,
-/// and the holes are filled. None when no replay could run (not a securities account, no trade
-/// the replay accepts or no price).
+/// and the holes are filled.
 pub async fn redraw_with_cash(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -96,16 +95,16 @@ pub async fn redraw_with_cash(
     now: DateTime<Utc>,
     zone: Tz,
     cash_by_day: &BTreeMap<NaiveDate, Decimal>,
-) -> AppResult<Option<Redrawn>> {
+) -> AppResult<Redrawn> {
     if !matches!(
         account.account_type,
         AccountType::Pea | AccountType::CompteTitres
     ) {
-        return Ok(None);
+        return Ok(Redrawn::NoReplay);
     }
     let ledger = transactions::find_synced_by_account(&mut *conn, account.id, None).await?;
     if ledger.is_empty() {
-        return Ok(None);
+        return Ok(Redrawn::NoReplay);
     }
     let anchor = account.last_synced_at.map_or(as_of, |synced| {
         as_of.max(synced.with_timezone(&zone).date_naive())
@@ -122,22 +121,43 @@ pub async fn redraw_with_cash(
     )
     .await?;
     if replay.from.is_none() {
-        return Ok(None);
+        return Ok(Redrawn::NoReplay);
     }
     // Never past `as_of`: a later day could miss its trades.
     replay.days.retain(|day| day.date < as_of);
     let (written, undrawn) =
         persist_replacing(conn, account, &replay, as_of, now, zone, false).await?;
-    Ok(Some(Redrawn { written, undrawn }))
+    Ok(Redrawn::Drawn { written, undrawn })
+}
+
+/// Whether the account's synced ledger holds a purchase dated `as_of` or later, with the ticker
+/// and quantity the replay needs: positions describing an earlier day lack it, and a replay
+/// anchored on them would read it as shares gone. A later sale is counted by the anchor already.
+pub async fn stores_a_purchase_from(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    as_of: NaiveDate,
+) -> AppResult<bool> {
+    let ledger = transactions::find_synced_by_account(&mut *conn, account_id, None).await?;
+    Ok(ledger.iter().any(|tx| {
+        tx.date >= as_of
+            && tx.tx_type == Some(TransactionType::Buy)
+            && tx.ticker.is_some()
+            && tx.quantity.is_some()
+    }))
 }
 
 /// What [`redraw_with_cash`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Redrawn {
-    /// Snapshots written: drawn again or filled.
-    pub written: usize,
-    /// Rows a reconstruction wrote on days the replay could not draw, kept as they were.
-    pub undrawn: usize,
+pub enum Redrawn {
+    /// No replay could run (not a securities account, no trade the replay accepts, no price).
+    NoReplay,
+    Drawn {
+        /// Snapshots written: drawn again or filled.
+        written: usize,
+        /// Rows a reconstruction wrote on days the replay could not draw, kept as they were.
+        undrawn: usize,
+    },
 }
 
 /// Whether a reconstruction drew a day of the account before `as_of`: a row
