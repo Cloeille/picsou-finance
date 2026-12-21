@@ -1,6 +1,6 @@
 # Feature: Home page
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-19
 
 ## Context
 
@@ -23,20 +23,23 @@ queries): three columns from about 1040 px of content, two from about 670 px, on
   repays each month. The change is the figure minus the first reading inside the period. With
   fewer than two readings, no change is claimed and no curve is drawn. On the wide grid the card
   ends level with the to-do and month cards beside it: the curve takes the room that column
-  leaves over (220 px at least), so no blank band sits under the balance sheet, and the balance
-  sheet's figures share the card in thirds once it is 576 px wide (a container query, like the
-  grid). Narrower, owned and owed take halves and the monthly repayments their own row.
+  leaves over (220 px at least), so no blank band sits under the balance sheet. The balance sheet is
+  a table (`FactTable`), one figure a line, its label at the start and its amount at the end: side
+  by side, three different figures read as one run (2026-12-17 design pass).
 - **To do** (`TodoCard`, built by `buildTodo` in `home-todo.ts`), in order of urgency: one line for
   every failed bank connection (opens the sync dialog), the transactions to categorize (links to
   `/budget/transactions?show=toReview`), the recurring payments detection found and nobody has
   confirmed or ignored yet, as one count (links to `/budget/subscriptions`), each credit card's coming debit (links to the account), each savings goal off
   track with the monthly amount that would catch up (links to the goal). A due date already past
   is the statement a deferred-debit card has debited: it is left out. Each line starts with its
-  icon at the list's icon size (20 px), as in the Settings lists.
-- **This month** (`MonthCard`). Money in and money out over the current budget cycle, a bar of
-  the share of income spent, red once spending passes income, and the amount left on the cycle's
-  last day once the known dues are paid: the Budget's figure (`useMonthOutlook`, see
-  [budget](./budget.md#this-month)), so the two pages agree. A link opens the Budget.
+  icon at the list's icon size (20 px), as in the Settings lists. A click anywhere on the row,
+  padding included, opens it.
+- **This month** (`MonthCard`). A table of three rows: money in and money out over the current
+  budget cycle, then the amount left on the cycle's last day once the known dues are paid (« Restant
+  au 31 décembre 2026 », « Manquant au … » when short): the Budget's figure (`useMonthOutlook`,
+  see [budget](./budget.md#this-month)), so the two pages agree. Under it, a bar of the share of
+  income spent, red once spending passes income. What the amount takes off is behind the title's
+  info icon. A link opens the Budget.
 
 Below the grid:
 
@@ -53,7 +56,7 @@ Below the grid:
   emerald dot for « Dans les temps », a red one for « En retard » (a delay is one of red's three
   uses). The header link counts the others.
 - **Debts** (`LiabilitiesCard`), only when there is one: each debt's amount in neutral ink, a
-  loan's repayment bar and monthly payment, a card's amount due and debit date
+  loan's repayment bar and the share repaid, a card's amount due and debit date
   ([dashboard-liabilities-card.md](./dashboard-liabilities-card.md)).
 
 Three columns from about 1040 px of content, the debts card spanning two below that. The property

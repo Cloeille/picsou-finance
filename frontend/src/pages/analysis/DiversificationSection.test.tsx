@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { DiversificationSection } from './DiversificationSection'
+import { headlineAxis } from './unclassified'
 import { applyDemoClassifications, mockDiversification } from '@/demo/data/analysis'
 import type { Diversification } from '@/types/api'
 
@@ -388,8 +389,12 @@ describe('DiversificationSection', () => {
       />,
     )
 
-    // Click the overall unclassified badge — defaults to countries (the higher-coverage axis).
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.diversification.unclassifiedAria' }))
+    // Each axis opens its own unplaced amount; the hero no longer repeats it: no button but the
+    // axes' names an unplaced amount.
+    expect(
+      screen.queryByRole('button', { name: /^analysis\.diversification\.unclassified(?!AxisAria)/ }),
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /unclassifiedAxisAria.*countries/ }))
 
     expect(screen.getByText('analysis.diversification.unclassifiedDialogTitle')).toBeInTheDocument()
     expect(screen.getByText('Synthetic Holding')).toBeInTheDocument()
@@ -429,9 +434,9 @@ describe('DiversificationSection', () => {
   })
 
   it('breaks equal classifiedValueEur ties by lower unclassifiedValueEur to match the backend', () => {
-    render(
-      <DiversificationSection
-        data={data({
+    expect(
+      headlineAxis(
+        data({
           totalValueEur: 200.01,
           classifiedValueEur: 100,
           unclassifiedValueEur: 99.99,
@@ -495,14 +500,10 @@ describe('DiversificationSection', () => {
               },
             ],
           },
-        })}
-      />,
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'analysis.diversification.unclassifiedAria' }))
-    // Both axes have classifiedValueEur = 100, so the tie-breaker opens countries (99.99 < 100).
-    expect(screen.getByText('Country Unclassified Holding')).toBeInTheDocument()
-    expect(screen.queryByText('Sector Unclassified Holding')).not.toBeInTheDocument()
+        }),
+      ),
+      // Both axes have classifiedValueEur = 100, so the tie-breaker picks countries (99.99 < 100).
+    ).toBe('countries')
   })
 
   it('reflects demo classifications on GET /analysis/diversification', () => {
@@ -565,9 +566,6 @@ describe('DiversificationSection', () => {
     )
 
     // Even when headline coverage is 100% (countries fully covered), the sectors axis badge opens its list.
-    expect(
-      screen.queryByRole('button', { name: 'analysis.diversification.unclassifiedAria' }),
-    ).not.toBeInTheDocument()
     fireEvent.click(
       screen.getByRole('button', {
         name: 'analysis.diversification.unclassifiedAxisAria:analysis.diversification.sectors',
@@ -721,23 +719,18 @@ describe('DiversificationSection', () => {
     )
 
     // Partial-composition-only line: no Classify button, the reason at body size instead.
-    expect(
-      screen.queryByRole('button', { name: 'analysis.classification.editAria:ETF-PARTIAL' }),
-    ).not.toBeInTheDocument()
+    // The row is the action: a line it cannot help is not a button at all.
+    expect(screen.queryByRole('button', { name: /Partial Thematic ETF/ })).not.toBeInTheDocument()
     const hints = screen.getAllByText('analysis.diversification.incompleteCompositionHint')
     expect(hints).toHaveLength(1)
     expect(hints[0]).toHaveAttribute('data-type', 'body')
 
     // Missing-profile line: Classify is there and opens the classification dialog.
-    const editBtn = screen.getByRole('button', {
-      name: 'analysis.classification.editAria:FCPE-NOPROF',
-    })
+    const editBtn = screen.getByRole('button', { name: /Actions Monde \(FCPE\)/ })
     expect(editBtn).toBeInTheDocument()
 
     // Mixed-reason line (partial sectors, NO_DATA countries): Classify stays for the NO_DATA axis.
-    expect(
-      screen.getByRole('button', { name: 'analysis.classification.editAria:ETF-MIXED' }),
-    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Mixed Reason ETF/ })).toBeInTheDocument()
 
     fireEvent.click(editBtn)
     expect(screen.getByText('analysis.classification.title')).toBeInTheDocument()

@@ -73,7 +73,9 @@ Picsou now handles this with a two-pronged strategy:
    and converting the snapshot. This repairs legacy accounts found by uid whose currency
    was misparsed before IBANs were imported. Their original rows remain separate on later
    syncs, and the current day's snapshot is corrected using the reconciled currency.
-   Historical snapshots remain unchanged because the provider supplies only the current balance.
+   The provider supplies only the current balance, so this step writes no history itself; the days
+   before the sync are rebuilt from the synced ledger afterwards for the sources on the
+   allow-list (see [Balance-history reconstruction by source](#balance-history-reconstruction-by-source)).
    Revolut discovery, persistence, and IBAN-based deletion checks use the same currency-aware
    identity when matching accounts previously imported by Enable Banking.
    - New column: `account.iban VARCHAR(34)`, added by `V46__account_iban.sql`.
@@ -174,6 +176,10 @@ Within the candidates, the adapter prefers the following
 3. `ITBD`, interim booked.
 4. `ITAV`, interim available.
 5. `CLAV`, closing available.
+
+Exception: when the selected `CLBD` is exactly zero and the same candidates hold exactly one
+non-zero `ITAV`, that `ITAV` is used instead, because some banks send a zero `CLBD` placeholder
+(#1159). A zero `CLBD` with no non-zero `ITAV`, or with several, is kept.
 
 Other or missing types have lower priority. For shared or unproven responses, when the
 description is missing, shared, or matches no balance, fallback first excludes entries
@@ -703,6 +709,47 @@ Known gaps (#664 follow-ups):
   sharing `(iban, currency)` and break the current account's own uid-rotation fallback. An IBAN
   stored before the card was recognised is cleared on its next sync. A rotated card uid therefore
   creates a second card. This predates #664 (the rows were `CHECKING` without an IBAN too).
+
+### Balance-history reconstruction by source
+
+After a sync commits, past balance snapshots are rebuilt from the synced ledger (see
+[fortuneo.md](./fortuneo.md) for the securities replay). Participation is an **affirmative
+allow-list**, not a default: a feed that silently drops rows would offset every earlier day,
+and since `ON CONFLICT DO NOTHING` keeps written rows for good, only feeds proven complete
+over their window are reconstructed. The lists live in `ledger/providers.rs`
+(`COMPLETE_LEDGER_PREFIXES`, `COMPLETE_LEDGER_PROVIDERS`), each entry with the doc line that
+proves it:
+
+- **Enable Banking** (identified by the requisition id, never by the institution name in
+  `provider`): bank-sync.md:28 — the first attach pulls the maximum available window (≈90 days)
+  of booked rows, so the walk-back from today's balance is exact within that window. The first
+  connection (callback, replayed callback, manual retry) and the scheduled cycle all reconstruct it
+  the same way; days before the window are never invented. Covered by the once-per-cycle member
+  sweep (`member_sync::after_import`).
+- **Revolut**: revolut-sidecar.md:96 — the bounded 90-day window is fetched for every real
+  pocket; non-EUR pockets import no transactions at all, so their ledger is empty and nothing
+  is drawn for them. Covered by the member-wide sweep, and right after a first import is
+  confirmed.
+- **BoursoBank** (`bourso_` prefix, per-job sweep): bourso-bank.md:34,59-60 — 90 days of
+  transactions per account from its own `/mouvements` page; aggregated third-party accounts are
+  excluded entirely, so they have no account row and no ledger to walk.
+- **Fortuneo**: its own post-commit pass (`ft_` prefix), scoped to accounts whose ledger was
+  reconciled in full.
+- **IBKR**: excluded from the shared sweep; its guarded trade-history importer
+  (`fetched_through`, holdings revision) is the only writer of its history, with the cash it
+  reports day by day.
+
+Every other source (Trade Republic, whose ledger is "deliberately partial",
+trade-republic.md:159; Wise, SimpleFIN, Finary, Louve, the exchanges and wallets; and the
+sidecar banks not yet listed above) stays out of the sweeps until its doc proves a complete
+window — adding one is a one-line entry plus its proving doc line.
+
+Safety guards: backfill inserts never overwrite a stored snapshot, on the cash and the securities
+path alike (`ON CONFLICT DO NOTHING` — a same-day sync upsert can still update that day's stored
+row, only the backfill is fill-only). Two further checks exist on the **cash path only**
+(`reconstruct.rs::cash`): derived days that already have a stored snapshot are reconciled against
+it within 0.01 EUR (a mismatch skips the whole account), and the opening balance is checked
+against the last snapshot before the first movement. The securities replay has neither check.
 
 ### Key files
 

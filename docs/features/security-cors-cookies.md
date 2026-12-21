@@ -257,6 +257,8 @@ therefore passes on both chains. The 403 handler
   request is genuinely same-origin; the scheme just isn't reaching the backend. Check that the
   upstream proxy sends `X-Forwarded-Proto: https` and that `PICSOU_PROXY_IP` is that proxy's address. Pre-seeding
   `ALLOWED_ORIGINS=https://host` only *masks* it (the exact origin then passes the cross-origin check).
+  On a WebSocket upgrade Traefik sends `wss`, which the backend reads as `https`; a release that
+  did not shows the AMEX remote browser stuck on "Connection lost" behind Traefik (#1400).
 - **Never forward the container's own port as `X-Forwarded-Port`.** On a standard `:443` deployment the
   browser's Origin has no explicit port (implies 443); forwarding port 8080 makes the backend
   perceive 8080 and mismatch → 403. Send the public port, or none.

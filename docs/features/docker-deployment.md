@@ -21,6 +21,7 @@ Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (Pos
 - **`cmes-auth`** — browserless Crédit Mutuel / CIC Épargne Salariale login/2FA and plans sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. The backend reaches it at `CMES_AUTH_URL` (`sidecars.tsv` defaults to `http://cmes-auth:8001`); see [`cmes-epargne-salariale.md`](cmes-epargne-salariale.md).
 - **`natixis-auth`** — browserless Natixis Interépargne login/2FA and plans sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/natixis-auth`. The backend reaches it at `NATIXIS_AUTH_URL` (`sidecars.tsv` defaults to `http://natixis-auth:8001`); see [`natixis-interepargne.md`](natixis-interepargne.md).
 - **`cic-auth`** — browserless CIC online-banking login/2FA and account sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/cic-auth`. The backend reaches it at `CIC_AUTH_URL` (`sidecars.tsv` defaults to `http://cic-auth:8001`); see [`cic-banking.md`](cic-banking.md).
+- **`credit-agricole-auth`** — browserless Crédit Agricole login (regional bank, keypad, SécuriPass or SMS) and balances sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/credit-agricole-auth`. Opt-in through the Compose profile `credit-agricole` (or `all-connectors`); `sidecars.tsv` reserves `CREDIT_AGRICOLE_AUTH_URL` (`http://credit-agricole-auth:8001`) for the backend connector that comes next. Off in the Helm chart until then; see [`credit-agricole.md`](credit-agricole.md).
 - **`amex-auth`** — American Express login and account sidecar, on the shared `sidecar-python` base plus Mozilla's `firefox` release and `tigervnc-standalone-server`, published as `ghcr.io/cloeille/picsou-finance/amex-auth`. The card member logs in in a Firefox shown through VNC; the `amex-profiles` volume mounted on `/data` keeps the Firefox profiles; see [`amex-sidecar.md`](amex-sidecar.md).
 - **`degiro-auth`** — browserless DEGIRO authentication and portfolio sidecar, published as `ghcr.io/cloeille/picsou-finance/degiro-auth`.
 
@@ -445,6 +446,11 @@ applies `X-Forwarded-Proto` and `X-Forwarded-Host` from any peer and takes the p
 forwarded host (bracketed IPv6 included), else a numeric `X-Forwarded-Port`, else the scheme
 default, as nginx did. A proxy left out of `PICSOU_PROXY_IP` therefore keeps HTTPS logins
 working; only the client address (rate limits, audit) shows the proxy instead of the browser.
+`X-Forwarded-Proto: wss` counts as `https` and `ws` as `http`: Traefik sends `wss` on a WebSocket
+upgrade, where nginx and Caddy send `https`. Without this, the AMEX remote browser behind Traefik
+stays on "Connection lost. Retrying soon…" and its WebSocket answers `403 Cross-origin request`;
+on a release older than this fix, force `X-Forwarded-Proto: "https"` with a Traefik `headers`
+middleware (`customRequestHeaders`) on the Picsou router, confirmed in #1400.
 
 Defaults in `docker/docker-compose.yml` are `PICSOU_PROXY_SUBNET=172.30.253.0/29`,
 `PICSOU_PROXY_IP=172.30.253.2` for Caddy, and `PICSOU_PROXY_IP_RANGE=172.30.253.4/30`

@@ -8,6 +8,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import type { ISODateString } from '@astryxdesign/core/utils'
 import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import type { DistributionFrequency, DividendPolicy } from '@/types/api'
 import type { ScpiDraftErrors, ScpiPositionDraft } from './scpi-position-draft'
 
@@ -53,7 +54,7 @@ export function ScpiPositionFields({ draft, onChange, errors, advancedOpen, onAd
           isOptional
           autoComplete="off"
         />
-        <NumericField
+        <PrivateAmountField
           label={t('scpi.shareCount')}
           value={draft.shareCount}
           onChange={(value) => onChange({ shareCount: value })}

@@ -35,7 +35,8 @@ const AdminSettingsSection = lazyWithRetry(() =>
 function SettingsCard({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
     <Card padding={5}>
-      <CardHeader title={title} hint={hint} />
+      {/* What the section is for, behind the title's info icon rather than a line under it. */}
+      <CardHeader title={title} help={hint} />
       {children}
     </Card>
   )

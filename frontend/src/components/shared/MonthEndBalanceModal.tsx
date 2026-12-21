@@ -6,7 +6,7 @@ import { useAddSnapshot } from '@/features/accounts/hooks'
 import { extractErrorMessage } from '@/lib/errors'
 import { capitalizeFirst, editableAmount, localeFromLanguage, parseAmount } from '@/lib/utils'
 import { DialogForm } from '@/components/shared/DialogForm'
-import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import type { BalanceSnapshot } from '@/types/api'
 
 function getLast12Months(locale: string) {
@@ -131,7 +131,7 @@ function MonthEndForm({ accountId, history, amountOwed, onClose }: MonthEndFormP
           Every month is optional: only the ones touched are saved. */}
       <FormLayout direction="horizontal-labels" defaultOptionality="optional">
         {months.map(({ key, label }) => (
-          <NumericField
+          <PrivateAmountField
             key={key}
             label={label}
             value={values[key] ?? ''}
