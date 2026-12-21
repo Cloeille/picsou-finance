@@ -236,12 +236,13 @@ See the [ADR](../decisions/2026-07-19-ibkr-flex-web-service.md) for the full API
   shows "Token refused" with the form to paste a new token and query id
   (`/api/ibkr/connect` sets the status back to `CONNECTED`). The panel blocks token replacement
   and removal while either request is pending, even if the member closes the confirmation
-  dialog. Other sync failures set `ERROR` and keep IBKR's message and code as the detail.
-  Before writing positions, the sync locks the same credentials generation it used to
-  request the statement. A reconnect or disconnect during the fetch discards the old
-  statement, so an earlier success cannot clear a newer refusal. After a failure,
-  `connection::mark_error` writes the status independently of the rolled-back import,
-  also checking the generation. If that write fails, the API reports the refusal
+  dialog. Before writing positions or trades, the sync locks the same credentials
+  generation it used to request the statement. A disconnect removes the connection.
+  A reconnect or refusal advances the generation and invalidates outstanding replies,
+  even from the same token. Other failures set `ERROR` unless a refusal is already
+  recorded. Only a reconnect or a successful sync started after that refusal can clear
+  the prompt. After rollback, `connection::mark_error` checks the generation and writes
+  the status independently. If that write fails, the API reports the refusal
   while the stored status may stay stale until the next sync.
   A token refusal during the background trade-history import stops that import and is
   logged. The next positions sync reports it.

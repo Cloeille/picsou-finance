@@ -191,7 +191,7 @@ async fn sync_with_connection(
             match connection::mark_error(&state.db, connection.id, generation, status, now).await {
                 Ok(true) => {}
                 Ok(false) => tracing::warn!(
-                    "IBKR connection {} not marked {status}: deleted or reconnected mid-sync",
+                    "IBKR connection {} not marked {status}: removed, replaced or already refused",
                     connection.id
                 ),
                 Err(write) => tracing::error!(
@@ -438,7 +438,7 @@ async fn import_trade_history(
     let mut tx = state.db.begin().await?;
     // A sync of the same member must not interleave its writes with these.
     members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
-    // Reconnected meanwhile: these trades come from the previous credentials, write nothing.
+    // A reconnect or refusal invalidates any trade history fetched before it.
     if !connection::still_owned(&mut tx, connection.id, connection.credentials_generation).await? {
         tracing::info!("IBKR: the connection changed during the trade history import; discarded");
         tx.rollback().await?;
