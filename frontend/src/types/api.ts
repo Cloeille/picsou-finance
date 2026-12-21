@@ -2549,6 +2549,7 @@ export interface TierAccount {
   name: string
   color: string
   valueEur: number
+  grossValueEur?: number
 }
 
 /** Only the four investment tiers appear; the cushion is measured in euros, not as a share. */

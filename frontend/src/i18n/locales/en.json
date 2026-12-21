@@ -613,7 +613,7 @@
       "others_other": "{{count}} other holdings"
     },
     "alerts": {
-      "SINGLE_ASSET_CONCENTRATION": "{{label}} is {{percent}} of your wealth — a single asset carries most of the risk.",
+      "SINGLE_ASSET_CONCENTRATION": "{{label}} accounts for {{percent}} of your positive balances.",
       "EMPTY_TIER": "Nothing at all in {{label}}: this tier is empty, not merely under target.",
       "CUSHION_OVERFUNDED": "{{value}} beyond your cushion target — money available to put elsewhere."
     },

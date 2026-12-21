@@ -107,6 +107,9 @@ pub struct TierAccount {
     pub color: String,
     #[serde(with = "crate::accounts::jdecimal")]
     pub value_eur: Decimal,
+    // A price shock applies to the whole asset, even when its equity is zero.
+    #[serde(with = "crate::accounts::jdecimal::option")]
+    pub gross_value_eur: Option<Decimal>,
 }
 
 #[serde_with::skip_serializing_none]
@@ -239,6 +242,7 @@ pub async fn pyramid(
                     name: account.name.clone(),
                     color: account.color.clone(),
                     value_eur: account_total,
+                    gross_value_eur: (!debt.is_zero()).then_some(account_total + debt),
                 });
             }
             continue;
@@ -278,7 +282,7 @@ pub async fn pyramid(
         }
         // Cash inside the envelope and unpriced lines stay with the account's own tier.
         let residual = account_total - lines_total;
-        if !residual.is_zero() {
+        if !residual.is_zero() || !debt.is_zero() {
             let slot = &mut per_tier[index(account_tier)];
             *slot = Some(slot.map_or(residual, |v| v + residual));
         }
@@ -296,6 +300,8 @@ pub async fn pyramid(
                 name: account.name.clone(),
                 color: account.color.clone(),
                 value_eur: value,
+                gross_value_eur: (i == index(account_tier) && !debt.is_zero())
+                    .then_some(value + debt),
             });
         }
     }

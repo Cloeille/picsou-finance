@@ -603,7 +603,7 @@
       "others_other": "{{count}} líneas más"
     },
     "alerts": {
-      "SINGLE_ASSET_CONCENTRATION": "{{label}} representa el {{percent}} de su patrimonio: un solo activo concentra el riesgo.",
+      "SINGLE_ASSET_CONCENTRATION": "{{label}} representa el {{percent}} del total de sus saldos positivos.",
       "EMPTY_TIER": "Nada en {{label}}: esta bolsa está vacía, no solo por debajo del objetivo.",
       "CUSHION_OVERFUNDED": "{{value}} por encima de su objetivo de colchón: dinero disponible para colocar."
     },

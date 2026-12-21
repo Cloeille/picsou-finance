@@ -603,7 +603,7 @@
       "others_other": "{{count}} weitere Positionen"
     },
     "alerts": {
-      "SINGLE_ASSET_CONCENTRATION": "{{label}} macht {{percent}} Ihres Vermögens aus — ein einzelner Wert trägt das meiste Risiko.",
+      "SINGLE_ASSET_CONCENTRATION": "{{label}} macht {{percent}} Ihrer positiven Salden aus.",
       "EMPTY_TIER": "Nichts in {{label}}: diese Stufe ist leer, nicht bloß unter dem Ziel.",
       "CUSHION_OVERFUNDED": "{{value}} über Ihrem Polsterziel — Geld, das anderswo arbeiten könnte."
     },

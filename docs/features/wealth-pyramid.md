@@ -80,7 +80,9 @@ accounts as above: a hidden property is left out, and so is a loan whose account
 Otherwise a hidden house's mortgage would be subtracted without the house.
 
 Each physical property or SCPI account carries its own equity. The member's share of each
-visible loan is deducted once from the member's share of the asset. The concentration alert
+visible loan is deducted once from the member's share of the asset. Financed properties
+also carry `grossValueEur` for scenarios that change prices while keeping debt fixed.
+The concentration alert
 ranks these net amounts alongside the other accounts. For example, a property worth 300,000
 with 270,000 outstanding and a 50,000 securities account give the securities account 62.5%.
 Negative equity reduces net wealth. Only positive balances, including positive daily cash,
@@ -150,7 +152,7 @@ which no edit to a target can silence:
 
 | Code | Fires when |
 |---|---|
-| `SINGLE_ASSET_CONCENTRATION` | one account is more than 40 % of total assets |
+| `SINGLE_ASSET_CONCENTRATION` | one account is more than 40 % of positive account balances |
 | `EMPTY_TIER` | an investment tier holds exactly zero — an absence, not a small gap |
 | `CUSHION_OVERFUNDED` | coverage above 1.20 **and** the excess is more than 1 % of total assets |
 

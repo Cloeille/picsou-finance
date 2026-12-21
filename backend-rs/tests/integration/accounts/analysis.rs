@@ -237,6 +237,7 @@ async fn property_concentration_compares_each_equity_with_the_other_assets() {
     assert_eq!(dec(&pyramid["totalAssetsEur"]), d("80000"));
     let property = tier(&pyramid, "REAL_ESTATE");
     assert_eq!(dec(&property["accounts"][0]["valueEur"]), d("30000"));
+    assert_eq!(dec(&property["accounts"][0]["grossValueEur"]), d("300000"));
     assert_eq!(dec(&property["valueEur"]), d("30000"));
     let alert = &pyramid["alerts"][0];
     assert_eq!(alert["code"], "SINGLE_ASSET_CONCENTRATION");
@@ -278,6 +279,7 @@ async fn scpi_equity_uses_the_loan_share_once_and_excludes_hidden_debt() {
     let pyramid = get_json(&client, "/api/analysis/pyramid").await;
     let property = tier(&pyramid, "REAL_ESTATE");
     assert_eq!(dec(&property["accounts"][0]["valueEur"]), d("4000"));
+    assert_eq!(dec(&property["accounts"][0]["grossValueEur"]), d("5000"));
     assert_eq!(dec(&pyramid["totalAssetsEur"]), d("4000"));
     assert!(pyramid["score"].get("loanToValue").is_none());
     sql(
