@@ -448,16 +448,14 @@ async fn import_trade_history(
             .map(|day| (day.date, day.cash))
             .collect();
         connection::record_cash_days(&mut tx.as_handle(), account.id, &cash_days).await?;
-        // Every day's cash is stored once a fetch from the opening brought some (a query without
-        // "Breakout by Day" brings none: asked again once it does).
-        // Asked again on purpose (a stored day proved the query breaks the cash out): done once,
-        // whatever came back, never asked again for nothing. Any other fetch from the opening
-        // (a first import, a reconnection) counts once it brought cash.
-        let cash_from_opening = covered.cash_from_opening
-            || ((!cash_days.is_empty() || covered.asked_again)
-                && covered
-                    .opened
-                    .is_some_and(|opened| history.fetched_from <= opened));
+        // Every day's cash is stored once a fetch from the opening brought some. One that brought
+        // none (a query without "Breakout by Day") marks nothing: the past is asked again once a
+        // later day of cash is stored (see fetch_trade_history), never in a loop.
+        let from_opening = covered
+            .opened
+            .is_some_and(|opened| history.fetched_from <= opened);
+        let cash_from_opening =
+            covered.cash_from_opening || (from_opening && !cash_days.is_empty());
         connection::mark_trades_fetched(
             &mut tx,
             account.id,
@@ -466,6 +464,19 @@ async fn import_trade_history(
                 cash_from_opening,
                 // Set once the days drawn before that cash are drawn again with it, below.
                 cash_drawn: covered.cash_drawn,
+                // Through the last day of cash stored too: a fetch ending earlier than it (another
+                // account's statement ends sooner) must not read that day as a later one.
+                cash_asked_through: if from_opening {
+                    Some(
+                        covered
+                            .last_cash_day
+                            .map_or(history.fetched_through, |day| {
+                                day.max(history.fetched_through)
+                            }),
+                    )
+                } else {
+                    covered.cash_asked_through
+                },
             },
         )
         .await?;
@@ -832,9 +843,10 @@ struct Covered {
     cash_from_opening: bool,
     /// Whether its days were drawn again with that cash.
     cash_drawn: bool,
-    /// Whether its history is asked from its opening again on purpose: imported before, with a
-    /// day of its cash stored (its query breaks the Cash Report out by day).
-    asked_again: bool,
+    /// The last day a fetch from its opening asked.
+    cash_asked_through: Option<NaiveDate>,
+    /// The last day of its cash stored before this fetch.
+    last_cash_day: Option<NaiveDate>,
 }
 
 /// What the trade-history fetch brought back.
@@ -856,8 +868,9 @@ struct TradeHistory {
 /// The trades of every account whose query carries the Trades section, through the day the
 /// positions describe (the statement's toDate), each account from a week before the day its own
 /// history was last fetched through (never before its opening, when exported), or from its
-/// opening before its first import, after a reconnection, or until its days are drawn with the
-/// day-by-day cash once (a history imported before the cash was stored). An account without
+/// opening before its first import, after a reconnection, or, for a history whose days were drawn
+/// before the day-by-day cash was stored, once a day of cash later than its last fetch from the
+/// opening (`cash_asked_through`) is stored, until such a fetch brings cash. An account without
 /// `dateOpened` and no progress yet is left out: a partial history would draw its past far too
 /// low, and drawn days are not drawn again. So is an account whose statement has no toDate: the
 /// trades could not be matched with the positions. Asked before any transaction opens, like the
@@ -889,42 +902,53 @@ async fn fetch_trade_history(
         };
         let external_id = format!("ibkr_{}", data.account_id);
         let mut conn = state.db.pool_handle();
-        type Found = (Option<Account>, Option<connection::TradeProgress>, bool);
+        type Found = (
+            Option<Account>,
+            Option<connection::TradeProgress>,
+            Option<NaiveDate>,
+        );
         let found: sqlx::Result<Found> = async {
             let account =
                 accounts::find_by_external_id_and_member(&mut conn, &external_id, member_id)
                     .await?;
-            let (progress, has_cash) = match &account {
+            let (progress, last_cash_day) = match &account {
                 Some(account) => (
                     connection::trade_progress(&mut conn, account.id).await?,
-                    connection::has_cash_days(&mut conn, account.id).await?,
+                    connection::last_cash_day(&mut conn, account.id).await?,
                 ),
-                None => (None, false),
+                None => (None, None),
             };
-            Ok((account, progress, has_cash))
+            Ok((account, progress, last_cash_day))
         }
         .await;
-        let (account, progress, has_cash) = match found {
+        let (account, progress, last_cash_day) = match found {
             // No live account: deleted by the user (not resurrected) or not written.
             Ok((None, _, _)) => continue,
-            Ok((Some(account), progress, has_cash)) => (account, progress, has_cash),
+            Ok((Some(account), progress, last_cash_day)) => (account, progress, last_cash_day),
             Err(e) => {
                 // Progress read wrong would skip history for good: try again next sync.
                 tracing::warn!("IBKR: trade history not fetched, positions still synced: {e}");
                 return None;
             }
         };
-        let asked_again = progress.is_some_and(|progress| !progress.cash_from_opening)
-            && has_cash
+        // A day of cash is stored, later than the last fetch from the opening: the query breaks
+        // the Cash Report out by day, and did not when that fetch ran (or none ran). A fetch that
+        // brought no cash stores none, so it is not asked again before a later day is stored.
+        let breaks_cash_out = |progress: &connection::TradeProgress| {
+            last_cash_day
+                .is_some_and(|day| progress.cash_asked_through.is_none_or(|asked| day > asked))
+        };
+        let asked_again = progress
+            .is_some_and(|progress| !progress.cash_from_opening && breaks_cash_out(&progress))
             && data.date_opened.is_some();
         let start = match (progress, data.date_opened) {
             // Imported before the day-by-day cash was stored: its cash starts at its first sync
             // after that. Asked once more from the opening, so the days already drawn get theirs,
-            // as soon as the query proves it breaks the cash out by day (a day is stored): a
-            // query without it would be asked from the opening for nothing.
+            // as soon as the query proves it breaks the cash out by day: a query without it would
+            // be asked from the opening for nothing.
             (Some(_), Some(opened)) if asked_again => opened,
             (Some(progress), opened) => {
-                if opened.is_none() && !progress.cash_from_opening && has_cash {
+                if opened.is_none() && !progress.cash_from_opening && breaks_cash_out(&progress) {
                     tracing::warn!(
                         "IBKR: account {} reports no dateOpened; its past cash cannot be asked \
                          again, enable it in the Flex Query's Account Information section",
@@ -961,7 +985,8 @@ async fn fetch_trade_history(
             opened: data.date_opened,
             cash_from_opening: progress.is_some_and(|progress| progress.cash_from_opening),
             cash_drawn: progress.is_some_and(|progress| progress.cash_drawn),
-            asked_again,
+            cash_asked_through: progress.and_then(|progress| progress.cash_asked_through),
+            last_cash_day,
         });
         statement_days.push(statement_day);
     }

@@ -104,6 +104,8 @@ pub struct TradeProgress {
     pub cash_from_opening: bool,
     /// Whether the days drawn before that cash was stored were drawn again with it.
     pub cash_drawn: bool,
+    /// The last day a fetch from the opening asked, None before any.
+    pub cash_asked_through: Option<NaiveDate>,
 }
 
 /// The account's trade-history progress, None before its first import.
@@ -111,18 +113,19 @@ pub async fn trade_progress<'e>(
     db: impl DbExec<'e>,
     account_id: i64,
 ) -> sqlx::Result<Option<TradeProgress>> {
-    let row: Option<(NaiveDate, bool, bool)> = db::query_as(
-        "SELECT fetched_through, cash_from_opening, cash_drawn FROM ibkr_trade_history \
-         WHERE account_id = $1",
+    let row: Option<(NaiveDate, bool, bool, Option<NaiveDate>)> = db::query_as(
+        "SELECT fetched_through, cash_from_opening, cash_drawn, cash_asked_through \
+         FROM ibkr_trade_history WHERE account_id = $1",
     )
     .bind(account_id)
     .fetch_optional(db)
     .await?;
     Ok(row.map(
-        |(fetched_through, cash_from_opening, cash_drawn)| TradeProgress {
+        |(fetched_through, cash_from_opening, cash_drawn, cash_asked_through)| TradeProgress {
             fetched_through,
             cash_from_opening,
             cash_drawn,
+            cash_asked_through,
         },
     ))
 }
@@ -135,14 +138,16 @@ pub async fn mark_trades_fetched<'e>(
 ) -> sqlx::Result<()> {
     db::query(
         "INSERT INTO ibkr_trade_history (account_id, fetched_through, cash_from_opening, \
-         cash_drawn) VALUES ($1, $2, $3, $4) ON CONFLICT (account_id) DO UPDATE SET \
-         fetched_through = EXCLUDED.fetched_through, \
-         cash_from_opening = EXCLUDED.cash_from_opening, cash_drawn = EXCLUDED.cash_drawn",
+         cash_drawn, cash_asked_through) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (account_id) \
+         DO UPDATE SET fetched_through = EXCLUDED.fetched_through, \
+         cash_from_opening = EXCLUDED.cash_from_opening, cash_drawn = EXCLUDED.cash_drawn, \
+         cash_asked_through = EXCLUDED.cash_asked_through",
     )
     .bind(account_id)
     .bind(progress.fetched_through)
     .bind(progress.cash_from_opening)
     .bind(progress.cash_drawn)
+    .bind(progress.cash_asked_through)
     .execute(db)
     .await?;
     Ok(())
@@ -225,14 +230,17 @@ pub async fn record_cash_days(
     Ok(())
 }
 
-/// Whether any day's cash of the account is stored: its query breaks the Cash Report out by day.
-pub async fn has_cash_days<'e>(db: impl DbExec<'e>, account_id: i64) -> sqlx::Result<bool> {
-    let found: Option<i64> =
-        db::query_scalar("SELECT account_id FROM ibkr_cash_history WHERE account_id = $1 LIMIT 1")
-            .bind(account_id)
-            .fetch_optional(db)
-            .await?;
-    Ok(found.is_some())
+/// The last day whose cash of the account is stored, None without any.
+pub async fn last_cash_day<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<Option<NaiveDate>> {
+    db::query_scalar(
+        "SELECT date FROM ibkr_cash_history WHERE account_id = $1 ORDER BY date DESC LIMIT 1",
+    )
+    .bind(account_id)
+    .fetch_optional(db)
+    .await
 }
 
 /// Every stored day's cash of an IBKR account, by date.

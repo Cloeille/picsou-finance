@@ -318,6 +318,7 @@ column	ibkr_connection	status	varchar
 column	ibkr_connection	token	varchar
 column	ibkr_connection	updated_at	timestamptz
 column	ibkr_trade_history	account_id	int8
+column	ibkr_trade_history	cash_asked_through	date
 column	ibkr_trade_history	cash_drawn	bool
 column	ibkr_trade_history	cash_from_opening	bool
 column	ibkr_trade_history	fetched_through	date

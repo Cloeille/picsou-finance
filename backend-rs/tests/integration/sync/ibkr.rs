@@ -2020,11 +2020,14 @@ async fn the_cash_of_each_day_counts_in_the_reconstructed_history() {
 impl Fixture {
     /// The progress a history imported before the day-by-day cash was stored carries.
     async fn forget_cash_from_opening(&self) {
-        picsou::db::query("UPDATE ibkr_trade_history SET cash_from_opening = $1, cash_drawn = $1")
-            .bind(false)
-            .execute(&self.app.state.db)
-            .await
-            .unwrap();
+        picsou::db::query(
+            "UPDATE ibkr_trade_history SET cash_from_opening = $1, cash_drawn = $1, \
+             cash_asked_through = NULL",
+        )
+        .bind(false)
+        .execute(&self.app.state.db)
+        .await
+        .unwrap();
     }
 
     async fn cash_drawn(&self) -> bool {
@@ -2067,6 +2070,14 @@ impl Fixture {
         .unwrap();
     }
 
+    /// Moves to the next day, signed in again.
+    async fn next_day(&mut self) {
+        self.app
+            .clock
+            .advance(std::time::Duration::from_secs(24 * 3600));
+        self.admin = self.app.login_admin().await;
+    }
+
     /// Syncs again with the positions of `positions_day` and the history `trades`.
     async fn sync_again(&self, positions_day: &str, trades: &str) {
         self.server.reset().await;
@@ -2089,7 +2100,7 @@ fn statement_with_trades_on(positions: &str, day: &str) -> String {
 }
 
 /// TRADES with the Cash Report broken out by day: 50 EUR at the end of Wednesday 2025-03-05 and
-/// of Thursday 2025-03-06, 60 EUR on Friday 2025-03-07.
+/// of Thursday 2025-03-06, 60 EUR on Friday 2025-03-07, and the last days the history reaches.
 fn trades_with_daily_cash() -> String {
     let day = |date: &str, cash: &str| {
         format!(
@@ -2100,10 +2111,13 @@ fn trades_with_daily_cash() -> String {
     TRADES.replace(
         "<Trades>",
         &format!(
-            "<CashReport>{}{}{}</CashReport><Trades>",
+            "<CashReport>{}{}{}{}{}{}</CashReport><Trades>",
             day("20250305", "50"),
             day("20250306", "50"),
-            day("20250307", "60")
+            day("20250307", "60"),
+            day("20260113", "60"),
+            day("20260114", "60"),
+            day("20260115", "60")
         ),
     )
 }
@@ -2230,7 +2244,7 @@ async fn a_reconnection_before_the_cash_is_drawn_still_draws_it() {
 
 #[tokio::test]
 async fn a_query_without_daily_cash_is_not_asked_from_the_opening_until_it_has_some() {
-    let f = Fixture::new().await;
+    let mut f = Fixture::new().await;
     // A first import whose query does not break the cash out by day: nothing proves the past
     // has its cash yet.
     let id = synced_without_cash(&f).await;
@@ -2244,10 +2258,11 @@ async fn a_query_without_daily_cash_is_not_asked_from_the_opening_until_it_has_s
             Some("20260107".to_owned())
         );
     }
-    // "Breakout by Day" enabled: the last week stores days, then the past is asked once and
-    // drawn with its cash.
-    for expected in ["20260107", "20241201", "20260107"] {
-        f.sync_again("20260114", &trades_with_daily_cash()).await;
+    // "Breakout by Day" enabled: the next day's sync stores a day later than the first
+    // import asked, then the past is asked once and drawn with its cash.
+    f.next_day().await;
+    for expected in ["20260107", "20241201", "20260108"] {
+        f.sync_again("20260115", &trades_with_daily_cash()).await;
         assert_eq!(
             f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
             Some(expected.to_owned())
@@ -2305,13 +2320,62 @@ async fn years_of_cash_days_are_stored_once_each() {
 }
 
 #[tokio::test]
-async fn a_query_that_loses_its_daily_cash_is_asked_from_the_opening_only_once() {
+async fn an_opening_fetch_without_cash_marks_nothing_and_a_later_one_draws_it() {
+    let mut f = Fixture::new().await;
+    let id = imported_before_the_cash(&f).await;
+    // Asked from the opening, but the answer brings no cash: nothing is drawn or marked.
+    f.sync_again("20260114", TRADES).await;
+    assert_eq!(
+        f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
+        Some("20241201".to_owned())
+    );
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("680")));
+    assert!(!f.cash_drawn().await);
+
+    // A later day of cash is stored: the past is asked again and drawn with it.
+    f.next_day().await;
+    for expected in ["20260107", "20241201"] {
+        f.sync_again("20260115", &trades_with_daily_cash()).await;
+        assert_eq!(
+            f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
+            Some(expected.to_owned())
+        );
+    }
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("730")));
+    assert!(f.cash_drawn().await);
+}
+
+#[tokio::test]
+async fn a_query_that_loses_its_daily_cash_is_not_asked_from_the_opening_again_and_again() {
+    let mut f = Fixture::new().await;
+    imported_before_the_cash(&f).await;
+    // "Breakout by Day" turned off again: asked from the opening once, then from a week before,
+    // whether the same statement day is synced again or a later one.
+    for (positions_day, expected) in [
+        ("20260114", "20241201"),
+        ("20260114", "20260107"),
+        ("20260115", "20260107"),
+    ] {
+        if positions_day == "20260115" {
+            f.next_day().await;
+        }
+        f.sync_again(positions_day, TRADES).await;
+        assert_eq!(
+            f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
+            Some(expected.to_owned()),
+            "positions of {positions_day}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_opening_fetch_ending_before_the_last_day_of_cash_is_not_asked_again() {
     let f = Fixture::new().await;
     imported_before_the_cash(&f).await;
-    // "Breakout by Day" turned off again: the stored days still say it was on. Asked once, then
-    // from a week before as usual, though the answer brought no cash.
-    for expected in ["20241201", "20260107"] {
-        f.sync_again("20260114", TRADES).await;
+    // Positions of the day before the last day of cash stored, and no cash in the answer: asked
+    // from the opening once, then not again for that same stored day.
+    for expected in ["20241201", "20260106"] {
+        f.sync_again("20260113", TRADES).await;
         assert_eq!(
             f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
             Some(expected.to_owned())
