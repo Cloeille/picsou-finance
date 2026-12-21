@@ -13,6 +13,7 @@ use regex::Regex;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use zeroize::Zeroizing;
 
 use super::history::{self, PreparedTransaction};
 use crate::AppState;
@@ -422,18 +423,43 @@ enum Relogin {
 }
 
 /// A damaged value (malformed, blank login or password) is refused, never replayed as empty.
-fn parse_credentials(plain: &str) -> Option<(String, String)> {
-    let node: Value = serde_json::from_str(plain).ok()?;
-    let text = |key: &str| node.get(key).and_then(Value::as_str).map(str::to_owned);
-    let (login, password) = (text("login")?, text("password")?);
+fn parse_credentials(plain: &str) -> Option<(Zeroizing<String>, Zeroizing<String>)> {
+    #[derive(Deserialize)]
+    struct Stored {
+        login: String,
+        password: String,
+    }
+    let Stored { login, password } = serde_json::from_str(plain).ok()?;
+    let (login, password) = (Zeroizing::new(login), Zeroizing::new(password));
     (!login.trim().is_empty() && !password.trim().is_empty()).then_some((login, password))
+}
+
+/// The body of `POST /remote/relogin`. It borrows the zeroized credentials rather than copying
+/// them into a JSON value; the bytes the HTTP client serializes are the one copy left unzeroized.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReloginRequest<'a> {
+    profile_key: String,
+    login: &'a str,
+    password: &'a str,
+}
+
+/// A relogin that could not finish for a reason that may pass (budget spent, sidecar busy or
+/// down, slow page): the session stays active and the next run tries the stored login again.
+fn relogin_unavailable() -> SyncError {
+    error(
+        SidecarErrorCode::UpstreamUnavailable,
+        "American Express could not be reconnected automatically. Please try again later.",
+    )
 }
 
 /// The session expired mid-sync: with a stored login the sidecar types it into the member's
 /// Firefox profile (a trusted device, so no code), then the accounts are read once more with the
-/// session it returns. Without a stored login, or when AMEX asks for a code or the sidecar cannot
-/// finish, the run ends as `expired` (SESSION_EXPIRED) and the credentials stay; a login AMEX
-/// refuses, or one that no longer decrypts, is wiped.
+/// session it returns. Without a usable stored login, or when AMEX asks for a code or refuses the
+/// login, the run ends as `expired` (SESSION_EXPIRED); a refused login, or one that no longer
+/// decrypts, is wiped. A relogin that cannot finish for a reason that may pass (budget spent,
+/// sidecar busy or down, no outcome in time) ends UPSTREAM_UNAVAILABLE and keeps the session
+/// active, so the next run retries it.
 async fn relogin_and_fetch(
     state: &AppState,
     job: &SyncJob,
@@ -451,17 +477,15 @@ async fn relogin_and_fetch(
     let Some(encrypted) = running_credentials(state, job).await? else {
         return Err(expired.into());
     };
-    let decrypted = state.crypto.decrypt(&encrypted);
-    let Some((login, password)) = decrypted.as_deref().ok().and_then(parse_credentials) else {
+    // Only the type is kept: neither the stored value nor what it decrypted to belongs in a log.
+    let (credentials, unreadable) = match state.crypto.decrypt(&encrypted).map(Zeroizing::new) {
+        Ok(plain) => (parse_credentials(&plain), "IllegalArgumentException"),
+        Err(_) => (None, "CryptoException"),
+    };
+    let Some((login, password)) = credentials else {
         drop(start_guard);
-        // Only the type: neither the stored value nor what it decrypted to belongs in a log.
-        let kind = if decrypted.is_err() {
-            "CryptoException"
-        } else {
-            "IllegalArgumentException"
-        };
         tracing::warn!(
-            "Amex stored credentials are unreadable and were cleared (member={}; type={kind})",
+            "Amex stored credentials are unreadable and were cleared (member={}; type={unreadable})",
             job.member_id
         );
         clear_stored_credentials(state, job.session_id, job.member_id, &encrypted).await?;
@@ -472,12 +496,16 @@ async fn relogin_and_fetch(
         .try_consume(&policies::AMEX_RELOGIN, &job.member_id.to_string())
     {
         tracing::warn!("Amex relogin throttled (member={})", job.member_id);
-        return Err(expired.into());
+        return Err(relogin_unavailable().into());
     }
     let started: Result<BridgeWebviewStart, SyncError> = client(state)
         .post(
             "/remote/relogin",
-            &json!({ "profileKey": profile_key(job.member_id), "login": login, "password": password }),
+            &ReloginRequest {
+                profile_key: profile_key(job.member_id),
+                login: &login,
+                password: &password,
+            },
             WEBVIEW_TIMEOUT,
             "Could not start the American Express automatic reconnection",
             None,
@@ -497,7 +525,7 @@ async fn relogin_and_fetch(
         }
     };
     let Some(process_id) = process_id else {
-        return Err(expired.into());
+        return Err(relogin_unavailable().into());
     };
     match await_relogin(state, &process_id).await {
         Relogin::Done(new_state) => {
@@ -516,59 +544,75 @@ async fn relogin_and_fetch(
             clear_stored_credentials(state, job.session_id, job.member_id, &encrypted).await?;
             Err(expired.into())
         }
+        Relogin::Failed(Some(SidecarErrorCode::SessionExpired)) => {
+            tracing::warn!(
+                "Amex asked for a code on the automatic relogin (member={})",
+                job.member_id
+            );
+            Err(expired.into())
+        }
         Relogin::Failed(code) => {
             tracing::warn!(
                 "Amex relogin did not finish (member={}; code={})",
                 job.member_id,
                 code.map_or("none", SidecarErrorCode::as_str)
             );
-            Err(expired.into())
+            Err(relogin_unavailable().into())
         }
         Relogin::Pending | Relogin::Lost => {
             tracing::warn!("Amex relogin did not finish (member={})", job.member_id);
-            Err(expired.into())
+            Err(relogin_unavailable().into())
         }
     }
 }
 
 /// Polls the relogin attempt every few seconds until it ends or the wait is spent. Each status
-/// read gets only the time left, so the sync never stays RUNNING past RELOGIN_TIMEOUT. A spent wait
-/// cancels the attempt in the background, so its browser does not linger and the cancel does not
-/// extend the wait either.
+/// read gets only the time left on the injected clock, so the sync never stays RUNNING past
+/// RELOGIN_TIMEOUT. An attempt the run gives up on (wait spent, status unusable) is cancelled in
+/// the background, so its browser does not linger and the cancel does not extend the wait either.
 async fn await_relogin(state: &AppState, process_id: &str) -> Relogin {
-    let deadline = tokio::time::Instant::now() + RELOGIN_TIMEOUT;
-    loop {
-        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        match relogin_status(state, process_id, left.min(WEBVIEW_TIMEOUT)).await {
+    let deadline = state.clock.now() + RELOGIN_TIMEOUT;
+    let left = || {
+        (deadline - state.clock.now())
+            .to_std()
+            .unwrap_or(Duration::ZERO)
+    };
+    let ended = loop {
+        match relogin_status(state, process_id, left().min(WEBVIEW_TIMEOUT)).await {
             Relogin::Pending => {}
-            ended => return ended,
+            ended => break ended,
         }
-        if tokio::time::Instant::now() + RELOGIN_POLL > deadline {
-            let (state, process_id) = (state.clone(), process_id.to_owned());
-            tokio::spawn(async move { cancel_bridge_webview(&state, &process_id).await });
-            return Relogin::Pending;
+        if left() <= RELOGIN_POLL {
+            break Relogin::Pending;
         }
         tokio::time::sleep(RELOGIN_POLL).await;
+    };
+    if matches!(ended, Relogin::Pending | Relogin::Lost) {
+        let (state, process_id) = (state.clone(), process_id.to_owned());
+        tokio::spawn(async move { cancel_bridge_webview(&state, &process_id).await });
     }
+    ended
 }
 
+/// A status read that timed out or found the sidecar unreachable is retried. Any other answer
+/// that is not a status (refused key, 404, 5xx, unreadable body) ends the wait: retrying it would
+/// only hold the single AMEX worker for the whole relogin timeout.
 async fn relogin_status(state: &AppState, process_id: &str, timeout: Duration) -> Relogin {
     let http = SidecarHttp::new(state, BANK.service_name(), BANK.label());
     let path = format!("/remote/status/{process_id}");
-    let Ok(raw) = http
+    let raw = match http
         .send::<()>(http::Method::GET, &path, None, timeout)
         .await
-    else {
-        return Relogin::Pending;
+    {
+        Ok(raw) => raw,
+        Err(CallError::Timeout | CallError::Unreachable) => return Relogin::Pending,
+        Err(_) => return Relogin::Lost,
     };
-    if raw.status == http::StatusCode::GONE || raw.status == http::StatusCode::NOT_FOUND {
+    if !raw.is_success() {
         return Relogin::Lost;
     }
-    if !raw.is_success() {
-        return Relogin::Pending;
-    }
     let Ok(bridge) = raw.json::<BridgeWebviewStatus>() else {
-        return Relogin::Pending;
+        return Relogin::Lost;
     };
     match bridge.status.as_deref() {
         Some("WAITING_LOGIN" | "FETCHING") => Relogin::Pending,
@@ -650,9 +694,16 @@ pub async fn enable_auto_reconnect(
     password: &str,
 ) -> AppResult<SessionStatusResponse> {
     require_auto_reconnect(state)?;
-    let encrypted = state
-        .crypto
-        .encrypt(&json!({ "login": login, "password": password }).to_string())?;
+    #[derive(Serialize)]
+    struct Stored<'a> {
+        login: &'a str,
+        password: &'a str,
+    }
+    let plain = Zeroizing::new(
+        serde_json::to_string(&Stored { login, password })
+            .map_err(|e| AppError::Internal(e.to_string()))?,
+    );
+    let encrypted = state.crypto.encrypt(&plain)?;
     set_stored_credentials(state, member_id, Some(encrypted), true).await
 }
 

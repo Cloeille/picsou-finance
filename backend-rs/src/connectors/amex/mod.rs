@@ -29,6 +29,7 @@ use crate::http::client_ip::{ClientIp, RequestOrigin};
 use crate::http::json::{Errors, Json, Validate};
 use crate::http::rate_limit::policies;
 use crate::routes::Routes;
+use zeroize::Zeroizing;
 
 pub fn register(routes: &mut Routes) {
     routes
@@ -48,7 +49,7 @@ const AUTH_RATE_LIMITED: &str =
     "Too many American Express authentication attempts. Please wait before retrying.";
 const SYNC_RATE_LIMITED: &str =
     "Too many American Express synchronization requests. Please wait before retrying.";
-const RELOGIN_RATE_LIMITED: &str =
+const AUTO_RECONNECT_RATE_LIMITED: &str =
     "Too many American Express automatic reconnection changes. Please wait before retrying.";
 const HISTORY_RATE_LIMITED: &str =
     "Too many American Express history recovery requests. Please wait before retrying.";
@@ -189,9 +190,14 @@ async fn enable_auto_reconnect(
     ip: ClientIp,
     Json(req): Json<AutoReconnectRequest>,
 ) -> AppResult<AxumJson<SessionStatusResponse>> {
-    consume(&state, &policies::AMEX_RELOGIN, &ip, RELOGIN_RATE_LIMITED)?;
-    let login = req.login.unwrap_or_default();
-    let password = req.password.unwrap_or_default();
+    consume(
+        &state,
+        &policies::AMEX_AUTO_RECONNECT,
+        &ip,
+        AUTO_RECONNECT_RATE_LIMITED,
+    )?;
+    let login = Zeroizing::new(req.login.unwrap_or_default());
+    let password = Zeroizing::new(req.password.unwrap_or_default());
     Ok(AxumJson(
         sync::enable_auto_reconnect(&state, auth.member_id, &login, &password).await?,
     ))
