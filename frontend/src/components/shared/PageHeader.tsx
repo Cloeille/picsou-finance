@@ -14,6 +14,11 @@ interface PageHeaderProps {
  * A page's title, its actions and, on a detail page, its way back. Pages used to carry today's
  * date above their title by default: the same line at the head of every screen, details
  * included, that said nothing about the page.
+ *
+ * Its bottom margin is the one gap between the title and the page, the same on every page, so
+ * the first card starts level with the menu's first item. Stack it with `space-y-*`, never a flex
+ * `gap-*`: a gap adds to the margin (48 px under the title on Budget, 40 on Family, against 24
+ * on Home), while `space-y` gives way to it.
  */
 export function PageHeader({ surtitle, title, actions, back }: PageHeaderProps) {
   const titleBlock = (

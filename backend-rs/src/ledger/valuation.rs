@@ -388,6 +388,8 @@ fn value_holdings(
     let mut any_priced = false;
     let mut any_stale = false;
     let mut any_cost_basis_unknown = false;
+    // How far the quotes have moved the held lines the provider valued, from that value.
+    let mut quoted_move = Decimal::ZERO;
     let insurer = providers::is_insurer_contract(account);
 
     for h in holdings {
@@ -422,6 +424,16 @@ fn value_holdings(
                 any_stale = true;
             }
             live += h.quantity * q.price;
+            // A line of quantity 0 the provider still values is held all the same (plan syncs
+            // keep one only while it has a value): no quote moves it. Nor one the provider
+            // values at nothing (a suspended share): a quote would add what the bank says it
+            // is not worth.
+            if let Some(v) = h.provider_value_eur
+                && !h.quantity.is_zero()
+                && !v.is_zero()
+            {
+                quoted_move += h.quantity * q.price - v;
+            }
         } else if has_lookup_key && let Some(v) = usable_provider_value {
             // Unpriceable at any age, or its quote overruled by the provider (another listing's
             // price, #683), but the connector reported the line's own EUR value: the lookup
@@ -479,8 +491,12 @@ fn value_holdings(
         };
     }
 
-    // A provider's authoritative EUR total beats a partial one (cash plus whatever resolved);
-    // the cost side then covers every position too.
+    // A provider's authoritative EUR total beats a partial one (cash plus whatever resolved),
+    // moved by the quotes of the lines it valued: with no quote, it is the total to the cent
+    // (rounding gap and a typed statement included); with some, it follows the market between
+    // syncs instead of freezing at the last one. A manual account's imported line values are not
+    // refreshed with the position, so its total stays. A fully quoted account follows its quotes.
+    // The cost side then covers every position too.
     if !all_priced && providers::is_provider_valued(account) {
         if account.cash_balance.is_none() && all_provider_valued && !any_cost_basis_unknown {
             // The total folds in an idle cash pocket; with every line provider-valued, the
@@ -490,7 +506,11 @@ fn value_holdings(
                 invested_over_all += cash_pocket;
             }
         }
-        live = account.current_balance;
+        live = if account.is_manual {
+            account.current_balance
+        } else {
+            account.current_balance + quoted_move
+        };
         invested = invested_over_all;
         any_priced = true;
     }

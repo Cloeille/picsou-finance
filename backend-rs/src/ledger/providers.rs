@@ -23,8 +23,29 @@ pub const BANQUE_POPULAIRE: &str = "Banque Populaire";
 pub const BANQUE_POPULAIRE_ID_PREFIX: &str = "bp_";
 pub const PREMIERE_BRIQUE: &str = "La Première Brique";
 
+/// The affirmative allow-list of sidecar banks that get a per-job history sweep, as
+/// `external_account_id` prefixes. Source identity is the prefix (or the requisition id for
+/// Enable Banking), never the display `provider` label: `bnp_` covers both BNP Paribas and
+/// Hello bank! (one platform, two labels), and a label can be user-edited. Only feeds
+/// proven complete over their window (a feed that silently drops rows would offset every earlier
+/// day, and `ON CONFLICT DO NOTHING` would keep the wrong days). Each entry names the doc line
+/// that proves it. Trade Republic (`tr_`) is deliberately absent: trade-republic.md:159 calls
+/// its ledger "deliberately partial (TRANSFER_IN/OUT excluded)".
+pub const COMPLETE_LEDGER_PREFIXES: &[&str] = &[
+    // bourso-bank.md:34,59-60 — 90 days per account from its own /mouvements page; aggregated third-party accounts are excluded entirely
+    "bourso_",
+];
+
+/// The affirmative allow-list of non-sidecar providers covered by the member-wide sweep
+/// (Enable Banking accounts are covered by their requisition id instead). Only feeds proven
+/// complete over their window: revolut-sidecar.md:96 — the bounded 90-day window is fetched for
+/// every real pocket, and non-EUR pockets import no transactions at all, so their ledger is
+/// empty and nothing is drawn for them.
+pub const COMPLETE_LEDGER_PROVIDERS: &[&str] = &["Revolut"];
+
 /// Providers that report an authoritative EUR valuation of every holding: a partial market total
-/// would understate them, so their own total wins when a line cannot be priced.
+/// would understate them, so their own total wins when a line cannot be priced, moved by the
+/// quotes of the lines they valued (`value_holdings`).
 pub const PROVIDER_VALUED: &[&str] = &[
     BOURSE_DIRECT,
     AMUNDI,

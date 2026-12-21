@@ -4,6 +4,7 @@ import { Dialog } from '@astryxdesign/core/Dialog'
 import { Text } from '@astryxdesign/core/Text'
 import { DialogForm } from '@/components/shared/DialogForm'
 import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { editableAmount, localeFromLanguage, parseAmount } from '@/lib/utils'
 import { formatApiError } from '@/lib/errors'
 import { totalFromAvg, avgFromTotal } from '@/features/accounts/cost-basis'
@@ -128,7 +129,7 @@ function HoldingForm({ holding, onOpenChange, onSubmit, isLoading, quantityReadO
       submitting={isLoading}
       error={error}
     >
-      <NumericField
+      <PrivateAmountField
         label={t('holdings.quantity')}
         value={quantity}
         onChange={onQuantityChange}
@@ -147,7 +148,7 @@ function HoldingForm({ holding, onOpenChange, onSubmit, isLoading, quantityReadO
             isOptional
             status={costError ? { type: 'error', message: costError } : undefined}
           />
-          <NumericField
+          <PrivateAmountField
             label={t('holdings.totalInvested')}
             value={totalInvested}
             onChange={onTotalChange}

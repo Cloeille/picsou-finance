@@ -172,7 +172,7 @@ ledger.
 | Explicit interest-only entry | `INTEREST` | uncategorised | counts as income by sign, however it was recorded |
 | Write-off | `WRITE_OFF` | none | net worth only |
 
-`CategoryKind.TRANSFER` is already excluded from cashflow. An **uncategorised** `DEPOSIT`
+`CategoryKind.TRANSFER` is already excluded from cashflow. An **uncategorised** credit
 counts as income by its sign, which is why an explicit interest payment is deliberately left
 uncategorised: interest is real income, not a transfer.
 
@@ -190,8 +190,10 @@ one rule:
 - **no linked account** → the request is refused, because a repayment would otherwise
   reduce net worth with no cash counterpart.
 
-An interest repayment is a `DEPOSIT` left uncategorised: a positive amount counts as
-income in the cashflow, which is correct — interest is real income, not a transfer.
+An interest repayment is an `INTEREST` row left uncategorised: a positive amount counts as
+income in the cashflow, which is correct — interest is real income, not a transfer — and
+transfer pairing, which only retypes untyped, `DEPOSIT` and `WITHDRAWAL` rows, never turns
+it into one (#1309).
 That holds however the row was recorded: a transaction assigned as `INTEREST` keeps
 the same treatment as a typed one, so both entry paths report the same income.
 

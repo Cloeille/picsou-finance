@@ -136,8 +136,8 @@ impl Fixture {
         update_transaction(
             &mut conn.as_handle(),
             self.ctx(),
-            account_id,
-            tx_id,
+            &KnowledgeBase::default(),
+            (account_id, tx_id),
             self.member,
             req,
             never_called,
@@ -611,8 +611,8 @@ async fn every_write_refuses_another_members_account() {
     let updated = update_transaction(
         &mut conn.as_handle(),
         f.ctx(),
-        account.id,
-        tx,
+        &KnowledgeBase::default(),
+        (account.id, tx),
         other,
         &req,
         never_called,

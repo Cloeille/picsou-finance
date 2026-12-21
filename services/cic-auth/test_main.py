@@ -8,6 +8,7 @@ login form, mobile confirmation or SMS code, remembered-device cookie,
 import json
 import os
 import re
+import time
 import unittest
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
@@ -40,6 +41,17 @@ DEVICE_COOKIE = "%5Fwirt%5Fsosd%5FSOSD%5FOTPAUTH%5Fsaguid"
 TRANSACTION_ID = "0123456789abcdef0123456789abcdef0123456789abcdef0"
 
 
+LOCKED = "Votre accès est bloqué suite à de trop nombreuses tentatives."
+
+
+def banner(kind: str, text: str) -> str:
+    return f'<div class="blocmsg {kind}"><p>{text}</p></div>'
+
+
+def login_page_with(content: str) -> str:
+    return LOGIN_PAGE.replace("<body>", f"<body>{content}")
+
+
 class FakeBank:
     def __init__(self, *, second_factor="mobile", states=("PENDING", "VALIDATED"), authority_notice=False):
         self.second_factor = second_factor
@@ -50,6 +62,10 @@ class FakeBank:
         self.cancelled = False
         self.accounts_page = ACCOUNTS_PAGE
         self.hosts: set[str] = set()
+        # How the site answers a refused login, in place of its wrong-password page.
+        self.refused_login: httpx.Response | None = None
+        # A notice the login page always shows.
+        self.login_notice = ""
 
     def redirect(self, location: str, *cookies: str) -> httpx.Response:
         headers = [("location", location)] + [("set-cookie", cookie) for cookie in cookies]
@@ -68,10 +84,14 @@ class FakeBank:
         logged = "IdSes=live" in cookies
 
         if path == main.LOGIN_PATH and request.method == "GET":
-            return httpx.Response(200, text=LOGIN_PAGE)
+            if request.url.params.get("e") == "locked":
+                return httpx.Response(200, text=login_page_with(banner("err", LOCKED)))
+            return httpx.Response(200, text=login_page_with(self.login_notice))
         if path == main.LOGIN_PATH:
             fields = parse_qs(request.content.decode(), keep_blank_values=True)
             if fields.get("_cm_pwd") != ["secret"]:
+                if self.refused_login is not None:
+                    return self.refused_login
                 return httpx.Response(200, text=LOGIN_PAGE_WRONG_PASSWORD)
             # The device is remembered by the trust cookie and the device id together.
             trusted = "auth_client_state=trusted-device" in cookies and f"{DEVICE_COOKIE}=device-1" in cookies
@@ -142,8 +162,8 @@ class FlowTest(unittest.TestCase):
     def client_factory(self, site):
         return httpx.AsyncClient(base_url=site.base_url, transport=httpx.MockTransport(self.bank), follow_redirects=False)
 
-    def initiate(self, password="secret", session=None):
-        body = {"login": "12345678", "password": password}
+    def initiate(self, password="secret", session=None, login="12345678"):
+        body = {"login": login, "password": password}
         if session is not None:
             body["sessionState"] = session
         return self.client.post("/initiate", json=body, headers=HEADERS)
@@ -610,6 +630,186 @@ class FlowTest(unittest.TestCase):
 
         self.assertEqual((response.status_code, response.json()), (401, {"detail": "INVALID_CREDENTIALS"}))
 
+    def test_each_refused_login_reads_as_what_the_bank_said(self):
+        back_to_login = self.bank.redirect
+        cases = [
+            (
+                "locked access banner",
+                httpx.Response(200, text=login_page_with(banner("err", LOCKED))),
+                (401, "INVALID_CREDENTIALS"),
+            ),
+            (
+                "standing notice above the wrong-password banner",
+                httpx.Response(
+                    200,
+                    text=login_page_with(
+                        banner("alerte", "Attention aux tentatives de fraude.")
+                        + banner("err", "Votre identifiant ou mot de passe est incorrect.")
+                    ),
+                ),
+                (401, "INVALID_CREDENTIALS"),
+            ),
+            (
+                "banner the connector does not know",
+                httpx.Response(
+                    200,
+                    text=login_page_with(banner("alerte", "Pour des raisons de sécurité, contactez votre conseiller.")),
+                ),
+                (401, "ACTION_REQUIRED"),
+            ),
+            (
+                "wrong password said outside an error banner",
+                httpx.Response(
+                    200, text=login_page_with("<p>Votre code d'accès est inconnu ou votre mot de passe est faux.</p>")
+                ),
+                (401, "INVALID_CREDENTIALS"),
+            ),
+            (
+                "wrong password said after an apostrophe in an unquoted attribute",
+                httpx.Response(
+                    200,
+                    text=login_page_with(
+                        "<img alt=l'aide><p>Votre code d'accès est inconnu ou votre mot de passe est faux.</p>"
+                    ),
+                ),
+                (401, "INVALID_CREDENTIALS"),
+            ),
+            (
+                "a card said blocked outside an error banner",
+                httpx.Response(200, text=login_page_with("<p>Une carte bloquée ? Faites opposition.</p>")),
+                (401, "ACTION_REQUIRED"),
+            ),
+            ("login form shown again without a reason", httpx.Response(200, text=LOGIN_PAGE), (401, "ACTION_REQUIRED")),
+            ("sent back to the login form without a reason", back_to_login(main.LOGIN_PATH), (401, "INVALID_CREDENTIALS")),
+            (
+                "sent back to the login form of a locked access",
+                back_to_login(f"{main.LOGIN_PATH}?e=locked"),
+                (401, "INVALID_CREDENTIALS"),
+            ),
+            (
+                "a page that is not the login form",
+                httpx.Response(200, text="<html><body><p>Maintenance</p></body></html>"),
+                (502, "UPSTREAM_FORMAT_CHANGED"),
+            ),
+        ]
+        for case, answer, expected in cases:
+            with self.subTest(case=case):
+                self.bank.refused_login = answer
+
+                response = self.initiate(password="wrong")
+
+                self.assertEqual((response.status_code, response.json()["detail"]), expected)
+
+    def test_a_standing_notice_on_the_login_page_is_not_the_refusal(self):
+        notice = banner("alerte", "Votre accès sera bloqué après trois essais : restez vigilant.")
+        self.bank.login_notice = notice
+        cases = [
+            (
+                "wrong password said outside a banner",
+                httpx.Response(
+                    200,
+                    text=login_page_with(
+                        notice + "<p>Votre code d'accès est inconnu ou votre mot de passe est faux.</p>"
+                    ),
+                ),
+                "INVALID_CREDENTIALS",
+            ),
+            (
+                "a refusal the connector does not know",
+                httpx.Response(
+                    200,
+                    text=login_page_with(notice + banner("alerte", "Acceptez les nouvelles conditions sur notre site.")),
+                ),
+                "ACTION_REQUIRED",
+            ),
+            ("login form shown again", httpx.Response(200, text=login_page_with(notice)), "ACTION_REQUIRED"),
+            ("sent back to the login form", self.bank.redirect(main.LOGIN_PATH), "INVALID_CREDENTIALS"),
+        ]
+        for case, answer, expected in cases:
+            with self.subTest(case=case):
+                self.bank.refused_login = answer
+
+                response = self.initiate(password="wrong")
+
+                self.assertEqual((response.status_code, response.json()["detail"]), (401, expected))
+
+        # A lock the login page already shows, a remembered device naming the
+        # customer, is still why, here on a page without the login form.
+        locked = banner("err", LOCKED)
+        self.bank.login_notice = locked
+        self.bank.refused_login = httpx.Response(200, text=f"<html><body>{locked}</body></html>")
+        response = self.initiate(password="wrong")
+        self.assertEqual((response.status_code, response.json()["detail"]), (401, "INVALID_CREDENTIALS"))
+
+        # A wrong-password message the login page carries hidden, shown once the
+        # login is refused.
+        self.bank.login_notice = '<p style="display:none">Votre identifiant ou mot de passe est incorrect.</p>'
+        self.bank.refused_login = httpx.Response(
+            200, text=login_page_with("<p>Votre identifiant ou mot de passe est incorrect.</p>")
+        )
+        response = self.initiate(password="wrong")
+        self.assertEqual((response.status_code, response.json()["detail"]), (401, "INVALID_CREDENTIALS"))
+
+    def test_the_bank_message_reaches_the_log_with_its_personal_details_masked(self):
+        refusals = [
+            ("12345678", banner("alerte", "L'accès 87654321 est suspendu. Écrivez à jean.dupont@example.org.")),
+            ("12345678", '<p class="ei_msg">Identifiant 87654321 inconnu, écrivez à jean.dupont@example.org.</p>'),
+            # The login, typed with stray spaces, and the password echoed in the
+            # text; a value holding a ">"; a script that never closes.
+            (
+                " Jean  Dupont",
+                '<p>Identifiant jean dupont inconnu.</p><p>Mot de passe secret-pass refusé.</p>'
+                '<input data-r="a>b" value="HIDDEN-VALUE"><script>var m = "HIDDEN-SCRIPT";',
+            ),
+        ]
+        with self.assertLogs(euro_client.log, level="WARNING") as logs:
+            for login, content in refusals:
+                self.bank.refused_login = httpx.Response(200, text=login_page_with(content))
+                self.initiate(password="Secret-Pass", login=login)
+            # A password too short to mask without showing where it is.
+            self.bank.refused_login = httpx.Response(200, text=login_page_with("<p>Contactez votre conseiller.</p>"))
+            self.initiate(password="co")
+
+        text = "\n".join(logs.output)
+        self.assertIn("L'accès ######## est suspendu. Écrivez à [e-mail]", text)
+        self.assertIn(
+            "login refused (ACTION_REQUIRED) without an error banner (the login form came back); new text: "
+            "Identifiant ######## inconnu, écrivez à [e-mail]",
+            text,
+        )
+        self.assertIn("new text: Identifiant [login] inconnu. | Mot de passe [password] refusé.", text)
+        self.assertIn("new text: [withheld]", text)
+        for personal in ("87654321", "12345678", "dupont", "secret-pass", "hidden-value", "hidden-script", "ntactez"):
+            self.assertNotIn(personal, text.lower())
+
+    def test_a_typed_value_split_by_markup_withholds_the_message(self):
+        refusals = [
+            # The login echoed across two segments of the bare form.
+            ("jeandupont", "Secret-Pass", '<p>Identifiant jean<b>dupont</b> inconnu.</p>'),
+            # The password echoed across inline tags inside the error banner.
+            ("12345678", "Secret-Pass", banner("alerte", "Mot de passe sec<b>ret-Pa</b>ss suspendu.")),
+        ]
+        with self.assertLogs(euro_client.log, level="WARNING") as logs:
+            for login, password, content in refusals:
+                self.bank.refused_login = httpx.Response(200, text=login_page_with(content))
+                self.initiate(password=password, login=login)
+
+        text = "\n".join(logs.output).lower()
+        self.assertEqual(text.count("[withheld]"), 2, text)
+        for fragment in ("dupont", "ret-pa", "sec ret"):
+            self.assertNotIn(fragment, text)
+
+    def test_an_unknown_confirmation_state_is_named_in_the_log(self):
+        self.bank.states = ["REFUSED"]
+        started = self.initiate()
+
+        with self.assertLogs(euro_client.log, level="WARNING") as logs:
+            response = self.client.post("/complete", json={"processId": started.json()["processId"]}, headers=HEADERS)
+
+        self.assertEqual(response.json(), {"detail": "UPSTREAM_FORMAT_CHANGED"})
+        self.assertTrue(self.bank.cancelled)
+        self.assertIn("unknown state (state=REFUSED)", "\n".join(logs.output))
+
     def test_an_unapproved_confirmation_times_out_and_is_withdrawn(self):
         self.bank.states = ["PENDING"] * 1000
         started = self.initiate()
@@ -627,6 +827,57 @@ class FlowTest(unittest.TestCase):
 
         self.assertEqual((response.status_code, response.json()), (401, {"detail": "SESSION_EXPIRED"}))
 
+
+class PageTextTest(unittest.TestCase):
+    def test_tags_split_the_text_like_the_rust_tag_pattern(self):
+        cases = [
+            ('a<p class="x>y">b', ["a", "b"]),
+            ("a<img alt=l'aide>b", ["a", "b"]),
+            ("""a<i t='"'>b<i u="'">c""", ["a", "b", "c"]),
+            ('a<i t=  "x>y" u=z>b', ["a", "b"]),
+            ('a<i t="x>b', ["a", "b"]),
+            ('a<i t="x>b<i u="y>c', ["a", "c"]),
+            ("a<<>b< >c<a<b>d", ["a", "b", "c", "d"]),
+            ("a<p>b<i c", ["a", "b<i c"]),
+        ]
+        for page, segments in cases:
+            with self.subTest(page=page):
+                self.assertEqual(euro_client._text_segments(page), segments)
+
+    def test_a_hostile_page_is_read_quickly(self):
+        n = 100_000
+        pages = [
+            "<" + '=""' * n + ">",
+            "<" + '=""' * n,
+            "<=" + '=""' * n + "<p>x",
+            "<" * n + ">",
+            "<" * n,
+            "<a=" + "\"'=" * n + ">",
+            "<a " + "='" * n + '="' * n + ">",
+            "<script>" + "<p>" * n,
+            "<!--" + "<p>" * n,
+            "<p>" + "<script" * n + ">",
+        ]
+        for page in pages:
+            with self.subTest(page=page[:24]):
+                started = time.perf_counter()
+                euro_client._text_segments(page)
+                self.assertLess(time.perf_counter() - started, 1)
+
+    def test_an_echo_cut_by_deduplication_is_withheld(self):
+        login_page = '<form name="bloc"><p>Identifiant</p></form>'
+        refused = "<p>Mot de passe <b>Secret</b><b>Secret</b> refusé.</p>"
+        new = euro_client._new_text(login_page, refused)
+        self.assertEqual(new, ["Mot de passe", "Secret", "refusé."])
+        self.assertEqual(euro_client._loggable(refused, new, ("12345678", "SecretSecret")), "[withheld]")
+        self.assertEqual(euro_client._loggable(refused, new, ("12345678", "Autre-Pass")), "Mot de passe | Secret | refusé.")
+
+    def test_a_long_word_is_masked_quickly(self):
+        for text in ("a" * 100_000, "a" * 100_000 + "@", "a@" * 50_000):
+            with self.subTest(text=text[:24]):
+                started = time.perf_counter()
+                euro_client._mask_personal(text, ("12345678", "Secret-Pass"))
+                self.assertLess(time.perf_counter() - started, 1)
 
 if __name__ == "__main__":
     unittest.main()

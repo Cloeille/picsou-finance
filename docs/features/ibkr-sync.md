@@ -29,7 +29,8 @@ trusted for EUR valuation.
 - `backend-rs/src/sync/ibkr/` — `/api/ibkr/connect|status|sync|connection`
 - `backend-rs/src/sync/ibkr/` — connect/status/sync + position→holding mapping
   (lives in `com.picsou.service` with the other broker sync services)
-- `backend-rs/src/sync/ibkr/mod.rs` — persists the `ERROR` status in its own
+- `backend-rs/src/sync/ibkr/service.rs` (`sync_with_connection`) and `connection.rs`
+  (`mark_error`) — persist the `ERROR` (or `REAUTH_REQUIRED`) status in their own
   `REQUIRES_NEW` transaction so it survives the sync transaction's rollback
 - `backend-rs/src/sync/ibkr/` — Flex Web Service HTTP + XML parsing; nests `IbkrPosition` / `IbkrAccountData`
 - `backend-rs/src/sync/ibkr/connection.rs`, `backend-rs/src/sync/ibkr/connection.rs` — encrypted token + query id
@@ -133,11 +134,13 @@ sync, and sold lines stay visible.
   not asked again before a reconnection.
 - **History.** The prices of every line the account traded (this import's trades and the stored
   ones, so a backfill that failed earlier is asked again; a complete series is skipped) are
-  backfilled, each from its own first trade, then `ledger/reconstruct.rs` replays the trades into
+  backfilled, each from its own first trade. For histories longer than a year, Yahoo
+  receives the start of the month and can return prices older than five years.
+  Picsou keeps only the requested days. Then `ledger/reconstruct.rs` replays the trades into
   the holes of the balance history, up to the day the trades were fetched through (never a later
   day, which could miss its trades), anchored on today's holdings, on every import (not only when the ledger changed, so a failed rebuild
   or a price that arrived since is retried), in a savepoint; a failed reconstruction is rolled
-  back and logged. It only fills holes: a trade cancelled after its days were drawn
+  back and logged. It only fills holes (the cash of a day, below, aside): a trade cancelled after its days were drawn
   leaves them as they are, and a trade keeps the ticker it resolved to at import (an OpenFIGI
   outage then falls back to the IBKR symbol). A day where a held line has no price (a delisted
   or acquired stock) is skipped. Shares transferred in from another broker have no trade, so
@@ -157,8 +160,25 @@ sync, and sold lines stay visible.
   differences on foreign-currency cash included, so nothing is walked back from cash movements
   (those leave 1 to 2% unexplained a year on a real account). A summary covering several days
   (the section without "Breakout by Day") gives one figure for the whole range and is left out,
-  with a warning: the history then values the securities only. A day without any security priced
-  is not drawn, cash or not.
+  with a warning: the history then values the securities only. Days drawn before their cash was
+  stored (a history imported before V175, or one whose query gained "Breakout by Day" later,
+  reconnected or not) get it once days of cash are stored, the last one later than the last fetch
+  from the opening (`ibkr_trade_history.cash_asked_through`), the proof the query breaks it out by
+  day now (one day is no proof: without the option, a one-day window still gives one summary row).
+  The history is then asked once more from the account's opening; it counts (`cash_from_opening`)
+  only if it brought two days of cash or more, and one that did not is asked again only after later
+  days of cash are stored, never in a loop. The days are then drawn again with it, once
+  (`cash_drawn`): replayed from the sync's holdings, as a price alias rebuild is, written up to the
+  day the trades were fetched through, and only over the rows a reconstruction wrote. A sync's point
+  of its day and MANUAL rows stay, and a day the replay cannot draw (its price gone) keeps its row,
+  with a warning; it is done once, whatever it could draw, but waits while a stored purchase is
+  later than the positions (the replay would read it as shares gone; the holes wait too). The days
+  before the usual range are fetched apart from it: one IBKR refuses does not stop the last days,
+  and is asked again once later days of cash are stored. An account whose first import came after
+  V169, or covered a single business day, is asked and drawn once more for nothing, as the stored
+  rows do not say whether its cash reaches its opening. A first import draws its days with the cash
+  it stores. An account without `dateOpened` cannot be asked again (a warning says so, at each
+  sync). A day without any security priced is not drawn, cash or not.
 - **Date format.** Keep the Flex Query's default `yyyyMMdd` (or `yyyy-MM-dd`); the day-first
   and month-first formats are ambiguous and the trade is skipped.
 - **Validated against a live account (2026-12-03),** on a copy of a real database: three and a
@@ -227,13 +247,24 @@ See the [ADR](../decisions/2026-07-19-ibkr-flex-web-service.md) for the full API
 - **Async statement generation.** `GetStatement` can answer "still generating" (IBKR error
   code 1019); the client polls with backoff (matched on code *and* message text so a code
   change does not turn a transient wait into a hard failure).
-- **Token expiry.** Flex tokens live 6h–1y. On failure the connection status flips to
-  `ERROR`; the user regenerates the token and reconnects. `IbkrSyncService` is
-  `@Transactional`, so a plain save-then-rethrow in the catch block would be rolled back
-  on the manual sync path (the exception marks the transaction rollback-only before it
-  reaches the controller) — `IbkrStatusWriter.markError` runs in its own `REQUIRES_NEW`
-  transaction instead, so the `ERROR` status commits independently of the outer
-  rollback on both the manual and scheduled paths.
+- **Token expiry.** Flex tokens live 6h–1y. IBKR answers an expired token with error code
+  1012 ("Token has expired.") and a revoked or unknown one with 1015 ("Token is invalid.").
+  Both fail the sync with the `SESSION_EXPIRED` code the other connectors use for a session
+  only a new login clears, and flip the connection to `REAUTH_REQUIRED`: the member-wide sync
+  reports `NeedsReauth`, the Sync All row says to reconnect and opens the IBKR tab, and the tab
+  shows "Token refused" with the form to paste a new token and query id
+  (`/api/ibkr/connect` sets the status back to `CONNECTED`). The panel blocks token replacement
+  and removal while either request is pending, even if the member closes the confirmation
+  dialog. Before writing positions or trades, the sync locks the same credentials
+  generation it used to request the statement. A disconnect removes the connection.
+  A reconnect or refusal advances the generation and invalidates outstanding replies,
+  even from the same token. Other failures set `ERROR` unless a refusal is already
+  recorded. Only a reconnect or a successful sync started after that refusal can clear
+  the prompt. After rollback, `connection::mark_error` checks the generation and writes
+  the status independently. If that write fails, the API reports the refusal
+  while the stored status may stay stale until the next sync.
+  A token refusal during the background trade-history import stops that import and is
+  logged. The next positions sync reports it.
 - **`GetStatement` `q` parameter.** Uses the **reference code** returned by `SendRequest`
   (not the query id). Confirmed against a live statement on 2026-07-21.
 
@@ -264,5 +295,6 @@ See the [ADR](../decisions/2026-07-19-ibkr-flex-web-service.md) for the full API
   live EUR valuation resolved via Yahoo, the daily `balance_snapshot` row was written,
   and an immediate re-sync was idempotent (same account row, still one holding, no
   duplicate snapshot thanks to the `(account_id, date)` unique constraint). Not yet
-  observed live: the 1019 "still generating" poll path and token-expiry `ERROR`
-  handling (fixture-tested only).
+  observed live: the 1019 "still generating" poll path (fixture-tested only). Token
+  expiry (1012) was seen in production on 2026-12-20, before it was mapped to
+  `REAUTH_REQUIRED`.

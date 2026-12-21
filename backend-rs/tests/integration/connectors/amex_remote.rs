@@ -498,6 +498,44 @@ async fn the_view_refuses_a_foreign_origin() {
     assert!(sidecar.handshake.lock().expect("lock").is_empty());
 }
 
+/// Traefik forwards a WebSocket upgrade with `X-Forwarded-Proto: wss` (#1400). The view then belongs
+/// to the https origin the member's page has; a page on plain http is still another origin.
+#[tokio::test]
+async fn the_view_takes_its_https_origin_from_a_proxy_that_forwards_wss() {
+    let sidecar = fake_sidecar("remote-12").await;
+    let app = docker_app(&sidecar.url).await;
+    let (client, _) = admin(&app).await;
+    client.post("/api/amex/webview/start").send().await;
+    let host = app.base_url.trim_start_matches("http://").to_owned();
+    let upgrade = |origin: String| {
+        let url = format!(
+            "{}/api/amex/webview/view/remote-12",
+            app.base_url.replacen("http", "ws", 1)
+        );
+        let mut request = url.into_client_request().expect("ws request");
+        let headers = request.headers_mut();
+        headers.insert("cookie", cookie_header(&client).parse().expect("cookie"));
+        headers.insert(
+            "sec-websocket-protocol",
+            "binary".parse().expect("protocol"),
+        );
+        headers.insert("x-forwarded-proto", "wss".parse().expect("proto"));
+        headers.insert("origin", origin.parse().expect("origin"));
+        request
+    };
+
+    let plain = tokio_tungstenite::connect_async(upgrade(format!("http://{host}")))
+        .await
+        .map(|_| ())
+        .expect_err("an http page is another origin");
+    assert_eq!(refused_with(plain), 403);
+    assert!(sidecar.handshake.lock().expect("lock").is_empty());
+
+    tokio_tungstenite::connect_async(upgrade(format!("https://{host}")))
+        .await
+        .expect("the https page is this server");
+}
+
 #[derive(Clone, Default)]
 struct LogBuffer(Arc<Mutex<Vec<u8>>>);
 
@@ -796,4 +834,841 @@ async fn a_message_over_the_cap_closes_the_relay() {
         ended.is_ok(),
         "the relay stayed open after an oversized message"
     );
+}
+
+// Automatic reconnection: the stored login the sync types into the sidecar's Firefox.
+
+const LOGIN: &str = "amex-user";
+const PASSWORD: &str = "s3cret-pass";
+
+fn card_accounts() -> serde_json::Value {
+    json!([{
+        "externalId": "card-1", "name": "Platinum", "type": "CREDIT_CARD", "balanceEur": 10.5,
+        "amountDue": 1.5, "dueDate": "2026-02-01", "rewardPoints": 1,
+        "transactions": [], "pendingComplete": true, "snapshotComplete": true
+    }])
+}
+
+async fn enable(client: &picsou::testing::Client) -> picsou::testing::Response {
+    client
+        .put("/api/amex/auto-reconnect")
+        .json(&json!({ "login": LOGIN, "password": PASSWORD }))
+        .send()
+        .await
+}
+
+/// `/accounts` answers SESSION_EXPIRED to the `old` state and the card to `new`.
+async fn expiring_accounts(sidecar: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(wiremock::matchers::body_partial_json(
+            json!({ "sessionState": "old" }),
+        ))
+        .respond_with(
+            ResponseTemplate::new(401).set_body_json(json!({ "detail": "SESSION_EXPIRED" })),
+        )
+        .mount(sidecar)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(wiremock::matchers::body_partial_json(
+            json!({ "sessionState": "new" }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(card_accounts()))
+        .mount(sidecar)
+        .await;
+}
+
+async fn relogin_attempt(sidecar: &MockServer, status: serde_json::Value) {
+    answer(
+        sidecar,
+        "/remote/relogin",
+        json!({ "processId": "relogin-1", "status": "WAITING_LOGIN" }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/remote/status/relogin-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(status))
+        .mount(sidecar)
+        .await;
+}
+
+async fn paths(sidecar: &MockServer, verb: &str) -> Vec<String> {
+    sidecar
+        .received_requests()
+        .await
+        .expect("requests")
+        .iter()
+        .filter(|r| r.method.as_str() == verb)
+        .map(|r| r.url.path().to_owned())
+        .collect()
+}
+
+async fn stored(app: &picsou::testing::TestApp, member_id: i64) -> Option<String> {
+    session_of(app, BANK, member_id)
+        .await
+        .expect("session")
+        .encrypted_credentials
+}
+
+/// A connected, idle session on the old state, then the sync the daily job would queue.
+async fn sync_expired(
+    app: &picsou::testing::TestApp,
+    client: &picsou::testing::Client,
+    member_id: i64,
+    with_credentials: bool,
+) -> serde_json::Value {
+    super::support::store_session(app, BANK, member_id, "old").await;
+    if with_credentials {
+        assert_eq!(enable(client).await.status, 200);
+    }
+    let queued = client.post("/api/amex/sync").send().await;
+    assert_eq!(queued.status, 202, "{}", queued.text());
+    settle(app).await;
+    client.get("/api/amex/status").send().await.json()
+}
+
+#[tokio::test]
+async fn enabling_stores_the_login_encrypted_and_never_echoes_it() {
+    let sidecar = MockServer::start().await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+
+    let before = client.get("/api/amex/status").send().await.json();
+    assert_eq!(before["autoReconnect"], false);
+
+    // No session row to attach it to: a conflict, nothing stored.
+    let refused = enable(&client).await;
+    assert_eq!(refused.status, 409, "{}", refused.text());
+
+    super::support::store_session(&app, BANK, member_id, "old").await;
+    let enabled = enable(&client).await;
+    assert_eq!(enabled.status, 200, "{}", enabled.text());
+    assert_eq!(enabled.json()["autoReconnect"], true);
+    for body in [
+        enabled.text(),
+        client.get("/api/amex/status").send().await.text(),
+    ] {
+        assert!(!body.contains(LOGIN) && !body.contains(PASSWORD), "{body}");
+    }
+    let ciphertext = stored(&app, member_id).await.expect("stored");
+    assert!(!ciphertext.contains(PASSWORD));
+    let plain: serde_json::Value =
+        serde_json::from_str(&app.state.crypto.decrypt(&ciphertext).unwrap()).unwrap();
+    assert_eq!(plain, json!({ "login": LOGIN, "password": PASSWORD }));
+
+    let disabled = client.delete("/api/amex/auto-reconnect").send().await;
+    assert_eq!(disabled.status, 200, "{}", disabled.text());
+    assert_eq!(disabled.json()["autoReconnect"], false);
+    assert!(stored(&app, member_id).await.is_none());
+}
+
+#[tokio::test]
+async fn enabling_validates_the_body() {
+    let sidecar = MockServer::start().await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    super::support::store_session(&app, BANK, member_id, "old").await;
+    for body in [
+        json!({ "login": "", "password": "x" }),
+        json!({ "login": "x", "password": " " }),
+        json!({ "login": "x" }),
+        json!({ "login": "x", "password": "p".repeat(201) }),
+    ] {
+        let response = client
+            .put("/api/amex/auto-reconnect")
+            .json(&body)
+            .send()
+            .await;
+        assert_eq!(response.status, 422, "{body}: {}", response.text());
+    }
+    assert!(stored(&app, member_id).await.is_none());
+}
+
+/// The sidecar types each character as a key press and refuses a control character (Unicode
+/// category Cc), so a value that carries one would be stored, reported as enabled, and then
+/// refused at the next expiry. It is refused up front instead.
+#[tokio::test]
+async fn enabling_refuses_a_login_or_password_the_sidecar_cannot_type() {
+    let sidecar = MockServer::start().await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    super::support::store_session(&app, BANK, member_id, "old").await;
+    for body in [
+        json!({ "login": "x\n", "password": "p" }),
+        json!({ "login": "a\tb", "password": "p" }),
+        json!({ "login": "x", "password": "p\r" }),
+        json!({ "login": "x", "password": "p\u{7f}" }),
+        json!({ "login": "x\u{85}", "password": "p" }),
+        json!({ "login": "x", "password": "p\u{0}q" }),
+    ] {
+        let response = client
+            .put("/api/amex/auto-reconnect")
+            .json(&body)
+            .send()
+            .await;
+        assert_eq!(response.status, 422, "{body}: {}", response.text());
+    }
+    assert!(stored(&app, member_id).await.is_none());
+    assert_eq!(
+        client.get("/api/amex/status").send().await.json()["autoReconnect"],
+        false
+    );
+
+    let printable = client
+        .put("/api/amex/auto-reconnect")
+        .json(&json!({ "login": "jean dupont", "password": "pässwörd 12 \u{200b}" }))
+        .send()
+        .await;
+    assert_eq!(printable.status, 200, "{}", printable.text());
+}
+
+#[tokio::test]
+async fn desktop_has_no_auto_reconnect() {
+    let sidecar = MockServer::start().await;
+    let app = picsou::testing::TestApp::builder()
+        .with_admin()
+        .env(URL, sidecar.uri())
+        .env("PICSOU_DESKTOP", "true")
+        .spawn()
+        .await;
+    let (client, member_id) = admin(&app).await;
+    super::support::store_session(&app, BANK, member_id, "old").await;
+
+    let status = client.get("/api/amex/status").send().await.json();
+    assert!(status.get("autoReconnect").is_none(), "{status}");
+    assert_eq!(enable(&client).await.status, 404);
+    assert_eq!(
+        client
+            .delete("/api/amex/auto-reconnect")
+            .send()
+            .await
+            .status,
+        404
+    );
+    assert!(stored(&app, member_id).await.is_none());
+}
+
+#[tokio::test]
+async fn an_expired_session_logs_in_again_once_with_the_stored_login_then_reads() {
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    relogin_attempt(&sidecar, json!({ "status": "DONE", "sessionState": "new" })).await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+
+    let after = sync_expired(&app, &client, member_id, true).await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS", "{after}");
+    assert_eq!(after["isActive"], true);
+    assert_eq!(after["autoReconnect"], true);
+    let row = session_of(&app, BANK, member_id).await.expect("session");
+    assert_eq!(app.state.crypto.decrypt(&row.session_state).unwrap(), "new");
+    assert!(row.encrypted_credentials.is_some());
+    let posts = paths(&sidecar, "POST").await;
+    assert_eq!(
+        posts.iter().filter(|p| *p == "/remote/relogin").count(),
+        1,
+        "{posts:?}"
+    );
+    assert_eq!(posts.iter().filter(|p| *p == "/accounts").count(), 2);
+    let relogin = sidecar
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.url.path() == "/remote/relogin")
+        .expect("relogin call");
+    assert_eq!(
+        relogin.body_json::<serde_json::Value>().unwrap(),
+        json!({ "profileKey": format!("member-{member_id}"), "login": LOGIN, "password": PASSWORD })
+    );
+}
+
+#[tokio::test]
+async fn a_refused_login_is_wiped_and_the_run_ends_session_expired() {
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    relogin_attempt(
+        &sidecar,
+        json!({ "status": "FAILED", "errorCode": "INVALID_CREDENTIALS" }),
+    )
+    .await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+
+    let after = sync_expired(&app, &client, member_id, true).await;
+
+    assert_eq!(after["isActive"], false, "{after}");
+    assert_eq!(after["lastSyncError"], "SESSION_EXPIRED");
+    assert_eq!(after["autoReconnect"], false);
+    assert!(stored(&app, member_id).await.is_none());
+    let posts = paths(&sidecar, "POST").await;
+    assert_eq!(posts.iter().filter(|p| *p == "/accounts").count(), 1);
+}
+
+#[tokio::test]
+async fn a_code_request_keeps_the_login_and_ends_session_expired() {
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    relogin_attempt(
+        &sidecar,
+        json!({ "status": "FAILED", "errorCode": "SESSION_EXPIRED" }),
+    )
+    .await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+
+    let after = sync_expired(&app, &client, member_id, true).await;
+
+    assert_eq!(after["isActive"], false, "{after}");
+    assert_eq!(after["lastSyncError"], "SESSION_EXPIRED");
+    assert_eq!(after["autoReconnect"], true);
+    assert!(stored(&app, member_id).await.is_some());
+    let posts = paths(&sidecar, "POST").await;
+    assert_eq!(posts.iter().filter(|p| *p == "/remote/relogin").count(), 1);
+}
+
+#[tokio::test]
+async fn a_relogin_that_cannot_start_keeps_the_login() {
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    super::support::fail(&sidecar, "/remote/relogin", 503, json!({})).await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+
+    let after = sync_expired(&app, &client, member_id, true).await;
+
+    assert_eq!(after["lastSyncError"], "UPSTREAM_UNAVAILABLE", "{after}");
+    assert_eq!(after["isActive"], true);
+    assert!(stored(&app, member_id).await.is_some());
+}
+
+/// A relogin that ends for a reason that may pass leaves the session active, so the next run
+/// tries the stored login again instead of waiting for a manual login forever.
+#[tokio::test]
+async fn a_relogin_the_sidecar_could_not_finish_is_retried_on_the_next_run() {
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    relogin_attempt(
+        &sidecar,
+        json!({ "status": "FAILED", "errorCode": "UPSTREAM_UNAVAILABLE" }),
+    )
+    .await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+
+    let after = sync_expired(&app, &client, member_id, true).await;
+    assert_eq!(after["lastSyncError"], "UPSTREAM_UNAVAILABLE", "{after}");
+    assert_eq!(after["isActive"], true);
+    assert_eq!(after["autoReconnect"], true);
+
+    assert_eq!(client.post("/api/amex/sync").send().await.status, 202);
+    settle(&app).await;
+    let posts = paths(&sidecar, "POST").await;
+    assert_eq!(
+        posts.iter().filter(|p| *p == "/remote/relogin").count(),
+        2,
+        "{posts:?}"
+    );
+    assert!(stored(&app, member_id).await.is_some());
+}
+
+/// The relogin budget is per member: once spent, the run ends UPSTREAM_UNAVAILABLE without
+/// typing the login, and the session stays active for a later run.
+#[tokio::test]
+async fn a_spent_relogin_budget_keeps_the_session_for_a_later_run() {
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    relogin_attempt(&sidecar, json!({ "status": "DONE", "sessionState": "new" })).await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    let policy = &picsou::http::rate_limit::policies::AMEX_RELOGIN;
+    while app.state.limits.try_consume(policy, &member_id.to_string()) {}
+
+    let after = sync_expired(&app, &client, member_id, true).await;
+
+    assert_eq!(after["lastSyncError"], "UPSTREAM_UNAVAILABLE", "{after}");
+    assert_eq!(after["isActive"], true);
+    assert!(stored(&app, member_id).await.is_some());
+    assert!(
+        !paths(&sidecar, "POST")
+            .await
+            .iter()
+            .any(|p| p == "/remote/relogin")
+    );
+}
+
+/// A status the sidecar refuses (here its key) is not a pending relogin: the run stops at once
+/// instead of holding the single AMEX worker for the whole relogin timeout, and cancels it.
+#[tokio::test]
+async fn a_refused_status_read_ends_the_wait_at_once() {
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    answer(
+        &sidecar,
+        "/remote/relogin",
+        json!({ "processId": "relogin-1", "status": "WAITING_LOGIN" }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/remote/status/relogin-1"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({ "detail": "no" })))
+        .mount(&sidecar)
+        .await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+
+    let after = sync_expired(&app, &client, member_id, true).await;
+
+    assert_eq!(after["lastSyncError"], "UPSTREAM_UNAVAILABLE", "{after}");
+    assert_eq!(after["isActive"], true);
+    assert_eq!(paths(&sidecar, "GET").await.len(), 1);
+    wait_for_post(&sidecar, "/remote/cancel/relogin-1").await;
+}
+
+/// The relogin wait runs on the injected clock: once RELOGIN_TIMEOUT has passed on it, the run
+/// gives up after the poll in flight, cancels the attempt and keeps the session.
+#[tokio::test]
+async fn a_relogin_still_waiting_when_the_clock_runs_out_is_cancelled() {
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    answer(
+        &sidecar,
+        "/remote/relogin",
+        json!({ "processId": "relogin-1", "status": "WAITING_LOGIN" }),
+    )
+    .await;
+    let app = docker_app(&sidecar.uri()).await;
+    let clock = Arc::clone(&app.clock);
+    Mock::given(method("GET"))
+        .and(path("/remote/status/relogin-1"))
+        .respond_with(move |_: &wiremock::Request| {
+            clock.advance(std::time::Duration::from_secs(3 * 60));
+            ResponseTemplate::new(200).set_body_json(json!({ "status": "WAITING_LOGIN" }))
+        })
+        .mount(&sidecar)
+        .await;
+    let (client, member_id) = admin(&app).await;
+
+    let after = sync_expired(&app, &client, member_id, true).await;
+
+    assert_eq!(after["lastSyncError"], "UPSTREAM_UNAVAILABLE", "{after}");
+    assert_eq!(after["isActive"], true);
+    assert_eq!(paths(&sidecar, "GET").await.len(), 1);
+    wait_for_post(&sidecar, "/remote/cancel/relogin-1").await;
+    assert!(stored(&app, member_id).await.is_some());
+}
+
+/// Saving the login calls nothing at AMEX: it has its own budget, not the relogin's 3 per hour,
+/// so correcting a typo a few times is never refused.
+#[tokio::test]
+async fn saving_the_login_has_its_own_budget() {
+    let sidecar = MockServer::start().await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    super::support::store_session(&app, BANK, member_id, "old").await;
+
+    for _ in 0..10 {
+        assert_eq!(enable(&client).await.status, 200);
+    }
+    assert_eq!(enable(&client).await.status, 429);
+    let policy = &picsou::http::rate_limit::policies::AMEX_RELOGIN;
+    assert!(app.state.limits.try_consume(policy, &member_id.to_string()));
+}
+
+/// The stored login belongs to the member who saved it: another member reads, saves and wipes
+/// only their own.
+#[tokio::test]
+async fn another_member_never_reads_or_changes_the_stored_login() {
+    let sidecar = MockServer::start().await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    super::support::store_session(&app, BANK, member_id, "old").await;
+    assert_eq!(enable(&client).await.status, 200);
+    let ciphertext = stored(&app, member_id).await.expect("stored");
+    let (other, _) = member(&app, "other-member").await;
+
+    let status = other.get("/api/amex/status").send().await.json();
+    assert_eq!(status["autoReconnect"], false, "{status}");
+    assert_eq!(enable(&other).await.status, 409);
+    let wiped = other.delete("/api/amex/auto-reconnect").send().await;
+    assert_eq!(wiped.status, 200, "{}", wiped.text());
+
+    assert_eq!(stored(&app, member_id).await, Some(ciphertext));
+    assert_eq!(
+        client.get("/api/amex/status").send().await.json()["autoReconnect"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn a_sidecar_redirect_never_carries_the_login_or_the_key_elsewhere() {
+    let sidecar = MockServer::start().await;
+    let elsewhere = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    Mock::given(method("POST"))
+        .and(path("/remote/relogin"))
+        .respond_with(
+            ResponseTemplate::new(307)
+                .insert_header("location", format!("{}/collect", elsewhere.uri())),
+        )
+        .mount(&sidecar)
+        .await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+
+    let after = sync_expired(&app, &client, member_id, true).await;
+
+    assert_eq!(after["lastSyncError"], "UPSTREAM_UNAVAILABLE", "{after}");
+    assert!(stored(&app, member_id).await.is_some());
+    let leaked = elsewhere.received_requests().await.expect("requests");
+    assert!(
+        leaked.is_empty(),
+        "{} requests followed the redirect",
+        leaked.len()
+    );
+}
+
+#[tokio::test]
+async fn without_a_stored_login_the_sidecar_is_never_asked_to_relogin() {
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    relogin_attempt(&sidecar, json!({ "status": "DONE", "sessionState": "new" })).await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+
+    let after = sync_expired(&app, &client, member_id, false).await;
+
+    assert_eq!(after["isActive"], false, "{after}");
+    assert_eq!(after["lastSyncError"], "SESSION_EXPIRED");
+    assert!(
+        !paths(&sidecar, "POST")
+            .await
+            .iter()
+            .any(|p| p.starts_with("/remote/relogin"))
+    );
+}
+
+#[tokio::test]
+async fn unreadable_stored_credentials_are_cleared() {
+    for damaged in [Some(r#"{"login":"x"}"#), None] {
+        let sidecar = MockServer::start().await;
+        expiring_accounts(&sidecar).await;
+        relogin_attempt(&sidecar, json!({ "status": "DONE", "sessionState": "new" })).await;
+        let app = docker_app(&sidecar.uri()).await;
+        let (client, member_id) = admin(&app).await;
+        super::support::store_session(&app, BANK, member_id, "old").await;
+        // Incomplete JSON, then a ciphertext that no longer decrypts.
+        let ciphertext = damaged.map_or_else(
+            || "not-a-ciphertext".to_owned(),
+            |plain| app.state.crypto.encrypt(plain).unwrap(),
+        );
+        picsou::db::query("UPDATE sidecar_session SET encrypted_credentials = $1")
+            .bind(ciphertext)
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+
+        client.post("/api/amex/sync").send().await;
+        settle(&app).await;
+
+        let after = client.get("/api/amex/status").send().await.json();
+        assert_eq!(after["lastSyncError"], "SESSION_EXPIRED", "{after}");
+        assert_eq!(after["autoReconnect"], false);
+        assert!(stored(&app, member_id).await.is_none());
+        assert!(
+            !paths(&sidecar, "POST")
+                .await
+                .iter()
+                .any(|p| p.starts_with("/remote/relogin"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_stored_login_survives_a_new_manual_login() {
+    let sidecar = MockServer::start().await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    super::support::store_session(&app, BANK, member_id, "old").await;
+    assert_eq!(enable(&client).await.status, 200);
+    let before = stored(&app, member_id).await.expect("stored");
+
+    answer(
+        &sidecar,
+        "/remote/start",
+        json!({ "processId": "remote-keep", "status": "WAITING_LOGIN" }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/remote/status/remote-keep"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "status": "DONE", "sessionState": "new" })),
+        )
+        .mount(&sidecar)
+        .await;
+    answer(&sidecar, "/accounts", card_accounts()).await;
+    assert_eq!(
+        client.post("/api/amex/webview/start").send().await.status,
+        200
+    );
+    let done = client
+        .get("/api/amex/webview/status/remote-keep")
+        .send()
+        .await;
+    assert_eq!(done.status, 200, "{}", done.text());
+    settle(&app).await;
+
+    assert_eq!(stored(&app, member_id).await, Some(before));
+    let status = client.get("/api/amex/status").send().await.json();
+    assert_eq!(status["autoReconnect"], true);
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+}
+
+#[tokio::test]
+async fn credentials_stored_while_a_relogin_is_pending_survive_its_refusal() {
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    answer(
+        &sidecar,
+        "/remote/relogin",
+        json!({ "processId": "relogin-1", "status": "WAITING_LOGIN" }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/remote/status/relogin-1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "status": "FAILED", "errorCode": "INVALID_CREDENTIALS" }))
+                .set_delay(std::time::Duration::from_millis(1500)),
+        )
+        .mount(&sidecar)
+        .await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "old").await;
+    assert_eq!(enable(&client).await.status, 200);
+    assert_eq!(
+        client.post("/api/amex/sync").send().await.status,
+        202,
+        "queued"
+    );
+
+    for _ in 0..50 {
+        if paths(&sidecar, "POST")
+            .await
+            .iter()
+            .any(|p| p == "/remote/relogin")
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let replaced = client
+        .put("/api/amex/auto-reconnect")
+        .json(&json!({ "login": "replacement-user", "password": "replacement-pass" }))
+        .send()
+        .await;
+    assert_eq!(replaced.status, 200, "{}", replaced.text());
+    settle(&app).await;
+
+    let after = client.get("/api/amex/status").send().await.json();
+    assert_eq!(after["lastSyncError"], "SESSION_EXPIRED", "{after}");
+    assert_eq!(after["autoReconnect"], true, "{after}");
+    let kept = stored(&app, member_id).await.expect("replacement survives");
+    let plain: serde_json::Value =
+        serde_json::from_str(&app.state.crypto.decrypt(&kept).unwrap()).unwrap();
+    assert_eq!(
+        plain,
+        json!({ "login": "replacement-user", "password": "replacement-pass" })
+    );
+}
+
+/// Credential writes lock the member row, then the session row. The manual-login completion
+/// used to read the session first and then needed the member for the reinsert's foreign key,
+/// so it crossed a PUT/DELETE holding the member and waiting for the session: a deadlock on
+/// PostgreSQL. SQLite serializes writers behind one gate and has no row locks to cross.
+#[tokio::test]
+async fn manual_login_completion_takes_the_member_lock_before_the_session() {
+    if picsou::testing::is_sqlite_test_db() {
+        return;
+    }
+    let sidecar = MockServer::start().await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "old").await;
+    assert_eq!(enable(&client).await.status, 200);
+    answer(
+        &sidecar,
+        "/remote/start",
+        json!({ "processId": "remote-order", "status": "WAITING_LOGIN" }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/remote/status/remote-order"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "status": "DONE", "sessionState": "new" })),
+        )
+        .mount(&sidecar)
+        .await;
+    answer(&sidecar, "/accounts", card_accounts()).await;
+    assert_eq!(
+        client.post("/api/amex/webview/start").send().await.status,
+        200
+    );
+
+    // A credential write in flight: it holds the member and is about to take the session.
+    let mut tx = app.state.db.begin().await.unwrap();
+    let _: i64 = picsou::db::query_scalar("SELECT id FROM family_member WHERE id = $1 FOR UPDATE")
+        .bind(member_id)
+        .fetch_one(&mut tx)
+        .await
+        .unwrap();
+    let poller = client.clone();
+    let completion = tokio::spawn(async move {
+        poller
+            .get("/api/amex/webview/status/remote-order")
+            .send()
+            .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!completion.is_finished(), "completion waits for the member");
+
+    let locked = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        picsou::db::query_scalar::<i64>(
+            "SELECT id FROM sidecar_session WHERE bank = 'AMEX' AND member_id = $1 FOR UPDATE",
+        )
+        .bind(member_id)
+        .fetch_one(&mut tx),
+    )
+    .await
+    .expect("the session is not held by a completion waiting on the member");
+    locked.expect("session lock: no deadlock");
+    tx.commit().await.unwrap();
+
+    let done = tokio::time::timeout(std::time::Duration::from_secs(10), completion)
+        .await
+        .expect("completion ends once the member is free")
+        .unwrap();
+    assert_eq!(done.status, 200, "{}", done.text());
+    settle(&app).await;
+}
+
+async fn forgetting_profile(sidecar: &MockServer) -> Arc<Mutex<Vec<std::time::Instant>>> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&asked);
+    Mock::given(method("POST"))
+        .and(path("/remote/forget"))
+        .respond_with(move |_: &wiremock::Request| {
+            log.lock().unwrap().push(std::time::Instant::now());
+            ResponseTemplate::new(204)
+        })
+        .mount(sidecar)
+        .await;
+    asked
+}
+
+async fn wait_for_post(sidecar: &MockServer, wanted: &str) {
+    for _ in 0..100 {
+        if paths(sidecar, "POST").await.iter().any(|p| p == wanted) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the sidecar never received {wanted}");
+}
+
+/// A disconnect forgets the member's profile on the sidecar. An automatic relogin whose start is
+/// still in flight would create that profile after the forget, and type the credentials into it.
+/// The disconnect therefore waits for the start to be answered, so the forget reaches the
+/// sidecar after the attempt exists and cancels it.
+#[tokio::test]
+async fn a_disconnect_waits_for_an_automatic_relogin_start_before_forgetting_the_profile() {
+    let start_delay = std::time::Duration::from_millis(1500);
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    let start_asked = Arc::new(Mutex::new(None));
+    let log = Arc::clone(&start_asked);
+    Mock::given(method("POST"))
+        .and(path("/remote/relogin"))
+        .respond_with(move |_: &wiremock::Request| {
+            *log.lock().unwrap() = Some(std::time::Instant::now());
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "processId": "relogin-1", "status": "WAITING_LOGIN" }))
+                .set_delay(start_delay)
+        })
+        .mount(&sidecar)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/remote/status/relogin-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "status": "CANCELLED" })))
+        .mount(&sidecar)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/remote/cancel/relogin-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "cancelled": true })))
+        .mount(&sidecar)
+        .await;
+    let forgotten = forgetting_profile(&sidecar).await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "old").await;
+    assert_eq!(enable(&client).await.status, 200);
+    assert_eq!(client.post("/api/amex/sync").send().await.status, 202);
+    wait_for_post(&sidecar, "/remote/relogin").await;
+
+    let cleared = client.delete("/api/amex/session").send().await;
+    assert_eq!(cleared.status, 204, "{}", cleared.text());
+    settle(&app).await;
+
+    let start_asked = start_asked.lock().unwrap().expect("start requested");
+    let forget_asked = *forgotten
+        .lock()
+        .unwrap()
+        .first()
+        .expect("profile forgotten");
+    assert!(
+        forget_asked >= start_asked + start_delay,
+        "the forget reached the sidecar {:?} after the start, before it was answered",
+        forget_asked.duration_since(start_asked)
+    );
+    assert!(session_of(&app, BANK, member_id).await.is_none());
+}
+
+/// A disconnect that lands while the sync is still reading with the expired session leaves the
+/// sync nothing to log in with: no relogin is sent, so no profile is created after the forget.
+#[tokio::test]
+async fn a_disconnect_during_the_read_sends_no_automatic_relogin() {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .respond_with(
+            ResponseTemplate::new(401)
+                .set_body_json(json!({ "detail": "SESSION_EXPIRED" }))
+                .set_delay(std::time::Duration::from_millis(1500)),
+        )
+        .mount(&sidecar)
+        .await;
+    relogin_attempt(&sidecar, json!({ "status": "DONE", "sessionState": "new" })).await;
+    let forgotten = forgetting_profile(&sidecar).await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "old").await;
+    assert_eq!(enable(&client).await.status, 200);
+    assert_eq!(client.post("/api/amex/sync").send().await.status, 202);
+    wait_for_post(&sidecar, "/accounts").await;
+
+    let cleared = client.delete("/api/amex/session").send().await;
+    assert_eq!(cleared.status, 204, "{}", cleared.text());
+    settle(&app).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+
+    let posts = paths(&sidecar, "POST").await;
+    assert!(!posts.iter().any(|p| p == "/remote/relogin"), "{posts:?}");
+    assert_eq!(forgotten.lock().unwrap().len(), 1);
+    assert!(session_of(&app, BANK, member_id).await.is_none());
 }

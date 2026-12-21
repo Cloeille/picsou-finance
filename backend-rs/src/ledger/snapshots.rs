@@ -127,14 +127,37 @@ pub async fn find_latest_on_or_before<'e>(
     date: NaiveDate,
     source: Option<SnapshotSource>,
 ) -> sqlx::Result<Option<BalanceSnapshot>> {
+    Ok(
+        find_latest_on_or_before_many(db, &[account_id], date, source)
+            .await?
+            .into_iter()
+            .next(),
+    )
+}
+
+/// Batched counterpart of [`find_latest_on_or_before`]: the newest row dated on or before
+/// `date` (optionally of one source only) for each account in `account_ids`, in one round-trip.
+pub async fn find_latest_on_or_before_many<'e>(
+    db: impl DbExec<'e>,
+    account_ids: &[i64],
+    date: NaiveDate,
+    source: Option<SnapshotSource>,
+) -> sqlx::Result<Vec<BalanceSnapshot>> {
+    if account_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    // ROW_NUMBER rather than DISTINCT ON: SQLite has no DISTINCT ON.
     crate::db::query_as(&format!(
-        "{} ORDER BY s.date DESC LIMIT 1",
-        select("s.account_id = $1 AND s.date <= $2 AND ($3::text IS NULL OR s.source = $3)")
+        "SELECT {SNAPSHOT_COLUMNS} FROM (\
+         SELECT *, ROW_NUMBER() OVER (PARTITION BY s.account_id ORDER BY s.date DESC) AS rn \
+         FROM balance_snapshot s \
+         WHERE s.account_id = ANY($1) AND s.date <= $2 AND ($3::text IS NULL OR s.source = $3)\
+         ) s WHERE s.rn = 1 ORDER BY s.account_id"
     ))
-    .bind(account_id)
+    .bind(account_ids)
     .bind(date)
     .bind(source)
-    .fetch_optional(db)
+    .fetch_all(db)
     .await
 }
 
@@ -320,6 +343,64 @@ pub async fn insert_if_absent<'e>(
     .rows_affected())
 }
 
+/// Inserts a batch of snapshots only where no row exists for `(account_id, date)`.
+/// Chunked to stay well under both PostgreSQL and SQLite bind-parameter limits while avoiding
+/// one SQL round-trip per reconstructed day. Returns the total number of rows written.
+pub async fn insert_if_absent_batch(
+    conn: &mut DbHandle<'_>,
+    snapshots: &[NewSnapshot],
+    now: DateTime<Utc>,
+) -> sqlx::Result<u64> {
+    use std::fmt::Write as _;
+
+    if snapshots.is_empty() {
+        return Ok(0);
+    }
+    const COLS: usize = 8;
+    // 100 rows x 8 columns = 800 bind parameters (< SQLite's historical 999 parameter limit).
+    const CHUNK_SIZE: usize = 100;
+    let mut written = 0u64;
+    for chunk in snapshots.chunks(CHUNK_SIZE) {
+        let mut sql = String::from(
+            "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, \
+             created_at, source, native_balance, statement_entered_at) VALUES ",
+        );
+        for (i, _) in chunk.iter().enumerate() {
+            if i > 0 {
+                sql.push_str(", ");
+            }
+            let b = i * COLS;
+            let _ = write!(
+                sql,
+                "(${}, ${}, ${}, ${}, ${}, ${}, ${}, ${})",
+                b + 1,
+                b + 2,
+                b + 3,
+                b + 4,
+                b + 5,
+                b + 6,
+                b + 7,
+                b + 8
+            );
+        }
+        sql.push_str(" ON CONFLICT (account_id, date) DO NOTHING");
+        let mut query = crate::db::query(&sql);
+        for snapshot in chunk {
+            query = query
+                .bind(snapshot.account_id)
+                .bind(snapshot.date)
+                .bind(snapshot.balance)
+                .bind(snapshot.invested_amount)
+                .bind(now)
+                .bind(snapshot.source)
+                .bind(snapshot.native_balance)
+                .bind(snapshot.statement_entered_at);
+        }
+        written += query.execute(&mut *conn).await?.rows_affected();
+    }
+    Ok(written)
+}
+
 /// Writes the native figure of a MANUAL row and the instant it was typed.
 pub async fn set_native_balance<'e>(
     db: impl DbExec<'e>,
@@ -344,6 +425,17 @@ pub async fn delete<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
         .execute(db)
         .await?;
     Ok(())
+}
+
+/// Deletes a point only while it is DERIVED: one a statement the member typed meanwhile turned
+/// MANUAL in place (`accounts::service`) stays. Whether it was deleted.
+pub async fn delete_derived<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<bool> {
+    let done =
+        crate::db::query("DELETE FROM balance_snapshot WHERE id = $1 AND source = 'DERIVED'")
+            .bind(id)
+            .execute(db)
+            .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 /// AccountService.upsertSnapshot(account, balance, invested, date): updates the day's row in

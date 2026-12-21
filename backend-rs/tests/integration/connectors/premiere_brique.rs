@@ -1690,11 +1690,14 @@ async fn wallet_operations_become_gross_transactions_and_taxes_once() {
         .unwrap();
         assert_eq!(budget_neutral, neutral, "{description}");
     }
-    // A tax is a fee, so transfer pairing never retypes it; interest stays a plain credit.
+    // A tax is a fee and interest is interest, so transfer pairing never retypes either; the
+    // capital returned stays a plain transfer leg.
     for (description, tx_type) in [
         ("CSG_CRDS csg · REPAYMENT repayment", Some("FEE")),
         ("INCOME_TAX ir · REPAYMENT repayment", Some("FEE")),
-        ("REPAYMENT repayment", None),
+        ("REPAYMENT repayment", Some("INTEREST")),
+        ("REPAYMENT fresh", Some("INTEREST")),
+        ("REPAYMENT repayment (capital)", None),
     ] {
         let stored: Option<String> =
             picsou::db::query_scalar("SELECT tx_type FROM transaction WHERE description = $1")
@@ -1758,6 +1761,42 @@ async fn wallet_operations_become_gross_transactions_and_taxes_once() {
     answer(&sidecar, "/portfolio", body).await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
     assert_eq!(wallet_transactions(&app).await.len(), 9);
+}
+
+#[tokio::test]
+async fn the_wallets_own_interest_is_capital_income_typed_interest() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-10T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut body = snapshot(vec![], "1000.50", Some(vec![]));
+    body["walletOperations"] = json!([
+        operation("top-up", "TOP_UP", "1000.00", "2026-12-01T10:00:00+01:00"),
+        operation(
+            "wallet",
+            "WALLET_INTEREST",
+            "0.50",
+            "2026-12-05T10:00:00+01:00"
+        ),
+    ]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let stored: (Option<String>, Option<String>) = picsou::db::query_as(
+        "SELECT t.tx_type, c.slug FROM transaction t LEFT JOIN category c ON c.id = t.category_id \
+         WHERE t.description = 'WALLET_INTEREST wallet'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        (
+            Some("INTEREST".to_owned()),
+            Some("revenus-capital".to_owned())
+        )
+    );
 }
 
 #[tokio::test]
@@ -3464,6 +3503,74 @@ async fn a_point_a_sync_read_that_misses_the_rebuilt_day_stops_the_rebuild() {
     assert_eq!(balance_on(&app, LOANS, "2026-08-01").await, None);
 }
 
+/// The import of 1 November: Beta, 300 back of its 500, still running for LPB, so its 200 left
+/// still counts; Gamma not subscribed yet.
+fn before_beta_is_lost() -> Value {
+    let mut body = before_gamma();
+    body["loans"][1]["valueEur"] = n("200");
+    body["loans"][1]["repaid"] = json!(false);
+    body["loansTotalEur"] = n("800");
+    body
+}
+
+/// Syncs [`before_beta_is_lost`] on 1 November, runs `between`, then syncs the year on
+/// 10 December, when LPB calls Beta finished: its 200 is lost on its last payment, 1 September.
+async fn a_loss_stated_after_a_sync<F: AsyncFnOnce(&TestApp)>(between: F) -> TestApp {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-11-01T10:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", before_beta_is_lost()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(balance_on(&app, LOANS, "2026-11-01").await, Some(d("800")));
+    between(&app).await;
+    app.clock.set("2026-12-10T11:00:00Z".parse().unwrap());
+    let client = app.login_admin().await;
+    sidecar.reset().await;
+    answer(&sidecar, "/portfolio", a_year_of_loans()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    app
+}
+
+#[tokio::test]
+async fn a_point_a_sync_read_before_a_loss_lpb_states_later_is_rewritten_lower() {
+    let app = a_loss_stated_after_a_sync(async |_: &TestApp| {}).await;
+
+    // Read live on 1 November with Beta's 200 still owed: the loss explains it, it gives way.
+    assert_eq!(balance_on(&app, LOANS, "2026-11-01").await, Some(d("600")));
+    for day in ["2026-09-01", "2026-11-02", "2026-12-04"] {
+        assert_eq!(balance_on(&app, LOANS, day).await, Some(d("600")), "{day}");
+    }
+    let loans = history(&app, LOANS).await;
+    assert!(every_day(&loans, "2026-12-10"), "{loans:?}");
+}
+
+#[tokio::test]
+async fn a_point_typed_by_hand_is_never_rewritten_by_a_loss_lpb_states_later() {
+    let app = a_loss_stated_after_a_sync(async |app: &TestApp| {
+        let id = account(app, LOANS).await.unwrap().0;
+        picsou::db::query(
+            "UPDATE balance_snapshot SET source = 'MANUAL' WHERE account_id = $1 AND date = $2",
+        )
+        .bind(id)
+        .bind(date("2026-11-01"))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    })
+    .await;
+
+    // The member's own value stays, and the rebuild stops rather than contradict it.
+    let on_november = history(&app, LOANS)
+        .await
+        .into_iter()
+        .find(|p| p.0 == date("2026-11-01").unwrap())
+        .map(|p| (p.1, p.3));
+    assert_eq!(on_november, Some((d("800"), "MANUAL".to_owned())));
+    assert_eq!(balance_on(&app, LOANS, "2026-11-02").await, None);
+}
+
 #[tokio::test]
 async fn the_history_carried_over_from_the_accounts_per_loan_gives_way_to_the_rebuilt_curve() {
     let sidecar = MockServer::start().await;
@@ -3537,6 +3644,43 @@ async fn the_history_carried_over_from_the_accounts_per_loan_gives_way_to_the_re
 }
 
 #[tokio::test]
+async fn a_repayment_month_with_a_part_left_out_says_so_on_both_engines() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut body = two_loans();
+    // Beta's paid instalment: its interest, bonus and penalty left out.
+    for line in body["instalments"].as_array_mut().unwrap() {
+        if line["project"] == "Projet Beta" && line["paid"] == true {
+            line["interestEur"] = Value::Null;
+            line["bonusEur"] = Value::Null;
+            line["penaltyEur"] = Value::Null;
+        }
+    }
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let id = account(&app, LOANS).await.unwrap().0;
+    let months: Value = client
+        .get(&format!("/api/accounts/{id}/loans/repayments"))
+        .send()
+        .await
+        .json();
+    let october = months
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["month"] == "2025-10")
+        .unwrap();
+    assert_eq!(october["gainPartial"], true, "{months}");
+    assert_eq!(october["capitalPartial"], false, "{months}");
+    // Nothing known, never an unknown gain added as 0 in silence; its capital still counts.
+    assert_eq!(october["gainEur"].as_f64(), Some(0.0), "{months}");
+    assert_eq!(october["capitalEur"].as_f64(), Some(500.0), "{months}");
+}
+
+#[tokio::test]
 async fn the_repayments_add_up_by_month_of_payment_for_the_owner_only() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
@@ -3568,6 +3712,15 @@ async fn the_repayments_add_up_by_month_of_payment_for_the_owner_only() {
             ("2025-10", Some(500.0), Some(63.0)),
             ("2025-11", Some(400.0), Some(55.0)),
         ],
+        "{months}"
+    );
+    // Every part known: no month says it is partial.
+    assert!(
+        months
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["capitalPartial"] == false && m["gainPartial"] == false),
         "{months}"
     );
     let (other, _) = super::support::member(&app, "other-member").await;

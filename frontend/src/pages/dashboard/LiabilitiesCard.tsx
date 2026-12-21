@@ -50,10 +50,9 @@ export function LiabilitiesCard({ liabilities }: { liabilities: readonly Dashboa
 
 function LoanProgress({ liability }: { liability: DashboardLiability }) {
   const { t } = useTranslation()
-  const money = useMoney()
-  const { percentPaid, monthlyPayment } = liability
+  const { percentPaid } = liability
 
-  // The wire format drops null fields, so both may be undefined: `== null` covers either.
+  // The wire format drops null fields, so it may be undefined: `== null` covers either.
   if (percentPaid == null) {
     return <span>{t('dashboard.loanParamsUnconfigured')}</span>
   }
@@ -65,16 +64,10 @@ function LoanProgress({ liability }: { liability: DashboardLiability }) {
         value={Math.min(100, Math.max(0, percentPaid))}
         isLabelHidden
       />
-      {/* Two facts, one at each end of the line under the bar: joined, they read as one run of
-          figures. */}
-      <span className="flex items-baseline justify-between gap-3">
-        <span>{t('dashboard.debts.repaid', { share: repaid })}</span>
-        {monthlyPayment != null && (
-          <span className="shrink-0">
-            {t('dashboard.debts.monthly', { amount: money.amount(monthlyPayment, undefined, { maximumFractionDigits: 0 }) })}
-          </span>
-        )}
-      </span>
+      {/* One fact under the bar. The monthly payment is not repeated here: the net worth card
+          gives the month's repayments, and the loan's page each one, so a second figure at the
+          other end of the line only made a pair to read. */}
+      <span>{t('dashboard.debts.repaid', { share: repaid })}</span>
     </span>
   )
 }

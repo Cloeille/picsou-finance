@@ -189,14 +189,22 @@ impl<T: Send + 'static> PendingStore<T> {
         self.take_lease(process_id).await.map(|lease| lease.value)
     }
 
-    /// Re-parks a taken lease under its original creation timestamp. Drops the lease immediately
-    /// without re-inserting if its TTL already elapsed while checked out.
-    pub async fn repark(&self, process_id: String, lease: PendingLease<T>) -> bool {
+    /// Only a live lease can be retried. Time spent verifying a code, including waiting for
+    /// the store lock, counts against the original deadline.
+    pub async fn repark_or_err(
+        &self,
+        process_id: String,
+        lease: PendingLease<T>,
+        detail: &str,
+    ) -> Result<(), NativeSidecarError> {
+        let mut guard = self.state.lock().await;
         let now = self.clock.now();
         if !is_live(now, lease.created_at, self.ttl) {
-            return true;
+            return Err(NativeSidecarError::new(
+                StatusCode::GONE,
+                "AUTH_ATTEMPT_EXPIRED",
+            ));
         }
-        let mut guard = self.state.lock().await;
         guard
             .entries
             .retain(|_, entry| is_live(now, entry.created_at, self.ttl));
@@ -204,7 +212,10 @@ impl<T: Send + 'static> PendingStore<T> {
             && guard.entries.len() >= max
             && !guard.entries.contains_key(&process_id)
         {
-            return false;
+            return Err(NativeSidecarError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                detail,
+            ));
         }
         guard.entries.insert(
             process_id,
@@ -218,23 +229,7 @@ impl<T: Send + 'static> PendingStore<T> {
         } else {
             self.spawn_sweeper_if_needed(&mut guard);
         }
-        true
-    }
-
-    pub async fn repark_or_err(
-        &self,
-        process_id: String,
-        lease: PendingLease<T>,
-        detail: &str,
-    ) -> Result<(), NativeSidecarError> {
-        if self.repark(process_id, lease).await {
-            Ok(())
-        } else {
-            Err(NativeSidecarError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                detail,
-            ))
-        }
+        Ok(())
     }
 }
 
@@ -567,7 +562,13 @@ pub fn unescape_html(input: &str) -> String {
 
 fn decode_entity(s: &str) -> Option<(String, usize)> {
     let rest = s.strip_prefix('&')?;
-    let semi = rest.find(';').filter(|&pos| pos > 0 && pos <= 16)?;
+    // An entity name has at most 16 characters: the `;` is never looked for further, so a page of
+    // bare `&` is decoded in linear time.
+    let semi = rest
+        .bytes()
+        .take(17)
+        .position(|b| b == b';')
+        .filter(|&pos| pos > 0)?;
     let entity = &rest[..semi];
     let consumed = semi + 2; // '&' + entity + ';'
 
@@ -769,6 +770,17 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn entities_are_decoded_in_linear_time() {
+        assert_eq!(unescape_html("caf&eacute; &amp; th&#233;"), "café & thé");
+        let long = format!("&{};", "a".repeat(17));
+        assert_eq!(unescape_html(&long), long);
+        let page = format!("{}x;", "&".repeat(400_000));
+        let started = std::time::Instant::now();
+        assert_eq!(unescape_html(&page), page);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
     struct DropFlag(Arc<AtomicBool>);
 
     impl Drop for DropFlag {
@@ -793,6 +805,14 @@ mod tests {
         assert!(store.put("p3".to_owned(), "secret-3").await);
         // At cap=2, p4 is rejected.
         assert!(!store.put("p4".to_owned(), "secret-4").await);
+        let lease = store.take_lease("p2").await.unwrap();
+        assert!(store.put("p4".to_owned(), "secret-4").await);
+        let full = store
+            .repark_or_err("p2".to_owned(), lease, "FULL")
+            .await
+            .unwrap_err();
+        assert_eq!(full.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(full.detail, "FULL");
     }
 
     #[tokio::test]
@@ -808,7 +828,10 @@ mod tests {
         clock.advance(Duration::from_secs(200));
         assert!(store.put("p1".to_owned(), "secret").await);
         let lease = store.take_lease("p1").await.expect("still live at 200s");
-        assert!(store.repark("p1".to_owned(), lease).await);
+        store
+            .repark_or_err("p1".to_owned(), lease, "FULL")
+            .await
+            .unwrap();
         clock.advance(Duration::from_secs(105));
         assert!(
             store.take("p1").await.is_none(),

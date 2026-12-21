@@ -790,6 +790,27 @@ describe('AccountsPage - accounts as links', () => {
     } as Account
   }
 
+  it('filters a pocket by its wallet while filtering standalone savings by their own type', () => {
+    const accounts = [
+      cashAccount(10, 'CHECKING', 500, { name: 'Main Wallet' }),
+      cashAccount(11, 'LIVRET_A', 200, { name: 'Holiday Pocket', parentAccountId: 10 }),
+      cashAccount(12, 'LDDS', 300, { name: 'Standalone savings' }),
+    ]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
+    render(<AccountsPage />)
+
+    selectTab('CHECKING')
+    expect(screen.getByText('Main Wallet')).toBeInTheDocument()
+    expect(screen.getByText('Holiday Pocket')).toBeInTheDocument()
+    expect(screen.queryByText('Standalone savings')).not.toBeInTheDocument()
+
+    selectTab('SAVINGS')
+    expect(screen.getByText('Standalone savings')).toBeInTheDocument()
+    expect(screen.queryByText('Main Wallet')).not.toBeInTheDocument()
+    expect(screen.queryByText('Holiday Pocket')).not.toBeInTheDocument()
+  })
+
   it('renders account cards and nested pocket cards as accessible links', () => {
     const wallet: Account = { ...cashAccount(10, 'CHECKING', 500), name: 'Main Wallet', provider: 'Revolut' }
     const pocket: Account = { ...cashAccount(11, 'LIVRET_A', 200), name: 'Holiday Pocket', parentAccountId: 10 }

@@ -154,7 +154,7 @@ export function AiCategorizationSection({ settings }: { settings: AdminAiSetting
     <Card padding={5}>
       <CardHeader
         title={t('admin.ai.title')}
-        hint={t('admin.ai.description')}
+        help={t('admin.ai.description')}
         actions={
           !isConfigured && (
             <Button

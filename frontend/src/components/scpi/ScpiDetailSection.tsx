@@ -1,18 +1,17 @@
 import { useState } from 'react'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Dialog } from '@astryxdesign/core/Dialog'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { Text } from '@astryxdesign/core/Text'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { DialogForm } from '@/components/shared/DialogForm'
 import { useIgnoreScpiFund, useUpdateScpiPosition } from '@/features/accounts/hooks'
 import { useMoney } from '@/hooks/use-money'
-import { useWidthTier } from '@/hooks/use-width-tier'
 import { PencilSimple, Plus } from '@phosphor-icons/react'
 import { formatApiError } from '@/lib/errors'
 import { formatDate, formatQuantity, localeFromLanguage } from '@/lib/utils'
@@ -41,8 +40,6 @@ export function ScpiDetailSection({ account }: { account: Account }) {
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const money = useMoney()
-  // Two columns on a phone, three wider, as a property's characteristics.
-  const [measure, tier] = useWidthTier<HTMLDivElement>()
   const ignoreFund = useIgnoreScpiFund()
   const [fundToIgnore, setFundToIgnore] = useState<{ provider: ScpiProvider; fundCode: string } | null>(null)
   const position = account.scpi
@@ -83,38 +80,27 @@ export function ScpiDetailSection({ account }: { account: Account }) {
         )}
 
         {position && (
-          <MetadataList ref={measure} columns={tier === 'narrow' ? 2 : 3}>
-            <MetadataListItem label={t('scpi.shareCount')}>{money.quantity(formatQuantity(position.shareCount))}</MetadataListItem>
-            <MetadataListItem label={t('scpi.withdrawalPrice')}>
-              {position.withdrawalPriceEur != null ? <CurrencyDisplay value={position.withdrawalPriceEur} /> : '—'}
-            </MetadataListItem>
+          <FactTable>
+            <FactRow label={t('scpi.shareCount')} value={money.quantity(formatQuantity(position.shareCount))} />
+            <FactRow label={t('scpi.withdrawalPrice')} value={position.withdrawalPriceEur != null ? <CurrencyDisplay value={position.withdrawalPriceEur} /> : '—'} />
             {position.subscriptionPriceEur != null && (
-              <MetadataListItem label={t('scpi.subscriptionPrice')}>
-                <CurrencyDisplay value={position.subscriptionPriceEur} />
-              </MetadataListItem>
+              <FactRow label={t('scpi.subscriptionPrice')} value={<CurrencyDisplay value={position.subscriptionPriceEur} />} />
             )}
-            <MetadataListItem label={t('scpi.dividendPolicy')}>
-              {t(position.dividendPolicy === 'REINVEST' ? 'scpi.reinvest' : 'scpi.cash')}
-            </MetadataListItem>
+            <FactRow label={t('scpi.dividendPolicy')} value={t(position.dividendPolicy === 'REINVEST' ? 'scpi.reinvest' : 'scpi.cash')} />
             {position.annualDistributionPerShareEur != null && (
               // The form's label carries "(€)" for its input; here the amount says it.
-              <MetadataListItem label={t('scpi.annualDistributionPerShare')}>
-                <CurrencyDisplay value={position.annualDistributionPerShareEur} />
-              </MetadataListItem>
+              <FactRow label={t('scpi.annualDistributionPerShare')} value={<CurrencyDisplay value={position.annualDistributionPerShareEur} />} />
             )}
-            <MetadataListItem label={t('scpi.distributionFrequency')}>
-              {t(distributionFrequencyKey(position.distributionFrequency))}
-            </MetadataListItem>
+            <FactRow label={t('scpi.distributionFrequency')} value={t(distributionFrequencyKey(position.distributionFrequency))} />
             {position.jouissanceDate && (
-              <MetadataListItem label={t('scpi.jouissanceDate')}>{formatDate(position.jouissanceDate, locale)}</MetadataListItem>
+              <FactRow label={t('scpi.jouissanceDate')} value={formatDate(position.jouissanceDate, locale)} />
             )}
             {([
               ['CORUM', 'scpi.corumFundCode', position.corumFundCode],
               ['SOFIDY', 'scpi.sofidyFundCode', position.sofidyFundCode],
               ['LOUVE', 'scpi.louveFundCode', position.louveFundCode],
             ] as const).filter(([, , code]) => code).map(([provider, label, code]) => (
-              <MetadataListItem key={provider} label={t(label)}>
-                <span className="flex flex-wrap items-center gap-2">
+              <FactRow key={provider} label={t(label)} value={<><span className="flex flex-wrap items-center gap-2">
                   <span>{code}</span>
                   {canEdit && (
                     <Button
@@ -125,10 +111,9 @@ export function ScpiDetailSection({ account }: { account: Account }) {
                       onClick={() => setFundToIgnore({ provider, fundCode: code! })}
                     />
                   )}
-                </span>
-              </MetadataListItem>
+                </span></>} />
             ))}
-          </MetadataList>
+          </FactTable>
         )}
 
       </div>

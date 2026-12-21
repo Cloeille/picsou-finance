@@ -68,6 +68,22 @@ impl Synced {
     async fn new() -> Self {
         let sidecar = MockServer::start().await;
         let app = app_with_sidecar(URL, &sidecar).await;
+        Self::signed_in(app, sidecar).await
+    }
+
+    /// With justETF as the source of the ISIN daily histories the sync backfills.
+    async fn with_justetf(justetf: &MockServer) -> Self {
+        let sidecar = MockServer::start().await;
+        let app = TestApp::builder()
+            .with_admin()
+            .env(URL, sidecar.uri())
+            .env("JUSTETF_BASE_URL", justetf.uri())
+            .spawn()
+            .await;
+        Self::signed_in(app, sidecar).await
+    }
+
+    async fn signed_in(app: TestApp, sidecar: MockServer) -> Self {
         let (client, member_id) = admin(&app).await;
         store_session(&app, BANK, member_id, "plain-state").await;
         Self {
@@ -1268,5 +1284,511 @@ async fn securities_reconstruction_ignores_an_exchange_cancelled_later() {
             .rev()
             .map(|n| (day(today, n), d("70")))
             .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn the_fortuneo_sweep_leaves_other_sources_to_the_member_cycle_sweep() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let now = s.app.state.clock.now();
+
+    // Seed an unrelated synced Enable Banking account on the same member with a 90-day ledger.
+    let req_id: i64 = picsou::db::query_scalar(
+        "INSERT INTO requisition (requisition_id, institution_id, institution_name, status, member_id, created_at, updated_at) \
+         VALUES ('r-eb-1', 'EB::FR', 'Some Bank', 'LINKED', $1, now(), now()) RETURNING id",
+    )
+    .bind(s.member_id)
+    .fetch_one(&s.app.state.db)
+    .await
+    .unwrap();
+    let mut eb_draft = picsou::ledger::accounts::NewAccount::new(
+        s.member_id,
+        "Enable Banking Checking",
+        picsou::ledger::model::AccountType::Checking,
+    );
+    eb_draft.is_manual = false;
+    eb_draft.provider = Some("Some Bank".to_owned());
+    eb_draft.external_account_id = Some("eb-uid-1".to_owned());
+    eb_draft.requisition_id = Some(req_id);
+    eb_draft.current_balance = d("500");
+    let eb_account = picsou::ledger::accounts::insert(&s.app.state.db, &eb_draft, now)
+        .await
+        .unwrap();
+    picsou::ledger::snapshots::insert(
+        &s.app.state.db,
+        &picsou::ledger::snapshots::NewSnapshot::derived(eb_account.id, today, d("500"), d("500")),
+        now,
+    )
+    .await
+    .unwrap();
+    let mut eb_tx = picsou::ledger::model::NewTransaction::new(
+        eb_account.id,
+        today - chrono::Days::new(4),
+        "CARD",
+        d("-50"),
+    );
+    eb_tx.is_manual = false;
+    picsou::ledger::transactions::insert(&s.app.state.db, &eb_tx, now)
+        .await
+        .unwrap();
+
+    // Sync Fortuneo: its post-commit sweep is scoped to its own accounts.
+    let rows = vec![
+        tx(Some("op-1"), &day(today, 4), "IN", "50"),
+        tx(Some("op-2"), &day(today, 2), "OUT", "-20"),
+    ];
+    assert_eq!(
+        s.sync(json!([checking("100", rows)])).await["syncStatus"],
+        "SUCCESS"
+    );
+
+    // Fortuneo's post-commit pass sweeps only Fortuneo's own accounts: the Enable Banking account
+    // is left to the once-per-cycle member-wide sweep.
+    let eb_snaps: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(eb_account.id)
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(eb_snaps, vec![(today.to_string(), d("500"))]);
+    picsou::ledger::reconstruct::reconstruct_member_accounts(&s.app.state, s.member_id)
+        .await
+        .unwrap();
+    let eb_snaps: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(eb_account.id)
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        eb_snaps,
+        vec![(day(today, 4), d("500")), (today.to_string(), d("500"))],
+        "the once-per-cycle sweep reconstructs the non-sidecar accounts of every source"
+    );
+
+    let ft_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE member_id = $1 AND external_account_id = 'ft_chk-1'",
+    )
+    .bind(s.member_id)
+    .fetch_one(&s.app.state.db)
+    .await
+    .unwrap();
+    let ft_snaps: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(ft_id)
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        ft_snaps,
+        vec![
+            (day(today, 4), d("120")),
+            (day(today, 2), d("100")),
+            (today.to_string(), d("100")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn window_fallback_without_stable_ids_does_not_reconstruct_history() {
+    let s = Synced::new().await;
+    let today = s.today();
+    // Missing externalId triggers Fortuneo's 90-day rolling-window fallback (truncated ledger).
+    let rows = vec![
+        tx(None, &day(today, 10), "IN", "50"),
+        tx(None, &day(today, 3), "OUT", "-20"),
+    ];
+    assert_eq!(
+        s.sync(json!([checking("100", rows)])).await["syncStatus"],
+        "SUCCESS"
+    );
+
+    let snapshots: Vec<(String, Decimal)> =
+        picsou::db::query_as("SELECT date::text, balance FROM balance_snapshot ORDER BY date")
+            .fetch_all(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        snapshots,
+        vec![(today.to_string(), d("100"))],
+        "a truncated rolling-window fallback is excluded both from Fortuneo's complete-ledger after_commit pass and from the member-wide sweep, so it never back-propagates"
+    );
+}
+
+#[tokio::test]
+async fn shared_fortuneo_account_reconstructs_at_full_balance_and_weights_reads_by_share() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let (_, partner_id) = s.app.create_member("partner", "pw-partner-123").await;
+    let partner_client = s.app.login("partner", "pw-partner-123").await;
+    let now = s.app.state.clock.now();
+
+    assert_eq!(
+        s.sync(json!([checking("200", vec![])])).await["syncStatus"],
+        "SUCCESS"
+    );
+    let account_id = s.account_id().await;
+
+    // Share the account 50/50 between owner and partner.
+    for (member, pct) in [(s.member_id, d("50")), (partner_id, d("50"))] {
+        picsou::db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $4)",
+        )
+        .bind(account_id)
+        .bind(member)
+        .bind(pct)
+        .bind(now)
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    }
+
+    // Owner syncs with full ledger: stored snapshots stay at 100% of the account.
+    let rows = vec![
+        tx(Some("op-1"), &day(today, 4), "INIT", "100"),
+        tx(Some("op-2"), &day(today, 2), "OUT", "-40"),
+    ];
+    assert_eq!(
+        s.sync(json!([checking("200", rows)])).await["syncStatus"],
+        "SUCCESS"
+    );
+
+    let stored: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(account_id)
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        vec![
+            (day(today, 4), d("240")),
+            (day(today, 2), d("200")),
+            (today.to_string(), d("200")),
+        ],
+        "stored snapshots are always at 100% of the shared account"
+    );
+
+    // Partner's sweep never touches an account owned by the first member.
+    let partner_created =
+        picsou::ledger::reconstruct::reconstruct_member_accounts(&s.app.state, partner_id)
+            .await
+            .unwrap();
+    assert_eq!(partner_created, 0);
+
+    // Both owner and partner read the reconstructed curve weighted at their 50% share.
+    for client in [&s.client, &partner_client] {
+        let resp = client
+            .get(&format!("/api/history?accountIds={account_id}&months=1"))
+            .send()
+            .await;
+        assert_eq!(resp.status, 200, "{}", resp.text());
+        let body = resp.json();
+        let points = body.as_array().expect("history array");
+        let by_date: std::collections::HashMap<&str, Decimal> = points
+            .iter()
+            .filter_map(|p| {
+                let date = p["date"].as_str()?;
+                let raw = p["total"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| p["total"].as_number().map(std::string::ToString::to_string))?;
+                Some((date, raw.parse::<Decimal>().ok()?))
+            })
+            .collect();
+        assert_eq!(by_date.get(day(today, 4).as_str()).copied(), Some(d("120")));
+        assert_eq!(by_date.get(day(today, 2).as_str()).copied(), Some(d("100")));
+        assert_eq!(
+            by_date.get(today.to_string().as_str()).copied(),
+            Some(d("100"))
+        );
+    }
+}
+
+/// justETF answers `isin`'s daily closes with `series`, whatever the range asked.
+async fn justetf_history(server: &MockServer, isin: &str, series: &[(&str, &str)]) {
+    let series: Vec<Value> = series
+        .iter()
+        .map(|(date, price)| json!({"date": date, "value": {"raw": n(price)}}))
+        .collect();
+    Mock::given(method("GET"))
+        .and(path(format!("/api/etfs/{isin}/performance-chart")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "series": series })))
+        .mount(server)
+        .await;
+}
+
+/// The `dateFrom` of every daily history justETF was asked for `isin`.
+async fn history_starts(server: &MockServer, isin: &str) -> Vec<String> {
+    let wanted = format!("/api/etfs/{isin}/performance-chart");
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| request.url.path() == wanted)
+        .filter_map(|request| {
+            request
+                .url
+                .query_pairs()
+                .find(|(key, _)| key == "dateFrom")
+                .map(|(_, value)| value.into_owned())
+        })
+        .collect()
+}
+
+fn trade(id: &str, date: &str, kind: &str, quantity: &str, price: &str, isin: &str) -> Value {
+    json!({
+        "externalId": id, "date": date, "label": isin, "amount": n("0"), "txType": kind,
+        "quantity": n(quantity), "unitPrice": n(price), "isin": isin
+    })
+}
+
+async fn snapshots_before(s: &Synced, today: chrono::NaiveDate) -> Vec<(String, Decimal, String)> {
+    picsou::db::query_as(
+        "SELECT date::text, balance, source FROM balance_snapshot WHERE date < $1 ORDER BY date",
+    )
+    .bind(today)
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap()
+}
+
+const ACME: &str = "FR0000120271";
+
+#[tokio::test]
+async fn prices_are_asked_from_the_first_operation_and_fill_only_the_empty_days() {
+    let justetf = MockServer::start().await;
+    let s = Synced::with_justetf(&justetf).await;
+    let today = s.today();
+    let account = |rows: Vec<Value>| {
+        json!([pea(
+            vec![position(Some(ACME), "ACME", "10", "1000")],
+            "1000",
+            "0",
+            rows
+        )])
+    };
+    // A first sync whose price source has nothing: no past day is drawn, the account exists.
+    let bought = trade("op-1", "2023-03-01", "BUY", "10", "90", ACME);
+    assert_eq!(
+        s.sync(account(vec![bought.clone()])).await["syncStatus"],
+        "SUCCESS"
+    );
+    assert_eq!(
+        history_starts(&justetf, ACME).await,
+        vec!["2023-03-01".to_owned()],
+        "asked from the line's first operation, not a year back"
+    );
+    assert_eq!(snapshots_before(&s, today).await, vec![]);
+    // Rows already there: one typed by hand, one written by an earlier sync or reconstruction.
+    let id = s.account_id().await;
+    for (date, balance, source) in [
+        ("2023-03-02", "1234", "MANUAL"),
+        ("2023-03-03", "4321", "DERIVED"),
+    ] {
+        picsou::db::query(
+            "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+             VALUES ($1, $2, $3, $3, now(), $4)",
+        )
+        .bind(id)
+        .bind(chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap())
+        .bind(d(balance))
+        .bind(source)
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    }
+
+    justetf_history(
+        &justetf,
+        ACME,
+        &[
+            ("2023-03-01", "95"),
+            ("2023-03-02", "96"),
+            ("2023-03-03", "97"),
+            ("2023-03-06", "98"),
+        ],
+    )
+    .await;
+    assert_eq!(s.sync(account(vec![bought])).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(
+        snapshots_before(&s, today).await,
+        vec![
+            ("2023-03-01".to_owned(), d("950"), "DERIVED".to_owned()),
+            ("2023-03-02".to_owned(), d("1234"), "MANUAL".to_owned()),
+            ("2023-03-03".to_owned(), d("4321"), "DERIVED".to_owned()),
+            ("2023-03-06".to_owned(), d("980"), "DERIVED".to_owned()),
+        ],
+        "the empty days are drawn, the rows already there are kept"
+    );
+}
+
+#[tokio::test]
+async fn a_delisted_line_without_old_prices_leaves_the_days_it_was_held_undrawn() {
+    const DELISTED: &str = "FR0000184798";
+    let justetf = MockServer::start().await;
+    justetf_history(
+        &justetf,
+        ACME,
+        &[
+            ("2023-03-01", "100"),
+            ("2024-02-01", "110"),
+            ("2024-06-03", "120"),
+        ],
+    )
+    .await;
+    // The source keeps only the delisted line's last months.
+    justetf_history(&justetf, DELISTED, &[("2024-02-01", "5")]).await;
+    let s = Synced::with_justetf(&justetf).await;
+    let today = s.today();
+
+    let rows = vec![
+        trade("op-1", "2023-03-01", "BUY", "10", "90", ACME),
+        trade("op-2", "2023-03-01", "BUY", "100", "20", DELISTED),
+        trade("op-3", "2024-03-01", "SELL", "100", "4", DELISTED),
+    ];
+    assert_eq!(
+        s.sync(json!([pea(
+            vec![position(Some(ACME), "ACME", "10", "1250")],
+            "1250",
+            "0",
+            rows
+        )]))
+        .await["syncStatus"],
+        "SUCCESS"
+    );
+
+    assert_eq!(
+        history_starts(&justetf, DELISTED).await,
+        vec!["2023-03-01".to_owned()]
+    );
+    assert_eq!(
+        snapshots_before(&s, today)
+            .await
+            .into_iter()
+            .map(|(date, balance, _)| (date, balance))
+            .collect::<Vec<_>>(),
+        vec![
+            ("2024-02-01".to_owned(), d("1600")),
+            ("2024-06-03".to_owned(), d("1200")),
+        ],
+        "a day the delisted line is held without a price is not drawn, never valued at zero"
+    );
+}
+
+#[tokio::test]
+async fn a_line_without_operations_and_an_empty_answer_still_ask_from_the_first_operation() {
+    const SOLD: &str = "FR0000184798";
+    const TRANSFERRED: &str = "LU1829219390";
+    let justetf = MockServer::start().await;
+    let s = Synced::with_justetf(&justetf).await;
+    let account = |rows: Vec<Value>| {
+        json!([pea(
+            vec![
+                position(Some(ACME), "ACME", "10", "1000"),
+                // Shares transferred in: no operation names them.
+                position(Some(TRANSFERRED), TRANSFERRED, "10", "50"),
+            ],
+            "1050",
+            "0",
+            rows
+        )])
+    };
+    let rows = vec![
+        trade("op-1", "2022-01-03", "BUY", "5", "20", SOLD),
+        trade("op-2", "2022-06-01", "SELL", "5", "10", SOLD),
+        trade("op-3", "2023-03-01", "BUY", "10", "90", ACME),
+    ];
+    assert_eq!(s.sync(account(rows)).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        history_starts(&justetf, TRANSFERRED).await,
+        vec!["2022-01-01".to_owned()],
+        "from the month of the account's first operation"
+    );
+    assert_eq!(
+        history_starts(&justetf, ACME).await,
+        vec!["2023-03-01".to_owned()],
+        "a held line traded later keeps its own first operation"
+    );
+
+    // An empty ledger leaves the stored one in place: its sold line is still asked for.
+    assert_eq!(s.sync(account(vec![])).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        history_starts(&justetf, SOLD).await,
+        vec!["2022-01-01".to_owned(), "2022-01-01".to_owned()]
+    );
+}
+
+#[tokio::test]
+async fn a_held_line_is_dated_by_its_own_account_only() {
+    const SOLD: &str = "FR0000184798";
+    let justetf = MockServer::start().await;
+    let s = Synced::with_justetf(&justetf).await;
+    let cto = json!({
+        "externalId": "cto-1", "name": "CTO", "type": "COMPTE_TITRES", "balanceEur": 0,
+        "cashBalance": 0, "positions": [], "snapshotComplete": true,
+        // Bought here long after the PEA's first operation.
+        "transactions": [trade("cto-1", "2024-06-03", "BUY", "5", "90", ACME)]
+    });
+    // The PEA holds ACME with no operation naming it.
+    let pea = pea(
+        vec![position(Some(ACME), ACME, "10", "1000")],
+        "1000",
+        "0",
+        vec![
+            trade("pea-1", "2022-01-03", "BUY", "5", "20", SOLD),
+            trade("pea-2", "2022-06-01", "SELL", "5", "10", SOLD),
+        ],
+    );
+
+    assert_eq!(s.sync(json!([cto, pea])).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(
+        history_starts(&justetf, ACME).await,
+        vec!["2022-01-01".to_owned()],
+        "the PEA line starts in the month of its first operation, independently of the CTO"
+    );
+}
+
+#[tokio::test]
+async fn a_followed_instrument_is_asked_from_the_following_lines_first_operation() {
+    const TARGET: &str = "LU1829219390";
+    let justetf = MockServer::start().await;
+    let s = Synced::with_justetf(&justetf).await;
+    // ACME's line follows the fund's price (#1034).
+    picsou::db::query(
+        "INSERT INTO price_alias (member_id, ticker, target, created_at, updated_at) \
+         VALUES ($1, $2, $3, now(), now())",
+    )
+    .bind(s.member_id)
+    .bind(ACME)
+    .bind(TARGET)
+    .execute(&s.app.state.db)
+    .await
+    .unwrap();
+
+    let rows = vec![trade("op-1", "2022-01-03", "BUY", "10", "90", ACME)];
+    assert_eq!(
+        s.sync(json!([pea(
+            vec![position(Some(ACME), ACME, "10", "1000")],
+            "1000",
+            "0",
+            rows
+        )]))
+        .await["syncStatus"],
+        "SUCCESS"
+    );
+
+    assert_eq!(
+        history_starts(&justetf, TARGET).await,
+        vec!["2022-01-01".to_owned()]
     );
 }

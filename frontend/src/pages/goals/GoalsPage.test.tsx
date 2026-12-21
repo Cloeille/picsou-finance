@@ -124,7 +124,7 @@ describe('GoalsPage goal cards', () => {
     expect(card).not.toBeNull()
     expect(within(card).getByRole('progressbar', { name: 'goals.card.progressLabel:New car' })).toBeInTheDocument()
     expect(within(card).getByText('goals.card.state.late')).toBeInTheDocument()
-    expect(within(card).getByText('goals.card.remaining')).toBeInTheDocument()
+    expect(within(card).getByText(/^goals\.card\.monthlyUntil/)).toBeInTheDocument()
     expect(within(card).getByText('goals.card.paceNone')).toBeInTheDocument()
     expect(within(card).getByText(/^10\s?%$/)).toBeInTheDocument()
   })

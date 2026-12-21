@@ -74,7 +74,7 @@ export function AccessKeysSection() {
       <Card padding={5}>
         <CardHeader
           title={t('accessKeys.sectionTitle')}
-          hint={t('accessKeys.sectionDescription')}
+          help={t('accessKeys.sectionDescription')}
           actions={
             <Button
               label={t('accessKeys.newKey')}
@@ -100,7 +100,7 @@ export function AccessKeysSection() {
       </Card>
 
       <Card padding={5}>
-        <CardHeader title={t('accessKeys.connectTitle')} hint={t('accessKeys.connectIntro')} />
+        <CardHeader title={t('accessKeys.connectTitle')} help={t('accessKeys.connectIntro')} />
         <div className="flex min-w-0 flex-col gap-5">
           {desktopMode && !desktopLockEnabled && (
             <Banner

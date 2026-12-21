@@ -231,7 +231,8 @@ Everything persists under `/data` (`picsou.db`, `.secrets/`, and `keys/`).
 `APP_NATIVE_SIDECARS=true` only covers the 6 pure-HTTP connectors (`bourso`, `cic`, `cmes`, `degiro`, `natixis`, `sofidy`). Browser-based connectors — including **Trade Republic** (`tr`, Chromium) — are **not** covered by `APP_NATIVE_SIDECARS=true` and run as opt-in sidecar containers behind Compose profiles in `docker/compose.sqlite.yml`:
 
 - **Chromium profiles:** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
-- **Camoufox profiles:** `amex`, `bnp`, `revolut`
+- **Camoufox profiles:** `bnp`, `revolut`
+- **Firefox over VNC profile** (a plain Firefox the member drives): `amex`
 
 To enable one or more browser connectors on SQLite (or `all-connectors` for all 11), set `COMPOSE_PROFILES` and `APP_SIDECAR_API_KEY` in `docker/.env` before pulling and starting:
 
@@ -429,8 +430,9 @@ docker compose -f docker/docker-compose.yml exec app \
 
 Skip the profile entirely and point Traefik / Nginx Proxy Manager / a Cloudflare Tunnel at the app
 container's `:8080`. Your proxy **must** forward `X-Forwarded-Proto: https` (all of the above do by
-default). Set `PICSOU_PROXY_IP` in `docker/.env` to the proxy's exact IPv4 address as seen by
-the app, then recreate the app. The app accepts forwarded client addresses only from that
+default). Traefik sends `wss` instead on WebSocket upgrades; the app counts it as HTTPS too. Set
+`PICSOU_PROXY_IP` in `docker/.env` to the proxy's exact IPv4 address as seen by the app, then
+recreate the app. The app accepts forwarded client addresses only from that
 peer; direct connections retain their connection address. The bundled `tls` profile configures
 its dedicated proxy address automatically. See [proxy configuration](docs/features/docker-deployment.md#trusted-proxy-client-addresses)
 for subnet overrides.

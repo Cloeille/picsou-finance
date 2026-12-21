@@ -70,6 +70,16 @@ describe('AccountsVisibilityTab', () => {
     resolvePut({ data: { ...ACCOUNTS[0], hidden: true } })
   })
 
+  it('shows a hidden account by clearing the hidden flag', async () => {
+    apiPut.mockResolvedValue({ data: { ...ACCOUNTS[2], hidden: false } })
+    renderTab()
+    await screen.findByText('Cash box')
+
+    fireEvent.click(switchFor('Cash box'))
+    expect(switchFor('Cash box')).toBeChecked()
+    await waitFor(() => expect(apiPut).toHaveBeenCalledWith('/accounts/3/visibility', { hidden: false }))
+  })
+
   it('puts a switch back and says so when the save fails', async () => {
     apiPut.mockRejectedValue(new Error('offline'))
     renderTab()
