@@ -16,7 +16,9 @@ history recorded by ISIN (#702).
 
 1. **justETF** (`JustEtfIsinPriceSource`). `GET /api/etfs/{isin}/quote?currency=EUR` for the
    quote and `/performance-chart` for daily closes, both by ISIN, in EUR. It covers listed shares
-   and ETFs. An unlisted fund answers `latestQuote: null`, which means no price.
+   and ETFs. The chart request starts on the first of the month so the provider cannot
+   infer the exact trade day. The reader keeps only closes in the requested interval.
+   An unlisted fund answers `latestQuote: null`, which means no price.
 2. **Yahoo by ISIN** (`YahooIsinPriceSource`). Yahoo's own search maps the ISIN to the symbols
    Yahoo lists for it (`/v1/finance/search?q=<ISIN>`), and the price is read from the ISIN's
    **reference listing**: the first match, in Yahoo's order, that trades in the currency of the

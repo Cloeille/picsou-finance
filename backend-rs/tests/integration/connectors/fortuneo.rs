@@ -1710,8 +1710,8 @@ async fn a_line_without_operations_and_an_empty_answer_still_ask_from_the_first_
     assert_eq!(s.sync(account(rows)).await["syncStatus"], "SUCCESS");
     assert_eq!(
         history_starts(&justetf, TRANSFERRED).await,
-        vec!["2022-01-03".to_owned()],
-        "from the account's first operation"
+        vec!["2022-01-01".to_owned()],
+        "from the month of the account's first operation"
     );
     assert_eq!(
         history_starts(&justetf, ACME).await,
@@ -1723,7 +1723,7 @@ async fn a_line_without_operations_and_an_empty_answer_still_ask_from_the_first_
     assert_eq!(s.sync(account(vec![])).await["syncStatus"], "SUCCESS");
     assert_eq!(
         history_starts(&justetf, SOLD).await,
-        vec!["2022-01-03".to_owned(), "2022-01-03".to_owned()]
+        vec!["2022-01-01".to_owned(), "2022-01-01".to_owned()]
     );
 }
 
@@ -1753,8 +1753,8 @@ async fn a_held_line_is_dated_by_its_own_account_only() {
 
     assert_eq!(
         history_starts(&justetf, ACME).await,
-        vec!["2022-01-03".to_owned()],
-        "the PEA's line from the PEA's first operation, never from the CTO's later trade"
+        vec!["2022-01-01".to_owned()],
+        "the PEA line starts in the month of its first operation, independently of the CTO"
     );
 }
 
@@ -1789,6 +1789,6 @@ async fn a_followed_instrument_is_asked_from_the_following_lines_first_operation
 
     assert_eq!(
         history_starts(&justetf, TARGET).await,
-        vec!["2022-01-03".to_owned()]
+        vec!["2022-01-01".to_owned()]
     );
 }

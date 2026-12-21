@@ -361,8 +361,10 @@ service checks coverage and fetches missing data separately for each instrument.
 For ranges longer than two weeks, coverage gaps of at most a week are acceptable.
 A range of two weeks or less always triggers a fetch, since a recent quote alone
 cannot tell us the prices on the days before it. For periods longer than a year,
-Picsou requests exact dates from Yahoo to get past the five-year limit on named
-ranges. Prices already stored are never replaced (insert-if-absent). The
+Picsou uses a date range to get past Yahoo's five-year limit on named ranges.
+Requests to Yahoo and justETF that need a start date use the first of the month
+to avoid disclosing the exact trade day. Picsou drops earlier quotes locally and
+keeps prices already stored (insert-if-absent). The
 reconstruction that follows only fills empty days: MANUAL rows, the rows earlier
 syncs wrote and the days an earlier reconstruction drew keep their figures. So a
 history cut a year before the first sync fills its older days at the next sync.

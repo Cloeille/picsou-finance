@@ -685,7 +685,7 @@ async fn backfill_prices(state: &AppState, prepared: &[PreparedAccount], member_
             .await
         {
             Ok(saved) => tracing::info!(
-                "Fortuneo backfilled {saved} price(s) for {} instrument(s) from {from}",
+                "Fortuneo backfilled {saved} price(s) for {} instrument(s)",
                 tickers.len()
             ),
             Err(e) => tracing::warn!(

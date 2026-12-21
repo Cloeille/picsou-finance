@@ -133,8 +133,9 @@ sync, and sold lines stay visible.
   not asked again before a reconnection.
 - **History.** The prices of every line the account traded (this import's trades and the stored
   ones, so a backfill that failed earlier is asked again; a complete series is skipped) are
-  backfilled, each from its own first trade (Yahoo is asked for those exact dates past a
-  year, so a line traded more than five years ago is not cut at five years), then `ledger/reconstruct.rs` replays the trades into
+  backfilled, each from its own first trade. For histories longer than a year, Yahoo
+  receives the start of the month and can return prices older than five years.
+  Picsou keeps only the requested days. Then `ledger/reconstruct.rs` replays the trades into
   the holes of the balance history, up to the day the trades were fetched through (never a later
   day, which could miss its trades), anchored on today's holdings, on every import (not only when the ledger changed, so a failed rebuild
   or a price that arrived since is retried), in a savepoint; a failed reconstruction is rolled

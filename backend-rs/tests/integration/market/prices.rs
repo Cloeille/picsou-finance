@@ -660,17 +660,17 @@ async fn refresh_prices_records_todays_snapshot_even_when_quotes_already_warmed_
 }
 
 #[tokio::test]
-async fn a_yahoo_history_older_than_five_years_asks_for_its_own_dates() {
+async fn a_yahoo_history_older_than_five_years_hides_the_trade_day_and_filters_the_result() {
     use chrono::NaiveDate;
 
     let yahoo = MockServer::start().await;
     let coingecko = MockServer::start().await;
     let app = app(&yahoo, &coingecko).await;
-    // 2018-03-01 to the clock's 2026-01-15: past the 5y a named range would stop at.
-    let first = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2018, 3, 1, 9, 0, 0)
+    // 2018-03-12 to the clock's 2026-01-15: past the 5y a named range would stop at.
+    let first = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2018, 3, 12, 9, 0, 0)
         .unwrap()
         .timestamp();
-    // The application zone's midnights on the first day and the day after today.
+    // The application zone's midnights on the first of the month and the day after today.
     let midnight = |date: NaiveDate| {
         date.and_time(chrono::NaiveTime::MIN)
             .and_local_timezone(app.state.clock.zone())
@@ -693,8 +693,8 @@ async fn a_yahoo_history_older_than_five_years_asks_for_its_own_dates() {
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({"chart": {"result": [{
                 "meta": {"currency": "EUR", "regularMarketPrice": 150.0},
-                "timestamp": [first],
-                "indicators": {"quote": [{"close": [95.5]}]}
+                "timestamp": [first - 86_400, first],
+                "indicators": {"quote": [{"close": [91.0, 95.5]}]}
             }]}})),
         )
         .mount(&yahoo)
@@ -706,12 +706,20 @@ async fn a_yahoo_history_older_than_five_years_asks_for_its_own_dates() {
         .prices()
         .backfill_historical_prices(
             &BTreeSet::from(["AI.PA".to_owned()]),
-            NaiveDate::from_ymd_opt(2018, 3, 1).unwrap(),
+            NaiveDate::from_ymd_opt(2018, 3, 12).unwrap(),
             false,
         )
         .await;
 
-    assert_eq!(saved, 1, "the 2018 close is recorded");
+    assert_eq!(saved, 1);
+    let row: (String, String) = picsou::db::query_as(
+        "SELECT date::text, price_eur::text FROM price_snapshot WHERE ticker = 'AI.PA'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(row.0, "2018-03-12");
+    assert_eq!(d(&row.1), d("95.5"));
 }
 
 #[tokio::test]

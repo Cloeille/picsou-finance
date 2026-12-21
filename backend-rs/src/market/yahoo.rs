@@ -939,14 +939,14 @@ impl YahooFinance {
             8..=30 => "range=1mo".to_owned(),
             31..=90 => "range=3mo".to_owned(),
             91..=365 => "range=1y".to_owned(),
-            // A named range stops at 5y: a line traded since earlier (a Fortuneo or IBKR ledger
-            // from its first operation) asks for its own dates, the application zone's midnights
-            // around [from, to], the days the bars are filed under.
+            // Named ranges stop at five years. Bound a longer series by local midnights
+            // so the day used for each bar matches the application's calendar.
             _ => {
                 let zone = self.clock.zone();
+                let start = super::history_request_start(from);
                 format!(
                     "period1={}&period2={}",
-                    super::coingecko::local_start_of_day_epoch(zone, from),
+                    super::coingecko::local_start_of_day_epoch(zone, start),
                     super::coingecko::local_start_of_day_epoch(zone, to + chrono::Days::new(1))
                 )
             }
