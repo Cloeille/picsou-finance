@@ -183,6 +183,9 @@ function invalidatePortfolioDependentQueries(
   ])
 }
 
+// Balance and price screens opt into focus refetching: a mounted page in an installed web
+// app must refresh when it comes back to the foreground. staleTime still gates each refetch,
+// and the global default stays off so unrelated queries and form drafts are left alone.
 export function usePortfolio() {
   const queryClient = useQueryClient()
   const previousPortfolio = useRef<PortfolioLine[] | undefined>(undefined)
@@ -300,10 +303,11 @@ export function usePortfolio() {
       return enriched
     },
     staleTime: QUERY_STALE_TIMES.accountDetail,
-    // Keep live prices actually live in an open tab (refetchOnWindowFocus is
-    // globally off). PriceFreshnessDot's 3 min "live" threshold deliberately
-    // sits above this 2 min interval (+ latency) so the dot doesn't flicker.
+    // Keep live prices actually live in an open tab, including while it stays in the
+    // foreground. PriceFreshnessDot's 3 min "live" threshold deliberately sits above
+    // this 2 min interval (+ latency) so the dot doesn't flicker.
     refetchInterval: QUERY_STALE_TIMES.accountDetail,
+    refetchOnWindowFocus: true,
   })
 
   useEffect(() => {
@@ -326,6 +330,7 @@ export function useAccounts() {
     queryKey: ['accounts'],
     queryFn: accountsApi.list,
     staleTime: QUERY_STALE_TIMES.accounts,
+    refetchOnWindowFocus: true,
   })
 }
 
@@ -405,6 +410,7 @@ export function useAccount(id: number) {
     queryFn: () => accountsApi.get(id),
     staleTime: QUERY_STALE_TIMES.accountDetail,
     enabled: isValidAccountId(id),
+    refetchOnWindowFocus: true,
   })
 }
 
@@ -442,6 +448,7 @@ export function useAccountPositions(id: number, enabled = true) {
     queryFn: () => accountsApi.positions(id),
     staleTime: QUERY_STALE_TIMES.accountDetail,
     enabled: enabled && isValidAccountId(id),
+    refetchOnWindowFocus: true,
   })
 }
 
@@ -487,6 +494,7 @@ export function useHoldingsWithLivePrices(id: number, enabled = true) {
     // Same rationale as usePortfolio: the "live" dot must not outlive the data.
     refetchInterval: QUERY_STALE_TIMES.accountDetail,
     enabled: enabled && isValidAccountId(id),
+    refetchOnWindowFocus: true,
   })
 
   useEffect(() => {
@@ -924,6 +932,7 @@ export function useAllAccounts({ refetchInterval }: { refetchInterval?: number |
     queryFn: accountsApi.listAll,
     staleTime: QUERY_STALE_TIMES.accounts,
     refetchInterval,
+    refetchOnWindowFocus: true,
   })
 }
 

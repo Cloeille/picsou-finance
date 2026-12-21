@@ -1,5 +1,8 @@
 import '@testing-library/jest-dom/vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { dashboardApi } from '@/features/dashboard/api'
+import { createQueryClient } from '@/lib/query-client'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DashboardData, GoalProgress } from '@/types/api'
@@ -56,7 +59,11 @@ vi.mock('./AllocationCard', () => ({
 vi.mock('@/components/shared/AddAccountModal', () => ({
   AddAccountModal: (props: { open: boolean }) => {
     addAccountModalSpy(props)
-    return <div data-testid="add-account-modal" data-open={String(props.open)} />
+    return (
+      <div data-testid="add-account-modal" data-open={String(props.open)}>
+        <input aria-label="Account name" />
+      </div>
+    )
   },
 }))
 vi.mock('@/components/sync/SyncAllModal', () => ({
@@ -413,6 +420,35 @@ describe('DashboardPage loading and errors', () => {
 
     expect(screen.getByRole('heading', { level: 1, name: 'dashboard.title' })).toBeInTheDocument()
     expect(screen.getByRole('radiogroup', { name: 'dashboard.period' })).toBeInTheDocument()
+  })
+
+  it('keeps the first-account draft through a failed foreground refresh and retry', async () => {
+    const { useDashboard } = await vi.importActual<typeof import('@/features/dashboard/hooks')>('@/features/dashboard/hooks')
+    hooks.useDashboard.mockImplementation(useDashboard)
+    const client = createQueryClient()
+    client.setQueryDefaults(['dashboard'], { retry: false })
+    const data = { ...EMPTY, totalNetWorth: 0 }
+    client.setQueryData(['dashboard'], data)
+    const get = vi.spyOn(dashboardApi, 'get').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(data)
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter><DashboardPage /></MemoryRouter>
+        </QueryClientProvider>,
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'desktop.emptyDashboard.cta' }))
+      fireEvent.change(await screen.findByLabelText('Account name'), { target: { value: 'Savings' } })
+      vi.setSystemTime(new Date(NOW.getTime() + 10 * 60_000))
+      act(() => { window.dispatchEvent(new Event('visibilitychange')) })
+      const retry = await screen.findByRole('button', { name: 'common.retry' })
+      expect(screen.getByLabelText('Account name')).toHaveValue('Savings')
+      fireEvent.click(retry)
+      await waitFor(() => expect(retry).not.toBeInTheDocument())
+      expect(get).toHaveBeenCalledTimes(2)
+      expect(screen.getByLabelText('Account name')).toHaveValue('Savings')
+    } finally {
+      get.mockRestore()
+    }
   })
 
   it('offers to retry when the figures fail to load', () => {
