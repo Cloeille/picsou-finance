@@ -2250,8 +2250,8 @@
       "scope": "Synchronisiert Ihre Mitarbeitersparpläne bei Crédit Mutuel oder CIC (PEE, PEG, PERCOL) und die darin gehaltenen Fonds: Anteile, Anteilswert und Gewinn.",
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warten Sie, bevor Sie es erneut versuchen.",
-        "invalidCredentials": "Ungültiger Benutzername oder ungültiges Passwort.",
-        "actionRequired": "Die Website verlangt zuerst eine Aktion von Ihnen (Bedingungen akzeptieren, Kontaktdaten ergänzen). Melden Sie sich einmal auf der Website an und versuchen Sie es dann erneut.",
+        "invalidCredentials": "Ungültiger Benutzername oder ungültiges Passwort. Die Bank hat den Zugang eventuell auch gesperrt: Prüfen Sie das auf ihrer Website, bevor Sie es erneut versuchen.",
+        "actionRequired": "Die Bank hat die Anmeldung ohne für Picsou lesbaren Grund abgelehnt oder verlangt eine Aktion auf ihrer Website (Bedingungen akzeptieren, Kontaktdaten ergänzen). Melden Sie sich einmal auf der Website an, um den Grund zu sehen, und versuchen Sie es dann erneut.",
         "mfaTypeUnsupported": "Die Website hat einen Digipass oder Safetrans verlangt, den Picsou nicht unterstützt. Wählen Sie in Ihren Sicherheitseinstellungen die mobile Bestätigung oder SMS.",
         "appValidationTimeout": "Die mobile Bestätigung wurde nicht rechtzeitig erteilt. Bitte beginnen Sie von vorn.",
         "appValidationCancelled": "Die mobile Bestätigung wurde in der App abgelehnt.",
@@ -2289,8 +2289,8 @@
       "scope": "Synchronisiert Ihre Giro- und Sparkonten bei CIC oder Crédit Mutuel (Livret A, LDDS, PEL…), die die PSD2-Bankverbindung nicht liefert. Nur Salden.",
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warten Sie, bevor Sie es erneut versuchen.",
-        "invalidCredentials": "Ungültige Kundennummer oder ungültiges Passwort. Prüfen Sie auch die gewählte Bank.",
-        "actionRequired": "Die Website verlangt zuerst eine Aktion von Ihnen (Bedingungen akzeptieren, Kontaktdaten ergänzen). Melden Sie sich einmal auf der Website an und versuchen Sie es dann erneut.",
+        "invalidCredentials": "Ungültige Kundennummer oder ungültiges Passwort. Prüfen Sie auch die gewählte Bank. Die Bank hat den Zugang eventuell auch gesperrt: Prüfen Sie das auf ihrer Website, bevor Sie es erneut versuchen.",
+        "actionRequired": "Die Bank hat die Anmeldung ohne für Picsou lesbaren Grund abgelehnt oder verlangt eine Aktion auf ihrer Website (Bedingungen akzeptieren, Kontaktdaten ergänzen). Melden Sie sich einmal auf der Website an, um den Grund zu sehen, und versuchen Sie es dann erneut.",
         "mfaTypeUnsupported": "Die Website hat einen Digipass oder Safetrans verlangt, den Picsou nicht unterstützt. Wählen Sie in Ihren Sicherheitseinstellungen die mobile Bestätigung oder SMS.",
         "appValidationTimeout": "Die mobile Bestätigung wurde nicht rechtzeitig erteilt. Bitte beginnen Sie von vorn.",
         "appValidationCancelled": "Die mobile Bestätigung wurde in der App abgelehnt.",

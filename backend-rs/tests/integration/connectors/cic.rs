@@ -689,7 +689,7 @@ async fn a_password_rejected_during_a_reconnection_requires_new_credentials() {
         assert_eq!(rejected.json()["code"], "INVALID_CREDENTIALS");
         assert_eq!(
             rejected.json()["detail"],
-            "CIC rejected the customer number or password"
+            "CIC rejected the customer number or password, or locked the access"
         );
         let current = status(&client).await;
         assert_eq!(current["isActive"], false);

@@ -2680,8 +2680,8 @@
       "scope": "Syncs your Crédit Mutuel or CIC employee savings plans (PEE, PEG, PERCOL) and the funds they hold: units, unit value and gain.",
       "errors": {
         "tooManyAttempts": "Too many attempts. Please wait before retrying.",
-        "invalidCredentials": "Invalid username or password.",
-        "actionRequired": "The site needs you to act first (terms to accept, contact details to complete). Sign in once on the website, then retry.",
+        "invalidCredentials": "Invalid username or password. The bank may also have locked the access: check on its website before retrying.",
+        "actionRequired": "The bank refused the login without a reason Picsou can read, or needs you to act on its website (terms to accept, contact details to complete). Sign in once on the website to see why, then retry.",
         "mfaTypeUnsupported": "The site asked for a Digipass or Safetrans, which Picsou cannot handle. Choose mobile confirmation or SMS in your security settings.",
         "appValidationTimeout": "The mobile confirmation was not approved in time. Please start over.",
         "appValidationCancelled": "The mobile confirmation was refused in the app.",
@@ -2719,8 +2719,8 @@
       "scope": "Syncs your CIC or Crédit Mutuel current and savings accounts (Livret A, LDDS, PEL…), which the PSD2 bank connection does not return. Balances only.",
       "errors": {
         "tooManyAttempts": "Too many attempts. Please wait before retrying.",
-        "invalidCredentials": "Invalid customer number or password. Check the selected bank too.",
-        "actionRequired": "The site needs you to act first (terms to accept, contact details to complete). Sign in once on the website, then retry.",
+        "invalidCredentials": "Invalid customer number or password. Check the selected bank too. The bank may also have locked the access: check on its website before retrying.",
+        "actionRequired": "The bank refused the login without a reason Picsou can read, or needs you to act on its website (terms to accept, contact details to complete). Sign in once on the website to see why, then retry.",
         "mfaTypeUnsupported": "The site asked for a Digipass or Safetrans, which Picsou cannot handle. Choose mobile confirmation or SMS in your security settings.",
         "appValidationTimeout": "The mobile confirmation was not approved in time. Please start over.",
         "appValidationCancelled": "The mobile confirmation was refused in the app.",
