@@ -608,3 +608,43 @@ async fn disconnecting_cancels_a_parked_login_and_forgets_the_session_and_creden
         .await;
     assert_eq!(late.json()["code"], "AUTH_ATTEMPT_EXPIRED");
 }
+
+#[tokio::test]
+async fn deleting_the_last_linxea_account_forgets_a_parked_login() {
+    let sidecar = MockServer::start().await;
+    portfolio_answers(&sidecar, portfolio("state-2", json!(null))).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    login_with_code(&app, &client, &sidecar, true).await;
+    let account_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE member_id = $1 AND external_account_id = 'linxea_C-1'",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let before_gen = app.state.connectors.linxea_logins.generation(member_id);
+    // A second login waits for its code when the member deletes their last synced Linxea account.
+    let initiated = client
+        .post("/api/linxea/auth/initiate")
+        .json(&json!({ "login": "member@example.org", "password": "secret", "remember": true }))
+        .send()
+        .await;
+    assert_eq!(initiated.status, 200, "{}", initiated.text());
+
+    let deleted = client
+        .delete(&format!("/api/accounts/{account_id}"))
+        .send()
+        .await;
+
+    assert_eq!(deleted.status, 204, "{}", deleted.text());
+    assert!(session_of(&app, BANK, member_id).await.is_none());
+    assert!(app.state.connectors.linxea_logins.generation(member_id) > before_gen);
+    let late = client
+        .post("/api/linxea/auth/complete")
+        .json(&json!({ "processId": "p-1", "code": "123456" }))
+        .send()
+        .await;
+    assert_eq!(late.json()["code"], "AUTH_ATTEMPT_EXPIRED");
+    assert!(session_of(&app, BANK, member_id).await.is_none());
+}
