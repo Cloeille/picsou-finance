@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 
@@ -79,6 +79,39 @@ describe('IbkrPanel', () => {
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/ibkr/connect', { token: 'tok-new', queryId: '987654' }))
     expect(await screen.findByRole('button', { name: 'sync.ibkr.sync' })).toBeInTheDocument()
     expect(screen.queryByText('sync.ibkr.statusTokenRefused')).not.toBeInTheDocument()
+  })
+
+  it('blocks Disconnect while a replacement token is being stored', async () => {
+    apiGet.mockResolvedValue(connected({ status: 'REAUTH_REQUIRED' }))
+    apiPost.mockReturnValue(new Promise(() => {}))
+
+    renderPanel()
+    fireEvent.change(await screen.findByLabelText('sync.ibkr.token'), { target: { value: 'tok-new' } })
+    fireEvent.change(screen.getByLabelText('sync.ibkr.queryId'), { target: { value: '987654' } })
+    const disconnect = screen.getByRole('button', { name: 'sync.ibkr.disconnect' })
+    expect(disconnect).not.toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'sync.ibkr.replaceToken' }))
+
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/ibkr/connect', { token: 'tok-new', queryId: '987654' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'sync.ibkr.disconnect' })).toHaveAttribute('aria-disabled', 'true'))
+    fireEvent.click(screen.getByRole('button', { name: 'sync.ibkr.disconnect' }))
+    expect(apiDelete).not.toHaveBeenCalled()
+  })
+
+  it('ignores a replacement token while the connection is being removed', async () => {
+    apiGet.mockResolvedValue(connected({ status: 'REAUTH_REQUIRED' }))
+    apiDelete.mockReturnValue(new Promise(() => {}))
+
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: 'sync.ibkr.disconnect' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.delete' }))
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/ibkr/connection'))
+
+    fireEvent.change(screen.getByLabelText('sync.ibkr.token'), { target: { value: 'tok-new' } })
+    fireEvent.change(screen.getByLabelText('sync.ibkr.queryId'), { target: { value: '987654' } })
+    fireEvent.submit(screen.getByLabelText('sync.ibkr.token').closest('form')!)
+    expect(apiPost).not.toHaveBeenCalled()
   })
 
   it('turns a sync that IBKR refuses into the replace-token form with a translated message', async () => {

@@ -2,6 +2,7 @@
 //! Service stubbed by wiremock. Synthetic account ids and tokens only.
 
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use http::StatusCode;
 use picsou::ledger::sidecar::SyncStatus;
@@ -544,23 +545,33 @@ async fn an_expired_token_surfaces_ibkr_message_and_needs_reauth() {
 async fn a_token_pasted_while_the_old_one_is_refused_stays_connected() {
     let f = Fixture::new().await;
     f.connect().await;
+    // Asked once the sync has loaded the old credentials, then slow to refuse them.
+    let (refusal, asked) = Slow::answering(ResponseTemplate::new(200).set_body_string(
+        "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1012</ErrorCode>\
+         <ErrorMessage>Token has expired.</ErrorMessage></FlexStatementResponse>",
+    ));
     Mock::given(method("GET"))
         .and(path("/SendRequest"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_string(
-                    "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1012</ErrorCode>\
-                     <ErrorMessage>Token has expired.</ErrorMessage></FlexStatementResponse>",
-                )
-                .set_delay(std::time::Duration::from_millis(800)),
-        )
+        .respond_with(refusal)
         .mount(&f.server)
         .await;
-    // The sync is waiting on IBKR with the old token when the member pastes a new one.
-    let (sync, ()) = tokio::join!(f.sync(), async {
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let synced = AtomicBool::new(false);
+    let sync = async {
+        let out = f.sync().await;
+        synced.store(true, Ordering::Release);
+        out
+    };
+    let reconnect = async {
+        tokio::time::timeout(std::time::Duration::from_secs(10), asked.notified())
+            .await
+            .expect("IBKR was never asked");
         f.connect().await;
-    });
+        assert!(
+            !synced.load(Ordering::Acquire),
+            "the new token was stored only after the refusal"
+        );
+    };
+    let (sync, ()) = tokio::join!(sync, reconnect);
     assert_eq!(sync.0, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(sync.1["code"], json!("SESSION_EXPIRED"));
     assert_eq!(f.status().await["status"], json!("CONNECTED"));

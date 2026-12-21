@@ -37,8 +37,8 @@ fn sync_error(detail: impl Into<String>) -> AppError {
     AppError::status(StatusCode::UNPROCESSABLE_ENTITY, detail)
 }
 
-/// A SyncException only new credentials clear (refused or undecryptable token): coded
-/// SESSION_EXPIRED, and the connection is marked REAUTH_REQUIRED.
+/// A SyncException only a new token clears (IBKR refused it): coded SESSION_EXPIRED, and the
+/// connection is marked REAUTH_REQUIRED.
 fn session_expired(detail: impl Into<String>) -> AppError {
     AppError::coded(StatusCode::UNPROCESSABLE_ENTITY, SESSION_EXPIRED, detail)
 }

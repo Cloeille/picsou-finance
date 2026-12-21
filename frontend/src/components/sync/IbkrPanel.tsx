@@ -11,7 +11,7 @@ import { useIbkrStatus, useConnectIbkr, useSyncIbkr, useDisconnectIbkr } from '@
 import { extractErrorMessage, getErrorCode } from '@/lib/errors'
 import { formatDateTime } from '@/lib/utils'
 
-/** IBKR refused the Flex token (expired or revoked): only a new one clears it. */
+/** IBKR refused the Flex token (expired, revoked or mistyped): only a new one clears it. */
 const STATUS_REAUTH_REQUIRED = 'REAUTH_REQUIRED'
 const SESSION_EXPIRED = 'SESSION_EXPIRED'
 
@@ -45,7 +45,8 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
 
   function handleConnect(e: React.FormEvent) {
     e.preventDefault()
-    if (!token.trim() || !queryId.trim()) return
+    // A removal still in flight would delete the token stored meanwhile, or come after it.
+    if (!token.trim() || !queryId.trim() || disconnectMutation.isPending) return
     connectMutation.mutate(
       { token: token.trim(), queryId: queryId.trim() },
       {
@@ -107,7 +108,8 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
         <ConnectorSessionActions
           translationPrefix="sync.ibkr"
           syncing={syncMutation.isPending}
-          disconnecting={disconnectMutation.isPending}
+          // A replacement still in flight would store the connection again after its removal.
+          disconnecting={disconnectMutation.isPending || connectMutation.isPending}
           disconnectLabel={t('sync.ibkr.disconnect')}
           onSync={tokenRefused ? undefined : () => syncMutation.mutate(undefined, {
             onSuccess: (accounts) => {
@@ -116,7 +118,7 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
             },
             onError: (err: unknown) => setError(errorMessage(err, 'sync.ibkr.errors.syncFailed')),
           })}
-          onDisconnect={() => setShowDisconnectConfirm(true)}
+          onDisconnect={() => { if (!connectMutation.isPending) setShowDisconnectConfirm(true) }}
         />
       )}
 
@@ -127,7 +129,7 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
         onOpenChange={setShowDisconnectConfirm}
         title={t('sync.ibkr.disconnect')}
         description={t('sync.ibkr.disconnectConfirm')}
-        onConfirm={() => disconnectMutation.mutate(undefined, {
+        onConfirm={() => !connectMutation.isPending && disconnectMutation.mutate(undefined, {
           onSuccess: () => {
             setShowDisconnectConfirm(false)
             setError(null)

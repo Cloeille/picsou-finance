@@ -233,7 +233,7 @@ See the [ADR](../decisions/2026-07-19-ibkr-flex-web-service.md) for the full API
   Both fail the sync with the `SESSION_EXPIRED` code the other connectors use for a session
   only a new login clears, and flip the connection to `REAUTH_REQUIRED`: the member-wide sync
   reports `NeedsReauth`, the Sync All row says to reconnect and opens the IBKR tab, and the tab
-  shows "Token expired or revoked" with the form to paste a new token and query id
+  shows "Token refused" with the form to paste a new token and query id
   (`/api/ibkr/connect` sets the status back to `CONNECTED`). Any other failure flips it to
   `ERROR`, with IBKR's message and code as the detail. The failure status is written only while
   the connection keeps the credentials generation the sync started with, so a token pasted

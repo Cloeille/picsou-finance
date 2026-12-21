@@ -346,7 +346,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       type: 'ibkr' as const, name: 'Interactive Brokers', provider: 'Interactive Brokers',
       active: ibkrStatus?.connected ?? false, lastSyncedAt: ibkrStatus?.lastSyncedAt ?? null,
       failed: ibkrStatus?.status === 'ERROR' || ibkrStatus?.status === 'REAUTH_REQUIRED',
-      // An expired or revoked Flex token only clears with a new one, pasted on the IBKR tab.
+      // A refused Flex token (expired, revoked or mistyped) only clears with a new one, pasted on the IBKR tab.
       reauth: ibkrStatus?.status === 'REAUTH_REQUIRED',
     },
     {
