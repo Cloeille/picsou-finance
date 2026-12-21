@@ -35,7 +35,7 @@ function renderIt() {
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   }
-  return render(<AmexAutoReconnect />, { wrapper: Wrapper })
+  return { ...render(<AmexAutoReconnect />, { wrapper: Wrapper }), queryClient }
 }
 
 const LABEL = 'sync.amex.autoReconnect.label'
@@ -107,6 +107,32 @@ describe('AmexAutoReconnect', () => {
     )
     await waitFor(() => expect(screen.queryByLabelText('sync.amex.autoReconnect.login')).toBeNull())
     expect(screen.getByRole('checkbox', { name: LABEL })).toBeChecked()
+    expect(screen.queryByDisplayValue('s3cret')).toBeNull()
+  })
+
+  it('cannot save a password made only of spaces', async () => {
+    apiGet.mockResolvedValue({ data: { ...ACTIVE, autoReconnect: false } })
+    renderIt()
+    fireEvent.click(await screen.findByRole('checkbox', { name: LABEL }))
+    fireEvent.change(screen.getByLabelText('sync.amex.autoReconnect.login'), { target: { value: 'u' } })
+    fireEvent.change(screen.getByLabelText('sync.amex.autoReconnect.password'), { target: { value: '   ' } })
+    expect(screen.getByRole('button', { name: 'sync.amex.autoReconnect.save' })).toBeDisabled()
+  })
+
+  it('drops a typed password when the session lapses while the form is open', async () => {
+    apiGet.mockResolvedValue({ data: { ...ACTIVE, autoReconnect: false } })
+    const { queryClient } = renderIt()
+    fireEvent.click(await screen.findByRole('checkbox', { name: LABEL }))
+    fireEvent.change(screen.getByLabelText('sync.amex.autoReconnect.password'), { target: { value: 's3cret' } })
+
+    apiGet.mockResolvedValue({ data: { ...ACTIVE, isActive: false, autoReconnect: false } })
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.queryByText(LABEL)).toBeNull())
+
+    apiGet.mockResolvedValue({ data: { ...ACTIVE, autoReconnect: false } })
+    await queryClient.invalidateQueries()
+    expect(await screen.findByRole('checkbox', { name: LABEL })).not.toBeChecked()
+    expect(screen.queryByLabelText('sync.amex.autoReconnect.password')).toBeNull()
     expect(screen.queryByDisplayValue('s3cret')).toBeNull()
   })
 

@@ -19,20 +19,24 @@ import { extractErrorMessage } from "@/lib/errors"
  * `autoReconnect` (server/Docker, never the desktop app), to a connected member or to one whose
  * session lapsed but still holds a stored login (a relogin that needs a code or failed
  * temporarily keeps it), so the member can always opt out. The stored password is write-only:
- * the API never returns it, so the form always starts empty.
+ * the API never returns it, so the form always starts empty. Hiding the card unmounts the form,
+ * so a password typed before the session lapsed is not kept for when it comes back.
  */
 export function AmexAutoReconnect() {
-  const { t } = useTranslation()
   const status = useProviderStatus("amex")
+  const stored = status.data?.autoReconnect
+  if (stored === undefined || (!stored && status.data?.isActive !== true)) return null
+  return <AutoReconnectCard stored={stored} />
+}
+
+function AutoReconnectCard({ stored }: { stored: boolean }) {
+  const { t } = useTranslation()
   const enable = useEnableAmexAutoReconnect()
   const disable = useDisableAmexAutoReconnect()
   const [editing, setEditing] = useState(false)
   const [login, setLogin] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState<string | null>(null)
-
-  const stored = status.data?.autoReconnect
-  if (stored === undefined || (!stored && status.data?.isActive !== true)) return null
 
   const busy = enable.isPending || disable.isPending
   const failure = (value: unknown) => setError(extractErrorMessage(value, t("sync.amex.autoReconnect.error")))
@@ -114,7 +118,7 @@ export function AmexAutoReconnect() {
             </div>
             <p className="text-sm text-muted-foreground">{t("sync.amex.autoReconnect.notice")}</p>
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" size="sm" disabled={busy || !login.trim() || !password}>
+              <Button type="submit" size="sm" disabled={busy || !login.trim() || !password.trim()}>
                 {enable.isPending && <ArrowsClockwise className="animate-spin" />}
                 {enable.isPending ? t("sync.amex.autoReconnect.saving") : t("sync.amex.autoReconnect.save")}
               </Button>
