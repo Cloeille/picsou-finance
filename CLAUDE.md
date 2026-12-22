@@ -28,10 +28,10 @@ the guard tests (`frontend/src/conventions.test.ts`, `frontend/src/design-guardr
   hostnames, machine paths). Use obviously fake or round placeholders, and grep your diff for
   numbers and dates taken from real accounts before pushing. If any was pushed or posted, stop and
   tell the maintainer, who runs the cleanup; a fix-up commit is not enough. A leaked token or
-  credential is revoked or rotated first, since rewriting history does not invalidate it. Then the
-  history is rewritten (GitHub Support purges the cached commits), pull request and issue titles
-  and descriptions are edited and their edit history deleted, and every comment that contains the
-  data is deleted, bots included.
+  credential is revoked or rotated first, since no cleanup invalidates it. If the data reached a
+  commit, the history is rewritten and GitHub Support purges the cached commits. Pull request and
+  issue titles, descriptions and comments (bots included) that contain or once contained the data
+  are edited or deleted, and their edit history is deleted.
 - Never weaken a lint, a test or a guard to make a change pass. Changing a rule is a pull request
   of its own, never part of the diff it would excuse.
 - Fix the whole bug class, not only the reported line: find the other callers first.
