@@ -27,7 +27,7 @@ struct TrSocket {
     portfolios: HashMap<String, String>,
     /// instrument answer per ISIN; an absent one answers {"exchangeIds":["LSX"]}.
     instruments: HashMap<String, String>,
-    /// last price per ticker id (ISIN.venue); an absent one answers FORBIDDEN.
+    /// last price, or whole answer, per ticker id (ISIN.venue); an absent one answers FORBIDDEN.
     prices: HashMap<String, String>,
     /// availableCash answer per cash account number, the global one under "".
     cash: HashMap<String, String>,
@@ -70,7 +70,12 @@ impl TrSocket {
                 format!("{id} A {answer}")
             }
             "ticker" => match self.prices.get(sub["id"].as_str()?) {
-                Some(price) => format!(r#"{id} A {{"last":{{"price":"{price}"}}}}"#),
+                Some(answer) if answer.starts_with('{') => format!("{id} A {answer}"),
+                Some(price) => {
+                    let quote = json!({ "price": price });
+                    let ticker = json!({ "bid": quote, "ask": quote, "last": quote });
+                    format!("{id} A {ticker}")
+                }
                 None => format!(r#"{id} E {{"errors":[{{"errorCode":"FORBIDDEN"}}]}}"#),
             },
             _ => return None,
@@ -604,6 +609,80 @@ async fn complete_stores_the_session_lifts_tombstones_and_runs_the_first_import(
         )
         .await,
         1
+    );
+}
+
+/// An illiquid bond's placeholder book is no price, and a private fund is quoted on the venue its
+/// instrument answer names. Without one, the read ends without waiting for a price (#1322).
+#[tokio::test]
+async fn a_placeholder_bond_book_is_ignored_and_a_private_fund_is_priced_on_its_venue() {
+    let sidecar = MockServer::start().await;
+    mount_session(&sidecar, default_owner()).await;
+    fail(&sidecar, "/transactions", 503, json!({})).await;
+    let mut socket = securities_socket(
+        r#"A {"categories":[
+            {"categoryType":"bonds","positions":[
+                {"isin":"XS0000000001","netSize":"1000","averageBuyIn":"0.967"},
+                {"isin":"XS0000000002","netSize":"1000","averageBuyIn":"0.9"}]},
+            {"categoryType":"privateMarkets","positions":[
+                {"isin":"LU0000000001","instrumentType":"privateFund","netSize":"10","averageBuyIn":"100"},
+                {"isin":"LU0000000002","instrumentType":"privateFund","netSize":"5","averageBuyIn":"100"}]}
+        ]}"#,
+    );
+    for (isin, answer) in [
+        (
+            "XS0000000001",
+            r#"{"exchangeIds":["LSX"],"bondInfo":{"currency":"EUR"}}"#,
+        ),
+        (
+            "XS0000000002",
+            r#"{"exchangeIds":["LSX"],"bondInfo":{"currency":"EUR"}}"#,
+        ),
+        ("LU0000000001", r#"{"exchangeIds":["APL"]}"#),
+        ("LU0000000002", r#"{"exchangeIds":[]}"#),
+    ] {
+        socket
+            .instruments
+            .insert(isin.to_owned(), answer.to_owned());
+    }
+    for (ticker, answer) in [
+        (
+            "XS0000000001.LSX",
+            r#"{"bid":{"price":"0.75"},"ask":{"price":"2.3"},"last":{"price":"0.75"}}"#,
+        ),
+        (
+            "XS0000000002.LSX",
+            r#"{"bid":{"price":"90"},"ask":{"price":"94"},"last":{"price":"92"}}"#,
+        ),
+        ("LU0000000001.APL", "115.5"),
+        // What a guessed venue would answer.
+        ("LU0000000002.LSX", "1"),
+    ] {
+        socket.prices.insert(ticker.to_owned(), answer.to_owned());
+    }
+    let (app, _) = app(&sidecar, socket).await;
+    let (client, member_id) = admin(&app).await;
+    store_state(&app, member_id, "plain-state", true, "IDLE").await;
+
+    let status = sync(&app, &client).await;
+
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+    let (securities, _, _, balance, _) = account(&app, member_id, "tr_securities").await.unwrap();
+    // 1000 x 0.967 at cost + 1000 x 0.92 + 10 x 115.5 + 5 x 100 at cost.
+    assert_eq!(balance, d("3542.00"));
+    let prices: Vec<(String, Option<Decimal>)> = holdings(&app, securities)
+        .await
+        .into_iter()
+        .map(|line| (line.0, line.3))
+        .collect();
+    assert_eq!(
+        prices,
+        [
+            ("LU0000000001".to_owned(), Some(d("115.5"))),
+            ("LU0000000002".to_owned(), None),
+            ("XS0000000001".to_owned(), None),
+            ("XS0000000002".to_owned(), Some(d("0.92"))),
+        ]
     );
 }
 
