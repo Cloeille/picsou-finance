@@ -660,9 +660,15 @@ impl NativeNatixis {
                         }
                         entry.state = Some(state);
                         if let Err(park_err) = self.inner.pending.repark(process_id, entry) {
+                            // Cancelled or expired while the code was checked; else no room left.
+                            let code = if park_err.status == StatusCode::GONE {
+                                "AUTH_ATTEMPT_EXPIRED"
+                            } else {
+                                "UPSTREAM_UNAVAILABLE"
+                            };
                             return Err(NatixisError::new(
                                 park_err.status,
-                                park_err.detail,
+                                code,
                                 "could not repark login attempt",
                             ));
                         }
