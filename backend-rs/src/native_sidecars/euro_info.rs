@@ -58,7 +58,15 @@ const ACCESS_LOCKED_MARKERS: &[&str] = &[
 const BARE_LOCK_MARKER: &str = "accès bloqué";
 /// Below another banner, "bloqué" counts only when the banner speaks of signing in: "Votre carte est
 /// bloquée" there says nothing of the password.
-const LOGIN_WORDS: &[&str] = &["accès", "compte", "identifiant", "mot de passe", "code"];
+const LOGIN_WORDS: &[&str] = &[
+    "accès",
+    "compte",
+    "identifiant",
+    "mot de passe",
+    "code",
+    "connexion",
+    "espace",
+];
 
 // ─── HTML Form parser (euro_information/forms.py) ───────────────────────────
 

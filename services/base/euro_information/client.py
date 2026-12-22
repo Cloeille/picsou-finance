@@ -80,7 +80,7 @@ _ACCESS_LOCKED_MARKERS = (
 _BARE_LOCK_MARKER = "accès bloqué"
 # Below another banner, "bloqué" counts only when the banner speaks of signing in:
 # "Votre carte est bloquée" there says nothing of the password.
-_LOGIN_WORDS = ("accès", "compte", "identifiant", "mot de passe", "code")
+_LOGIN_WORDS = ("accès", "compte", "identifiant", "mot de passe", "code", "connexion", "espace")
 # The attributes of the <div> that holds an error message.
 # The closing quote is not looked for: from each match in an unclosed value, the
 # search for it would run to the end of the page.
