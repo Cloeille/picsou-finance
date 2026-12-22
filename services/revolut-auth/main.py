@@ -43,7 +43,7 @@ from typing import Any, Dict, Optional
 from camoufox.async_api import AsyncCamoufox
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
-from picsou_sidecar import configure_logging, create_app, safe
+from picsou_sidecar import CURSOR_MAX_SECONDS, configure_logging, create_app, safe
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 from pydantic import BaseModel
 
@@ -122,7 +122,7 @@ def _camoufox(member_id: str, headless: bool):
     WebGL itself. Stale profile locks are cleared first so a previously-killed
     browser doesn't wedge this launch."""
     _clear_stale_locks(member_id)
-    return AsyncCamoufox(headless=headless, humanize=True, os="linux",
+    return AsyncCamoufox(headless=headless, humanize=CURSOR_MAX_SECONDS, os="linux",
                          locale="fr-FR", timezone_id="Europe/Paris",
                          firefox_user_prefs={"layout.css.getBoxQuads.enabled": True},
                          persistent_context=True, user_data_dir=_profile_dir(member_id))

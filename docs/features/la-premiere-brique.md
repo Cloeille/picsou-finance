@@ -350,7 +350,7 @@ loss explains.
 `app.lapremierebrique.fr` is server-rendered Rails (Devise sign-in, Hotwire Turbo) behind Cloudflare.
 Its sign-in form posts a reCAPTCHA v3 token (action `login`); with a low score LPB answers "La
 vérification ReCaptcha a échoué" and shows a v2 checkbox. Headless Chromium was refused, so the sidecar
-runs a headful Camoufox (Firefox, `humanize=True`) under the shared Xvfb entrypoint, on the
+runs a headful Camoufox (Firefox, `humanize` on) under the shared Xvfb entrypoint, on the
 `sidecar-camoufox` base, like `amex-auth` and `bnp-auth`. Nothing else is done about the reCAPTCHA.
 
 1. `POST /initiate` (e-mail, password) opens `/fr/users/sign_in`, types both fields at human speed,
