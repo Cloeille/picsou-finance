@@ -1852,6 +1852,7 @@
       "wiseJarsFailed": "The last sync of your Wise Jars failed.",
       "wiseJarsOpen": "Open Wise Jars",
       "proDescription": "Business accounts",
+      "n26SpacesDescription": "Main account only. To get your Spaces too, pick {{country}} as the country.",
       "add": "Add a bank",
       "noAccountsShort": "The bank shared no account with Picsou. Reconnect and tick the accounts to share on your bank's screen."
     },

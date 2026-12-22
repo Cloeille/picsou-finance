@@ -1467,6 +1467,7 @@
       "wiseJarsFailed": "Falló la última sincronización de tus Jars de Wise.",
       "wiseJarsOpen": "Abrir Wise Jars",
       "proDescription": "Cuentas de empresa",
+      "n26SpacesDescription": "Solo la cuenta principal. Para tener también tus Espacios, elige el país {{country}}.",
       "add": "Añadir un banco",
       "noAccountsShort": "El banco no compartió ninguna cuenta con Picsou. Vuelva a conectarse y marque las cuentas que compartir en la pantalla de su banco."
     },
