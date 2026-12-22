@@ -150,8 +150,9 @@ edit form of a synced **Enable Banking** cash-ledger account (`requisition_id IS
 
 Every other connector leaves alone an account it imported that the member converted to an SCPI or a
 peer loan (`accounts::kept_by_hand`, #1349): while the bank still lists it, a sync writes no balance,
-holding, transaction or snapshot on it. Turning the type back resumes the sync. The type decides, not
-`is_manual` alone, which accounts synced since an old version can still carry.
+holding, transaction or snapshot on it. The type decides, not `is_manual` alone, which accounts
+synced since an old version can still carry. Such an account does not stand for another one that
+shares its IBAN either: a connector that matches by IBAN then gives the bank's account its own.
 
 Only the form's checkbox does this. The MCP `update_account` tool has no such choice, so an edit
 through it never takes a synced account over. Unticking **Manual** later does not give the account back to

@@ -985,7 +985,8 @@ async fn find_target(
             member_id,
             &PROVIDER_FAMILY,
         )
-        .await?;
+        .await?
+        .filter(|account| !account.is_kept_by_hand());
     }
     if existing.is_some() {
         return Ok(Some(existing));

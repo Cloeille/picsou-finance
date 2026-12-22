@@ -1289,7 +1289,8 @@ async fn upsert_account(
             member_id,
             PROVIDER_FAMILY,
         )
-        .await?;
+        .await?
+        .filter(|account| !account.is_kept_by_hand());
     }
     let mut account = match existing {
         Some(account) if accounts::kept_by_hand(&account, provider) => return Ok(()),

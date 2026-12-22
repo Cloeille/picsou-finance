@@ -388,7 +388,9 @@ async fn build_preview(
 }
 
 /// A wallet matches the same IBAN and currency first (the Enable Banking sub-account it
-/// duplicates); pockets and vaults have no IBAN and match on their external id alone.
+/// duplicates); pockets and vaults have no IBAN and match on their external id alone. Wallets of
+/// several currencies share one IBAN, and an account converted to a peer loan keeps it while its
+/// currency becomes EUR: kept by hand, it does not stand for the EUR wallet.
 async fn find_active_account(
     conn: &mut DbHandle<'_>,
     data: &RevolutAccountData,
@@ -402,6 +404,7 @@ async fn find_active_account(
             member_id,
         )
         .await?
+        && !account.is_kept_by_hand()
     {
         return Ok(Some(account));
     }

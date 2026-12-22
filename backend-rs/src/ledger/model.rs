@@ -376,7 +376,7 @@ impl Account {
     /// An account the member converted to a type no bank connector feeds, an SCPI or a peer loan
     /// (`PUT /api/accounts/{id}` makes it manual): theirs from then on, whatever its bank lists.
     /// `is_manual` alone does not tell: accounts synced for years can carry it from versions whose
-    /// form sent it, and skipping those would freeze them. Turning the type back resumes the sync.
+    /// form sent it, and skipping those would freeze them.
     pub fn is_kept_by_hand(&self) -> bool {
         self.is_manual && matches!(self.account_type, AccountType::Scpi | AccountType::PeerLoan)
     }

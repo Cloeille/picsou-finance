@@ -8,7 +8,8 @@ use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, assert_left_alone, count, d, keep_by_hand, member, n, settle,
+    admin, answer, app_with_sidecar, assert_left_alone, balances, count, d, keep_by_hand, member,
+    n, settle,
 };
 
 const URL: &str = "REVOLUT_AUTH_URL";
@@ -1021,22 +1022,29 @@ async fn desktop_status_is_disconnected_after_forget_even_with_imported_wallets(
 }
 
 #[tokio::test]
-async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
-    let sidecar = MockServer::start().await;
-    mount_sync(
-        &sidecar,
-        json!([{
-            "externalId": "rev-a", "name": "Revolut EUR", "type": "CHECKING", "iban": IBAN,
-            "balance": n("1500.00"), "currency": "EUR",
+async fn a_wallet_the_member_keeps_by_hand_neither_changes_nor_stands_for_one_of_the_same_iban() {
+    let wallet = |id: &str, currency: &str, balance: &str| {
+        json!({
+            "externalId": id, "name": format!("Revolut {currency}"), "type": "CHECKING", "iban": IBAN,
+            "balance": n(balance), "currency": currency,
             "transactions": [
-                { "externalId": "tx-coffee", "date": "2026-09-20", "description": "Coffee", "amount": n("-3.50") }
+                { "externalId": format!("tx-{id}"), "date": "2026-09-20", "description": "Coffee",
+                  "amount": n("-3.50"), "currency": currency }
             ]
-        }]),
-    )
-    .await;
+        })
+    };
+    let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, _) = admin(&app).await;
-    let import = async || {
+    let import = async |eur: &str| {
+        mount_sync(
+            &sidecar,
+            json!([
+                wallet("rev-usd", "USD", "40.00"),
+                wallet("rev-eur", "EUR", eur)
+            ]),
+        )
+        .await;
         discover(
             &app,
             &client,
@@ -1045,17 +1053,22 @@ async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() 
         .await;
         let confirmed = client
             .post("/api/revolut/sync/confirm")
-            .json(
-                &json!({ "selectedExternalIds": ["rev-a"], "remember": false, "voluntary": false }),
-            )
+            .json(&json!({
+                "selectedExternalIds": ["rev-usd", "rev-eur"], "remember": false, "voluntary": false
+            }))
             .send()
             .await;
         assert_eq!(confirmed.status, 204, "{}", confirmed.text());
     };
-    import().await;
-    keep_by_hand(&app, &client, "rev-a").await;
+    import("1500.00").await;
+    // A peer loan is in EUR and keeps the IBAN its wallet shares with the EUR one.
+    keep_by_hand(&app, &client, "rev-usd").await;
 
-    import().await;
+    import("1600.00").await;
 
-    assert_left_alone(&app, "rev-a").await;
+    assert_left_alone(&app, "rev-usd").await;
+    assert_eq!(
+        balances(&app).await,
+        vec![("rev-eur".into(), d("1600")), ("rev-usd".into(), d("7")),]
+    );
 }
