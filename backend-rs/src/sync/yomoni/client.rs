@@ -189,6 +189,10 @@ struct Contract {
     fiscal_envelope: String,
     partner: String,
     amount_euros: Decimal,
+    /// What is left once the management fees accrued since the last deduction are taken, the figure
+    /// Yomoni's own site shows when it is given (#1417).
+    #[serde(default)]
+    estimated_amount_euros: Option<Decimal>,
     #[serde(default)]
     deposits: Option<Decimal>,
     #[serde(default)]
@@ -293,6 +297,36 @@ async fn get_json<T: DeserializeOwned>(client: &Client, url: &str, token: &str) 
     serde_json::from_slice(&bytes).map_err(|_| incomplete())
 }
 
+/// The amount of the contract its support lines add up to, None when they add up to neither. Accrued
+/// management fees part the contract's two amounts by more than cents, and nothing says which of the
+/// two the compartment and its supports carry: each must close on one of them, so a missing line
+/// still shows.
+fn reconciled_total(
+    contract: &Contract,
+    outstanding: Decimal,
+    sum: Decimal,
+    lines: i32,
+) -> Option<Decimal> {
+    let estimated = contract
+        .estimated_amount_euros
+        .filter(|amount| *amount >= Decimal::ZERO && fits_ledger_amount(*amount));
+    let stated = || std::iter::once(contract.amount_euros).chain(estimated);
+    let Some(of_compartment) = stated().find(|amount| lines_close(outstanding, *amount, 1)) else {
+        tracing::warn!("Yomoni portfolio unreconciled: the compartment is not worth its contract");
+        return None;
+    };
+    let total = stated()
+        .find(|amount| lines_close(sum, *amount, lines))
+        // The cents lost between the lines and the compartment add to those lost above it.
+        .or_else(|| lines_close(sum, outstanding, lines).then_some(of_compartment));
+    if total.is_none() {
+        tracing::warn!(
+            "Yomoni portfolio unreconciled: the supports do not add up to their contract"
+        );
+    }
+    total
+}
+
 fn assemble(
     contract: Contract,
     compartment: Compartment,
@@ -325,11 +359,16 @@ fn assemble(
         || !fits_ledger_amount(compartment.contribution_withdrawal)
         || (supports.is_empty()
             && (!contract.amount_euros.is_zero() || !compartment.outstanding.is_zero()))
-        || !lines_close(sum, compartment.outstanding, supports.len() as i32)
-        || !lines_close(compartment.outstanding, contract.amount_euros, 1)
     {
         return Err(incomplete());
     }
+    let total = reconciled_total(
+        &contract,
+        compartment.outstanding,
+        sum,
+        supports.len() as i32,
+    )
+    .ok_or_else(incomplete)?;
 
     let paid_in = contract
         .deposits
@@ -348,7 +387,7 @@ fn assemble(
     Ok(Snapshot {
         id: contract.id,
         label,
-        total: contract.amount_euros,
+        total,
         invested: compartment.contribution_withdrawal,
         paid_in,
         opened_at,
