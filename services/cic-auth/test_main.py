@@ -674,6 +674,17 @@ class FlowTest(unittest.TestCase):
                 ),
                 (401, "INVALID_CREDENTIALS"),
             ),
+            *(
+                (
+                    f"{locked} below another notice",
+                    httpx.Response(
+                        200,
+                        text=login_page_with(banner("alerte", "Attention aux tentatives de fraude.") + banner("err", locked)),
+                    ),
+                    (401, "INVALID_CREDENTIALS"),
+                )
+                for locked in ["Votre compte est bloqué.", "Votre accès est temporairement bloqué."]
+            ),
             (
                 "wrong password in a block nested in the banner",
                 httpx.Response(

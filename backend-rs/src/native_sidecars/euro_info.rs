@@ -53,9 +53,14 @@ const ACCESS_LOCKED_MARKERS: &[&str] = &[
     BARE_LOCK_MARKER,
     "pas autorisé à accéder à ce service",
 ];
-/// Two neighbours of a menu ("Demande d'accès", "Bloqué ?") read as this one without a word about
-/// the login: it counts within one piece of text only.
+/// Two links of a menu the login page shows ("Demande d'accès", "Bloqué ?") read as this one at
+/// every login: its pieces count only when new.
 const BARE_LOCK_MARKER: &str = "accès bloqué";
+/// What a banner below the first must say is locked: "Votre carte est bloquée" there says nothing
+/// of the password.
+static LOCKED_LOGIN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:accès|compte|identifiant)\b[^.!?]{0,60}\bbloqués?\b").expect("static regex")
+});
 
 // ─── HTML Form parser (euro_information/forms.py) ───────────────────────────
 
@@ -1254,17 +1259,21 @@ fn login_refusal(login_page: &str, page: &str) -> Option<LoginRefusal> {
         return None;
     }
     // An empty banner, such as an icon alone, is not the first word on the refusal.
+    let mut said = messages.iter().filter(|m| !m.is_empty());
+    let first = said.next().map_or("", String::as_str);
+    let later_refusal =
+        said.any(|m| names_a_refusal(m) || LOCKED_LOGIN_RE.is_match(&m.to_lowercase()));
+    let code = if later_refusal {
+        "INVALID_CREDENTIALS"
+    } else {
+        refusal_code(first, LOCKED_MARKERS)
+    };
     let message = messages
         .iter()
         .filter(|m| !m.is_empty())
         .map(String::as_str)
         .collect::<Vec<_>>()
         .join(" | ");
-    let first = messages.iter().find(|m| !m.is_empty());
-    let code = match refusal_code(first.map_or("", String::as_str), LOCKED_MARKERS) {
-        "ACTION_REQUIRED" => refusal_code(&message, ACCESS_LOCKED_MARKERS),
-        code => code,
-    };
     Some(LoginRefusal { code, message })
 }
 

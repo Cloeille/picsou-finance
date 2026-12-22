@@ -75,9 +75,12 @@ _ACCESS_LOCKED_MARKERS = (
     "accès bloqué",
     "pas autorisé à accéder à ce service",
 )
-# Two neighbours of a menu ("Demande d'accès", "Bloqué ?") read as this one
-# without a word about the login: it counts within one piece of text only.
+# Two links of a menu the login page shows ("Demande d'accès", "Bloqué ?") read
+# as this one at every login: its pieces count only when new.
 _BARE_LOCK_MARKER = "accès bloqué"
+# What a banner below the first must say is locked: "Votre carte est bloquée"
+# there says nothing of the password.
+_LOCKED_LOGIN_RE = re.compile(r"\b(?:accès|compte|identifiant)\b[^.!?]{0,60}\bbloqués?\b")
 # The attributes of the <div> that holds an error message.
 # The closing quote is not looked for: from each match in an unclosed value, the
 # search for it would run to the end of the page.
@@ -385,8 +388,8 @@ def _login_refusal(site: Site, login_page: str, page: str, typed: tuple[str, str
     messages = [message for message in messages if message] or messages[:1]
     message = " | ".join(messages)
     code = _refusal_code(messages[0], _LOCKED_MARKERS)
-    if code == "ACTION_REQUIRED":
-        code = _refusal_code(message, _ACCESS_LOCKED_MARKERS)
+    if any(_names_a_refusal(later) or _LOCKED_LOGIN_RE.search(later.lower()) for later in messages[1:]):
+        code = "INVALID_CREDENTIALS"
     log.warning("%s: login refused (%s): %s", site.name, code, safe(_mask_personal(message, typed), 200))
     return code
 
