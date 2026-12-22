@@ -149,6 +149,57 @@ async fn sync_answers_the_account_and_an_expired_session_asks_to_reconnect() {
 }
 
 #[tokio::test]
+async fn a_login_approved_in_the_app_completes_without_a_code() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({ "processId": "p", "totpRequired": false, "approvalRequired": true }),
+    )
+    .await;
+    fail(&sidecar, "/complete", 401, json!({})).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+
+    let initiated = client
+        .post("/api/degiro/auth/initiate")
+        .json(&json!({ "username": "u", "password": "p" }))
+        .send()
+        .await;
+    assert_eq!(
+        initiated.json(),
+        json!({ "processId": "p", "totpRequired": false, "approvalRequired": true })
+    );
+    let complete = || {
+        client
+            .post("/api/degiro/auth/complete")
+            .json(&json!({ "processId": "p" }))
+            .send()
+    };
+    let refused = complete().await;
+    assert_eq!(refused.status, 422);
+    assert_eq!(
+        refused.json()["detail"],
+        "The login was not approved in the DEGIRO app. Please try again."
+    );
+
+    sidecar.reset().await;
+    fail(&sidecar, "/complete", 502, json!({})).await;
+    assert_eq!(
+        complete().await.json()["detail"],
+        "DEGIRO verification did not complete. Please try again.",
+        "a failure after the approval does not blame the member"
+    );
+
+    sidecar.reset().await;
+    answer(&sidecar, "/complete", json!({ "sessionBlob": "blob" })).await;
+    answer(&sidecar, "/portfolio", portfolio()).await;
+    let approved = complete().await;
+    assert_eq!(approved.status, 200, "{}", approved.text());
+    assert_eq!(approved.json()["isActive"], true);
+}
+
+#[tokio::test]
 async fn failures_carry_fixed_messages_and_no_code() {
     let sidecar = MockServer::start().await;
     fail(

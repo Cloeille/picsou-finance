@@ -2556,11 +2556,15 @@
       "reauthRequired": "Reconnection needed",
       "lastSyncedAt": "Last synced on",
       "totpPrompt": "Enter the 6-digit code from your authenticator app",
+      "approvalPrompt": "Open the DEGIRO app and approve the sign-in.",
+      "approvalHint": "This page updates on its own as soon as you approve.",
       "errors": {
         "tooManyAttempts": "Too many attempts. Please wait.",
         "invalidCredentials": "Invalid credentials.",
         "invalidTotpCode": "Invalid or expired authenticator code.",
         "sessionExpired": "Session expired. Please reconnect.",
+        "notApproved": "The sign-in was not approved in the DEGIRO app. Start over.",
+        "approvalUnconfirmed": "Picsou did not get the confirmation of the sign-in. Start over, then approve it in the DEGIRO app.",
         "serverError": "DEGIRO server error. Please try again."
       }
     },

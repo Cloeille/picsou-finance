@@ -21,8 +21,10 @@ Auth flow:
   POST /initiate  {username, password}
     → no TOTP:  {processId, totpRequired: false, sessionBlob: "..."}
     → TOTP:     {processId, totpRequired: true}
+    → in app:   {processId, totpRequired: false, approvalRequired: true}
 
-  POST /complete  {processId, code}  (only when totpRequired)
+  POST /complete  {processId, code}  (code: only when totpRequired; without it, waits
+                                      for the approval in the DEGIRO app)
     → {sessionBlob: "..."}
 
   POST /portfolio  {sessionBlob: "..."}
@@ -36,6 +38,7 @@ HTTP 401 without a retry. Picsou never stores the account's TOTP secret. See
 docs/decisions/2026-08-05-degiro-session-only-no-stored-totp.md.
 """
 
+import asyncio
 import json
 import re
 import time
@@ -62,8 +65,9 @@ async def _forget(_: dict) -> None:
     """A pending DEGIRO login pins no resource, only the credentials dict."""
 
 
-# processId → {username, password, created_at}. Credentials are held only long
-# enough to retry the login with a TOTP code — never logged, never persisted.
+# processId → {username, password, created_at}, plus {in_app_token, cookies} for a login to
+# approve in the DEGIRO app. Credentials are held only long enough to finish the login —
+# never logged, never persisted.
 # 5 minutes: DEGIRO TOTP codes are valid 30s, a generous margin for user entry.
 _pending = PendingStore(dispose=_forget, log=log, ttl_seconds=300)
 app = create_app(background=_pending)
@@ -83,7 +87,7 @@ _USER_AGENT = (
 
 
 _REDACTED_KEYS = {
-    "sessionid", "password", "onetimepassword", "token", "accesstoken", "refreshtoken",
+    "sessionid", "password", "onetimepassword", "token", "accesstoken", "refreshtoken", "inapptoken",
     "email", "emailaddress", "username", "firstcontact", "address", "phonenumber",
     "mobilephonenumber", "cellphonenumber", "bankaccount", "iban",
 }
@@ -130,11 +134,25 @@ def _session_id_from_cookies(client: httpx.AsyncClient) -> Optional[str]:
 _TOTP_NEEDED_STATUS_VALUES = {6}
 _TOTP_NEEDED_STATUS_TEXT_VALUES = {"totpNeeded", "totpRequired"}
 
+# An account without an authenticator is approved in the DEGIRO app (#1042): the login answers
+# HTTP 202 with an `inAppToken`, and the login page then asks for the session with it every 5 s
+# until the member answers. Statuses and pace are the ones of that page.
+_APPROVAL_NEEDED_STATUS = 12
+_APPROVAL_NEEDED_TEXT = "inAppTOTPNeeded"
+_APPROVAL_REFUSED_TEXTS = {"inAppTOTPDeclined", "inAppTOTPInvalid"}
+APPROVAL_POLL_SECONDS = 5.0
+APPROVAL_TIMEOUT_SECONDS = 120
+
+
+def _login_body(username: str, password: str) -> dict:
+    return {"username": username, "password": password, "isPassCodeReset": False, "isRedirectToMobile": False}
+
 
 async def _login(client: httpx.AsyncClient, username: str, password: str, totp: Optional[str]) -> dict:
     """
     POST /login/secure/login (or /login/secure/login/totp when a code is supplied).
-    Returns {"needsTotp": bool} or {"sessionId": "..."} on success.
+    Returns {"needsTotp": True}, {"inAppToken": "..."} for a login to approve in the
+    DEGIRO app, or {"sessionId": "..."} on success.
 
     Confirmed live, including the TOTP variant, but deliberately defensive: real
     logins returned shapes this function did not originally anticipate (an HTTP 200 +
@@ -145,7 +163,7 @@ async def _login(client: httpx.AsyncClient, username: str, password: str, totp: 
     never includes the submitted credentials.
     """
     path = "/login/secure/login/totp" if totp else "/login/secure/login"
-    body = {"username": username, "password": password, "isPassCodeReset": False, "isRedirectToMobile": False}
+    body = _login_body(username, password)
     if totp:
         body["oneTimePassword"] = totp
 
@@ -170,6 +188,10 @@ async def _login(client: httpx.AsyncClient, username: str, password: str, totp: 
     if needs_totp:
         return {"needsTotp": True}
 
+    if (payload.get("status") == _APPROVAL_NEEDED_STATUS
+            or payload.get("statusText") == _APPROVAL_NEEDED_TEXT) and payload.get("inAppToken"):
+        return {"inAppToken": payload["inAppToken"]}
+
     if session_id:
         # A cookie without a usable account behind it (see _fetch_int_account) is a
         # separate, already-logged failure mode — not re-guessed here.
@@ -182,6 +204,39 @@ async def _login(client: httpx.AsyncClient, username: str, password: str, totp: 
         status_code=502,
         detail=f"Unexpected response from DEGIRO login (HTTP {resp.status_code}) — see degiro-auth logs for the response body",
     )
+
+
+async def _approved_session(client: httpx.AsyncClient, body: dict) -> Optional[str]:
+    """One poll of an approval: the session id once the member approved, None while they have not."""
+    try:
+        resp = await client.post("/login/secure/login/in-app", json=body)
+        payload = resp.json()
+    except (httpx.HTTPError, ValueError) as ex:
+        log.warning("DEGIRO approval poll failed (%s)", type(ex).__name__)
+        return None
+    if not isinstance(payload, dict):
+        return None
+    log.info("DEGIRO approval response: HTTP %s, status=%s", resp.status_code, safe(str(payload.get("statusText"))[:40]))
+    if payload.get("statusText") in _APPROVAL_REFUSED_TEXTS:
+        raise HTTPException(status_code=401, detail="The login was not approved in the DEGIRO app")
+    # A cookie can come before the login is complete (see _fetch_int_account): only a 200 counts.
+    # Any other answer means "not yet", as on DEGIRO's own page.
+    if resp.status_code != 200:
+        return None
+    return _session_id_from_cookies(client) or payload.get("sessionId")
+
+
+async def _wait_for_approval(client: httpx.AsyncClient, state: dict) -> str:
+    body = {**_login_body(state["username"], state["password"]), "inAppToken": state["in_app_token"]}
+    try:
+        async with asyncio.timeout(APPROVAL_TIMEOUT_SECONDS):
+            while True:
+                await asyncio.sleep(APPROVAL_POLL_SECONDS)
+                session_id = await _approved_session(client, body)
+                if session_id:
+                    return session_id
+    except TimeoutError as ex:
+        raise HTTPException(status_code=401, detail="The login was not approved in the DEGIRO app in time") from ex
 
 
 async def _fetch_int_account(client: httpx.AsyncClient, session_id: str) -> int:
@@ -270,7 +325,8 @@ class InitiateRequest(BaseModel):
 
 class CompleteRequest(BaseModel):
     processId: str
-    code: str
+    # Absent for a login to approve in the DEGIRO app.
+    code: Optional[str] = None
 
 
 class PortfolioRequest(BaseModel):
@@ -301,6 +357,16 @@ async def initiate(req: InitiateRequest):
         await _pending.put_or_raise(process_id, {"username": req.username, "password": req.password, "created_at": time.time()})
         return {"processId": process_id, "totpRequired": True}
 
+    if result.get("inAppToken"):
+        # The page polls from the browser that signed in: the wait keeps its cookies.
+        cookies = client.cookies
+        await client.aclose()
+        await _pending.put_or_raise(process_id, {
+            "username": req.username, "password": req.password, "created_at": time.time(),
+            "in_app_token": result["inAppToken"], "cookies": cookies,
+        })
+        return {"processId": process_id, "totpRequired": False, "approvalRequired": True}
+
     try:
         int_account = await _fetch_int_account(client, result["sessionId"])
     finally:
@@ -316,17 +382,25 @@ async def complete(req: CompleteRequest):
     if not state:
         raise HTTPException(status_code=404, detail="processId not found or expired — please re-authenticate")
 
-    log.info("DEGIRO TOTP complete for processId %s", req.processId)
     client = _client()
     try:
-        result = await _login(client, state["username"], state["password"], totp=req.code)
-        if result.get("needsTotp"):
-            raise HTTPException(status_code=401, detail="TOTP code was rejected")
-        int_account = await _fetch_int_account(client, result["sessionId"])
+        if "in_app_token" in state:
+            log.info("DEGIRO waits for an approval in the app for processId %s", safe(req.processId))
+            client.cookies = state["cookies"]
+            session_id = await _wait_for_approval(client, state)
+        else:
+            log.info("DEGIRO TOTP complete for processId %s", safe(req.processId))
+            result = {}
+            if req.code:
+                result = await _login(client, state["username"], state["password"], totp=req.code)
+            session_id = result.get("sessionId")
+            if not session_id:
+                raise HTTPException(status_code=401, detail="TOTP code was rejected")
+        int_account = await _fetch_int_account(client, session_id)
     finally:
         await client.aclose()
 
-    blob = json.dumps({"sessionId": result["sessionId"], "intAccount": int_account})
+    blob = json.dumps({"sessionId": session_id, "intAccount": int_account})
     return {"sessionBlob": blob}
 
 

@@ -43,6 +43,10 @@ const EXTERNAL_ACCOUNT_ID: &str = "degiro-portfolio";
 const PROVIDER: &str = "DEGIRO";
 const COLOR: &str = "#f97316";
 const SIDECAR_TIMEOUT: Duration = Duration::from_secs(30);
+/// The member has two minutes to approve in the DEGIRO app, then the account is looked up.
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(160);
+/// The panel tells this failure from a refused code by the words "DEGIRO app".
+const NOT_APPROVED: &str = "The login was not approved in the DEGIRO app. Please try again.";
 const NO_RESPONSE: &str = "No response from the DEGIRO service. Please try again later.";
 const EXPIRED: &str = "Your DEGIRO session has expired. Please reconnect from the DEGIRO page.";
 const RATE_LIMITED: &str = "Too many DEGIRO authentication attempts. Please wait before retrying.";
@@ -78,6 +82,7 @@ impl Validate for InitiateRequest {
 #[serde(rename_all = "camelCase")]
 struct CompleteRequest {
     process_id: Option<String>,
+    /// Absent for a login approved in the DEGIRO app.
     code: Option<String>,
 }
 
@@ -86,8 +91,7 @@ impl Validate for CompleteRequest {
         let (process_id, code) = (self.process_id.as_deref(), self.code.as_deref());
         e.not_blank("processId", process_id)
             .size("processId", process_id, 0, 100);
-        e.not_blank("code", code)
-            .pattern_default("code", code, &SIX_DIGITS, r"\d{6}");
+        e.pattern_default("code", code, &SIX_DIGITS, r"\d{6}");
     }
 }
 
@@ -97,6 +101,8 @@ impl Validate for CompleteRequest {
 pub struct AuthInitResponse {
     process_id: Option<String>,
     totp_required: bool,
+    /// Only sent when true: the member approves in the DEGIRO app, then `complete` takes no code.
+    approval_required: Option<bool>,
 }
 
 #[serde_with::skip_serializing_none]
@@ -188,11 +194,12 @@ async fn call(
     state: &AppState,
     path: &str,
     body: &Value,
+    timeout: Duration,
     rejected: &str,
     expires_on_401: bool,
 ) -> Result<Value, Failure> {
     let response = match sidecar(state)
-        .send(Method::POST, path, Some(body), SIDECAR_TIMEOUT)
+        .send(Method::POST, path, Some(body), timeout)
         .await
     {
         Ok(response) => response,
@@ -232,6 +239,7 @@ async fn initiate(
         &state,
         "/initiate",
         &json!({ "username": req.username, "password": req.password }),
+        SIDECAR_TIMEOUT,
         "DEGIRO authentication failed. Please check your credentials and try again.",
         false,
     )
@@ -239,11 +247,14 @@ async fn initiate(
     let process_id = text(&response, "processId").ok_or_else(|| {
         SyncError::uncoded("DEGIRO did not return a valid session. Please try again.")
     })?;
-    if !response
-        .get("totpRequired")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+    let asks = |factor: &str| {
+        response
+            .get(factor)
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    let (totp_required, approval_required) = (asks("totpRequired"), asks("approvalRequired"));
+    if !totp_required && !approval_required {
         let blob = text(&response, "sessionBlob").ok_or_else(|| {
             SyncError::uncoded("DEGIRO authentication did not complete. Please try again.")
         })?;
@@ -251,11 +262,13 @@ async fn initiate(
         return Ok(AxumJson(AuthInitResponse {
             process_id: None,
             totp_required: false,
+            approval_required: None,
         }));
     }
     Ok(AxumJson(AuthInitResponse {
         process_id: Some(process_id),
-        totp_required: true,
+        totp_required,
+        approval_required: approval_required.then_some(true),
     }))
 }
 
@@ -266,17 +279,31 @@ async fn complete(
     Json(req): Json<CompleteRequest>,
 ) -> AppResult<AxumJson<SessionStatusResponse>> {
     consume(&state, &policies::DEGIRO_AUTH, &ip, RATE_LIMITED)?;
-    let response = call(
+    const INCOMPLETE: &str = "DEGIRO verification did not complete. Please try again.";
+    let approval = req.code.is_none();
+    let (timeout, rejected) = if approval {
+        (APPROVAL_TIMEOUT, INCOMPLETE)
+    } else {
+        (
+            SIDECAR_TIMEOUT,
+            "The verification code is invalid or has expired. Please request a new one.",
+        )
+    };
+    let response = match call(
         &state,
         "/complete",
         &json!({ "processId": req.process_id, "code": req.code }),
-        "The verification code is invalid or has expired. Please request a new one.",
-        false,
+        timeout,
+        rejected,
+        approval,
     )
-    .await?;
-    let blob = text(&response, "sessionBlob").ok_or_else(|| {
-        SyncError::uncoded("DEGIRO verification did not complete. Please try again.")
-    })?;
+    .await
+    {
+        // Only a 401 says the member did not approve: the login can also fail after they did.
+        Err(Failure::SessionExpired) => return Err(SyncError::uncoded(NOT_APPROVED).into()),
+        other => other?,
+    };
+    let blob = text(&response, "sessionBlob").ok_or_else(|| SyncError::uncoded(INCOMPLETE))?;
     Ok(AxumJson(
         store_session_and_sync(&state, &blob, auth.member_id).await?,
     ))
@@ -601,6 +628,7 @@ async fn fetch_portfolio(state: &AppState, blob: &str) -> Result<Portfolio, Fail
         state,
         "/portfolio",
         &json!({ "sessionBlob": blob }),
+        SIDECAR_TIMEOUT,
         "Could not fetch your DEGIRO portfolio. Please try again later.",
         true,
     )

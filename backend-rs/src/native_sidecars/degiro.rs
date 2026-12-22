@@ -2,12 +2,12 @@
 //!
 //! Endpoints:
 //! - `GET /health` -> `{"status": "ok"}`
-//! - `POST /initiate` `{username, password}` -> `{processId, totpRequired, sessionBlob?}`
-//! - `POST /complete` `{processId, code}` -> `{sessionBlob}`
+//! - `POST /initiate` `{username, password}` -> `{processId, totpRequired, approvalRequired?, sessionBlob?}`
+//! - `POST /complete` `{processId, code?}` -> `{sessionBlob}` (without a code: waits for the approval in the DEGIRO app)
 //! - `POST /portfolio` `{sessionBlob}` -> `{cashEur, cashBalances: [...], positions: [...]}`
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -32,17 +32,37 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const PENDING_TTL: Duration = Duration::from_secs(300);
 const MAX_PENDING: usize = 16;
 
+/// An account without an authenticator is approved in the DEGIRO app (#1042): the login answers
+/// HTTP 202 with an `inAppToken`, and the login page then asks for the session with it every 5 s
+/// until the member answers. Statuses and pace are the ones of that page.
+const APPROVAL_NEEDED_STATUS: i64 = 12;
+const APPROVAL_NEEDED_TEXT: &str = "inAppTOTPNeeded";
+const APPROVAL_REFUSED_TEXTS: [&str; 2] = ["inAppTOTPDeclined", "inAppTOTPInvalid"];
+const APPROVAL_POLL: Duration = Duration::from_secs(5);
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
+
 static SESSION_ID_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._~!*+=,:-]{1,256}$").expect("static regex"));
 
 struct PendingCredentials {
     username: String,
     password: String,
+    /// Set for a login to approve in the DEGIRO app, none for one that waits on a TOTP code.
+    approval: Option<PendingApproval>,
+}
+
+/// The page polls from the browser that signed in: the wait keeps the login's cookies.
+struct PendingApproval {
+    token: String,
+    client: reqwest::Client,
+    jar: Arc<MemoryCookieJar>,
 }
 
 pub struct NativeDegiro {
     base_url: Url,
     pending: PendingStore<PendingCredentials>,
+    approval_poll: Duration,
+    approval_timeout: Duration,
 }
 
 impl Default for NativeDegiro {
@@ -58,12 +78,20 @@ impl NativeDegiro {
         Self {
             base_url: url,
             pending: PendingStore::new(PENDING_TTL, Some(MAX_PENDING)),
+            approval_poll: APPROVAL_POLL,
+            approval_timeout: APPROVAL_TIMEOUT,
         }
     }
 
-    fn new_client(
-        &self,
-    ) -> Result<(reqwest::Client, std::sync::Arc<MemoryCookieJar>), NativeSidecarError> {
+    /// For tests: a wait that does not last as long as DEGIRO's.
+    #[must_use]
+    pub fn with_approval_timing(mut self, poll: Duration, timeout: Duration) -> Self {
+        self.approval_poll = poll;
+        self.approval_timeout = timeout;
+        self
+    }
+
+    fn new_client(&self) -> Result<(reqwest::Client, Arc<MemoryCookieJar>), NativeSidecarError> {
         let jar = MemoryCookieJar::new();
         let client = build_http_client(
             jar.clone(),
@@ -90,12 +118,7 @@ impl NativeDegiro {
         let url = self.base_url.join(path).map_err(|_| {
             NativeSidecarError::new(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR")
         })?;
-        let mut body = json!({
-            "username": username,
-            "password": password,
-            "isPassCodeReset": false,
-            "isRedirectToMobile": false,
-        });
+        let mut body = login_body(username, password);
         if let Some(code) = totp {
             body["oneTimePassword"] = Value::String(code.to_owned());
         }
@@ -126,6 +149,11 @@ impl NativeDegiro {
         if needs_totp {
             return Ok(LoginOutcome::NeedsTotp);
         }
+        if (status_num == Some(APPROVAL_NEEDED_STATUS) || status_text == Some(APPROVAL_NEEDED_TEXT))
+            && let Some(token) = non_blank(&payload, "inAppToken")
+        {
+            return Ok(LoginOutcome::NeedsApproval(token));
+        }
 
         if let Some(sid) = session_id {
             return Ok(LoginOutcome::Session(sid));
@@ -145,6 +173,34 @@ impl NativeDegiro {
                 status.as_u16()
             ),
         ))
+    }
+
+    /// Waits until the member approves the login in the DEGIRO app.
+    async fn wait_for_approval(
+        &self,
+        approval: &PendingApproval,
+        username: &str,
+        password: &str,
+    ) -> Result<String, NativeSidecarError> {
+        let url = self
+            .base_url
+            .join("/login/secure/login/in-app")
+            .map_err(|_| {
+                NativeSidecarError::new(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR")
+            })?;
+        let mut body = login_body(username, password);
+        body["inAppToken"] = Value::String(approval.token.clone());
+        let polls = async {
+            loop {
+                tokio::time::sleep(self.approval_poll).await;
+                if let Some(session_id) = approved_session(approval, url.clone(), &body).await? {
+                    return Ok(session_id);
+                }
+            }
+        };
+        tokio::time::timeout(self.approval_timeout, polls)
+            .await
+            .unwrap_or_else(|_| Err(not_approved()))
     }
 
     async fn fetch_int_account(
@@ -358,17 +414,24 @@ impl NativeDegiro {
         let process_id = uuid::Uuid::new_v4().to_string();
         match outcome {
             LoginOutcome::NeedsTotp => {
-                self.pending
-                    .put_or_err(
-                        process_id.clone(),
-                        PendingCredentials {
-                            username: req.username,
-                            password: req.password,
-                        },
-                        "UPSTREAM_UNAVAILABLE",
-                    )
+                self.park(process_id.clone(), req.username, req.password, None)
                     .await?;
                 Ok(json!({ "processId": process_id, "totpRequired": true }))
+            }
+            LoginOutcome::NeedsApproval(token) => {
+                let approval = PendingApproval { token, client, jar };
+                self.park(
+                    process_id.clone(),
+                    req.username,
+                    req.password,
+                    Some(approval),
+                )
+                .await?;
+                Ok(json!({
+                    "processId": process_id,
+                    "totpRequired": false,
+                    "approvalRequired": true
+                }))
             }
             LoginOutcome::Session(session_id) => {
                 let int_account = self.fetch_int_account(&client, &session_id).await?;
@@ -383,12 +446,29 @@ impl NativeDegiro {
         }
     }
 
+    async fn park(
+        &self,
+        process_id: String,
+        username: String,
+        password: String,
+        approval: Option<PendingApproval>,
+    ) -> Result<(), NativeSidecarError> {
+        let credentials = PendingCredentials {
+            username,
+            password,
+            approval,
+        };
+        self.pending
+            .put_or_err(process_id, credentials, "UPSTREAM_UNAVAILABLE")
+            .await
+    }
+
     async fn handle_complete(&self, body: Value) -> Result<Value, NativeSidecarError> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Req {
             process_id: String,
-            code: String,
+            code: Option<String>,
         }
         let req: Req = serde_json::from_value(body).map_err(|_| {
             NativeSidecarError::new(StatusCode::UNPROCESSABLE_ENTITY, "Invalid request")
@@ -401,25 +481,25 @@ impl NativeDegiro {
             ));
         };
 
-        tracing::info!("DEGIRO TOTP complete");
-        let (client, jar) = self.new_client()?;
-        let outcome = self
-            .login(
-                &client,
-                &jar,
-                &state.username,
-                &state.password,
-                Some(&req.code),
-            )
-            .await?;
-        let session_id = match outcome {
-            LoginOutcome::NeedsTotp => {
-                return Err(NativeSidecarError::new(
-                    StatusCode::UNAUTHORIZED,
-                    "TOTP code was rejected",
-                ));
-            }
-            LoginOutcome::Session(sid) => sid,
+        let (client, session_id) = if let Some(approval) = state.approval {
+            tracing::info!("DEGIRO waits for an approval in the app");
+            let session_id = self
+                .wait_for_approval(&approval, &state.username, &state.password)
+                .await?;
+            (approval.client, session_id)
+        } else {
+            tracing::info!("DEGIRO TOTP complete");
+            let refused =
+                || NativeSidecarError::new(StatusCode::UNAUTHORIZED, "TOTP code was rejected");
+            let code = req.code.as_deref().ok_or_else(refused)?;
+            let (client, jar) = self.new_client()?;
+            let outcome = self
+                .login(&client, &jar, &state.username, &state.password, Some(code))
+                .await?;
+            let LoginOutcome::Session(session_id) = outcome else {
+                return Err(refused());
+            };
+            (client, session_id)
         };
         let int_account = self.fetch_int_account(&client, &session_id).await?;
         let blob = json!({ "sessionId": session_id, "intAccount": int_account }).to_string();
@@ -462,7 +542,65 @@ impl NativeDegiro {
 
 enum LoginOutcome {
     NeedsTotp,
+    /// Approve in the DEGIRO app; carries the token its polls send back.
+    NeedsApproval(String),
     Session(String),
+}
+
+fn login_body(username: &str, password: &str) -> Value {
+    json!({
+        "username": username,
+        "password": password,
+        "isPassCodeReset": false,
+        "isRedirectToMobile": false,
+    })
+}
+
+fn non_blank(payload: &Value, key: &str) -> Option<String> {
+    payload
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned)
+}
+
+fn not_approved() -> NativeSidecarError {
+    NativeSidecarError::new(
+        StatusCode::UNAUTHORIZED,
+        "The login was not approved in the DEGIRO app",
+    )
+}
+
+/// One poll of an approval: the session id once the member approved, none while they have not.
+async fn approved_session(
+    approval: &PendingApproval,
+    url: Url,
+    body: &Value,
+) -> Result<Option<String>, NativeSidecarError> {
+    let Ok(resp) = approval.client.post(url).json(body).send().await else {
+        tracing::warn!("DEGIRO approval poll failed");
+        return Ok(None);
+    };
+    let status = resp.status();
+    let payload: Value = read_capped_bytes(resp, MAX_RESPONSE_BYTES)
+        .await
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    tracing::info!("DEGIRO approval response: HTTP {}", status.as_u16());
+    let status_text = payload.get("statusText").and_then(Value::as_str);
+    if status_text.is_some_and(|text| APPROVAL_REFUSED_TEXTS.contains(&text)) {
+        return Err(not_approved());
+    }
+    // A cookie can come before the login is complete: only a 200 counts. Any other answer means
+    // "not yet", as on DEGIRO's own page.
+    if status != StatusCode::OK {
+        return Ok(None);
+    }
+    Ok(approval
+        .jar
+        .get_case_insensitive("JSESSIONID")
+        .or_else(|| non_blank(&payload, "sessionId")))
 }
 
 fn parse_int_account(value: &Value) -> Option<i64> {

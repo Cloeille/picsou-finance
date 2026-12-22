@@ -1,0 +1,1 @@
+- **DEGIRO accounts approved in the mobile app can connect (#1042).** Picsou now waits for you to approve the sign-in in the DEGIRO app instead of failing before you can.

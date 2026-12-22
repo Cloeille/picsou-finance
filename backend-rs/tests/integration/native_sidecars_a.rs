@@ -19,7 +19,7 @@ use picsou::native_sidecars::sofidy::{self, NativeSofidy};
 use picsou::testing::{ADMIN_USERNAME, Client, TestApp};
 use rust_decimal::Decimal;
 use serde_json::{Map, Value, json};
-use wiremock::matchers::{method, path, query_param};
+use wiremock::matchers::{body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 mod euro_info_login;
@@ -267,6 +267,104 @@ async fn degiro_portfolio_url_rejects_malicious_session_blobs() {
         .await
         .expect_err("401 from bank");
     assert_eq!(err.status, StatusCode::UNAUTHORIZED);
+}
+
+/// DEGIRO asking for an approval in its app, then answering each poll with the next response; the
+/// last one repeats.
+async fn degiro_asking_for_approval(polls: Vec<ResponseTemplate>) -> (MockServer, NativeDegiro) {
+    let bank = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/login/secure/login"))
+        .respond_with(
+            ResponseTemplate::new(202)
+                .insert_header("Set-Cookie", "affinity=node1; Path=/")
+                .set_body_json(json!({
+                    "status": 12, "statusText": "inAppTOTPNeeded", "inAppToken": "in-app-token"
+                })),
+        )
+        .mount(&bank)
+        .await;
+    let count = AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path("/login/secure/login/in-app"))
+        .and(body_partial_json(
+            json!({ "username": "demo", "password": "secret", "inAppToken": "in-app-token" }),
+        ))
+        .and(header("cookie", "affinity=node1"))
+        .respond_with(move |_: &Request| {
+            let poll = count.fetch_add(1, Ordering::SeqCst);
+            polls[poll.min(polls.len() - 1)].clone()
+        })
+        .mount(&bank)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/pa/secure/client"))
+        .and(query_param("sessionId", "ABC.prod_1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "data": { "intAccount": 998877 } })),
+        )
+        .mount(&bank)
+        .await;
+    let degiro = NativeDegiro::with_base_url(&bank.uri())
+        .with_approval_timing(Duration::from_millis(1), Duration::from_secs(5));
+    (bank, degiro)
+}
+
+async fn degiro_login_approved_in_the_app(
+    degiro: &NativeDegiro,
+) -> Result<Value, picsou::native_sidecars::NativeSidecarError> {
+    let started = degiro
+        .call(
+            Method::POST,
+            "/initiate",
+            json!({ "username": "demo", "password": "secret" }),
+        )
+        .await?;
+    assert_eq!(started["totpRequired"], false);
+    assert_eq!(started["approvalRequired"], true);
+    degiro
+        .call(
+            Method::POST,
+            "/complete",
+            json!({ "processId": started["processId"], "code": null }),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn degiro_waits_for_the_approval_in_the_app() {
+    let pending = || {
+        ResponseTemplate::new(400)
+            .set_body_json(json!({ "status": 3, "statusText": "badCredentials" }))
+    };
+    let with_cookie = ResponseTemplate::new(200)
+        .insert_header("Set-Cookie", "JSESSIONID=ABC.prod_1; Path=/")
+        .set_body_json(json!({ "status": 0 }));
+    let with_body =
+        ResponseTemplate::new(200).set_body_json(json!({ "status": 0, "sessionId": "ABC.prod_1" }));
+    for approved in [with_cookie, with_body] {
+        let outage = ResponseTemplate::new(502).set_body_string("<html>");
+        let (_bank, degiro) =
+            degiro_asking_for_approval(vec![pending(), outage, pending(), approved]).await;
+        let completed = degiro_login_approved_in_the_app(&degiro).await.unwrap();
+        let blob: Value = serde_json::from_str(completed["sessionBlob"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            blob,
+            json!({ "sessionId": "ABC.prod_1", "intAccount": 998877 })
+        );
+    }
+
+    for refusal in ["inAppTOTPDeclined", "inAppTOTPInvalid"] {
+        let refused = ResponseTemplate::new(400).set_body_json(json!({ "statusText": refusal }));
+        let (_bank, degiro) = degiro_asking_for_approval(vec![refused]).await;
+        let err = degiro_login_approved_in_the_app(&degiro).await.unwrap_err();
+        assert_eq!(err.status, StatusCode::UNAUTHORIZED, "{refusal}");
+    }
+
+    let (_bank, degiro) = degiro_asking_for_approval(vec![pending()]).await;
+    let degiro = degiro.with_approval_timing(Duration::from_millis(1), Duration::from_millis(50));
+    let err = degiro_login_approved_in_the_app(&degiro).await.unwrap_err();
+    assert_eq!(err.status, StatusCode::UNAUTHORIZED, "never approved");
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 # Feature: DEGIRO sync
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-22
 > Status: ✅ **Active — validated end-to-end against a live DEGIRO account**
 > (login incl. TOTP, portfolio sync, holdings resolution). Wired into both
 > the DEGIRO tab in `SyncPage` and the unified "Add account" modal
@@ -46,6 +46,22 @@ browser-automation one.
    `/portfolio` coerces `intAccount` to an `int` and only accepts a `sessionId`
    made of characters that stay inside a path segment (no `/ ? # % ; @`);
    anything else is a 400.
+
+An account without an authenticator is approved in the DEGIRO app instead (#1042). Statuses, token and
+pace come from DEGIRO's own login page:
+
+- `/login/secure/login` answers HTTP 202 without a session cookie, with `status` 12, `statusText`
+  `inAppTOTPNeeded` and an `inAppToken`. `/initiate` returns `{totpRequired: false, approvalRequired: true,
+  processId}`.
+- `/complete {processId}`, without a code, then posts the credentials and that token to
+  `/login/secure/login/in-app` every 5 seconds, for two minutes at most. `inAppTOTPDeclined` and
+  `inAppTOTPInvalid` end the wait; an HTTP 200 carries the session; anything else, an outage included,
+  means "not yet".
+- The panel shows "approve in the app" while that request is open. When the phone drops it, the panel
+  polls the session status (`use-lost-confirmation.ts`), because the backend finishes the login on its own,
+  then runs `POST /api/degiro/sync`: the session is stored before the first import ends.
+- The token opens the session once approved, so it is never logged. Asking for an SMS code instead, as the
+  page offers, is not supported.
 
 ### Scheduled portfolio reads
 
@@ -196,11 +212,10 @@ public-reference-based guesses got wrong or missed entirely:
 - The exact JSON shape DEGIRO returns when 2FA is required. Live testing saw
   two different unanticipated shapes on the same `/login/secure/login` call
   across attempts: an HTTP 200 with a session cookie that turned out not to
-  be fully authenticated yet (no account behind it), and a plain **HTTP 202**
-  the original code didn't handle at all. `_login()` now logs the full
-  response (status, cookie presence, JSON body) on every call; login has
-  since succeeded reliably in later attempts, but the 202 case itself was
-  never definitively root-caused.
+  be fully authenticated yet (no account behind it), and a plain **HTTP 202**.
+  The 202 is the approval in the DEGIRO app described above; that flow is read from
+  DEGIRO's login page and has not been run against a live account yet. `_login()` logs
+  the response (status, cookie presence, redacted JSON body) on every call.
 - The exact request/response envelope of `/product_search/secure/v5/products/info`
   beyond the `isin`/`symbol`/`name`/`closePrice` fields read so far (confirmed
   live — see the `closePrice`/`breakEvenPrice` entry above).
