@@ -31,7 +31,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
   const [password, setPassword] = useState("")
   const [totpCode, setTotpCode] = useState("")
   const [processId, setProcessId] = useState<string | null>(null)
-  const { error, errorCode, setError } = useConnectorError()
+  const { error, errorCode, errorStep, setError } = useConnectorError()
   const notifyConnectedOnSuccess = useRef(false)
 
   const status = useDegiroSessionStatus()
@@ -96,6 +96,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
         <ConnectorErrorCard
           message={visibleError}
           code={visibleErrorCode}
+          step={error ? errorStep : "status"}
           connectorId="degiro"
           onRetry={() => {
             setError(null)
@@ -115,7 +116,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
           onSync={() => {
             setError(null)
             sync.mutate(undefined, {
-              onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
+              onError: (value) => setError(formatError(value), extractTypedErrorCode(value), "sync"),
             })
           }}
           onDisconnect={() => setConfirmingDisconnect(true)}
@@ -143,7 +144,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
             },
             onError: value => {
               setConfirmingDisconnect(false)
-              setError(formatError(value), extractTypedErrorCode(value))
+              setError(formatError(value), extractTypedErrorCode(value), "disconnect")
             },
           })
         }}
@@ -165,7 +166,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
                       // Shouldn't happen — the adapter rejects a blank processId before
                       // reporting totpRequired. Guarded anyway: without it a malformed
                       // response strands the user on a TOTP prompt that can never submit.
-                      setError(t("sync.degiro.errors.serverError"), "INTERNAL_ERROR")
+                      setError(t("sync.degiro.errors.serverError"), "INTERNAL_ERROR", "initiate")
                       setAuthState("ERROR")
                       return
                     }
@@ -180,7 +181,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
                 },
                 onError: value => {
                   setPassword("")
-                  setError(formatError(value), extractTypedErrorCode(value))
+                  setError(formatError(value), extractTypedErrorCode(value), "initiate")
                   setAuthState("ERROR")
                 },
               },
@@ -218,7 +219,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
                   setTotpCode("")
                 },
                 onError: value => {
-                  setError(formatError(value), extractTypedErrorCode(value))
+                  setError(formatError(value), extractTypedErrorCode(value), "complete")
                   setAuthState("ERROR")
                   setProcessId(null)
                   setTotpCode("")

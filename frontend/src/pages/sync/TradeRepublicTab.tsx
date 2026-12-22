@@ -23,7 +23,7 @@ export function TradeRepublicTab() {
   const { t } = useTranslation()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
-  const { error, errorCode, reportable, setError, setLocalError } = useConnectorError()
+  const { error, errorCode, errorStep, reportable, setError, setLocalError } = useConnectorError()
 
   const { data: sessionStatus, isLoading: statusLoading } = useTrSessionStatus()
   const { data: accounts } = useAccounts()
@@ -66,7 +66,7 @@ export function TradeRepublicTab() {
 
   function handleSync() {
     setError(null)
-    syncMutation.mutate(undefined, { onError: (err: unknown) => setError(formatTrAuthError(err, t), extractTypedErrorCode(err)) })
+    syncMutation.mutate(undefined, { onError: (err: unknown) => setError(formatTrAuthError(err, t), extractTypedErrorCode(err), 'sync') })
   }
 
   function handleClear() {
@@ -75,7 +75,7 @@ export function TradeRepublicTab() {
       onSuccess: () => setConfirmingDisconnect(false),
       onError: (err: unknown) => {
         setConfirmingDisconnect(false)
-        setError(formatTrAuthError(err, t), extractTypedErrorCode(err))
+        setError(formatTrAuthError(err, t), extractTypedErrorCode(err), 'disconnect')
       },
     })
   }
@@ -95,7 +95,7 @@ export function TradeRepublicTab() {
 
       {visibleError && (
         <ConnectorErrorCard
-          message={visibleError} code={visibleErrorCode}
+          message={visibleError} code={visibleErrorCode} step={error ? errorStep : 'sync'}
           connectorId={canReportError ? 'trade-republic' : undefined}
           onRetry={error ? () => setError(null) : undefined}
         />

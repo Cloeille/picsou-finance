@@ -527,16 +527,17 @@ still needs testing with each bank.
    run before trying a manual sync. If the bank asks for approval, complete it
    yourself. Do not trigger failed logins to test a limit.
 4. If reporting a problem, use the built-in report preview. Share only the
-   connector slug, technical code, app version and runtime. Keep logs, screenshots,
+   connector slug, technical code, failing step, app version and runtime. Keep logs, screenshots,
    session data, holdings and identifiers out of issues and fixtures.
 
 ### Reporting a broken bank connector
 
 When a sidecar connector (`SidecarSessionPanel`, `BpceSessionPanel`, `BoursoPanel`, `FortuneoPanel`, `LbpPanel`, `BnpPanel`, `DegiroPanel`, `TradeRepublicTab`/`TradeRepublicLogin`, `RevolutTab`/`RevolutWizard`) or Enable Banking (`BankSyncTab`, `BankWizard`) displays a connector/server sync failure (excluding local client-side validation or CSV import errors), a **Report this problem** action (`ReportConnectorIssueButton`) lets the user file a GitHub issue with one click and no telemetry server.
 
-- Before opening GitHub, a dialog shows the exact `title` and `body` text that will be prefilled. Picsou sends nothing itself; the primary action is a plain `target="_blank"` link to `https://github.com/Cloeille/picsou-finance/issues/new` with `title` and `body` query parameters (no `.github/ISSUE_TEMPLATE` exists on `release/1.4.0`).
-- Only four strictly allowlisted technical fields are included (`frontend/src/lib/connector-report.ts`): the canonical connector id (e.g. `bourso`, `enable-banking`), the typed error code (from the `SidecarErrorCode` / typed connector code allowlist, falling back to `UNKNOWN` or `SYNC_FAILED`), the frontend build version (`APP_VERSION`), and the runtime (`desktop` or `web`). Any free-text bank error message, account name, institution name, amount, IBAN, or username is excluded.
-- The action is hidden in demo mode.
+- Before opening GitHub, a dialog shows the exact `title` and `body` text that will be prefilled. Picsou sends nothing itself; the primary action is a plain `target="_blank"` link to `https://github.com/Cloeille/picsou-finance/issues/new` with `title` and `body` query parameters.
+- Only strictly allowlisted technical fields are included (`frontend/src/lib/connector-report.ts`): the canonical connector id (e.g. `bourso`, `enable-banking`), the typed error code (from the `SidecarErrorCode` / typed connector code allowlist, falling back to `UNKNOWN` or `SYNC_FAILED`), the step that failed when it is known, the frontend build version (`APP_VERSION`), and the runtime (`desktop` or `web`). Any free-text bank error message, account name, institution name, amount, IBAN, or username is excluded. A fixed prompt for optional context follows, with a reminder that the issue is public.
+- The step names the call that failed (`CONNECTOR_REPORT_STEPS`): `initiate`, `keypad`, `webview`, `complete`, `sync`, `status` or `disconnect`. It is left out when the call is not known: a failed Enable Banking connection is stored without its phase, so its row reports no step. A Revolut job signs in before it imports, so its last phase gives the step (`revolutFailedStep`); the backend reads that phase once more when the sidecar answers an error.
+- The action is hidden in demo mode and on an expected user or session error (`SESSION_EXPIRED`, `INVALID_CREDENTIALS`, `RATE_LIMITED`, a time-out, a step to complete on the bank's site): `REPORTABLE_CONNECTOR_ERROR_CODES` lists the codes worth an issue, and a test makes every new code choose a side. A connector that sends no code for such an error (DEGIRO, a Revolut approval time-out) still shows the button, as `UNKNOWN`.
 - The trigger is an Astryx button (secondary, or a ghost icon with a tooltip on dense rows) and
   the preview an Astryx dialog. The dialog stays open when the link is followed: closing it would
   unmount the anchor before the browser or the desktop WebView has opened GitHub.

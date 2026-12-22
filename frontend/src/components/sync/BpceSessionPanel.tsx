@@ -164,7 +164,7 @@ export function BpceSessionPanel({
 
   const {
     error, setError, formatSyncError, formatError,
-    statusError, visibleError, visibleErrorCode, canReportError,
+    statusError, visibleError, visibleErrorCode, visibleErrorStep, canReportError,
   } = useSidecarErrors(translationPrefix, status)
 
   const startFirstSync = useCallback(() => {
@@ -181,7 +181,7 @@ export function BpceSessionPanel({
       onSuccess: () => {
         notifyConnectedOnSuccess.current = true
       },
-      onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)),
+      onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value), "sync"),
     })
   }, [formatSyncError, refetchStatus, setError, syncMutate])
 
@@ -287,7 +287,7 @@ export function BpceSessionPanel({
             setLostCompletionAt(Date.now())
             return
           }
-          setError(formatError(value), extractTypedErrorCode(value))
+          setError(formatError(value), extractTypedErrorCode(value), "complete")
           setAuthState("ERROR")
         },
       }
@@ -306,7 +306,7 @@ export function BpceSessionPanel({
       const result = await api.initiateAuth(useRememberedIdentifier ? "" : customerId, region)
       const images = result.keypad?.images
       if (!result.processId || !Array.isArray(images) || images.length !== 10) {
-        setError(t(key("errors.formatChanged")), "UPSTREAM_FORMAT_CHANGED")
+        setError(t(key("errors.formatChanged")), "UPSTREAM_FORMAT_CHANGED", "initiate")
         setAuthState("ERROR")
         return
       }
@@ -320,7 +320,7 @@ export function BpceSessionPanel({
       setKeypadSecondsLeft(Math.max(0, Math.floor(result.expiresInSeconds ?? 0)))
       setAuthState("KEYPAD")
     } catch (value) {
-      setError(formatError(value), extractTypedErrorCode(value))
+      setError(formatError(value), extractTypedErrorCode(value), "initiate")
       setAuthState("ERROR")
       // A rejected remembered identifier is forgotten server side: re-read the
       // status so the field comes back.
@@ -352,7 +352,7 @@ export function BpceSessionPanel({
       setAuthState("AWAITING_APP")
       awaitSecurPass(processId)
     } catch (value) {
-      setError(formatError(value), extractTypedErrorCode(value))
+      setError(formatError(value), extractTypedErrorCode(value), "keypad")
       setAuthState("ERROR")
     } finally {
       submitting.current = false
@@ -392,6 +392,7 @@ export function BpceSessionPanel({
         <ConnectorErrorCard
           message={visibleError}
           code={visibleErrorCode}
+          step={visibleErrorStep}
           connectorId={canReportError ? SIDECAR_PROVIDER_TO_CONNECTOR_ID[provider] : undefined}
           onRetry={statusError && !error ? () => void status.refetch() : undefined}
         />
@@ -406,7 +407,7 @@ export function BpceSessionPanel({
             onSync={() => {
               setError(null)
               sync.mutate(undefined, {
-                onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)),
+                onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value), "sync"),
               })
             }}
             onDisconnect={() => setConfirmingDisconnect(true)}
@@ -560,7 +561,7 @@ export function BpceSessionPanel({
             },
             onError: (value) => {
               setConfirmingDisconnect(false)
-              setError(formatError(value), extractTypedErrorCode(value))
+              setError(formatError(value), extractTypedErrorCode(value), "disconnect")
             },
           })
         }}

@@ -44,7 +44,7 @@ export function RevolutTab() {
   // This tab is pure auto-sync — no selection step — so a successful discovery immediately
   // persists everything found: refreshes accounts already imported and auto-adds any new
   // pocket/vault.
-  const { errorMsg, errorCode, setErrorMsg, isSyncing, progress, startPending, startDiscovery, attachDiscovery } =
+  const { errorMsg, errorCode, errorStep, setErrorMsg, isSyncing, progress, startPending, startDiscovery, attachDiscovery } =
     useRevolutDiscovery({
       onStart: () => setJustSynced(false),
       onFinished: (data) => {
@@ -56,7 +56,7 @@ export function RevolutTab() {
                 setCredentials((c) => ({ ...c, phoneNumber: '', passcode: '' }))
                 setJustSynced(true)
               },
-              onError: (err) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err)),
+              onError: (err) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err), 'complete'),
             },
           )
         } else {
@@ -72,7 +72,7 @@ export function RevolutTab() {
         setJustSynced(false)
       },
       onSyncing: () => attachDiscovery(),
-      onError: (msg, code) => setErrorMsg(msg, code),
+      onError: (msg, code, step) => setErrorMsg(msg, code, step),
     })
 
   // Covers the brief round-trip before the 202 response flips isSyncing to true, plus
@@ -95,7 +95,7 @@ export function RevolutTab() {
       onSuccess: () => setConfirmingForget(false),
       onError: (err: unknown) => {
         setConfirmingForget(false)
-        setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err))
+        setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err), 'disconnect')
       },
     })
   }
@@ -116,7 +116,10 @@ export function RevolutTab() {
       </ConnectorStatus>
 
       {errorMsg && (
-        <ConnectorErrorCard message={errorMsg} code={errorCode} connectorId="revolut" onRetry={() => setErrorMsg(null)} />
+        <ConnectorErrorCard
+          message={errorMsg} code={errorCode} step={errorStep}
+          connectorId="revolut" onRetry={() => setErrorMsg(null)}
+        />
       )}
 
       {/* The desktop sign-in window is open: Revolut waits on the member, Picsou on Revolut. */}

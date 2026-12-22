@@ -119,7 +119,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
 
   const {
     error, setError, setLocalError, formatSyncError, formatError,
-    statusError, visibleError, visibleErrorCode, canReportError,
+    statusError, visibleError, visibleErrorCode, visibleErrorStep, canReportError,
   } = useSidecarErrors("sync.lbp", status)
 
   const startFirstSync = useCallback(() => {
@@ -134,7 +134,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
     // manual retry must still tell the caller "connected" once the import succeeds.
     notifyConnectedOnSuccess.current = true
     syncMutate(undefined, {
-      onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)),
+      onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value), "sync"),
     })
   }, [formatSyncError, refetchStatus, setError, syncMutate])
 
@@ -270,7 +270,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
             setLostCompletionAt(Date.now())
             return
           }
-          setError(formatError(value), extractTypedErrorCode(value))
+          setError(formatError(value), extractTypedErrorCode(value), "complete")
           setAuthState("ERROR")
         },
       }
@@ -303,7 +303,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
         new Set(keys).size === 10 &&
         keys.every(key => typeof key === "string" && /^[0-9]$/.test(key))
       if (!result.processId || !safeKeypad) {
-        setError(t("sync.lbp.errors.formatChanged"), "UPSTREAM_FORMAT_CHANGED")
+        setError(t("sync.lbp.errors.formatChanged"), "UPSTREAM_FORMAT_CHANGED", "initiate")
         setAuthState("ERROR")
         return
       }
@@ -319,7 +319,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
       setKeypadDeadlineAt(Date.now() + expires * 1_000)
       setAuthState("KEYPAD")
     } catch (value) {
-      setError(formatError(value), extractTypedErrorCode(value))
+      setError(formatError(value), extractTypedErrorCode(value), "initiate")
       setAuthState("ERROR")
     } finally {
       submitting.current = false
@@ -355,7 +355,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
       setAuthState("AWAITING_APP")
       awaitSecurPass(processId)
     } catch (value) {
-      setError(formatError(value), extractTypedErrorCode(value))
+      setError(formatError(value), extractTypedErrorCode(value), "keypad")
       setAuthState("ERROR")
     } finally {
       submitting.current = false
@@ -384,6 +384,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
         <ConnectorErrorCard
           message={visibleError}
           code={visibleErrorCode}
+          step={visibleErrorStep}
           connectorId={canReportError ? "lbp" : undefined}
           onRetry={statusError && !error ? () => void status.refetch() : undefined}
         />
@@ -398,7 +399,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
             onSync={connected ? () => {
               setError(null)
               sync.mutate(undefined, {
-                onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)),
+                onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value), "sync"),
               })
             } : undefined}
             onDisconnect={() => setConfirmingDisconnect(true)}
@@ -506,7 +507,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
             },
             onError: (value) => {
               setConfirmingDisconnect(false)
-              setError(formatError(value), extractTypedErrorCode(value))
+              setError(formatError(value), extractTypedErrorCode(value), "disconnect")
             },
           })
         }}

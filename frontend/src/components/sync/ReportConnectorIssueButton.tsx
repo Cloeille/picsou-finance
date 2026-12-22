@@ -9,7 +9,9 @@ import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import { APP_VERSION } from '@/lib/app-version'
 import {
   buildConnectorReport,
+  isReportableConnectorErrorCode,
   type BankConnectorId,
+  type ConnectorReportStep,
   type ConnectorRuntime,
 } from '@/lib/connector-report'
 import { isInsideDesktopShell } from '@/features/desktop/shell'
@@ -18,6 +20,8 @@ import { selectQuietDemo, useAppStore } from '@/stores/app-store'
 export interface ReportConnectorIssueButtonProps {
   connectorId: BankConnectorId
   errorCode?: string | null
+  /** The connector call that failed, when known. */
+  step?: ConnectorReportStep | null
   /** Compact icon-only trigger for dense connection rows (e.g. Enable Banking failed rows). */
   iconOnly?: boolean
 }
@@ -25,11 +29,13 @@ export interface ReportConnectorIssueButtonProps {
 /**
  * Lets the user report a broken bank connector via a prefilled GitHub issue
  * link. Shows a confirmation dialog with the exact text that will be prefilled
- * before opening GitHub in a new tab; Picsou itself sends nothing.
+ * before opening GitHub in a new tab; Picsou itself sends nothing. Renders nothing
+ * on an expected user or session error, which is not a connector defect.
  */
 export function ReportConnectorIssueButton({
   connectorId,
   errorCode,
+  step,
   iconOnly = false,
 }: ReportConnectorIssueButtonProps) {
   const { t } = useTranslation()
@@ -43,13 +49,14 @@ export function ReportConnectorIssueButton({
       buildConnectorReport({
         connectorId,
         errorCode,
+        step,
         appVersion: APP_VERSION,
         runtime,
       }),
-    [connectorId, errorCode, runtime],
+    [connectorId, errorCode, step, runtime],
   )
 
-  if (quietDemo) return null
+  if (quietDemo || !isReportableConnectorErrorCode(errorCode)) return null
 
   return (
     <>

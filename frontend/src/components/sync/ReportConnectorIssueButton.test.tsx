@@ -8,8 +8,12 @@ import { useAppStore } from '@/stores/app-store'
 import {
   buildConnectorReport,
   extractTypedErrorCode,
+  isReportableConnectorErrorCode,
+  KNOWN_CONNECTOR_ERROR_CODES,
   PICSOU_NEW_ISSUE_URL,
   sanitizeConnectorErrorCode,
+  sanitizeConnectorReportStep,
+  REPORTABLE_CONNECTOR_ERROR_CODES,
 } from '@/lib/connector-report'
 
 const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
@@ -23,6 +27,7 @@ vi.mock('@/lib/app-version', () => ({ APP_VERSION: '1.4.0' }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 const { ReportConnectorIssueButton } = await import('./ReportConnectorIssueButton')
+const { ConnectorErrorCard } = await import('./ConnectorDiagnostic')
 const { AmundiTab } = await import('@/pages/sync/AmundiTab')
 const { BoursoPanel } = await import('./BoursoPanel')
 const { BankSyncTab } = await import('@/pages/sync/BankSyncTab')
@@ -36,6 +41,13 @@ const FORBIDDEN_PII = [
   'raw upstream bank message',
 ]
 
+const EXPECTED_CONTEXT_PROMPT = [
+  '## Additional context (optional)',
+  '- What happened or which account type / regional bank you were connecting:',
+  '',
+  'This issue is public: leave out names, balances, account numbers, credentials, links and log files.',
+].join('\n')
+
 function renderWithQuery(ui: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   return render(
@@ -46,10 +58,11 @@ function renderWithQuery(ui: ReactNode) {
 }
 
 describe('connector-report helpers', () => {
-  it('builds a GitHub new-issue URL containing only the allowed technical fields', () => {
+  it('builds a GitHub new-issue URL containing only the allowed technical fields and static prompt', () => {
     const report = buildConnectorReport({
       connectorId: 'bourso',
       errorCode: 'UPSTREAM_FORMAT_CHANGED',
+      step: 'sync',
       appVersion: '1.4.0-rc.1',
       runtime: 'desktop',
     })
@@ -58,8 +71,58 @@ describe('connector-report helpers', () => {
     expect(Array.from(parsed.searchParams.keys()).sort()).toEqual(['body', 'title'])
     expect(parsed.searchParams.get('title')).toBe('Broken bank connector: bourso (UPSTREAM_FORMAT_CHANGED)')
     expect(parsed.searchParams.get('body')).toBe(
-      '- Connector: bourso\n- Error code: UPSTREAM_FORMAT_CHANGED\n- App version: 1.4.0-rc.1\n- Runtime: desktop',
+      `- Connector: bourso\n- Error code: UPSTREAM_FORMAT_CHANGED\n- Step: sync\n- App version: 1.4.0-rc.1\n- Runtime: desktop\n\n${EXPECTED_CONTEXT_PROMPT}`,
     )
+  })
+
+  it('omits step when absent or outside the strict step allowlist', () => {
+    for (const invalid of [undefined, null, '', 'login:Jane Doe', 'FR7630006000011234567890189', 'SYNC']) {
+      expect(sanitizeConnectorReportStep(invalid)).toBeUndefined()
+      const report = buildConnectorReport({
+        connectorId: 'banque-populaire',
+        errorCode: 'UPSTREAM_FORMAT_CHANGED',
+        step: invalid,
+        appVersion: '1.4.0',
+        runtime: 'desktop',
+      })
+      expect(report.step).toBeUndefined()
+      expect(report.body).not.toContain('- Step:')
+      if (invalid) {
+        expect(report.url).not.toContain(invalid)
+        expect(decodeURIComponent(report.url)).not.toContain(invalid)
+      }
+    }
+  })
+
+  it('decides for every known code whether it is a connector bug or an expected error', () => {
+    // A new code belongs in this list or in REPORTABLE_CONNECTOR_ERROR_CODES: left out of both,
+    // its report button would be missing without anyone having decided so.
+    const expected = [
+      'SESSION_EXPIRED',
+      'HUMAN_VERIFICATION_REQUIRED',
+      'INVALID_CREDENTIALS',
+      'INVALID_OTP',
+      'MFA_INVALID',
+      'RATE_LIMITED',
+      'APP_VALIDATION_TIMEOUT',
+      'APP_VALIDATION_CANCELLED',
+      'SAFEKEY_TIMEOUT',
+      'AUTH_ATTEMPT_EXPIRED',
+      'KEYPAD_EXPIRED',
+      'FRAUD_ACK_REQUIRED',
+      'ACTION_REQUIRED',
+      'INVESTOR_PROFILE_REQUIRED',
+      'FIRST_VISIT_PENDING',
+      'EMAIL_UNREACHABLE',
+      'ACCOUNT_INACTIVE',
+      'ENABLE_BANKING_NOT_CONFIGURED',
+    ]
+    expect([...expected, ...REPORTABLE_CONNECTOR_ERROR_CODES].sort()).toEqual([...KNOWN_CONNECTOR_ERROR_CODES].sort())
+
+    for (const code of expected) expect(isReportableConnectorErrorCode(code)).toBe(false)
+    for (const code of [...REPORTABLE_CONNECTOR_ERROR_CODES, 'a code this version does not know', null, undefined]) {
+      expect(isReportableConnectorErrorCode(code)).toBe(true)
+    }
   })
 
   it('rejects arbitrary non-version strings as appVersion', () => {
@@ -115,7 +178,7 @@ describe('ReportConnectorIssueButton', () => {
   it('previews the exact prefilled text and keeps the dialog open on link click', () => {
     useAppStore.setState({ desktopMode: true })
 
-    render(<ReportConnectorIssueButton connectorId="amundi" errorCode="UPSTREAM_FORMAT_CHANGED" />)
+    render(<ReportConnectorIssueButton connectorId="amundi" errorCode="UPSTREAM_FORMAT_CHANGED" step="initiate" />)
 
     fireEvent.click(screen.getByRole('button', { name: 'sync.reportProblem.action' }))
 
@@ -131,7 +194,7 @@ describe('ReportConnectorIssueButton', () => {
     expect(parsed.searchParams.get('title')).toBe(titlePreview)
     expect(parsed.searchParams.get('body')).toBe(bodyPreview)
     expect(bodyPreview).toBe(
-      '- Connector: amundi\n- Error code: UPSTREAM_FORMAT_CHANGED\n- App version: 1.4.0\n- Runtime: desktop',
+      `- Connector: amundi\n- Error code: UPSTREAM_FORMAT_CHANGED\n- Step: initiate\n- App version: 1.4.0\n- Runtime: desktop\n\n${EXPECTED_CONTEXT_PROMPT}`,
     )
 
     // Leaving the dialog open avoids unmounting the anchor before the browser or WebView navigates.
@@ -148,13 +211,29 @@ describe('ReportConnectorIssueButton', () => {
     expect(screen.queryByRole('button', { name: 'sync.reportProblem.action' })).not.toBeInTheDocument()
   })
 
+  it('hides the report action on expected user or session errors', () => {
+    for (const code of ['SESSION_EXPIRED', 'HUMAN_VERIFICATION_REQUIRED', 'INVALID_CREDENTIALS', 'RATE_LIMITED']) {
+      const { unmount } = render(<ReportConnectorIssueButton connectorId="revolut" errorCode={code} step="sync" />)
+      expect(screen.queryByRole('button', { name: 'sync.reportProblem.action' })).not.toBeInTheDocument()
+      unmount()
+    }
+  })
+
+  it('keeps no empty action slot in a banner on an expected error', () => {
+    const { container, rerender } = render(<ConnectorErrorCard message="broken" code="INTERNAL_ERROR" connectorId="lbp" />)
+    expect(container.querySelector('span.flex-wrap')).toBeInTheDocument()
+    rerender(<ConnectorErrorCard message="expired" code="SESSION_EXPIRED" connectorId="lbp" />)
+    expect(screen.getByText('expired')).toBeInTheDocument()
+    expect(container.querySelector('span.flex-wrap')).not.toBeInTheDocument()
+  })
+
   it('offers the report action in the everything-on demo, next to its failing connection', () => {
     useAppStore.setState({ demoMode: true, demoEverything: true })
     render(<ReportConnectorIssueButton connectorId="amundi" errorCode="INTERNAL_ERROR" />)
     expect(screen.getByRole('button', { name: 'sync.reportProblem.action' })).toBeInTheDocument()
   })
 
-  it('surfaces the typed code from a failed SidecarSessionPanel sync without leaking bank details', async () => {
+  it('surfaces the typed code and failing step from a failed SidecarSessionPanel sync without leaking bank details', async () => {
     apiGet.mockResolvedValue({
       data: {
         isActive: true,
@@ -186,7 +265,7 @@ describe('ReportConnectorIssueButton', () => {
 
     expect(parsed.searchParams.get('title')).toBe('Broken bank connector: amundi (UPSTREAM_FORMAT_CHANGED)')
     expect(parsed.searchParams.get('body')).toBe(
-      '- Connector: amundi\n- Error code: UPSTREAM_FORMAT_CHANGED\n- App version: 1.4.0\n- Runtime: web',
+      `- Connector: amundi\n- Error code: UPSTREAM_FORMAT_CHANGED\n- Step: sync\n- App version: 1.4.0\n- Runtime: web\n\n${EXPECTED_CONTEXT_PROMPT}`,
     )
     for (const forbidden of FORBIDDEN_PII) {
       expect(href).not.toContain(forbidden)
@@ -194,7 +273,7 @@ describe('ReportConnectorIssueButton', () => {
     }
   })
 
-  it('surfaces the typed code from a failed BoursoPanel sync without leaking bank details', async () => {
+  it('surfaces the typed code and failing step from a failed BoursoPanel sync without leaking bank details', async () => {
     apiGet.mockResolvedValue({
       data: {
         isActive: true,
@@ -221,6 +300,7 @@ describe('ReportConnectorIssueButton', () => {
     const href = screen.getByRole('link', { name: 'sync.reportProblem.openGithub' }).getAttribute('href') ?? ''
     const parsed = new URL(href)
     expect(parsed.searchParams.get('title')).toBe('Broken bank connector: bourso (UPSTREAM_FORMAT_CHANGED)')
+    expect(parsed.searchParams.get('body')).toContain('- Step: sync')
     expect(decodeURIComponent(href)).not.toContain('Jane Doe')
   })
 
@@ -251,8 +331,9 @@ describe('ReportConnectorIssueButton', () => {
     const href = screen.getByRole('link', { name: 'sync.reportProblem.openGithub' }).getAttribute('href') ?? ''
     const parsed = new URL(href)
     expect(parsed.searchParams.get('title')).toBe('Broken bank connector: enable-banking (SYNC_FAILED)')
+    // A stored failure does not say which call failed, so the report names no step.
     expect(parsed.searchParams.get('body')).toBe(
-      '- Connector: enable-banking\n- Error code: SYNC_FAILED\n- App version: 1.4.0\n- Runtime: web',
+      `- Connector: enable-banking\n- Error code: SYNC_FAILED\n- App version: 1.4.0\n- Runtime: web\n\n${EXPECTED_CONTEXT_PROMPT}`,
     )
     expect(decodeURIComponent(href)).not.toContain('Compte Courant Joint')
   })

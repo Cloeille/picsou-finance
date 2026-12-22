@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 
@@ -354,25 +354,28 @@ describe('TradeRepublicTab session status', () => {
   })
 
   // The backend ends the session on SESSION_EXPIRED: the status comes back inactive, so the
-  // reconnection is the login form itself, under the expiry message.
+  // reconnection is the login form itself, under the expiry message (no bug report button on
+  // expected session expiry).
   it('offers the login form under the expiry message once the session expired', async () => {
     serve({ ...DISCONNECTED, isActive: false, syncStatus: 'FAILED', lastSyncError: 'SESSION_EXPIRED' })
 
     renderTab()
 
     expect(await screen.findByText('sync.tr.errors.sessionExpired')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'sync.reportProblem.action' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'sync.reportProblem.action' })).not.toBeInTheDocument()
     expect(screen.getByLabelText('sync.tr.phone')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'sync.tr.clearSession' })).not.toBeInTheDocument()
   })
 
-  // An unreadable stored session also ends it (NEEDS_REAUTH in the status report): same advice.
+  // An unreadable stored session also ends it (NEEDS_REAUTH in the status report): same advice,
+  // and still reportable because INVALID_SESSION_STATE indicates a connector/session bug.
   it('asks to reconnect when the stored session could not be read', async () => {
     serve({ ...DISCONNECTED, isActive: false, syncStatus: 'FAILED', lastSyncError: 'INVALID_SESSION_STATE' })
 
     renderTab()
 
     expect(await screen.findByText('sync.tr.errors.sessionExpired')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'sync.reportProblem.action' })).toBeInTheDocument()
     expect(screen.getByLabelText('sync.tr.phone')).toBeInTheDocument()
   })
 
@@ -408,6 +411,39 @@ describe('TradeRepublicTab session status', () => {
     renderTab()
 
     expect(await screen.findByText('sync.tr.queued')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['initiate', '/tr/auth/initiate'],
+    ['complete', '/tr/auth/complete'],
+    ['sync', '/tr/sync'],
+    ['disconnect', '/tr/session'],
+  ])('reports the %s step when that call fails', async (step, failing) => {
+    const signedIn = step === 'sync' || step === 'disconnect'
+    serve({ ...DISCONNECTED, isActive: signedIn })
+    const answer = (url: string) => url === failing
+      ? Promise.reject({ response: { status: 502, data: { code: 'UPSTREAM_FORMAT_CHANGED' } } })
+      : Promise.resolve({ data: OTP_INIT })
+    apiPost.mockImplementation(answer)
+    apiDelete.mockImplementation(answer)
+
+    renderTab()
+    if (step === 'sync') {
+      fireEvent.click(await screen.findByRole('button', { name: 'sync.tr.sync' }))
+    } else if (step === 'disconnect') {
+      fireEvent.click(await screen.findByRole('button', { name: 'sync.tr.clearSession' }))
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'sync.tr.clearSession' }))
+    } else {
+      await fillCredentials()
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      if (step === 'complete') {
+        fireEvent.change(await screen.findByLabelText('sync.tr.tan'), { target: { value: '9876' } })
+        fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      }
+    }
+
+    fireEvent.click(await screen.findByRole('button', { name: 'sync.reportProblem.action' }))
+    expect(screen.getByTestId('connector-report-body')).toHaveTextContent(`- Step: ${step}`)
   })
 
   it('does not offer the connector report button on CSV import failures', async () => {

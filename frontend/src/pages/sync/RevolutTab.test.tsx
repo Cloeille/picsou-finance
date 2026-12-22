@@ -154,6 +154,29 @@ describe('RevolutTab', () => {
     expect(await screen.findByText('sync.revolut.syncSuccess')).toBeInTheDocument()
   })
 
+  it('reports a job that failed while signing in as a login failure, not an import one', async () => {
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/revolut/status') return Promise.resolve({ data: { ...DISCONNECTED, webviewLoginSupported: true } })
+      if (url === '/revolut/webview/status/wv-revo-3') return Promise.resolve({ data: { status: 'SYNCING' } })
+      if (url === '/revolut/sync/progress') {
+        return Promise.resolve({
+          data: {
+            running: false, phase: 'LOGGING_IN', elapsedSeconds: 3, remainingSeconds: null, accountsFound: null,
+            done: true, error: 'English sentence', errorCode: 'UPSTREAM_FORMAT_CHANGED', discovered: [],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected ${url}`))
+    })
+    apiPost.mockResolvedValue({ data: { processId: 'wv-revo-3', status: 'WAITING_LOGIN' } })
+
+    renderTab()
+    fireEvent.click(await screen.findByText('sync.revolut.webview.connect'))
+    fireEvent.click(await screen.findByRole('button', { name: 'sync.reportProblem.action' }, { timeout: 5000 }))
+
+    expect(screen.getByTestId('connector-report-body')).toHaveTextContent('- Step: initiate')
+  })
+
   it('returns to the WebView connect card after forgetting a connected Desktop session', async () => {
     let connected = true
     apiGet.mockImplementation((url: string) => {

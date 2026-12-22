@@ -1809,7 +1809,7 @@
       "dialogDescription": "Review the exact text that will be prefilled in a new GitHub issue. Picsou does not send anything itself.",
       "titleLabel": "Title",
       "bodyLabel": "Body",
-      "privacyNote": "No amounts, account names, IBANs, usernames, or raw error messages from your bank are included.",
+      "privacyNote": "No amounts, account names, IBANs, usernames, or raw error messages from your bank are included. The issue is public: if you add details on GitHub, leave out personal data.",
       "openGithub": "Open on GitHub"
     },
     "connectionStatus": {

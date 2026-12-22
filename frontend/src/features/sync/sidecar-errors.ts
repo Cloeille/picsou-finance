@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
-import { extractTypedErrorCode, sanitizeConnectorErrorCode } from '@/lib/connector-report'
+import { extractTypedErrorCode, sanitizeConnectorErrorCode, type ConnectorReportStep } from '@/lib/connector-report'
 import { getErrorStatus } from '@/lib/errors'
 import type { SidecarSessionStatus } from '@/types/api'
 import { useConnectorError } from './use-connector-error'
@@ -148,7 +148,7 @@ export function useSidecarErrors(prefix: string, status: StatusQuery) {
   const messageForCode = useCallback((code?: string | null, operation: Operation = 'request') =>
     sidecarErrorMessage(t, prefix, operation, code) ?? t(`${prefix}.errors.serverError`), [prefix, t])
 
-  // Keep the text, code and report action on the same failure. A local validation
+  // Keep the text, code, step and report action on the same failure. A local validation
   // error takes precedence over a stale job and must never offer a public report.
   const failed = status.data?.syncStatus === 'FAILED'
   const statusError = status.isError ? formatError(status.error) : null
@@ -156,8 +156,12 @@ export function useSidecarErrors(prefix: string, status: StatusQuery) {
   const visibleErrorCode = state.error ? state.errorCode
     : failed ? status.data?.lastSyncError
       : statusError ? extractTypedErrorCode(status.error) : null
+  const visibleErrorStep: ConnectorReportStep | null = state.error ? state.errorStep
+    : failed ? 'sync'
+      : statusError ? 'status' : null
   return {
     ...state, messageForCode, formatError, formatSyncError, statusError, visibleError, visibleErrorCode,
+    visibleErrorStep,
     canReportError: state.error ? state.reportable : Boolean(visibleError),
   }
 }

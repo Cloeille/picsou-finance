@@ -500,6 +500,7 @@ describe('BankSyncTab authorized empty session (#752)', () => {
     const href = screen.getByRole('link', { name: 'sync.reportProblem.openGithub' }).getAttribute('href') ?? ''
     const parsed = new URL(href)
     expect(parsed.searchParams.get('title')).toBe('Broken bank connector: enable-banking (ENABLE_BANKING_NO_ACCOUNTS)')
+    expect(parsed.searchParams.get('body')).not.toContain('- Step:')
     expect(decodeURIComponent(href)).not.toContain('Test Bank')
   })
 

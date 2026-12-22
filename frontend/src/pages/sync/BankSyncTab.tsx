@@ -155,10 +155,10 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
         const errorCode = extractTypedErrorCode(err)
         setCallbackStatus('error')
         if (errorCode === NO_ACCOUNTS_CODE) {
-          setCallbackError(t(noAccountsKey), errorCode)
+          setCallbackError(t(noAccountsKey), errorCode, 'complete')
           cleanBankCallbackUrl()
         } else {
-          setCallbackError(extractErrorMessage(err), errorCode)
+          setCallbackError(extractErrorMessage(err), errorCode, 'complete')
         }
       },
     })
@@ -187,7 +187,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
       handledError.current = oauthError
       const detail = searchParams.get('error_description') || oauthError
       setCallbackStatus('error')
-      setCallbackError(detail, null)
+      setCallbackError(detail, null, 'complete')
       cleanBankCallbackUrl()
     }
   }, [searchParams, completeCallback, setCallbackError, cleanBankCallbackUrl, queryClient])
@@ -229,11 +229,11 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
       onSuccess: (data) => {
         initiateErr.setError(null)
         void openAuthLink(data.authLink, (err) => {
-          initiateErr.setError(extractErrorMessage(err, t('sync.banks.initiateError')), extractTypedErrorCode(err))
+          initiateErr.setError(extractErrorMessage(err, t('sync.banks.initiateError')), extractTypedErrorCode(err), 'initiate')
         })
       },
       onError: (err: unknown) => {
-        initiateErr.setError(extractErrorMessage(err, t('sync.banks.initiateError')), extractTypedErrorCode(err))
+        initiateErr.setError(extractErrorMessage(err, t('sync.banks.initiateError')), extractTypedErrorCode(err), 'initiate')
       },
     })
   }
@@ -248,7 +248,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
           const message = errorCode === NO_ACCOUNTS_CODE
             ? t(noAccountsKey)
             : formatApiError(err, t, 'sync.banks.callbackError')
-          retryErr.setError(message, errorCode)
+          retryErr.setError(message, errorCode, 'sync')
         },
       })
     } catch {
@@ -274,14 +274,14 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
           void openAuthLink(
             data.authLink,
             (err) => {
-              retryErr.setError(formatApiError(err, t, 'sync.banks.initiateError'), extractTypedErrorCode(err))
+              retryErr.setError(formatApiError(err, t, 'sync.banks.initiateError'), extractTypedErrorCode(err), 'initiate')
             },
             id,
           )
         }
       },
       onError: (err: unknown) => {
-        retryErr.setError(formatApiError(err, t, 'sync.banks.initiateError'), extractTypedErrorCode(err))
+        retryErr.setError(formatApiError(err, t, 'sync.banks.initiateError'), extractTypedErrorCode(err), 'initiate')
       },
     })
   }
@@ -329,6 +329,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
             ? `${t('common.labelColon', { label: t('sync.banks.callbackError') })} ${callbackErr.error}`
             : t('sync.banks.callbackError')}
           code={callbackErr.errorCode}
+          step={callbackErr.errorStep}
           connectorId="enable-banking"
           // Trying again starts from the search below: the bank's answer cannot be replayed.
           onRetry={() => {
@@ -342,6 +343,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
         <ConnectorErrorCard
           message={initiateErr.error}
           code={initiateErr.errorCode}
+          step={initiateErr.errorStep}
           connectorId="enable-banking"
           onRetry={() => initiateErr.setError(null)}
         />
@@ -351,6 +353,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
         <ConnectorErrorCard
           message={retryErr.error}
           code={retryErr.errorCode}
+          step={retryErr.errorStep}
           connectorId="enable-banking"
           onRetry={() => retryErr.setError(null)}
         />

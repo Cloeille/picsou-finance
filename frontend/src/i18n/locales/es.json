@@ -1424,7 +1424,7 @@
       "dialogDescription": "Revise el texto exacto que se rellenará en una nueva incidencia de GitHub. Picsou no envía nada por sí mismo.",
       "titleLabel": "Título",
       "bodyLabel": "Contenido",
-      "privacyNote": "No se incluye ningún importe, nombre de cuenta, IBAN, usuario ni mensaje de error sin procesar de su banco.",
+      "privacyNote": "No se incluye ningún importe, nombre de cuenta, IBAN, usuario ni mensaje de error sin procesar de su banco. La incidencia es pública: si añade detalles en GitHub, no incluya datos personales.",
       "openGithub": "Abrir en GitHub"
     },
     "connectionStatus": {

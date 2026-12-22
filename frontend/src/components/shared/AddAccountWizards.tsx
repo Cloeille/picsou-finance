@@ -100,7 +100,7 @@ export function BankWizard({ initialQuery, institution, onInstitution, onDone, o
   const { t } = useTranslation()
   const navigate = useNavigate()
   const desktopMode = useAppStore((s) => s.desktopMode)
-  const { error, errorCode, setError } = useConnectorError()
+  const { error, errorCode, errorStep, setError } = useConnectorError()
   const initiateMutation = useInitiateBankSync()
   const [authWindowOpen, setAuthWindowOpen] = useState(false)
 
@@ -111,7 +111,7 @@ export function BankWizard({ initialQuery, institution, onInstitution, onDone, o
       {
         onSuccess: (data) => {
           if (!isHttpUrl(data.authLink)) {
-            setError(t('sync.banks.initiateError'))
+            setError(t('sync.banks.initiateError'), null, 'initiate')
             return
           }
           if (!shouldUseDesktopEnableBankingWindow(desktopMode)) {
@@ -130,6 +130,7 @@ export function BankWizard({ initialQuery, institution, onInstitution, onDone, o
               setError(
                 formatApiError(err, t, 'sync.banks.initiateError'),
                 extractTypedErrorCode(err),
+                'initiate',
               )
             })
             .finally(() => {
@@ -140,6 +141,7 @@ export function BankWizard({ initialQuery, institution, onInstitution, onDone, o
           setError(
             formatApiError(err, t, 'sync.banks.initiateError'),
             extractTypedErrorCode(err),
+            'initiate',
           )
         },
       },
@@ -157,7 +159,10 @@ export function BankWizard({ initialQuery, institution, onInstitution, onDone, o
       />
       <div className="flex flex-col gap-4">
         {error && (
-          <ConnectorErrorCard message={error} code={errorCode} connectorId="enable-banking" onRetry={() => setError(null)} />
+          <ConnectorErrorCard
+            message={error} code={errorCode} step={errorStep}
+            connectorId="enable-banking" onRetry={() => setError(null)}
+          />
         )}
         {institution && (
           <AuthorizeBank
@@ -257,7 +262,7 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
   const { data: status, isLoading: statusLoading } = useRevolutStatus()
   const confirmSync = useConfirmRevolutSync()
 
-  const { errorMsg, errorCode, setErrorMsg, isSyncing, progress, startPending, startDiscovery, attachDiscovery } = useRevolutDiscovery({
+  const { errorMsg, errorCode, errorStep, setErrorMsg, isSyncing, progress, startPending, startDiscovery, attachDiscovery } = useRevolutDiscovery({
     onStart: () => setResultReady(false),
     onFinished: () => setResultReady(true),
   })
@@ -268,7 +273,7 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
       setResultReady(false)
     },
     onSyncing: () => attachDiscovery(),
-    onError: (msg, code) => setErrorMsg(msg, code),
+    onError: (msg, code, step) => setErrorMsg(msg, code, step),
   })
 
   const remembered = status?.remembered ?? false
@@ -290,7 +295,7 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
       { selectedExternalIds, remember: credentials.remember, voluntary: true },
       {
         onSuccess: onDone,
-        onError: (err: unknown) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err)),
+        onError: (err: unknown) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err), 'complete'),
       },
     )
   }
@@ -312,7 +317,10 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
       <BackButton onClick={onBack} />
       <div className="flex flex-col gap-4">
         {errorMsg && (
-          <ConnectorErrorCard message={errorMsg} code={errorCode} connectorId="revolut" onRetry={() => setErrorMsg(null)} />
+          <ConnectorErrorCard
+            message={errorMsg} code={errorCode} step={errorStep}
+            connectorId="revolut" onRetry={() => setErrorMsg(null)}
+          />
         )}
 
         {/* The desktop sign-in window is open: Revolut waits on the member, Picsou on Revolut. */}
