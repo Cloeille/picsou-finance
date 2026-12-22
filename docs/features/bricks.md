@@ -30,9 +30,9 @@ endpoints the app calls, as same-origin-with-credentials `fetch`es:
    one `/investor/portfolio/properties/{id}` per ongoing contract,
    `/investor/portfolio/wealth/home-metrics` and `/customers/balances`. It answers every contract
    (refunded ones at 0), the contracts' total and the wallet in euros, with the refreshed
-   `sessionState`. One browser runs at a time: a portfolio read took about 980 MiB of the
-   container's 1 GiB, so a second call while one runs (a login waiting for its code included)
-   gets `UPSTREAM_UNAVAILABLE`. The reads after the page opens get 60 seconds in all, inside the
+   `sessionState`. One browser runs at a time: a portfolio read took about 980 MiB and
+   other sites up to 1.8 GiB of the container's 2 GiB, so a second call while one runs (a
+   login waiting for its code included) gets `UPSTREAM_UNAVAILABLE`. The reads after the page opens get 60 seconds in all, inside the
    backend's 150, or answer `UPSTREAM_UNAVAILABLE`.
 
 A session lived 30 days on the account this was verified against (better-auth `expiresAt`).
