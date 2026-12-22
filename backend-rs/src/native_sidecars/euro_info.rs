@@ -1297,19 +1297,41 @@ static TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("static regex")
 });
 
+/// The tags that format words within a line: the text on both sides reads as one.
+static INLINE_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^</?(?:abbr|b|big|em|font|i|mark|small|span|strong|u)[\s/>]")
+        .expect("static regex")
+});
+
 /// The visible text segments of a page, in order: script and style bodies and comments left out.
 fn text_segments(page: &str) -> Vec<String> {
+    text_lines(page).into_iter().flatten().collect()
+}
+
+/// The visible text segments of a page, those that only formatting tags separate together.
+fn text_lines(page: &str) -> Vec<Vec<String>> {
     let visible = HIDDEN_RE.replace_all(page, " ");
-    TAG_RE
-        .split(&visible)
-        .map(|segment| {
-            unescape_html(segment)
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .filter(|segment| !segment.is_empty())
-        .collect()
+    let mut lines = Vec::new();
+    let mut line = Vec::new();
+    let mut start = 0;
+    for tag in TAG_RE.find_iter(&visible) {
+        line.extend(text_segment(&visible[start..tag.start()]));
+        start = tag.end();
+        if !INLINE_TAG_RE.is_match(tag.as_str()) {
+            lines.push(std::mem::take(&mut line));
+        }
+    }
+    line.extend(text_segment(&visible[start..]));
+    lines.push(line);
+    lines
+}
+
+fn text_segment(raw: &str) -> Option<String> {
+    let text = unescape_html(raw)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!text.is_empty()).then_some(text)
 }
 
 /// The text a refused login page shows that the login page did not: where the bank says why
@@ -1318,27 +1340,30 @@ fn text_segments(page: &str) -> Vec<String> {
 /// split it.
 fn new_text(login_page: &str, refused: &str) -> Vec<String> {
     let known: HashSet<String> = text_segments(login_page).into_iter().collect();
-    let segments = text_segments(refused);
-    let split = split_refusals(&segments);
     let mut seen = HashSet::new();
-    segments
-        .into_iter()
-        .enumerate()
-        .filter(|(index, segment)| {
-            split.contains(index)
-                || ((!known.contains(segment) || names_a_refusal(segment))
-                    && seen.insert(segment.clone()))
-        })
-        .map(|(_, segment)| segment)
-        .collect()
+    let mut new = Vec::new();
+    for line in text_lines(refused) {
+        let split = split_refusals(&line);
+        for (index, segment) in line.into_iter().enumerate() {
+            let fresh = (!known.contains(&segment) || names_a_refusal(&segment))
+                && !seen.contains(&segment);
+            if fresh || split.contains(&index) {
+                seen.insert(segment.clone());
+                new.push(segment);
+            }
+        }
+    }
+    new
 }
 
-/// The segments that make up a refusal only together, such as `<b>Mot de passe</b> est faux`: the
-/// login page may show one of them alone.
-fn split_refusals(segments: &[String]) -> HashSet<usize> {
+/// The segments of a line of text that make up a refusal only together, such as
+/// `<b>Mot de passe</b> est faux`: the login page may show one of them alone. Two lines are never
+/// read as one: the "accès" that ends a title and the "bloqué" that starts the next say nothing
+/// together.
+fn split_refusals(line: &[String]) -> HashSet<usize> {
     let mut text = String::new();
-    let mut starts = Vec::with_capacity(segments.len());
-    for segment in segments {
+    let mut starts = Vec::with_capacity(line.len());
+    for segment in line {
         starts.push(text.len());
         text.push_str(&segment.to_lowercase());
         text.push(' ');

@@ -209,7 +209,8 @@ When the login form comes back without a banner of its own, the visible text the
 shows that the login page did not is read the same way, with a locked access matched only as the
 access itself (`accès est bloqué`, `accès bloqué`…), since a help panel can say "carte bloquée".
 Text naming a wrong password or a locked access counts even if the login page carried it hidden,
-or shows a piece of it that a tag splits off (`<b>Mot de passe</b> est faux`).
+or shows a piece of it that a formatting tag splits off (`<b>Mot de passe</b> est faux`). Two lines of the
+page are never read as one sentence.
 Crédit Mutuel Épargne Salariale answers a wrong code this way, with "Votre code d'accès est
 inconnu ou votre mot de passe est faux." in no banner at all: `INVALID_CREDENTIALS`. No such
 text, or text the connector does not know, is `ACTION_REQUIRED`. These cases used to read as

@@ -36,7 +36,9 @@ class Form:
 
 def html_text(fragment: str) -> str:
     """The text of an HTML fragment: tags dropped, entities decoded, whitespace (non-breaking included) collapsed."""
-    return " ".join(html_module.unescape(_TAG_RE.sub(" ", fragment)).split())
+    # No tag closes past the last ">": searched there, each "<" would scan to the end again.
+    end = fragment.rfind(">") + 1
+    return " ".join(html_module.unescape(_TAG_RE.sub(" ", fragment[:end]) + fragment[end:]).split())
 
 
 def elements(page: str, tag: str, attributes: re.Pattern[str] | None = None) -> Iterator[tuple[str, str]]:

@@ -742,6 +742,14 @@ class FlowTest(unittest.TestCase):
 
                 self.assertEqual((response.status_code, response.json()["detail"]), (401, expected))
 
+    def test_lines_that_only_read_as_a_refusal_end_to_end_do_not_forget_the_password(self):
+        self.bank.login_notice = "<ul><li>Problème d'accès</li><li>Bloqué à l'étranger ?</li></ul>"
+        self.bank.refused_login = httpx.Response(200, text=login_page_with(self.bank.login_notice))
+
+        response = self.initiate(password="wrong")
+
+        self.assertEqual((response.status_code, response.json()["detail"]), (401, "ACTION_REQUIRED"))
+
     def test_a_standing_notice_on_the_login_page_is_not_the_refusal(self):
         notice = banner("alerte", "Votre accès sera bloqué après trois essais : restez vigilant.")
         self.bank.login_notice = notice
@@ -908,6 +916,12 @@ class PageTextTest(unittest.TestCase):
                     started = time.perf_counter()
                     self.assertFalse(read(page))
                     self.assertLess(time.perf_counter() - started, 1)
+
+    def test_a_banner_full_of_unclosed_tags_is_read_quickly(self):
+        page = '<div class="blocmsg err">' + "<" * 100_000 + "</div>"
+        started = time.perf_counter()
+        self.assertEqual(len(euro_client._banners(page)), 1)
+        self.assertLess(time.perf_counter() - started, 1)
 
     def test_a_hostile_page_is_read_quickly(self):
         n = 100_000

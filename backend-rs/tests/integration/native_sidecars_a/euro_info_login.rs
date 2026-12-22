@@ -263,6 +263,16 @@ async fn a_refusal_split_by_a_tag_is_read_whole_even_if_the_login_page_shows_a_p
     }
 }
 
+#[tokio::test]
+async fn lines_that_only_read_as_a_refusal_end_to_end_do_not_forget_the_password() {
+    let menu = "<ul><li>Problème d'accès</li><li>Bloqué à l'étranger ?</li></ul>";
+    let (status, detail) = cic_login_as("12345678", menu, page(login_page(menu))).await;
+    assert_eq!(
+        (status, detail.as_str()),
+        (StatusCode::UNAUTHORIZED, "ACTION_REQUIRED")
+    );
+}
+
 /// A notice the login page always shows is not why a login was refused: the refusal reads as if
 /// it were not there.
 #[tokio::test]
