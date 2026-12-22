@@ -886,11 +886,12 @@ where
         .iter()
         .any(|r| matches!(r.kind, "PEA" | "COMPTE_TITRES") && !r.cash);
     if has_securities {
-        // Without it the securities accounts are incomplete; the others do not depend on it.
+        // Without it the securities accounts are incomplete; the others do not depend on it. Only
+        // asked for when the member holds securities: none listed means it was not understood.
         synthesis = optional(
             EP_SYNTHESIS,
             fetch("POST", EP_SYNTHESIS, Some(json!({}))),
-            |data| Some(bnp_parsers::parse_synthesis(data)),
+            |data| Some(bnp_parsers::parse_synthesis(data)).filter(|listed| !listed.is_empty()),
         )
         .await?
         .unwrap_or_default();

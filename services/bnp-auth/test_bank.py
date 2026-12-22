@@ -1268,6 +1268,26 @@ class FlowTest(unittest.TestCase):
             self.assertTrue(any(f"BNP answer not usable (endpoint={failing};" in line for line in logs.output))
             self.assertFalse(any("SECRET-TEXT" in line for line in logs.output))
 
+    def test_a_securities_answer_of_another_shape_leaves_its_endpoint_in_the_log(self):
+        overview = {"codeRetour": 0, "data": {"SECRET-TEXT": []}}
+
+        async def fetch(_page, key, body=None):
+            return {**self.SECURITIES_ANSWERS, "synthesis": overview}[key]
+
+        with self.assertLogs("bnp-auth", level="WARNING") as logs:
+            result, _ = self.accounts(FakePage(SECURE), fetch)
+        self.assertEqual([a["snapshotComplete"] for a in result["accounts"]], [True, False])
+        self.assertTrue(any("BNP answer not usable (endpoint=synthesis;" in line for line in logs.output))
+        self.assertFalse(any("SECRET-TEXT" in line for line in logs.output))
+
+    def test_a_read_is_given_up_long_before_the_backend_stops_waiting(self):
+        page = FakePage(SECURE)
+        page.results = [{"status": 200, "text": "{}"}]
+        run(bank.fetch_json(page, "synthesis", {}))
+        script, arguments = page.evaluated[-1]
+        self.assertIn("AbortSignal.timeout(timeout)", script)
+        self.assertEqual(arguments, ["POST", "/pe-war/rpc/synthesis/get", {}, 25_000])
+
     def test_a_session_that_dies_on_the_securities_overview_still_asks_for_a_new_login(self):
         async def fetch(_page, key, body=None):
             if key == "synthesis":
