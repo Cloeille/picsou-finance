@@ -59,6 +59,8 @@ pub enum ScheduleError {
     DueBeforePaid,
     /// The amount invested is not a whole number of cents.
     InvestedNotWholeCents,
+    /// The paid instalments already carried more bonus than the loan now says.
+    BonusBelowPaid,
 }
 
 impl ScheduleError {
@@ -77,6 +79,7 @@ impl ScheduleError {
                 "The new dates put an instalment still owed before one already paid"
             }
             Self::InvestedNotWholeCents => "The amount invested must be a whole number of cents",
+            Self::BonusBelowPaid => "The bonus is below the bonus already paid",
         }
     }
 }
@@ -128,6 +131,12 @@ pub fn generate(
     if repaid > terms.invested_eur {
         return Err(ScheduleError::InvestedBelowRepaid);
     }
+    // The bonus is paid once: what a paid instalment already carried is not paid again.
+    let bonus_paid: Decimal = paid.iter().filter_map(|line| line.bonus_eur).sum();
+    let bonus = scale(terms.bonus_eur) - bonus_paid;
+    if bonus < Decimal::ZERO {
+        return Err(ScheduleError::BonusBelowPaid);
+    }
     let mut schedule: Vec<InstalmentRecord> = paid.to_vec();
     let outstanding = terms.invested_eur - repaid;
     if outstanding.is_zero() {
@@ -153,9 +162,6 @@ pub fn generate(
         line.number = Some(first_number + i32::try_from(offset).unwrap_or(i32::MAX - 1));
         schedule.push(line);
     }
-    // The bonus is paid once: what a paid instalment already carried is not paid again.
-    let bonus_paid: Decimal = paid.iter().filter_map(|line| line.bonus_eur).sum();
-    let bonus = scale(terms.bonus_eur) - bonus_paid;
     if let Some(last) = schedule.last_mut()
         && bonus > Decimal::ZERO
         && !last.paid
@@ -538,6 +544,11 @@ mod tests {
         let bonus: Decimal = schedule.iter().filter_map(|line| line.bonus_eur).sum();
         assert_eq!(bonus, d("10"));
         assert_eq!(schedule.last().unwrap().bonus_eur, None);
+
+        // A bonus revised below what was paid is refused, even with nothing left owed.
+        let mut lower = before.clone();
+        lower.bonus_eur = d("5");
+        assert_eq!(generate(&lower, &kept), Err(ScheduleError::BonusBelowPaid));
     }
 
     #[test]
