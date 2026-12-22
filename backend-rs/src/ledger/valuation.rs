@@ -954,6 +954,43 @@ pub async fn upsert_snapshot(
     snapshots::upsert(conn, account.id, balance_eur, invested, date, ctx.now).await
 }
 
+/// Warms the prices [`refresh_today_point`] reads, before the transaction it runs in opens.
+pub async fn prefetch_for(
+    conn: &mut DbHandle<'_>,
+    prices: &dyn PriceRead,
+    account: &Account,
+    today: NaiveDate,
+) -> sqlx::Result<()> {
+    let needs = needs_of(conn, account).await?;
+    prices.prefetch(&needs, today).await;
+    Ok(())
+}
+
+/// Brings today's DERIVED point, written before the account's value changed, to what the daily job
+/// would record now; it would stay on the curve as a one-day spike. A day without a point is left
+/// to that job, a MANUAL one to the member. Without a EUR rate the point stays too: `to_eur` would
+/// put an unconverted amount over a converted one.
+pub async fn refresh_today_point(
+    conn: &mut DbHandle<'_>,
+    prices: &dyn PriceRead,
+    account: &Account,
+    today: NaiveDate,
+) -> sqlx::Result<()> {
+    let has_rate = match account.ticker.as_deref().filter(|t| !java_is_blank(t)) {
+        Some(ticker) => prices.quote(ticker, false, today).await.is_some(),
+        None if account.currency.eq_ignore_ascii_case("EUR") => true,
+        None => prices.fx_rate_eur(&account.currency).await.is_some(),
+    };
+    if !has_rate {
+        return Ok(());
+    }
+    let v = valuation(&mut *conn, prices, account, today).await?;
+    if !v.any_priced {
+        return Ok(());
+    }
+    snapshots::update_derived_amounts(conn, account.id, today, v.live_eur, v.invested_eur).await
+}
+
 /// AccountService.upsertSnapshotFromNative: converts a balance in the account's currency to EUR
 /// (at today's rate, even back-dated) before storing it; a MANUAL row keeps its native figure
 /// and entry instant current.
