@@ -1260,6 +1260,77 @@ async fn a_relogin_still_waiting_when_the_clock_runs_out_is_cancelled() {
     assert!(stored(&app, member_id).await.is_some());
 }
 
+/// A relogin whose first status read leaves 2.5 s on the injected clock, which bounds the next read:
+/// each later one stays silent for longer, or answers `then` once `silent` reads have timed out.
+async fn relogin_with_a_slow_status(
+    sidecar: &MockServer,
+    clock: Arc<picsou::clock::FixedClock>,
+    silent: usize,
+    then: serde_json::Value,
+) {
+    answer(
+        sidecar,
+        "/remote/relogin",
+        json!({ "processId": "relogin-1", "status": "WAITING_LOGIN" }),
+    )
+    .await;
+    let reads = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("GET"))
+        .and(path("/remote/status/relogin-1"))
+        .respond_with(move |_: &wiremock::Request| {
+            let waiting = json!({ "status": "WAITING_LOGIN" });
+            match reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => {
+                    clock.advance(std::time::Duration::from_millis(177_500));
+                    ResponseTemplate::new(200).set_body_json(waiting)
+                }
+                read if read <= silent => {
+                    if read == silent && then.is_null() {
+                        clock.advance(std::time::Duration::from_secs(1));
+                    }
+                    ResponseTemplate::new(200)
+                        .set_body_json(waiting)
+                        .set_delay(std::time::Duration::from_secs(5))
+                }
+                _ => ResponseTemplate::new(200).set_body_json(&then),
+            }
+        })
+        .mount(sidecar)
+        .await;
+}
+
+#[tokio::test]
+async fn a_status_read_that_times_out_is_asked_again_and_the_sync_completes() {
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    let app = docker_app(&sidecar.uri()).await;
+    let done = json!({ "status": "DONE", "sessionState": "new" });
+    relogin_with_a_slow_status(&sidecar, Arc::clone(&app.clock), 1, done).await;
+    let (client, member_id) = admin(&app).await;
+
+    let after = sync_expired(&app, &client, member_id, true).await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS", "{after}");
+    assert_eq!(paths(&sidecar, "GET").await.len(), 3);
+}
+
+#[tokio::test]
+async fn a_status_that_never_answers_ends_the_run_and_keeps_the_session() {
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    let app = docker_app(&sidecar.uri()).await;
+    relogin_with_a_slow_status(&sidecar, Arc::clone(&app.clock), 2, json!(null)).await;
+    let (client, member_id) = admin(&app).await;
+
+    let after = sync_expired(&app, &client, member_id, true).await;
+
+    assert_eq!(after["lastSyncError"], "UPSTREAM_UNAVAILABLE", "{after}");
+    assert_eq!(after["isActive"], true);
+    assert_eq!(paths(&sidecar, "GET").await.len(), 3);
+    wait_for_post(&sidecar, "/remote/cancel/relogin-1").await;
+    assert!(stored(&app, member_id).await.is_some());
+}
+
 /// Saving the login calls nothing at AMEX: it has its own budget, not the relogin's 3 per hour,
 /// so correcting a typo a few times is never refused.
 #[tokio::test]

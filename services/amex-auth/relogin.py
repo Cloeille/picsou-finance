@@ -37,6 +37,8 @@ FORM_WAIT_SECONDS = 40.0
 OUTCOME_WAIT_SECONDS = 60.0
 SCAN_POLL_SECONDS = 1.0
 MODAL_SETTLE_SECONDS = 1.5
+# A "Continue" button still there after that many clicks belongs to the page: it hides no form.
+MODAL_CLICKS = 3
 FOCUS_SETTLE_SECONDS = 0.4
 # A rejection alert must be seen on two scans in a row: one transient node never wipes the credentials.
 REJECTION_CONFIRMATIONS = 2
@@ -137,19 +139,25 @@ async def _wait_for_form(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
     """The user field, the password field and the page's snapshot, or None when time runs out."""
     deadline = _clock() + FORM_WAIT_SECONDS
+    covered = 0
     while alive() and _clock() < deadline:
         snapshot = await scan(display)
         user, password = find_form(snapshot)
-        if user is not None and password is not None:
+        form = user is not None and password is not None
+        # Before the form: the page keeps it in the accessibility tree under the modal, which would
+        # take the clicks and the keys meant for the fields.
+        modal = find_continue(snapshot)
+        if modal is not None and not (form and covered >= MODAL_CLICKS):
+            # Only the clicks made with the form behind count: windows met earlier say nothing of this one.
+            covered += form
+            await click(modal)
+            await asyncio.sleep(MODAL_SETTLE_SECONDS)
+            continue
+        if form:
             if is_amex_page(snapshot):
                 return user, password, snapshot
             # Never the URL itself: only that the form showed up somewhere else.
             log.info("AMEX relogin found the login form off the AMEX site, not typing")
-        modal = find_continue(snapshot)
-        if modal is not None:
-            await click(modal)
-            await asyncio.sleep(MODAL_SETTLE_SECONDS)
-            continue
         await asyncio.sleep(SCAN_POLL_SECONDS)
     return None
 
