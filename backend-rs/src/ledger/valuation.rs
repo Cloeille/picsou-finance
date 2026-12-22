@@ -10,6 +10,7 @@ use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
+use super::bank_import::fits_ledger_amount;
 use super::decimal::{HALF_UP, divide, jmul, set_scale};
 use super::liabilities;
 use super::model::{
@@ -986,6 +987,14 @@ pub async fn refresh_today_point(
     }
     let v = valuation(&mut *conn, prices, account, today).await?;
     if !v.any_priced {
+        return Ok(());
+    }
+    // Loan terms that never repay can grow past the column: the form still saves, the point stays.
+    if !fits_ledger_amount(v.live_eur) || !fits_ledger_amount(v.invested_eur) {
+        tracing::warn!(
+            "Account {} is worth more than a balance can hold -- today's point is left as it was",
+            account.id
+        );
         return Ok(());
     }
     snapshots::update_derived_amounts(conn, account.id, today, v.live_eur, v.invested_eur).await

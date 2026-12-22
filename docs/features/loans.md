@@ -50,7 +50,8 @@ remaining capital from the formula. As a result, the historical balance chart sh
 
 The loan form creates the account with the typed balance, then saves the schedule: `PUT /debt` on a
 manual loan brings the day's DERIVED point to the remaining capital
-(`valuation::refresh_today_point`), in the same transaction. A synced loan keeps the bank's figure.
+(`valuation::refresh_today_point`), in the same transaction. A synced loan keeps the bank's figure,
+and terms that never repay, whose capital outgrows a stored balance, leave the point as it was.
 
 ### Key files
 

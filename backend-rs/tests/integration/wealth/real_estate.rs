@@ -764,6 +764,23 @@ async fn a_loans_schedule_moves_the_days_point_to_what_is_left() {
 }
 
 #[tokio::test]
+async fn a_loan_that_outgrows_a_balance_is_saved_and_keeps_the_days_point() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let loan = create(
+        &admin,
+        json!({"name": "Prêt", "type": "LOAN", "currency": "EUR",
+               "currentBalance": 1000, "isManual": true}),
+    )
+    .await;
+    // 100 % a year and nothing repaid for 24 years.
+    let terms = json!({"borrowedAmount": 200000, "interestRate": 1, "monthlyPayment": 0,
+                       "startDate": "2002-01-15", "endDate": "2027-01-15"});
+    put(&admin, &format!("/api/accounts/{loan}/debt"), terms).await;
+    assert_eq!(points(&app, loan).await, [derived("2026-01-15", "1000")]);
+}
+
+#[tokio::test]
 async fn an_estimate_that_ends_after_the_value_was_locked_is_not_applied() {
     let cerema = MockServer::start().await;
     let (slow, asked) = Slow::answering(ResponseTemplate::new(200).set_body_string(
