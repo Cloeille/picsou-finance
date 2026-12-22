@@ -1109,10 +1109,11 @@ async fn sessions_are_scoped_to_their_member_and_removal_soft_deletes_the_accoun
     let connect = json!({"type": "MERIA", "apiKey": KEY});
     let refused = add(&admin, connect.clone()).await;
     assert_eq!(refused.status, 422, "{}", refused.text());
-    assert!(
-        detail(&refused).contains("Restore it in Settings, Deleted accounts"),
-        "{}",
-        refused.text()
+    assert_eq!(
+        detail(&refused),
+        "Your MERIA account was deleted. Restore it in Settings, Workspace & System, Deleted \
+         accounts, then try again.",
+        "there is no connection left to remove"
     );
     assert_eq!(session_count(&app).await, 0);
     let restored = admin
