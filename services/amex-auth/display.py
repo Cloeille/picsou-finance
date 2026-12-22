@@ -26,6 +26,9 @@ LOGIN_URL = "https://www.americanexpress.com/fr-fr/account/login/"
 LOGIN_URL_ENV = "AMEX_LOGIN_URL"
 XVNC_BINARY = "Xvnc"
 FIREFOX_BINARY = "firefox"
+# Maximises Firefox on the display, and again after a client resizes it (SetDesktopSize):
+# without a window manager the Firefox window keeps its launch size.
+WINDOW_MANAGER_BINARY = "matchbox-window-manager"
 # Each attempt's VNC socket lives in its own mkdtemp directory (0700) under this one.
 SOCKET_DIR = tempfile.gettempdir()
 SOCKET_DIR_PREFIX = "amex-vnc-"
@@ -112,11 +115,13 @@ class Display:
     def __init__(
         self, socket_path: str, xvnc: Process, firefox: Process | None, number: int, socket_dir: str | None = None,
         helpers: list[Process] | None = None, a11y_env: dict[str, str] | None = None,
+        window_manager: Process | None = None,
     ) -> None:
         self.socket_path = socket_path
         self._socket_dir = socket_dir
         self._xvnc = xvnc
         self._firefox = firefox
+        self._window_manager = window_manager
         self._number = number
         # The dbus session and the AT-SPI bus launcher of an accessible display, in start order.
         self._helpers = helpers or []
@@ -142,6 +147,9 @@ class Display:
                 await stop_process(self._firefox)
             for helper in reversed(self._helpers):
                 await stop_process(helper, grace=1.0)
+            # Reverse of the start order. The window manager keeps no state on disk: no long grace.
+            if self._window_manager is not None:
+                await stop_process(self._window_manager, grace=1.0)
             await stop_process(self._xvnc)
         finally:
             _display_numbers.discard(self._number)
@@ -222,6 +230,7 @@ async def launch_display(
     socket_path = ""
     xvnc: Process | None = None
     firefox: Process | None = None
+    window_manager: Process | None = None
     helpers: list[Process] = []
     a11y_env: dict[str, str] = {}
     try:
@@ -240,6 +249,12 @@ async def launch_display(
             start_new_session=True,
         )
         await _wait_for_socket(socket_path, xvnc)
+        window_manager = await asyncio.create_subprocess_exec(
+            WINDOW_MANAGER_BINARY, "-use_titlebar", "no",
+            env=child_env({"DISPLAY": f":{number}"}),
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True,
+        )
         if accessible:
             a11y_env = await _start_accessibility(number, socket_dir, helpers)
         firefox_profile.prepare_profile(profile_dir)
@@ -261,7 +276,7 @@ async def launch_display(
     except BaseException:
         # Whatever started must not outlive a failed launch (or a cancelled request).
         partial = (
-            Display(socket_path, xvnc, firefox, number, socket_dir, helpers, a11y_env)
+            Display(socket_path, xvnc, firefox, number, socket_dir, helpers, a11y_env, window_manager)
             if xvnc is not None else None
         )
         if partial is not None:
@@ -271,4 +286,4 @@ async def launch_display(
             if socket_dir is not None:
                 shutil.rmtree(socket_dir, ignore_errors=True)
         raise
-    return Display(socket_path, xvnc, firefox, number, socket_dir, helpers, a11y_env)
+    return Display(socket_path, xvnc, firefox, number, socket_dir, helpers, a11y_env, window_manager)
