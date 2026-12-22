@@ -4,7 +4,7 @@
 mod support;
 
 mod amex;
-mod amex_remote;
+pub(crate) mod amex_remote;
 mod amundi;
 mod banque_populaire;
 mod bnp;
