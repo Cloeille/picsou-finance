@@ -601,6 +601,7 @@
       "tier": "Wealth tier",
       "inherit": "Let Picsou decide",
       "inferred": "Detected automatically: {{value}}",
+      "inferredFrom": "Detected automatically from {{source}}: {{value}}",
       "tierHint": "Only set this when the security does not belong to its account's tier — a gold ETC or a bitcoin ETP held in a brokerage account, for instance.",
       "listTitle": "Lines to classify",
       "missing": "Missing: {{fields}}",
@@ -1106,6 +1107,7 @@
     "assetPrice": "Asset price",
     "myPosition": "My position",
     "followedPrice": "Price of {{target}}",
+    "kindFollowed": "{{kind}} (from {{target}})",
     "evolution": "Evolution",
     "capitalInvested": "Capital invested",
     "avgBuyIn": "Avg buy-in",
@@ -1117,6 +1119,7 @@
     "editTitle": "Edit {{ticker}}",
     "perShare": "/ share",
     "insight": {
+      "followed": "Composition of {{target}}",
       "title": "Composition",
       "companies": "Companies",
       "countries": "Countries",
@@ -2887,11 +2890,12 @@
       "screen": "Remote browser",
       "input": "Keyboard input",
       "placeholder": "Type here",
-      "scrollUp": "Scroll up",
-      "scrollDown": "Scroll down",
       "backspace": "Backspace",
       "tab": "Tab",
       "enter": "Enter",
+      "keyboardOpen": "Show the keyboard",
+      "keyboardClose": "Hide the keyboard",
+      "hintDismiss": "Dismiss the hint",
       "hint": "Fetching your code in another app? Come back here, the login waits.",
       "connecting": "Connecting to the remote screen…",
       "reconnecting": "Connection lost. Retrying shortly…"
@@ -3794,6 +3798,7 @@
     "serverErrorCode": "Error code: {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "An action started before the profile change did not go through.",
     "dashboard": {
       "title": "Family",
       "sharedNetWorth": "Shared net worth",

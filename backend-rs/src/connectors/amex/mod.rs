@@ -3,7 +3,6 @@
 //! re-imports the provider's full transaction history.
 
 mod history;
-mod remote_view;
 mod sync;
 
 use serde::Deserialize;
@@ -21,6 +20,7 @@ pub use sync::{
 };
 
 use super::sidecar::keypad::no_store;
+use super::sidecar::remote_view;
 use super::sidecar::web::{SessionStatusResponse, consume};
 use crate::AppState;
 use crate::auth::Auth;

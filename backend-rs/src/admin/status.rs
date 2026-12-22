@@ -35,7 +35,6 @@ enum Sessions {
 /// The sidecar registry: name, expected base image, where its sessions live.
 const SIDECARS: &[(&str, &str, Sessions)] = &[
     ("bourso-auth", BASE_PYTHON, Sessions::Bank("BOURSO")),
-    ("sofidy-auth", BASE_PYTHON, Sessions::Bank("SOFIDY")),
     (
         "premiere-brique-auth",
         BASE_CAMOUFOX,

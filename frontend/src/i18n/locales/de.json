@@ -591,6 +591,7 @@
       "tier": "Vermögensstufe",
       "inherit": "Picsou entscheiden lassen",
       "inferred": "Automatisch erkannt: {{value}}",
+      "inferredFrom": "Automatisch erkannt über {{source}}: {{value}}",
       "tierHint": "Nur setzen, wenn das Wertpapier nicht zur Stufe seines Kontos gehört — etwa ein Gold-ETC oder ein Bitcoin-ETP im Wertpapierdepot.",
       "listTitle": "Einzuordnende Positionen",
       "missing": "Fehlt: {{fields}}",
@@ -1096,6 +1097,7 @@
     "assetPrice": "Kurs",
     "myPosition": "Meine Position",
     "followedPrice": "Kurs von {{target}}",
+    "kindFollowed": "{{kind}} (über {{target}})",
     "evolution": "Entwicklung",
     "capitalInvested": "Investiertes Kapital",
     "avgBuyIn": "Ø Kaufkurs",
@@ -1107,6 +1109,7 @@
     "editTitle": "{{ticker}} bearbeiten",
     "perShare": "/ Anteil",
     "insight": {
+      "followed": "Zusammensetzung von {{target}}",
       "title": "Zusammensetzung",
       "companies": "Unternehmen",
       "countries": "Länder",
@@ -2313,11 +2316,12 @@
       "screen": "Remote-Browser",
       "input": "Tastatureingabe",
       "placeholder": "Hier tippen",
-      "scrollUp": "Nach oben scrollen",
-      "scrollDown": "Nach unten scrollen",
       "backspace": "Rücktaste",
       "tab": "Tabulator",
       "enter": "Eingabe",
+      "keyboardOpen": "Tastatur anzeigen",
+      "keyboardClose": "Tastatur ausblenden",
+      "hintDismiss": "Hinweis schließen",
       "hint": "Du holst deinen Code in einer anderen App? Komm hierher zurück, die Anmeldung wartet.",
       "connecting": "Verbindung zum Remote-Bildschirm wird hergestellt…",
       "reconnecting": "Verbindung unterbrochen. Neuer Versuch gleich…"
@@ -3375,6 +3379,7 @@
     "serverErrorCode": "Fehlercode: {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "Eine vor dem Profilwechsel gestartete Aktion ist fehlgeschlagen.",
     "dashboard": {
       "title": "Familie",
       "sharedNetWorth": "Geteiltes Vermögen",

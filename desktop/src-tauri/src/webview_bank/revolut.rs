@@ -906,7 +906,7 @@ impl RevolutWebviewManager {
     }
 }
 
-/// Full Revolut retail harvest orchestrator (mirrors `services/revolut-auth/main.py:harvest_accounts`).
+/// Full Revolut retail harvest orchestrator (mirrors `services/revolut-auth/harvest.py:harvest_accounts`).
 async fn harvest_accounts_with<F, Fut, P>(
     now_ms: i64,
     api_call: F,

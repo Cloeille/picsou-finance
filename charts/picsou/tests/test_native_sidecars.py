@@ -21,7 +21,6 @@ NATIVE_SIDECARS = {
     "cmes-auth": "CMES_AUTH_URL",
     "degiro-auth": "DEGIRO_AUTH_URL",
     "natixis-auth": "NATIXIS_AUTH_URL",
-    "sofidy-auth": "SOFIDY_AUTH_URL",
 }
 
 BROWSER_AND_OTHER_SIDECARS = {
@@ -54,7 +53,7 @@ class NativeSidecarsContractTest(unittest.TestCase):
                 self.assertRegex(values, rf"(?m)^  {re.escape(sidecar)}:\s*$")
                 self.assertRegex(values, rf"(?m)^    urlEnv:\s*{re.escape(url_env)}\s*$")
 
-    def test_helpers_wire_exact_six_pure_http_sidecars_and_app_env_override_precedence(self):
+    def test_helpers_wire_exact_five_pure_http_sidecars_and_app_env_override_precedence(self):
         helpers = HELPERS_FILE.read_text(encoding="utf-8")
         is_native_block = _extract_define(helpers, "picsou.sidecar.isNative")
 
@@ -142,7 +141,7 @@ class NativeSidecarsRenderTest(unittest.TestCase):
             self.assertIn(("NetworkPolicy", full), by_kind)
             self.assertIn(url_env, env)
 
-    def test_native_sidecars_true_omits_six_http_sidecars_and_keeps_overrides_and_browsers(self):
+    def test_native_sidecars_true_omits_five_http_sidecars_and_keeps_overrides_and_browsers(self):
         resources = self.resources(
             "--set", "nativeSidecars=true",
             "--set", "app.env.BOURSO_AUTH_URL=https://custom-bourso.example",
@@ -166,6 +165,15 @@ class NativeSidecarsRenderTest(unittest.TestCase):
             self.assertIn(("Service", full), by_kind)
             self.assertIn(("NetworkPolicy", full), by_kind)
             self.assertIn(url_env, env)
+
+    def test_sofidy_runs_in_the_app_without_a_sidecar_pod(self):
+        for args in ((), ("--set", "sidecars.sofidy-auth.enabled=false"), ("--set", "sidecars.sofidy-auth.enabled=true")):
+            with self.subTest(args=args):
+                resources = self.resources(*args)
+                self.assertNotIn("picsou-sofidy-auth", {r["metadata"]["name"] for r in resources})
+                env = self._app_env(resources)
+                self.assertNotIn("SOFIDY_AUTH_URL", env)
+                self.assertNotIn(None, env)
 
     def _amex_policy(self, *args):
         return next(

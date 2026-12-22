@@ -13,7 +13,7 @@ import hashlib
 import json
 import logging
 import re
-from decimal import Decimal
+from decimal import Context, Decimal
 from typing import Any
 
 # Families whose products may become accounts. COMPTES and EPARGNE must be readable; PLACEMENTS is read
@@ -187,7 +187,7 @@ def _pair_pea_cash(rows: list[dict], unsupported: list[dict], peas: int, cash: l
     if not cash:
         return
     row = pea[0]
-    row["balance"] = format(Decimal(row["balance"]) + Decimal(amount), "f")
+    row["balance"] = format(Context(prec=64).add(Decimal(row["balance"]), Decimal(amount)), "f")
     row["cashBalance"] = amount
 
 

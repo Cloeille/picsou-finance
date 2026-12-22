@@ -58,6 +58,19 @@ describe('HoldingInsightSection', () => {
     expect(screen.getByText('holdings.insight.title')).toBeInTheDocument()
   })
 
+  it("names the followed instrument when the composition is its own", () => {
+    mockInsight({ ...etfComposition, followed: 'IE00B4L5Y983' })
+    render(<HoldingInsightSection ticker="LINE" name="Line" open line={{ accountId: 1, ticker: 'LINE' }} />)
+    expect(screen.getByText('holdings.insight.followed')).toBeInTheDocument()
+    expect(useSecurityInsight).toHaveBeenLastCalledWith('LINE', 'Line', true, { accountId: 1, ticker: 'LINE' })
+  })
+
+  it('names the followed instrument even when it has no composition', () => {
+    mockInsight({ ticker: 'LINE', assetType: 'ETF', composition: null, followed: 'IE00B4L5Y983' })
+    render(<HoldingInsightSection ticker="LINE" name="Line" open />)
+    expect(screen.getByText('holdings.insight.followed')).toBeInTheDocument()
+  })
+
   it('adds an "others" remainder segment when slices sum below 100%', () => {
     mockInsight(etfComposition)
     render(<HoldingInsightSection ticker="IWDA" name="iShares Core MSCI World" open />)

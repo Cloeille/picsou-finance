@@ -63,7 +63,6 @@ NATIVE_SIDECARS = frozenset({
     "cmes-auth",
     "degiro-auth",
     "natixis-auth",
-    "sofidy-auth",
 })
 # The shared packages of services/base needed by the remaining Chromium sidecars.
 # `euro_information` was only used by cic-auth and cmes-auth (both now native Rust).

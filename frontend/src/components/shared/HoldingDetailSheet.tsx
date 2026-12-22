@@ -99,15 +99,15 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
     }
   }
 
-  // The security's kind, one of its facts; the same query feeds the composition below.
-  const { data: insight } = useSecurityInsight(shown?.ticker ?? null, shown?.name ?? null, line != null)
-
-  const is24H = range === '24H'
   // The line drawn, so the price it follows is its own alias, not another line's sharing its ISIN.
   const priceLine = useMemo(
     () => (shown ? { accountId: shown.accountId, ticker: shown.ticker ?? null } : null),
     [shown],
   )
+  // The security's kind, one of its facts; the same query feeds the composition below.
+  const { data: insight } = useSecurityInsight(shown?.ticker ?? null, shown?.name ?? null, line != null, priceLine)
+
+  const is24H = range === '24H'
   const { data: rawHistory, isLoading } = usePriceHistory(
     shown?.isin ?? shown?.ticker ?? null,
     monthsFor(range, now),
@@ -267,12 +267,20 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
                   </Link>
                 ) : shown.accountName} />
               {insight?.assetType && insight.assetType !== 'UNKNOWN' && (
-                <FactRow label={t('holdings.kind')} value={t(`holdings.insight.assetTypes.${insight.assetType}`)} />
+                <FactRow
+                  label={t('holdings.kind')}
+                  value={insight.followed
+                    ? t('holdings.kindFollowed', {
+                        kind: t(`holdings.insight.assetTypes.${insight.assetType}`),
+                        target: insight.followed,
+                      })
+                    : t(`holdings.insight.assetTypes.${insight.assetType}`)}
+                />
               )}
               <FactRow label={t('holdings.lastUpdated')} value={shown.priceUpdatedAt ? formatDate(shown.priceUpdatedAt) : '–'} />
             </FactTable>
 
-            <HoldingInsightSection ticker={shown.ticker} name={shown.name} open={line != null} />
+            <HoldingInsightSection ticker={shown.ticker} name={shown.name} open={line != null} line={priceLine} />
 
             {/* Two corrections a member rarely needs, folded away: the price a line without a
                 quote of its own follows, and how the security is classified. */}

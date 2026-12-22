@@ -22,6 +22,16 @@ the guard tests (`frontend/src/conventions.test.ts`, `frontend/src/design-guardr
 - Scope every query by the member `Auth` gives. A second member must never read the first one's data.
 - Bank connectors: synthetic fixtures only. Never commit real account data, sessions, tokens,
   screenshots or logs.
+- No real personal or financial data anywhere: commits and their messages, pull request titles,
+  descriptions and review comments, issues, fixtures, test names, docs. That covers amounts, dates
+  tied to a person, names, addresses, IBANs, account numbers, tokens and infrastructure (IPs,
+  hostnames, machine paths). Use obviously fake or round placeholders, and grep your diff for
+  numbers and dates taken from real accounts before pushing. If any was pushed or posted, stop and
+  tell the maintainer, who runs the cleanup; a fix-up commit is not enough. A leaked token or
+  credential is revoked or rotated first, since no cleanup invalidates it. If the data reached a
+  commit, the history is rewritten and GitHub Support purges the cached commits. Pull request and
+  issue titles, descriptions and comments (bots included) that contain or once contained the data
+  are edited or deleted, and their edit history is deleted.
 - Never weaken a lint, a test or a guard to make a change pass. Changing a rule is a pull request
   of its own, never part of the diff it would excuse.
 - Fix the whole bug class, not only the reported line: find the other callers first.

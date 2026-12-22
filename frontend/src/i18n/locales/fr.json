@@ -601,6 +601,7 @@
       "tier": "Palier patrimonial",
       "inherit": "Laisser Picsou décider",
       "inferred": "Détecté automatiquement : {{value}}",
+      "inferredFrom": "Détecté automatiquement d’après {{source}} : {{value}}",
       "tierHint": "À modifier uniquement si ce titre appartient à un autre palier que son compte.",
       "listTitle": "Lignes à classer",
       "missing": "Manque : {{fields}}",
@@ -1106,6 +1107,7 @@
     "assetPrice": "Prix du titre",
     "myPosition": "Ma position",
     "followedPrice": "Cours de {{target}}",
+    "kindFollowed": "{{kind}} (d’après {{target}})",
     "evolution": "Évolution",
     "capitalInvested": "Capital investi",
     "avgBuyIn": "Prix moyen d'achat",
@@ -1117,6 +1119,7 @@
     "editTitle": "Modifier {{ticker}}",
     "perShare": "/ part",
     "insight": {
+      "followed": "Composition de {{target}}",
       "title": "Composition",
       "companies": "Entreprises",
       "countries": "Pays",
@@ -2887,11 +2890,12 @@
       "screen": "Navigateur distant",
       "input": "Saisie au clavier",
       "placeholder": "Taper ici",
-      "scrollUp": "Défiler vers le haut",
-      "scrollDown": "Défiler vers le bas",
       "backspace": "Effacer",
       "tab": "Tabulation",
       "enter": "Entrée",
+      "keyboardOpen": "Afficher le clavier",
+      "keyboardClose": "Masquer le clavier",
+      "hintDismiss": "Fermer l'astuce",
       "hint": "Vous cherchez votre code dans une autre appli ? Revenez ici, la connexion vous attend.",
       "connecting": "Connexion à l’écran distant…",
       "reconnecting": "Connexion perdue. Nouvel essai bientôt…"
@@ -3794,6 +3798,7 @@
     "serverErrorCode": "Code de l'erreur : {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "Une action lancée avant le changement de profil n'a pas abouti.",
     "dashboard": {
       "title": "Famille",
       "sharedNetWorth": "Patrimoine partagé",

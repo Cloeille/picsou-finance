@@ -54,6 +54,9 @@ const ADMIN_INSTANCE_PATH = /^\/?(?:family\/members|admin)(?:$|[/?#])/
 // rejects it for activated members), so gating on role here keeps a stale persisted
 // activeMemberId from ever affecting a regular member's requests.
 api.interceptors.request.use((config) => {
+  // Sent again after a token refresh: it stays with the member it was first sent for, whatever
+  // profile is shown by now.
+  if ((config as { _retry?: boolean })._retry) return config
   const memberId = managedMemberId()
   if (memberId !== null && !ADMIN_INSTANCE_PATH.test(config.url ?? '')) {
     config.params = { ...config.params, memberId }

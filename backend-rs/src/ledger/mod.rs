@@ -25,6 +25,7 @@ pub mod paypal;
 pub mod peer_loans;
 pub mod prices;
 pub mod providers;
+pub mod purchase_history;
 pub mod reconstruct;
 pub mod sidecar;
 pub mod sidecar_import;
