@@ -22,7 +22,8 @@ use crate::db::{self, AsDbHandle, DbExec, DbHandle};
 use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
 use crate::ledger::model::{AccountType, Debt, ValuationMode};
-use crate::ledger::{access, accounts, liabilities, loans, valuation};
+use crate::ledger::prices::PriceNeeds;
+use crate::ledger::{access, accounts, liabilities, loans, purchase_history, valuation};
 
 static ENERGY_CLASS: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new("^[A-G]$").expect("regex"));
@@ -137,6 +138,30 @@ impl ValidateAt for RealEstateMetadataRequest {
     }
 }
 
+/// Warms the account's EUR rate before a write transaction converts the carried-back points:
+/// no rate is fetched while the transaction holds the database.
+async fn prefetch_rate(state: &AppState, id: i64, member_id: i64) -> AppResult<()> {
+    let account =
+        accounts::find_by_id_and_member(&mut state.db.pool_handle(), id, member_id).await?;
+    let Some(account) =
+        account.filter(|a| matches!(a.account_type, AccountType::RealEstate | AccountType::Loan))
+    else {
+        return Ok(());
+    };
+    let mut needs = PriceNeeds::default();
+    needs.currency(&account.currency);
+    // Saving a property redraws the loans that finance it.
+    for loan in purchase_history::loans_financing(&mut state.db.pool_handle(), id).await? {
+        needs.currency(&loan.currency);
+    }
+    state
+        .ledger
+        .prices
+        .prefetch(&needs, state.clock.today())
+        .await;
+    Ok(())
+}
+
 pub async fn update_real_estate(
     State(state): State<AppState>,
     auth: Auth,
@@ -150,6 +175,7 @@ pub async fn update_real_estate(
     if before.current_balance.is_zero() {
         valuation::prefetch_for(&mut conn, prices, &before, today).await?;
     }
+    prefetch_rate(&state, id, auth.member_id).await?;
     let mut tx = state.db.begin().await?;
     let mut account =
         super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
@@ -248,6 +274,10 @@ pub async fn update_real_estate(
         valuation::refresh_today_point(&mut tx.as_handle(), prices, &account, today).await?;
     }
     save_real_estate(&mut tx, &m, now).await?;
+    purchase_history::refresh(&mut tx.as_handle(), prices, &account, today, now).await?;
+    for loan in purchase_history::loans_financing(&mut tx.as_handle(), id).await? {
+        purchase_history::refresh(&mut tx.as_handle(), prices, &loan, today, now).await?;
+    }
     let valued = last_valued_at(&mut tx, id).await?;
     tx.commit().await?;
     Ok(axum::Json(RealEstateMetadataResponse::from_row(&m, valued)))
@@ -369,6 +399,7 @@ pub async fn update_debt(
     if before.account_type == AccountType::Loan && before.is_manual {
         valuation::prefetch_for(&mut conn, prices, &before, today).await?;
     }
+    prefetch_rate(&state, id, auth.member_id).await?;
     let mut tx = state.db.begin().await?;
     let account = super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
     let existing = liabilities::debt_of_account(&mut tx, id).await?;
@@ -422,6 +453,14 @@ pub async fn update_debt(
     if account.account_type == AccountType::Loan && account.is_manual {
         valuation::refresh_today_point(&mut tx.as_handle(), prices, &account, today).await?;
     }
+    purchase_history::refresh(
+        &mut tx.as_handle(),
+        prices,
+        &account,
+        today,
+        state.clock.now(),
+    )
+    .await?;
     tx.commit().await?;
     Ok(axum::Json(DebtResponse::with_linked(
         &debt,

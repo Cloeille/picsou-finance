@@ -21,6 +21,7 @@ use crate::ledger::members;
 use crate::ledger::model::{
     Account, AccountType, CardNature, Category, CategoryKind, NewTransaction, Transaction,
 };
+use crate::ledger::purchase_history;
 use crate::ledger::snapshots;
 use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
@@ -296,6 +297,15 @@ impl Write<'_> {
                     .await?;
                 }
             }
+            // New terms move the days carried back before the loan's synced history (#1490).
+            purchase_history::refresh(
+                conn,
+                &*self.state.ledger.prices,
+                account,
+                self.state.clock.today(),
+                self.synced_at,
+            )
+            .await?;
         }
         Ok(())
     }

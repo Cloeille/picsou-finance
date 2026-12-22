@@ -1075,6 +1075,16 @@ async fn a_loan_gets_its_debt_and_its_disbursement_and_installments_are_tagged()
             "ce_1".into()
         )
     );
+    // Its instalments before its first synced day are carried back (#1490).
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM balance_snapshot s JOIN debt d ON d.account_id = s.account_id \
+             WHERE s.carried_back = TRUE AND s.date < '2026-01-15'"
+        )
+        .await,
+        4
+    );
     assert_eq!(
         category_of(&app, "ce_d1").await.as_deref(),
         Some("virement-interne")
@@ -1429,4 +1439,51 @@ pub async fn check_bpce_renewal(url: &str, bank: SidecarBank, host: &str) {
         .json();
     assert_eq!(status["syncStatus"], "SUCCESS");
     assert!(!status.to_string().contains("login_hint"));
+}
+
+#[tokio::test]
+async fn a_sync_draws_no_past_for_a_loan_whose_property_has_no_purchase_date() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    // A home loan names no debit account: the member's own link survives a sync.
+    let snapshot = || {
+        json!({ "accounts": [account("4", "LOAN", "-9400", json!({ "loan": {
+            "borrowedAmount": "10000", "interestRate": "0.03", "monthlyPayment": "300", "insuranceMonthly": "4.5",
+            "signatureDate": "2025-10-01", "firstDueDate": "2025-11-05", "lastDueDate": "2028-10-05",
+            "durationMonths": 36
+        } }))] })
+    };
+    let carried = "SELECT count(*) FROM balance_snapshot WHERE carried_back = TRUE";
+    sync_with(&sidecar, &app, &client, member_id, snapshot()).await;
+    assert_eq!(count(&app, carried).await, 4, "no property linked");
+
+    let house: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, created_at, updated_at) \
+         VALUES ($1, 'Chalet', 'REAL_ESTATE', 'EUR', 12000, true, '#000000', now(), now()) RETURNING id",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    app.state
+        .db
+        .execute_batch(&format!(
+            "UPDATE debt SET linked_account_id = {house}; \
+             DELETE FROM balance_snapshot WHERE carried_back = TRUE"
+        ))
+        .await
+        .unwrap();
+    sync_with(&sidecar, &app, &client, member_id, snapshot()).await;
+    assert_eq!(count(&app, carried).await, 0, "no purchase date yet");
+
+    app.state
+        .db
+        .execute_batch(&format!(
+            "INSERT INTO real_estate_metadata (account_id, member_id, purchase_price, purchase_date) \
+             VALUES ({house}, {member_id}, 12000, '2025-10-05')"
+        ))
+        .await
+        .unwrap();
+    sync_with(&sidecar, &app, &client, member_id, snapshot()).await;
+    assert_eq!(count(&app, carried).await, 4);
 }
