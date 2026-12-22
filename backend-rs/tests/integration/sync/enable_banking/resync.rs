@@ -110,15 +110,15 @@ async fn resync_matches_a_rotated_uid_by_iban_and_currency() {
 async fn an_account_converted_by_the_member_is_left_alone_and_hides_no_other_of_its_iban() {
     for (other, expected) in [(true, vec!["old", "uid-new"]), (false, vec!["old"])] {
         let b = bank().await;
-        let iban = Some("FR7611111111111111111111111");
-        let converted = insert_account(&b, "old", iban, false).await;
+        let iban = "FR7611111111111111111111111";
+        let converted = insert_account(&b, "old", Some(iban), false).await;
         picsou::db::query("UPDATE account SET type = 'PEER_LOAN', is_manual = true WHERE id = $1")
             .bind(converted)
             .execute(&b.app.state.db)
             .await
             .unwrap();
         if other {
-            insert_account(&b, "uid-old", iban, false).await;
+            insert_account(&b, "uid-old", Some(iban), false).await;
         }
         requisition(
             &b.app,
@@ -129,7 +129,7 @@ async fn an_account_converted_by_the_member_is_left_alone_and_hides_no_other_of_
             None,
         )
         .await;
-        session(&b.server, "sess-1", "uid-new", iban.unwrap(), "77.70").await;
+        session(&b.server, "sess-1", "uid-new", iban, "77.70").await;
         no_transactions(&b.server).await;
         empty_catalog(&b.server).await;
 
