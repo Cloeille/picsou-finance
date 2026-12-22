@@ -683,7 +683,23 @@ class FlowTest(unittest.TestCase):
                     ),
                     (401, "INVALID_CREDENTIALS"),
                 )
-                for locked in ["Votre compte est bloqué.", "Votre accès est temporairement bloqué."]
+                for locked in [
+                    "Votre compte est bloqué.",
+                    "Votre mot de passe est bloqué.",
+                    "Par sécurité, nous avons bloqué votre accès.",
+                    "Votre carte est bloquée. Votre compte est bloqué suite à des opérations inhabituelles.",
+                ]
+            ),
+            (
+                "transfers said blocked below the refusal",
+                httpx.Response(
+                    200,
+                    text=login_page_with(
+                        banner("err", "Acceptez les nouvelles conditions.")
+                        + banner("alerte", "Les virements depuis votre compte sont bloqués. Nous avons bloqué votre carte.")
+                    ),
+                ),
+                (401, "ACTION_REQUIRED"),
             ),
             (
                 "wrong password in a block nested in the banner",

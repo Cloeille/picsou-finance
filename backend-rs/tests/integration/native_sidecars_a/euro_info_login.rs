@@ -196,13 +196,28 @@ async fn each_refused_login_reads_as_what_the_bank_said() {
             (unauthorized, "INVALID_CREDENTIALS"),
         ),
         (
-            "access locked for now below another notice",
+            "account locked next to a card, below another notice",
             page(login_page(&format!(
                 "{}{}",
                 banner("alerte", "Attention aux tentatives de fraude."),
-                banner("err", "Votre accès est temporairement bloqué.")
+                banner(
+                    "err",
+                    "Votre carte est bloquée. Votre compte est bloqué suite à des opérations inhabituelles."
+                )
             ))),
             (unauthorized, "INVALID_CREDENTIALS"),
+        ),
+        (
+            "transfers said blocked below the refusal",
+            page(login_page(&format!(
+                "{}{}",
+                banner("err", "Acceptez les nouvelles conditions."),
+                banner(
+                    "alerte",
+                    "Les virements depuis votre compte sont bloqués. Nous avons bloqué votre carte."
+                )
+            ))),
+            (unauthorized, "ACTION_REQUIRED"),
         ),
         (
             "wrong password in a block nested in the banner",

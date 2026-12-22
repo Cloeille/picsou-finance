@@ -1,1 +1,1 @@
-- **CIC, Crédit Mutuel and CMES read a refused login more closely (#1494).** A notice about a blocked card next to another message no longer makes Picsou forget your password, and a "wrong password" message the bank formats in several pieces is recognised.
+- **CIC, Crédit Mutuel and CMES read a refused login more closely (#1494).** A notice about a blocked card below another message no longer makes Picsou forget your password, and a "wrong password" message the bank formats in several pieces is recognised.
