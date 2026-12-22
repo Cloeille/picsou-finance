@@ -201,9 +201,9 @@ itself (`accès est bloqué`…) counts even when the login page showed it: a re
 make the login page carry the lock. A wrong login or password, or a locked access (`bloqué`,
 `pas autorisé à accéder à ce service`), is `INVALID_CREDENTIALS`, worded "rejected the …
 password, or locked the access": the stored password is forgotten, never replayed against an
-access the site locks. Past the first banner, a lock on a card, transfers, payments, cheques or
-operations does not count: "Votre carte est bloquée" below another refusal says nothing of the
-password (#1494). Any other banner
+access the site locks. Past the first banner, `bloqué` counts only in a banner that also names the
+login (`accès`, `compte`, `identifiant`, `mot de passe`, `code`): "Votre carte est bloquée" below
+another refusal says nothing of the password (#1494). Any other banner
 is `ACTION_REQUIRED`: the member logs in once on the bank's website to see why.
 
 When the login form comes back without a banner of its own, the visible text the refused page

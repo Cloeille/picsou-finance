@@ -56,17 +56,9 @@ const ACCESS_LOCKED_MARKERS: &[&str] = &[
 /// Two links of a menu the login page shows ("Demande d'accès", "Bloqué ?") read as this one at
 /// every login: its pieces count only when new.
 const BARE_LOCK_MARKER: &str = "accès bloqué";
-/// "Votre carte est bloquée", "nous avons bloqué vos virements": below another banner, a lock on
-/// these says nothing of the password.
-static PRODUCT_LOCK_RE: LazyLock<Regex> = LazyLock::new(|| {
-    let product =
-        r"(?:cartes?|virements?|paiements?|prélèvements?|chèques?|chéquiers?|opérations?)\b";
-    let determiner = "(?:votre|vos|la|le|les|une?|des)";
-    Regex::new(&format!(
-        r"\b{product}[^.!?]*?\bbloqué\w*|\bbloqué\w*\s+{determiner}\s+{product}"
-    ))
-    .expect("static regex")
-});
+/// Below another banner, "bloqué" counts only when the banner speaks of signing in: "Votre carte est
+/// bloquée" there says nothing of the password.
+const LOGIN_WORDS: &[&str] = &["accès", "compte", "identifiant", "mot de passe", "code"];
 
 // ─── HTML Form parser (euro_information/forms.py) ───────────────────────────
 
@@ -1252,8 +1244,9 @@ fn banners(page: &str) -> Vec<String> {
 /// it names a wrong password or a locked access itself. A wrong
 /// login or password, or a locked access, reads as `INVALID_CREDENTIALS`: the stored password is
 /// forgotten, never replayed against an access CIC locks. Any other banner is the bank refusing
-/// for a reason only its site explains: `ACTION_REQUIRED`. So is a lock on a card or on
-/// transfers past the first banner: below the refusal, it says nothing of the password.
+/// for a reason only its site explains: `ACTION_REQUIRED`. So is a lock past the first
+/// banner that names nothing of the login: a card said blocked below the refusal says nothing of
+/// the password.
 fn login_refusal(login_page: &str, page: &str) -> Option<LoginRefusal> {
     let standing: HashSet<String> = banners(login_page).into_iter().collect();
     let messages: Vec<String> = banners(page)
@@ -1264,22 +1257,23 @@ fn login_refusal(login_page: &str, page: &str) -> Option<LoginRefusal> {
         return None;
     }
     // An empty banner, such as an icon alone, is not the first word on the refusal.
-    let said = messages.iter().filter(|m| !m.is_empty()).enumerate();
-    let judged: Vec<String> = said
-        .map(|(index, message)| match index {
-            0 => message.clone(),
-            _ => PRODUCT_LOCK_RE
-                .replace_all(&message.to_lowercase(), " ")
-                .into_owned(),
-        })
+    let said: Vec<&str> = messages
+        .iter()
+        .map(String::as_str)
+        .filter(|m| !m.is_empty())
+        .collect();
+    let on_login = |message: &str| {
+        let lower = message.to_lowercase();
+        LOGIN_WORDS.iter().any(|word| lower.contains(word))
+    };
+    let judged: Vec<&str> = said
+        .iter()
+        .enumerate()
+        .filter(|(index, message)| *index == 0 || on_login(message))
+        .map(|(_, message)| *message)
         .collect();
     let code = refusal_code(&judged.join(" | "), LOCKED_MARKERS);
-    let message = messages
-        .iter()
-        .filter(|m| !m.is_empty())
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(" | ");
+    let message = said.join(" | ");
     Some(LoginRefusal { code, message })
 }
 

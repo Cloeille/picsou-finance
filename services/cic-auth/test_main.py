@@ -687,16 +687,16 @@ class FlowTest(unittest.TestCase):
                     "Votre compte est bloqué.",
                     "Votre mot de passe est bloqué.",
                     "Par sécurité, nous avons bloqué votre accès.",
-                    "Votre carte est bloquée. Votre compte est bloqué suite à des opérations inhabituelles.",
+                    "Suite à des opérations inhabituelles, votre accès Internet est bloqué.",
                 ]
             ),
             (
-                "transfers said blocked below the refusal",
+                "savings said blocked below the refusal",
                 httpx.Response(
                     200,
                     text=login_page_with(
                         banner("err", "Acceptez les nouvelles conditions.")
-                        + banner("alerte", "Les virements depuis votre compte sont bloqués. Nous avons bloqué votre carte.")
+                        + banner("alerte", "Vos avoirs sont bloqués pendant cinq ans.")
                     ),
                 ),
                 (401, "ACTION_REQUIRED"),

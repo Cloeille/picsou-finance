@@ -78,12 +78,9 @@ _ACCESS_LOCKED_MARKERS = (
 # Two links of a menu the login page shows ("Demande d'accès", "Bloqué ?") read
 # as this one at every login: its pieces count only when new.
 _BARE_LOCK_MARKER = "accès bloqué"
-# "Votre carte est bloquée", "nous avons bloqué vos virements": below another
-# banner, a lock on these says nothing of the password.
-_PRODUCT = r"(?:cartes?|virements?|paiements?|prélèvements?|chèques?|chéquiers?|opérations?)\b"
-_PRODUCT_LOCK_RE = re.compile(
-    rf"\b{_PRODUCT}[^.!?]*?\bbloqué\w*|\bbloqué\w*\s+(?:votre|vos|la|le|les|une?|des)\s+{_PRODUCT}"
-)
+# Below another banner, "bloqué" counts only when the banner speaks of signing in:
+# "Votre carte est bloquée" there says nothing of the password.
+_LOGIN_WORDS = ("accès", "compte", "identifiant", "mot de passe", "code")
 # The attributes of the <div> that holds an error message.
 # The closing quote is not looked for: from each match in an unclosed value, the
 # search for it would run to the end of the page.
@@ -381,8 +378,8 @@ def _login_refusal(site: Site, login_page: str, page: str, typed: tuple[str, str
     access, reads as INVALID_CREDENTIALS: the stored password is forgotten,
     never replayed against an access CIC locks. Any other banner is the bank
     refusing for a reason only its site explains: ACTION_REQUIRED. So is a
-    lock on a card or on transfers past the first banner: below the refusal,
-    it says nothing of the password."""
+    lock past the first banner that names nothing of the login: a card said
+    blocked below the refusal says nothing of the password."""
     standing = set(_banners(login_page))
     messages = [message for message in _banners(page) if message not in standing or _names_a_refusal(message)]
     if not messages:
@@ -390,8 +387,8 @@ def _login_refusal(site: Site, login_page: str, page: str, typed: tuple[str, str
     # An empty banner, such as an icon alone, is not the first word on the refusal.
     messages = [message for message in messages if message] or messages[:1]
     message = " | ".join(messages)
-    later = [_PRODUCT_LOCK_RE.sub(" ", text.lower()) for text in messages[1:]]
-    code = _refusal_code(" | ".join([messages[0], *later]), _LOCKED_MARKERS)
+    on_login = [text for text in messages[1:] if any(word in text.lower() for word in _LOGIN_WORDS)]
+    code = _refusal_code(" | ".join([messages[0], *on_login]), _LOCKED_MARKERS)
     log.warning("%s: login refused (%s): %s", site.name, code, safe(_mask_personal(message, typed), 200))
     return code
 
