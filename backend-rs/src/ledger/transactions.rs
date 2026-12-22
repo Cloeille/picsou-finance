@@ -112,6 +112,7 @@ pub async fn find_synced_by_accounts<'e>(
 #[derive(DbFromRow)]
 pub(super) struct StoredMovement {
     pub id: i64,
+    pub created_at: DateTime<Utc>,
     pub date: NaiveDate,
     pub amount: Decimal,
     pub description: String,
@@ -125,7 +126,7 @@ pub(super) async fn synced_for_import<'e>(
     from: Option<NaiveDate>,
 ) -> sqlx::Result<Vec<StoredMovement>> {
     crate::db::query_as(
-        "SELECT id, date, amount, description, external_id, external_transaction_id FROM \"transaction\" \
+        "SELECT id, created_at, date, amount, description, external_id, external_transaction_id FROM \"transaction\" \
          WHERE account_id = $1 AND is_manual = false AND ($2::date IS NULL OR date >= $2) ORDER BY id",
     )
     .bind(account_id)
@@ -141,7 +142,7 @@ pub(super) async fn synced_on<'e>(
     date: NaiveDate,
 ) -> sqlx::Result<Vec<StoredMovement>> {
     crate::db::query_as(
-        "SELECT id, date, amount, description, external_id, external_transaction_id FROM \"transaction\" \
+        "SELECT id, created_at, date, amount, description, external_id, external_transaction_id FROM \"transaction\" \
          WHERE account_id = $1 AND is_manual = false AND date = $2 ORDER BY id",
     )
     .bind(account_id)

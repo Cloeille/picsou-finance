@@ -516,6 +516,8 @@ async fn a_row_stored_without_a_day_takes_only_the_day_of_its_own_entry() {
         // A later movement that looks the same: the stored one had an id of its own.
         (undated("E1", "SHOP A"), entry(None, "SHOP A"), false),
         (undated("E1", "SHOP A"), entry(Some("E2"), "SHOP A"), false),
+        // The same without an id, dated months after the row was stored.
+        (undated("fp:0", "SHOP A"), entry(None, "SHOP A"), false),
     ] {
         let account = f.eb_account().await;
         let mut row = stored_row(&account, bank_import::NO_DATE, "", "-4.99");

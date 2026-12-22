@@ -23,6 +23,9 @@ pub const OVERLAP_DAYS: u64 = 7;
 /// What a bank sends for a day it leaves out: Crédit Agricole books entries on it through Enable
 /// Banking (#1233). No entry a bank still lists is that old, so it is never read as a day.
 pub const NO_DATE: NaiveDate = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
+/// How far after a row was stored its entry's day can be: a bank lists an entry booked today with a
+/// value date a few days ahead.
+const VALUE_DATE_LEAD_DAYS: u64 = 3;
 const DEFAULT_CURRENCY: &str = "EUR";
 const FINGERPRINT_PREFIX: &str = "fp:";
 const HASHED_ID_PREFIX: &str = "id:";
@@ -118,8 +121,8 @@ pub async fn import_fetched(
 /// that entry out of `to_insert`: inserted beside them, it would count twice. The row keeps its id,
 /// so the member's category stays on it. One for one, as [`select_new`] matches: by stable bank id,
 /// amount and description, since a bank can reuse an id, then by content for a row stored without a
-/// stable id. A row whose entry the bank no longer lists stays where it is, since nothing says when
-/// it happened.
+/// stable id, never a later movement that reads the same ([`VALUE_DATE_LEAD_DAYS`]). A row whose
+/// entry the bank no longer lists stays where it is, since nothing says when it happened.
 async fn date_undated(
     conn: &mut DbHandle<'_>,
     account_id: i64,
@@ -134,6 +137,7 @@ async fn date_undated(
         let mut left = Vec::new();
         for stored in undated {
             let ids = stable_ids(&stored);
+            let latest_day = stored.created_at.date_naive() + Days::new(VALUE_DATE_LEAD_DAYS);
             let amount = normalize_amount(stored.amount);
             let text = content_fingerprint(NO_DATE, amount, Some(&stored.description)).description;
             let entry = to_insert.iter().position(|row| {
@@ -148,7 +152,7 @@ async fn date_undated(
                         key.is_some_and(|key| ids.contains(key))
                             && (incoming == text || re_describes(&text, &incoming))
                     } else {
-                        ids.is_empty() && incoming == text
+                        ids.is_empty() && incoming == text && row.date <= latest_day
                     }
             });
             let Some(entry) = entry else {

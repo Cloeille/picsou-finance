@@ -13,6 +13,7 @@ use http::StatusCode;
 use rust_decimal::Decimal;
 use unicode_normalization::UnicodeNormalization;
 
+use super::bank_import::NO_DATE;
 use super::decimal::{HALF_UP, divide};
 use super::manual_ledger::to_eur_or_fail;
 use super::model::{Account, AccountHolding, AccountType, Transaction, TransactionType};
@@ -634,6 +635,10 @@ struct DayFlow {
 /// one rate, so the anchor and the derived days share the same rate basis. An account whose
 /// ledger does not reconcile with the snapshots already stored is skipped entirely: a partial
 /// ledger would write permanently wrong days, and existing rows are never overwritten.
+///
+/// A row an earlier version stored without its day ([`NO_DATE`]) is left out, as older than the
+/// ones that have theirs, and the point drawn from such rows goes: it holds today's balance in 1970,
+/// which no walk reconciles with once they have their day.
 async fn cash(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -668,8 +673,12 @@ async fn cash(
     } else {
         None
     };
+    snapshots::delete_derived_on(&mut *conn, account.id, NO_DATE).await?;
     let mut daily_movement: BTreeMap<NaiveDate, DayFlow> = BTreeMap::new();
-    for tx in ledger.iter().filter(|tx| tx.date <= as_of) {
+    for tx in ledger
+        .iter()
+        .filter(|tx| tx.date > NO_DATE && tx.date <= as_of)
+    {
         let amount = match rate {
             Some(r)
                 if !tx
