@@ -2505,7 +2505,7 @@ async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() 
 async fn insert_tr_account(app: &TestApp, member_id: i64, kind: &str, external_id: &str) -> i64 {
     picsou::db::query_scalar(
         "INSERT INTO account (member_id, name, type, provider, currency, current_balance, \
-         external_account_id, is_manual, color, created_at, updated_at) VALUES ($1, $3, $2, \
+         external_account_id, is_manual, color, created_at, updated_at) VALUES ($1, $3, $2::account_type, \
          'Trade Republic', 'EUR', 0, $3, false, '#6366f1', now(), now()) RETURNING id",
     )
     .bind(member_id)
