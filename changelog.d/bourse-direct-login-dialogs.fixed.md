@@ -1,0 +1,1 @@
+- **Bourse Direct (#853).** Signing in waits for a login form that is slow to appear, and a promotional window on the site no longer stops an import. An expired session now asks you to sign in again instead of reporting an incomplete portfolio.

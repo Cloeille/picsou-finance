@@ -34,6 +34,13 @@ replaces the last valid portfolio.
    encrypts it through `CryptoEncryption` before writing
    `sidecar_session` (`bank = 'BOURSE_DIRECT'`).
 
+Three behaviours of the site shape the browser steps (#853). The login form is built in the page, so
+the sidecar waits up to 15 seconds for it before answering `UPSTREAM_FORMAT_CHANGED`. Promotional
+dialogs (`modal-promo`) open over the account menu and take its clicks: they are hidden, any other
+dialog is left alone. The news page links to articles about portfolios, which are there without a
+session too: a link under `/fr/actualites` never counts as the member's portfolio, so an ended
+session answers `SESSION_EXPIRED`.
+
 The login, password and one-time code are never stored or logged. Pending
 browser contexts are closed after completion, failure, expiry, sidecar shutdown
 and by a periodic expiry sweep. Concurrent attempts to complete the same

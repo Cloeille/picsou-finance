@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from main import (
+    _HIDE_PROMOTIONS,
     PENDING_TTL_SECONDS,
     _close_resources,
     _pending,
@@ -273,6 +274,29 @@ class BrowserProxyTest(unittest.TestCase):
             {},
         )
         self.assertIsNone(kwargs["proxy"])
+
+    def test_every_page_opens_with_the_promotions_hidden(self):
+        requests = {
+            "/initiate": {"login": "synthetic-login", "password": "synthetic-password"},
+            "/accounts": {"sessionState": "{}"},
+        }
+        for path, payload in requests.items():
+            with self.subTest(path):
+                context = AsyncMock(on=MagicMock())
+                context.new_page.side_effect = RuntimeError("page stopped by test")
+                chromium = AsyncMock()
+                chromium.launch.return_value.new_context.return_value = context
+                manager = MagicMock()
+                manager.start = AsyncMock(return_value=AsyncMock(chromium=chromium))
+                with (
+                    patch("main.async_playwright", return_value=manager),
+                    patch("main.log.exception"),
+                    TestClient(app, headers=SIDECAR_HEADERS) as client,
+                ):
+                    client.post(path, json=payload)
+                context.new_page.assert_awaited_once()
+                scripts = [call.args[0] for call in context.add_init_script.await_args_list]
+                self.assertIn(_HIDE_PROMOTIONS, scripts)
 
 
 if __name__ == "__main__":

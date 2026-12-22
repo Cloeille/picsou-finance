@@ -44,6 +44,8 @@ PENDING_TTL_SECONDS = 600
 MAX_ACCOUNTS = 20
 MFA_RESULT_TIMEOUT_SECONDS = 12
 SESSION_CHECK_TIMEOUT_SECONDS = 15
+LOGIN_FORM_TIMEOUT_SECONDS = 15
+COOKIE_CLICK_TIMEOUT_MS = 3_000
 MODERN_PORTFOLIO_SETTLE_SECONDS = 3
 RESOURCE_CLOSE_TIMEOUT_SECONDS = 5
 PORTFOLIO_ONBOARDING_COOKIE = "portfolio_onboarding_20260316"
@@ -421,6 +423,20 @@ async def _mark_portfolio_onboarding_complete(context: BrowserContext) -> None:
     }])
 
 
+# The site announces its news in Bootstrap dialogs (`modal modal-promo`, static backdrop) that open
+# over the page and take every click meant for the account menu. Only those are hidden, with the
+# backdrop behind them: any other dialog may ask the member something and has to stop the import.
+_HIDE_PROMOTIONS = """
+const sheet = new CSSStyleSheet();
+sheet.replaceSync('.modal-promo, .modal-backdrop { display: none !important; }');
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+"""
+
+
+async def _hide_promotions(context: BrowserContext) -> None:
+    await context.add_init_script(_HIDE_PROMOTIONS)
+
+
 async def _portfolio_link(page: Page) -> tuple[str | None, list[str]]:
     try:
         links = await page.eval_on_selector_all(
@@ -442,6 +458,9 @@ async def _portfolio_link(page: Page) -> tuple[str | None, list[str]]:
         if hostname != "boursedirect.fr" and not hostname.endswith(".boursedirect.fr"):
             continue
         path = parsed.path.lower()
+        # An article about portfolios is not the member's: it is there without a session too.
+        if path.startswith(NEWS_PATH):
+            continue
         if any(fragment in path for fragment in (
             "ouvrir-un-compte", "inscription", "register", "fictif", "simulation", "demo",
         )):
@@ -538,7 +557,7 @@ async def _visible_link_by_text(page: Page, text: str):
         for frame in candidate_page.frames:
             locator = frame.locator("a:visible", has_text=text).first
             try:
-                if await locator.is_visible(timeout=250):
+                if await locator.is_visible():
                     return candidate_page, locator
             except PlaywrightError:
                 continue
@@ -806,14 +825,67 @@ app = create_app(
 
 
 async def _first_visible(page: Page, selectors: list[str]):
+    """The first selector visible right now; `is_visible` never waits, whatever its timeout."""
     for selector in selectors:
         locator = page.locator(selector).first
         try:
-            if await locator.is_visible(timeout=800):
+            if await locator.is_visible():
                 return locator
         except Exception:
             continue
     return None
+
+
+async def _wait_for_visible(page: Page, selectors: list[str], timeout_seconds: int):
+    for _ in range(timeout_seconds * 4):
+        found = await _first_visible(page, selectors)
+        if found:
+            return found
+        await asyncio.sleep(0.25)
+    return None
+
+
+async def _accept_cookies(page: Page) -> None:
+    consent = await _first_visible(page, [
+        'button:has-text("Accepter tous les cookies")',
+        '#didomi-notice-agree-button',
+    ])
+    if consent:
+        try:
+            await consent.click(timeout=COOKIE_CLICK_TIMEOUT_MS)
+        except PlaywrightError:
+            # Already closing: the button leaves the page before it can be clicked again. A banner
+            # that stays makes the next click fail, with its own error.
+            log.info("Bourse Direct cookie banner not clicked")
+
+
+async def _submit_login(page: Page, login_value: str, password_value: str) -> None:
+    # The page builds its form in the browser, some time after the document is ready.
+    login = await _wait_for_visible(page, [
+        '[data-testid="input-username"]', '#bd_auth_login_type_login',
+        'input[placeholder="Identifiant"]',
+    ], LOGIN_FORM_TIMEOUT_SECONDS)
+    password = await _first_visible(page, [
+        '[data-testid="input-password"]', '#bd_auth_login_type_password',
+        'input[type="password"]',
+    ])
+    submit = await _first_visible(page, [
+        '[data-testid="button-submit"]', '#bd_auth_login_type_submit',
+        'button[type="submit"]',
+    ])
+    if not login or not password or not submit:
+        log.warning(
+            "Bourse Direct login form not recognised (login=%s; password=%s; submit=%s)",
+            bool(login), bool(password), bool(submit),
+        )
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+
+    await _accept_cookies(page)
+    await login.fill(login_value)
+    await password.fill(password_value)
+    # The banner can open while the form is being filled and would take the click.
+    await _accept_cookies(page)
+    await submit.click()
 
 
 async def _otp_visible(page: Page) -> bool:
@@ -882,6 +954,7 @@ async def initiate(req: InitiateRequest) -> dict:
         pw = await async_playwright().start()
         browser = await pw.chromium.launch(headless=True, proxy=proxy_from_env())
         context = await browser.new_context(locale="fr-FR")
+        await _hide_promotions(context)
         await context.route(
             "**/*",
             lambda route: route.abort()
@@ -891,31 +964,7 @@ async def initiate(req: InitiateRequest) -> dict:
         page = await context.new_page()
         await page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
 
-        consent = await _first_visible(page, [
-            'button:has-text("Accepter tous les cookies")',
-            '#didomi-notice-agree-button',
-        ])
-        if consent:
-            await consent.click()
-
-        login = await _first_visible(page, [
-            '[data-testid="input-username"]', '#bd_auth_login_type_login',
-            'input[placeholder="Identifiant"]',
-        ])
-        password = await _first_visible(page, [
-            '[data-testid="input-password"]', '#bd_auth_login_type_password',
-            'input[type="password"]',
-        ])
-        submit = await _first_visible(page, [
-            '[data-testid="button-submit"]', '#bd_auth_login_type_submit',
-            'button[type="submit"]',
-        ])
-        if not login or not password or not submit:
-            raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-
-        await login.fill(req.login)
-        await password.fill(req.password)
-        await submit.click()
+        await _submit_login(page, req.login, req.password)
 
         otp = page.locator('.code-input.react-code-input input, input[data-id]').first
         try:
@@ -1000,6 +1049,7 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
         browser = await pw.chromium.launch(headless=True, proxy=proxy_from_env())
         context = await browser.new_context(storage_state=storage_state, locale="fr-FR")
         await _mark_portfolio_onboarding_complete(context)
+        await _hide_promotions(context)
         modern = ModernPortfolioCollector()
         context.on("page", modern.attach)
         page = await context.new_page()
