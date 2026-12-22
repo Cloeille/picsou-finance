@@ -212,7 +212,10 @@ Crédit Mutuel Épargne Salariale answers a wrong code this way, with "Votre cod
 inconnu ou votre mot de passe est faux." in no banner at all: `INVALID_CREDENTIALS`. No such
 text, or text the connector does not know, is `ACTION_REQUIRED`. These cases used to read as
 `UPSTREAM_FORMAT_CHANGED` and sent "broken connector" reports (#1170) for what was the bank
-refusing; like that code, `ACTION_REQUIRED` leaves the session active. A redirect back to the
+refusing. Answered to a sync that logs in again with the stored password, `ACTION_REQUIRED` ends
+the session but keeps the password (#1378): it may be a wrong password in words the connector does
+not know, and every scheduled sync replaying it would lock the access. The member reconnects once
+the bank's website lets them in. A login the member starts leaves the session as it was. A redirect back to the
 login form without a banner of its own stays `INVALID_CREDENTIALS`, the way the site answers a
 wrong password once the form is accepted. Only a page with no banner that is neither the login
 form nor the customer space is `UPSTREAM_FORMAT_CHANGED`.

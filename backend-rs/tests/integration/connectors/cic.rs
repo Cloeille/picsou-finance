@@ -535,6 +535,23 @@ async fn a_rejected_stored_password_is_forgotten_so_it_is_not_replayed_daily() {
 }
 
 #[tokio::test]
+async fn a_reconnection_refused_for_an_unknown_reason_leaves_the_session_as_it_was() {
+    let sidecar = MockServer::start().await;
+    let refused = json!({ "detail": "ACTION_REQUIRED" });
+    fail(&sidecar, "/initiate", 401, refused).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_with_credentials(&app, member_id, "state-1").await;
+
+    let response = client.post("/api/cic/auth/reconnect").send().await;
+
+    assert_eq!(response.json()["code"], "ACTION_REQUIRED");
+    let current = status(&client).await;
+    assert_eq!(current["isActive"], true);
+    assert_eq!(current["canReconnect"], true);
+}
+
+#[tokio::test]
 async fn a_first_login_sends_no_previous_session_and_a_later_one_replays_it() {
     let sidecar = MockServer::start().await;
     answer(
