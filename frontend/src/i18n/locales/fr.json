@@ -2332,6 +2332,14 @@
       "customerId": "Numéro client",
       "password": "Mot de passe",
       "appValidationPrompt": "Ouvrez l'application BoursoBank et validez la connexion.",
+      "browserPair": {
+        "open": "Utiliser l’assistant local pour le QR code",
+        "instructions": "Dans la fenêtre bancaire de l’assistant local Picsou, vérifiez l’adresse de BoursoBank et connectez-vous. Si l’application vous demande de scanner un QR code, scannez celui affiché sur le site de la banque. Confirmez ensuite dans l’assistant pour obtenir votre code Picsou. Gardez cette fenêtre ouverte pendant la synchronisation.",
+        "code": "Code d’association Picsou (20 caractères)",
+        "submit": "Associer et synchroniser",
+        "error": "L’association a échoué. Vérifiez que l’assistant est ouvert et utilisez un code Picsou valide.",
+        "pushHint": "Si l’application demande un QR code de proximité, laissez cette demande expirer, puis choisissez « Utiliser l’assistant local pour le QR code » dans Picsou."
+      },
       "appValidationHint": "Cette page se met à jour automatiquement dès que vous avez validé.",
       "connect": "Se connecter",
       "connecting": "Connexion en cours…",

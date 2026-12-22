@@ -1902,6 +1902,14 @@
       "customerId": "Kundennummer",
       "password": "Passwort",
       "appValidationPrompt": "Öffnen Sie die BoursoBank-App und bestätigen Sie die Anmeldung.",
+      "browserPair": {
+        "open": "Lokalen Assistenten für den QR-Code verwenden",
+        "instructions": "Prüfen Sie im Bankfenster des lokalen Picsou-Assistenten die BoursoBank-Adresse und melden Sie sich an. Wenn die App einen QR-Code anfordert, scannen Sie den Code auf der Website der Bank. Bestätigen Sie anschließend im Assistenten, um Ihren Picsou-Code zu erhalten. Lassen Sie das Fenster während der Synchronisierung geöffnet.",
+        "code": "Picsou-Kopplungscode (20 Zeichen)",
+        "submit": "Koppeln und synchronisieren",
+        "error": "Die Kopplung ist fehlgeschlagen. Prüfen Sie, ob der Assistent geöffnet ist, und verwenden Sie einen gültigen Picsou-Code.",
+        "pushHint": "Wenn die App einen QR-Code zur Abstandsprüfung anfordert, lassen Sie die Anfrage ablaufen und wählen Sie in Picsou „Lokalen Assistenten für den QR-Code verwenden“."
+      },
       "appValidationHint": "Diese Seite aktualisiert sich automatisch, sobald Sie bestätigt haben.",
       "connect": "Verbinden",
       "connecting": "Verbindung läuft…",

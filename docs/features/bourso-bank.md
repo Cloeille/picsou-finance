@@ -1,6 +1,6 @@
 # Feature: BoursoBank sync
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-18
 > Status: ✅ **Validated end-to-end against a live BoursoBank account**
 > (2026-08-11) — login, dashboard, PEA with 9 positions, reconciled exactly.
 > See "Verification boundaries" for what that run did and did not exercise.
@@ -161,7 +161,7 @@ BoursoPanel (Sync tab + Add-account modal)
                                         clients.boursobank.com + BRS_CONFIG.API_URL
 ```
 
-**No browser.** BoursoBank's one anti-bot token, `__brs_mit`, is handed out by
+**Default transport.** BoursoBank's one anti-bot token, `__brs_mit`, is handed out by
 the server inside the page body and echoed back as a cookie — there is nothing
 to execute. That keeps this sidecar a tenth the size of the Playwright ones.
 
@@ -177,7 +177,13 @@ to execute. That keeps this sidecar a tenth the size of the Playwright ones.
 5. `GET /` — `href="/se-deconnecter"` means signed in, `/securisation` means a
    second factor.
 
-#### The second factor is app-push only
+#### Mobile approval in the default connector
+
+The home page may look signed in while the account list redirects to
+`/securisation`. During login both sidecars check the account list and start
+the app push on that same-origin redirect. During a sync, the redirect reports
+`SESSION_EXPIRED` before account parsing. If interactive validation is still
+needed, the panel offers reconnection while preserving the previous import.
 
 `GET /securisation/validation` must carry `brs-otp-webtoapp`. The sidecar reads
 `resourceId` and `formState` out of the HTML-escaped
@@ -191,6 +197,39 @@ error telling the user to switch to app validation — rather than as a
 wrong-password accusation. Only the app path is proven upstream, and a
 half-working OTP path that silently burns login attempts is worse than a clear
 refusal.
+
+#### Proximity verification on a local computer
+
+When the mobile app asks the account holder to scan a proximity QR code, the
+bank must show the matching challenge in the browser that started the sign-in.
+The optional local companion opens a fresh, visible browser on the official
+BoursoBank site. The account holder signs in there, scans the bank's code with
+the mobile app, and waits for the account dashboard to appear.
+
+1. Run the Picsou backend and the companion on the same personal computer.
+   Set `BOURSO_LOCAL_BROWSER=true` and `BOURSO_LOCAL_BROWSER_URL=http://127.0.0.1:57154`
+   for the backend. Give both processes the same private `BOURSO_LOCAL_BROWSER_KEY`,
+   generated specifically for the companion.
+   The standard connector continues to use its own `BOURSO_AUTH_URL`.
+2. In a Python environment with the pins in `services/base/requirements.txt`
+   and `services/base/requirements-chromium.txt`, set `PYTHONPATH` to the
+   absolute path of `services/base`. From the repository root, start
+   `python services/bourso-auth/local_browser.py --channel chrome` in a local
+   terminal. Use `--channel msedge` for an installed Microsoft Edge browser.
+3. Finish the sign-in on BoursoBank's site. Confirm in the companion terminal
+   once you see your accounts. Enter the companion's one-time pairing code
+   in the BoursoBank panel in Picsou. This code authorizes the signed-in Picsou
+   member to import the accounts visible in that browser.
+4. Keep the companion and its bank window open for subsequent syncs. To
+   replace an expired or lost pairing code, press Enter in the companion again.
+   This also revokes the previous pairing. After closing the window, restart
+   the companion and pair again.
+
+The browser handles the bank credentials and renders the proximity challenge.
+The backend receives a local session reference and feeds the imported data
+through its usual account matching and portfolio reconciliation. A remote
+web server cannot complete a QR challenge on the user's computer with this
+local mode. Regular mobile approvals still use the standard connector.
 
 ### The virtual keyboard
 
@@ -212,13 +251,22 @@ than falling back to DOM order, which is shuffled.
 
 `GET /dashboard/liste-comptes?rumroute=dashboard.new_accounts&_hinclude=1`
 returns HTML grouped into `data-summary-bank` / `-savings` / `-trading` /
-`-loan` / `-insurance` / `-assurance` / `-child`. Balances come out of each card's `aria-label` (`Solde : 11 010,00 €`),
+`-loan` / `-insurance` / `-assurance` / `-child` / `-others`. Balances come out of each card's `aria-label` (`Solde : 11 010,00 €`),
 negatives use U+2212 rather than an ASCII hyphen. Insurance sections and the
 children's section ("Comptes de mes enfants", accounts the holder manages for a
 minor, which belong to the child rather than to the holder's net worth) are
 recognized so their cards can be skipped explicitly, the same way loans are:
 an unparsed card inside a known section still fails the sync, while a card in
 an unknown section keeps failing it too.
+
+The `data-summary-others` list can contain both current accounts and livrets
+([#346](https://github.com/Cloeille/picsou-finance/issues/346)). The Python and
+Rust parsers read the entire list, including accounts after a nested card list.
+They classify BoursoBank cards by their link prefix (`/compte/cav/` for current
+accounts and `/compte/epargne/` for livrets) so they get the same IBAN and
+transaction reads as accounts in the usual sections. Aggregated third-party
+cards are still counted and skipped. A BoursoBank card with an unknown product
+path still raises `UPSTREAM_FORMAT_CHANGED`.
 
 Every text field goes through `text_value()`, which strips tags, then decodes
 HTML entities once, then collapses whitespace. BoursoBank escapes apostrophes

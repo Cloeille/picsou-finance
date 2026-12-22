@@ -7,6 +7,7 @@ export const syncKeys = {
   countries: () => [...syncKeys.all, 'countries'] as const,
   tr: () => [...syncKeys.all, 'tr'] as const,
   bourso: () => [...syncKeys.all, 'bourso'] as const,
+  boursoBrowserPairAvailability: () => [...syncKeys.all, 'bourso-browser-pair-availability'] as const,
   caisseEpargne: () => [...syncKeys.all, 'caisse-epargne'] as const,
   banquePopulaire: () => [...syncKeys.all, 'banque-populaire'] as const,
   lbp: () => [...syncKeys.all, 'lbp'] as const,

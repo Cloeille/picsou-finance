@@ -2332,6 +2332,14 @@
       "customerId": "Client number",
       "password": "Password",
       "appValidationPrompt": "Open the BoursoBank app and approve the sign-in.",
+      "browserPair": {
+        "open": "Use the local assistant for the QR code",
+        "instructions": "In the Picsou local assistant’s bank window, check the BoursoBank address and sign in. If the app requests a QR code, scan the one on the bank’s website. Then confirm in the assistant to get your Picsou code. Keep the window open during sync.",
+        "code": "Picsou pairing code (20 characters)",
+        "submit": "Pair and sync",
+        "error": "Pairing failed. Check that the assistant is open and use a valid Picsou code.",
+        "pushHint": "If the app requests a proximity QR code, let this request expire, then choose “Use the local assistant for the QR code” in Picsou."
+      },
       "appValidationHint": "This page updates on its own as soon as you approve.",
       "connect": "Connect",
       "connecting": "Connecting…",

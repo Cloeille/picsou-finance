@@ -214,6 +214,14 @@ export const cryptoWalletApi = {
 // --- BoursoBank ---
 
 export const boursoApi = {
+  getBrowserPairAvailability: () =>
+    api.get<{ available: boolean }>('/bourso/browser-pair/availability', { skipGlobalErrorRedirect: true })
+      .then(r => r.data),
+
+  pairBrowser: (pairingCode: string) =>
+    api.post<BoursoSessionStatus>('/bourso/browser-pair', { pairingCode }, { skipGlobalErrorRedirect: true })
+      .then(r => r.data),
+
   initiateAuth: (customerId: string, password: string) =>
     api
       .post<BoursoAuthInitResponse>('/bourso/auth/initiate', { customerId, password })

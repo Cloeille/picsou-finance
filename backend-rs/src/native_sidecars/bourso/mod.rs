@@ -655,6 +655,28 @@ fn session_expired() -> NativeError {
     NativeError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED")
 }
 
+fn dashboard_requires_validation(response: &reqwest::Response, base_url: &str) -> bool {
+    if !response.status().is_redirection() {
+        return false;
+    }
+    let (Ok(origin), Some(location)) = (
+        Url::parse(base_url),
+        response
+            .headers()
+            .get(http::header::LOCATION)
+            .and_then(|v| v.to_str().ok()),
+    ) else {
+        return false;
+    };
+    common::same_origin_url(&origin, response.url(), location).is_some_and(|target| {
+        target.path() == SECURISATION_PATH
+            || target
+                .path()
+                .strip_prefix(SECURISATION_PATH)
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
 pub fn redirects_to_profile_notice(
     status: StatusCode,
     location: Option<&str>,
@@ -841,15 +863,16 @@ impl NativeBourso {
         let home = self.home(&session).await?;
 
         if home.contains(LOGGED_IN_MARKER) {
-            return Ok(InitiateResponse {
-                process_id: None,
-                mfa_required: false,
-                mfa_type: None,
-                session_state: Some(session.cookies.serialize_json()),
-            });
-        }
-
-        if !home.contains(SECURISATION_PATH) {
+            let dashboard = self.request_dashboard(&session).await?;
+            if !dashboard_requires_validation(&dashboard, &self.config.base_url) {
+                return Ok(InitiateResponse {
+                    process_id: None,
+                    mfa_required: false,
+                    mfa_type: None,
+                    session_state: Some(session.cookies.serialize_json()),
+                });
+            }
+        } else if !home.contains(SECURISATION_PATH) {
             if is_fraud_education_page(&home) {
                 return Err(NativeError::new(
                     StatusCode::UNAUTHORIZED,
@@ -1171,19 +1194,32 @@ impl NativeBourso {
 
     // ─── Accounts collection ────────────────────────────────────────────────
 
+    async fn request_dashboard(
+        &self,
+        session: &SessionClient,
+    ) -> Result<reqwest::Response, NativeError> {
+        session
+            .get_with_header(ACCOUNTS_PATH, "X-Requested-With", "XMLHttpRequest")
+            .await
+    }
+
     async fn get_dashboard(
         &self,
         session: &SessionClient,
     ) -> Result<reqwest::Response, NativeError> {
-        let response = session
-            .get_with_header(ACCOUNTS_PATH, "X-Requested-With", "XMLHttpRequest")
-            .await?;
+        let response = self.request_dashboard(session).await?;
         let location = response
             .headers()
             .get(http::header::LOCATION)
             .and_then(|v| v.to_str().ok());
         if redirects_to_logout(response.status(), location, &self.config.base_url) {
             return Err(session_expired());
+        }
+        if dashboard_requires_validation(&response, &self.config.base_url) {
+            return Err(NativeError::new(
+                StatusCode::PRECONDITION_REQUIRED,
+                "SESSION_EXPIRED",
+            ));
         }
         Ok(response)
     }

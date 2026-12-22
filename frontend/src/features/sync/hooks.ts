@@ -6,6 +6,7 @@ import { trackFeature } from '@/lib/telemetry'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import {
   bankSyncApi,
+  boursoApi,
   trApi,
   cryptoExchangeApi,
   cryptoWalletApi,
@@ -229,6 +230,27 @@ export function useClearTrSession() {
 // ---------------------------------------------------------------------------
 // Browser-sidecar providers (see `providers.ts`)
 // ---------------------------------------------------------------------------
+
+export function useBoursoBrowserPairAvailability() {
+  return useQuery({
+    queryKey: syncKeys.boursoBrowserPairAvailability(),
+    queryFn: boursoApi.getBrowserPairAvailability,
+    staleTime: 0,
+    refetchInterval: 30_000,
+    retry: false,
+  })
+}
+
+export function usePairBoursoBrowser() {
+  return useInvalidatingMutation({
+    mutationFn: boursoApi.pairBrowser,
+    retry: false,
+    gcTime: 0,
+    networkMode: 'always',
+    writesTo: syncKeys.bourso(),
+    invalidates: [syncKeys.bourso()],
+  })
+}
 
 const entryOf = (id: SidecarProviderId): SidecarProviderEntry => sidecarProviders[id]
 

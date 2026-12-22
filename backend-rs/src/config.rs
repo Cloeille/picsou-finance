@@ -511,6 +511,10 @@ pub struct Config {
     pub sidecars: HashMap<&'static str, String>,
     /// APP_NATIVE_SIDECARS: default the 6 pure-HTTP bank connectors to `native://<service>`.
     pub native_sidecars: bool,
+    /// Opt in to a local, interactive BoursoBank browser helper.
+    pub bourso_local_browser: bool,
+    pub bourso_local_browser_url: Option<String>,
+    pub bourso_local_browser_key: Option<String>,
     /// APP_SIDECAR_API_KEY (app.sidecar.api-key), trimmed; None when blank.
     pub sidecar_api_key: Option<String>,
     pub mcp_enabled: bool,
@@ -1043,6 +1047,9 @@ impl Config {
             },
             sidecars,
             native_sidecars,
+            bourso_local_browser: bool_or(env, "BOURSO_LOCAL_BROWSER", false)?,
+            bourso_local_browser_url: env.non_blank("BOURSO_LOCAL_BROWSER_URL"),
+            bourso_local_browser_key: env.non_blank("BOURSO_LOCAL_BROWSER_KEY"),
             sidecar_api_key: env.non_blank("APP_SIDECAR_API_KEY"),
             mcp_enabled: bool_or(env, "MCP_ENABLED", true)?,
             mcp_protocol: crate::mcp::ProtocolMode::parse(env.or("MCP_PROTOCOL", "AUTO"))

@@ -233,6 +233,26 @@ impl SidecarClient {
         self.bank
     }
 
+    pub(crate) fn for_local_bourso_browser(base: &str, key: &str) -> reqwest::Result<Self> {
+        let bank = SidecarBank::Bourso;
+        Ok(Self {
+            http: SidecarHttp {
+                http: reqwest::Client::builder()
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .retry(reqwest::retry::never())
+                    .build()?,
+                base: base.trim_end_matches('/').to_owned(),
+                key: Some(key.to_owned()),
+                sidecar_name: bank.label(),
+                native: None,
+                native_configured: false,
+            },
+            bank,
+            attempt_expired: SidecarErrorCode::AuthAttemptExpired,
+        })
+    }
+
     /// POSTs `body` and decodes one object. `auth_failure` is what a bare 401 means for this
     /// call (the bank rejected the secret the user typed), None when it means nothing special.
     pub async fn post<T: DeserializeOwned, B: Serialize + ?Sized>(
