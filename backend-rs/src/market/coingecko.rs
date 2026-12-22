@@ -141,7 +141,7 @@ impl CoinGecko {
     }
 
     /// CryptoAssetRegistry.learn: persists a learned coin if absent and drops any Yahoo-era
-    /// price_snapshot rows for that ticker in the same transaction.
+    /// price_snapshot and split rows for that ticker in the same transaction.
     pub async fn learn(&self, ticker: &str, id: &str, name: &str) -> sqlx::Result<bool> {
         let key = ticker.trim().to_uppercase();
         let mut tx = self.db.begin().await?;
@@ -161,6 +161,14 @@ impl CoinGecko {
                 .execute(&mut tx)
                 .await?
                 .rows_affected();
+            // Its splits were that stock's too. Same order as splits::record, which locks the
+            // check row first.
+            for table in ["price_split_check", "price_split"] {
+                crate::db::query(&format!("DELETE FROM {table} WHERE ticker = $1"))
+                    .bind(&key)
+                    .execute(&mut tx)
+                    .await?;
+            }
             if dropped > 0 {
                 tracing::info!(
                     "Learned crypto ticker {}: dropped {dropped} price snapshots written while it was priced as a stock",

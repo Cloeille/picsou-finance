@@ -11,3 +11,4 @@ mod nasdaq;
 mod openfigi;
 mod prices;
 mod runners;
+mod splits;

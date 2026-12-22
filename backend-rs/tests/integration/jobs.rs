@@ -9,7 +9,7 @@ use picsou::clock::Clock;
 use picsou::db::AsDbHandle;
 use picsou::jobs::catch_up::{
     CatchUpScheduler, DAILY_BANK_SYNC, DAILY_SNAPSHOTS, KEY_PREFIX, MONTHLY_PROPERTY_VALUATION,
-    WEEKLY_DIVIDEND_HISTORY, WEEKLY_SECURITY_PROFILES,
+    WEEKLY_DIVIDEND_HISTORY, WEEKLY_SECURITY_PROFILES, WEEKLY_SPLITS,
 };
 use picsou::jobs::{scheduler, spawn_schedulers, startup};
 use picsou::ledger::accounts::{self, NewAccount};
@@ -881,7 +881,7 @@ async fn catch_up_scheduler_persists_last_runs_in_postgres_and_runs_missed_snaps
         .id;
 
     // Seed last-run of daily-snapshots to yesterday 08:05 UTC (missed today's 08:05 Europe/Paris!).
-    // Seed the other 4 jobs to `now` so only daily-snapshots is due.
+    // Seed the other 5 jobs to `now` so only daily-snapshots is due.
     let yesterday =
         (now - chrono::Duration::hours(26)).to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
     let current = now.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
@@ -891,6 +891,7 @@ async fn catch_up_scheduler_persists_last_runs_in_postgres_and_runs_missed_snaps
         (MONTHLY_PROPERTY_VALUATION, &current),
         (WEEKLY_SECURITY_PROFILES, &current),
         (WEEKLY_DIVIDEND_HISTORY, &current),
+        (WEEKLY_SPLITS, &current),
     ] {
         picsou::db::query(
             "INSERT INTO app_setting (setting_key, value) VALUES ($1, $2) \

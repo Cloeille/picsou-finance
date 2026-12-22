@@ -21,6 +21,7 @@ use tokio::sync::watch;
 use super::coingecko::CoinGecko;
 use super::isin_prices::{IsinPriceService, IsinQuote};
 use super::metals::{self, PreciousMetals};
+use super::splits::SplitReading;
 use super::yahoo::{QuoteProbe, YahooFinance};
 use crate::clock::AppClock;
 use crate::ledger::prices::{self, MAX_FALLBACK_AGE_DAYS, PriceRead, Quote};
@@ -517,7 +518,13 @@ impl PriceService {
                     continue;
                 }
             }
-            let series = self.historical_prices(&ticker, &crypto, from, to).await;
+            let (series, splits) = self.historical_prices(&ticker, &crypto, from, to).await;
+            if let Some(reading) = splits
+                && let Err(e) =
+                    super::splits::record(&self.db, &ticker, &reading, self.clock.now()).await
+            {
+                tracing::warn!("Could not record the splits of {ticker}: {e}");
+            }
             for (date, price) in &series {
                 match insert_snapshot_if_absent(&self.db, &ticker, *date, *price, self.clock.now())
                     .await
@@ -600,20 +607,23 @@ impl PriceService {
         saved
     }
 
+    /// The daily series, with the splits Yahoo listed along with it.
     async fn historical_prices(
         &self,
         ticker: &str,
         crypto: &BTreeSet<String>,
         from: NaiveDate,
         to: NaiveDate,
-    ) -> Vec<(NaiveDate, Decimal)> {
+    ) -> (Vec<(NaiveDate, Decimal)>, Option<SplitReading>) {
         if metals::supports(ticker) {
-            return self.metals.historical_prices_eur(ticker, from, to).await;
+            let series = self.metals.historical_prices_eur(ticker, from, to).await;
+            return (series, None);
         }
         if crypto.contains(ticker) {
-            return self.coingecko.historical_prices_eur(ticker, from, to).await;
+            let series = self.coingecko.historical_prices_eur(ticker, from, to).await;
+            return (series, None);
         }
-        self.yahoo.historical_prices_eur(ticker, from, to).await
+        self.yahoo.historical_series_eur(ticker, from, to).await
     }
 
     async fn already_covered(

@@ -422,6 +422,19 @@ async fn crypto_learning_guards_with_yahoo_dominance_and_drops_old_stock_snapsho
     .execute(&app.state.db)
     .await
     .unwrap();
+    // That stock's split goes with its prices.
+    let split = picsou::market::splits::Split {
+        ex_date: "2025-06-10".parse().unwrap(),
+        numerator: 1.into(),
+        denominator: 25.into(),
+    };
+    let reading = picsou::market::splits::SplitReading {
+        from: "2025-01-01".parse().unwrap(),
+        splits: vec![split],
+    };
+    picsou::market::splits::record(&app.state.db, "NEWC", &reading, app.state.clock.now())
+        .await
+        .unwrap();
 
     let prices = app
         .state
@@ -448,6 +461,14 @@ async fn crypto_learning_guards_with_yahoo_dominance_and_drops_old_stock_snapsho
     .await
     .unwrap();
     assert_eq!(old_count, 0);
+    for table in ["price_split", "price_split_check"] {
+        let count = format!("SELECT count(*) FROM {table} WHERE ticker = 'NEWC'");
+        let left: i64 = picsou::db::query_scalar(&count)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "{table}");
+    }
 }
 
 #[tokio::test]

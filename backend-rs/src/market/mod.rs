@@ -16,6 +16,7 @@ pub mod openfigi;
 pub mod prices;
 pub mod quote_page;
 pub mod runners;
+pub mod splits;
 pub mod yahoo;
 
 use std::collections::{BTreeMap, BTreeSet};
