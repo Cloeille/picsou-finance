@@ -196,7 +196,9 @@ Since [#232](https://github.com/Cloeille/picsou-finance/issues/232), a sync does
 pre-made account. `ScpiFundReconciler` takes each fund of a complete snapshot:
 
 1. ignored by the member → nothing written, `IGNORED`;
-2. already linked → updated, `UPDATED` (or `PRICE_INCOMPLETE` without a withdrawal price);
+2. already linked → updated, `UPDATED` (or `PRICE_INCOMPLETE` without a withdrawal price). An
+   account the member turned into another type is kept by hand: nothing written, `IGNORED`, and
+   the other funds still sync. Turning it back into a SCPI resumes its sync;
 3. one manual SCPI account, linked to no fund, named like the fund label after
    normalization (case, accents, punctuation) → linked, `LINKED`; two or more → `AMBIGUOUS`,
    nothing linked or created. For a distributor (Louve Invest only), a name made of the

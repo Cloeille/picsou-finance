@@ -1,0 +1,1 @@
+- **SCPI syncs (#1516).** A CORUM, Sofidy or Louve Invest sync no longer fails when one of its SCPI accounts was turned into another account type. That account is left alone and the other funds still update.
