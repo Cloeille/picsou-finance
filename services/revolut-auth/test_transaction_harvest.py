@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from fastapi import HTTPException
 
-import main
+import harvest
 
 
 def _tx(tx_id, timestamp_ms, amount, tx_type="CARD_PAYMENT"):
@@ -67,8 +67,8 @@ class _Feed:
 
 
 async def _read(feed):
-    with patch.object(main, "datetime", _FixedDateTime), patch.object(main, "api_call", feed):
-        return await main._fetch_transactions(object(), "device", "pocket")
+    with patch.object(harvest, "datetime", _FixedDateTime), patch.object(harvest, "api_call", feed):
+        return await harvest._fetch_transactions(object(), "device", "pocket")
 
 
 class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
@@ -114,13 +114,13 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
             return "FR761234"
 
         with (
-            patch.object(main, "api_call", api_call),
-            patch.object(main, "_fetch_money_boxes", fetch_money_boxes),
-            patch.object(main, "_fetch_fiat_currencies", _empty_fiat),
-            patch.object(main, "_fetch_wallets", fetch_wallets),
-            patch.object(main, "_fetch_iban", fetch_iban),
+            patch.object(harvest, "api_call", api_call),
+            patch.object(harvest, "_fetch_money_boxes", fetch_money_boxes),
+            patch.object(harvest, "_fetch_fiat_currencies", _empty_fiat),
+            patch.object(harvest, "_fetch_wallets", fetch_wallets),
+            patch.object(harvest, "_fetch_iban", fetch_iban),
         ):
-            result = await main.harvest_accounts(object(), "device")
+            result = await harvest.harvest_accounts(object(), "device")
 
         by_id = {account["externalId"]: account for account in result["accounts"]}
         self.assertEqual(by_id["wallet"]["transactions"][0]["externalId"], "same-id-pocket-tx")
@@ -161,18 +161,18 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
             }[pocket_id]
             return {"status": 200, "data": txs}
 
-        with patch.object(main, "api_call", api_call):
+        with patch.object(harvest, "api_call", api_call):
             fetched = {
-                "source-pocket": await main._fetch_transactions(object(), "device", "source-pocket"),
-                "destination-pocket": await main._fetch_transactions(object(), "device", "destination-pocket"),
-                "third-pocket": await main._fetch_transactions(object(), "device", "third-pocket"),
+                "source-pocket": await harvest._fetch_transactions(object(), "device", "source-pocket"),
+                "destination-pocket": await harvest._fetch_transactions(object(), "device", "destination-pocket"),
+                "third-pocket": await harvest._fetch_transactions(object(), "device", "third-pocket"),
             }
 
         accounts = [
             {"externalId": pocket_id, "currency": "EUR", "transactions": transactions}
             for pocket_id, transactions in fetched.items()
         ]
-        main._classify_internal_transfers(accounts)
+        harvest._classify_internal_transfers(accounts)
         transactions = {
             (account["externalId"], tx["externalId"]): tx
             for account in accounts for tx in account["transactions"]
@@ -196,7 +196,7 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
                 ]}
                 for i, (kind, amount) in enumerate(legs)
             ]
-            main._classify_internal_transfers(accounts)
+            harvest._classify_internal_transfers(accounts)
             for account in accounts:
                 self.assertNotIn("kind", account["transactions"][0])
                 self.assertNotIn("_sourceType", account["transactions"][0])
@@ -204,7 +204,7 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
     async def test_transaction_window_and_page_cap_are_bounded(self):
         fixed_now = datetime(2026, 10, 6, tzinfo=timezone.utc)
         now_ms = int(fixed_now.timestamp() * 1000)
-        cutoff_ms = now_ms - main.TRANSACTION_WINDOW_DAYS * 24 * 3600 * 1000
+        cutoff_ms = now_ms - harvest.TRANSACTION_WINDOW_DAYS * 24 * 3600 * 1000
         calls = []
 
         async def api_call(_page, _path, _device_id, params=None):
@@ -221,8 +221,8 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
             def now(cls, tz=None):
                 return fixed_now if tz else fixed_now.replace(tzinfo=None)
 
-        with patch.object(main, "datetime", FixedDateTime), patch.object(main, "api_call", api_call):
-            transactions = await main._fetch_transactions(object(), "device", "pocket")
+        with patch.object(harvest, "datetime", FixedDateTime), patch.object(harvest, "api_call", api_call):
+            transactions = await harvest._fetch_transactions(object(), "device", "pocket")
 
         self.assertEqual([tx["externalId"] for tx in transactions], ["inside-window", "at-window-boundary"])
         self.assertEqual(len(calls), 2)
@@ -234,11 +234,11 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
             calls.append(params)
             return {"status": 200, "data": [_tx(f"tx-{len(calls)}", now_ms - len(calls), -100)]}
 
-        with patch.object(main, "datetime", FixedDateTime), patch.object(main, "api_call", capped_api_call):
+        with patch.object(harvest, "datetime", FixedDateTime), patch.object(harvest, "api_call", capped_api_call):
             with self.assertRaises(HTTPException) as raised:
-                await main._fetch_transactions(object(), "device", "pocket")
+                await harvest._fetch_transactions(object(), "device", "pocket")
 
-        self.assertEqual(len(calls), main.MAX_TRANSACTION_PAGES)
+        self.assertEqual(len(calls), harvest.MAX_TRANSACTION_PAGES)
         self.assertEqual(raised.exception.status_code, 502)
         self.assertEqual(raised.exception.detail, "PORTFOLIO_INCOMPLETE")
 
@@ -278,7 +278,7 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((raised.exception.status_code, raised.exception.detail), (502, "PORTFOLIO_INCOMPLETE"))
 
     async def test_the_window_follows_the_creation_date(self):
-        window = main.TRANSACTION_WINDOW_DAYS
+        window = harvest.TRANSACTION_WINDOW_DAYS
         rows = [_row("inside", window - 1, completed=window - 10), _row("created-before", window + 1, completed=window - 2),
                 _row("far", window + 30)]
         feed = _Feed(rows, page_size=1)
@@ -306,9 +306,9 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
             rows = [_tx("old-shape-1", NOW_MS - 1000, -100), _tx("old-shape-2", NOW_MS - 2000, -100)]
             return {"status": 200, "data": [row for row in rows if row["completedDate"] < params["to"]][:1]}
 
-        with patch.object(main, "datetime", _FixedDateTime), patch.object(main, "api_call", api_call):
+        with patch.object(harvest, "datetime", _FixedDateTime), patch.object(harvest, "api_call", api_call):
             with self.assertLogs("revolut-auth", level="WARNING") as logs:
-                transactions = await main._fetch_transactions(object(), "device", "pocket")
+                transactions = await harvest._fetch_transactions(object(), "device", "pocket")
 
         self.assertEqual([tx["externalId"] for tx in transactions], ["old-shape-1", "old-shape-2"])
         self.assertIn("without createdDate", "\n".join(logs.output))
@@ -324,9 +324,9 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
                 return {"status": 200, "data": [_tx("page-1", now_ms - 1000, -100)]}
             return {"status": 503, "data": None}
 
-        with patch.object(main, "api_call", api_call):
+        with patch.object(harvest, "api_call", api_call):
             with self.assertRaises(HTTPException) as raised:
-                await main._fetch_transactions(object(), "device", "pocket")
+                await harvest._fetch_transactions(object(), "device", "pocket")
 
         self.assertEqual(calls, 2)
         self.assertEqual(raised.exception.status_code, 502)
@@ -336,9 +336,9 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
         async def api_call(_page, _path, _device_id, params=None):
             return {"status": 200, "data": {"unexpected": []}}
 
-        with patch.object(main, "api_call", api_call):
+        with patch.object(harvest, "api_call", api_call):
             with self.assertRaises(HTTPException) as raised:
-                await main._fetch_transactions(object(), "device", "pocket")
+                await harvest._fetch_transactions(object(), "device", "pocket")
 
         self.assertEqual(raised.exception.status_code, 502)
         self.assertEqual(raised.exception.detail, "INVALID_DATA")
@@ -349,9 +349,9 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
         async def api_call(_page, _path, _device_id, params=None):
             return {"status": 200, "data": [_tx("same-page", now_ms, -100)]}
 
-        with patch.object(main, "api_call", api_call):
+        with patch.object(harvest, "api_call", api_call):
             with self.assertRaises(HTTPException) as raised:
-                await main._fetch_transactions(object(), "device", "pocket")
+                await harvest._fetch_transactions(object(), "device", "pocket")
 
         self.assertEqual(raised.exception.status_code, 502)
         self.assertEqual(raised.exception.detail, "PORTFOLIO_INCOMPLETE")
@@ -360,9 +360,9 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
         async def api_call(_page, _path, _device_id, params=None):
             return {"status": 200, "data": [_tx(invalid_id, int(time.time() * 1000), -100)]}
 
-        with patch.object(main, "api_call", api_call):
+        with patch.object(harvest, "api_call", api_call):
             with self.assertRaises(HTTPException) as raised:
-                await main._fetch_transactions(object(), "device", "pocket")
+                await harvest._fetch_transactions(object(), "device", "pocket")
 
         self.assertEqual(raised.exception.status_code, 502)
         self.assertEqual(raised.exception.detail, "INVALID_DATA")
@@ -371,9 +371,9 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
         async def api_call(_page, _path, _device_id, params=None):
             return {"status": 200, "data": [_tx("invalid-ts", invalid_timestamp, -100)]}
 
-        with patch.object(main, "api_call", api_call):
+        with patch.object(harvest, "api_call", api_call):
             with self.assertRaises(HTTPException) as raised:
-                await main._fetch_transactions(object(), "device", "pocket")
+                await harvest._fetch_transactions(object(), "device", "pocket")
 
         self.assertEqual(raised.exception.status_code, 502)
         self.assertEqual(raised.exception.detail, "INVALID_DATA")
@@ -385,9 +385,9 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
         async def api_call(_page, _path, _device_id, params=None):
             return {"status": 200, "data": [tx]}
 
-        with patch.object(main, "api_call", api_call):
+        with patch.object(harvest, "api_call", api_call):
             with self.assertRaises(HTTPException) as raised:
-                await main._fetch_transactions(object(), "device", "pocket")
+                await harvest._fetch_transactions(object(), "device", "pocket")
 
         self.assertEqual(raised.exception.status_code, 502)
         self.assertEqual(raised.exception.detail, "INVALID_DATA")
@@ -399,9 +399,9 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
         async def api_call(_page, _path, _device_id, params=None):
             return {"status": 200, "data": [tx]}
 
-        with patch.object(main, "api_call", api_call):
+        with patch.object(harvest, "api_call", api_call):
             with self.assertRaises(HTTPException) as raised:
-                await main._fetch_transactions(object(), "device", "pocket")
+                await harvest._fetch_transactions(object(), "device", "pocket")
 
         self.assertEqual(raised.exception.status_code, 502)
         self.assertEqual(raised.exception.detail, "INVALID_DATA")
@@ -410,9 +410,9 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
         async def api_call(_page, _path, _device_id, params=None):
             return {"status": 200, "data": [_tx("invalid-amount", int(time.time() * 1000), invalid_amount)]}
 
-        with patch.object(main, "api_call", api_call):
+        with patch.object(harvest, "api_call", api_call):
             with self.assertRaises(HTTPException) as raised:
-                await main._fetch_transactions(object(), "device", "pocket")
+                await harvest._fetch_transactions(object(), "device", "pocket")
 
         self.assertEqual(raised.exception.status_code, 502)
         self.assertEqual(raised.exception.detail, "INVALID_DATA")
@@ -432,9 +432,9 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
             calls.append(params)
             return {"status": 200, "data": [crypto_leg, fiat_leg, untagged] if len(calls) == 1 else []}
 
-        with patch.object(main, "api_call", api_call):
+        with patch.object(harvest, "api_call", api_call):
             rows = {tx["externalId"]: tx for tx in
-                    await main._fetch_transactions(object(), "device", "pocket", {"EUR", "USD"})}
+                    await harvest._fetch_transactions(object(), "device", "pocket", {"EUR", "USD"})}
 
         self.assertEqual(rows["exchange-id"]["amount"], -0.05)
         self.assertEqual(rows["exchange-id"]["currency"], "BTC")
@@ -456,8 +456,8 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
             calls.append(params)
             return {"status": 200, "data": [foreign, eur, duplicate] if len(calls) == 1 else []}
 
-        with patch.object(main, "api_call", api_call):
-            rows = await main._fetch_transactions(object(), "device", "pocket", {"EUR"})
+        with patch.object(harvest, "api_call", api_call):
+            rows = await harvest._fetch_transactions(object(), "device", "pocket", {"EUR"})
 
         self.assertEqual([(row["currency"], row["amount"]) for row in rows], [("BTC", -0.05), ("EUR", 3000.0)])
 
@@ -465,17 +465,17 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
         async def api_call(_page, _path, _device_id, params=None):
             return {"status": 200, "data": payload}
 
-        with patch.object(main, "api_call", api_call):
-            self.assertEqual(await main._fetch_fiat_currencies(object(), "device"), set(expected))
+        with patch.object(harvest, "api_call", api_call):
+            self.assertEqual(await harvest._fetch_fiat_currencies(object(), "device"), set(expected))
 
     async def _assert_invalid_currency_fails_closed(self, invalid_currency):
         async def api_call(_page, _path, _device_id, params=None):
             return {"status": 200, "data": [{**_tx("bad-ccy", int(time.time() * 1000), -100),
                                              "currency": invalid_currency}]}
 
-        with patch.object(main, "api_call", api_call):
+        with patch.object(harvest, "api_call", api_call):
             with self.assertRaises(HTTPException) as raised:
-                await main._fetch_transactions(object(), "device", "pocket")
+                await harvest._fetch_transactions(object(), "device", "pocket")
 
         self.assertEqual(raised.exception.status_code, 502)
         self.assertEqual(raised.exception.detail, "INVALID_DATA")
@@ -484,8 +484,8 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
         async def api_call(_page, _path, _device_id, params=None):
             return {"status": 200, "data": []}
 
-        with patch.object(main, "api_call", api_call):
-            self.assertEqual(await main._fetch_transactions(object(), "device", "pocket"), [])
+        with patch.object(harvest, "api_call", api_call):
+            self.assertEqual(await harvest._fetch_transactions(object(), "device", "pocket"), [])
 
 
 def _add_cases(prefix, helper, cases):
@@ -528,9 +528,9 @@ _add_cases("test_invalid_transaction_amounts_fail_closed", "_assert_invalid_amou
 ])
 _add_cases("test_fiat_list_is_normalized_and_falls_back_without_eur", "_assert_fiat_list_normalized", [
     ("lowercase_codes", [{"code": "eur"}, {"code": "usd"}], {"EUR", "USD"}),
-    ("objects_without_code", [{"id": "3f1c-uuid", "name": "Euro"}], main.FIAT_FALLBACK),
-    ("plain_strings", ["USD", "GBP"], main.FIAT_FALLBACK),
-    ("empty_list", [], main.FIAT_FALLBACK),
+    ("objects_without_code", [{"id": "3f1c-uuid", "name": "Euro"}], harvest.FIAT_FALLBACK),
+    ("plain_strings", ["USD", "GBP"], harvest.FIAT_FALLBACK),
+    ("empty_list", [], harvest.FIAT_FALLBACK),
 ])
 _add_cases("test_invalid_transaction_currency_fails_closed", "_assert_invalid_currency_fails_closed", [
     ("int", 42),
