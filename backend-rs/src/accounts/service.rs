@@ -1015,7 +1015,7 @@ pub async fn add_snapshot(
     }
     // Hand-entered statements are ground truth: rebuilds keep MANUAL rows, with their native figure.
     let snap =
-        valuation::upsert_snapshot_from_native(&mut tx.as_handle(), &ctx, &account, balance, date)
+        valuation::upsert_statement_from_native(&mut tx.as_handle(), &ctx, &account, balance, date)
             .await?;
     let mut snap = mark_manual(&mut tx.as_handle(), snap.id, balance, ctx.now).await?;
     if manual_ledger {
