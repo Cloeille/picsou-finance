@@ -14,6 +14,7 @@ import { Icon } from '@astryxdesign/core/Icon'
 import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
 import { CaretUpDown, Shield, SignOut, UserCircle } from '@phosphor-icons/react'
 import type { Icon as PhosphorIcon } from '@phosphor-icons/react'
+import { readAsNewProfile } from '@/features/family/profile-switch'
 import { useFamilyMembers } from '@/features/family/hooks'
 import { selectSwitchableMembers } from '@/features/family/members'
 import { useLogout } from '@/features/auth/hooks'
@@ -97,7 +98,7 @@ function AccountMenu() {
     if (!canSwitchProfile || !familyMembersLoaded || activeMemberId == null) return
     if (!switchableMembers.some((member) => member.id === activeMemberId)) {
       setActiveMember(null)
-      void queryClient.invalidateQueries()
+      readAsNewProfile(queryClient)
     }
   }, [canSwitchProfile, familyMembersLoaded, activeMemberId, switchableMembers, setActiveMember, queryClient])
 
@@ -106,7 +107,7 @@ function AccountMenu() {
     if (nextMemberId !== null && !Number.isFinite(nextMemberId)) return
     if (nextMemberId === activeMemberId) return
     setActiveMember(nextMemberId)
-    void queryClient.invalidateQueries()
+    readAsNewProfile(queryClient)
   }
 
   const showSwitcher = canSwitchProfile && (switchableMembers.length > 0 || activeMemberId != null)

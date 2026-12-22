@@ -3370,6 +3370,7 @@
     "serverErrorCode": "Fehlercode: {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "Eine vor dem Profilwechsel gestartete Aktion ist fehlgeschlagen.",
     "dashboard": {
       "title": "Familie",
       "sharedNetWorth": "Geteiltes Vermögen",
