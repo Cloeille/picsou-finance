@@ -78,7 +78,7 @@ async fn reads_and_writes_the_settings() {
         .unwrap()
         .unwrap();
     assert_eq!(config.api_key.as_deref(), Some("sk-ant-secret"));
-    assert_eq!(config.effective_model(), "claude-haiku-4-5");
+    assert_eq!(config.effective_model(), "claude-haiku-5-5");
     let settings = admin.get("/api/admin/settings").send().await.json();
     assert_eq!(
         settings["security"],

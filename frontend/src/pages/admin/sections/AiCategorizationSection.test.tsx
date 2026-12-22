@@ -184,7 +184,7 @@ describe('AiCategorizationSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
 
     expect(baseUrl()).toHaveValue('https://api.anthropic.com')
-    expect(model()).toHaveValue('claude-haiku-4-5')
+    expect(model()).toHaveValue('claude-haiku-5-5')
     expect(concurrency()).toHaveValue('8')
 
     const cases = [
@@ -347,6 +347,15 @@ describe('AiCategorizationSection', () => {
     // The default address goes unsaid; the key never shows outside the dialog.
     expect(screen.queryByText(/admin\.ai\.summaryAddress/)).not.toBeInTheDocument()
     expect(screen.queryByLabelText('admin.ai.apiKey')).not.toBeInTheDocument()
+  })
+
+  it('names the default model in the summary when none is stored', () => {
+    render(
+      <AiCategorizationSection
+        settings={{ ...DEFAULT_SETTINGS, provider: 'anthropic', model: '', apiKeyPresent: true }}
+      />,
+    )
+    expect(screen.getByText('admin.ai.summaryModel claude-haiku-5-5')).toBeInTheDocument()
   })
 
   it("leaves the service's default address unsaid in the summary", () => {
@@ -821,7 +830,7 @@ describe('AiCategorizationSection', () => {
     await waitFor(() => {
       expect(state.updateMutateAsync).toHaveBeenCalledWith({
         provider: 'anthropic',
-        model: 'claude-haiku-4-5',
+        model: 'claude-haiku-5-5',
         baseUrl: 'https://api.anthropic.com',
         apiKey: 'sk-test-key',
         maxConcurrency: 8,

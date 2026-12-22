@@ -2207,7 +2207,7 @@ handlers.set(key('POST', '/admin/settings/ai/models'), (config) => {
       ? JSON.parse(config.data || '{}')
       : ((config.data as { provider?: string } | undefined) ?? {})
   const modelsByProvider: Record<string, string[]> = {
-    anthropic: ['claude-haiku-4-5', 'claude-sonnet-4-5', 'claude-opus-4-5'],
+    anthropic: ['claude-haiku-5-5', 'claude-sonnet-4-5', 'claude-opus-4-5'],
     openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
     gemini: ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-pro'],
     mistral: ['mistral-small-latest', 'mistral-medium-latest', 'ministral-8b-latest'],
@@ -2216,7 +2216,7 @@ handlers.set(key('POST', '/admin/settings/ai/models'), (config) => {
   }
   return {
     ok: true,
-    models: modelsByProvider[body.provider ?? ''] ?? ['gpt-4o-mini', 'claude-haiku-4-5', 'mistral-small-latest'],
+    models: modelsByProvider[body.provider ?? ''] ?? ['gpt-4o-mini', 'claude-haiku-5-5', 'mistral-small-latest'],
   }
 })
 
@@ -2245,7 +2245,7 @@ const demoAiCalls = Array.from({ length: 64 }, (_, i) => {
     merchantLabel: merchant,
     batchId: `batch-${String(Math.floor(i / 16) + 1).padStart(3, '0')}`,
     provider: 'anthropic',
-    model: 'claude-haiku-4-5',
+    model: 'claude-haiku-5-5',
     prompt: `Categorize this bank transaction.\nMerchant: ${merchant}\nAmount: -${amount}\nCategories: groceries, health, fuel, entertainment, shopping, housing, transport`,
     response: failed ? null : JSON.stringify({ slug: slug ?? 'unknown', confidence: confidence ?? 0.2 }),
     promptTokens: 182 + (i % 5) * 3,
