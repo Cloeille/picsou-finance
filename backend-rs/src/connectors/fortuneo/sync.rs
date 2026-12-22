@@ -912,9 +912,10 @@ async fn reconcile_full_history(
                 }
                 // Rows stored before the flag was written get it here. A row filed by hand keeps
                 // its place, and a flag this rule did not set is never cleared.
-                if !row.category_manual {
-                    let internal = writer::is_internal(account.account_type, &row);
-                    row.budget_neutral = internal || (row.budget_neutral && !was_internal);
+                if writer::is_internal(account.account_type, &row) {
+                    row.budget_neutral |= !row.category_manual;
+                } else if was_internal {
+                    row.budget_neutral = false;
                 }
                 upserts.push(Upsert::Update(Box::new(row)));
             }

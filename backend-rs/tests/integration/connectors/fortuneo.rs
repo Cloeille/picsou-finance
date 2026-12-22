@@ -638,7 +638,7 @@ fn securities_ledger(today: chrono::NaiveDate, with_ids: bool) -> Vec<(Value, bo
             true,
         ),
         (on_instrument(row(3, "TAXE", "-3", Some("FEE")), "10"), true),
-        (row(4, "DROITS DE GARDE", "-4", Some("FEE")), true),
+        (row(4, "TAXE SANS TITRE", "-4", Some("FEE")), true),
         (on_instrument(row(5, "ECHANGE", "0", None), "10"), true),
         (on_instrument(row(6, "INDEMNISATION", "2", None), "0"), true),
         (row(7, "OST SANS TITRE", "0", None), true),
@@ -757,6 +757,13 @@ async fn the_next_sync_takes_stored_internal_operations_out_of_the_budget() {
         dividend(3, "LEFT OUT BEFORE"),
         dividend(4, "COUNTED"),
         operation(Some("fixed"), &day(today, 5), "RETYPED", "8", Some("SELL")),
+        operation(
+            Some("filed"),
+            &day(today, 6),
+            "FILED THEN RETYPED",
+            "9",
+            Some("SELL"),
+        ),
     ];
     let body = |rows: Vec<Value>| json!([pea(vec![], "250", "250", rows)]);
     s.sync(body(rows.clone())).await;
@@ -768,7 +775,8 @@ async fn the_next_sync_takes_stored_internal_operations_out_of_the_budget() {
         .await
         .unwrap();
     picsou::db::query(
-        "UPDATE \"transaction\" SET category_manual = true WHERE description = 'FILED BY HAND'",
+        "UPDATE \"transaction\" SET category_manual = true \
+         WHERE description IN ('FILED BY HAND', 'FILED THEN RETYPED')",
     )
     .execute(db)
     .await
@@ -792,12 +800,14 @@ async fn the_next_sync_takes_stored_internal_operations_out_of_the_budget() {
 
     let mut rows = rows;
     rows[4]["txType"] = json!("DIVIDEND");
+    rows[5]["txType"] = json!("DIVIDEND");
     let after = s.sync(body(rows)).await;
 
     assert_eq!(after["syncStatus"], "SUCCESS", "{after}");
     let flags: Vec<(String, bool)> = [
         ("COUNTED", false),
         ("FILED BY HAND", false),
+        ("FILED THEN RETYPED", false),
         ("LEFT OUT BEFORE", true),
         ("MANUAL BUY", false),
         ("RETYPED", false),

@@ -193,7 +193,7 @@ Operation labels map to Picsou transaction types as follows:
 | Cash purchase | `BUY` |
 | Cash sale | `SELL` |
 | Coupon or dividend payment | `DIVIDEND` |
-| Financial-transaction tax or custody fee | `FEE` |
+| Financial-transaction tax | `FEE` |
 | Dividend entitlement | ignored; the cash leg is imported |
 
 Cancellation rows retain the type of the operation they reverse and carry the
@@ -207,19 +207,20 @@ but leave the budget and its list to categorise. The type decides
 
 | Row of a PEA or CTO | In the budget |
 |---|---|
-| `BUY`, `SELL`, `FEE` (financial-transaction tax, custody fee) | no |
+| `BUY`, `SELL`, `FEE` (financial-transaction tax) | no |
 | Untyped, and it names an instrument, moves a quantity or has a zero amount (corporate action, exchange, compensation) | no |
 | `DIVIDEND` (its cancellation too, so the pair nets to zero), `INTEREST` | yes, as income |
-| `DEPOSIT`, `WITHDRAWAL`, untyped cash naming no instrument (the history page has shown none so far) | yes: transfer pairing skips neutral rows, and must be able to match it with the current account |
+| `DEPOSIT`, `WITHDRAWAL`, untyped cash naming no instrument (a custody fee under a label the sidecar does not know would be one) | yes: it may be a cash transfer, and transfer pairing, which skips neutral rows, must be able to match it with the current account |
 
 Dividends must not be neutral: the dividend views read the type and would keep them,
 but the dividend classifier, which files them under capital income, skips neutral
 rows. Current and savings accounts never have a neutral row.
 
 Rows imported before this rule are corrected by the next sync that returns them with
-stable ids; no migration is needed. That correction leaves a row filed by hand as it is and
-never clears a flag the rule itself did not set. Manual rows are never read. In the
-id-less 90-day fallback, the rows of the window are replaced, so they get the rule afresh.
+stable ids; no migration is needed. That correction never takes a row filed by hand out of the
+budget and never clears a flag the rule itself did not set. Manual rows are never read. A row
+imported again (the id-less 90-day fallback, or a new provider id) is a new row: it gets the rule
+afresh and, as before, keeps only a dividend's category.
 
 The page's instrument referential maps normalized labels to ISINs. Matching is
 exact after accent, case and whitespace normalization. Unknown labels remain

@@ -306,16 +306,18 @@ fn is_broker_cash_trading_debit(tx: &Transaction) -> bool {
 }
 
 /// Whether `tx` represents a securities purchase or internal investment leg targeting an
-/// investment account (used only to rank which investment account to prefill).
+/// investment account (used only to rank which investment account to prefill). A purchase counts
+/// although the brokers' imports leave it out of the budget (`budget_neutral`).
 fn is_investment_buy_activity(tx: &Transaction) -> bool {
-    if tx.budget_neutral || tx.amount.is_zero() {
+    if tx.amount.is_zero() {
         return false;
     }
     tx.tx_type == Some(TransactionType::Buy)
-        || (tx
-            .category
-            .as_deref()
-            .is_some_and(|c| c.eq_ignore_ascii_case("TRADING"))
+        || (!tx.budget_neutral
+            && tx
+                .category
+                .as_deref()
+                .is_some_and(|c| c.eq_ignore_ascii_case("TRADING"))
             && tx.amount > Decimal::ZERO)
 }
 
