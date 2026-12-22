@@ -95,7 +95,7 @@ pub async fn import_fetched(
         .cloned()
         .collect();
     let mut to_insert = select_new(&mut *conn, account, window_start, &eur_only).await?;
-    date_undated(conn, account.id, &mut to_insert, now).await?;
+    date_undated(conn, account.id, &mut to_insert).await?;
     save_all(
         &mut conn.as_handle(),
         account,
@@ -117,7 +117,6 @@ async fn date_undated(
     conn: &mut DbHandle<'_>,
     account_id: i64,
     to_insert: &mut Vec<NewTransaction>,
-    now: DateTime<Utc>,
 ) -> sqlx::Result<()> {
     if to_insert.is_empty() {
         return Ok(());
@@ -151,7 +150,7 @@ async fn date_undated(
             };
             let row = to_insert.remove(entry);
             let key = row.external_transaction_id.as_deref();
-            transactions::set_synced_date(&mut *conn, stored.id, row.date, key, now).await?;
+            transactions::set_synced_date(&mut *conn, stored.id, row.date, key).await?;
             dated += 1;
         }
         undated = left;

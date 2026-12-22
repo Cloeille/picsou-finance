@@ -155,15 +155,13 @@ pub(super) async fn set_synced_date<'e>(
     id: i64,
     date: NaiveDate,
     external_transaction_id: Option<&str>,
-    now: DateTime<Utc>,
 ) -> sqlx::Result<()> {
     crate::db::query(
-        "UPDATE \"transaction\" SET date = $2, external_transaction_id = $3, updated_at = $4 WHERE id = $1",
+        "UPDATE \"transaction\" SET date = $2, external_transaction_id = $3 WHERE id = $1",
     )
     .bind(id)
     .bind(date)
     .bind(external_transaction_id)
-    .bind(now)
     .execute(db)
     .await?;
     Ok(())
