@@ -280,6 +280,32 @@ class PendingStoreTest(unittest.IsolatedAsyncioTestCase):
         await _dispose(state)
         self.assertEqual(resource.closed, 1)
 
+    async def test_an_attempt_closed_while_taken_is_not_parked_again(self):
+        store = _store()
+        for process_id in ("cancelled", "kept"):
+            await store.put(process_id, {"created_at": time.time(), "resource": FakeResource()})
+        cancelled, kept = await store.take("cancelled"), await store.take("kept")
+        await store.close("cancelled")
+        with self.assertRaises(HTTPException) as raised:
+            await store.repark("cancelled", cancelled)
+        self.assertEqual((raised.exception.status_code, raised.exception.detail), (410, "AUTH_ATTEMPT_EXPIRED"))
+        self.assertEqual(cancelled["resource"].closed, 1)
+        self.assertNotIn("cancelled", store)
+        await store.repark("kept", kept)
+        self.assertIs(await store.take("kept"), kept)
+
+    async def test_an_attempt_closed_while_taken_is_over_even_when_the_store_is_full(self):
+        store = _store(max_size=1)
+        state = {"created_at": time.time(), "resource": FakeResource()}
+        await store.put("cancelled", state)
+        await store.take("cancelled")
+        await store.put("other", {"created_at": time.time()})
+        await store.close("cancelled")
+        with self.assertRaises(HTTPException) as raised:
+            await store.repark("cancelled", state)
+        self.assertEqual((raised.exception.status_code, raised.exception.detail), (410, "AUTH_ATTEMPT_EXPIRED"))
+        self.assertEqual(state["resource"].closed, 1)
+
     async def test_repark_disposes_a_refused_retry_once_and_preserves_capacity_detail(self):
         for detail in ("UPSTREAM_UNAVAILABLE", "TOO_MANY_PENDING"):
             with self.subTest(detail=detail):

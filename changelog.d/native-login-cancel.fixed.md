@@ -1,0 +1,1 @@
+- **Cancelled bank logins stay cancelled (#1353).** Cancelling a Linxea or Natixis login while a wrong code is being checked now ends it, instead of leaving it open to another code for a few minutes.
