@@ -1076,7 +1076,7 @@ async fn sessions_are_scoped_to_their_member_and_removal_soft_deletes_the_accoun
         .await;
     assert_eq!(orphan.status, 422);
     assert!(
-        detail(&orphan).contains("Remove the MERIA session in Settings"),
+        detail(&orphan).contains("remove the MERIA connection"),
         "{}",
         orphan.text()
     );
@@ -1104,6 +1104,26 @@ async fn sessions_are_scoped_to_their_member_and_removal_soft_deletes_the_accoun
     .unwrap();
     assert!(deleted, "soft-deleted, not removed");
     assert_eq!(snapshots, 1, "the net-worth history survives");
+
+    // Connecting it again does not undo the deletion: the answer says how to, and that works.
+    let connect = json!({"type": "MERIA", "apiKey": KEY});
+    let refused = add(&admin, connect.clone()).await;
+    assert_eq!(refused.status, 422, "{}", refused.text());
+    assert!(
+        detail(&refused).contains("Restore it in Settings, Deleted accounts"),
+        "{}",
+        refused.text()
+    );
+    assert_eq!(session_count(&app).await, 0);
+    let restored = admin
+        .post(&format!("/api/accounts/{account_id}/restore"))
+        .send()
+        .await;
+    assert_eq!(restored.status, 200, "{}", restored.text());
+    let connected = add(&admin, connect).await;
+    assert_eq!(connected.status, 200, "{}", connected.text());
+    assert_eq!(connected.json()["id"], account_id);
+    assert_eq!(session_count(&app).await, 1);
 }
 
 #[tokio::test]

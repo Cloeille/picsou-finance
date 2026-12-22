@@ -496,9 +496,11 @@ async fn apply(
                 tracing::info!(
                     "Crypto exchange: account externalId={external_id} was soft-deleted, skipping sync"
                 );
+                // Reached by a sync whose session outlived the account, and by the member who connects
+                // a removed exchange again: only the second has no connection to remove.
                 return Err(Failure::Specific(format!(
-                    "This account's history was deleted. Remove the {exchange} session in Settings → Crypto \
-                     to stop syncing it."
+                    "Your {exchange} account was deleted. Restore it in Settings, Deleted accounts, \
+                     then try again. To stop syncing it instead, remove the {exchange} connection."
                 )));
             }
             members::find_by_id(&mut *conn, member_id)
