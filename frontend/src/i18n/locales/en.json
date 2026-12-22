@@ -3788,6 +3788,7 @@
     "serverErrorCode": "Error code: {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "An action started before the profile change did not go through.",
     "dashboard": {
       "title": "Family",
       "sharedNetWorth": "Shared net worth",

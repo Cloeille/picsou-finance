@@ -3788,6 +3788,7 @@
     "serverErrorCode": "Code de l'erreur : {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "Une action lancée avant le changement de profil n'a pas abouti.",
     "dashboard": {
       "title": "Famille",
       "sharedNetWorth": "Patrimoine partagé",

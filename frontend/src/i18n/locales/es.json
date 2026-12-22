@@ -3369,6 +3369,7 @@
     "serverErrorCode": "Código del error: {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "Una acción iniciada antes del cambio de perfil no se ha completado.",
     "dashboard": {
       "title": "Familia",
       "sharedNetWorth": "Patrimonio compartido",
