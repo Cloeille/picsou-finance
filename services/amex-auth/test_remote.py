@@ -639,25 +639,31 @@ class ChildEnvTest(unittest.TestCase):
         self.assertNotIn("sidecar-secret", env.values())
 
 
-class LaunchDisplayTest(unittest.IsolatedAsyncioTestCase):
-    """What launch_display passes to the two processes, with the subprocess call recorded."""
+class FakeProcessesTestCase(unittest.IsolatedAsyncioTestCase):
+    """launch_display with every subprocess faked: the calls and the terminate order are recorded."""
 
     accessible = False
+    fail_on: str | None = None
 
     async def asyncSetUp(self):
         self.calls = []
+        self.stopped = []
+        stopped = self.stopped
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         profile_dir = os.path.join(self.tmp.name, "profile")
 
         async def fake_exec(*argv, **kwargs):
             self.calls.append((argv, kwargs))
+            if argv[0] == self.fail_on:
+                raise OSError(2, "No such file or directory")
 
             class Process:
                 returncode = None
                 pid = 0
 
                 def terminate(self):
+                    stopped.append(argv[0])
                     self.returncode = 0
 
                 def kill(self):
@@ -686,8 +692,23 @@ class LaunchDisplayTest(unittest.IsolatedAsyncioTestCase):
             target.start()
             self.addCleanup(target.stop)
         self.profile_dir = profile_dir
+        if self.fail_on is not None:
+            with self.assertRaises(OSError):
+                await display.launch_display(profile_dir, 412, 860, "abc", accessible=self.accessible)
+            return
         self.display = await display.launch_display(profile_dir, 412, 860, "abc", accessible=self.accessible)
         self.addAsyncCleanup(self.display.stop)
+
+    def display_number(self):
+        argv, _ = self.calls[0]
+        return argv[1]
+
+    def call(self, binary):
+        return next(call for call in self.calls if call[0][0] == binary)
+
+
+class LaunchDisplayTest(FakeProcessesTestCase):
+    """What launch_display passes to the processes it starts."""
 
     async def test_xvnc_has_no_tcp_listener_and_a_private_0600_unix_socket(self):
         argv, _ = self.calls[0]
@@ -718,12 +739,9 @@ class LaunchDisplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["env"]["DISPLAY"], self.display_number())
         self.assertEqual(self.calls[-1][0][0], "firefox")
 
-    def display_number(self):
-        argv, _ = self.calls[0]
-        return argv[1]
-
-    def call(self, binary):
-        return next(call for call in self.calls if call[0][0] == binary)
+    async def test_stop_ends_every_process_in_reverse_start_order(self):
+        await self.display.stop()
+        self.assertEqual(self.stopped, [argv[0] for argv, _ in reversed(self.calls)])
 
 
 class AccessibleLaunchDisplayTest(LaunchDisplayTest):
@@ -747,6 +765,18 @@ class AccessibleLaunchDisplayTest(LaunchDisplayTest):
         self.assertEqual(self.display.a11y_env["DBUS_SESSION_BUS_ADDRESS"], bus)
         await self.display.stop()
         self.assertFalse(os.path.exists(socket_dir))
+
+
+class FirefoxLaunchFailureTest(FakeProcessesTestCase):
+    """Firefox cannot start: what already runs is stopped, not left behind."""
+
+    accessible = True
+    fail_on = "firefox"
+
+    async def test_what_started_is_stopped_in_reverse_order(self):
+        self.assertEqual(
+            self.stopped, ["/usr/libexec/at-spi-bus-launcher", "dbus-daemon", "matchbox-window-manager", "Xvnc"],
+        )
 
 
 class LaunchDisplayFailureTest(unittest.IsolatedAsyncioTestCase):

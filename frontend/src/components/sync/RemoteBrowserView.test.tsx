@@ -576,6 +576,75 @@ describe('RemoteBrowserView', () => {
         expect(last().sendKey).not.toHaveBeenCalled()
       })
 
+      it('sends a key typed while the paste is awaited to the remote and keeps nothing', () => {
+        const { canvas } = renderWithCanvas()
+        fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true })
+        const sink = document.activeElement as HTMLTextAreaElement
+        last().focus.mockClear()
+
+        expect(fireEvent.keyDown(sink, { key: 'Control', ctrlKey: true })).toBe(true)
+        expect(fireEvent.keyDown(sink, { key: 'x' })).toBe(false)
+
+        expect(last().sendKey.mock.calls).toEqual([[0x78]])
+        expect(sink.value).toBe('')
+        expect(last().focus).toHaveBeenCalledWith({ preventScroll: true })
+        last().focus.mockClear()
+        act(() => vi.advanceTimersByTime(300))
+        expect(last().focus).not.toHaveBeenCalled()
+      })
+
+      it('sends Enter, Tab and Backspace typed while the paste is awaited, and an AltGr character', () => {
+        const { canvas } = renderWithCanvas()
+        for (const key of ['Enter', 'Tab', 'Backspace']) {
+          fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true })
+          fireEvent.keyDown(document.activeElement as Element, { key })
+        }
+        fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true })
+        fireEvent.keyDown(document.activeElement as Element, { key: '@', ctrlKey: true, altKey: true })
+        expect(last().sendKey.mock.calls).toEqual([[0xff0d], [0xff09], [0xff08], [0x40]])
+      })
+
+      it('drops another shortcut typed while the paste is awaited, and gives the keyboard back', () => {
+        const { canvas } = renderWithCanvas()
+        fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true })
+        last().focus.mockClear()
+        fireEvent.keyDown(document.activeElement as Element, { key: 'a', ctrlKey: true })
+        expect(last().sendKey).not.toHaveBeenCalled()
+        expect(last().focus).toHaveBeenCalledWith({ preventScroll: true })
+      })
+
+      it('empties the textarea when text lands in it anyway', () => {
+        const { canvas } = renderWithCanvas()
+        fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true })
+        const sink = document.activeElement as HTMLTextAreaElement
+        sink.value = 'secret'
+        fireEvent.input(sink)
+        expect(sink.value).toBe('')
+      })
+
+      it('pastes once for a held Ctrl+V', () => {
+        const { canvas, noVncKeydown } = renderWithCanvas()
+        fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true })
+        const sink = document.activeElement as HTMLTextAreaElement
+        expect(fireEvent.keyDown(sink, { key: 'v', ctrlKey: true, repeat: true })).toBe(false)
+        paste(sink, { 'text/plain': 'ok' })
+        expect(fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true, repeat: true })).toBe(false)
+        expect(noVncKeydown).not.toHaveBeenCalled()
+        expect(last()._keyboard._allKeysUp).toHaveBeenCalledTimes(1)
+        expect(last().sendKey.mock.calls).toEqual([[0x6f], [0x6b]])
+      })
+
+      it('restarts the wait on a second Ctrl+V instead of ending it early', () => {
+        const { canvas } = renderWithCanvas()
+        fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true })
+        act(() => vi.advanceTimersByTime(200))
+        fireEvent.keyDown(document.activeElement as Element, { key: 'v', ctrlKey: true })
+        last().focus.mockClear()
+        act(() => vi.advanceTimersByTime(299))
+        expect(last().focus).not.toHaveBeenCalled()
+        expect(document.activeElement?.tagName).toBe('TEXTAREA')
+      })
+
       it('leaves every other key to noVNC', () => {
         const { canvas, noVncKeydown } = renderWithCanvas()
         canvas.focus()
@@ -609,6 +678,21 @@ describe('RemoteBrowserView', () => {
         vi.advanceTimersByTime(300)
       })
       expect(screenEl).toHaveStyle({ width: '1300px', height: `${500 - 56}px` })
+      expect(instances).toHaveLength(1)
+    })
+
+    it('measures the screen again when the pointer changes, as the title bar comes or goes', () => {
+      renderScreen()
+      const screenEl = screen.getByLabelText('sync.remoteView.screen')
+      expect(screenEl).toHaveStyle({ height: `${768 - 56}px` })
+      coarsePointer = true
+      act(() => pointerListeners.forEach((listener) => listener()))
+      expect(screenEl).toHaveStyle({ height: '768px' })
+      expect(last().focusOnClick).toBe(false)
+      coarsePointer = false
+      act(() => pointerListeners.forEach((listener) => listener()))
+      expect(screenEl).toHaveStyle({ height: `${768 - 56}px` })
+      expect(last().focusOnClick).toBe(true)
       expect(instances).toHaveLength(1)
     })
 
@@ -703,6 +787,30 @@ describe('RemoteBrowserView', () => {
       first.unmount()
       renderScreen()
       expect(screen.queryByText('sync.remoteView.hint')).toBeNull()
+    })
+
+    it('rides the bar on top of the soft keyboard, from the first render', () => {
+      const visual = Object.assign(new EventTarget(), { height: 468, offsetTop: 0 })
+      Object.defineProperty(window, 'visualViewport', { configurable: true, value: visual })
+      try {
+        renderView()
+        const bar = screen.getByLabelText('sync.remoteView.input').closest('.fixed') as HTMLElement
+        expect(bar.style.bottom).toContain('300px')
+        visual.height = 768
+        act(() => {
+          visual.dispatchEvent(new Event('resize'))
+        })
+        expect(bar.style.bottom).toContain(' 0px')
+      } finally {
+        Object.defineProperty(window, 'visualViewport', { configurable: true, value: undefined })
+      }
+    })
+
+    it('keeps the status and the hint clear of the floating Cancel', () => {
+      renderScreen()
+      const overlay = screen.getByText('sync.remoteView.hint').closest('.absolute') as HTMLElement
+      expect(overlay.style.right).toContain('3.5rem')
+      expect(overlay.style.top).toContain('safe-area-inset-top')
     })
 
     it('keeps the keyboard button and a 44 px target for every control', () => {

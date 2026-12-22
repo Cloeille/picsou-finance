@@ -145,10 +145,11 @@ class Display:
         try:
             if self._firefox is not None:
                 await stop_process(self._firefox)
-            if self._window_manager is not None:
-                await stop_process(self._window_manager)
             for helper in reversed(self._helpers):
                 await stop_process(helper, grace=1.0)
+            # Reverse of the start order. The window manager keeps no state on disk: no long grace.
+            if self._window_manager is not None:
+                await stop_process(self._window_manager, grace=1.0)
             await stop_process(self._xvnc)
         finally:
             _display_numbers.discard(self._number)

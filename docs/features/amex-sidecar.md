@@ -38,7 +38,7 @@ The WebSocket does not go through the HTTP middleware that checks the key (Starl
 
 **Display and environment.** `Xvnc` runs with `-rfbport -1` (no TCP listener) and `-rfbunixmode 0600`; its socket is `vnc.sock` in a private `mkdtemp` directory (`0700`) removed with the attempt. Xvnc and Firefox get an environment allowlist (`HOME`, `PATH`, `LANG`, `LC_ALL`, `TZ`, `DISPLAY`, `MOZ_*`, `XDG_*`): `APP_SIDECAR_API_KEY` never reaches them. The sidecar process itself is non-dumpable (`hardening.make_undumpable()`, `prctl(PR_SET_DUMPABLE, 0)`, Linux only), so another process of the `amex` UID cannot read `/proc/<pid>/environ` of uvicorn either; it works with `cap_drop: ALL` and `no-new-privileges`.
 
-**Window size follows the client.** A `matchbox-window-manager` (no title bar) runs on the display and keeps Firefox maximised. The web client asks noVNC for `resizeSession`, so Xvnc resizes the desktop to the client's window (SetDesktopSize); without a window manager Firefox would keep its launch size and leave the rest of the screen black. The client sends its layout viewport, not `innerWidth`, so a page zoomed in by iOS does not start a smaller remote screen.
+**Window size follows the client.** A `matchbox-window-manager` (no title bar) runs on the display and keeps Firefox maximised; it starts right after Xvnc and is stopped in reverse start order, with the accessibility helpers' short grace. The web client asks noVNC for `resizeSession`, so Xvnc resizes the desktop to the client's window (SetDesktopSize); without a window manager Firefox would keep its launch size and leave the rest of the screen black. The client sends its layout viewport, not `innerWidth`, so a page zoomed in by iOS does not start a smaller remote screen.
 
 **Paste.** The remote Firefox has its own clipboard, so noVNC's Ctrl+V would paste nothing. On a PC the client keeps Ctrl+V (⌘V on a Mac) from noVNC, releases the modifier already sent to Xvnc, and lets the browser paste into a hidden textarea; the `text/plain` part is typed into the remote page one keysym per character, then the canvas takes the keyboard back. Non-text content is ignored. On a phone, a paste into the keyboard bar's input is forwarded the same way. The clipboard is read only on the user's paste, and the text is neither stored nor logged.
 
@@ -46,13 +46,20 @@ The WebSocket does not go through the HTTP middleware that checks the key (Starl
 
 Cookie values, account tokens, URL query strings and payloads are never logged. A cookie value appears nowhere but in the `sessionState` handed to the backend.
 
-**The view in Picsou.** `RemoteBrowserView` fills the window under a title bar that holds the
-instruction on up to two lines and Cancel. Under the screen, a text field forwards the phone
-keyboard's keys and five keys (scroll up and down, backspace, tab, enter) send what a soft keyboard
-lacks; pressing one leaves the focus in the field so the keyboard stays open. The field stays empty:
-typed text is forwarded at once, and only an IME composition stays in it until it ends, then is sent
-once. While there is no picture (connecting, or waiting to retry) the state shows over the black
-screen, because the bar under it has a fixed height counted once to size the screen.
+**The view in Picsou.** `RemoteBrowserView` fills the window. The device is told by its pointer, not
+its width, and the view follows a change of pointer type while open. A fine pointer (PC) gets a title
+bar with the instruction on up to two lines and Cancel; noVNC takes the keyboard and the wheel. A
+coarse pointer (phone) gets the whole height, a floating Cancel, and a keyboard button that opens a
+bar riding above the soft keyboard: a text field forwards the keys, and three keys (backspace, tab,
+enter) send what a soft keyboard lacks; pressing one leaves the focus in the field so the keyboard
+stays open. The field stays empty: typed text is forwarded at once, and only an IME composition stays
+in it until it ends, then is sent once. A vertical swipe on the screen scrolls the remote page. On a
+phone the view adds `maximum-scale=1` to the viewport meta while open, so iOS neither keeps nor applies
+an auto-zoom; the other directives stay, and the meta is restored on close. The connection state and the one-time hint show over the screen, clear
+of the floating Cancel.
+
+On a PC, a key typed while the hidden paste textarea waits (an empty clipboard, 300 ms at most) is sent
+to the remote page and the textarea emptied; a held Ctrl+V pastes once.
 
 ### Known limits
 

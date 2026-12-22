@@ -51,18 +51,18 @@ describe('RemoteLoginDialog', () => {
     }
   })
 
-  it('pins the page scale to 1 while open and restores the viewport meta on close', () => {
+  it('pins the page scale to 1 while open, keeps the other directives, and restores the meta on close', () => {
     pointer(true)
     const meta = document.createElement('meta')
     meta.name = 'viewport'
-    meta.content = 'width=device-width, initial-scale=1.0'
+    meta.content = 'width=device-width, initial-scale=1.0, viewport-fit=cover'
     document.head.appendChild(meta)
     const { unmount } = render(
       <RemoteLoginDialog processId="p1" wsPath="/ws" title="Sign in below" onCancel={vi.fn()} />,
     )
-    expect(meta.content).toContain('maximum-scale=1')
+    expect(meta.content).toBe('width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1')
     unmount()
-    expect(meta.content).toBe('width=device-width, initial-scale=1.0')
+    expect(meta.content).toBe('width=device-width, initial-scale=1.0, viewport-fit=cover')
     meta.remove()
   })
 

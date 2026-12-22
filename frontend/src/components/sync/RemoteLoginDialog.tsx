@@ -16,10 +16,19 @@ interface RemoteLoginDialogProps {
   onCancel: () => void
 }
 
+function withMaximumScaleOne(content: string): string {
+  const kept = content
+    .split(',')
+    .map((directive) => directive.trim())
+    .filter((directive) => directive && !directive.startsWith('maximum-scale'))
+  return [...kept, 'maximum-scale=1'].join(', ')
+}
+
 /**
  * Resets a page zoom while the remote screen is open on a touch device. iOS keeps the zoom it
  * applied on a focused small input, which pushes the floating controls off screen; changing the
  * viewport meta to `maximum-scale=1` brings the page back to scale 1 and stops further auto-zoom.
+ * Only that directive changes: `viewport-fit=cover` stays, or the safe-area insets drop to 0.
  * Restored on close. A PC has no such auto-zoom, so it keeps its zoom (WCAG 1.4.4).
  */
 function useNoPageZoom(coarse: boolean) {
@@ -28,7 +37,7 @@ function useNoPageZoom(coarse: boolean) {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
     if (!meta) return
     const previous = meta.content
-    meta.content = 'width=device-width, initial-scale=1, maximum-scale=1'
+    meta.content = withMaximumScaleOne(previous)
     return () => {
       meta.content = previous
     }
