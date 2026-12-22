@@ -1146,13 +1146,7 @@ async fn a_wallet_the_member_keeps_by_hand_neither_changes_nor_stands_for_one_of
     .unwrap();
     import("1700.00").await;
     assert_left_alone(&app, "rev-usd").await;
-    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 2);
-    assert_eq!(
-        count(
-            &app,
-            "SELECT count(*) FROM account WHERE type = 'CHECKING' AND current_balance = 1700"
-        )
-        .await,
-        1
-    );
+    let mut amounts: Vec<Decimal> = balances(&app).await.into_iter().map(|b| b.1).collect();
+    amounts.sort();
+    assert_eq!(amounts, vec![d("7"), d("1700")]);
 }
