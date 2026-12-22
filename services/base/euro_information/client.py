@@ -20,6 +20,7 @@ import logging
 import re
 import time
 import uuid
+from bisect import bisect_right
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Iterator
@@ -30,7 +31,7 @@ from fastapi import APIRouter, HTTPException
 from picsou_sidecar import PendingStore, safe, upstream_unavailable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .forms import Form, field_names, find_form, html_text, parse_forms
+from .forms import Form, elements, field_names, find_form, html_text, parse_forms
 
 log = logging.getLogger("euro-information")
 
@@ -74,13 +75,13 @@ _ACCESS_LOCKED_MARKERS = (
     "accès bloqué",
     "pas autorisé à accéder à ce service",
 )
-_ERROR_BLOCK_RE = re.compile(r'<div\b[^>]*class="[^"]*\bblocmsg\s+(?:err|alerte)\b[^"]*"[^>]*>(?P<text>.*?)</div>', re.DOTALL)
-_OTP_ERROR_RE = re.compile(r'<div\b[^>]*class="[^"]*\bbloctxt\s+err\b[^"]*"[^>]*>(?P<text>.*?)</div>', re.DOTALL)
+# The attributes of the <div> that holds an error message.
+_ERROR_BLOCK_RE = re.compile(r'class="[^"]*\bblocmsg\s+(?:err|alerte)\b[^"]*"')
+_OTP_ERROR_RE = re.compile(r'class="[^"]*\bbloctxt\s+err\b[^"]*"')
 _TRANSACTION_ID_RE = re.compile(r"transactionId\s*:\s*'(?P<id>[^']+)'")
 _STATE_URL_RE = re.compile(r"""['"](?P<url>[^'"\s]*SOSD_OTP_GetTransactionState[^'"\s]*)['"]""")
 _CANCEL_URL_RE = re.compile(r"""['"](?P<url>[^'"\s]*SOSD_OTP_CancelTransaction[^'"\s]*)['"]""")
 _TRANSACTION_STATE_RE = re.compile(r"<transactionState>\s*(?P<state>\w+)\s*</transactionState>", re.IGNORECASE)
-_LINK_RE = re.compile(r"<a\b(?P<attrs>[^>]*)>(?P<text>.*?)</a>", re.DOTALL | re.IGNORECASE)
 _HREF_RE = re.compile(r'href="(?P<href>[^"]+)"')
 
 
@@ -294,10 +295,10 @@ async def follow(site: Site, client: httpx.AsyncClient, response: httpx.Response
 
 def link_with(page: str, *phrases: str) -> str | None:
     """The href of the first link whose text holds one of `phrases`."""
-    for match in _LINK_RE.finditer(page):
-        text = html_text(match.group("text")).lower()
+    for attrs, content in elements(page, "a"):
+        text = html_text(content).lower()
         if any(phrase in text for phrase in phrases):
-            href = _HREF_RE.search(match.group("attrs"))
+            href = _HREF_RE.search(attrs)
             if href and not href.group("href").startswith(("#", "javascript:")):
                 return href.group("href").replace("&amp;", "&")
     return None
@@ -356,7 +357,7 @@ async def fetch_page(site: Site, client: httpx.AsyncClient, path: str, label: st
 
 
 def _banners(page: str) -> list[str]:
-    return [html_text(block.group("text")) for block in _ERROR_BLOCK_RE.finditer(page)]
+    return [html_text(content) for _, content in elements(page, "div", _ERROR_BLOCK_RE)]
 
 
 def _login_refusal(site: Site, login_page: str, page: str, typed: tuple[str, str]) -> str | None:
@@ -368,13 +369,17 @@ def _login_refusal(site: Site, login_page: str, page: str, typed: tuple[str, str
     locked access itself. A wrong login or password, or a locked
     access, reads as INVALID_CREDENTIALS: the stored password is forgotten,
     never replayed against an access CIC locks. Any other banner is the bank
-    refusing for a reason only its site explains: ACTION_REQUIRED."""
+    refusing for a reason only its site explains: ACTION_REQUIRED. So is a
+    "bloqué" of something else than the access past the first banner: a notice
+    about a card, below the refusal, says nothing of the password."""
     standing = set(_banners(login_page))
     messages = [message for message in _banners(page) if message not in standing or _names_a_refusal(message)]
     if not messages:
         return None
     message = " | ".join(messages)
-    code = _refusal_code(message, _LOCKED_MARKERS)
+    code = _refusal_code(messages[0], _LOCKED_MARKERS)
+    if code == "ACTION_REQUIRED":
+        code = _refusal_code(message, _ACCESS_LOCKED_MARKERS)
     log.warning("%s: login refused (%s): %s", site.name, code, safe(_mask_personal(message, typed), 200))
     return code
 
@@ -449,15 +454,37 @@ def _new_text(login_page: str, refused: str) -> list[str]:
     """The text a refused login page shows that the login page did not: where
     the bank says why when it gives no error banner. Text naming a wrong
     password or a locked access counts even if the login page carried it,
-    hidden until the refusal."""
+    hidden until the refusal, and so does each piece of it when tags split it."""
     known = set(_text_segments(login_page))
+    segments = _text_segments(refused)
+    split = _split_refusals(segments)
     seen: set[str] = set()
     new: list[str] = []
-    for segment in _text_segments(refused):
-        if (segment not in known or _names_a_refusal(segment)) and segment not in seen:
+    for index, segment in enumerate(segments):
+        if index in split or ((segment not in known or _names_a_refusal(segment)) and segment not in seen):
             seen.add(segment)
             new.append(segment)
     return new
+
+
+def _split_refusals(segments: list[str]) -> set[int]:
+    """The segments that make up a refusal only together, such as
+    "<b>Mot de passe</b> est faux": the login page may show one of them alone."""
+    lowered = [segment.lower() for segment in segments]
+    text = " ".join(lowered)
+    starts = [0]
+    for segment in lowered:
+        starts.append(starts[-1] + len(segment) + 1)
+    split: set[int] = set()
+    for marker in _BAD_CREDENTIALS_MARKERS + _ACCESS_LOCKED_MARKERS:
+        at = text.find(marker)
+        while at >= 0:
+            first = bisect_right(starts, at) - 1
+            last = bisect_right(starts, at + len(marker) - 1) - 1
+            if first != last:
+                split.update(range(first, last + 1))
+            at = text.find(marker, at + 1)
+    return split
 
 
 def _loggable(refused: str, segments: list[str], typed: tuple[str, str]) -> str:
@@ -593,8 +620,8 @@ async def _bypass_second_factor(site: Site, client: httpx.AsyncClient, page: htt
         link = next(
             (
                 href.group("href").replace("&amp;", "&")
-                for match in _LINK_RE.finditer(page.text)
-                if (href := _HREF_RE.search(match.group("attrs"))) and "bypass" in href.group("href").lower()
+                for attrs, _ in elements(page.text, "a")
+                if (href := _HREF_RE.search(attrs)) and "bypass" in href.group("href").lower()
             ),
             None,
         )
@@ -651,8 +678,8 @@ async def _submit_sms_code(site: Site, client: httpx.AsyncClient, state: dict[st
         raise UpstreamError("AUTH_ATTEMPT_EXPIRED", "The SMS code is no longer valid")
     retry = _otp_form(landing.text)
     if retry is not None:
-        error = _OTP_ERROR_RE.search(landing.text)
-        message = html_text(error.group("text")).lower() if error else ""
+        _, error = next(elements(landing.text, "div", _OTP_ERROR_RE), ("", ""))
+        message = html_text(error).lower()
         if "bloqué" in message or "erreurs de saisie" in message:
             raise UpstreamError("ACTION_REQUIRED", "Too many wrong codes, access locked")
         # Same page again: the code was wrong. The customer may try once more on

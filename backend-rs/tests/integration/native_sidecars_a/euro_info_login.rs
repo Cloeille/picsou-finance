@@ -169,6 +169,35 @@ async fn each_refused_login_reads_as_what_the_bank_said() {
             (unauthorized, "ACTION_REQUIRED"),
         ),
         (
+            "a card said blocked below the refusal",
+            page(login_page(&format!(
+                "{}{}",
+                banner("err", "Acceptez les nouvelles conditions."),
+                banner("alerte", "Votre carte est bloquée.")
+            ))),
+            (unauthorized, "ACTION_REQUIRED"),
+        ),
+        (
+            "locked access below another notice",
+            page(login_page(&format!(
+                "{}{}",
+                banner("alerte", "Attention aux tentatives de fraude."),
+                banner("err", "Votre accès est bloqué.")
+            ))),
+            (unauthorized, "INVALID_CREDENTIALS"),
+        ),
+        (
+            "wrong password in a block nested in the banner",
+            page(login_page(&format!(
+                "<div class=\"page\">{}",
+                banner(
+                    "err",
+                    "<div><b>Erreur</b> : votre mot de passe est faux.</div>"
+                )
+            ))),
+            (unauthorized, "INVALID_CREDENTIALS"),
+        ),
+        (
             "wrong password said outside an error banner",
             page(login_page(
                 "<p>Votre code d'accès est inconnu ou votre mot de passe est faux.</p>",
@@ -210,6 +239,27 @@ async fn each_refused_login_reads_as_what_the_bank_said() {
     ] {
         let (status, detail) = cic_login(answer).await;
         assert_eq!((status, detail.as_str()), expected, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_split_by_a_tag_is_read_whole_even_if_the_login_page_shows_a_piece_of_it() {
+    let label = "<label>Mot de passe</label>";
+    for (refusal, expected) in [
+        ("<p><b>Mot de passe</b> est faux</p>", "INVALID_CREDENTIALS"),
+        (
+            "<p>Votre <b>mot de passe</b> est faux</p>",
+            "INVALID_CREDENTIALS",
+        ),
+        ("<p><b>Mot de passe</b> à changer</p>", "ACTION_REQUIRED"),
+    ] {
+        let answer = page(login_page(&format!("{label}{refusal}")));
+        let (status, detail) = cic_login_as("12345678", label, answer).await;
+        assert_eq!(
+            (status, detail.as_str()),
+            (StatusCode::UNAUTHORIZED, expected),
+            "{refusal}"
+        );
     }
 }
 

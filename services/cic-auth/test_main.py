@@ -658,6 +658,33 @@ class FlowTest(unittest.TestCase):
                 (401, "ACTION_REQUIRED"),
             ),
             (
+                "a card said blocked below the refusal",
+                httpx.Response(
+                    200,
+                    text=login_page_with(
+                        banner("err", "Acceptez les nouvelles conditions.") + banner("alerte", "Votre carte est bloquée.")
+                    ),
+                ),
+                (401, "ACTION_REQUIRED"),
+            ),
+            (
+                "locked access below another notice",
+                httpx.Response(
+                    200, text=login_page_with(banner("alerte", "Attention aux tentatives de fraude.") + banner("err", LOCKED))
+                ),
+                (401, "INVALID_CREDENTIALS"),
+            ),
+            (
+                "wrong password in a block nested in the banner",
+                httpx.Response(
+                    200,
+                    text=login_page_with(
+                        '<div class="page">' + banner("err", "<div><b>Erreur</b> : votre mot de passe est faux.</div>")
+                    ),
+                ),
+                (401, "INVALID_CREDENTIALS"),
+            ),
+            (
                 "wrong password said outside an error banner",
                 httpx.Response(
                     200, text=login_page_with("<p>Votre code d'accès est inconnu ou votre mot de passe est faux.</p>")
@@ -699,6 +726,21 @@ class FlowTest(unittest.TestCase):
                 response = self.initiate(password="wrong")
 
                 self.assertEqual((response.status_code, response.json()["detail"]), expected)
+
+    def test_a_refusal_split_by_a_tag_is_read_whole_even_if_the_login_page_shows_a_piece_of_it(self):
+        self.bank.login_notice = "<label>Mot de passe</label>"
+        for refusal, expected in [
+            ("<p><b>Mot de passe</b> est faux</p>", "INVALID_CREDENTIALS"),
+            ("<p>Votre <b>mot de passe</b> est faux</p>", "INVALID_CREDENTIALS"),
+            ("<p><b>Mot de passe</b> à changer</p>", "ACTION_REQUIRED"),
+        ]:
+            with self.subTest(refusal=refusal):
+                page = login_page_with(self.bank.login_notice + refusal)
+                self.bank.refused_login = httpx.Response(200, text=page)
+
+                response = self.initiate(password="wrong")
+
+                self.assertEqual((response.status_code, response.json()["detail"]), (401, expected))
 
     def test_a_standing_notice_on_the_login_page_is_not_the_refusal(self):
         notice = banner("alerte", "Votre accès sera bloqué après trois essais : restez vigilant.")
@@ -843,6 +885,29 @@ class PageTextTest(unittest.TestCase):
         for page, segments in cases:
             with self.subTest(page=page):
                 self.assertEqual(euro_client._text_segments(page), segments)
+
+    def test_unclosed_elements_are_read_quickly(self):
+        n = 50_000
+        pages = [
+            '<div class="blocmsg err">' * n,
+            '<div class="bloctxt err">' * n,
+            '<div class="' * n,
+            "<div " * n,
+            "<div " * n + ">",
+            "<a>" * n,
+            "<form>" * n,
+        ]
+        reads = [
+            euro_client._banners,
+            lambda page: euro_client.link_with(page, "plus tard"),
+            euro_client.parse_forms,
+        ]
+        for page in pages:
+            for read in reads:
+                with self.subTest(page=page[:24]):
+                    started = time.perf_counter()
+                    self.assertFalse(read(page))
+                    self.assertLess(time.perf_counter() - started, 1)
 
     def test_a_hostile_page_is_read_quickly(self):
         n = 100_000
