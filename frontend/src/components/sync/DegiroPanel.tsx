@@ -110,7 +110,8 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
         onError: value => setError(formatError(value), extractTypedErrorCode(value)),
       })
     },
-    onTimeout: () => failAuth(t("sync.degiro.errors.notApproved"), null),
+    // The answer is lost, so a refusal and a failure after the approval look the same: blame neither.
+    onTimeout: () => failAuth(t("sync.degiro.errors.approvalUnconfirmed"), null),
   })
 
   const completeLogin = (id: string, code?: string) => {

@@ -71,13 +71,13 @@ it('keeps waiting when the phone drops the request while the member approves', a
   await waitFor(() => expect(onConnected).toHaveBeenCalledOnce())
 })
 
-it('says the approval never came once the backend has stopped waiting', async () => {
+it('blames nobody when the answer is lost and no session appears', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   post.mockResolvedValueOnce(APPROVAL).mockRejectedValueOnce(new Error('Network Error'))
   await signIn()
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
   await vi.advanceTimersByTimeAsync(163_000)
-  expect(await screen.findByText('sync.degiro.errors.notApproved')).toBeVisible()
+  expect(await screen.findByText('sync.degiro.errors.approvalUnconfirmed')).toBeVisible()
 })
 
 it('requires a six-digit DEGIRO code and keeps leading zeroes', async () => {

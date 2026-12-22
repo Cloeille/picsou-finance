@@ -2134,6 +2134,7 @@
         "invalidTotpCode": "Código del autenticador no válido o caducado.",
         "sessionExpired": "Sesión caducada. Vuelve a conectarte.",
         "notApproved": "El inicio de sesión no se aprobó en la aplicación de DEGIRO. Vuelve a empezar.",
+        "approvalUnconfirmed": "Picsou no ha recibido la confirmación del inicio de sesión. Vuelve a empezar y apruébalo en la aplicación de DEGIRO.",
         "serverError": "Error del servidor de DEGIRO. Inténtalo de nuevo."
       }
     },

@@ -2564,6 +2564,7 @@
         "invalidTotpCode": "Code d'authentification invalide ou expiré.",
         "sessionExpired": "Session expirée. Veuillez vous reconnecter.",
         "notApproved": "La connexion n'a pas été approuvée dans l'application DEGIRO. Recommencez.",
+        "approvalUnconfirmed": "Picsou n'a pas reçu la confirmation de la connexion. Recommencez, puis approuvez-la dans l'application DEGIRO.",
         "serverError": "Erreur serveur DEGIRO. Veuillez réessayer."
       }
     },
