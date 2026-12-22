@@ -657,6 +657,13 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 crate::connectors::premiere_brique::forget_member(&state, member_id);
                 delete_sidecar(&mut *conn, SidecarBank::PremiereBrique, member_id).await?
             }
+            K::Bienpreter => {
+                // As La Première Brique: a sign-in waiting on the sidecar must not bring the
+                // connection back.
+                crate::ledger::members::lock_or_throw(&mut *conn, member_id).await?;
+                crate::connectors::bienpreter::forget_member(&state, member_id);
+                delete_sidecar(&mut *conn, SidecarBank::Bienpreter, member_id).await?
+            }
             K::Degiro => {
                 let rows = crate::db::query("DELETE FROM degiro_session WHERE member_id = $1")
                     .bind(member_id)
@@ -1421,6 +1428,9 @@ impl SidecarSources for ConnectorSidecars {
             Some(Bank::Natixis) => connectors::natixis::resync_reporting(state, member_id).await,
             Some(Bank::PremiereBrique) => {
                 connectors::premiere_brique::resync_reporting(state, member_id).await
+            }
+            Some(Bank::Bienpreter) => {
+                connectors::bienpreter::resync_reporting(state, member_id).await
             }
             Some(Bank::Sofidy) => connectors::sofidy::resync_reporting(state, member_id).await,
             Some(Bank::TradeRepublic) => {

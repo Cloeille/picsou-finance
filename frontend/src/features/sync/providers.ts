@@ -10,6 +10,7 @@ import {
   cmesApi,
   natixisApi,
   premiereBriqueApi,
+  bienpreterApi,
   corumApi,
   fortuneoApi,
   lbpApi,
@@ -198,6 +199,12 @@ export const sidecarProviders = {
     ...loginFlow(cmesApi),
   },
 
+  bienpreter: {
+    queryKey: syncKeys.bienpreter(),
+    refreshOnSuccess: PORTFOLIO_VIEWS,
+    ...loginFlow(bienpreterApi),
+  },
+
   natixis: {
     queryKey: syncKeys.natixis(),
     refreshOnSuccess: PORTFOLIO_VIEWS,
@@ -332,6 +339,7 @@ export const panelFields = {
   bourseDirect: { otp: [6, 6] },
   cic: { otp: [4, 8] },
   cmes: { otp: [4, 8] },
+  bienpreter: { otp: [4, 10] },
   fortuneo: { otp: [6, 6] },
   natixis: { otp: [4, 12] },
   sofidy: { otp: [6, 6], loginDigits: 6 },

@@ -71,6 +71,7 @@ const SIDECARS: &[(&str, &str, Sessions)] = &[
     ("lbp-auth", BASE_CHROMIUM, Sessions::Table("lbp_session")),
     ("amex-auth", BASE_PYTHON, Sessions::Bank("AMEX")),
     ("bnp-auth", BASE_CAMOUFOX, Sessions::Bank("BNP")),
+    ("bienpreter-auth", BASE_PYTHON, Sessions::Bank("BIENPRETER")),
     ("bricks-auth", BASE_CAMOUFOX, Sessions::Bank("BRICKS")),
     (
         "revolut-auth",

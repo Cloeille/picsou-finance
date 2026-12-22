@@ -58,6 +58,8 @@ import type {
   CmesAuthInitResponse,
   NatixisSessionStatus,
   PremiereBriqueSessionStatus,
+  BienpreterSessionStatus,
+  BienpreterAuthInitResponse,
   NatixisAuthInitResponse,
   CicSessionStatus,
   CicAuthInitResponse,
@@ -544,6 +546,16 @@ export const premiereBriqueApi = {
       .then(r => r.data),
 
   clearSession: () => api.delete('/premiere-brique/session'),
+}
+
+// --- BienPrêter (e-mail + password, then an e-mailed code) ---
+
+export const bienpreterApi = {
+  ...sidecarApi<BienpreterSessionStatus, BienpreterAuthInitResponse>('/bienpreter'),
+
+  // The backend's InitiateRequest names the login field `email`, not `login`.
+  initiateAuth: (email: string, password: string) =>
+    api.post<BienpreterAuthInitResponse>('/bienpreter/auth/initiate', { email, password }).then(r => r.data),
 }
 
 // --- CIC and Crédit Mutuel online banking (livrets the PSD2 connection does not expose) ---

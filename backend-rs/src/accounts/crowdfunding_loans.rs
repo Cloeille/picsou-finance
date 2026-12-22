@@ -12,6 +12,7 @@ use serde::Serialize;
 use crate::AppState;
 use crate::accounts::query::Params;
 use crate::auth::Auth;
+use crate::connectors::bienpreter;
 use crate::connectors::premiere_brique;
 use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
@@ -187,6 +188,7 @@ fn view(line: &InstalmentRecord, loan_late: bool, today: NaiveDate) -> Instalmen
 fn line_ticker(provider: Provider, product: Product, project_key: &str) -> String {
     match provider {
         Provider::PremiereBrique => premiere_brique::line_ticker(product.as_str(), project_key),
+        Provider::Bienpreter => bienpreter::line_ticker(product.as_str(), project_key),
     }
 }
 

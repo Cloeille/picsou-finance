@@ -218,6 +218,7 @@
 | Yomoni assurance-vie | 2026-12-14 | [yomoni.md](./features/yomoni.md) |
 | Bricks.co connector (`bricks-auth` sidecar, Camoufox) | 2026-12-15 | [bricks.md](./features/bricks.md) |
 | La Première Brique connector and sidecar (`premiere-brique-auth`, Camoufox) | 2026-12-15 | [la-premiere-brique.md](./features/la-premiere-brique.md) |
+| BienPrêter connector and sidecar (`bienpreter-auth`, httpx) | 2026-12-22 | [bienpreter.md](./features/bienpreter.md) |
 | Precious metals (gold bullion and coins) | 2026-11-06 | [precious-metals.md](./features/precious-metals.md) |
 | Ownership shares | 2026-08-10 | [account-ownership-shares.md](./features/account-ownership-shares.md) |
 | 2FA (TOTP) and Remember Me | 2026-11-04 | [mfa-and-remember-me.md](./features/mfa-and-remember-me.md) |

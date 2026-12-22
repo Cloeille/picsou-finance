@@ -161,6 +161,7 @@ pub enum ConnectionKind {
     Bnp,
     Bricks,
     PremiereBrique,
+    Bienpreter,
     EnableBanking,
 }
 

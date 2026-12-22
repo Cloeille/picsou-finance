@@ -328,6 +328,7 @@ async fn scheduled_read_budget_is_per_bank_and_excludes_session_renewal() {
             "/portfolio",
             1,
         ),
+        (Bank::Bienpreter, "BIENPRETER_AUTH_URL", "/portfolio", 1),
         (Bank::TradeRepublic, "TR_AUTH_URL", "/session", 1),
     ];
     let sidecar = MockServer::start().await;

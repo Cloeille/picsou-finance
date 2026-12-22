@@ -193,6 +193,10 @@ pub enum SidecarBank {
     /// attempt, the member clicks the six digits on the bank's shuffled keypad, then confirms the
     /// strong authentication (Clé Digitale app or SMS code). No password or code is ever stored.
     Bnp,
+    /// BienPrêter: e-mail and password, then a code sent by e-mail (`mfaType: EMAIL`). The
+    /// session is the API cookie (`api-v2-token`), rewritten on every read; an expired session
+    /// waits for the member and `INVALID_OTP` never ends a stored session.
+    Bienpreter,
     BourseDirect,
     /// There is no `INVALID_OTP`: BoursoBank's only supported second factor is an app push, so no
     /// code is ever submitted.
@@ -238,6 +242,7 @@ impl SidecarBank {
         SidecarBank::Amundi,
         SidecarBank::BanquePopulaire,
         SidecarBank::Bnp,
+        SidecarBank::Bienpreter,
         SidecarBank::BourseDirect,
         SidecarBank::Bourso,
         SidecarBank::Bricks,
@@ -260,6 +265,7 @@ impl SidecarBank {
             Self::Amundi => "amundi",
             Self::BanquePopulaire => "banque-populaire",
             Self::Bnp => "bnp",
+            Self::Bienpreter => "bienpreter",
             Self::BourseDirect => "bourse-direct",
             Self::Bourso => "bourso",
             Self::Bricks => "bricks",
@@ -290,6 +296,7 @@ impl SidecarBank {
             SidecarBank::CaisseEpargne
             | SidecarBank::BanquePopulaire
             | SidecarBank::Bnp
+            | SidecarBank::Bienpreter
             | SidecarBank::Bricks
             | SidecarBank::Lbp
             | SidecarBank::PremiereBrique
@@ -310,7 +317,10 @@ impl SidecarBank {
     pub fn needs_reauth(self, error: SidecarErrorCode) -> bool {
         self.ends_session(error)
             || (error == SidecarErrorCode::InvalidCredentials
-                && matches!(self, Self::Bourso | Self::Lbp | Self::Bnp | Self::Bricks))
+                && matches!(
+                    self,
+                    Self::Bourso | Self::Lbp | Self::Bnp | Self::Bricks | Self::Bienpreter
+                ))
     }
 
     /// The Java constant name.
@@ -320,6 +330,7 @@ impl SidecarBank {
             SidecarBank::Amundi => "AMUNDI",
             SidecarBank::BanquePopulaire => "BANQUE_POPULAIRE",
             SidecarBank::Bnp => "BNP",
+            SidecarBank::Bienpreter => "BIENPRETER",
             SidecarBank::BourseDirect => "BOURSE_DIRECT",
             SidecarBank::Bourso => "BOURSO",
             SidecarBank::Bricks => "BRICKS",
@@ -344,6 +355,7 @@ impl SidecarBank {
             SidecarBank::Amundi => "amundi_",
             SidecarBank::BanquePopulaire => "bp_",
             SidecarBank::Bnp => "bnp_",
+            SidecarBank::Bienpreter => "bienpreter_",
             SidecarBank::BourseDirect => "bd_",
             SidecarBank::Bricks => "bricks_",
             SidecarBank::Bourso => "bourso_",
@@ -367,6 +379,7 @@ impl SidecarBank {
             SidecarBank::Amundi => "Amundi",
             SidecarBank::BanquePopulaire => "Banque Populaire",
             SidecarBank::Bnp => "BNP Paribas",
+            SidecarBank::Bienpreter => "BienPrêter",
             SidecarBank::BourseDirect => "Bourse Direct",
             SidecarBank::Bourso => "BoursoBank",
             SidecarBank::Bricks => "Bricks",
@@ -390,6 +403,7 @@ impl SidecarBank {
             SidecarBank::Amundi => "amundi-auth",
             SidecarBank::BanquePopulaire => "banque-populaire-auth",
             SidecarBank::Bnp => "bnp-auth",
+            SidecarBank::Bienpreter => "bienpreter-auth",
             SidecarBank::BourseDirect => "bourse-direct-auth",
             SidecarBank::Bourso => "bourso-auth",
             SidecarBank::Bricks => "bricks-auth",
@@ -592,6 +606,30 @@ impl SidecarBank {
                     "BNP Paribas is temporarily unavailable",
                 ),
                 (InternalError, "BNP Paribas is temporarily unavailable"),
+            ],
+            SidecarBank::Bienpreter => &[
+                (
+                    InvalidCredentials,
+                    "BienPrêter rejected the e-mail or password",
+                ),
+                (InvalidOtp, "BienPrêter rejected the verification code"),
+                (
+                    AuthAttemptExpired,
+                    "This BienPrêter sign-in attempt expired. Start again.",
+                ),
+                (SessionExpired, "The BienPrêter session expired"),
+                (
+                    InvalidSessionState,
+                    "The stored BienPrêter session is unusable",
+                ),
+                (
+                    PortfolioIncomplete,
+                    "BienPrêter returned loans that do not add up to its portfolio total",
+                ),
+                (UpstreamFormatChanged, "The BienPrêter data format changed"),
+                (InvalidData, "BienPrêter returned invalid portfolio data"),
+                (UpstreamUnavailable, "BienPrêter is temporarily unavailable"),
+                (InternalError, "BienPrêter is temporarily unavailable"),
             ],
             SidecarBank::Bricks => &[
                 (InvalidCredentials, "Bricks rejected the e-mail or password"),

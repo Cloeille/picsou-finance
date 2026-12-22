@@ -63,6 +63,12 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/bricks/sync"),
     ("GET", "/api/bricks/status"),
     ("DELETE", "/api/bricks/session"),
+    // The BienPrêter connector, written after the Java backend.
+    ("POST", "/api/bienpreter/auth/initiate"),
+    ("POST", "/api/bienpreter/auth/complete"),
+    ("POST", "/api/bienpreter/sync"),
+    ("GET", "/api/bienpreter/status"),
+    ("DELETE", "/api/bienpreter/session"),
 ];
 
 /// Spring and axum share the {name} syntax; a regex constraint ({id:\d+}) and the variable name

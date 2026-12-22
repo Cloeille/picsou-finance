@@ -1,0 +1,1 @@
+- **BienPrêter joins the synced connectors.** Link a BienPrêter account with its e-mail, password and e-mailed code to import its crowdfunding loans, repayment schedules and cash wallet, with the same privacy masking as the other connectors.

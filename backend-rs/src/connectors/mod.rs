@@ -4,6 +4,7 @@
 pub mod amex;
 pub mod amundi;
 pub mod banque_populaire;
+pub mod bienpreter;
 pub mod bnp;
 pub mod bourse_direct;
 pub mod bourso;
@@ -41,6 +42,7 @@ pub fn register(routes: &mut Routes) {
     amex::register(routes);
     amundi::register(routes);
     banque_populaire::register(routes);
+    bienpreter::register(routes);
     bnp::register(routes);
     bourse_direct::register(routes);
     bourso::register(routes);
@@ -176,6 +178,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     premiere_brique::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("premiere_brique", e))?;
+    bienpreter::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("bienpreter", e))?;
     Ok(())
 }
 

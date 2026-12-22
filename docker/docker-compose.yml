@@ -136,7 +136,7 @@ services:
   # `--build` builds them before the sidecars (Compose v2.33+).
   sidecar-python:
     image: ghcr.io/cloeille/picsou-finance/sidecar-python:latest
-    profiles: ["amex", "bourso", "cic", "cmes", "credit-agricole", "degiro", "natixis", "sofidy", "all-connectors"]
+    profiles: ["amex", "bienpreter", "bourso", "cic", "cmes", "credit-agricole", "degiro", "natixis", "sofidy", "all-connectors"]
     build:
       context: ../services/base
       target: python
@@ -427,6 +427,23 @@ services:
     restart: unless-stopped
     init: true
     mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
+
+  bienpreter-auth:
+    image: ghcr.io/cloeille/picsou-finance/bienpreter-auth:latest
+    profiles: ["bienpreter", "all-connectors"]
+    build:
+      context: ../services/bienpreter-auth
+      dockerfile: Dockerfile
+      args:
+        SIDECAR_BASE: sidecar-python
+      additional_contexts:
+        sidecar-python: service:sidecar-python
+    restart: unless-stopped
+    mem_limit: 256m
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:

@@ -231,6 +231,7 @@ string_enum!(
     /// The platform a crowdfunding loan comes from (`crowdfunding_loan.provider`, no CHECK).
     LoanProvider {
         PremiereBrique = "PREMIERE_BRIQUE",
+        Bienpreter = "BIENPRETER",
     }
 );
 

@@ -1360,6 +1360,7 @@
       "corum": "CORUM-SCPI und CORUM-Life-Lebensversicherung: Anteile, Bewertung und Umsätze",
       "sofidy": "Sofidy-SCPI-Anteile zum Rücknahmepreis",
       "premiereBrique": "Immobilien-Crowdlending bei La Première Brique: Darlehen, Projekte in der Finanzierung und Geldbörse",
+      "bienpreter": "Immobilien-Crowdlending bei BienPrêter: Darlehen, Projekte in der Finanzierung und Geldbörse",
       "louve": "Über Louve Invest gekaufte SCPI-Anteile, nur lesend, zum Rücknahmepreis",
       "yomoni": "Suravenir-Lebensversicherung mit Vermögensverwaltung und Fondspositionen",
       "property": "Haus, Wohnung, Grundstück…",
@@ -2502,6 +2503,39 @@
         "formatChanged": "Das Format der Website von La Première Brique hat sich geändert. Ihre vorhandenen Daten wurden behalten.",
         "invalidData": "La Première Brique hat inkonsistente Daten geliefert. Ihre vorhandenen Daten wurden behalten.",
         "serverError": "La Première Brique ist nicht erreichbar. Bitte erneut versuchen."
+      }
+    },
+    "bienpreter": {
+      "title": "BienPrêter",
+      "login": "E-Mail-Adresse",
+      "password": "Passwort",
+      "otpCode": "Bestätigungscode",
+      "otpPrompt": "Geben Sie den per E-Mail von BienPrêter gesendeten Code ein.",
+      "appValidationPrompt": "BienPrêter verlangt keine Bestätigung in der App.",
+      "appValidationHint": "Diese Seite aktualisiert sich von selbst.",
+      "connect": "Anmelden",
+      "connecting": "Anmeldung läuft…",
+      "validate": "Bestätigen",
+      "validating": "Wird geprüft…",
+      "sync": "Synchronisieren",
+      "queued": "Synchronisierung in Warteschlange…",
+      "syncing": "Synchronisierung läuft…",
+      "syncSuccess": "BienPrêter-Synchronisierung abgeschlossen.",
+      "clearSession": "Trennen",
+      "noSession": "Keine aktive Sitzung",
+      "sessionActive": "Sitzung aktiv",
+      "scope": "Synchronisiert Ihre BienPrêter-Darlehen (ausstehendes Kapital, eine Position pro Projekt in einem Konto), Ihre Zeichnungen noch laufender Projekte und Ihren Geldbörsen-Saldo.",
+      "errors": {
+        "tooManyAttempts": "Zu viele Versuche. Bitte warten Sie.",
+        "invalidCredentials": "Falsche BienPrêter-E-Mail-Adresse oder falsches Passwort.",
+        "invalidCode": "Falscher oder abgelaufener Bestätigungscode.",
+        "authAttemptExpired": "Der Anmeldeversuch ist abgelaufen. Beginnen Sie erneut.",
+        "sessionExpired": "Die BienPrêter-Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.",
+        "invalidSessionState": "Die gespeicherte BienPrêter-Sitzung ist unbrauchbar. Bitte melden Sie sich erneut an.",
+        "portfolioIncomplete": "Die zurückgegebenen BienPrêter-Darlehen sind unvollständig. Ihre vorhandenen Daten wurden behalten.",
+        "formatChanged": "Das Format der BienPrêter-Website hat sich geändert. Ihre vorhandenen Daten wurden behalten.",
+        "invalidData": "BienPrêter hat widersprüchliche Daten geliefert. Ihre vorhandenen Daten wurden behalten.",
+        "serverError": "BienPrêter ist nicht erreichbar. Bitte erneut versuchen."
       }
     },
     "louve": {

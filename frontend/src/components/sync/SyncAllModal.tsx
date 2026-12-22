@@ -152,6 +152,7 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
   corum: Buildings,
   sofidy: Buildings,
   'premiere-brique': Buildings,
+  bienpreter: Buildings,
   louve: Buildings,
   'caisse-epargne': Bank,
   'banque-populaire': Bank,
@@ -369,6 +370,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     useSidecarRow('corum', 'CORUM', 'CORUM', a => a.scpi?.corumFundCode != null),
     useSidecarRow('sofidy', 'Sofidy', 'Sofidy', a => a.scpi?.sofidyFundCode != null),
     useSidecarRow('premiereBrique', 'La Première Brique'),
+    useSidecarRow('bienpreter', 'BienPrêter'),
     {
       type: 'louve' as const, name: 'Louve Invest', provider: 'Louve Invest',
       ownsAccount: (a: Account) => a.scpi?.louveFundCode != null,

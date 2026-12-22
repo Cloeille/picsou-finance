@@ -69,6 +69,8 @@ pub mod policies {
         BNP_WEBVIEW = "bnpWebviewBuckets": [10 / 15];
         BRICKS_AUTH = "bricksAuthBuckets": [5 / 15];
         BRICKS_COMPLETE = "bricksCompleteBuckets": [10 / 15];
+        BIENPRETER_AUTH = "bienpreterAuthBuckets": [5 / 15];
+        BIENPRETER_COMPLETE = "bienpreterCompleteBuckets": [10 / 15];
         BANQUE_POPULAIRE_AUTH = "banquePopulaireAuthBuckets": [3 / 15];
         BANQUE_POPULAIRE_KEYPAD = "banquePopulaireKeypadBuckets": [5 / 15];
         REVOLUT_AUTH = "revolutAuthBuckets": [5 / 15];
