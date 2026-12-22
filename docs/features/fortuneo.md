@@ -194,12 +194,32 @@ Operation labels map to Picsou transaction types as follows:
 | Cash sale | `SELL` |
 | Coupon or dividend payment | `DIVIDEND` |
 | Financial-transaction tax or custody fee | `FEE` |
-| Cash deposit or withdrawal | `DEPOSIT` or `WITHDRAWAL` from the amount sign |
 | Dividend entitlement | ignored; the cash leg is imported |
 
 Cancellation rows retain the type of the operation they reverse and carry the
-provider's signed amount. Unsupported labels are preserved as `OTHER`; the
+provider's signed amount. Any other label is imported without a type; the
 connector does not invent accounting meaning.
+
+Operations that only move money or shares inside a PEA or CTO are stored
+**budget-neutral** (see [Budget](./budget.md)): they stay in the account's ledger
+but leave the budget and its list to categorise. The type decides
+(`writer::is_internal`):
+
+| Row of a PEA or CTO | In the budget |
+|---|---|
+| `BUY`, `SELL`, `FEE` (financial-transaction tax, custody fee) | no |
+| Untyped, and it names an instrument, moves a quantity or has a zero amount (corporate action, exchange, compensation) | no |
+| `DIVIDEND` (its cancellation too, so the pair nets to zero), `INTEREST` | yes, as income |
+| `DEPOSIT`, `WITHDRAWAL`, untyped cash naming no instrument (the history page has shown none so far) | yes: transfer pairing skips neutral rows, and must be able to match it with the current account |
+
+Dividends must not be neutral: the dividend views read the type and would keep them,
+but the dividend classifier, which files them under capital income, skips neutral
+rows. Current and savings accounts never have a neutral row.
+
+Rows imported before this rule are corrected by the next sync that returns them with
+stable ids; no migration is needed. That correction leaves a row filed by hand as it is and
+never clears a flag the rule itself did not set. Manual rows are never read. In the
+id-less 90-day fallback, the rows of the window are replaced, so they get the rule afresh.
 
 The page's instrument referential maps normalized labels to ISINs. Matching is
 exact after accent, case and whitespace normalization. Unknown labels remain
