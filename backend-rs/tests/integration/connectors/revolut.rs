@@ -1027,7 +1027,7 @@ async fn the_pockets_of_a_wallet_the_member_keeps_by_hand_count_on_their_own() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, _) = admin(&app).await;
-    let import = async |pockets: &[&str]| {
+    let import = async |pockets: &[&str], with_wallet: bool| {
         let mut answer = vec![json!({
             "externalId": "wallet-1", "name": "Revolut EUR", "type": "CHECKING", "iban": IBAN,
             "balance": n("100.00"), "currency": "EUR", "transactions": []
@@ -1038,7 +1038,12 @@ async fn the_pockets_of_a_wallet_the_member_keeps_by_hand_count_on_their_own() {
                 "currency": "EUR", "parentExternalId": "wallet-1", "transactions": []
             })
         }));
-        let ids: Vec<_> = answer.iter().map(|a| a["externalId"].clone()).collect();
+        // The wallet comes first.
+        let ids: Vec<_> = answer
+            .iter()
+            .skip(usize::from(!with_wallet))
+            .map(|a| a["externalId"].clone())
+            .collect();
         mount_sync(&sidecar, Value::Array(answer)).await;
         discover(
             &app,
@@ -1060,11 +1065,14 @@ async fn the_pockets_of_a_wallet_the_member_keeps_by_hand_count_on_their_own() {
         )
         .await
     };
-    import(&["pocket-1"]).await;
+    import(&["pocket-1"], true).await;
     assert_eq!(nested().await, 1);
     keep_by_hand(&app, &client, "wallet-1").await;
 
-    import(&["pocket-1", "pocket-2"]).await;
+    // Left unticked, as an account now kept by hand may be.
+    import(&["pocket-1"], false).await;
+    assert_eq!(nested().await, 0);
+    import(&["pocket-1", "pocket-2"], true).await;
 
     assert_eq!(nested().await, 0);
     assert_eq!(

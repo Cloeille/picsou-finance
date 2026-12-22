@@ -550,6 +550,7 @@ async fn persist_selected(
     categorization: &CategorizationContext,
 ) -> AppResult<usize> {
     let transfer_legs = verified_transfer_legs(discovered);
+    detach_pockets_of_kept_wallets(&mut *conn, member_id, state.clock.now()).await?;
     chosen.sort_by_key(|d| d.parent_external_id.is_some());
     let mut account_ids: HashMap<Option<&str>, i64> = HashMap::new();
     let mut updated = 0;
@@ -660,21 +661,25 @@ fn apply_existing_update(
 }
 
 /// Totals leave a pocket out because its wallet carries the sum. A wallet the member keeps by hand no
-/// longer does: its pockets count on their own.
-async fn detach_pockets(
+/// longer does: its pockets count on their own, whether or not this import selected the wallet.
+async fn detach_pockets_of_kept_wallets(
     conn: &mut DbHandle<'_>,
-    wallet_id: i64,
+    member_id: i64,
     now: DateTime<Utc>,
 ) -> sqlx::Result<()> {
-    crate::db::query(
-        "UPDATE account SET parent_account_id = NULL, updated_at = $3 \
-         WHERE parent_account_id = $1 AND provider = $2",
-    )
-    .bind(wallet_id)
-    .bind(PROVIDER)
-    .bind(now)
-    .execute(&mut *conn)
-    .await?;
+    for wallet in accounts::find_all_by_member(&mut *conn, member_id).await? {
+        if wallet.is_kept_by_hand() {
+            crate::db::query(
+                "UPDATE account SET parent_account_id = NULL, updated_at = $3 \
+                 WHERE parent_account_id = $1 AND provider = $2",
+            )
+            .bind(wallet.id)
+            .bind(PROVIDER)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
     Ok(())
 }
 
@@ -693,10 +698,7 @@ async fn upsert_account(
     let now = state.clock.now();
     let existing = find_active_account(&mut *conn, data, member_id).await?;
     let account = match existing {
-        Some(account) if accounts::kept_by_hand(&account, PROVIDER) => {
-            detach_pockets(&mut *conn, account.id, now).await?;
-            return Ok(None);
-        }
+        Some(account) if accounts::kept_by_hand(&account, PROVIDER) => return Ok(None),
         Some(mut account) => {
             apply_existing_update(&mut account, data, &currency, parent_account_id, now);
             accounts::update(&mut *conn, &account, now).await?
