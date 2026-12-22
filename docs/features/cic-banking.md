@@ -190,7 +190,8 @@ including rejection during an explicit reconnect. That reconnect clears credenti
 transaction only if they still match the rejected value and the connection has not been removed
 since it started. A newer login's credentials survive an older rejection. The member must enter
 new credentials after rejection. `SESSION_EXPIRED` also makes the session inactive but keeps the
-credentials for reconnect. Other sync failures leave the session active for retry.
+credentials for reconnect, and so does an `ACTION_REQUIRED` answered to the stored password (see
+below). Other sync failures leave the session active for retry.
 
 **Refused logins** (shared with Crédit Mutuel Épargne Salariale, in `euro_info.rs` and the
 Python `euro_information` client alike). Every error banner of the refused page (`blocmsg err` or
