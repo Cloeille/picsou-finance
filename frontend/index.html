@@ -7,8 +7,11 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="apple-mobile-web-app-title" content="Picsou" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a" />
+    <!-- The app's surface, light then dark, so the window's bars blend into the page: pwa-manifest.test.ts
+         checks both and the manifest against src/astryx/theme.ts. theme-init.js and lib/theme.ts then
+         leave on the one of the theme in use, which Settings can set against the system's. -->
+    <meta name="theme-color" data-scheme="light" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" data-scheme="dark" media="(prefers-color-scheme: dark)" content="#1c1c1c" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Picsou</title>
     <script src="/theme-init.js"></script>

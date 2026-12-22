@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { readFileSync } from 'node:fs'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyTheme } from './theme'
 
 // Read from disk: Vite rewrites new URL(…, import.meta.url) to a public/ file into a served path.
@@ -10,8 +10,19 @@ function prefersDark(dark: boolean) {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: dark && query.includes('dark'), media: query }))
 }
 
+// What precedes theme-init.js in the real page: all it can find when it runs.
+const headBeforeInit = readFileSync(`${process.cwd()}/index.html`, 'utf8').split('<head>')[1].split('<script src="/theme-init.js">')[0]
+const themeColors = [...new DOMParser().parseFromString(headBeforeInit, 'text/html').querySelectorAll('meta[name="theme-color"]')]
+  .map((meta) => meta.outerHTML)
+  .join('')
+
+beforeEach(() => {
+  document.head.innerHTML = themeColors
+})
+
 afterEach(() => {
   const html = document.documentElement
+  document.head.innerHTML = ''
   html.classList.remove('dark')
   html.removeAttribute('data-theme')
   localStorage.clear()
@@ -39,5 +50,10 @@ describe.each([
     const html = document.documentElement
     expect(html.dataset.theme).toBe(mode)
     expect(html.classList.contains('dark')).toBe(mode === 'dark')
+    // The bars of the browser window follow the theme in use, not the OS.
+    const bars = [...document.querySelectorAll('meta[name="theme-color"]')]
+      .filter((meta) => meta.getAttribute('media') === 'all')
+      .map((meta) => meta.getAttribute('data-scheme'))
+    expect(bars).toEqual([mode])
   })
 })
