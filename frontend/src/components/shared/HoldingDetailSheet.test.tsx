@@ -316,6 +316,13 @@ describe('HoldingDetailSheet', () => {
     expect(screen.getByText('holdings.kind')).toBeInTheDocument()
   })
 
+  it('asks the insight for the line shown and names the instrument it borrowed the kind from', async () => {
+    securityInsight.mockResolvedValue({ ticker: 'MULYF', assetType: 'STOCK', composition: null, followed: 'FR0000120073' })
+    renderSheet(makeLine())
+    expect(await screen.findByText('holdings.kindFollowed:FR0000120073')).toBeInTheDocument()
+    expect(securityInsight).toHaveBeenCalledWith('MULYF', expect.anything(), { accountId: 1, ticker: 'MULYF' })
+  })
+
   it('keeps the price alias and the classification behind "Advanced", the alias only on PEA and securities lines', async () => {
     const pea = renderSheet(makeLine())
     const advanced = await screen.findByRole('button', { name: 'holdings.advanced' })

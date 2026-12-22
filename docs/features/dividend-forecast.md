@@ -1,6 +1,6 @@
 # Feature: Dividend forecast
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-21
 
 ## Context
 
@@ -41,6 +41,14 @@ events, and a Nasdaq failure never discards the Yahoo history. A stored future d
 stays unless Nasdaq actually returned that ex-date. When both sources have that future ex-date
 and a rate exists, the Nasdaq amount replaces the Yahoo one.
 
+The pass also walks the instruments [price aliases](./price-alias.md) follow (#1034). Yahoo
+charts symbols, not ISINs: an ISIN an alias follows is asked under the symbol OpenFIGI resolves
+it to (verified against Yahoo, `resolve_uncached`, outside the process cache), and its history is
+kept under the ISIN. An ISIN no symbol quotes, or whose resolved symbol Yahoo does not chart, is
+recorded `FAILED` (its stored events are kept) and retried after 3 days; a Yahoo cooldown before
+or during the resolution stops the pass and records nothing. A line held under its own ISIN is
+still asked under the ISIN, as before.
+
 ### Forecast (on the fly, read-only)
 
 - **Source status**: the forecast reads every source that has stored events, whatever its status.
@@ -60,6 +68,10 @@ and a rate exists, the Nasdaq amount replaces the Yahoo one.
   over the last 24 months (same account first, paired with an ex-date at most 60 days earlier).
   A negative lag, or one longer than 60 days, is ignored. Otherwise `null`: no default lag is
   ever invented.
+- **Price alias**: a line with no stored event of its own that follows another instrument's
+  price is forecast with that instrument's events, one hop, one to one: its dividend per share
+  times the line's quantity, under the line's own ticker and id. The aliases are the account
+  owner's, as for the valuation. A line's own history always wins.
 - **SCPI**: one payment on the 25th of the month after each period, none for a period ending
   before the jouissance date.
 - **Amounts** are gross, in EUR at the FX rate of the refresh, weighted by the member's
@@ -175,6 +187,10 @@ notifier (iOS, 2.0) can use to tell "already sent" from "new".
   user agent, `Origin` and `Referer`). Those headers are a product decision and are set once
   per request, not also as client defaults.
 - Amounts are gross; withholding tax and PFU are not applied.
+- A line forecast through its price alias gets the followed share's dividend one to one. The
+  +10 % loyalty bonus ("prime de fidélité") registered shares earn is not modelled, so such a
+  line is forecast about 10 % low. `/received` still matches its credits against the line's own
+  events only.
 - The expected amount uses today's quantity, not the quantity held at the ex-date.
 - A dividend with no label evidence stays unclassified, even when its amount fits.
 - Only Trade Republic trade legs are excluded by type (`TRADING`). Another broker's sale credit,

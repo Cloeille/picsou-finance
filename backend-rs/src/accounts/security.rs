@@ -120,6 +120,9 @@ pub struct SecurityInsightResponse {
     pub ticker: Option<String>,
     pub asset_type: String,
     pub composition: Option<EtfComposition>,
+    /// The instrument whose price the line follows (#1034), when this insight is that
+    /// instrument's because the line's own says nothing. Never cached.
+    pub followed: Option<String>,
     /// The sector key the ISIN's listing carried when it gave `asset_type`. The profile refresh
     /// reads it here instead of asking the quote source again. Not part of the API.
     #[serde(skip)]
@@ -149,6 +152,7 @@ pub async fn get_insight<'e>(
             ticker: Some(ticker.to_owned()),
             asset_type: "UNKNOWN".to_owned(),
             composition: None,
+            followed: None,
             listing_sector: None,
         });
     }
@@ -201,6 +205,7 @@ pub async fn get_insight<'e>(
         ticker: Some(upper),
         asset_type: asset_type.to_owned(),
         composition,
+        followed: None,
         listing_sector,
     };
     // Never cache an UNKNOWN result with no composition while the type provider is rate-limited;
@@ -519,37 +524,75 @@ fn add_or_merge_slice(slices: &mut Vec<WeightedSlice>, label: &str, percent: Dec
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InsightQuery {
     name: Option<String>,
+    /// The account of the line shown and its ticker: the owner's price alias of that line
+    /// (#1034) stands in when the line's own insight says nothing.
+    account_id: Option<i64>,
+    line: Option<String>,
+}
+
+/// The ISIN the profiles recorded for a ticker.
+async fn stored_isin(conn: &mut db::DbHandle<'_>, ticker: &str) -> sqlx::Result<Option<String>> {
+    if java_is_blank(ticker) {
+        return Ok(None);
+    }
+    db::query_scalar(
+        "SELECT isin FROM security_profile WHERE upper(ticker) = $1 AND isin IS NOT NULL",
+    )
+    .bind(ticker.to_uppercase())
+    .fetch_optional(conn)
+    .await
 }
 
 async fn insight(
     State(state): State<AppState>,
-    _auth: Auth,
+    auth: Auth,
     Path(ticker): Path<String>,
     Query(query): Query<InsightQuery>,
 ) -> AppResult<axum::Json<SecurityInsightResponse>> {
-    let stored_isin: Option<String> = if java_is_blank(&ticker) {
-        None
-    } else {
-        db::query_scalar(
-            "SELECT isin FROM security_profile WHERE upper(ticker) = $1 AND isin IS NOT NULL",
-        )
-        .bind(ticker.to_uppercase())
-        .fetch_optional(&state.db)
-        .await?
+    let mut conn = state.db.pool_handle();
+    // Checked before any lookup, so a line the caller cannot read is a 404 whatever it says.
+    let followed = crate::accounts::price_alias::followed_for_chart(
+        &mut conn,
+        auth.member_id,
+        &ticker,
+        query.account_id,
+        query.line.as_deref(),
+    )
+    .await?;
+    let isin = stored_isin(&mut conn, &ticker).await?;
+    let own = get_insight(
+        &state.db,
+        &state.accounts.analysis,
+        &ticker,
+        query.name.as_deref(),
+        isin.as_deref(),
+        state.clock.now(),
+    )
+    .await?;
+    let Some(alias) = followed.filter(|_| own.asset_type == "UNKNOWN" && own.composition.is_none())
+    else {
+        return Ok(axum::Json(own));
     };
-    Ok(axum::Json(
-        get_insight(
-            &state.db,
-            &state.accounts.analysis,
-            &ticker,
-            query.name.as_deref(),
-            stored_isin.as_deref(),
-            state.clock.now(),
-        )
-        .await?,
-    ))
+    // One hop: the followed instrument's own insight, under its own key.
+    let target_isin = stored_isin(&mut conn, &alias.target).await?;
+    let mut borrowed = get_insight(
+        &state.db,
+        &state.accounts.analysis,
+        &alias.target,
+        None,
+        target_isin.as_deref(),
+        state.clock.now(),
+    )
+    .await?;
+    if borrowed.asset_type == "UNKNOWN" && borrowed.composition.is_none() {
+        return Ok(axum::Json(own));
+    }
+    borrowed.ticker = own.ticker;
+    borrowed.followed = Some(alias.target);
+    Ok(axum::Json(borrowed))
 }
 
 #[cfg(test)]

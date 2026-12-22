@@ -1,6 +1,6 @@
 # Feature: Price alias (a line follows another instrument's price)
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-21
 
 ## Context
 
@@ -77,6 +77,25 @@ sync day.
   provider skips that request. A daily quote under either key keeps the markets-closed
   view when the ticker has no hourly prices. An unpriced ticker can cost one more
   provider request to fetch the target's hourly prices.
+- **Classification.** Axis by axis, a sector or a country the line's own profile does not give
+  is taken from the followed instrument's profile when a provider placed that one there: key and
+  look-through in the [diversification](./portfolio-diversification.md), and the inferred values
+  of the classification editor, which names the instrument on the axis it gave
+  (`inferredSectorFrom`, `inferredCountryFrom`; for a co-owner, only on a line the account holds). It stays automatic:
+  nothing is written to `holding_classification`, and a manual classification wins. The wealth
+  pyramid reads no profile, so the line's tier is unchanged. The weekly and on-demand profile
+  refreshes include every alias target.
+- **Security insight.** The position panel's "Kind" and composition: a line whose own insight
+  is `UNKNOWN` without a composition shows the followed instrument's, named after the kind
+  ([security insight](./security-insight.md)).
+- **Dividends.** A line without a dividend history of its own is forecast with the followed
+  instrument's dividend per share times its quantity, one to one; the weekly history pass
+  includes every alias target, an ISIN asked under its symbol
+  ([dividend forecast](./dividend-forecast.md)). The +10 % loyalty bonus is not modelled.
+- **Logo.** A line without a stored mark shows the followed instrument's
+  ([holding logos](./holding-logos.md)), one hop, its own mark winning. The logo pass includes
+  the priced alias targets; an ISIN target is resolved to the symbol that quotes it (OpenFIGI,
+  then Yahoo) and its mark stored under the ISIN.
 - **UI.** On the holding detail panel of a PEA or securities line, behind its folded "Advanced"
   section (few lines need it), a "Follows the price of" field (Astryx `TextInput`, ISIN or ticker,
   one-to-one hint), in the four locales; read-only for a co-owner (`editable: false`), locked while
@@ -85,6 +104,16 @@ sync day.
   in memory.
 
 ## Out of scope
+
+- **Which accounts borrow.** The diversification and the classification editor read aliases on
+  equity-tier accounts only (the breakdown covers no other). The dividend forecast reads them on
+  the investment and employee-savings accounts it forecasts. The logo, the kind and the chart
+  follow the alias wherever the line is, like the price itself.
+- **Aliases of lines sold since.** An alias outlives its line on purpose (resyncs replace the
+  holdings), so its target stays in the profile, logo and dividend passes until it is removed.
+- **Delay after saving.** Saving an alias fetches the target's prices at once. Its profile,
+  logo and dividend history come with the next passes (logos hourly, profiles and dividends
+  weekly); the analysis page's manual profile refresh brings the profile sooner.
 
 - **Live valuation**: unchanged; so is the unit price above the chart and the positions table,
   which come from the line's value (for a synced line, the bank's). A synced line keeps the bank's own value (#690); a line with no
@@ -112,6 +141,13 @@ sync day.
   own by `line`, a line the account does not hold none; a co-owner charts the owner's alias only for a line the account holds,
   a stranger gets a 404, a malformed `accountId` a 400; the hourly series of a line without one
   is the target's.
+- `tests/integration/accounts/price_alias_profile.rs`: classification and logo through the
+  alias (see the diversification note); `tests/integration/market/instrument_logos.rs`: alias
+  targets among the logo candidates, an ISIN target's mark stored under the ISIN.
+- `HoldingClassificationModal.test.tsx`: the hints name the followed instrument.
+- `tests/integration/wealth/dividends.rs`: a line without a history forecast with the followed
+  dividend, its own history winning; the history pass covers alias targets and asks Yahoo for an
+  ISIN's symbol.
 - `frontend/src/features/accounts/api.test.ts` (the chart requests name the line),
   `frontend/src/components/shared/HoldingPriceAliasField.test.tsx`, `HoldingDetailSheet.test.tsx`
   (the panel sends its account, names the followed instrument under the curve in both modes,

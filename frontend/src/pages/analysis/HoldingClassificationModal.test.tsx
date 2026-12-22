@@ -121,6 +121,29 @@ describe('HoldingClassificationModal', () => {
     )
   })
 
+  it('names the followed instrument on the axis it gave, and keeps the field automatic', async () => {
+    // The sector comes from the instrument whose price the line follows, the country from the
+    // line itself: still Picsou's decision, so nothing is pre-selected and an untouched field
+    // sends no override.
+    const followed = { ...view, inferredSectorFrom: 'FR0000120073', inferredCountryFrom: null }
+    holdingClassification.mockResolvedValue(followed)
+    classifyHolding.mockResolvedValue(followed)
+
+    renderModal(vi.fn())
+
+    expect(await screen.findAllByText('analysis.classification.inferredFrom')).toHaveLength(1)
+    expect(screen.getAllByText('analysis.classification.inferred')).toHaveLength(1)
+    await chooseHealthcare()
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() =>
+      expect(classifyHolding).toHaveBeenCalledWith(3, 'AAPL', {
+        sectorKey: 'healthcare',
+        countryKey: null,
+        wealthTier: null,
+      }),
+    )
+  })
+
   it('shows a retryable error state when loading fails and displays save errors', async () => {
     holdingClassification.mockRejectedValueOnce(new Error('Network down'))
     renderModal(vi.fn())
