@@ -732,7 +732,7 @@ class FlowTest(unittest.TestCase):
         for refusal, expected in [
             ("<p><b>Mot de passe</b> est faux</p>", "INVALID_CREDENTIALS"),
             ("<p>Votre <b>mot de passe</b> est faux</p>", "INVALID_CREDENTIALS"),
-            ('<p><a href="/reset">Mot de passe</a> est faux</p>', "INVALID_CREDENTIALS"),
+            ("<p><code>Mot de passe</code> est faux</p>", "INVALID_CREDENTIALS"),
             ("<p><b>Mot de passe</b> à changer</p>", "ACTION_REQUIRED"),
         ]:
             with self.subTest(refusal=refusal):
@@ -744,13 +744,11 @@ class FlowTest(unittest.TestCase):
                 self.assertEqual((response.status_code, response.json()["detail"]), (401, expected))
 
     def test_a_menu_that_only_reads_as_a_refusal_end_to_end_does_not_forget_the_password(self):
-        for menu in [
-            "<ul><li>Problème d'accès</li><li>Bloqué à l'étranger ?</li></ul>",
-            "<div><span>Problème d'accès</span> <span>Bloqué à l'étranger ?</span></div>",
-        ]:
-            with self.subTest(menu=menu):
+        menu = "<a>Problème d'accès</a> <a>Bloqué à l'étranger ?</a>"
+        for refused in [menu, menu + " <a>Retour</a>"]:
+            with self.subTest(refused=refused):
                 self.bank.login_notice = menu
-                self.bank.refused_login = httpx.Response(200, text=login_page_with(menu))
+                self.bank.refused_login = httpx.Response(200, text=login_page_with(refused))
 
                 response = self.initiate(password="wrong")
 

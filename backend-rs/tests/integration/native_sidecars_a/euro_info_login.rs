@@ -252,7 +252,7 @@ async fn a_refusal_split_by_a_tag_is_read_whole_even_if_the_login_page_shows_a_p
             "INVALID_CREDENTIALS",
         ),
         (
-            r#"<p><a href="/reset">Mot de passe</a> est faux</p>"#,
+            "<p><code>Mot de passe</code> est faux</p>",
             "INVALID_CREDENTIALS",
         ),
         ("<p><b>Mot de passe</b> à changer</p>", "ACTION_REQUIRED"),
@@ -269,15 +269,14 @@ async fn a_refusal_split_by_a_tag_is_read_whole_even_if_the_login_page_shows_a_p
 
 #[tokio::test]
 async fn a_menu_that_only_reads_as_a_refusal_end_to_end_does_not_forget_the_password() {
-    for menu in [
-        "<ul><li>Problème d'accès</li><li>Bloqué à l'étranger ?</li></ul>",
-        "<div><span>Problème d'accès</span> <span>Bloqué à l'étranger ?</span></div>",
-    ] {
-        let (status, detail) = cic_login_as("12345678", menu, page(login_page(menu))).await;
+    let menu = "<a>Problème d'accès</a> <a>Bloqué à l'étranger ?</a>";
+    for refused in [menu.to_owned(), format!("{menu} <a>Retour</a>")] {
+        let answer = page(login_page(&refused));
+        let (status, detail) = cic_login_as("12345678", menu, answer).await;
         assert_eq!(
             (status, detail.as_str()),
             (StatusCode::UNAUTHORIZED, "ACTION_REQUIRED"),
-            "{menu}"
+            "{refused}"
         );
     }
 }

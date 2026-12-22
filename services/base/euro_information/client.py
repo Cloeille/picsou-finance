@@ -417,41 +417,21 @@ _HIDDEN_RE = re.compile(
 )
 
 
-# The tags that format words within a sentence: the text on both sides reads as one.
-_INLINE_TAG_RE = re.compile(
-    r"</?(?:a|abbr|b|big|br|em|font|i|label|mark|small|span|strong|sub|sup|u)[\s/>]", re.IGNORECASE
-)
-
-
 def _text_segments(page: str) -> list[str]:
     """The visible text segments of a page, in order: script and style bodies
     and comments left out."""
-    return [segment for line in _text_lines(page) for segment in line]
-
-
-def _text_lines(page: str) -> list[list[str]]:
-    """The visible text segments of a page, those that only formatting tags
-    separate together."""
     visible = _HIDDEN_RE.sub(" ", page)
-    # Past the last ">" no tag can close: that text is kept apart from the
-    # scan, so a "<" there is not searched to the end of the page again and
+    # Past the last ">" no tag can close: that text is split apart from the
+    # rest, so a "<" there is not scanned to the end of the page again and
     # again.
     end = visible.rfind(">") + 1
-    pieces = _split_tags(visible, end)
-    pieces[-1] += visible[end:]
-    lines: list[list[str]] = [[]]
-    for index, piece in enumerate(pieces):
-        if index % 2:
-            if not _INLINE_TAG_RE.match(piece):
-                lines.append([])
-        elif segment := " ".join(html.unescape(piece).split()):
-            lines[-1].append(segment)
-    return lines
+    pieces = [*_split_tags(visible, end), visible[end:]]
+    segments = (" ".join(html.unescape(segment).split()) for segment in pieces)
+    return [segment for segment in segments if segment]
 
 
 def _split_tags(text: str, end: int) -> list[str]:
-    """text[:end], text[end - 1] being ">", split around its tags: a text, a
-    tag, a text and so on, a text last."""
+    """text[:end], text[end - 1] being ">", split around its tags."""
     # Scanned by hand, as a regex for it backtracks exponentially. It splits
     # like the Rust TAG_RE, <[^>"'=]*(?:(?:=\s*"[^"]*"|=\s*'[^']*'|=|["'])[^>"'=]*)*>:
     # a ">" in a quoted attribute value does not close the tag; a quote opens a
@@ -469,7 +449,7 @@ def _split_tags(text: str, end: int) -> list[str]:
                 if text[quote] in "\"'" and (close := text.find(text[quote], quote + 1, end - 1)) >= 0:
                     at = close
             at += 1
-        pieces += [text[start:lt], text[lt : at + 1]]
+        pieces.append(text[start:lt])
         start = at + 1
     return [*pieces, text[start:end]]
 
@@ -478,28 +458,25 @@ def _new_text(login_page: str, refused: str) -> list[str]:
     """The text a refused login page shows that the login page did not: where
     the bank says why when it gives no error banner. Text naming a wrong
     password or a locked access counts even if the login page carried it,
-    hidden until the refusal, and so does each piece of it when tags split it,
-    unless the login page carried the same line whole: a menu that reads
-    "Accès" then "Bloqué ?" stands there at every login."""
-    shown = _text_lines(login_page)
-    known = {segment for line in shown for segment in line}
+    hidden until the refusal, and so does each piece of it when tags split it."""
+    known = set(_text_segments(login_page))
+    segments = _text_segments(refused)
+    split = _split_refusals(segments, known)
     seen: set[str] = set()
     new: list[str] = []
-    for line in _text_lines(refused):
-        split = set() if line in shown else _split_refusals(line)
-        for index, segment in enumerate(line):
-            if index in split or ((segment not in known or _names_a_refusal(segment)) and segment not in seen):
-                seen.add(segment)
-                new.append(segment)
+    for index, segment in enumerate(segments):
+        if index in split or ((segment not in known or _names_a_refusal(segment)) and segment not in seen):
+            seen.add(segment)
+            new.append(segment)
     return new
 
 
-def _split_refusals(line: list[str]) -> set[int]:
-    """The segments of a line of text that make up a refusal only together, such
-    as "<b>Mot de passe</b> est faux": the login page may show one of them
-    alone. Two lines are never read as one: the "accès" that ends a title and
-    the "bloqué" that starts the next say nothing together."""
-    lowered = [segment.lower() for segment in line]
+def _split_refusals(segments: list[str], known: set[str]) -> set[int]:
+    """The segments that make up a refusal only together, such as
+    "<b>Mot de passe</b> est faux", one of them at least new: the login page may
+    show another one alone. A menu that reads "Accès" then "Bloqué ?" at every
+    login says nothing of this one."""
+    lowered = [segment.lower() for segment in segments]
     text = " ".join(lowered)
     starts = [0]
     for segment in lowered:
@@ -510,8 +487,9 @@ def _split_refusals(line: list[str]) -> set[int]:
         while at >= 0:
             first = bisect_right(starts, at) - 1
             last = bisect_right(starts, at + len(marker) - 1) - 1
-            if first != last:
-                split.update(range(first, last + 1))
+            span = range(first, last + 1)
+            if first != last and any(segments[index] not in known for index in span):
+                split.update(span)
             at = text.find(marker, at + 1)
     return split
 
