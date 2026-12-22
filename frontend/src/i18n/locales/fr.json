@@ -1806,7 +1806,7 @@
       "dialogDescription": "Vérifiez le texte exact qui sera prérempli dans un nouveau ticket GitHub. Picsou n'envoie rien par lui-même.",
       "titleLabel": "Titre",
       "bodyLabel": "Contenu",
-      "privacyNote": "Aucun montant, nom de compte, IBAN, identifiant ni message brut de la banque n'est inclus. Le ticket est public : si vous ajoutez des précisions sur GitHub, n'y mettez aucune donnée personnelle.",
+      "privacyNote": "Aucun montant, nom de compte, IBAN, identifiant ni message brut de la banque n'est inclus. Le ticket est public : si vous ajoutez des précisions sur GitHub, n'y mettez aucune donnée personnelle.",
       "openGithub": "Ouvrir sur GitHub"
     },
     "connectionStatus": {
