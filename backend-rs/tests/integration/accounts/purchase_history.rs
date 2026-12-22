@@ -697,3 +697,27 @@ async fn the_daily_job_leaves_a_loan_until_the_property_it_finances_has_a_purcha
         point("2024-01-15", "-12000")
     );
 }
+
+#[tokio::test]
+async fn a_loan_follows_the_type_of_the_account_it_finances() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let boat = create(&admin, "Bateau", "OTHER", 20000).await;
+    let loan = create(&admin, "Prêt", "LOAN", 1000).await;
+    let r = admin
+        .put(&format!("/api/accounts/{loan}/debt"))
+        .json(&json!({"linkedAccountId": boat, "borrowedAmount": 12000, "interestRate": 0, "startDate": "2024-01-15", "endDate": "2025-01-15"}))
+        .send()
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text());
+    assert_eq!(sources(&app, loan).await.len(), 14);
+    for (kind, points) in [("REAL_ESTATE", 1), ("OTHER", 14)] {
+        let r = admin
+            .put(&format!("/api/accounts/{boat}"))
+            .json(&json!({"name": "Bateau", "type": kind, "currency": "EUR", "isManual": true, "currentBalance": 20000}))
+            .send()
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.text());
+        assert_eq!(sources(&app, loan).await.len(), points, "{kind}");
+    }
+}

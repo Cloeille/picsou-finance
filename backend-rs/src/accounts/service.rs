@@ -503,6 +503,9 @@ pub async fn update(
         req.ticker.as_deref(),
         [""; 0],
     );
+    for loan in purchase_history::loans_financing(&mut state.db.pool_handle(), id).await? {
+        needs.currency(&loan.currency);
+    }
     state
         .ledger
         .prices
@@ -661,6 +664,13 @@ pub async fn update(
             ctx.now,
         )
         .await?;
+    }
+    if previous_type != kind && [previous_type, kind].contains(&AccountType::RealEstate) {
+        // A loan is drawn or not by the purchase of the property it finances.
+        for loan in purchase_history::loans_financing(&mut tx.as_handle(), id).await? {
+            purchase_history::refresh(&mut tx.as_handle(), ctx.prices, &loan, ctx.today, ctx.now)
+                .await?;
+        }
     }
     if taken_over {
         manual_ledger::reconstruct_snapshots_from_db(

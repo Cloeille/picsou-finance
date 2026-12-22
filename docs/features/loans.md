@@ -63,7 +63,8 @@ insurer's last statement does, so a purchase older than the window still counts 
 - **Never without its property.** A loan linked (`linked_account_id`) to a property that has no
   purchase date or price is not carried back, however it is redrawn: alone, the debt would weigh on
   days the property is missing from. Saving the property redraws its loans, so filling the date in
-  draws them and clearing it removes their points. A loan with no linked property is not concerned.
+  draws them and clearing it removes their points. So does turning the financed account into a
+  property, or back. A loan with no linked property is not concerned.
 - **Not a saving.** Savings goals skip the carried-back points (`wealth/goals/progress.rs`): the
   step from the purchase price to the first real value is no month's contribution.
 - **Redrawn wherever they could change.** `purchase_history::refresh` reloads the terms and redraws

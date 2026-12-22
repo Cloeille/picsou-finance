@@ -216,12 +216,7 @@ async fn rewrite(
     // past the column: nothing is drawn, and what was being saved still is.
     let Some(due) = due
         .into_iter()
-        .map(|(date, amount)| {
-            let eur = amount
-                .checked_mul(rate)
-                .filter(|eur| eur.abs() < BALANCE_LIMIT)?;
-            Some((date, set_scale(eur, 8, HALF_UP)))
-        })
+        .map(|(date, amount)| Some((date, stored_balance(amount, rate)?)))
         .collect::<Option<Vec<_>>>()
     else {
         tracing::warn!(
@@ -265,6 +260,15 @@ async fn rewrite(
         written += query.execute(&mut *conn).await?.rows_affected();
     }
     Ok(written)
+}
+
+/// The amount in EUR at the column's scale; None when that figure does not fit the column.
+fn stored_balance(amount: Decimal, rate: Decimal) -> Option<Decimal> {
+    let eur = amount
+        .checked_mul(rate)
+        .filter(|eur| eur.abs() < BALANCE_LIMIT)?;
+    // Rounding can reach the limit too.
+    Some(set_scale(eur, 8, HALF_UP)).filter(|eur| eur.abs() < BALANCE_LIMIT)
 }
 
 /// The account's type and currency, its row locked until the transaction ends; None once it is
@@ -384,6 +388,21 @@ mod tests {
             points.last_key_value(),
             Some((&d("2025-01-01"), &Decimal::ZERO))
         );
+    }
+
+    #[test]
+    fn a_balance_that_rounds_up_to_the_columns_limit_does_not_fit() {
+        let dec = |s: &str| s.parse::<Decimal>().unwrap();
+        assert_eq!(
+            stored_balance(dec("999999999999.99999999"), Decimal::ONE),
+            Some(dec("999999999999.99999999"))
+        );
+        // 999999999999.999999996 before rounding.
+        assert_eq!(
+            stored_balance(dec("833333333333.33333333"), dec("1.2")),
+            None
+        );
+        assert_eq!(stored_balance(Decimal::MAX, dec("2")), None);
     }
 
     #[test]

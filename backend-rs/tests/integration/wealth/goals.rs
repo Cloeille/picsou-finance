@@ -558,9 +558,11 @@ async fn a_loans_carried_back_instalments_are_no_contribution_in_any_goal_view()
             one.get("avgMonthlyContribution").is_none_or(Value::is_null),
             "{view}: {one}"
         );
-        f.admin
-            .post(&format!("/api/goals/{id}/history/extend"))
-            .send()
-            .await;
+        f.app
+            .state
+            .db
+            .execute_batch("UPDATE goal SET created_at = '2025-09-01T08:00:00Z'")
+            .await
+            .unwrap();
     }
 }
