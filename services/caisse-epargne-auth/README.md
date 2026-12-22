@@ -335,8 +335,10 @@ Valider once, then waits for the Sécur'Pass page. 200
 before any click, and the pending login is dropped); 409 `KEYPAD_CHANGED` when
 the pad changed before a click, or on a second call for the same process;
 408 `KEYPAD_EXPIRED` (over `KEYPAD_TTL_SECONDS = 90` after `/initiate`);
-410 `AUTH_ATTEMPT_EXPIRED`; 401 `INVALID_CREDENTIALS`; 502 upstream. A process
-accepts `/keypad` exactly once. The positions are never logged.
+410 `AUTH_ATTEMPT_EXPIRED`; 401 `INVALID_CREDENTIALS`; 501 `MFA_TYPE_UNSUPPORTED`
+when the bank asks for a code by SMS or from a card reader instead of Sécur'Pass
+(route `icg/sms` or `icg/emv`, read in the login page's public bundle, not observed
+live); 502 upstream. A process accepts `/keypad` exactly once. The positions are never logged.
 
 `POST /complete` body `{"processId": "<from initiate>"}` blocks up to 150 s
 (`COMPLETE_WAIT_SECONDS`) for the human to approve on the phone. It never clicks
@@ -355,7 +357,7 @@ Rules:
   carry codes, counts and exception types only (plus the masked diagnostic of an unsupported
   contract, see "Each unsupported contract").
 - When a browser login fails with a 5xx code (`UPSTREAM_FORMAT_CHANGED`,
-  `UPSTREAM_UNAVAILABLE`, `INTERNAL_ERROR`), `bpce.login` logs one structured line:
+  `UPSTREAM_UNAVAILABLE`, `MFA_TYPE_UNSUPPORTED`, `INTERNAL_ERROR`), `bpce.login` logs one structured line:
   `login failed: <code> stage=<stage> cause=<cause> host=<login|client|site|extra|other|blank|none> path=<sso|identifier|keys|securpass|client_space|error|other|blank|none> blocked=<n>`.
   Every field is a fixed token, exception class name, or integer count (`blocked` is the
   number of off-allowlist HTTP/WebSocket requests aborted during the login); no URL,

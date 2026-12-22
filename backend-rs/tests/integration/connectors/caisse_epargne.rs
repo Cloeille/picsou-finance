@@ -327,6 +327,7 @@ async fn each_login_status_of_the_sidecar_becomes_its_code() {
         (401, "/initiate", "INVALID_CREDENTIALS"),
         (410, "/initiate", "AUTH_ATTEMPT_EXPIRED"),
         (408, "/keypad", "KEYPAD_EXPIRED"),
+        (501, "/keypad", "MFA_TYPE_UNSUPPORTED"),
         (408, "/complete", "APP_VALIDATION_TIMEOUT"),
     ] {
         let sidecar = MockServer::start().await;

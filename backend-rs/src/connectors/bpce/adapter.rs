@@ -202,6 +202,16 @@ async fn auth_post<T: DeserializeOwned, B: Serialize + Sync + ?Sized>(
                     bank.provider()
                 ),
             ),
+            // Said by /keypad only. The code is not one of the bank's own: those are what a sync
+            // can store as its last error, and a refused login stores none.
+            (StatusCode::NOT_IMPLEMENTED, _) => SyncError::with_code(
+                SidecarErrorCode::MfaTypeUnsupported.as_str(),
+                format!(
+                    "{} asked for a code by SMS or card reader, which Picsou does not support. Sign in \
+                     with Sécur'Pass instead.",
+                    bank.provider()
+                ),
+            ),
             _ => client.map_status(
                 message,
                 &response,

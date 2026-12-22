@@ -1,0 +1,1 @@
+- **Caisse d'Epargne and Banque Populaire say when the bank asks for an SMS code (#1409).** Signing in with a code by SMS or card reader is not supported: Picsou now says so at once and points to Sécur'Pass, instead of reporting that the bank's format changed.

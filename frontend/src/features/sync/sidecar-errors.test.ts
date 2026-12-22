@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import en from '@/i18n/locales/en.json'
 import { formatSidecarError, sidecarErrorMessage } from './sidecar-errors'
 
 const t = (key: string) => key
@@ -13,6 +14,13 @@ describe('sidecarErrorMessage', () => {
   it('distinguishes an internal import failure from a bank outage', () => {
     expect(sidecarErrorMessage(t, 'sync.fortuneo', 'sync', 'INTERNAL_ERROR')).toBe('sync.failure.internal')
     expect(sidecarErrorMessage(t, 'sync.fortuneo', 'sync', 'UPSTREAM_UNAVAILABLE')).toBe('sync.fortuneo.errors.serverError')
+  })
+
+  it.each(['caisseEpargne', 'banquePopulaire'] as const)('points %s members to Sécur\'Pass when the bank wants an SMS code', bank => {
+    expect(sidecarErrorMessage(t, `sync.${bank}`, 'request', 'MFA_TYPE_UNSUPPORTED')).toBe(
+      `sync.${bank}.errors.mfaTypeUnsupported`
+    )
+    expect(en.sync[bank].errors.mfaTypeUnsupported).toContain("Sécur'Pass")
   })
 
   it('returns null for an unknown code so callers can fall back', () => {

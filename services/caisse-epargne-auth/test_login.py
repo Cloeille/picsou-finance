@@ -727,6 +727,19 @@ class BankRefusalTest(LoginTestBase):
         self.assertEqual(self.world.key_clicks, POSITIONS)  # clicked once, never again
         self.assertClean()
 
+    async def test_a_code_by_sms_instead_of_securpass_is_an_unsupported_second_factor(self):
+        for outcome in ["sms", "sms_page"]:
+            with self.subTest(outcome):
+                self.world = World()
+                self.logs.lines.clear()
+                self.world.after_valider = outcome
+                pid = (await self.initiate())["processId"]
+                await self.assertFails(501, "MFA_TYPE_UNSUPPORTED", self.keypad(pid))
+
+                self.assertIn("MFA_TYPE_UNSUPPORTED stage=securpass_wait cause=second_factor_sms", self.log_text())
+                self.assertEqual(self.world.page_clicks.count(login.SUBMIT_BUTTON), 1)
+                self.assertClean()
+
     async def test_nothing_recognisable_after_valider_is_a_format_change(self):
         self.world.after_valider = "nothing"
         pid = (await self.initiate())["processId"]

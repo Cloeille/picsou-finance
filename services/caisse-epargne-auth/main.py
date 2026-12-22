@@ -19,7 +19,8 @@ Error codes (JSON `{"detail": CODE}`):
   500 INTERNAL_ERROR          unexpected bug (no detail leaked)
 Login (`/initiate`, `/complete`): 400 INVALID_REQUEST, 401 INVALID_CREDENTIALS,
   408 APP_VALIDATION_TIMEOUT, 409 KEYPAD_CHANGED, 410 AUTH_ATTEMPT_EXPIRED,
-  429 TOO_MANY_PENDING, 502 UPSTREAM_UNAVAILABLE / UPSTREAM_FORMAT_CHANGED.
+  429 TOO_MANY_PENDING, 501 MFA_TYPE_UNSUPPORTED (a code by SMS or card reader instead
+  of Sécur'Pass), 502 UPSTREAM_UNAVAILABLE / UPSTREAM_FORMAT_CHANGED.
 `POST /accounts` uses the bourso-style codes instead of UPSTREAM_ERROR:
   502 UPSTREAM_UNAVAILABLE    bank-side or transport failure (synthesis or current account)
   502 UPSTREAM_FORMAT_CHANGED a payload (synthesis or current account) that does not match

@@ -28,6 +28,7 @@ The hosts, the region picker and the cookie domain come from the `Site` handed t
 import asyncio
 import json
 import logging
+import re
 import time
 import unicodedata
 import urllib.parse
@@ -46,6 +47,11 @@ log = logging.getLogger("bpce.login")
 
 KEYS_PATH = "/se-connecter/icg/mot-de-passe"
 SECURPASS_URL_MARKER = "(modal:icg/cloudcard)"
+# The second factors this module does not drive, when the bank asks for one instead of
+# Sécur'Pass: a code by SMS or from a card reader (#1409). Routes and button ids read in the
+# login page's public bundle (2026-12-22), not observed live.
+OTHER_SECOND_FACTOR_RE = re.compile(r"\b(?:icg|iag)/(sms|emv)\b")
+SMS_SELECTOR = "#m-sms-btn-validate, #p-sms-btn-validate"
 ERROR_PATH_PREFIX = "/erreur"
 AUTHORIZE_PATH = "/api/oauth/v2/authorize"
 DROPPED_AUTHORIZE_PARAMS = ("code_challenge", "code_challenge_method", "nonce")
@@ -744,6 +750,11 @@ async def _expect_securpass(page: Any) -> None:
     deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
     while True:
         url = page.url
+        # First: the SMS page may offer Sécur'Pass in its text.
+        other = OTHER_SECOND_FACTOR_RE.search(_url_parts(url)[1])
+        if other or await _visible(page, SMS_SELECTOR):
+            kind = other.group(1) if other else "sms"
+            raise LoginError(501, "MFA_TYPE_UNSUPPORTED", cause=f"second_factor_{kind}")
         if SECURPASS_URL_MARKER in url or await _visible(page, SECURPASS_SELECTOR):
             return
         if await _visible(page, ERROR_SELECTOR):

@@ -29,7 +29,8 @@ Error codes (JSON `{"detail": CODE}`), those of caisse-epargne-auth:
   500 INTERNAL_ERROR          unexpected bug (no detail leaked)
 Login (`/initiate`, `/keypad`, `/complete`): 400 INVALID_REQUEST (an unknown region
   too), 401 INVALID_CREDENTIALS, 408 APP_VALIDATION_TIMEOUT, 409 KEYPAD_CHANGED,
-  410 AUTH_ATTEMPT_EXPIRED, 429 TOO_MANY_PENDING, 502 UPSTREAM_UNAVAILABLE /
+  410 AUTH_ATTEMPT_EXPIRED, 429 TOO_MANY_PENDING, 501 MFA_TYPE_UNSUPPORTED (a code
+  by SMS or card reader instead of Sécur'Pass), 502 UPSTREAM_UNAVAILABLE /
   UPSTREAM_FORMAT_CHANGED (a missing establishment picker or option included).
 `POST /accounts`: 502 UPSTREAM_UNAVAILABLE / UPSTREAM_FORMAT_CHANGED for the synthesis
   or the current account; any other account that cannot be read is listed in
