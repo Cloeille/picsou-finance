@@ -99,8 +99,9 @@ never values.
 session: credentials are stored encrypted (`sidecar_session.encrypted_credentials`, added to `cmes_session` by V117 and moved by V142), and a
 sync whose session expired logs in again with them, passing the previous session for its
 remembered-device cookie. The site's sessions last minutes, so this is the normal path of the
-daily 08:00 sync (`MemberSyncService`, source `cmes`). Only when the site asks for a new
-confirmation does the session turn inactive and the UI ask the saver to reconnect; the credentials
+daily 08:00 sync (`MemberSyncService`, source `cmes`). The session turns inactive and the UI asks the saver to reconnect when the site asks for a new
+confirmation, or refuses the stored login for a reason the connector cannot name (`ACTION_REQUIRED`,
+#1378): replaying the password every day could lock the access. The credentials
 are kept for that reconnection. A rejected password clears them, so it is not replayed daily, and
 turns the session inactive too.
 
