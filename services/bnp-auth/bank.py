@@ -118,7 +118,6 @@ MAX_SESSION_STATE = 150_000
 MAX_COOKIES = 200
 SNAPSHOT_CACHE_SECONDS = 120
 FIRST_SNAPSHOT_SECONDS = 45
-OPTIONAL_RETRY_SECONDS = 1.0
 # All of /complete: the second-factor wait, then the first snapshot. The backend stops waiting at 200 s
 # (BnpAdapter.COMPLETE_TIMEOUT); the 10 s between the two are for reading the cookies and closing the browser.
 COMPLETE_SECONDS = 190
@@ -1053,7 +1052,10 @@ class BrowserBankClient:
             landing = landing_host(page.url, brand)
             snapshot = await self._first_snapshot(state, brand, landing, deadline - time.monotonic())
             session = encode_session(brand, await state["context"].cookies(), landing)
-            if snapshot is not None and not state["guard"].tainted:
+            # Only a complete snapshot is kept: `/accounts` serves it without another read, so an answer missed
+            # here would stay missed, while the usual read may well get it.
+            if (snapshot is not None and all(account["snapshotComplete"] for account in snapshot[0])
+                    and not state["guard"].tainted):
                 self._remember(session, snapshot)
             return session
         except HTTPException as exc:
@@ -1185,8 +1187,8 @@ class BrowserBankClient:
         return item[1] if item is not None and item[0] > time.monotonic() else None
 
     async def _snapshot(self, page: Any) -> tuple[list[dict], list[dict]]:
-        ibans = parsers.parse_ibans(parsers.envelope(await fetch_json(page, "ibans")))
-        rows, unsupported = parsers.parse_accounts(parsers.envelope(await fetch_json(page, "accounts")), ibans)
+        ibans = await self._read(page, "ibans", None, parsers.parse_ibans)
+        rows, unsupported = await self._read(page, "accounts", None, lambda data: parsers.parse_accounts(data, ibans))
         end = date.today()
         window = {"startDate": (end - timedelta(days=365)).strftime("%d%m%Y"), "endDate": end.strftime("%d%m%Y")}
         histories: dict[str, Any] = {}
@@ -1211,27 +1213,37 @@ class BrowserBankClient:
                 histories[row["externalId"]] = await self._optional(page, "history", body, parsers.parse_operations)
         return parsers.build_accounts(rows, histories, synthesis, portfolios), unsupported
 
+    async def _read(self, page: Any, key: str, body: dict | None, parse) -> Any:
+        """One endpoint, parsed. Whatever fails names the endpoint in the log, never the answer."""
+        try:
+            return parse(parsers.envelope(await fetch_json(page, key, body)))
+        except parsers.ParseError as exc:
+            log.warning("BNP answer not usable (endpoint=%s; code=%s)", key, exc.code)
+            raise
+        except (parsers.SessionExpired, HTTPException):
+            raise  # the session's own stage, or a status `fetch_json` logged
+        except Exception:
+            # The page's own fetch failed (a redirect, a cut connection): no status to report.
+            log.warning("BNP request failed (endpoint=%s; no answer)", key)
+            raise
+
     async def _optional(self, page: Any, key: str, body: dict, parse) -> Any:
-        """Parsed data, or None when the bank gives nothing usable (the account turns incomplete). A dead
-        session still ends the whole snapshot. A failed request is asked once more: what this returns may
-        be the first snapshot, which `/accounts` serves as it is, without another read."""
-        for retry in (True, False):
-            try:
-                return parse(parsers.envelope(await fetch_json(page, key, body)))
-            except parsers.SessionExpired:
+        """Parsed data, or None when the bank answered something unusable (the account turns incomplete).
+        A dead session still ends the whole snapshot."""
+        try:
+            return await self._read(page, key, body, parse)
+        except parsers.SessionExpired:
+            raise
+        except (parsers.ParseError, HTTPException) as exc:
+            if isinstance(exc, HTTPException) and exc.detail == "SESSION_EXPIRED":
                 raise
-            except parsers.ParseError as exc:
-                log.warning("BNP answer not usable (endpoint=%s; code=%s)", key, exc.code)
-                return None
-            except HTTPException as exc:
-                if exc.detail == "SESSION_EXPIRED":
-                    raise
-            except Exception:
-                # The page's own fetch failed (a redirect, a cut connection): no status to report.
-                log.warning("BNP request failed (endpoint=%s; no answer)", key)
-            if retry:
-                await asyncio.sleep(OPTIONAL_RETRY_SECONDS)
-        return None
+            return None
+        except Exception:
+            # No answer at all. Only a securities account may be left out for that: any other incomplete
+            # account fails the sync anyway, and a failed read is then reported for what it is.
+            if key == "history":
+                raise
+            return None
 
 
 # ─── session state ───────────────────────────────────────────────────────────

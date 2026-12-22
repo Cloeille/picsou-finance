@@ -102,17 +102,16 @@ Every stop logs a fixed stage name next to the stable code, for example
 `password_expired`, `sms_code`, `approval_wait`, `session_cookies`, `snapshot_load`, `snapshot_fetch`, `snapshot_parse`,
 `snapshot`, and for a session found dead `snapshot_off_site`, `snapshot_info_dead`, `snapshot_http_401`. A stage is a constant of the code, never page content, so it is safe to share.
 
-A bank request answered with anything but 200, 401 or 403 leaves one line,
-`BNP request failed (endpoint=synthesis; status=503)`: the name of a fixed endpoint and the status,
-never the answer (#1254). A 200 whose content cannot be used leaves `BNP answer not usable (endpoint=...)`.
-Desktop logs the endpoint's constant path instead of its name, both in the login window and in a later
-refresh. The reads the snapshot can do without (history, securities overview, portfolio) are asked once
-more after a failed request, because the first snapshot is served to the next sync without another read.
+A bank request that fails leaves one line naming its fixed endpoint, never the answer (#1254):
+`BNP request failed (endpoint=synthesis; status=503)`, `...; no answer)` when none came back, and
+`BNP answer not usable (endpoint=...; code=...)` for a 200 the connector cannot use. Desktop logs the
+endpoint's constant path instead of its name, both in the login window and in a later refresh.
 
 ### Session checks (`SESSION_EXPIRED`)
 
 The first snapshot is read **in the browser that logged in**, at the end of `/complete`, and kept in memory
 (keyed by a hash of the session state, 120 s, one `/accounts` call) for the `/accounts` call that follows.
+A snapshot with an incomplete account is not kept: that call reads again and may get what was missed.
 A later `/accounts` opens a new browser, restores the cookies and goes to the host the login ended on (recorded
 in the session state as `landing`, one of the bank's own hosts; `brand.base` only for a state saved without it),
 because the private banking space is on another `.bnpparibas` host and host-only cookies do not travel across

@@ -1239,22 +1239,6 @@ class FlowTest(unittest.TestCase):
         "history": {"codeRetour": 0, "data": {"listerOperations": {"compte": {"operationPassee": []}}}},
     }
 
-    def test_a_request_that_fails_once_is_asked_again_before_the_account_is_given_up(self):
-        for key, answer in (("history", None), ("synthesis", {"codeRetour": 0, "data": {"synSecurityAccounts": []}})):
-            for refusal in (HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE"), RuntimeError("Failed to fetch")):
-                asked = []
-
-                async def fetch(_page, asked_key, body=None):
-                    asked.append(asked_key)
-                    if asked_key == key and asked.count(key) == 1:
-                        raise refusal
-                    return answer if asked_key == key and answer else self.SECURITIES_ANSWERS[asked_key]
-
-                with self.subTest(key=key, refusal=type(refusal).__name__), patch.object(bank, "OPTIONAL_RETRY_SECONDS", 0):
-                    result, _ = self.accounts(FakePage(SECURE), fetch)
-                    self.assertEqual(asked.count(key), 2)
-                    self.assertTrue(next(a for a in result["accounts"] if a["kind"] == "CURRENT_ACCOUNT")["snapshotComplete"])
-
     def test_a_failing_securities_overview_leaves_the_other_accounts_readable(self):
         # The last one is what the page's fetch does on a redirect.
         for refusal in (bank.fail(502, "UPSTREAM_UNAVAILABLE"), {"codeRetour": 99}, RuntimeError("Failed to fetch")):
@@ -1265,19 +1249,24 @@ class FlowTest(unittest.TestCase):
                     return refusal
                 return self.SECURITIES_ANSWERS[key]
 
-            with self.subTest(refusal=str(refusal)), patch.object(bank, "OPTIONAL_RETRY_SECONDS", 0):
+            with self.subTest(refusal=str(refusal)):
                 result, _ = self.accounts(FakePage(SECURE), fetch)
                 self.assertEqual([(a["kind"], a["snapshotComplete"]) for a in result["accounts"]],
                                  [("CURRENT_ACCOUNT", True), ("PEA", False)])
 
     def test_an_unusable_answer_leaves_its_endpoint_in_the_log(self):
-        async def fetch(_page, key, body=None):
-            return {"codeRetour": 99, "libelle": "SECRET-TEXT"} if key == "synthesis" else self.SECURITIES_ANSWERS[key]
+        for failing in ("synthesis", "accounts"):
+            async def fetch(_page, key, body=None):
+                return {"codeRetour": 99, "libelle": "SECRET-TEXT"} if key == failing else self.SECURITIES_ANSWERS[key]
 
-        with self.assertLogs("bnp-auth", level="WARNING") as logs:
-            self.accounts(FakePage(SECURE), fetch)
-        self.assertTrue(any("BNP answer not usable (endpoint=synthesis;" in line for line in logs.output))
-        self.assertFalse(any("SECRET-TEXT" in line for line in logs.output))
+            with self.subTest(failing=failing), self.assertLogs("bnp-auth", level="WARNING") as logs:
+                if failing == "synthesis":
+                    self.accounts(FakePage(SECURE), fetch)
+                else:
+                    with self.assertRaises(HTTPException):
+                        self.accounts(FakePage(SECURE), fetch)
+            self.assertTrue(any(f"BNP answer not usable (endpoint={failing};" in line for line in logs.output))
+            self.assertFalse(any("SECRET-TEXT" in line for line in logs.output))
 
     def test_a_session_that_dies_on_the_securities_overview_still_asks_for_a_new_login(self):
         async def fetch(_page, key, body=None):
@@ -1349,6 +1338,22 @@ class FlowTest(unittest.TestCase):
         with patch.object(bank, "launch", AsyncMock(return_value=st)) as launch, patch.object(bank, "fetch_json", self.answering()):
             run(self.client.accounts(session))
         launch.assert_awaited_once()
+
+    def test_a_first_snapshot_that_missed_an_answer_is_read_again_not_served(self):
+        for missed, failure in (
+            ("synthesis", HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")),
+            ("history", HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")),
+            ("history", RuntimeError("Failed to fetch")),
+        ):
+            with self.subTest(missed=missed, failure=type(failure).__name__):
+                async def fetch(_page, key, body=None):
+                    if key == missed:
+                        raise failure
+                    return {**self.SECURITIES_ANSWERS, "synthesis": {"codeRetour": 0, "data": {}}}[key]
+
+                session, _ = self.complete_none(self.logged_in_page(), fetch)
+                self.assertEqual(len(self.client._first), 0)
+                self.assertEqual(bank.decode_session_state(session)[2], "mabanqueprivee.bnpparibas")
 
     def test_an_old_first_snapshot_or_another_session_is_not_served(self):
         session, _ = self.complete_none(self.logged_in_page(), self.answering())
