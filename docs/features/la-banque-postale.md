@@ -1,6 +1,6 @@
 # Feature: La Banque Postale sync (sidecar, replaces Enable Banking)
 
-> Last updated: 2026-12-19 (empty savings synthesis page)
+> Last updated: 2026-12-21 (transaction relabel conflicts, alias resolution and manual duplicate merge)
 > Status: 🟢 **Live-validated by the author on a test stack; the maintainer's
 > live run is still pending.** In November 2026 the bank moved its login to a
 > new app that shows the strong-authentication screens in place; see
@@ -268,8 +268,55 @@ explicit expiry still requires a login. This does not extend an idle session.
   writes every account and its transactions in **one** transaction. One
   doubtful account refuses the whole import: a partial list never overwrites a
   correct one.
-- Transactions are upserted by `(account, externalId)`; rows are never deleted
-  and manual rows are never touched.
+- Transactions are upserted only by `(account, stored externalId or recorded alias
+  externalId)`; rows are never deleted by a sync and manual rows are never
+  touched. La Banque Postale exposes no stable bank id, so the sidecar derives
+  its id from date, label and amount. A row keeps the `external_id` it was
+  first imported with; `transaction_external_id_alias` records every later
+  identifier (backfilled for rows imported before this table existed). Current
+  ids win over aliases in a payload.
+- A newly seen identifier is never paired with an existing row by date and
+  amount alone. A line whose identifier matches a stored row's current
+  `external_id` updates that row directly. When an identifier cannot be matched
+  directly and shares a date and amount with an unmatched stored LBP row or
+  reuses a known identifier, the incoming line is kept in
+  `transaction_import_conflict` outside the ledger and totals until the member
+  resolves it: `MERGE` attaches the identifier and label to the chosen existing
+  row, `DISTINCT` releases the identifier from any alias and imports the line as
+  a separate movement (also applying the immediate-debit card budget exclusion
+  by date from the live checking accounts persisted for the latest complete
+  snapshot). A second identical purchase on the same day arriving beside its
+  already matched row is imported normally. `MERGE` refuses to change the date
+  or amount of a row linked to a peer loan, refreshes the merchant label when
+  the description changes, and recomputes the immediate-debit card budget
+  exclusion after any date change. Pending conflicts are retained even when a
+  later statement no longer lists the identifier (so a genuine movement near
+  the statement window stays reviewable), and are cleared only when a complete
+  snapshot omits the account itself; that cleanup locks the account before the
+  conflicts, the same order as resolution. Explicit approvals from `MERGE` or
+  manual duplicate merging are
+  recorded as `merge_confirmed` aliases so later statements containing both
+  merged identifiers do not reopen review, while unconfirmed alias collisions
+  still wait for resolution. The LBP status reports `pendingConflicts`,
+  including when no session exists, so the sync panel does not claim a clean
+  success while review is waiting.
+- These relabel-conflict and duplicate-merge changes have only been exercised
+  by the automated suite so far; no live La Banque Postale account has been
+  used to validate them yet.
+- Existing duplicates (two synced LBP rows of one account with the same date,
+  amount and currency) can be merged from the account page (offered when the
+  account's `canMergeDuplicates` capability is true and the viewer is the
+  owner): `POST /api/accounts/{id}/transactions/merge` keeps the chosen row and
+  its ID and choices, carries over a manual category from the duplicate when
+  its own is only automatic or empty along with the metadata fields it lacks,
+  moves every alias and linked reference (`peer_loan_terms`,
+  `peer_loan_repayment`, `ai_call_log`), then deletes the duplicate in the same
+  database transaction. The account row and both transactions are locked in a
+  deterministic order, so concurrent merges, syncs and peer-loan writers see a
+  consistent state. Conflicting peer-loan claims (both rows linked, or one row
+  holding several claims) are refused rather than repointed. Only La Banque
+  Postale accounts and synced rows with `lbp_` identifiers are eligible, since
+  other connectors do not consult the alias table on resync.
 - A read that hits a transient bank page (`502 UPSTREAM_UNAVAILABLE`) is retried
   **once** inside the sidecar, using the last verified cookies. Cookies from
   the failing page are discarded. A login step is never retried.

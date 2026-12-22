@@ -50,7 +50,11 @@ model. The settings form defaults it to **8** for Anthropic, OpenAI, and OpenRou
 the other providers, a first service included (and resets it to **4** when the provider is
 removed). Each chunk runs C
 `categorizer.categorize()` calls **concurrently** on a dedicated inference executor, then commits
-the chunk's results in its own transaction. Progress increments after every chunk.
+the chunk's results in its own transaction. Progress increments after every chunk. Results are
+written only while the row is still uncategorized and not manually categorized, so a merge or
+member edit committed during a slow model call wins over the delayed answer. If a merge retires
+the target row before the result returns, its audit row is stored with no `transaction_id` and
+status `TARGET_RETIRED`, without failing the chunk's other audit writes.
 
 ### Providers and defaults
 
@@ -186,7 +190,8 @@ Admins read the log in advanced mode, under Settings → Intelligence artificiel
 demandes »: « Ouvrir le journal » opens a side panel (a sheet on a phone) that sums up the calls
 and the tokens, then lists the calls fifty at a time, newest first. Each row names the operation,
 its time and tokens, and its outcome in words: « Rangée » (`OK`, applied), « Suggérée » (`OK`, kept
-as a suggestion), « Aucune catégorie » (`EMPTY`) or « Échec » (`ERROR`, the only one in red).
+as a suggestion), « Transaction supprimée » (`TARGET_RETIRED`, the transaction was merged away
+while the call was in flight), « Aucune catégorie » (`EMPTY`) or « Échec » (`ERROR`, the only one in red).
 Opening a row shows the model, the chosen category slug with its confidence, the tokens sent and
 received, the time taken, the error if any, and the request and answer texts; the details mount
 only while open. The data is served by `GET /api/admin/ai-calls` (admin-only), read only while the

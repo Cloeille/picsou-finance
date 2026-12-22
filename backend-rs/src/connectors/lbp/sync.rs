@@ -24,7 +24,7 @@ use crate::connectors::sidecar::{
 };
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
-use crate::ledger::model::{Account, AccountType, CardNature, NewTransaction};
+use crate::ledger::model::{Account, AccountType, CardNature, NewTransaction, Transaction};
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult, SyncStatus};
 use crate::ledger::sync_values::{clean, java_is_blank, limit};
 use crate::ledger::valuation::{self, SnapshotContext};
@@ -157,12 +157,14 @@ pub struct SessionStatusResponse {
     pub last_sync_error: Option<SidecarErrorCode>,
     pub unsupported: Vec<UnsupportedProduct>,
     pub unsupported_count: usize,
+    /// Imported lines kept aside for explicit member resolution (not in transaction totals).
+    pub pending_conflicts: usize,
     /// The identifier the user asked to remember, decrypted for the form. Never a password.
     pub saved_identifier: Option<String>,
 }
 
 impl SessionStatusResponse {
-    fn inactive() -> Self {
+    fn inactive(pending_conflicts: usize) -> Self {
         Self {
             is_active: false,
             sync_status: SidecarSyncStatus::Idle,
@@ -172,14 +174,30 @@ impl SessionStatusResponse {
             last_sync_error: None,
             unsupported: Vec::new(),
             unsupported_count: 0,
+            pending_conflicts,
             saved_identifier: None,
         }
     }
 }
 
-fn to_status(state: &AppState, session: &LbpSession) -> SessionStatusResponse {
+async fn pending_conflicts_for_member(
+    db: impl crate::db::DbExec<'_>,
+    member_id: i64,
+) -> AppResult<usize> {
+    Ok(
+        usize::try_from(transactions::count_import_conflicts_by_member(db, member_id).await?)
+            .unwrap_or(0),
+    )
+}
+
+async fn to_status(
+    state: &AppState,
+    db: impl crate::db::DbExec<'_>,
+    session: &LbpSession,
+) -> AppResult<SessionStatusResponse> {
     let unsupported = parse_unsupported(session.unsupported_products.as_deref());
-    SessionStatusResponse {
+    let pending_conflicts = pending_conflicts_for_member(db, session.member_id).await?;
+    Ok(SessionStatusResponse {
         is_active: session.active,
         sync_status: session.sync_status,
         last_sync_started_at: session.last_sync_started_at,
@@ -188,8 +206,9 @@ fn to_status(state: &AppState, session: &LbpSession) -> SessionStatusResponse {
         last_sync_error: session.last_sync_error,
         unsupported_count: unsupported.len(),
         unsupported,
+        pending_conflicts,
         saved_identifier: saved_identifier(state, session),
-    }
+    })
 }
 
 /// An unreadable remembered identifier simply behaves as absent.
@@ -618,7 +637,7 @@ pub async fn queue_sync(state: &AppState, member_id: i64) -> AppResult<SessionSt
         .into());
     }
     if current.is_sync_in_flight() {
-        return Ok(to_status(state, &current));
+        return to_status(state, &mut tx, &current).await;
     }
     let now = state.clock.now();
     let Ok(plain_state) = state.crypto.decrypt(&current.session_state) else {
@@ -975,6 +994,14 @@ async fn commit(state: &AppState, job: &SyncJob, prepared: &Prepared) -> JobResu
         .map(|a| a.id)
         .collect();
     for account in &saved {
+        if account.is_immediate_debit_card() {
+            transactions::replace_card_budget_sources(
+                &mut tx.as_handle(),
+                account.id,
+                &current_accounts,
+            )
+            .await?;
+        }
         transactions::leave_card_copies_out_of_budget(
             &mut tx.as_handle(),
             account,
@@ -1080,12 +1107,26 @@ async fn close_unlisted_accounts(
     synced_at: DateTime<Utc>,
 ) -> JobResult<()> {
     let listed: HashSet<&str> = prepared.iter().map(|a| a.external_id.as_str()).collect();
-    for mut account in imported {
-        let in_scope = account
+    for candidate in imported {
+        let in_scope = candidate
             .external_account_id
             .as_deref()
             .is_some_and(|id| id.starts_with(EXTERNAL_ID_PREFIX) && !listed.contains(id));
-        if !in_scope || account.is_manual || account.current_balance.is_zero() {
+        if !in_scope || candidate.is_manual {
+            continue;
+        }
+        // Lock the account first, the same order as conflict resolution and merge, before
+        // clearing conflicts or card wiring and closing it.
+        let Some(mut account) =
+            accounts::find_by_id_and_member_for_update(&mut *conn, candidate.id, member_id).await?
+        else {
+            continue;
+        };
+        // The latest complete snapshot no longer reports this account, so pending identity
+        // reviews and its card budget wiring are stale even when it was already closed at zero.
+        transactions::clear_import_conflicts_for_account(&mut *conn, account.id).await?;
+        transactions::delete_card_budget_sources_for_account(&mut *conn, account.id).await?;
+        if account.current_balance.is_zero() {
             continue;
         }
         tracing::info!(
@@ -1106,38 +1147,179 @@ async fn close_unlisted_accounts(
     Ok(())
 }
 
-/// Upsert by (account, external id); rows are never deleted, manual rows never touched.
+fn is_lbp_transaction(row: &Transaction) -> bool {
+    row.external_id
+        .as_deref()
+        .is_some_and(|id| id.starts_with(EXTERNAL_ID_PREFIX))
+}
+
+/// Upsert by (account, current or recorded external id); rows are never deleted, manual rows
+/// never touched. La Banque Postale derives its id from date, label and amount, so a relabelled
+/// line arrives under a new id. It is never matched to an existing row by date and amount alone:
+/// an unmatched stored row with the same date and amount (or a reused identifier) nominates a
+/// pending conflict for explicit review, while a second identical purchase beside its still
+/// matched row is imported normally.
 async fn upsert_transactions(
     state: &AppState,
     conn: &mut DbHandle<'_>,
     account: &Account,
     lines: &[PreparedTransaction],
 ) -> JobResult<()> {
+    let now = state.clock.now();
     if lines.is_empty() {
         return Ok(());
     }
-    let mut stored = HashMap::new();
-    for row in transactions::find_synced_by_account(&mut *conn, account.id, None).await? {
-        if let Some(external_id) = row.external_id.clone() {
-            stored.insert(external_id, row);
+    let stored = transactions::find_synced_by_account(&mut *conn, account.id, None).await?;
+    let aliases = transactions::find_external_id_aliases_by_account(&mut *conn, account.id).await?;
+    let mut matched = vec![false; stored.len()];
+    let mut row_for_line: Vec<Option<usize>> = vec![None; lines.len()];
+
+    // Current ids and every alias recorded by earlier syncs or merges, for LBP rows only. Date
+    // and amount only nominate a pending conflict: without a stable bank id they cannot prove
+    // that two movements are the same operation.
+    let index_by_db_id: HashMap<i64, usize> = stored
+        .iter()
+        .enumerate()
+        .map(|(index, row)| (row.id, index))
+        .collect();
+    let mut current_by_id: HashMap<String, usize> = HashMap::new();
+    let mut aliases_by_id: HashMap<String, (usize, bool)> = HashMap::new();
+    let mut taken_ids: HashSet<String> = HashSet::new();
+    for (index, row) in stored.iter().enumerate() {
+        if let Some(id) = row.external_id.as_deref() {
+            taken_ids.insert(id.to_owned());
+            if is_lbp_transaction(row) {
+                current_by_id.insert(id.to_owned(), index);
+            }
         }
     }
-    for line in lines {
-        match stored.get(&line.external_id) {
-            Some(row) => {
-                let mut row = row.clone();
+    for alias in aliases {
+        taken_ids.insert(alias.external_id.clone());
+        let Some(&index) = index_by_db_id.get(&alias.transaction_id) else {
+            continue;
+        };
+        if is_lbp_transaction(&stored[index]) {
+            aliases_by_id
+                .entry(alias.external_id)
+                .or_insert((index, alias.merge_confirmed));
+        }
+    }
+
+    // Current ids win over aliases, independent of the payload order.
+    for (line_index, line) in lines.iter().enumerate() {
+        let Some(&row_index) = current_by_id.get(&line.external_id) else {
+            continue;
+        };
+        if !matched[row_index] {
+            matched[row_index] = true;
+            row_for_line[line_index] = Some(row_index);
+        }
+    }
+    // An approved alias arriving beside its row's current identifier is the same movement the
+    // member already merged: skip it quietly. Any other alias or identifier collision is held
+    // for explicit review rather than dropped.
+    let mut approved_duplicate_line = vec![false; lines.len()];
+    for (line_index, line) in lines.iter().enumerate() {
+        if row_for_line[line_index].is_some() {
+            continue;
+        }
+        let Some(&(row_index, merge_confirmed)) = aliases_by_id.get(&line.external_id) else {
+            continue;
+        };
+        if !matched[row_index] {
+            matched[row_index] = true;
+            row_for_line[line_index] = Some(row_index);
+        } else if merge_confirmed {
+            approved_duplicate_line[line_index] = true;
+        }
+    }
+
+    // An unmatched stored row can be the movement behind a new identifier. A row still matched
+    // by this same statement is proven to be a different movement, so a second identical
+    // purchase on the same day is imported instead of being held for review.
+    let mut candidate_groups: HashSet<(NaiveDate, Decimal)> = HashSet::new();
+    for (index, row) in stored.iter().enumerate() {
+        if is_lbp_transaction(row) && !matched[index] {
+            candidate_groups.insert((row.date, row.amount.normalize()));
+        }
+    }
+
+    let mut pending_conflicts = 0usize;
+    for (line_index, line) in lines.iter().enumerate() {
+        if approved_duplicate_line[line_index] {
+            transactions::clear_import_conflict(&mut *conn, account.id, &line.external_id).await?;
+            continue;
+        }
+        match row_for_line[line_index] {
+            Some(row_index) => {
+                let mut row = stored[row_index].clone();
                 row.date = line.date;
                 row.description = line.label.clone();
                 row.amount = line.amount;
-                transactions::update(&mut *conn, &row).await?;
+                let saved = transactions::update(&mut *conn, &row).await?;
+                transactions::clear_import_conflict(&mut *conn, account.id, &line.external_id)
+                    .await?;
+                if let Some(current) = saved.external_id.as_deref() {
+                    transactions::record_external_id_alias(
+                        &mut *conn, account.id, saved.id, current, false, now,
+                    )
+                    .await?;
+                }
+                transactions::record_external_id_alias(
+                    &mut *conn,
+                    account.id,
+                    saved.id,
+                    &line.external_id,
+                    false,
+                    now,
+                )
+                .await?;
             }
             None => {
+                let key = (line.date, line.amount.normalize());
+                let has_candidate =
+                    candidate_groups.contains(&key) || taken_ids.contains(&line.external_id);
+                if has_candidate {
+                    transactions::upsert_import_conflict(
+                        &mut *conn,
+                        &transactions::NewImportConflict {
+                            account_id: account.id,
+                            external_id: &line.external_id,
+                            date: line.date,
+                            description: &line.label,
+                            amount: line.amount,
+                            native_currency: "EUR",
+                            now,
+                        },
+                    )
+                    .await?;
+                    pending_conflicts += 1;
+                    continue;
+                }
                 let mut row =
                     NewTransaction::new(account.id, line.date, line.label.clone(), line.amount);
                 row.external_id = Some(line.external_id.clone());
-                transactions::insert(&mut *conn, &row, state.clock.now()).await?;
+                let saved = transactions::insert(&mut *conn, &row, now).await?;
+                transactions::clear_import_conflict(&mut *conn, account.id, &line.external_id)
+                    .await?;
+                taken_ids.insert(line.external_id.clone());
+                transactions::record_external_id_alias(
+                    &mut *conn,
+                    account.id,
+                    saved.id,
+                    &line.external_id,
+                    false,
+                    now,
+                )
+                .await?;
             }
         }
+    }
+    if pending_conflicts > 0 {
+        tracing::info!(
+            "La Banque Postale left {pending_conflicts} incoming transaction(s) awaiting identity resolution on account {}",
+            account.id
+        );
     }
     Ok(())
 }
@@ -1212,9 +1394,12 @@ fn prefixed(raw: Option<&str>) -> Result<String, SyncError> {
 // --- status ----------------------------------------------------------------------------
 
 pub async fn get_status(state: &AppState, member_id: i64) -> AppResult<SessionStatusResponse> {
-    Ok(session::find_by_member(&state.db, member_id)
-        .await?
-        .map_or_else(SessionStatusResponse::inactive, |s| to_status(state, &s)))
+    match session::find_by_member(&state.db, member_id).await? {
+        Some(session) => to_status(state, &state.db, &session).await,
+        None => Ok(SessionStatusResponse::inactive(
+            pending_conflicts_for_member(&state.db, member_id).await?,
+        )),
+    }
 }
 
 /// Forgets the stored session in Picsou only (the bank session is not revoked); cancels any login

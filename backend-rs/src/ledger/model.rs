@@ -338,6 +338,15 @@ pub struct Account {
 }
 
 impl Account {
+    /// A non-manual account the La Banque Postale sync writes, recognised by its external id.
+    pub fn is_synced_lbp(&self) -> bool {
+        !self.is_manual
+            && self
+                .external_account_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("lbp_"))
+    }
+
     /// A non-manual account the Yomoni sync writes, recognised by its external id.
     pub fn is_synced_yomoni_life(&self) -> bool {
         !self.is_manual

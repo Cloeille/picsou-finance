@@ -330,6 +330,29 @@ pub async fn save_categorization<'e>(db: impl DbExec<'e>, tx: &Transaction) -> s
     Ok(())
 }
 
+/// Writes AI categorization only while the row is still uncategorized and not manual: a merge
+/// or member edit committed while the model call was in flight wins over the delayed result.
+pub async fn save_ai_categorization<'e>(
+    db: impl DbExec<'e>,
+    tx: &Transaction,
+) -> sqlx::Result<bool> {
+    let result = crate::db::query(
+        "UPDATE \"transaction\" SET merchant_label = $2, merchant_brand_id = $3, category_id = $4, \
+         category_manual = $5, ai_suggested_category_id = $6, ai_confidence = $7 \
+         WHERE id = $1 AND category_id IS NULL AND category_manual = false",
+    )
+    .bind(tx.id)
+    .bind(&tx.merchant_label)
+    .bind(tx.merchant_brand_id)
+    .bind(tx.category_id)
+    .bind(tx.category_manual)
+    .bind(tx.ai_suggested_category_id)
+    .bind(tx.ai_confidence)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
 /// Categories by id, whoever owns them (a transaction's category is read through its id).
 pub async fn categories_by_ids<'e>(
     db: impl DbExec<'e>,

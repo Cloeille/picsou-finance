@@ -22,8 +22,8 @@ use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate, null_as_false};
 use crate::ledger::instrument::normalize_isin;
 use crate::ledger::manual_transactions::{
-    self, ManualEntryContext, PeerLoanLink, PeerLoanLinkKind, TransactionRequest,
-    TransactionResponse,
+    self, ManualEntryContext, PeerLoanLink, PeerLoanLinkKind, TransactionImportConflictResponse,
+    TransactionRequest, TransactionResponse,
 };
 use crate::ledger::model::{
     Account, AccountDisplayPref, AccountType, BalanceSnapshot, SnapshotSource,
@@ -1251,6 +1251,58 @@ pub async fn update_transaction(
                 name: None,
             })
         },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(axum::Json(response))
+}
+
+pub async fn merge_transactions(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<i64>,
+    Json(req): Json<manual_transactions::MergeTransactionsRequest>,
+) -> AppResult<axum::Json<TransactionResponse>> {
+    let mut tx = state.db.begin().await?;
+    let response = manual_transactions::merge_transactions(
+        &mut tx.as_handle(),
+        id,
+        auth.member_id,
+        &req,
+        state.clock.now(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(axum::Json(response))
+}
+
+pub async fn get_import_conflicts(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<i64>,
+) -> AppResult<axum::Json<Vec<TransactionImportConflictResponse>>> {
+    let mut conn = state.db.pool_handle();
+    let conflicts =
+        manual_transactions::list_import_conflicts(&mut conn, id, auth.member_id).await?;
+    Ok(axum::Json(conflicts))
+}
+
+pub async fn resolve_import_conflict(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path((id, conflict_id)): Path<(i64, i64)>,
+    Json(req): Json<manual_transactions::ResolveTransactionImportConflictRequest>,
+) -> AppResult<axum::Json<TransactionResponse>> {
+    let kb = state.ledger.knowledge_base(&state.db).await?;
+    let mut tx = state.db.begin().await?;
+    let response = manual_transactions::resolve_import_conflict(
+        &mut tx.as_handle(),
+        &kb,
+        id,
+        conflict_id,
+        auth.member_id,
+        &req,
+        state.clock.now(),
     )
     .await?;
     tx.commit().await?;

@@ -31,6 +31,7 @@ const DISCONNECTED = {
   lastSyncError: null,
   unsupported: [],
   unsupportedCount: 0,
+  pendingConflicts: 0,
   savedIdentifier: null,
 }
 
@@ -80,6 +81,20 @@ describe('LbpTab', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('keeps the pending-conflict review note visible after a failed sync', async () => {
+    apiGet.mockResolvedValue({
+      data: {
+        ...ACTIVE,
+        syncStatus: 'FAILED',
+        lastSyncError: 'UPSTREAM_UNAVAILABLE',
+        pendingConflicts: 2,
+      },
+    })
+    renderTab()
+    expect(await screen.findByText('sync.lbp.pendingConflicts')).toBeInTheDocument()
+    expect(screen.queryByText('sync.lbp.syncSuccess')).not.toBeInTheDocument()
   })
 
   it('asks for the identifier only, never a password', async () => {

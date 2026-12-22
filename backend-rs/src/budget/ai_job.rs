@@ -354,7 +354,7 @@ async fn apply_results(
         else {
             continue;
         };
-        if tx.category_id.is_some() {
+        if tx.category_id.is_some() || tx.category_manual {
             continue;
         }
         if auto {
@@ -371,7 +371,9 @@ async fn apply_results(
             tx.ai_suggested_category_id = Some(category_id);
             tx.ai_confidence = Some(pct);
         }
-        repo::save_categorization(&state.db, &tx).await?;
+        if !repo::save_ai_categorization(&state.db, &tx).await? {
+            continue;
+        }
         out.insert(*id, auto);
     }
     Ok(out)
@@ -570,6 +572,19 @@ async fn log_calls(
         let Some(r) = results.get(id) else {
             continue;
         };
+        // A merge can retire the target while the model call is in flight. Lock the target if it
+        // still exists; otherwise record a terminal row with no transaction_id instead of failing
+        // the foreign key and rolling back the whole chunk's audit writes.
+        let live =
+            crate::ledger::transactions::find_by_id_and_member_for_update(&mut tx, *id, member_id)
+                .await?
+                .is_some();
+        let status = if live {
+            r.status.clone()
+        } else {
+            "TARGET_RETIRED".to_owned()
+        };
+        let applied = live && decisions.get(id).copied().unwrap_or(false);
         crate::db::query(
             "INSERT INTO ai_call_log (created_at, member_id, transaction_id, merchant_label, batch_id, provider, model, \
              prompt, response, prompt_tokens, completion_tokens, total_tokens, latency_ms, status, error, chosen_slug, \
@@ -577,7 +592,7 @@ async fn log_calls(
         )
         .bind(now)
         .bind(member_id)
-        .bind(id)
+        .bind(live.then_some(*id))
         .bind(inputs.get(id).map(|i| i.merchant_label.clone()))
         .bind(batch)
         .bind(provider)
@@ -588,11 +603,11 @@ async fn log_calls(
         .bind(r.completion_tokens)
         .bind(r.total_tokens)
         .bind(r.latency_ms)
-        .bind(&r.status)
+        .bind(&status)
         .bind(&r.error)
         .bind(r.suggestion.as_ref().map(|s| s.category_slug.clone()))
         .bind(r.suggestion.as_ref().map(|s| confidence_percent(s.confidence)))
-        .bind(decisions.get(id).copied().unwrap_or(false))
+        .bind(applied)
         .execute(&mut tx)
         .await?;
     }

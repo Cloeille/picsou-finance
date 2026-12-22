@@ -441,3 +441,92 @@ async fn v168_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category(
     .unwrap();
     assert_eq!(remaining_old, vec![9202, 9302, 9402, 9502]);
 }
+
+const V176: &str = "V176__transaction_external_id_alias.sql";
+
+#[tokio::test]
+async fn v176_backfills_existing_external_ids_as_aliases() {
+    let db = fresh_database().await;
+    let mut conn = connect(&db).await;
+    let v176 = flyway::migrations()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.script == V176)
+        .expect("V176 is embedded");
+    sqlx::raw_sql("DROP TABLE transaction_external_id_alias")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO family_member (id, display_name) VALUES (900, 'Doe');
+         INSERT INTO account (id, member_id, name, type, currency, current_balance)
+             VALUES (900, 900, 'CCP', 'CHECKING', 'EUR', 0);
+         INSERT INTO \"transaction\" (id, account_id, date, description, amount, external_id)
+             VALUES
+                 (9001, 900, '2026-01-02', 'OLD LABEL', -10, 'lbp_old'),
+                 (9002, 900, '2026-01-03', 'NO ID', 5, NULL),
+                 (9003, 900, '2026-01-04', 'OTHER BANK', 7, 'other_bank');",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+
+    sqlx::raw_sql(sqlx::AssertSqlSafe(v176.sql.as_str()))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+
+    let aliases: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT transaction_id, external_id FROM transaction_external_id_alias ORDER BY id",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(aliases, vec![(9001, "lbp_old".to_owned())]);
+}
+
+const V178: &str = "V178__transaction_alias_merge_confirmed.sql";
+
+#[tokio::test]
+async fn v178_marks_non_current_aliases_as_explicit_merges() {
+    let db = fresh_database().await;
+    let mut conn = connect(&db).await;
+    let v178 = flyway::migrations()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.script == V178)
+        .expect("V178 is embedded");
+    sqlx::raw_sql(
+        "ALTER TABLE transaction_external_id_alias DROP COLUMN merge_confirmed;
+         INSERT INTO family_member (id, display_name) VALUES (910, 'Doe');
+         INSERT INTO account (id, member_id, name, type, currency, current_balance)
+             VALUES (910, 910, 'CCP', 'CHECKING', 'EUR', 0);
+         INSERT INTO \"transaction\" (id, account_id, date, description, amount, external_id)
+             VALUES (9101, 910, '2026-01-02', 'CURRENT', -10, 'lbp_current');
+         INSERT INTO transaction_external_id_alias (account_id, transaction_id, external_id)
+             VALUES (910, 9101, 'lbp_current'), (910, 9101, 'lbp_old');",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+
+    sqlx::raw_sql(sqlx::AssertSqlSafe(v178.sql.as_str()))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+
+    let flags: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT external_id, merge_confirmed FROM transaction_external_id_alias \
+         WHERE account_id = 910 ORDER BY external_id",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(
+        flags,
+        vec![
+            ("lbp_current".to_owned(), false),
+            ("lbp_old".to_owned(), true),
+        ]
+    );
+}

@@ -16,6 +16,7 @@ const idleSession = {
   lastSyncError: null,
   unsupported: [],
   unsupportedCount: 0,
+  pendingConflicts: 0,
   savedIdentifier: null,
 } satisfies LbpSessionStatus
 

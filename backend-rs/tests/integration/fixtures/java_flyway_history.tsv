@@ -169,3 +169,7 @@
 169	173	crowdfunding loan	SQL	V173__crowdfunding_loan.sql	1431038735	t
 170	174	amex stored credentials	SQL	V174__amex_stored_credentials.sql	1649572439	t
 171	175	ibkr cash history backfill	SQL	V175__ibkr_cash_history_backfill.sql	-1833772744	t
+172	176	transaction external id alias	SQL	V176__transaction_external_id_alias.sql	-377113106	t
+173	177	transaction import conflict	SQL	V177__transaction_import_conflict.sql	812760936	t
+174	178	transaction alias merge confirmed	SQL	V178__transaction_alias_merge_confirmed.sql	-1276263670	t
+175	179	lbp card budget source	SQL	V179__lbp_card_budget_source.sql	-130840277	t

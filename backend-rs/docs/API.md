@@ -694,6 +694,81 @@ priced — a manually entered position, or one whose ticker no provider resolves
 ]
 ```
 
+#### `POST /api/accounts/{id}/transactions/merge`
+
+Folds a synced duplicate into the kept transaction of a La Banque Postale account.
+
+- **Auth:** Required
+
+**Request body — `MergeTransactionsRequest`:**
+| Field | Type | Constraints |
+|-------|------|-------------|
+| `keepId` | `number` | @Min(1); synced row kept with its ID and values |
+| `removeId` | `number` | @Min(1); synced row deleted after transfers |
+
+Both rows must belong to the path account and member, be distinct, and share the
+same date, amount and native currency. The account row and both transactions are
+locked in a deterministic order, so concurrent merges, syncs and peer-loan link
+writes serialize. The kept row receives any alias and linked reference of the
+duplicate (aliases from the merge become merge-confirmed so later syncs do not
+reopen the same conflict), keeps its own values (including a category chosen by
+hand), carries over a manual category from the duplicate when its own is only
+automatic or empty, and fills any other field it had not set. A row already
+linked to a peer loan is refused when the other row is also linked, or when
+either row holds several claims, rather than repointing multiple records to one
+transaction. All operations commit or roll back together.
+
+**Response `200` — `TransactionResponse` of the kept row**, including
+`peerLoanLink` when the kept row carries a peer-loan lending or repayment link.
+Account responses expose `canMergeDuplicates: true` on synced La Banque Postale
+accounts (computed by the backend, independent of the editable provider label).
+
+**Errors:** 400 (non-LBP account or row, manual row, self-merge, missing external id, mismatched date/amount/currency, conflicting peer-loan claims), 404, 422
+
+---
+
+#### `GET /api/accounts/{id}/transaction-conflicts`
+
+Lists the incoming La Banque Postale lines held outside the ledger for explicit
+member resolution. Each item carries its identifier, date, description, amount,
+currency and the existing transaction ids it could name. Pending conflicts stay
+available until resolved or until a complete snapshot omits the whole account,
+even when later statements no longer list the incoming identifier.
+
+- **Auth:** Required
+
+**Response `200`:** array of `TransactionImportConflictResponse`
+(`id`, `date`, `description`, `amount`, `nativeCurrency`, `candidateTransactionIds`).
+
+**Errors:** 404 (account not found or not owned by the member)
+
+---
+
+#### `POST /api/accounts/{id}/transaction-conflicts/{conflictId}/resolve`
+
+Resolves one pending incoming line. `MERGE` attaches it to an existing synced LBP
+row (`keepId`), records the incoming identifier as a merge-confirmed alias,
+refuses to change the date or amount of a row linked to a peer loan, and
+refreshes the merchant fields and immediate-debit card budget exclusion when
+the description or date changes. `DISTINCT` releases the identifier from any alias and imports the line
+as a separate transaction, applying the immediate-debit card budget exclusion
+with the live checking accounts persisted for the card's latest complete
+snapshot. The conflict row is consumed in the same database transaction.
+
+- **Auth:** Required
+
+**Request body — `ResolveTransactionImportConflictRequest`:**
+| Field | Type | Constraints |
+|-------|------|-------------|
+| `resolution` | `"MERGE" \| "DISTINCT"` | required |
+| `keepId` | `number` | required for `MERGE`, @Min(1) |
+
+**Response `200` — `TransactionResponse` of the kept or created row.**
+
+**Errors:** 400 (non-LBP account, identifier already owned by another row, missing `keepId`, peer-loan-linked row with a different date or amount), 404, 422
+
+---
+
 #### `POST /api/accounts/export`
 
 Builds an `.xlsx` workbook with one sheet per selected account — identity, positions, and property

@@ -43,6 +43,23 @@ pub async fn find_by_id_and_member<'e>(
         .await
 }
 
+/// `find_by_id_and_member`, holding the account row until the transaction ends. Sync and manual
+/// merges both take this lock before touching the account's transactions.
+pub async fn find_by_id_and_member_for_update<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    member_id: i64,
+) -> sqlx::Result<Option<Account>> {
+    crate::db::query_as(&format!(
+        "{} FOR UPDATE",
+        select("a.id = $1 AND a.member_id = $2")
+    ))
+    .bind(id)
+    .bind(member_id)
+    .fetch_optional(db)
+    .await
+}
+
 /// findAllById: the live accounts among ids, in creation order.
 pub async fn find_by_ids<'e>(db: impl DbExec<'e>, ids: &[i64]) -> sqlx::Result<Vec<Account>> {
     crate::db::query_as(&format!(
