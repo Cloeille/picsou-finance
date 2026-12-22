@@ -22,13 +22,13 @@ use uuid::Uuid;
 
 use super::amex_parsers::{self, AccountPayload};
 use super::bnp::{
-    build_cookie_header, merge_set_cookies, random_hex, sha256_hex, ApiError, StoredCookie,
-    WebviewStartResponse, WebviewStatusResponse,
+    ApiError, StoredCookie, WebviewStartResponse, WebviewStatusResponse, build_cookie_header,
+    merge_set_cookies, random_hex, sha256_hex,
 };
 use super::{
-    check_navigation_scheme, document_ready_complete, enforce_main_frame_url,
-    is_domain_or_subdomain, poll_webview_slot, read_capped_text, EvalPollError, ReadBodyError,
-    PENDING_SENTINEL,
+    EvalPollError, PENDING_SENTINEL, ReadBodyError, check_navigation_scheme,
+    document_ready_complete, enforce_main_frame_url, is_domain_or_subdomain, poll_webview_slot,
+    read_capped_text,
 };
 
 const LOGIN_URL: &str = "https://www.americanexpress.com/fr-fr/account/login/";
@@ -55,8 +55,7 @@ const MAX_CACHE_ENTRIES: usize = 8;
 const MAX_COOKIES: usize = 250;
 const MAX_SESSION_STATE_BYTES: usize = 250_000;
 const MAX_RESPONSE_BYTES: usize = 8_000_000;
-const REFRESH_USER_AGENT: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const REFRESH_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 #[derive(Debug, Clone)]
 enum ProcessStatus {
@@ -581,6 +580,7 @@ impl AmexWebviewManager {
             account_token.as_deref(),
             enrichment_hint.as_ref(),
             true,
+            || {},
             |path, tok| {
                 let win = window.clone();
                 let path = path.to_owned();
@@ -626,26 +626,38 @@ impl AmexWebviewManager {
         &self,
         session_state: &str,
         history: bool,
-    ) -> Result<Vec<AccountPayload>, ApiError> {
+    ) -> Result<super::renewal::Read<Vec<AccountPayload>>, ApiError> {
+        use super::renewal::{Read, checkpoint};
         let decoded = decode_session_state(session_state)?;
         if let Some(accounts) = self.take_cached_snapshot(session_state) {
-            return Ok(accounts);
+            return Ok(Read::Complete(accounts));
         }
         if decoded.cookies.is_empty() {
             return Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
         }
 
-        let jar = Arc::new(Mutex::new(decoded.cookies));
-        let mut account_token = decoded.account_token;
+        let jar = Arc::new(Mutex::new(decoded.cookies.clone()));
+        let mut account_token = decoded.account_token.clone();
         if account_token.is_none() {
             let member = self.http_fetch_json(&jar, MEMBER_PATH, None).await?;
             account_token = amex_parsers::account_token_from_member_payload(&member);
         }
 
-        fetch_snapshot_with(
+        let mut confirmed = None;
+        let result = fetch_snapshot_with(
             account_token.as_deref(),
             decoded.enrichment.as_ref(),
             history,
+            || {
+                confirmed = checkpoint(&decoded.cookies, &jar).and_then(|cookies| {
+                    encode_session(
+                        cookies,
+                        decoded.account_token.clone(),
+                        decoded.enrichment.clone(),
+                    )
+                    .ok()
+                });
+            },
             |path, tok| {
                 let jar = Arc::clone(&jar);
                 let path = path.to_owned();
@@ -653,7 +665,15 @@ impl AmexWebviewManager {
                 async move { self.http_fetch_json(&jar, &path, tok.as_deref()).await }
             },
         )
-        .await
+        .await;
+        match (result, confirmed) {
+            (Ok(accounts), Some(session_state)) => Ok(Read::Renewed {
+                accounts,
+                session_state,
+            }),
+            (Ok(accounts), None) => Ok(Read::Complete(accounts)),
+            (Err(err), state) => Read::failed(err, state),
+        }
     }
 
     async fn http_fetch_json(
@@ -735,6 +755,7 @@ async fn fetch_snapshot_with<F, Fut>(
     account_token: Option<&str>,
     enrichment: Option<&AmexEnrichment>,
     history: bool,
+    on_balance: impl FnOnce(),
     fetch: F,
 ) -> Result<Vec<AccountPayload>, ApiError>
 where
@@ -744,6 +765,7 @@ where
     let balance_json = fetch(BALANCES_PATH, account_token).await?;
     let parsed_balance = amex_parsers::parse_balance(&balance_json, account_token)
         .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.0))?;
+    on_balance();
     let effective_token = account_token.or(parsed_balance.account_token.as_deref());
 
     let scheduled_due = match fetch(SCHEDULED_PAYMENTS_PATH, effective_token).await {
@@ -1225,7 +1247,7 @@ mod tests {
 
     #[tokio::test]
     async fn snapshot_fetch_handles_pending_failure_without_dropping_posted() {
-        let accounts = fetch_snapshot_with(Some("tok-1"), None, false, |path, _tok| {
+        let accounts = fetch_snapshot_with(Some("tok-1"), None, false, || {}, |path, _tok| {
             let path = path.to_owned();
             async move {
                 if path.starts_with("/api/servicing/v1/financials/balances") {
@@ -1261,23 +1283,32 @@ mod tests {
     async fn cached_snapshot_is_returned_on_first_accounts_call() {
         let mgr = AmexWebviewManager::new();
         let state = encode_session(vec![], Some("tok-1".to_owned()), None).unwrap();
-        let sample = fetch_snapshot_with(Some("tok-1"), None, false, |path, _| {
-            let path = path.to_owned();
-            async move {
-                if path.starts_with("/api/servicing/v1/financials/balances") {
-                    Ok(json!([{"account_token": "tok-1", "total_balance_amount": "55.00"}]))
-                } else if path.contains("status=posted") || path.contains("status=pending") {
-                    Ok(json!({"transactions": []}))
-                } else {
-                    Ok(json!([]))
+        let sample = fetch_snapshot_with(
+            Some("tok-1"),
+            None,
+            false,
+            || {},
+            |path, _| {
+                let path = path.to_owned();
+                async move {
+                    if path.starts_with("/api/servicing/v1/financials/balances") {
+                        Ok(json!([{"account_token": "tok-1", "total_balance_amount": "55.00"}]))
+                    } else if path.contains("status=posted") || path.contains("status=pending") {
+                        Ok(json!({"transactions": []}))
+                    } else {
+                        Ok(json!([]))
+                    }
                 }
-            }
-        })
+            },
+        )
         .await
         .unwrap();
         mgr.remember_snapshot(&state, sample.clone());
 
         let returned = mgr.accounts(&state, true).await.unwrap();
+        let super::super::renewal::Read::Complete(returned) = returned else {
+            panic!("a cached snapshot cannot rotate cookies");
+        };
         assert_eq!(returned, sample);
 
         // Once consumed, desktop-only empty-cookie session reports SESSION_EXPIRED on next refresh.

@@ -83,4 +83,35 @@ describe('IbkrTab', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'sync.ibkr.sync' }))
     expect(await screen.findByText('Interactive Brokers: token has expired (code 1015)')).toBeInTheDocument()
   })
+
+  it('shows the Flex Query setup guide, collapsed, whether connected or not', async () => {
+    apiGet.mockResolvedValue({
+      data: { connected: true, connectionId: 1, status: 'CONNECTED', lastSyncedAt: null, maskedToken: '••••3F29' },
+    })
+
+    renderTab()
+
+    // Astryx hides a closed disclosure with its own style sheet, which jsdom does not load: the
+    // state is read from the trigger, and the steps are looked for in the region it controls.
+    const toggle = await screen.findByRole('button', { name: 'sync.ibkr.guide.title' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    const region = document.getElementById(toggle.getAttribute('aria-controls') ?? '')
+    expect(region).not.toBeNull()
+
+    fireEvent.click(toggle)
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    for (const step of ['open', 'openPositions', 'accountInformation', 'trades', 'cashReport', 'delivery', 'token']) {
+      expect(region).toContainElement(screen.getByText(`sync.ibkr.guide.${step}`))
+    }
+  })
+
+  it('shows the setup guide on the connect form too', async () => {
+    apiGet.mockResolvedValue({ data: { connected: false, connectionId: null, status: null, lastSyncedAt: null, maskedToken: null } })
+
+    renderTab()
+
+    expect(await screen.findByLabelText('sync.ibkr.token')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'sync.ibkr.guide.title' })).toBeInTheDocument()
+  })
 })

@@ -1,144 +1,61 @@
-import { useState, useMemo } from 'react'
+import { Suspense, useState, useMemo } from 'react'
 import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { useAccounts, useAccountTree, useSetDisplayOrder, useSetListCollapsed } from '@/features/accounts/hooks'
+import {
+  useAccounts,
+  useAccountTree,
+  useRealEstateSummary,
+  useSetDisplayOrder,
+  useSetListCollapsed,
+} from '@/features/accounts/hooks'
 import { orderAccountsForList, splitCollapsed } from '@/features/accounts/display'
 import { useHistory } from '@/features/history/hooks'
+import type { NetWorthPoint } from '@/features/history/api'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
 import { usePeerLoansOverview } from '@/features/peer-loans/hooks'
-import { PeerLoansOverviewCard } from '@/components/peer-loan/PeerLoansOverviewCard'
-import { AddAccountModal } from '@/components/shared/AddAccountModal'
 import { AddPropertyModal } from '@/components/property/AddPropertyModal'
+import { lazyWithRetry } from '@/lib/chunk-reload'
 import { ExportAccountsModal } from '@/components/shared/ExportAccountsModal'
 import { AddScpiModal } from '@/components/scpi/AddScpiModal'
-import { AccountCard } from '@/components/shared/AccountCard'
-import { AccountsStackedChart } from '@/components/shared/AccountsStackedChart'
-import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { PageHeader } from '@/components/shared/PageHeader'
-import { ScrollStrip } from '@/components/shared/ScrollStrip'
-import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { Skeleton } from '@/components/ui/skeleton'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import {
-  Plus,
-  Wallet,
-  TrendUp,
-  TrendDown,
-  DownloadSimple,
-  Eye,
-  EyeSlash,
-  CaretUp,
-  CaretDown,
-  ArrowsDownUp,
-  Check,
-  PiggyBank,
-} from '@phosphor-icons/react'
-import { signedAmountClass } from '@/lib/money'
-import { cn, formatPercent } from '@/lib/utils'
-import { HOLDING_ACCOUNT_TYPES, LIABILITY_ACCOUNT_TYPES } from '@/lib/constants'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Icon } from '@astryxdesign/core/Icon'
+import { MoreMenu } from '@astryxdesign/core/MoreMenu'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Tab, TabList } from '@astryxdesign/core/TabList'
+import { Text } from '@astryxdesign/core/Text'
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
+import { ArrowsDownUp, Check, DownloadSimple, Eye, EyeSlash, HandCoins, PiggyBank, PlugsConnected, Plus, Wallet } from '@phosphor-icons/react'
+import { useMoney } from '@/hooks/use-money'
+import { HOLDING_ACCOUNT_TYPES } from '@/lib/constants'
+import { ASSET_GROUP_OF, ASSET_GROUP_ORDER, type AssetGroup } from '@/features/accounts/asset-groups'
 import { accountInvestedAt, accountPnlAt, hasMeasurableGain } from '@/features/accounts/pnl'
 import { useAppStore } from '@/stores/app-store'
-import type { Account, AccountType } from '@/types/api'
+import type { AccountType } from '@/types/api'
+import { groupAccountEntries, moveInGroup, netWorthContribution, type AccountEntry } from './account-list'
+import { AccountGroupList } from './AccountGroupList'
+import { PositionsCard } from './PositionsCard'
+import { AccountsSummaryCard } from './AccountsSummaryCard'
+import { gainFact, realEstateFacts, receivableFacts } from './summary-facts'
 
-type AssetFilter = 'ALL' | 'STOCKS' | 'METALS' | 'SAVINGS' | 'CHECKING' | 'CRYPTO' | 'REAL_ESTATE' | 'RECEIVABLES' | 'DEBTS' | 'OTHER'
+type AssetFilter = 'ALL' | AssetGroup
 
-const FILTER_KEYS: AssetFilter[] = ['ALL', 'STOCKS', 'METALS', 'SAVINGS', 'CHECKING', 'CRYPTO', 'REAL_ESTATE', 'RECEIVABLES', 'DEBTS', 'OTHER']
-const CATEGORY_FILTER_KEYS: AssetFilter[] = FILTER_KEYS.filter((f) => f !== 'ALL')
-const MAX_PRIMARY_CATEGORIES = 5
+// The tab panel the type tabs control: the summary and the list below them.
+const PANEL_ID = 'accounts-panel'
 
-const ASSET_FILTER_MAP: Record<AssetFilter, AccountType[] | null> = {
-  ALL: null,
-  STOCKS: ['PEA', 'COMPTE_TITRES', 'EMPLOYEE_SAVINGS', 'ASSURANCE_VIE', 'PER', 'BROKERAGE'],
-  METALS: ['PRECIOUS_METALS'],
-  SAVINGS: ['LEP', 'LIVRET_A', 'LDDS', 'LIVRET_JEUNE', 'PEL', 'CEL', 'SAVINGS'],
-  CHECKING: ['CHECKING'],
-  CRYPTO: ['CRYPTO'],
-  REAL_ESTATE: ['REAL_ESTATE', 'SCPI'],
-  RECEIVABLES: ['PEER_LOAN'],
-  DEBTS: LIABILITY_ACCOUNT_TYPES,
-  OTHER: ['OTHER'],
-}
-
-const TYPE_GROUP_META: Record<string, { key: string; labelKey: string; color: string }> = {
-  STOCKS:      { key: 'STOCKS',      labelKey: 'accounts.filters.STOCKS',      color: '#6366f1' },
-  METALS:      { key: 'METALS',      labelKey: 'accounts.filters.METALS',      color: '#eab308' },
-  SAVINGS:     { key: 'SAVINGS',     labelKey: 'accounts.filters.SAVINGS',     color: '#22c55e' },
-  CHECKING:    { key: 'CHECKING',    labelKey: 'accounts.filters.CHECKING',    color: '#0ea5e9' },
-  CRYPTO:      { key: 'CRYPTO',      labelKey: 'accounts.filters.CRYPTO',      color: '#f97316' },
-  REAL_ESTATE: { key: 'REAL_ESTATE', labelKey: 'accounts.filters.REAL_ESTATE', color: '#a855f7' },
-  RECEIVABLES: { key: 'RECEIVABLES', labelKey: 'accounts.filters.RECEIVABLES', color: '#0d9488' },
-  DEBTS:       { key: 'DEBTS',       labelKey: 'accounts.filters.DEBTS',       color: '#ef4444' },
-  OTHER:       { key: 'OTHER',       labelKey: 'accounts.filters.OTHER',       color: '#94a3b8' },
-}
-
-const TYPE_TO_GROUP: Record<AccountType, string> = {
-  PEA: 'STOCKS',
-  COMPTE_TITRES: 'STOCKS',
-  EMPLOYEE_SAVINGS: 'STOCKS',
-  ASSURANCE_VIE: 'STOCKS',
-  PER: 'STOCKS',
-  BROKERAGE: 'STOCKS',
-  PRECIOUS_METALS: 'METALS',
-  OTHER: 'OTHER',
-  LEP: 'SAVINGS',
-  LIVRET_A: 'SAVINGS',
-  LDDS: 'SAVINGS',
-  LIVRET_JEUNE: 'SAVINGS',
-  PEL: 'SAVINGS',
-  CEL: 'SAVINGS',
-  SAVINGS: 'SAVINGS',
-  CHECKING: 'CHECKING',
-  CRYPTO: 'CRYPTO',
-  REAL_ESTATE: 'REAL_ESTATE',
-  SCPI: 'REAL_ESTATE',
-  PEER_LOAN: 'RECEIVABLES',
-  LOAN: 'DEBTS',
-  CREDIT_CARD: 'DEBTS',
-}
-
-
-// ─── Inline pocket card (smaller, with "alloué" tooltip) ─────────────────────
-
-function PocketCard({ account, onClick }: { account: Account; onClick?: () => void }) {
-  return (
-    <Card
-      className="cursor-pointer transition-shadow hover:shadow-md"
-      onClick={onClick}
-    >
-      <CardContent className="flex items-start gap-3">
-        <div
-          className="mt-1 h-8 w-1 shrink-0 rounded-full"
-          style={{ backgroundColor: account.color }}
-        />
-        <div className="min-w-0 flex-1">
-          <span className="truncate text-sm font-medium">{account.name}</span>
-          <div className="mt-1">
-            <CurrencyDisplay
-              value={account.currentBalance}
-              currency={account.currency}
-              className="text-base font-semibold"
-            />
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
+const AddAccountModal = lazyWithRetry(() =>
+  import('@/components/shared/AddAccountModal').then((m) => ({ default: m.AddAccountModal })),
+)
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export function AccountsPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const money = useMoney()
 
   const { data: accounts, isLoading: isAccountsLoading, isError: isAccountsError, refetch: refetchAccounts } = useAccounts()
   // The demo adapter has no handler for the export route, and an unhandled route resolves to
@@ -148,11 +65,23 @@ export function AccountsPage() {
   const hasSavingsSuggestions = Array.isArray(savingsSuggestions) && savingsSuggestions.length > 0
 
   const [showCreateModal, setShowCreateModal] = useState(false)
+  const [createModalMounted, setCreateModalMounted] = useState(false)
   const [createType, setCreateType] = useState<AccountType | undefined>()
   const [showPropertyModal, setShowPropertyModal] = useState(false)
   const [showExportModal, setShowExportModal] = useState(false)
   const [showScpiModal, setShowScpiModal] = useState(false)
-  const [filter, setFilter] = useState<AssetFilter>('ALL')
+  const [selectedFilter, setFilter] = useState<AssetFilter>('ALL')
+  // A type is offered once the member has an account of it, in the list's order. An empty type
+  // had its own tab behind a "More" menu; everything it led to (a property, a loan to a relative)
+  // is in "Add an account".
+  const { nonPocketAccounts: allNonPocketAccounts } = useAccountTree(accounts)
+  const tabs = useMemo<AssetFilter[]>(() => {
+    // Use the same groups as the list. A pocket alone never creates a tab.
+    const groups = new Set(allNonPocketAccounts.map((account) => ASSET_GROUP_OF[account.type]))
+    return ['ALL', ...ASSET_GROUP_ORDER.filter((group) => groups.has(group))]
+  }, [allNonPocketAccounts])
+  // A tab that empties (its last account deleted) hands over to "All" rather than an empty page.
+  const filter: AssetFilter = tabs.includes(selectedFilter) ? selectedFilter : 'ALL'
   const [reorderMode, setReorderMode] = useState(false)
   const reorderActive = reorderMode && filter === 'ALL'
   const setDisplayOrder = useSetDisplayOrder()
@@ -171,6 +100,11 @@ export function AccountsPage() {
       .map((loan) => loan.accountId)),
     [peerLoansOverview.data],
   )
+  // Each loan's state and progress, read by its row in the list.
+  const peerLoansById = useMemo(
+    () => new Map((peerLoansOverview.data?.loans ?? []).map((loan) => [loan.accountId, loan])),
+    [peerLoansOverview.data],
+  )
   const visibleAccounts = useMemo(() => {
     if (!accounts) return accounts
     const hideClosed = closedPeerLoanIds.size > 0
@@ -178,130 +112,65 @@ export function AccountsPage() {
     return hideClosed ? accounts.filter((account) => !closedPeerLoanIds.has(account.id)) : accounts
   }, [accounts, filter, showClosed, closedPeerLoanIds])
 
-  // The Créances tab shows the member-wide overview in place of the generic summary. The
-  // closed toggle only filters the cards: the table keeps every loan so its history stays
-  // readable, and the chart always reflects the full ledger.
-  const showsReceivablesOverview = filter === 'RECEIVABLES'
-    && (peerLoansOverview.data?.loans.length ?? 0) > 0
+  // Every loan closed and hidden: the tab says so and offers them back, rather than "no account".
+  const onlyClosedLoans = filter === 'RECEIVABLES' && !showClosed && closedPeerLoanIds.size > 0
 
   // ── Pocket grouping ──────────────────────────────────────────────────────────
   //
   // Pockets (accounts with parentAccountId set) are excluded from the flat list
-  // to avoid double-counting their balance. They are rendered nested under their
-  // parent Revolut wallet instead. See useAccountTree for the orphaned-pocket
+  // to avoid double-counting their balance. They are listed under their parent
+  // wallet instead. See useAccountTree for the orphaned-pocket
   // fallback (parent wallet soft-deleted) that keeps such a pocket from vanishing.
 
-  const { nonPocketAccounts: allNonPocketAccounts } = useAccountTree(accounts)
-  const { nonPocketAccounts, walletGroups: allWalletGroups, standaloneAccounts: allStandaloneAccounts } =
-    useAccountTree(visibleAccounts)
+  const { nonPocketAccounts, walletGroups: allWalletGroups } = useAccountTree(visibleAccounts)
 
-  const { primaryFilters, overflowPopulatedFilters, overflowEmptyFilters } = useMemo(() => {
-    const populated: AssetFilter[] = []
-    const empty: AssetFilter[] = []
-    for (const f of CATEGORY_FILTER_KEYS) {
-      const types = ASSET_FILTER_MAP[f]
-      if (types && allNonPocketAccounts.some((a) => types.includes(a.type))) {
-        populated.push(f)
-      } else {
-        empty.push(f)
-      }
-    }
-    return {
-      primaryFilters: ['ALL', ...populated.slice(0, MAX_PRIMARY_CATEGORIES)] as AssetFilter[],
-      overflowPopulatedFilters: populated.slice(MAX_PRIMARY_CATEGORIES),
-      overflowEmptyFilters: empty,
-    }
-  }, [allNonPocketAccounts])
-  const overflowFilters = useMemo(
-    () => [...overflowPopulatedFilters, ...overflowEmptyFilters],
-    [overflowPopulatedFilters, overflowEmptyFilters],
-  )
-  const isOverflowFilterActive = overflowFilters.includes(filter)
-
-  // All non-pocket IDs for history query (split mode for per-account breakdown)
+  // All non-pocket IDs for history query (split mode for per-account breakdown; full history so ALL reaches past 12 months)
   const allAccountIds = useMemo(() => nonPocketAccounts.map((a) => a.id), [nonPocketAccounts])
-  const { data: historyData, isLoading: isHistoryLoading } = useHistory(allAccountIds, 12, true)
+  const { data: historyData, isLoading: isHistoryLoading } = useHistory(allAccountIds, 1200, true)
 
-  // Non-pocket accounts filtered by type
-  const filteredNonPockets = useMemo(() => {
-    const types = ASSET_FILTER_MAP[filter]
-    if (!types) return nonPocketAccounts
-    return nonPocketAccounts.filter((a) => types.includes(a.type))
-  }, [nonPocketAccounts, filter])
-
-  // Wallet groups: parents that have child pockets (e.g. Revolut wallet), filtered by
-  // the wallet's own type — pockets are shown in full regardless of the asset filter.
-  const walletGroups = useMemo(() => {
-    const types = ASSET_FILTER_MAP[filter]
-    if (!types) return allWalletGroups
-    return allWalletGroups.filter(({ wallet }) => types.includes(wallet.type))
-  }, [allWalletGroups, filter])
-
-  // Standalone accounts: non-pockets without any child pockets, filtered by type
-  const standaloneAccounts = useMemo(() => {
-    const types = ASSET_FILTER_MAP[filter]
-    if (!types) return allStandaloneAccounts
-    return allStandaloneAccounts.filter((a) => types.includes(a.type))
-  }, [allStandaloneAccounts, filter])
-
-  // Manual display order + collapse apply to the Tout tab only. Totals, PnL and the chart above
-  // keep using filteredNonPockets/walletGroups, so collapsed accounts stay counted everywhere.
-  const orderedStandalone = useMemo(
-    () => (filter === 'ALL' ? orderAccountsForList(standaloneAccounts) : standaloneAccounts),
-    [standaloneAccounts, filter]
+  const filteredNonPockets = useMemo(
+    () => filter === 'ALL' ? nonPocketAccounts : nonPocketAccounts.filter((a) => ASSET_GROUP_OF[a.type] === filter),
+    [nonPocketAccounts, filter],
   )
-  const orderedWalletGroups = useMemo(
-    () => (filter === 'ALL' ? orderAccountsForList(walletGroups, (g) => g.wallet) : walletGroups),
-    [walletGroups, filter]
+
+  // A wallet's pockets, shown under it whatever the filter: the filter picks the wallet by its own type.
+  const pocketsOf = useMemo(
+    () => new Map(allWalletGroups.map(({ wallet, pockets }) => [wallet.id, pockets])),
+    [allWalletGroups],
   )
-  const { shown: shownStandalone, collapsed: collapsedStandalone } = useMemo(
+  // The manual order applies to the "All" list only; a category keeps the natural order. Wallets
+  // and plain accounts share one order now that both sit in their family's group.
+  const orderedEntries = useMemo<AccountEntry[]>(() => {
+    const ordered = filter === 'ALL' ? orderAccountsForList(filteredNonPockets) : filteredNonPockets
+    return ordered.map((account) => ({ account, pockets: pocketsOf.get(account.id) ?? [] }))
+  }, [filteredNonPockets, filter, pocketsOf])
+  // Collapsed accounts hide behind the recap under "All", and stay counted in every total and
+  // chart. Arranging shows them all, to expand one again.
+  const { shown: shownEntries, collapsed: collapsedEntries } = useMemo(
     () =>
       filter === 'ALL'
-        ? splitCollapsed(orderedStandalone)
-        : { shown: orderedStandalone, collapsed: [] as Account[] },
-    [orderedStandalone, filter]
+        ? splitCollapsed(orderedEntries, (e) => e.account)
+        : { shown: orderedEntries, collapsed: [] as AccountEntry[] },
+    [orderedEntries, filter],
   )
-  const { shown: shownWalletGroups, collapsed: collapsedWalletGroups } = useMemo(
-    () =>
-      filter === 'ALL'
-        ? splitCollapsed(orderedWalletGroups, (g) => g.wallet)
-        : { shown: orderedWalletGroups, collapsed: [] as typeof orderedWalletGroups },
-    [orderedWalletGroups, filter]
+  const listGroups = useMemo(
+    () => groupAccountEntries(reorderActive ? orderedEntries : shownEntries),
+    [reorderActive, orderedEntries, shownEntries],
   )
-  // Reorder mode shows everything (to un-collapse too); normal view hides collapsed behind the recap.
-  const displayStandalone = reorderActive ? orderedStandalone : shownStandalone
-  const displayWalletGroups = reorderActive ? orderedWalletGroups : shownWalletGroups
-  const collapsedCount = collapsedStandalone.length + collapsedWalletGroups.length
-  const collapsedTotal = useMemo(() => {
-    const signed = (a: Account) =>
-      a.type === 'LOAN' ? -(a.currentBalanceEur ?? 0) : (a.currentBalanceEur ?? 0)
-    return (
-      collapsedStandalone.reduce((sum, a) => sum + signed(a), 0) +
-      collapsedWalletGroups.reduce((sum, g) => sum + signed(g.wallet), 0)
-    )
-  }, [collapsedStandalone, collapsedWalletGroups])
+  // The positions of the tab's accounts and of their pockets, collapsed ones included: like every
+  // total and chart, the card counts what the list folds away.
+  const positionAccountIds = useMemo(
+    () => new Set(filteredNonPockets.flatMap((a) => [a.id, ...(pocketsOf.get(a.id) ?? []).map((p) => p.id)])),
+    [filteredNonPockets, pocketsOf],
+  )
+  const collapsedCount = collapsedEntries.length
+  const collapsedTotal = collapsedEntries.reduce((sum, { account }) => sum + netWorthContribution(account), 0)
 
   // Display prefs are per (member, account): every viewer arranges their own view,
   // owned or shared — nothing leaks from one viewer to another.
-  const persistOrder = (standalone: Account[], groups: typeof orderedWalletGroups) => {
-    setDisplayOrder.mutate([
-      ...groups.map((g) => g.wallet.id),
-      ...standalone.map((a) => a.id),
-    ])
-  }
-  const moveStandalone = (index: number, dir: -1 | 1) => {
-    const next = [...orderedStandalone]
-    const target = index + dir
-    if (target < 0 || target >= next.length) return
-    ;[next[index], next[target]] = [next[target], next[index]]
-    persistOrder(next, orderedWalletGroups)
-  }
-  const moveWalletGroup = (index: number, dir: -1 | 1) => {
-    const next = [...orderedWalletGroups]
-    const target = index + dir
-    if (target < 0 || target >= next.length) return
-    ;[next[index], next[target]] = [next[target], next[index]]
-    persistOrder(orderedStandalone, next)
+  const moveAccount = (accountId: number, step: -1 | 1) => {
+    const ids = moveInGroup(listGroups, accountId, step)
+    if (ids) setDisplayOrder.mutate(ids)
   }
 
   // Whether the current filter has a gain/loss worth showing: an investment account, whose
@@ -311,11 +180,9 @@ export function AccountsPage() {
     a => HOLDING_ACCOUNT_TYPES.includes(a.type) || hasMeasurableGain(a)
   )
 
-  // Summary card values (pockets excluded — their balance is already in the wallet)
-  const totalBalance = filteredNonPockets.reduce(
-    (sum, a) => (a.type === 'LOAN' ? sum - a.currentBalanceEur : sum + a.currentBalanceEur),
-    0,
-  )
+  // Summary card values (pockets excluded — their balance is already in the wallet). The
+  // member's share only, like the gain beside it, which comes from the server-weighted history.
+  const totalBalance = filteredNonPockets.reduce((sum, a) => sum + netWorthContribution(a), 0)
 
   // PnL from the latest history point for filtered non-pocket accounts
   const { pnl, pnlPct, totalInvested } = useMemo(() => {
@@ -350,93 +217,42 @@ export function AccountsPage() {
     return { pnl: pnlSum, pnlPct: pct, totalInvested: inv }
   }, [historyData, filteredNonPockets])
 
-  const pnlColor = signedAmountClass(pnl)
-
-  // Chart accounts: grouped by type when ALL, individual accounts otherwise
-  const chartAccounts = useMemo(() => {
-    if (!accounts) return []
-    if (filter !== 'ALL') {
-      return nonPocketAccounts.filter((a) => ASSET_FILTER_MAP[filter]!.includes(a.type))
-    }
-    return Object.values(TYPE_GROUP_META).map((meta) => ({
-      id: meta.key as unknown as number,
-      name: t(meta.labelKey),
-      type: 'OTHER' as AccountType,
-      provider: null,
-      currency: 'EUR',
-      currentBalance: 0,
-      currentBalanceEur: 0,
-      lastSyncedAt: null,
-      isManual: false,
-      color: meta.color,
-      ticker: null,
-      logoUrl: null,
-      logoKey: null,
-      createdAt: '',
-      hidden: false,
-      listPosition: null,
-      listCollapsed: false,
-    }))
-  }, [accounts, nonPocketAccounts, filter, t])
-
-  // Chart PnL data from split history (non-pocket accounts only)
-  const chartPnlData = useMemo(() => {
-    if (!historyData || !Array.isArray(historyData) || !accounts) return []
-
-    if (filter !== 'ALL') {
-      const shown = nonPocketAccounts.filter(a => ASSET_FILTER_MAP[filter]!.includes(a.type))
-
-      return historyData
-        .filter((p) => p.accounts)
-        .map((point) => {
-          const row: { date: string; [key: string]: string | number } = { date: point.date! }
-          for (const a of shown) {
-            const ap = point.accounts![String(a.id)]
-            if (ap) {
-              const accountPnl = accountPnlAt(a, ap)
-              if (accountPnl != null) row[String(a.id)] = accountPnl
-            }
-          }
-          return row
-        })
-    }
-
-    // ALL → aggregate PnL per type group, pockets excluded. Grouped by account rather than by
-    // id string, because a property's PnL is only computable from the account itself (its cost
-    // basis lives there).
-    const groupMembers: Record<string, Account[]> = {}
-    for (const a of nonPocketAccounts) {
-      const group = TYPE_TO_GROUP[a.type]
-      if (!groupMembers[group]) groupMembers[group] = []
-      groupMembers[group].push(a)
-    }
-
+  // The selection's amount at each reading, from the per-account history the page already holds:
+  // each account's point is its share of net worth (a loan counts against it), as in the total.
+  // Under Debts both read as what is owed.
+  const isDebtFilter = filter === 'DEBTS'
+  const summaryHistory = useMemo<NetWorthPoint[] | null>(() => {
+    if (!historyData) return isHistoryLoading ? null : []
+    const ids = filteredNonPockets.map((a) => String(a.id))
     return historyData
-      .filter((p) => p.accounts)
+      .filter((point) => point.accounts)
       .map((point) => {
-        const row: { date: string; [key: string]: string | number } = { date: point.date! }
-        for (const [group, members] of Object.entries(groupMembers)) {
-          let pnlSum = 0
-          let hasObservation = false
-          let hasUnknownBasis = false
-          for (const a of members) {
-            const ap = point.accounts![String(a.id)]
-            if (ap) {
-              hasObservation = true
-              const invested = accountInvestedAt(a, ap)
-              const accountPnl = accountPnlAt(a, ap)
-              if (invested == null || accountPnl == null) {
-                hasUnknownBasis = true
-                continue
-              }
-              pnlSum += accountPnl
-            }
-          }
-          if (hasObservation && !hasUnknownBasis) row[group] = pnlSum
-        }
-        return row
+        const total = ids.reduce((sum, id) => sum + (point.accounts![id]?.total ?? 0), 0)
+        return { ...point, total: isDebtFilter ? -total : total }
       })
-  }, [historyData, accounts, nonPocketAccounts, filter])
+  }, [historyData, isHistoryLoading, filteredNonPockets, isDebtFilter])
+  const isReceivables = filter === 'RECEIVABLES'
+  const summaryLabel =
+    filter === 'ALL'
+      ? t('dashboard.netWorth')
+      : isDebtFilter
+        ? t('accounts.stillOwed')
+        : isReceivables
+          ? t('accounts.owedToYou')
+          : t('accounts.total')
+  // Under Real estate the server's position gives the gain against each purchase price, with the
+  // debt and equity the history cannot give; the other types measure theirs from the history.
+  // Asked for as soon as the member holds a property, not when the tab opens: arriving after the
+  // card, the figures pushed the list down on every first visit.
+  const realEstate = useRealEstateSummary(tabs.includes('REAL_ESTATE'))
+  const { facts: summaryFacts, footnote: summaryFootnote } = useMemo(() => {
+    if (filter === 'REAL_ESTATE') return realEstate.data ? realEstateFacts(realEstate.data, t, money) : { facts: [] }
+    if (isReceivables) return { facts: peerLoansOverview.data ? receivableFacts(peerLoansOverview.data, t, money) : [] }
+    const hasGain = hasPnl && pnl !== null && totalInvested !== null && totalInvested > 0
+    return { facts: hasGain ? [gainFact({ amount: pnl, percent: pnlPct }, t, money)] : [] }
+  }, [filter, isReceivables, realEstate.data, peerLoansOverview.data, hasPnl, pnl, pnlPct, totalInvested, t, money])
+  // Read once per visit: the period's first day must not move under the member's eyes.
+  const [now] = useState(() => new Date())
 
   // With the Immobilier filter on, "add an account" almost certainly means "add a property",
   // so the primary action goes straight to the guided flow instead of the generic picker.
@@ -448,407 +264,182 @@ export function AccountsPage() {
       return
     }
     setCreateType(type)
+    setCreateModalMounted(true)
     setShowCreateModal(true)
   }
 
   const hasAnyAccounts = (accounts?.length ?? 0) > 0
+
+  const showsTabs = hasAnyAccounts && !reorderActive && tabs.length > 1
+  const addLabel = filter === 'RECEIVABLES'
+    ? t('peerLoan.create')
+    : addingProperty ? t('property.add.action') : t('accounts.addAccount')
+  // One main action, and the rest behind "More": four buttons wrapped onto two lines on a phone.
+  const moreActions: DropdownMenuOption[] = [
+    ...(filter === 'ALL'
+      ? [{ label: t('accounts.reorder'), icon: <Icon icon={ArrowsDownUp} />, onClick: () => setReorderMode(true) }]
+      : []),
+    ...(addingProperty
+      ? [{ label: t('scpi.add.action'), icon: <Icon icon={Plus} />, onClick: () => setShowScpiModal(true) }]
+      : []),
+    ...(filter === 'RECEIVABLES' && closedPeerLoanIds.size > 0
+      ? [{
+          label: t(showClosed ? 'accounts.hideClosedLoans' : 'accounts.showClosedLoans'),
+          icon: <Icon icon={showClosed ? EyeSlash : Eye} />,
+          onClick: () => setShowClosed((value) => !value),
+        }]
+      : []),
+    // The connections are part of Accounts: they feed it, and a stale row sends the member there.
+    { label: t('sync.connections'), icon: <Icon icon={PlugsConnected} />, href: '/sync' },
+    // The demo has no export route: an unhandled one resolves to {}, a corrupt workbook.
+    ...(!demoMode && hasAnyAccounts
+      ? [{ label: t('accounts.export.button'), icon: <Icon icon={DownloadSimple} />, onClick: () => setShowExportModal(true) }]
+      : []),
+  ]
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={t('accounts.title')}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {!demoMode && (
+          reorderActive ? (
+            <Button label={t('accounts.doneReordering')} variant="primary" icon={<Icon icon={Check} />} onClick={() => setReorderMode(false)} />
+          ) : (
+            <div className="flex items-center gap-2">
               <Button
-                onClick={() => setShowExportModal(true)}
-                size="sm"
-                variant="outline"
-                disabled={!accounts || accounts.length === 0}
-              >
-                <DownloadSimple className="size-4" />
-                {t('accounts.export.button')}
-              </Button>
-            )}
-            <Button onClick={() => handleOpenCreate()} size="sm">
-              <Plus className="size-4" />
-              {addingProperty ? t('property.add.action') : t('accounts.addAccount')}
-            </Button>
-            {filter === 'ALL' && (
-              <Button
-                onClick={() => setReorderMode((v) => !v)}
-                size="sm"
-                variant={reorderActive ? 'secondary' : 'outline'}
-                aria-pressed={reorderActive}
-              >
-                <ArrowsDownUp className="size-4" />
-                {t(reorderActive ? 'accounts.doneReordering' : 'accounts.reorder')}
-              </Button>
-            )}
-            {filter === 'RECEIVABLES' && (
-              <Button
-                onClick={() => handleOpenCreate('PEER_LOAN')}
-                size="sm"
-                variant="outline"
-              >
-                <Plus className="size-4" />
-                {t('peerLoan.create')}
-              </Button>
-            )}
-            {addingProperty && (
-              <Button onClick={() => setShowScpiModal(true)} size="sm" variant="outline">
-                <Plus className="size-4" />
-                {t('scpi.add.action')}
-              </Button>
-            )}
-            {filter === 'RECEIVABLES' && closedPeerLoanIds.size > 0 && (
-              <Button
-                onClick={() => setShowClosed((value) => !value)}
-                size="sm"
-                variant={showClosed ? 'default' : 'outline'}
-                aria-pressed={showClosed}
-              >
-                {showClosed ? <EyeSlash className="size-4" /> : <Eye className="size-4" />}
-                {t(showClosed ? 'accounts.hideClosedLoans' : 'accounts.showClosedLoans')}
-              </Button>
-            )}
-          </div>
+                label={addLabel}
+                variant="primary"
+                icon={<Icon icon={Plus} />}
+                onClick={() => (filter === 'RECEIVABLES' ? handleOpenCreate('PEER_LOAN') : handleOpenCreate())}
+              />
+              <MoreMenu label={t('accounts.moreActions')} variant="secondary" items={moreActions} alignment="end" presentation="adaptive" />
+            </div>
+          )
         }
       />
 
-      {/* Savings suggestions banner */}
       {hasSavingsSuggestions && (
-        <div className="flex items-center justify-between gap-4 rounded-xl border border-border/60 bg-card px-4 py-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-foreground">
-              <PiggyBank className="size-4" aria-hidden="true" />
-            </div>
-            <p className="text-sm font-medium text-foreground">
-              {t('savings.suggestionsBanner', { count: savingsSuggestions!.length })}
-            </p>
+        <Card padding={4}>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+              <PiggyBank className="size-5" />
+            </span>
+            <Text weight="medium">{t('savings.suggestionsBanner', { count: savingsSuggestions!.length })}</Text>
+            <span className="ms-auto">
+              <Button
+                label={t('savings.configureSavings')}
+                variant="secondary"
+                size="sm"
+                onClick={() => navigate(`/accounts/${savingsSuggestions![0].accountId}?tab=config`)}
+              />
+            </span>
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            className="shrink-0"
-            onClick={() => navigate(`/accounts/${savingsSuggestions![0].accountId}?tab=config`)}
-          >
-            {t('savings.configureSavings')}
-          </Button>
-        </div>
-      )}
-
-      {hasAnyAccounts && (
-        <>
-          <ScrollStrip activeKey={filter}>
-            <div
-              role="group"
-              aria-label={t('accounts.title')}
-              className="flex min-w-full w-max items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
-            >
-            {primaryFilters.map((f) => {
-              const active = filter === f
-              return (
-                <button
-                  key={f}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setFilter(f)}
-                  className={cn(
-                    'inline-flex h-8 flex-auto items-center justify-center whitespace-nowrap rounded-md px-3 text-sm font-medium transition-[background-color,color]',
-                    active
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {t(`accounts.filters.${f}`)}
-                </button>
-              )
-            })}
-            {overflowFilters.length > 0 && (
-              <>
-                <span aria-hidden="true" className="mx-0.5 hidden h-4 w-px bg-border/60 sm:block" />
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      aria-pressed={isOverflowFilterActive}
-                      className={cn(
-                        'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-[background-color,color]',
-                        isOverflowFilterActive
-                          ? 'bg-primary text-primary-foreground'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      <span>
-                        {isOverflowFilterActive
-                          ? t(`accounts.filters.${filter}`)
-                          : t('accounts.filters.more')}
-                      </span>
-                      <CaretDown className="size-3.5 opacity-75" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="min-w-44">
-                    {overflowPopulatedFilters.map((f) => (
-                      <DropdownMenuItem
-                        key={f}
-                        onSelect={() => setFilter(f)}
-                        className="justify-between gap-2"
-                      >
-                        <span>{t(`accounts.filters.${f}`)}</span>
-                        {filter === f && <Check className="size-4 text-primary" />}
-                      </DropdownMenuItem>
-                    ))}
-                    {overflowPopulatedFilters.length > 0 && overflowEmptyFilters.length > 0 && (
-                      <DropdownMenuSeparator />
-                    )}
-                    {overflowEmptyFilters.map((f) => (
-                      <DropdownMenuItem
-                        key={f}
-                        onSelect={() => setFilter(f)}
-                        className={cn(
-                          'justify-between gap-2',
-                          filter !== f && 'text-muted-foreground',
-                        )}
-                      >
-                        <span>{t(`accounts.filters.${f}`)}</span>
-                        {filter === f && <Check className="size-4 text-primary" />}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </>
-            )}
-            </div>
-          </ScrollStrip>
-
-          {showsReceivablesOverview && peerLoansOverview.data && (
-            <PeerLoansOverviewCard data={peerLoansOverview.data} />
-          )}
-
-          {/* Summary card */}
-          {filter !== 'RECEIVABLES' && (
-          <Card>
-            <CardContent>
-              <CardTitle>{t('accounts.total')}</CardTitle>
-              <CurrencyDisplay value={totalBalance} className="text-4xl font-bold" />
-              {hasPnl && pnl !== null && totalInvested !== null && totalInvested > 0 && (
-                <div
-                  className="mt-3 flex items-center gap-2"
-                  data-testid="portfolio-performance"
-                >
-                  <span className="sr-only">{t('dashboard.portfolioPerformance')}</span>
-                  {pnl >= 0
-                    ? <TrendUp className={pnlColor || 'text-muted-foreground'} size={18} />
-                    : <TrendDown className={pnlColor} size={18} />}
-                  <span className={cn('text-sm font-medium', pnlColor)}>
-                    <CurrencyDisplay value={pnl} showSign />
-                    {pnlPct !== null && (
-                      <span className="ml-1 font-normal text-muted-foreground">
-                        ({formatPercent(pnlPct, { signed: true })})
-                      </span>
-                    )}
-                  </span>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-          )}
-
-          {/* PnL chart */}
-          {hasPnl && (
-            <Card>
-              <CardHeader>
-                <CardTitle>{t('accounts.pnl')}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                {isHistoryLoading ? (
-                  <Skeleton className="h-[250px] w-full rounded-xl" />
-                ) : (
-                  <AccountsStackedChart accounts={chartAccounts} data={chartPnlData} />
-                )}
-              </CardContent>
-            </Card>
-          )}
-        </>
-      )}
-
-      {isAccountsError ? (
-        <ErrorState title={t('common.error')} onRetry={() => void refetchAccounts()} />
-      ) : isLoading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="h-32 w-full rounded-xl" />
-          ))}
-        </div>
-      ) : filteredNonPockets.length === 0 && !showsReceivablesOverview ? (
-        <Card>
-          <CardContent>
-            <EmptyState
-              className="py-8"
-              icon={<Wallet className="size-10" />}
-              title={t('accounts.noAccounts')}
-            />
-          </CardContent>
         </Card>
-      ) : (
-        <div className="space-y-4">
-          {/* Wallet groups: parent account + nested pocket sub-accounts */}
-          {displayWalletGroups.map(({ wallet, pockets: walletPockets }, wIndex) => (
-            <div key={wallet.id} className={cn('space-y-2', reorderActive && wallet.listCollapsed && 'opacity-60')}>
-              {/* Parent wallet card — same column width as regular account cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <AccountCard
-                  account={wallet}
-                  closed={closedPeerLoanIds.has(wallet.id)}
-                  onClick={() => navigate(`/accounts/${wallet.id}`)}
-                  footer={reorderActive ? (
-                    <>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-7"
-                        aria-label={t('accounts.moveUp')}
-                        disabled={wIndex === 0 || setDisplayOrder.isPending}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          moveWalletGroup(wIndex, -1)
-                        }}
-                      >
-                        <CaretUp className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-7"
-                        aria-label={t('accounts.moveDown')}
-                        disabled={wIndex === displayWalletGroups.length - 1 || setDisplayOrder.isPending}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          moveWalletGroup(wIndex, 1)
-                        }}
-                      >
-                        <CaretDown className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-7"
-                        aria-label={t(wallet.listCollapsed ? 'accounts.expandAccount' : 'accounts.collapseAccount')}
-                        aria-pressed={wallet.listCollapsed}
-                        disabled={setListCollapsed.isPending}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setListCollapsed.mutate({ id: wallet.id, collapsed: !wallet.listCollapsed })
-                        }}
-                      >
-                        {wallet.listCollapsed ? <EyeSlash className="size-3.5" /> : <Eye className="size-3.5" />}
-                      </Button>
-                    </>
-                  ) : undefined}
-                />
-              </div>
+      )}
 
-              {/* Pocket sub-accounts */}
-              <div className="ml-3 pl-4 border-l-2 border-border/40 space-y-2">
-                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  {t('pockets.subAccountsCount', { count: walletPockets.length })}
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {walletPockets.map((pocket) => (
-                    <PocketCard
-                      key={pocket.id}
-                      account={pocket}
-                      onClick={() => navigate(`/accounts/${pocket.id}`)}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
+      {/* The account types as tabs over one panel: a few for most members, scrolled sideways
+          when there are more than the row holds. Hidden while arranging, which covers "All", and
+          kept with a single type: its tab is where that type's own cards and actions are. */}
+      {showsTabs && (
+        // `outsetStart` puts the first label on the title's line, its hover paint in the gutter. It
+        // reads the gutter from an Astryx container; the page's is a plain div, so it is given
+        // here. Its smallest value (1rem, on a phone) is enough: the move stops at a tab's 12px.
+        <TabList
+          value={filter}
+          onChange={(v) => setFilter(v as AssetFilter)}
+          role="tablist"
+          edge="outsetStart"
+          hasDivider
+          className="[--container-padding-inline-start:1rem]"
+        >
+          {tabs.map((f) => (
+            <Tab key={f} value={f} label={t(`accounts.filters.${f}`)} panelId={PANEL_ID} />
           ))}
+        </TabList>
+      )}
 
-          {/* Standalone accounts — normal responsive grid */}
-          {displayStandalone.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {displayStandalone.map((account, sIndex) => (
-                <div key={account.id} className={cn('h-full', reorderActive && account.listCollapsed && 'opacity-60')}>
-                  <AccountCard
-                    account={account}
-                    closed={closedPeerLoanIds.has(account.id)}
-                    onClick={() => navigate(`/accounts/${account.id}`)}
-                    footer={reorderActive ? (
-                      <>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7"
-                          aria-label={t('accounts.moveUp')}
-                          disabled={sIndex === 0 || setDisplayOrder.isPending}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            moveStandalone(sIndex, -1)
-                          }}
-                        >
-                          <CaretUp className="size-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7"
-                          aria-label={t('accounts.moveDown')}
-                          disabled={sIndex === displayStandalone.length - 1 || setDisplayOrder.isPending}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            moveStandalone(sIndex, 1)
-                          }}
-                        >
-                          <CaretDown className="size-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7"
-                          aria-label={t(account.listCollapsed ? 'accounts.expandAccount' : 'accounts.collapseAccount')}
-                          aria-pressed={account.listCollapsed}
-                          disabled={setListCollapsed.isPending}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setListCollapsed.mutate({ id: account.id, collapsed: !account.listCollapsed })
-                          }}
-                        >
-                          {account.listCollapsed ? <EyeSlash className="size-3.5" /> : <Eye className="size-3.5" />}
-                        </Button>
-                      </>
-                    ) : undefined}
-                  />
-                </div>
+      {/* A tab panel only under tabs: without them it is a plain block, not a panel of nothing. */}
+      <div
+        className="space-y-6"
+        {...(showsTabs ? { id: PANEL_ID, role: 'tabpanel', 'aria-label': t(`accounts.filters.${filter}`) } : {})}
+      >
+        {/* One card per tab, Receivables and Real estate included: their own figures (what a
+            property still owes, the interest a relative owes) sit under its curve. */}
+        {hasAnyAccounts && !isLoading && filteredNonPockets.length > 0 && (
+          <AccountsSummaryCard
+            // A new type starts on its own figures, not on the period picked for the last one.
+            key={filter}
+            label={summaryLabel}
+            value={isDebtFilter ? -totalBalance : totalBalance}
+            history={summaryHistory}
+            neutralChange={isDebtFilter || isReceivables}
+            facts={summaryFacts}
+            footnote={summaryFootnote}
+            now={now}
+          />
+        )}
+
+        {isAccountsError ? (
+          <ErrorState title={t('common.error')} onRetry={() => void refetchAccounts()} />
+        ) : isLoading ? (
+          <Card padding={5}>
+            <div className="space-y-4" aria-hidden>
+              {Array.from({ length: 4 }).map((_, i) => (
+                <Skeleton key={i} height={40} />
               ))}
             </div>
-          )}
+          </Card>
+        ) : filteredNonPockets.length === 0 ? (
+          <Card padding={5}>
+            {onlyClosedLoans ? (
+              <EmptyState
+                className="py-8"
+                icon={<HandCoins className="size-10" />}
+                title={t('accounts.allLoansClosed')}
+                action={{ label: t('accounts.showClosedLoans'), onClick: () => setShowClosed(true) }}
+              />
+            ) : (
+              <EmptyState
+                className="py-8"
+                icon={<Wallet className="size-10" />}
+                title={t('accounts.noAccounts')}
+              />
+            )}
+          </Card>
+        ) : (
+          <div className="space-y-4">
+            <AccountGroupList
+              groups={listGroups}
+              showHeadings={filter === 'ALL'}
+              peerLoans={peerLoansById}
+              arrange={reorderActive ? {
+                onMove: moveAccount,
+                onToggleCollapsed: (account) => setListCollapsed.mutate({ id: account.id, collapsed: !account.listCollapsed }),
+                isPending: setDisplayOrder.isPending || setListCollapsed.isPending,
+              } : undefined}
+            />
 
-          {/* Collapsed recap: hidden cards stay counted in every total and chart */}
-          {filter === 'ALL' && !reorderActive && collapsedCount > 0 && (
-            <Card size="sm">
-              <CardContent className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                <EyeSlash className="size-4 text-muted-foreground" />
-                <span className="font-medium">
-                  {t('accounts.collapsedRecap', { count: collapsedCount })}
-                </span>
-                <CurrencyDisplay value={collapsedTotal} className="font-semibold" />
-                <span className="text-muted-foreground">{t('accounts.collapsedHint')}</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="ml-auto"
-                  onClick={() => setReorderMode(true)}
-                >
-                  {t('accounts.manageCollapsed')}
-                </Button>
-              </CardContent>
-            </Card>
-          )}
-        </div>
-      )}
+            {/* Collapsed recap: hidden accounts stay counted in every total and chart */}
+            {filter === 'ALL' && !reorderActive && collapsedCount > 0 && (
+              <Card padding={4}>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <EyeSlash className="size-4 text-muted-foreground" aria-hidden />
+                  <Text weight="medium">{t('accounts.collapsedRecap', { count: collapsedCount })}</Text>
+                  <Text weight="medium" hasTabularNumbers>{money.amount(collapsedTotal)}</Text>
+                  <Text color="secondary">{t('accounts.collapsedHint')}</Text>
+                  <span className="ms-auto">
+                    <Button label={t('accounts.manageCollapsed')} variant="secondary" size="sm" onClick={() => setReorderMode(true)} />
+                  </span>
+                </div>
+              </Card>
+            )}
+          </div>
+        )}
+
+        {/* What the tab's accounts hold, line by line. It renders nothing on a tab whose accounts
+            hold no position (current accounts, property). */}
+        {!isAccountsError && !isLoading && <PositionsCard accountIds={positionAccountIds} />}
+      </div>
 
       {showPropertyModal && (
         <AddPropertyModal open onOpenChange={setShowPropertyModal} />
@@ -864,16 +455,20 @@ export function AccountsPage() {
       )}
 
 
-      <AddAccountModal
-        open={showCreateModal}
-        onOpenChange={setShowCreateModal}
-        defaultType={createType}
-        onCreated={(created) => {
-          if (created.type === 'PEER_LOAN') {
-            navigate(`/accounts/${created.id}`)
-          }
-        }}
-      />
+      {createModalMounted && (
+        <Suspense fallback={null}>
+          <AddAccountModal
+            open={showCreateModal}
+            onOpenChange={setShowCreateModal}
+            defaultType={createType}
+            onCreated={(created) => {
+              if (created.type === 'PEER_LOAN') {
+                navigate(`/accounts/${created.id}`)
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

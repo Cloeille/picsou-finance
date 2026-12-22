@@ -8,6 +8,7 @@ pub mod bnp;
 pub mod bourse_direct;
 pub mod bourso;
 pub mod bpce;
+pub mod bricks;
 pub mod caisse_epargne;
 pub mod cic;
 pub mod cmes;
@@ -16,6 +17,7 @@ pub mod degiro;
 pub mod fortuneo;
 pub mod lbp;
 pub mod natixis;
+pub mod premiere_brique;
 pub mod revolut;
 pub mod seams;
 pub mod sidecar;
@@ -42,6 +44,7 @@ pub fn register(routes: &mut Routes) {
     bnp::register(routes);
     bourse_direct::register(routes);
     bourso::register(routes);
+    bricks::register(routes);
     caisse_epargne::register(routes);
     cic::register(routes);
     cmes::register(routes);
@@ -50,6 +53,7 @@ pub fn register(routes: &mut Routes) {
     fortuneo::register(routes);
     lbp::register(routes);
     natixis::register(routes);
+    premiere_brique::register(routes);
     revolut::register(routes);
     sofidy::register(routes);
     trade_republic::register(routes);
@@ -59,6 +63,7 @@ pub fn register(routes: &mut Routes) {
 pub struct Connectors {
     bases: HashMap<&'static str, String>,
     api_key: Option<String>,
+    sidecar_http: reqwest::Client,
     pub jobs: Jobs,
     pub seams: Seams,
     /// CMES and CIC logins waiting for their second factor.
@@ -88,6 +93,11 @@ impl Connectors {
         Ok(Self {
             bases,
             api_key: config.sidecar_api_key.clone(),
+            // Only the configured endpoint may receive the sidecar key and request body.
+            // Reuse a dedicated pool so provider calls keep their own redirect policy.
+            sidecar_http: crate::http_client_builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?,
             jobs: Jobs::default(),
             seams: Seams::new(db),
             cmes_logins: PendingLogins::default(),
@@ -139,6 +149,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     bourso::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("bourso", e))?;
+    bricks::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("bricks", e))?;
     caisse_epargne::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("caisse_epargne", e))?;
@@ -166,6 +179,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     sofidy::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("sofidy", e))?;
+    premiere_brique::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("premiere_brique", e))?;
     Ok(())
 }
 

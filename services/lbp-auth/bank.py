@@ -17,12 +17,14 @@ import os
 import re
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urljoin, urlparse, urlsplit
 
 import httpx
 from fastapi import HTTPException
 from picsou_sidecar import PendingStore
+from picsou_sidecar.renewal import renewal_or_raise
 from playwright.async_api import async_playwright
 
 import parsers
@@ -687,9 +689,11 @@ class HttpxBankClient:
         try:
             self._restore(client, session_state)
             response = await client.get(SYNTHESE_CCP, follow_redirects=False)
-            if response.status_code in (301, 302, 303, 307, 308):
+            if response.status_code in (301, 302, 303, 307, 308, 401):
                 raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
-            if response.status_code != 200 or "formAccesCompte" in response.text:
+            if response.status_code != 200:
+                raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+            if "formAccesCompte" in response.text:
                 raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
             return CHECK_EXPIRES_IN_SECONDS
         except HTTPException:
@@ -701,39 +705,69 @@ class HttpxBankClient:
 
     async def accounts(self, session_state: str) -> dict[str, Any]:
         client = self._new_client()
+        replacement = None
         try:
-            self._restore(client, session_state)
+            cookies = self._restore(client, session_state)
+            initial = [cookie.copy() for cookie in cookies]
+
+            def confirmed(response: httpx.Response) -> None:
+                nonlocal replacement
+                # Only this parsed page and its own bank redirects are trusted.
+                # The client jar may also include cookies from failed requests.
+                values = {
+                    (c.name, c.domain, c.path): c.value
+                    for hop in (*response.history, response)
+                    for c in hop.cookies.jar
+                    if c.value and c.value.strip() and not c.is_expired()
+                }
+                if not values:
+                    return
+                for cookie in cookies:
+                    domain = cookie.get("domain", "")
+                    if domain != "labanquepostale.fr" and not domain.endswith(".labanquepostale.fr"):
+                        continue
+                    key = (cookie["name"], domain, cookie.get("path", "/"))
+                    if key in values:
+                        cookie["value"] = values[key]
+                replacement = None
+                if cookies != initial:
+                    encoded = json.dumps({"cookies": cookies}, separators=(",", ":"))
+                    if len(encoded) <= 200_000:
+                        replacement = encoded
+
             try:
-                return await self._read_accounts(client)
-            except HTTPException as exc:
-                if exc.status_code != 502 or exc.detail != "UPSTREAM_UNAVAILABLE":
+                result = await self._read_accounts(client, confirmed)
+            except (HTTPException, httpx.HTTPError) as exc:
+                if isinstance(exc, HTTPException) and (
+                    exc.status_code != 502 or exc.detail != "UPSTREAM_UNAVAILABLE"
+                ):
                     raise
-                # A read is idempotent: one transient bank page must not fail the whole
-                # sync and force another interactive login. The retry reuses the same
-                # cookie jar, so a cookie rotated by the first attempt is kept.
+                # HTTPX already applied Set-Cookie from the failing response.
+                # Retry once from the last verified jar, without a new login.
                 log.warning("La Banque Postale accounts read hit a transient failure, retrying once")
                 await asyncio.sleep(1)
-                return await self._read_accounts(client)
-            except httpx.HTTPError:
-                # A transport error (reset, timeout) is just as transient and must not
-                # fail the whole sync either.
-                log.warning("La Banque Postale accounts read hit a transient transport failure, retrying once")
-                await asyncio.sleep(1)
-                return await self._read_accounts(client)
+                client.cookies.clear()
+                self._restore(client, replacement or session_state)
+                result = await self._read_accounts(client, confirmed)
+            if replacement:
+                result["sessionState"] = replacement
+            return result
         except parsers.FormatError as exc:
-            raise HTTPException(status_code=502, detail=exc.code) from None
-        except HTTPException:
-            raise
+            return renewal_or_raise(replacement, HTTPException(502, exc.code)).model_dump()
+        except HTTPException as exc:
+            return renewal_or_raise(replacement, exc).model_dump()
         except httpx.HTTPError:
-            raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from None
+            return renewal_or_raise(replacement, HTTPException(502, "UPSTREAM_UNAVAILABLE")).model_dump()
         finally:
             await client.aclose()
 
-    async def _read_accounts(self, client: httpx.AsyncClient) -> dict[str, Any]:
+    async def _read_accounts(
+        self, client: httpx.AsyncClient, confirmed: Callable[[httpx.Response], None]
+    ) -> dict[str, Any]:
         accounts: list[dict[str, Any]] = []
         for path in (SYNTHESE_CCP, SYNTHESE_EP):
             response = await client.get(path, follow_redirects=False)
-            if response.status_code in (301, 302, 303, 307, 308):
+            if response.status_code in (301, 302, 303, 307, 308, 401):
                 raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
             if response.status_code != 200:
                 log.warning(
@@ -744,7 +778,19 @@ class HttpxBankClient:
                 raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
             if "formAccesCompte" in response.text:
                 raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
-            accounts.extend(parsers.parse_account_cards(response.text))
+            try:
+                accounts.extend(parsers.parse_account_cards(response.text))
+            except parsers.FormatError:
+                # Do not log response content: bank pages can contain personal
+                # data. The stage, path and HTTP status are sufficient context.
+                log.warning(
+                    "La Banque Postale synthesis page was not recognised "
+                    "path=%s status=%s",
+                    path,
+                    response.status_code,
+                )
+                raise
+            confirmed(response)
 
         if not accounts:
             raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
@@ -759,15 +805,17 @@ class HttpxBankClient:
             if response.status_code == 404 and path == RELEVE_CNE:
                 # The savings statement also exists behind its frame page.
                 response = await client.get(FRAME_CNE, params=params, follow_redirects=True)
-            if response.status_code != 200 or "formAccesCompte" in response.text:
+            if response.status_code == 401 or (response.status_code == 200 and "formAccesCompte" in response.text):
+                raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
+            if response.status_code != 200:
                 log.warning(
-                    "La Banque Postale statement read failed path=%s status=%s login_page=%s",
+                    "La Banque Postale statement read failed path=%s status=%s",
                     path,
                     response.status_code,
-                    "formAccesCompte" in response.text,
                 )
                 raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
             account["transactions"] = parsers.parse_transactions(response.text)
+            confirmed(response)
 
         return {
             "accounts": [self._normalized(account) for account in accounts],
@@ -819,7 +867,7 @@ class HttpxBankClient:
         return json.dumps({"cookies": cookies}, separators=(",", ":"))
 
     @staticmethod
-    def _restore(client: httpx.AsyncClient, raw: str) -> None:
+    def _restore(client: httpx.AsyncClient, raw: str) -> list[dict[str, Any]]:
         try:
             payload = json.loads(raw)
         except (TypeError, ValueError) as exc:
@@ -836,6 +884,7 @@ class HttpxBankClient:
                 domain=cookie.get("domain", ""),
                 path=cookie.get("path", "/"),
             )
+        return cookies
 
     @staticmethod
     def _normalized(account: dict[str, Any]) -> dict[str, Any]:

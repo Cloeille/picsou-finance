@@ -15,8 +15,10 @@ vi.mock('@/components/shared/HoldingLogo', () => ({
   },
 }))
 vi.mock('react-i18next', () => ({
+  // Options are printed after the key, so a test sees which date or count went into a sentence.
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, options?: Record<string, unknown>) =>
+      options ? `${key} ${Object.values(options).join(' ')}` : key,
     i18n: { resolvedLanguage: 'fr', language: 'fr' },
   }),
 }))
@@ -59,6 +61,11 @@ function loaded(data: UpcomingDividend[]) {
   useUpcomingDividends.mockReturnValue({ data, isLoading: false, isError: false })
 }
 
+/** The list's rows, in order. */
+function rows() {
+  return screen.getAllByRole('listitem')
+}
+
 describe('AccountDividendsSection', () => {
   beforeEach(() => {
     useUpcomingDividends.mockReset()
@@ -67,20 +74,18 @@ describe('AccountDividendsSection', () => {
 
   it('uses the French wording from the contract', () => {
     expect(fr.accounts.dividends.title).toBe('Dividendes à venir')
-    expect(fr.accounts.dividends.exDate).toBe('Détachement')
-    expect(fr.accounts.dividends.paymentDate).toBe('Versement')
-    expect(fr.accounts.dividends.paymentUnknown).toBe('Date inconnue')
-    expect(fr.accounts.dividends.estimated).toBe('estimée')
+    expect(fr.accounts.dividends.paidOn).toBe('Versé le {{date}}')
+    expect(fr.accounts.dividends.paidAround).toBe('Versé vers le {{date}}')
+    expect(fr.accounts.dividends.detachedOn).toBe('Détaché le {{date}}')
+    expect(fr.accounts.dividends.paymentDateUnknown).toBe('Date de versement inconnue')
     expect(fr.accounts.dividends.announced).toBe('Annoncé')
     expect(fr.accounts.dividends.estimatedBasis).toBe('Estimé')
     expect(fr.accounts.dividends.empty).toBe('Aucun dividende prévu')
-    expect(fr.accounts.dividends.cadence.QUARTERLY).toBe('Trimestriel')
-    expect(fr.accounts.dividends.cadence.SEMI_ANNUAL).toBe('Semestriel')
     expect(fr.accounts.dividends.refreshWeekly).toContain('semaine')
     expect(fr.budget.overview.staysInEnvelope).toBe("Reste dans l'enveloppe")
   })
 
-  it('renders each payment as a card inside the labelled carousel', () => {
+  it('lists each payment with when it is paid, its amount and whether that amount is estimated', () => {
     loaded([
       row({ name: 'TotalEnergies', ticker: 'TTE.PA', exDate: '2026-11-08', paymentDate: '2026-11-13' }),
       row({
@@ -92,52 +97,66 @@ describe('AccountDividendsSection', () => {
     render(<AccountDividendsSection accountId={3} />)
 
     expect(useUpcomingDividends).toHaveBeenCalledWith({ horizonDays: 366, accountId: 3 })
-    const carousel = screen.getByRole('region', { name: 'accounts.dividends.carousel' })
-    expect(carousel).toHaveAttribute('tabindex', '0')
-    expect(carousel.className).toContain('overflow-x-auto')
-    expect(carousel.className).toContain('snap-x')
-    expect(carousel.className).toContain('snap-mandatory')
-
-    const cards = within(carousel).getAllByRole('article')
-    expect(cards).toHaveLength(2)
-    expect(cards[0].className).toContain('snap-start')
-    expect(cards[0].className).toContain('w-64')
-    expect(within(cards[0]).getByText('TotalEnergies')).toBeInTheDocument()
-    expect(within(cards[0]).getAllByText('TTE.PA').length).toBeGreaterThan(0)
-    expect(within(cards[0]).getByText('2026-11-08')).toBeInTheDocument()
-    expect(within(cards[0]).getByText('2026-11-13')).toBeInTheDocument()
-    expect(within(cards[0]).getByText('accounts.dividends.exDate')).toBeInTheDocument()
-    expect(within(cards[0]).getByText('accounts.dividends.paymentDate')).toBeInTheDocument()
-    expect(within(cards[0]).getByText('accounts.dividends.estimated')).toBeInTheDocument()
-    expect(within(cards[0]).getByText('34')).toBeInTheDocument()
-    expect(within(cards[0]).getByText('0.85')).toBeInTheDocument()
-    expect(within(cards[0]).queryByText('budget.overview.staysInEnvelope')).not.toBeInTheDocument()
-    expect(within(cards[0]).getByText('accounts.dividends.estimatedBasis')).toBeInTheDocument()
-    expect(within(cards[0]).queryByText('accounts.dividends.announced')).not.toBeInTheDocument()
+    const [first, second] = rows()
+    expect(within(first).getByText('TotalEnergies')).toBeInTheDocument()
+    // The forecast guessed the payment date: "around" it, and no ex-date beside a known payment.
+    expect(within(first).getByText('accounts.dividends.paidAround 2026-11-13')).toBeInTheDocument()
+    expect(within(first).queryByText(/2026-11-08/)).not.toBeInTheDocument()
+    expect(within(first).getByText('34')).toBeInTheDocument()
+    expect(within(first).getByText('accounts.dividends.estimatedBasis')).toBeInTheDocument()
+    expect(within(first).queryByText(/staysInEnvelope/)).not.toBeInTheDocument()
+    // A date the issuer gave is stated plainly.
+    expect(within(second).getByText('accounts.dividends.paidOn 2026-12-08')).toBeInTheDocument()
 
     expect(screen.getByText('40')).toBeInTheDocument()
-    expect(screen.getByText('accounts.dividends.yearTotal')).toBeInTheDocument()
+    expect(screen.getByText(/accounts\.dividends\.yearTotal/)).toBeInTheDocument()
+    expect(screen.queryByText(/keptInEnvelope/)).not.toBeInTheDocument()
+    // No carousel, no per-share amount: a short list.
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
+    expect(screen.queryByText('0.85')).not.toBeInTheDocument()
   })
 
-  it('labels an unknown payment date and badges a line that stays in the envelope', () => {
+  it('falls back to the ex-date when no payment date is known, and says so with no date at all', () => {
     loaded([
-      row({
-        name: 'Sanofi', ticker: 'SAN.PA', paymentDate: null, paymentDateEstimated: false,
-        accountType: 'PEA', countsInBudget: false, amountEur: 18,
-      }),
+      row({ name: 'Sanofi', ticker: 'SAN.PA', exDate: '2026-12-01', paymentDate: null, paymentDateEstimated: false }),
+      row({ id: 'b', name: 'LVMH', ticker: 'MC.PA', exDate: null, paymentDate: null, paymentDateEstimated: false }),
+    ])
+
+    render(<AccountDividendsSection accountId={3} />)
+
+    // "Detached on" is not a payment date by its own words: nothing joined to it.
+    expect(within(rows()[0]).getByText('accounts.dividends.detachedOn 2026-12-01')).toBeInTheDocument()
+    expect(within(rows()[0]).queryByText(/paymentDateUnknown/)).not.toBeInTheDocument()
+    expect(within(rows()[1]).getByText('accounts.dividends.paymentDateUnknown')).toBeInTheDocument()
+  })
+
+  it('says once that a PEA keeps its dividends, not on every row', () => {
+    loaded([
+      row({ name: 'Sanofi', ticker: 'SAN.PA', accountType: 'PEA', countsInBudget: false, amountEur: 18 }),
+      row({ id: 'b', name: 'LVMH', ticker: 'MC.PA', accountType: 'PEA', countsInBudget: false, amountEur: 52 }),
     ])
 
     render(<AccountDividendsSection accountId={2} />)
 
-    const card = screen.getByRole('article')
-    expect(within(card).getByText('accounts.dividends.paymentUnknown')).toBeInTheDocument()
-    expect(within(card).queryByText('accounts.dividends.estimated')).not.toBeInTheDocument()
-    expect(within(card).getByText('budget.overview.staysInEnvelope')).toBeInTheDocument()
-    expect(within(card).getByText('accounts.dividends.estimatedBasis')).toBeInTheDocument()
-    expect(within(card).getByText('18')).toBeInTheDocument()
+    // On a line of its own under the total, not joined to it.
+    expect(screen.getByText('accounts.dividends.keptInEnvelope')).toBeInTheDocument()
+    expect(screen.queryByText(/budget\.overview\.staysInEnvelope/)).not.toBeInTheDocument()
   })
 
-  it('badges an announced US line and does not mark its payment date as estimated', () => {
+  it('names the envelope on the one row that stays in it when the others do not', () => {
+    loaded([
+      row({ name: 'TotalEnergies' }),
+      row({ id: 'b', name: 'Sanofi', ticker: 'SAN.PA', countsInBudget: false }),
+    ])
+
+    render(<AccountDividendsSection accountId={3} />)
+
+    expect(within(rows()[0]).queryByText(/staysInEnvelope/)).not.toBeInTheDocument()
+    expect(within(rows()[1]).getByText('budget.overview.staysInEnvelope')).toBeInTheDocument()
+    expect(screen.queryByText(/keptInEnvelope/)).not.toBeInTheDocument()
+  })
+
+  it('marks an announced amount as announced and not as estimated', () => {
     loaded([
       row({
         name: 'Microsoft', ticker: 'MSFT', basis: 'ANNOUNCED',
@@ -147,11 +166,10 @@ describe('AccountDividendsSection', () => {
 
     render(<AccountDividendsSection accountId={3} />)
 
-    const card = screen.getByRole('article')
-    expect(within(card).getByText('accounts.dividends.announced')).toBeInTheDocument()
-    expect(within(card).queryByText('accounts.dividends.estimatedBasis')).not.toBeInTheDocument()
-    expect(within(card).queryByText('accounts.dividends.estimated')).not.toBeInTheDocument()
-    expect(within(card).getByText('2026-12-10')).toBeInTheDocument()
+    const item = rows()[0]
+    expect(within(item).getByText('accounts.dividends.announced')).toBeInTheDocument()
+    expect(within(item).queryByText('accounts.dividends.estimatedBasis')).not.toBeInTheDocument()
+    expect(within(item).getByText('accounts.dividends.paidOn 2026-12-10')).toBeInTheDocument()
   })
 
   it('reuses the holding logo when the account already has one for the ticker', () => {
@@ -169,27 +187,26 @@ describe('AccountDividendsSection', () => {
     expect(screen.getByTestId('holding-logo')).toHaveTextContent('TTE.PA')
   })
 
-  it('scrolls the carousel by one card from the buttons and the arrow keys', () => {
-    loaded([row({ name: 'TotalEnergies' }), row({ id: 'b', name: 'Sanofi', ticker: 'SAN.PA' })])
-    Object.defineProperty(HTMLElement.prototype, 'scrollBy', {
-      configurable: true,
-      writable: true,
-      value: () => {},
-    })
-    const scrollBy = vi.spyOn(HTMLElement.prototype, 'scrollBy').mockImplementation(() => {})
+  it('shows the next four payments and the rest of the year behind a button', () => {
+    loaded(['A', 'B', 'C', 'D', 'E', 'F'].map((name) => row({ id: name, name, ticker: `${name}.PA` })))
 
     render(<AccountDividendsSection accountId={3} />)
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.dividends.next' }))
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.dividends.prev' }))
-    const carousel = screen.getByRole('region', { name: 'accounts.dividends.carousel' })
-    fireEvent.keyDown(carousel, { key: 'ArrowRight' })
 
-    expect(scrollBy).toHaveBeenNthCalledWith(1, { left: 268, behavior: 'smooth' })
-    expect(scrollBy).toHaveBeenNthCalledWith(2, { left: -268, behavior: 'smooth' })
-    expect(scrollBy).toHaveBeenNthCalledWith(3, { left: 268, behavior: 'smooth' })
-    expect(screen.getByRole('button', { name: 'accounts.dividends.next' }).parentElement?.className)
-      .toContain('md:flex')
-    scrollBy.mockRestore()
+    expect(rows()).toHaveLength(4)
+    expect(screen.queryByText('E')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.dividends.showMore 2' }))
+    expect(rows()).toHaveLength(6)
+    expect(screen.getByText('F')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /showMore/ })).not.toBeInTheDocument()
+  })
+
+  it('offers no button when every payment already shows', () => {
+    loaded(['A', 'B', 'C', 'D'].map((name) => row({ id: name, name, ticker: `${name}.PA` })))
+
+    render(<AccountDividendsSection accountId={3} />)
+
+    expect(rows()).toHaveLength(4)
+    expect(screen.queryByRole('button', { name: /showMore/ })).not.toBeInTheDocument()
   })
 
   it('says nothing is expected, and that histories refresh weekly', () => {
@@ -198,22 +215,8 @@ describe('AccountDividendsSection', () => {
 
     expect(screen.getByText('accounts.dividends.empty')).toBeInTheDocument()
     expect(screen.getByText('accounts.dividends.refreshWeekly')).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'accounts.dividends.carousel' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'accounts.dividends.next' })).not.toBeInTheDocument()
-  })
-
-  it('shows a learned cadence and omits the badge when an announced line has none', () => {
-    loaded([
-      row({ name: 'TotalEnergies', cadence: 'QUARTERLY' }),
-      row({ id: 'msft', name: 'Microsoft', ticker: 'MSFT', basis: 'ANNOUNCED', cadence: null }),
-    ])
-    render(<AccountDividendsSection accountId={3} />)
-
-    const cards = screen.getAllByRole('article')
-    expect(within(cards[0]).getByText('accounts.dividends.cadence.QUARTERLY')).toBeInTheDocument()
-    expect(within(cards[1]).queryByText('accounts.dividends.cadence.QUARTERLY')).not.toBeInTheDocument()
-    expect(within(cards[1]).queryByText('accounts.dividends.cadence.ANNUAL')).not.toBeInTheDocument()
-    expect(within(cards[1]).getByText('Microsoft')).toBeInTheDocument()
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+    expect(screen.queryByText(/yearTotal/)).not.toBeInTheDocument()
   })
 
   it('keeps a failed forecast as a quiet line and does not replace the page', () => {
@@ -223,6 +226,6 @@ describe('AccountDividendsSection', () => {
     expect(screen.getByText('accounts.dividends.title')).toBeInTheDocument()
     expect(screen.getByText('accounts.dividends.error')).toBeInTheDocument()
     expect(screen.queryByText('accounts.dividends.empty')).not.toBeInTheDocument()
-    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
   })
 })

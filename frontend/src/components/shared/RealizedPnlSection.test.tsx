@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { RealizedPnlSection } from './RealizedPnlSection'
 import { NEGATIVE_AMOUNT_CLASS, POSITIVE_AMOUNT_CLASS } from '@/lib/money'
@@ -64,5 +64,19 @@ describe('RealizedPnlSection', () => {
     const { container } = render(<RealizedPnlSection accountId={2} />)
     expect(container.querySelector(`.${POSITIVE_AMOUNT_CLASS.split(' ')[0]}`)).toBeFalsy()
     expect(container.querySelector(`.${NEGATIVE_AMOUNT_CLASS}`)).toBeFalsy()
+  })
+
+  describe('west of UTC', () => {
+    beforeEach(() => { vi.stubEnv('TZ', 'America/New_York') })
+    afterEach(() => { vi.unstubAllEnvs() })
+
+    it('keeps a date-only lot sale on its calendar day', () => {
+      realizedData = withData({
+        realizedTotal: 100,
+        lots: [{ ticker: 'AAPL', name: 'Apple', date: '2026-07-01', quantity: 1, avgCost: 100, proceeds: 200, realized: 100 }],
+      })
+      render(<RealizedPnlSection accountId={2} />)
+      expect(screen.getByText('7/1/2026')).toBeInTheDocument()
+    })
   })
 })

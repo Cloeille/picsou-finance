@@ -1,14 +1,51 @@
+/* Cascade layers, named once and first: the page ranks a layer where it first sees its name, so
+   this line must come before Tailwind's import names theme, base, components and utilities.
+   Astryx's reset sits lowest, Tailwind's preflight and the app's base rules above it, Astryx's
+   components and theme above those, and Tailwind utilities last, so a class on a component still
+   wins. Never import a stylesheet unlayered above this: unlayered rules beat every layer. */
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
+
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/plus-jakarta-sans";
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+/* Picsou's Astryx theme, compiled from src/astryx/theme.ts (`bun run theme`). */
+@import "./astryx/picsou.css";
+@import "@fontsource-variable/hubot-sans";
+@import "@fontsource-variable/libre-franklin";
+
+/* "Picsou Text", the text face: Hubot Sans for letters, Libre Franklin for figures. Hubot Sans
+   slashes every zero, in all its features and stylistic sets, so "3 200 €" would read with
+   struck zeros; the figures, %, +, − and € come from the heading face instead, which keeps the
+   two-family rule and has tabular figures. A browser matches same-family rules from the last
+   declared, so the figure rule must stay below the letter rule. Both reuse the files the
+   @fontsource imports above already bundle, so nothing is downloaded twice. Outside these
+   ranges (Latin Extended, Vietnamese), --font-sans falls back to the full Hubot Sans. The two
+   rules share one weight range, or a weight only one of them covers would drop the other. */
+@font-face {
+  font-family: 'Picsou Text';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  src: url('../node_modules/@fontsource-variable/hubot-sans/files/hubot-sans-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Picsou Text';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  src: url('../node_modules/@fontsource-variable/libre-franklin/files/libre-franklin-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0030-0039, U+0025, U+002B, U+2212, U+20AC;
+}
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-    --font-heading: var(--font-sans);
+    --font-heading: 'Libre Franklin Variable', sans-serif;
     --font-mono: var(--font-sans);
-    --font-sans: 'Plus Jakarta Sans Variable', sans-serif;
+    --font-sans: 'Picsou Text', 'Hubot Sans Variable', sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -56,8 +93,8 @@
     --card-foreground: oklch(0.145 0 0);
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.488 0.243 264.376);
-    --primary-foreground: oklch(0.97 0.014 254.604);
+    --primary: oklch(0.471 0.094 166.5);
+    --primary-foreground: oklch(1 0 0);
     --secondary: oklch(0.967 0.001 286.375);
     --secondary-foreground: oklch(0.21 0.006 285.885);
     --muted: oklch(0.97 0 0);
@@ -66,107 +103,135 @@
     --muted-foreground: oklch(0.45 0 0);
     --accent: oklch(0.97 0 0);
     --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
+    /* Deepened (was 0.577) so destructive labels stay above WCAG AA (4.5:1) over the
+       bg-destructive/10 and hover:bg-destructive/20 button, badge, and banner tints. */
+    --destructive: oklch(0.495 0.195 27.325);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.845 0.143 164.978);
-    --chart-2: oklch(0.696 0.17 162.48);
-    --chart-3: oklch(0.596 0.145 163.225);
-    --chart-4: oklch(0.508 0.118 165.612);
-    --chart-5: oklch(0.432 0.095 166.913);
-    --chart-area-opacity: 0.32;
+    --ring: oklch(0.471 0.094 166.5);
+    /* Ordered deepest to lightest so primary series (--chart-1) lead in contrast on white cards
+       (mirroring .dark's highest-contrast-first ramp) and every step clears WCAG 3:1 over both
+       the card and the net-worth area wash. */
+    --chart-1: oklch(0.405 0.082 167);
+    --chart-2: oklch(0.455 0.094 166.3);
+    --chart-3: oklch(0.508 0.118 165.612);
+    --chart-4: oklch(0.555 0.128 164.4);
+    --chart-5: oklch(0.596 0.145 163.225);
+    --chart-area-opacity: 0.18;
 
-    /* Categorical slice colours. Distinct hues, unlike --chart-1..5 which is a single-hue ramp
-       for ordered series. Declared here so Tailwind emits them and one definition serves the
-       proportional bar, the donut and the treemap alike. */
-    --slice-1: var(--color-sky-500);
-    --slice-2: var(--color-violet-500);
-    --slice-3: var(--color-emerald-500);
-    --slice-4: var(--color-amber-500);
-    --slice-5: var(--color-rose-500);
-    --slice-6: var(--color-teal-500);
-    --slice-7: var(--color-indigo-500);
-    --slice-8: var(--color-fuchsia-500);
-    --slice-9: var(--color-lime-500);
-    --slice-10: var(--color-orange-500);
+    /* Slice colours: the app's one green, from the largest slice to the smallest, so a breakdown
+       reads as data rather than as ten unrelated hues; each slice's name carries its identity.
+       The steps jump between 4 and 5 so a label drawn on a slice keeps 4.5:1: white on the four
+       deepest (--slice-ink-strong, up to L 0.54), Forest ink on the six palest
+       (--slice-ink-soft, from L 0.64). One definition serves the proportional bar, the donut
+       and the treemap alike. */
+    --slice-1: oklch(0.37 0.075 167);
+    --slice-2: oklch(0.425 0.09 166.5);
+    --slice-3: oklch(0.48 0.106 166);
+    --slice-4: oklch(0.54 0.122 165);
+    --slice-5: oklch(0.64 0.14 164);
+    --slice-6: oklch(0.69 0.134 164);
+    --slice-7: oklch(0.74 0.12 164);
+    --slice-8: oklch(0.79 0.1 164);
+    --slice-9: oklch(0.835 0.08 164);
+    --slice-10: oklch(0.875 0.06 164);
+    --slice-ink-strong: oklch(1 0 0);
+    --slice-ink-soft: oklch(0.256 0.046 168.5);
     --radius: 0.625rem;
+    /* Shared page header geometry: every header reserves the same height, one line of title or
+       of buttons beside it, so the first card starts at the same place on every page. */
+    --page-header-height: 2.5rem;
+    --page-header-gap: 1.5rem;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.546 0.245 262.881);
-    --sidebar-primary-foreground: oklch(0.97 0.014 254.604);
+    --sidebar-primary: oklch(0.471 0.094 166.5);
+    --sidebar-primary-foreground: oklch(1 0 0);
     --sidebar-accent: oklch(0.93 0 0);
     --sidebar-accent-foreground: oklch(0.145 0 0);
     --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    --sidebar-ring: oklch(0.471 0.094 166.5);
 }
 
 .dark {
     /* Native controls (range track, select popup, date picker) follow the theme. */
     color-scheme: dark;
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    /* Lifted to blue-400 so primary text, tinted badges and progress fills clear WCAG AA on the
-       dark card; no single blue does that and also carries near-white text, so fills take navy.
-       The navy is deep enough to survive the translucent bg-primary/80 hover over the canvas. */
-    --primary: oklch(0.707 0.165 254.624);
-    --primary-foreground: oklch(0.19 0.06 267.935);
-    --secondary: oklch(0.274 0.006 286.033);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
+    /* A dark grey, not black: near-black (0.145) made the whole app a hole with cards barely
+       told apart. Each step up is a surface nearer the eye: canvas 0.22, card 0.26, popover
+       0.29, muted fills 0.32 (tracks and hovers still show on a card). The ink is a soft white
+       (0.93) rather than pure white, which glares on grey. astryx/theme.ts carries the same
+       steps for Astryx's own surfaces. */
+    --background: oklch(0.22 0 0);
+    --foreground: oklch(0.93 0 0);
+    --card: oklch(0.26 0 0);
+    --card-foreground: oklch(0.93 0 0);
+    --popover: oklch(0.29 0 0);
+    --popover-foreground: oklch(0.93 0 0);
+    /* Lifted emerald (#49C89B) so primary text, tinted badges and progress fills clear WCAG AA
+       on the dark card (8.5:1) and muted track (7.2:1). Fills carry deep Forest ink (#062A1F),
+       which stays above AA even on the translucent bg-primary/80 hover over the canvas (4.9:1). */
+    --primary: oklch(0.75 0.13 166);
+    --primary-foreground: oklch(0.256 0.046 168.5);
+    --secondary: oklch(0.32 0 0);
+    --secondary-foreground: oklch(0.93 0 0);
+    --muted: oklch(0.32 0 0);
+    --muted-foreground: oklch(0.72 0 0);
+    --accent: oklch(0.32 0 0);
+    --accent-foreground: oklch(0.93 0 0);
+    /* Lifted with the grey canvas (0.704 on the near-black one) so error text still clears AA
+       on a card and on its own 20% tint. */
+    --destructive: oklch(0.77 0.17 22.216);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
+    --ring: oklch(0.75 0.13 166);
     /* The light ramp shifted one emerald step lighter, so its darkest series still clears 3:1
        against the dark card. */
     --chart-1: oklch(0.845 0.143 164.978);
     --chart-2: oklch(0.765 0.177 163.223);
     --chart-3: oklch(0.696 0.17 162.48);
-    --chart-4: oklch(0.596 0.145 163.225);
-    --chart-5: oklch(0.508 0.118 165.612);
+    /* chart-4 sits in a narrow band: 3:1 from the card and the muted track below it, and from
+       the foreground overshoot arc above it (the goal calendar). chart-5 rose with the card. */
+    --chart-4: oklch(0.58 0.145 163.225);
+    --chart-5: oklch(0.55 0.118 165.612);
     /* The net-worth area's green wash lifts the dark card toward the darker series drawn over it,
        so it stays faint enough for the dashed invested line to keep 3:1. */
     --chart-area-opacity: 0.08;
 
-    /* Categorical slice colours. Distinct hues, unlike --chart-1..5 which is a single-hue ramp
-       for ordered series. Declared here so Tailwind emits them and one definition serves the
-       proportional bar, the donut and the treemap alike. */
-    --slice-1: var(--color-sky-500);
-    --slice-2: var(--color-violet-500);
-    --slice-3: var(--color-emerald-500);
-    --slice-4: var(--color-amber-500);
-    --slice-5: var(--color-rose-500);
-    --slice-6: var(--color-teal-500);
-    --slice-7: var(--color-indigo-500);
-    --slice-8: var(--color-fuchsia-500);
-    --slice-9: var(--color-lime-500);
-    --slice-10: var(--color-orange-500);
-    --sidebar: oklch(0.16 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.623 0.214 259.815);
-    --sidebar-primary-foreground: oklch(0.97 0.014 254.604);
+    /* The same ramp lightest first, as --chart-1..5 does on dark, so the largest slice is the
+       brightest: Forest ink on the four lightest (from L 0.69), white on the six deepest (up to
+       L 0.535). */
+    --slice-1: oklch(0.87 0.13 165);
+    --slice-2: oklch(0.81 0.152 164);
+    --slice-3: oklch(0.75 0.168 163);
+    --slice-4: oklch(0.69 0.165 162.5);
+    --slice-5: oklch(0.535 0.128 164);
+    --slice-6: oklch(0.495 0.116 165.6);
+    --slice-7: oklch(0.455 0.102 166);
+    --slice-8: oklch(0.415 0.09 166.5);
+    --slice-9: oklch(0.375 0.078 167);
+    --slice-10: oklch(0.34 0.066 167);
+    --slice-ink-strong: oklch(0.256 0.046 168.5);
+    --slice-ink-soft: oklch(1 0 0);
+    --sidebar: oklch(0.22 0 0);
+    --sidebar-foreground: oklch(0.93 0 0);
+    --sidebar-primary: oklch(0.75 0.13 166);
+    --sidebar-primary-foreground: oklch(0.256 0.046 168.5);
     --sidebar-accent: oklch(0.32 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-accent-foreground: oklch(0.93 0 0);
     --sidebar-border: oklch(1 0 0 / 8%);
-    --sidebar-ring: oklch(0.556 0 0);
+    --sidebar-ring: oklch(0.75 0.13 166);
 }
 
 @utility cn-font-heading {
   font-family: var(--font-heading);
+  letter-spacing: -0.01em;
 }
 
 @utility cn-card-title {
+  font-family: var(--font-heading);
   font-size: var(--text-base);
   line-height: var(--text-base--line-height);
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 @layer base {
@@ -175,10 +240,27 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
-  :where(a, button, input, textarea, select, summary, [role="button"], [role="link"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="tab"], [role="switch"], [role="radio"], [role="checkbox"], [tabindex]:not([tabindex="-1"])):focus-visible {
+  :where(a, button, input, textarea, select, summary, [role="button"], [role="link"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="tab"], [role="switch"], [role="radio"], [role="checkbox"], [role="combobox"], [tabindex]:not([tabindex="-1"])):focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
     box-shadow: 0 0 0 4px color-mix(in oklab, var(--ring) 20%, transparent);
+  }
+  /* A heading with tabIndex -1 is where the focus lands when a step replaces what held it (a
+     bank's keypad in place of its form): a landing point for a screen reader, not a control, so
+     the browser's own ring stays off it, as Astryx keeps it off a dialog's title. */
+  :where(h1, h2, h3, h4, h5, h6)[tabindex="-1"]:focus {
+    outline: none;
+  }
+  /* An Astryx text field shows its focus on the box around the input (an inset ring, or the search
+     row of a Selector) and drops the outline above from its own layer; the halo would still draw a
+     second, smaller box inside the field. */
+  :where([class*="astryx-"]) :where(input:not([type="checkbox"], [type="radio"]), textarea):focus-visible {
+    box-shadow: none;
+  }
+  /* Same for the control an Astryx wrapper draws its ring for (a Selector's button, a list row's
+     invisible button, a clickable card): Astryx marks it with data-astryx-focus-owner. */
+  [data-astryx-focus-owner=""]:focus-visible {
+    box-shadow: none;
   }
   body {
     @apply bg-background text-foreground font-sans;
@@ -186,8 +268,7 @@
   button, input, select, textarea, code, pre {
     font-family: var(--font-sans);
   }
-  /* Browsers reset word-spacing on form controls, so the one set on html below never reached a
-     button label, a tab or a field, and their words sat half as far apart as the text around. */
+  /* Browsers reset word-spacing on form controls, so inherit from the page consistently. */
   button, input, select, textarea {
     word-spacing: inherit;
   }
@@ -198,11 +279,158 @@
   }
   html {
     @apply font-sans;
-    word-spacing: 0.14em;
   }
-  h1, h2, h3, h4, h5, h6 {
+  h1, h2, h3 {
+    font-family: var(--font-heading);
+    letter-spacing: -0.015em;
     color: inherit;
-    word-spacing: 0.1em;
+  }
+  /* Astryx's theme gives bare p, small, h1-h6, code and pre its prose type (its reset layer).
+     Picsou's screens set their type with Tailwind classes and inherit the rest, so they keep
+     inheriting: zero specificity, so preflight's own rules (small at 80%, code at 1em) and the
+     heading rule above still apply. A screen moving to Astryx sets its type with Text and
+     Heading, which this does not touch; the rule goes when the last shadcn screen does.
+     The family is named rather than inherited, since the font guard admits only the two family
+     variables: no bare p, small or h4-h6 sits inside a heading-font container on any page
+     (checked on every route and tab), so the two read the same. */
+  :where(p, small, h1, h2, h3, h4, h5, h6, code, pre) {
+    font-family: var(--font-sans);
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+    color: inherit;
+  }
+}
+
+/* The root Theme's wrapper sets Astryx's body type (size, leading, ink) for everything below it,
+   where Picsou's screens inherit the page's. It inherits the page's instead until the app frame
+   moves to Astryx. Here, not in base: the wrapper's own rule sits in astryx-base, above base. */
+@layer components {
+  #root > div[data-astryx-theme] {
+    /* The body's own family: inheriting would read the same, but the font guard admits only
+       the two family variables. */
+    font-family: var(--font-sans);
+    font-size: inherit;
+    line-height: inherit;
+    color: inherit;
+  }
+}
+
+/* Below 1024 px the tab bar holds the bottom of the screen (3.5rem of tabs, its 1px top border and
+   the home indicator's inset): notices stand 1rem above it instead of over its labels. Toaster
+   reads these for Sonner's desktop and phone offsets, which Sonner splits at 600 px, not here. */
+:root {
+  --picsou-toast-bottom: 24px;
+  --picsou-toast-bottom-phone: 16px;
+}
+@media (width < 64rem) {
+  :root {
+    --picsou-toast-bottom: calc(3.5rem + 1px + 1rem + env(safe-area-inset-bottom));
+    --picsou-toast-bottom-phone: var(--picsou-toast-bottom);
+  }
+}
+
+/* The notices' own node (Toaster.tsx), a manual popover in the top layer: it draws no box and
+   catches no click, against the popover's default bordered panel in the middle of the screen.
+   Sonner places the notices itself, fixed to the viewport. */
+.picsou-toast-host {
+  position: fixed;
+  inset: auto;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+/* Small Astryx controls keep their drawn size but take a 44 px hit area under a coarse pointer,
+   the touch minimum: Astryx does it for its segmented controls and info tips, not for its small
+   buttons. The element must be positioned (Astryx buttons are) with the room around it free. */
+@layer components {
+  @media (pointer: coarse) {
+    .picsou-touch-hit::after {
+      content: '';
+      position: absolute;
+      inset: min(0px, calc((100% - 44px) / 2));
+    }
+  }
+}
+
+/* Astryx list rows keep the action on an inner link or button that wraps only the label. The
+   row's padding, icon and trailing figure sit outside that control, so a click there misses it.
+   Astryx follows a link row's padding on a coarse pointer, and leaves a mouse click there to a
+   clickable container around the list; Picsou lists sit in cards, so the whole row must activate.
+   The inner control stays in the layout; its ::after covers the row. The label's children sit
+   above that hit area, so a truncated title still receives hover. Nested controls (Connect,
+   a switch, a row menu) sit above that hit area. */
+@layer components {
+  .astryx-item > :is(a, button)[data-astryx-focus-owner]::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  /* The ::after paints above the label's in-flow children. Raise those children so a
+     truncated title still receives hover, and its tooltip can open. Trailing figures stay
+     under the hit area: a click on the amount still opens the row. */
+  .astryx-item > :is(a, button)[data-astryx-focus-owner] > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Raise nested controls above the stretched hit area. Do not reset position: Astryx
+     switches are absolutely positioned, and a relative override would drop their clicks. */
+  .astryx-item:has(> :is(a, button)[data-astryx-focus-owner])
+    :is(button, a, input, select, textarea, [role='button'], [role='switch'], [role='checkbox']):not([data-astryx-focus-owner]) {
+    z-index: 1;
+  }
+
+  .astryx-item:has(> :is(a, button)[data-astryx-focus-owner])
+    :is(button, a, [role='button']):not([data-astryx-focus-owner]) {
+    position: relative;
+  }
+}
+
+/* An Astryx "outset" list reaches into its card's padding on the sides, up to the row's own inset
+   from the card's edge, but its first and last rows keep the whole padding above and below them:
+   hovered, a row at the card's top or bottom left more room there than beside it. A list that
+   starts or ends its card says so with these classes, and that row keeps the same margin on every
+   side. A list followed by anything else in its card must not take the end class. */
+@layer components {
+  .picsou-list-starts-card > li:first-child {
+    margin-block-start: calc(var(--_item-inset-inline, 0.5rem) * -1);
+  }
+  .picsou-list-ends-card > li:last-child {
+    margin-block-end: calc(var(--_item-inset-inline, 0.5rem) * -1);
+  }
+}
+
+/* A control that appears on hover (the release card's close button) also appears while focus is
+   inside its `group`, so a keyboard user sees what they reach, and always on touch screens,
+   which have no hover. Written here, not as focus-* utilities: index.css owns focus styling. */
+@layer components {
+  .picsou-hover-reveal {
+    opacity: 0;
+    transition: opacity 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .group:hover .picsou-hover-reveal,
+  .group:focus-within .picsou-hover-reveal {
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    .picsou-hover-reveal {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .picsou-hover-reveal {
+      transition: none;
+    }
   }
 }
 
@@ -271,18 +499,47 @@
   z-index: 60 !important;
 }
 
-/* Scrollbar styling */
+/* No scrollbar is drawn anywhere, and none reserves room, so a page that scrolls lays out at the
+   same width as one that does not. Every area still scrolls with the wheel, the trackpad, the
+   keyboard and touch: `overflow` is untouched. `scrollbar-width` is the standard property
+   (Firefox, Chromium 121+, Safari 18.2+) and is not inherited, hence `*`, which also reaches the
+   root whose bar is the window's. Older WebKit and WebView2 builds only know the pseudo-element.
+   Unlayered on purpose, so no utility class can bring a bar back (layout-guardrails.test.ts). */
+* {
+  scrollbar-width: none;
+}
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  display: none;
+  width: 0;
+  height: 0;
 }
-::-webkit-scrollbar-track {
-  background: transparent;
+
+/* A modal Astryx layer (dialog, drawer, bottom sheet) is a <dialog> drawn in the top layer,
+   outside its parent's flow, yet it stays that parent's child in the DOM. A `space-y-*`,
+   `space-x-*` or `divide-*` parent then hands it the margin or border meant for its siblings,
+   and utilities outrank Astryx's own rules: a dialog lost its vertical centring and sat at the
+   top of the screen. Here those two properties fall back to Astryx's values. */
+@layer utilities {
+  :where([class*="space-y-"], [class*="space-x-"], [class*="divide-"]) > dialog[class*="astryx-"] {
+    margin: revert-layer;
+    border: revert-layer;
+  }
 }
-::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.12);
-  border-radius: 3px;
+
+/* Astryx draws a read-only field exactly like one you can type in. A tinted surface tells them
+   apart, while the value keeps its full contrast (a disabled field would grey it out). The tint
+   is the text colour at low strength, so it shows on a dialog, a card or the page, in both themes. */
+@layer components {
+  .astryx-text-input[data-readonly] {
+    background-color: color-mix(in oklab, currentColor 6%, transparent);
+  }
 }
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.2);
+
+/* Astryx lays a field label out as one flex row: the label text, then « ∙ Facultatif ». A label
+   too long for a narrow field squeezed both into two columns, the mark stranded on the right of a
+   wrapped label. Wrapping sends the mark to the next line whole, under the label it belongs to. */
+@layer components {
+  .astryx-field-label {
+    flex-wrap: wrap;
+  }
 }

@@ -1,0 +1,118 @@
+# Feature: Price alias (a line follows another instrument's price)
+
+> Last updated: 2026-12-20
+
+## Context
+
+Some lines a bank reports have no price of their own anywhere while they track a listed
+instrument one to one: loyalty-bonus shares quoted under their own ISIN (registered shares with a
+"prime de fidélité"), an unquoted fund share class next to a quoted one, a delisted share replaced
+by its successor. No price source knows them, so the reconstructed securities history had no
+price to replay them with: they were missing from every past day, then appeared at once on the
+sync day.
+
+## How it works
+
+- **Data.** `price_alias (member_id, ticker, target)`, unique on `(member_id, ticker)`, both keys
+  upper-cased; PostgreSQL `V167__price_alias.sql`, SQLite `V14__price_alias.sql`. Keyed like
+  `holding_classification`: per member and per line key (ticker or ISIN), so it outlives resyncs
+  (`account_holding` rows are replaced from each snapshot) and applies on every account.
+  `ticker` is as wide as `account_holding.ticker` (100); a line cannot follow itself
+  (`ck_price_alias_not_itself`).
+- **One hop.** A line reads its target's own prices, never the price the target would follow in
+  turn. Chains are refused when saving: a target that follows another price, or a line that is
+  itself followed, is a 400. So two-line cycles cannot be stored either.
+- **API.** `GET /api/accounts/{id}/holdings/{ticker}/price-alias` answers
+  `{ticker, target?, editable}`: the owner's alias (the one that values the account) and whether
+  the caller is the owner. A co-owner only reads the alias of a line the shared account holds
+  (404 otherwise), so the owner's member-wide aliases cannot be probed through a shared account.
+  `PUT` with `{target}` (owner only) sets it in one upsert; a blank or null target removes it
+  (there is no DELETE route, as for the classification). A blank line ticker or one over 100
+  characters, and following itself, are a 400; a malformed target (letters, digits, `.`, `-`,
+  `=`, `^`, 30 characters at most) is a 422.
+- **Prices of the target.** Saving an alias first fetches the target's daily prices from the
+  line's first ledger row (a year at least), outside the transaction: by ISIN for an ISIN (Yahoo
+  refuses ISINs; stored under the ISIN, #702), by ticker otherwise. The Fortuneo and IBKR
+  backfills add the targets of the lines they import, from the line's first operation (its first
+  trade for IBKR), the market backfill splits ISINs from tickers the same way, and the startup
+  backfill includes every alias target.
+- **History.** `reconstruct::securities` reads, for each line with an alias, the target's daily
+  prices on the days the line has no price of its own (an own price always wins). A traded line
+  is valued with the positions. A line the trades never move (loyalty-bonus shares attributed,
+  shares transferred in), which #1032 counts at the bank's value, counts instead today's shares
+  at the followed price each day, from the first day the data shows it held: its first own
+  ledger row (the grant), else the day the holding was first stored (in the application time
+  zone). Never from another instrument's first trade, which would backdate a 2025 grant to an
+  account's 2021 days. A connector that rewrites its holdings at each sync moves that stored day
+  to its last sync, so without a grant row the line is drawn late rather than early. A day
+  without the followed price is not drawn, like a day a held position has no price. The replay
+  starts at the account's first trade: on an account without any purchase or sale it does not
+  run, and the line is not drawn in the past.
+- **Rebuild.** The reconstruction only fills holes, so a new alias would never reach the days
+  already drawn. Saving or removing an alias runs `reconstruct::rebuild_securities_history` on the
+  member's synced PEA / securities accounts that hold or traded the line (a line sold or
+  converted since included). It only rewrites the rows a reconstruction wrote: a DERIVED row
+  stored after its own day. A bank sync and the daily job write the day they run, and their rows
+  count the cash the securities replay cannot see, so they stay, like MANUAL rows. Over the
+  replay's window (first trade to the day before the anchor), a reconstructed row on a replayed
+  day takes the new figures, one on a day the replay no longer draws is removed (the next sync's
+  reconstruction fills it again once it can), and an empty day is filled. Rows before the first
+  trade are outside the window. A replay that cannot run (no trade it accepts, no price at all)
+  changes nothing. One savepoint per account; a failure is logged and leaves that account
+  unchanged, the alias stays saved.
+
+- **Charts.** The panel sends the account ID and line ticker as optional `accountId` and
+  `line` parameters on `GET /api/prices/{ticker}/history` and `/intraday`. It requests the
+  ISIN when available. Daily prices for an aliased line use the requested instrument first,
+  then the verified holding’s ticker, then the alias target. The chart follows a single hop.
+  Borrowed points carry `followed`, which the panel uses to credit the source below the curve.
+  Saving or removing an alias refreshes that curve. Demo mode uses in-memory aliases.
+- **Access.** Both routes check read access, the holding and its owner's alias together.
+  A named line must belong to the account and match the requested ticker or ISIN. Without
+  a line, only tickers held under that key can supply an alias. Without an account the
+  instrument keeps its own prices. A malformed account ID returns 400 and an unreadable
+  account returns 404.
+- **Intraday.** For a verified alias, request the held ticker’s hourly prices even when the
+  panel uses the ISIN, including before the first daily backfill. An ISIN with no hourly
+  provider skips that request. A daily quote under either key keeps the markets-closed
+  view when the ticker has no hourly prices. An unpriced ticker can cost one more
+  provider request to fetch the target's hourly prices.
+- **UI.** On the holding detail panel of a PEA or securities line, behind its folded "Advanced"
+  section (few lines need it), a "Follows the price of" field (Astryx `TextInput`, ISIN or ticker,
+  one-to-one hint), in the four locales; read-only for a co-owner (`editable: false`), locked while
+  a save runs, with a retry when the alias cannot be loaded and a save error on the field itself
+  (marked invalid and described by the message, which Astryx announces). Demo mode keeps aliases
+  in memory.
+
+## Out of scope
+
+- **Live valuation**: unchanged; so is the unit price above the chart and the positions table,
+  which come from the line's value (for a synced line, the bank's). A synced line keeps the bank's own value (#690); a line with no
+  quote and no bank value is not yet priced through its alias (valuation reads quotes through
+  `PriceRead` without the member's aliases; a follow-up).
+- A ratio other than one to one, and detecting loyalty-bonus lines automatically.
+- Removing an alias on an account where nothing else has a price leaves the days it drew: with no
+  price at all, the replay cannot run, so it changes nothing.
+
+## Tests
+
+- `tests/integration/accounts/holdings.rs`: storage (upper-cased, blank target clears), refusals
+  (itself and a blank or over-long line ticker 400, malformed target 422, chains 400), a co-owner
+  reads the owner's alias but cannot set it, and cannot read an alias of a line the shared
+  account does not hold.
+- `tests/integration/ledger/reconstruct.rs`: a line without a price of its own follows its alias,
+  its own price still wins; an untraded line follows its alias instead of dropping out; setting an
+  alias rebuilds the replayed days and keeps a MANUAL row; the bank's own daily rows are never
+  overwritten, a reconstructed row on a day without a price goes, rows before the first trade
+  stay; removing an alias removes the days it drew; a line sold since is rebuilt; a rebuild that
+  draws nothing changes nothing; a trade without a quantity changes nothing.
+- `tests/integration/accounts/price_alias_chart.rs`: a followed line charts the target's daily
+  prices, its own price winning, and a request without `accountId` keeps the own prices; asked by
+  ISIN, the alias of the line's ticker applies, and two tickers sharing an ISIN each draw their
+  own by `line`, a line the account does not hold none; a co-owner charts the owner's alias only for a line the account holds,
+  a stranger gets a 404, a malformed `accountId` a 400; the hourly series of a line without one
+  is the target's.
+- `frontend/src/features/accounts/api.test.ts` (the chart requests name the line),
+  `frontend/src/components/shared/HoldingPriceAliasField.test.tsx`, `HoldingDetailSheet.test.tsx`
+  (the panel sends its account, names the followed instrument under the curve in both modes,
+  and omits the period change when the two endpoints use different instruments).

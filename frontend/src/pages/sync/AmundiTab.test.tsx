@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 
@@ -137,6 +137,10 @@ describe('AmundiTab', () => {
     expect(
       await screen.findByText('sync.amundi.errors.portfolioIncomplete'),
     ).toBeInTheDocument()
+    expect(screen.queryByText('PORTFOLIO_INCOMPLETE')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'sync.failure.code' }))
+    expect(screen.getByText('PORTFOLIO_INCOMPLETE')).toBeInTheDocument()
+    expect(apiPost).not.toHaveBeenCalled()
   })
 
   it('offers sync and disconnect once a session is active', async () => {
@@ -146,6 +150,9 @@ describe('AmundiTab', () => {
     renderTab()
 
     fireEvent.click(await screen.findByText('sync.amundi.clearSession'))
+    expect(apiDelete).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sync.amundi.clearSession' }))
 
     await vi.waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/amundi/session'))
   })

@@ -47,8 +47,16 @@ pub fn initialize_library() {
     });
 }
 
+/// Statements kept compiled per connection. rusqlite's default (16) is smaller than the distinct
+/// queries of a single dashboard read, so every request recompiled most of them.
+const PREPARED_STATEMENT_CACHE_CAPACITY: usize = 256;
+
 /// Default `PRAGMA busy_timeout` in milliseconds.
 pub const DEFAULT_BUSY_TIMEOUT_MS: u32 = 5_000;
+
+/// Per-connection SQLite page cache ceiling (`-16384` = 16 MiB, negative = KiB).
+/// Bounds memory growth while avoiding repeated disk reads on larger personal ledgers.
+const DEFAULT_CACHE_SIZE_KIB: i32 = -16_384;
 
 /// Maximum time a task waits to acquire the serialized SQLite `writer_gate` before failing fast
 /// with [`sqlx::Error::PoolTimedOut`] instead of hanging indefinitely on a re-entrant write lock.
@@ -77,8 +85,70 @@ pub enum SqliteError {
     Join(String),
     #[error("SQLite migration error: {0}")]
     Migration(#[from] migrate::SqliteMigrationError),
+    #[error("SQLite database is locked by an archive import or maintenance operation: {0}")]
+    Locked(PathBuf),
     #[error("SQLite filesystem I/O error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// Companion advisory lock path for a file-backed SQLite database (`<db>.lock`).
+///
+/// [`SqliteDb::open`] holds a shared lock on this file for its lifetime; offline maintenance
+/// commands that replace the database file (such as `db::archive::import_archive`) take an
+/// exclusive lock so startup cannot open a half-replaced database and an import cannot move
+/// files out from under a running server.
+pub(crate) fn db_lock_path(db_path: &Path) -> PathBuf {
+    let mut name = db_path.as_os_str().to_os_string();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+fn open_db_lock_file(db_path: &Path) -> Result<std::fs::File, SqliteError> {
+    let lock_path = db_lock_path(db_path);
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    Ok(options.open(&lock_path)?)
+}
+
+/// Acquires a shared non-blocking advisory lock on `<db_path>.lock`, failing with
+/// [`SqliteError::Locked`] if an exclusive holder (such as `import_archive`) owns it.
+///
+/// The shared lock only guards against an offline archive import: a filesystem that cannot
+/// create or lock `<db>.lock` (some network or FUSE mounts) must not stop the server from
+/// starting or a SQLite export from running, so non-`WouldBlock` errors are logged and the
+/// caller proceeds without the lock.
+pub(crate) fn try_lock_db_shared(db_path: &Path) -> Result<Option<std::fs::File>, SqliteError> {
+    let file = match open_db_lock_file(db_path) {
+        Ok(file) => file,
+        Err(e) => {
+            tracing::warn!(error = %e, "cannot create the SQLite lock file; opening without it");
+            return Ok(None);
+        }
+    };
+    match file.try_lock_shared() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Err(SqliteError::Locked(db_path.to_path_buf())),
+        Err(std::fs::TryLockError::Error(e)) => {
+            tracing::warn!(error = %e, "cannot lock the SQLite lock file; opening without it");
+            Ok(None)
+        }
+    }
+}
+
+/// Acquires an exclusive non-blocking advisory lock on `<db_path>.lock`, failing with
+/// [`SqliteError::Locked`] if any [`SqliteDb`] handle or another exclusive caller holds it.
+pub(crate) fn try_lock_db_exclusive(db_path: &Path) -> Result<std::fs::File, SqliteError> {
+    let file = open_db_lock_file(db_path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(SqliteError::Locked(db_path.to_path_buf())),
+        Err(std::fs::TryLockError::Error(e)) => Err(SqliteError::Io(e)),
+    }
 }
 
 impl SqliteError {
@@ -170,6 +240,8 @@ impl SqliteReadPool {
         let conn = Connection::open_with_flags(path, flags)?;
         conn.pragma_update(None, "busy_timeout", DEFAULT_BUSY_TIMEOUT_MS)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.pragma_update(None, "cache_size", DEFAULT_CACHE_SIZE_KIB)?;
+        conn.set_prepared_statement_cache_capacity(PREPARED_STATEMENT_CACHE_CAPACITY);
         decimal::register_decimal_functions(&conn)?;
         register_now_function(&conn)?;
         register_pg_extrema_functions(&conn)?;
@@ -238,6 +310,7 @@ pub struct SqliteDb {
     writer_gate: Arc<tokio::sync::Mutex<()>>,
     read_pool: Option<Arc<SqliteReadPool>>,
     file_path: Option<PathBuf>,
+    _lock_file: Option<Arc<std::fs::File>>,
 }
 
 impl std::fmt::Debug for SqliteDb {
@@ -257,6 +330,7 @@ impl SqliteDb {
         {
             std::fs::create_dir_all(parent)?;
         }
+        let lock_file = try_lock_db_shared(path)?;
         #[cfg(unix)]
         ensure_private_file(path)?;
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -273,6 +347,7 @@ impl SqliteDb {
             writer_gate: Arc::new(tokio::sync::Mutex::new(())),
             read_pool: Some(Arc::new(SqliteReadPool::new(owned_path.clone()))),
             file_path: Some(owned_path),
+            _lock_file: lock_file.map(Arc::new),
         })
     }
 
@@ -287,6 +362,7 @@ impl SqliteDb {
             writer_gate: Arc::new(tokio::sync::Mutex::new(())),
             read_pool: None,
             file_path: None,
+            _lock_file: None,
         })
     }
 
@@ -993,8 +1069,10 @@ fn query_rows(
     while let Some(row) = raw_rows.next().map_err(error::rusqlite_to_sqlx)? {
         let mut values = Vec::with_capacity(col_count);
         for (idx, scale) in col_scales.iter().enumerate() {
-            let val_ref = row.get_ref(idx).map_err(error::rusqlite_to_sqlx)?;
-            let mut val = SqliteValue::from(val_ref);
+            // Let the driver report malformed TEXT as a conversion error.
+            let mut val = row
+                .get::<_, SqliteValue>(idx)
+                .map_err(error::rusqlite_to_sqlx)?;
             if let Some(s) = *scale {
                 match &val {
                     SqliteValue::Text(raw) => {
@@ -1037,6 +1115,9 @@ fn execute_stmt(conn: &Connection, sql: &str, params: &[SqliteValue]) -> Result<
 }
 
 /// Registers the `now()` SQLite scalar UDF returning an RFC 3339 UTC microsecond timestamp string.
+// Application SQL binds the app clock (see db/clock_guard.rs). This UDF only serves migration
+// `DEFAULT now()`, Flyway and writes outside the application, so it keeps the system clock.
+#[allow(clippy::disallowed_methods)]
 pub fn register_now_function(conn: &Connection) -> rusqlite::Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_INNOCUOUS;
     conn.create_scalar_function("now", 0, flags, |_ctx| {
@@ -1064,7 +1145,7 @@ fn eval_pg_extrema(
 ) -> rusqlite::Result<SqliteValue> {
     let mut best: Option<SqliteValue> = None;
     for i in 0..ctx.len() {
-        let val = SqliteValue::from(ctx.get_raw(i));
+        let val = ctx.get::<SqliteValue>(i)?;
         if matches!(val, SqliteValue::Null) {
             continue;
         }
@@ -1132,7 +1213,7 @@ fn eval_unicode_case(
     ctx: &rusqlite::functions::Context<'_>,
     to_upper: bool,
 ) -> rusqlite::Result<SqliteValue> {
-    let text = match SqliteValue::from(ctx.get_raw(0)) {
+    let text = match ctx.get::<SqliteValue>(0)? {
         SqliteValue::Null => return Ok(SqliteValue::Null),
         SqliteValue::Text(s) => s,
         SqliteValue::Integer(n) => n.to_string(),
@@ -1154,6 +1235,7 @@ pub fn configure_connection(
     enable_wal: bool,
 ) -> Result<(), SqliteError> {
     conn.pragma_update(None, "busy_timeout", busy_timeout_ms)?;
+    conn.set_prepared_statement_cache_capacity(PREPARED_STATEMENT_CACHE_CAPACITY);
     if enable_wal {
         let mode: String =
             conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
@@ -1164,6 +1246,7 @@ pub fn configure_connection(
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
+    conn.pragma_update(None, "cache_size", DEFAULT_CACHE_SIZE_KIB)?;
 
     let fk_enabled: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
     if fk_enabled != 1 {
@@ -1580,8 +1663,87 @@ mod tests {
         assert!(integrity.foreign_key_violations.is_empty());
 
         db.close().await;
+        drop(db);
         let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(db_lock_path(&path));
         let _ = std::fs::remove_file(format!("{}-wal", path.display()));
         let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+    }
+
+    #[test]
+    fn exclusive_db_lock_blocks_sqlite_open_and_shared_locks_coexist() {
+        let dir = std::env::temp_dir().join(format!(
+            "picsou_sqlite_lock_{}_{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let db_path = dir.join("picsou.db");
+
+        // Exclusive lock blocks SqliteDb::open even before the database file exists.
+        let exclusive = try_lock_db_exclusive(&db_path).expect("acquire exclusive lock");
+        let err = SqliteDb::open(&db_path).expect_err("open blocked while import lock is held");
+        assert!(matches!(err, SqliteError::Locked(_)), "{err}");
+        assert!(
+            !db_path.exists(),
+            "blocked open must not create the database"
+        );
+
+        drop(exclusive);
+
+        // Multiple SqliteDb handles (e.g. server + live export-archive) share the lock.
+        let first = SqliteDb::open(&db_path).expect("first open");
+        let second = SqliteDb::open(&db_path).expect("second open coexists");
+        let err = try_lock_db_exclusive(&db_path).expect_err("exclusive lock refused while open");
+        assert!(matches!(err, SqliteError::Locked(_)), "{err}");
+
+        drop(first);
+        let err = try_lock_db_exclusive(&db_path)
+            .expect_err("exclusive lock still refused while second handle is open");
+        assert!(matches!(err, SqliteError::Locked(_)), "{err}");
+
+        drop(second);
+        let exclusive = try_lock_db_exclusive(&db_path).expect("exclusive lock after all close");
+        drop(exclusive);
+    }
+
+    #[test]
+    fn sqlite_sets_16mb_page_cache_on_writer_and_reader() {
+        let dir = std::env::temp_dir().join(format!(
+            "picsou_sqlite_cache_{}_{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let db_path = dir.join("cache.db");
+
+        let db = SqliteDb::open(&db_path).expect("open sqlite");
+        let writer_cache: i32 = db
+            .with_conn(|conn| {
+                conn.pragma_query_value(None, "cache_size", |r| r.get(0))
+                    .map_err(Into::into)
+            })
+            .expect("writer cache_size");
+        assert_eq!(writer_cache, DEFAULT_CACHE_SIZE_KIB);
+
+        let reader = SqliteReadPool::open_reader(&db_path).expect("open reader");
+        let reader_cache: i32 = reader
+            .pragma_query_value(None, "cache_size", |r| r.get(0))
+            .expect("reader cache_size");
+        assert_eq!(reader_cache, DEFAULT_CACHE_SIZE_KIB);
     }
 }

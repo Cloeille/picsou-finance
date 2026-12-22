@@ -247,6 +247,26 @@ export function SofidyLogo({ className }: LogoProps) {
   )
 }
 
+/** La Première Brique — monochrome emblem: three courses of staggered bricks. */
+export function PremiereBriqueLogo({ className }: LogoProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M3 5h8.5v4H3V5Zm9.5 0H21v4h-8.5V5Z" />
+      <path d="M3 10h3.75v4H3v-4Zm4.75 0h8.5v4h-8.5v-4Zm9.5 0H21v4h-3.25v-4Z" />
+      <path d="M3 15h8.5v4H3v-4Zm9.5 0H21v4h-8.5v-4Z" />
+    </svg>
+  )
+}
+
+/** Yomoni — geometric monochrome Y emblem. */
+export function YomoniLogo({ className }: LogoProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M3.5 3.5h3.8l4.7 7.6 4.7-7.6h3.8l-6.7 10.6v6.4h-3.6v-6.4L3.5 3.5Z" />
+    </svg>
+  )
+}
+
 /** SimpleFIN — monochrome dorsal-fin wave emblem. */
 export function SimplefinLogo({ className }: LogoProps) {
   return (

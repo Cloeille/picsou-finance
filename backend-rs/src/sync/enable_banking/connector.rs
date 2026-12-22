@@ -4,20 +4,20 @@
 use std::time::Duration;
 
 use chrono::NaiveDate;
-use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Method, StatusCode};
-use rsa::pkcs1::EncodeRsaPrivateKey;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use super::balances::{self, AccountData, AccountDetails, AccountFetch, BalancesResponse, Scope};
 use super::entries::{self, TransactionsResponse};
 use super::error::EbError;
 use super::wire::{fingerprint, java_split, safe};
 use crate::AppState;
-use crate::ledger::bank_import::TransactionData;
 use crate::native_sidecars::common::{ReadBodyError, read_capped_text};
+
+use crate::setup_auth::enable_banking::sign_jwt;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
@@ -27,6 +27,12 @@ const COUNTRIES_CACHE_TTL_SECONDS: i64 = 21_600;
 const MAX_TRANSACTION_PAGES: usize = 20;
 /// Raised from 20 when the psu_type filter was dropped: the logo lookup re-searches by full name.
 const MAX_INSTITUTION_RESULTS: usize = 30;
+/// The consent asked when the bank's catalog entry gives no maximum: what every bank accepts.
+const DEFAULT_CONSENT_DAYS: i64 = 90;
+/// The longest access the EU rules allow without a new strong authentication (EBA RTS 2022/2360).
+const MAX_CONSENT_DAYS: i64 = 180;
+/// Taken off the bank's own maximum, so a clock a little ahead of Enable Banking's is not refused.
+const CONSENT_MARGIN_MINUTES: i64 = 10;
 pub const DEFAULT_COUNTRY: &str = "FR";
 const PSU_PERSONAL: &str = "personal";
 const PSU_BUSINESS: &str = "business";
@@ -50,6 +56,10 @@ pub struct InstitutionData {
     pub logo_url: Option<String>,
     pub country: Option<String>,
     pub psu_type: String,
+    /// The longest consent this bank grants, in seconds (Enable Banking's
+    /// `maximum_consent_validity`). Internal: not part of the search answer.
+    #[serde(skip)]
+    pub max_consent_seconds: Option<i64>,
 }
 
 /// BankConnectorPort.InitiateResult.
@@ -63,14 +73,6 @@ fn missing(field: &str) -> EbError {
     EbError::not_configured(format!(
         "Enable Banking is not fully configured: {field} is missing. Open Settings → Integrations → Enable Banking in the app, or re-run the setup wizard. Free registration: https://enablebanking.com/"
     ))
-}
-
-#[derive(Serialize)]
-struct Claims<'a> {
-    iss: &'a str,
-    aud: &'a str,
-    iat: i64,
-    exp: i64,
 }
 
 /// buildJwt: kid and issuer from the settings, valid one hour.
@@ -89,22 +91,14 @@ async fn build_jwt(state: &AppState) -> Result<String, EbError> {
             "Enable Banking private key is missing on the server. Open Settings → Integrations → Enable Banking and generate or import the key pair (the Application ID, Key ID and redirect URL are not enough — a private key is also required).",
         )
     })?;
-    let der = key
-        .to_pkcs1_der()
-        .map_err(|e| EbError::Other(crate::error::AppError::internal(e)))?;
-    let encoding = EncodingKey::from_rsa_der(der.as_bytes());
-    let mut header = Header::new(Algorithm::RS256);
-    header.typ = None;
-    header.kid = Some(key_id);
-    let now = state.clock.now().timestamp();
-    let claims = Claims {
-        iss: &application_id,
-        aud: "api.enablebanking.com",
-        iat: now,
-        exp: now + 3600,
-    };
-    jsonwebtoken::encode(&header, &claims, &encoding)
-        .map_err(|e| EbError::Other(crate::error::AppError::internal(e)))
+    sign_jwt(
+        key,
+        key_id,
+        &application_id,
+        state.clock.now().timestamp(),
+        3600,
+    )
+    .map_err(EbError::Other)
 }
 
 /// Spring's HttpStatusCode.toString: "503 SERVICE_UNAVAILABLE".
@@ -125,6 +119,17 @@ fn status_name(status: StatusCode) -> String {
 enum Report {
     Body,
     StatusAndBody,
+}
+
+tokio::task_local! {
+    static CALL_MEMBER_ID: i64;
+}
+
+/// Tags all outbound Enable Banking calls recorded to `state.admin.eb_calls` within `fut` with the
+/// member whose bank data is being accessed, so the admin call log can filter out independent
+/// family members' private responses.
+pub(crate) async fn with_member_scope<F: std::future::Future>(member_id: i64, fut: F) -> F::Output {
+    CALL_MEMBER_ID.scope(member_id, fut).await
 }
 
 /// One authenticated call. The JWT is built first, so a configuration gap surfaces as itself
@@ -168,7 +173,9 @@ async fn call<T: DeserializeOwned>(
                 failed(format!("response body exceeds {limit} bytes"))
             }
         })?;
-    state.admin.eb_calls.record(
+    let call_member_id = CALL_MEMBER_ID.try_with(|id| *id).ok();
+    state.admin.eb_calls.record_for(
+        call_member_id,
         state.clock.now(),
         method_name.as_str(),
         &called,
@@ -259,11 +266,31 @@ struct AuthStartResponse {
     authorization_id: Option<String>,
 }
 
+/// The end of the access asked at /auth: the bank's own maximum when its catalog entry gives one
+/// (most EU banks grant 180 days since 2023), capped at 180 days and less a small margin, else 90
+/// days. A longer consent means fewer reconnections: past it, only the user can sign in again.
+pub fn consent_valid_until(
+    now: chrono::DateTime<chrono::Utc>,
+    max_consent_seconds: Option<i64>,
+) -> chrono::DateTime<chrono::Utc> {
+    // Capped in seconds before building a Duration: Duration::seconds panics past ~i64::MAX/1000,
+    // and the value comes from the bank catalog.
+    let cap_seconds = MAX_CONSENT_DAYS * 86_400;
+    match max_consent_seconds.filter(|s| *s > CONSENT_MARGIN_MINUTES * 60) {
+        Some(seconds) => {
+            now + chrono::Duration::seconds(seconds.min(cap_seconds))
+                - chrono::Duration::minutes(CONSENT_MARGIN_MINUTES)
+        }
+        None => now + chrono::Duration::days(DEFAULT_CONSENT_DAYS),
+    }
+}
+
 /// POST /auth: the bank's authorization link, with the state nonce the callback echoes back.
 pub async fn initiate(
     state: &AppState,
     institution_id: &str,
     oauth_state: &str,
+    max_consent_seconds: Option<i64>,
 ) -> Result<InitiateResult, EbError> {
     let institution = parse_institution_id(institution_id)?;
     let redirect_url = state
@@ -273,7 +300,7 @@ pub async fn initiate(
         .redirect_uri(state)
         .await?
         .ok_or_else(|| missing("redirect URL"))?;
-    let valid_until = (state.clock.now() + chrono::Duration::days(90))
+    let valid_until = consent_valid_until(state.clock.now(), max_consent_seconds)
         .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
     let body = AuthBody {
         access: Access { valid_until },
@@ -478,7 +505,7 @@ pub async fn fetch_transactions(
     state: &AppState,
     external_account_id: &str,
     date_from: Option<NaiveDate>,
-) -> Result<Vec<TransactionData>, EbError> {
+) -> Result<entries::Fetched, EbError> {
     let mut collected = Vec::new();
     let mut continuation_key: Option<String> = None;
     let path = format!("/accounts/{}/transactions", segment(external_account_id));
@@ -501,28 +528,32 @@ pub async fn fetch_transactions(
         )
         .await?;
         let Some(response) = response else { break };
-        collected.extend(entries::to_transactions(response.transactions));
+        collected.extend(response.transactions.unwrap_or_default());
         continuation_key = response.continuation_key;
         if continuation_key
             .as_deref()
             .is_none_or(crate::ledger::sync_values::java_is_blank)
         {
+            let fetched = entries::fetched(collected);
             // Never log amounts, descriptions or counterparties (financial PII).
             tracing::info!(
                 "Fetched {} transactions for account {} since {}",
-                collected.len(),
+                fetched.rows.len(),
                 fingerprint(Some(external_account_id)),
                 date_from.map_or("null".to_owned(), |d| d.to_string())
             );
-            return Ok(collected);
+            return Ok(fetched);
         }
     }
+    let mut fetched = entries::fetched(collected);
+    // A statement may go on in the pages left: none is read from a cut answer.
+    fetched.statements.clear();
     tracing::warn!(
         "Stopped paging transactions for account {} after {MAX_TRANSACTION_PAGES} pages — importing the {} collected so far",
         fingerprint(Some(external_account_id)),
-        collected.len()
+        fetched.rows.len()
     );
-    Ok(collected)
+    Ok(fetched)
 }
 
 #[derive(Deserialize)]
@@ -537,14 +568,34 @@ pub struct AspspResponse {
     pub logo: Option<String>,
     pub country: Option<String>,
     pub psu_types: Option<Vec<String>>,
+    /// Seconds.
+    pub maximum_consent_validity: Option<i64>,
+}
+
+// Only the picker folds accents. Broader matches could otherwise crowd the selected
+// bank out of the first 30 results when looking up its logo or consent duration.
+pub enum InstitutionQuery<'a> {
+    Search(&'a str),
+    Catalog(Option<&'a str>),
+}
+
+fn search_key(text: &str) -> String {
+    text.to_lowercase()
+        .nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .collect()
 }
 
 /// GET /aspsps, unfiltered by PSU type so business-only banks (Swan, Qonto) are listed too.
 pub async fn search_institutions(
     state: &AppState,
-    query: Option<&str>,
+    query: InstitutionQuery<'_>,
     country: Option<&str>,
 ) -> Result<Vec<InstitutionData>, EbError> {
+    let (query, key): (_, fn(&str) -> String) = match query {
+        InstitutionQuery::Search(text) => (Some(text), search_key),
+        InstitutionQuery::Catalog(name) => (name, str::to_lowercase),
+    };
     tracing::info!(
         "Searching institutions: query='{}' country='{}'",
         safe(query.unwrap_or("null")),
@@ -571,7 +622,7 @@ pub async fn search_institutions(
         .flatten()
         .collect();
     tracing::info!("Enable Banking returned {} ASPSPs", aspsps.len());
-    Ok(to_institutions(&aspsps, query, country))
+    Ok(to_institutions(&aspsps, query, country, key))
 }
 
 /// Personal whenever the bank offers it, then business, else the bank's own first value.
@@ -586,19 +637,20 @@ pub fn resolve_psu_type(psu_types: Option<&[String]>) -> String {
 
 /// Name filter (case-insensitive), PSU type resolution, then de-duplication by composite id:
 /// the same bank can be listed twice with different auth methods.
-pub fn to_institutions(
+fn to_institutions(
     aspsps: &[AspspResponse],
     query: Option<&str>,
     fallback_country: Option<&str>,
+    key: fn(&str) -> String,
 ) -> Vec<InstitutionData> {
-    let q = query.map(str::to_lowercase).unwrap_or_default();
+    let q = query.map(key).unwrap_or_default();
+    if q.is_empty() && query.is_some_and(|text| !text.is_empty()) {
+        // Combining marks alone have no searchable letters.
+        return Vec::new();
+    }
     let mut by_id: Vec<InstitutionData> = Vec::new();
     for a in aspsps {
-        if !q.is_empty()
-            && a.name
-                .as_deref()
-                .is_none_or(|n| !n.to_lowercase().contains(&q))
-        {
+        if !q.is_empty() && a.name.as_deref().is_none_or(|n| !key(n).contains(&q)) {
             continue;
         }
         let country = a.country.as_deref().or(fallback_country);
@@ -615,6 +667,7 @@ pub fn to_institutions(
             logo_url: a.logo.clone(),
             country: country.map(str::to_owned),
             psu_type,
+            max_consent_seconds: a.maximum_consent_validity,
         };
         match by_id.iter_mut().find(|i| i.id == candidate.id) {
             Some(existing) => {
@@ -684,4 +737,47 @@ pub async fn list_countries(state: &AppState) -> Result<Vec<String>, EbError> {
         return Ok(countries);
     }
     Ok(cached.map_or(countries, |(c, _)| c))
+}
+
+#[cfg(test)]
+mod consent_tests {
+    use super::consent_valid_until;
+    use chrono::{Duration, TimeZone, Utc};
+
+    fn now() -> chrono::DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 1, 15, 10, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn asks_the_banks_own_maximum_less_a_margin() {
+        let ninety_days = 90 * 86_400;
+        assert_eq!(
+            consent_valid_until(now(), Some(ninety_days)),
+            now() + Duration::days(90) - Duration::minutes(10)
+        );
+        assert_eq!(
+            consent_valid_until(now(), Some(180 * 86_400)),
+            now() + Duration::days(180) - Duration::minutes(10)
+        );
+    }
+
+    #[test]
+    fn never_asks_more_than_180_days() {
+        assert_eq!(
+            consent_valid_until(now(), Some(400 * 86_400)),
+            now() + Duration::days(180) - Duration::minutes(10)
+        );
+        // A catalog value no Duration can hold is capped, never a panic.
+        assert_eq!(
+            consent_valid_until(now(), Some(i64::MAX)),
+            now() + Duration::days(180) - Duration::minutes(10)
+        );
+    }
+
+    #[test]
+    fn falls_back_to_90_days_without_a_usable_maximum() {
+        for max in [None, Some(0), Some(-5), Some(60)] {
+            assert_eq!(consent_valid_until(now(), max), now() + Duration::days(90));
+        }
+    }
 }

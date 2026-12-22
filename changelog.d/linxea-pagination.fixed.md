@@ -1,0 +1,1 @@
+- **Linxea rejects inconsistent portfolios (#1355).** An import stops if the number of pages changes while Picsou reads the list, even if the item count still matches.

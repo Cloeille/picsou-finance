@@ -212,58 +212,6 @@ export function formatTrAuthError(err: unknown, t: TFunc): string {
   return extractErrorMessage(err, t('sync.tr.errors.unknownError'))
 }
 
-/**
- * Maps a Fortuneo sync/session error code to a translated message. Shared by
- * FortuneoPanel (dedicated connect/status card) and SyncAllModal's reconnect
- * card so a failed background sync shows the same message in both places.
- */
-export function fortuneoErrorMessage(
-  t: TFunc,
-  code: string | null | undefined
-): string | null {
-  switch (code) {
-    case 'INVALID_CREDENTIALS':
-      return t('sync.fortuneo.errors.invalidCredentials')
-    case 'INVALID_OTP':
-      return t('sync.fortuneo.errors.invalidCode')
-    case 'AUTH_ATTEMPT_EXPIRED':
-      return t('sync.fortuneo.errors.authAttemptExpired')
-    case 'SESSION_EXPIRED':
-      return t('sync.fortuneo.errors.sessionExpired')
-    case 'INVESTOR_PROFILE_REQUIRED':
-      return t('sync.fortuneo.errors.investorProfileRequired')
-    case 'PORTFOLIO_INCOMPLETE':
-      return t('sync.fortuneo.errors.portfolioIncomplete')
-    case 'UPSTREAM_FORMAT_CHANGED':
-      return t('sync.fortuneo.errors.formatChanged')
-    case 'INVALID_DATA':
-      return t('sync.fortuneo.errors.invalidData')
-    case 'UPSTREAM_UNAVAILABLE':
-    case 'INTERNAL_ERROR':
-      return t('sync.fortuneo.errors.serverError')
-    default:
-      return null
-  }
-}
-
-/**
- * Maps any Fortuneo auth/sync error to a translated message. Shared by
- * FortuneoPanel and SyncAllModal's reconnect card so the two can't drift.
- *
- * The 429 case matters in practice: `/auth/initiate` and `/auth/complete`
- * draw on the *same* per-IP bucket (5 per 15 min), so a couple of retries
- * can exhaust it and reject the OTP submission before it ever leaves the
- * backend. Without this, that surfaces as a button that appears to do
- * nothing at all.
- */
-export function formatFortuneoError(err: unknown, t: TFunc): string {
-  if (getErrorStatus(err) === 429) return t('sync.fortuneo.errors.tooManyAttempts')
-  return (
-    fortuneoErrorMessage(t, getErrorCode(err)) ??
-    extractErrorMessage(err, t('sync.fortuneo.errors.serverError'))
-  )
-}
-
 export function okxErrorKey(code: string | undefined): string | undefined {
   switch (code) {
     case 'OKX_REGION_MISMATCH':
@@ -280,6 +228,34 @@ export function okxErrorKey(code: string | undefined): string | undefined {
 export function formatCryptoExchangeError(err: unknown, t: TFunc, fallbackKey?: string): string {
   const key = okxErrorKey(getErrorCode(err))
   return key ? t(key) : formatApiError(err, t, fallbackKey)
+}
+
+const YOMONI_ERROR_KEYS: Record<string, string> = {
+  NO_IMPORTABLE_CONTRACT: 'sync.yomoni.errors.noImportableContract',
+  INVALID_CREDENTIALS: 'sync.yomoni.errors.invalidCredentials',
+  REAUTH_REQUIRED: 'sync.yomoni.errors.reauthRequired',
+  AUTH_CHALLENGE: 'sync.yomoni.errors.authChallenge',
+  PORTFOLIO_INCOMPLETE: 'sync.yomoni.errors.portfolioIncomplete',
+  UNSUPPORTED_CONTRACT: 'sync.yomoni.errors.unsupportedContract',
+  RATE_LIMITED: 'sync.yomoni.errors.rateLimited',
+}
+
+/**
+ * Maps any Yomoni connect/sync error to a translated message. Shared by YomoniPanel
+ * and SyncAllModal so coded errors (including 502 PORTFOLIO_INCOMPLETE) and local/upstream
+ * 429 rate limits always show localized guidance instead of raw English details.
+ */
+export function formatYomoniError(
+  err: unknown,
+  t: TFunc,
+  fallbackKey = 'sync.yomoni.errors.syncFailed',
+): string {
+  const key = YOMONI_ERROR_KEYS[getErrorCode(err) ?? '']
+  if (key) return t(key)
+  if (getErrorStatus(err) === 429) return t('sync.yomoni.errors.rateLimited')
+  const status = getErrorStatus(err)
+  if (status && status >= 500) return t(fallbackKey)
+  return formatApiError(err, t, fallbackKey)
 }
 
 export function formatApiError(err: unknown, t: TFunc, fallbackKey = 'common.error'): string {

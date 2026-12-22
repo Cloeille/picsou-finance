@@ -1,139 +1,198 @@
-import { useEffect } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useForm, useFieldArray, Controller } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { z } from 'zod'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
-import { PlusCircle, X, ArrowClockwise } from '@phosphor-icons/react'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
-import { extractErrorMessage } from '@/lib/errors'
-import { useUpdateSecurity, useReloadCorsFromEnv } from '@/features/admin/hooks'
+import { toast } from 'sonner'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Switch } from '@astryxdesign/core/Switch'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { ArrowClockwise, Plus, X } from '@phosphor-icons/react'
+import { CardHeader } from '@/components/shared/CardHeader'
+import { isPlainHttpRemote } from '@/features/accessKeys/transport'
 import type { AdminSecuritySettings } from '@/features/admin/api'
+import { useReloadCorsFromEnv, useUpdateSecurity } from '@/features/admin/hooks'
+import { toOrigin } from '@/features/admin/origin'
+import { extractErrorMessage } from '@/lib/errors'
 
-const schema = z.object({
-  allowedOrigins: z.array(z.string().min(1)).min(1),
-  secureCookies: z.boolean(),
-})
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((item, i) => item === b[i])
 
-type FormValues = z.infer<typeof schema>
-
+/**
+ * Administration → Members and access, "Site access": the addresses Picsou answers a signed-in
+ * browser from (CORS origins), and whether the session cookie is kept to HTTPS. One save for
+ * both; the server's own list, from its environment, is behind "Advanced".
+ */
 export function SecuritySection({ settings }: { settings: AdminSecuritySettings }) {
   const { t } = useTranslation()
   const update = useUpdateSecurity()
   const reloadCors = useReloadCorsFromEnv()
+  const originsId = useId()
+  const secureHintId = useId()
 
-  const { register, handleSubmit, control, reset, formState } = useForm<FormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: settings,
-  })
+  // What the server holds, against which the form is dirty.
+  const [saved, setSaved] = useState(settings)
+  const [origins, setOrigins] = useState(settings.allowedOrigins)
+  const [secureCookies, setSecureCookies] = useState(settings.secureCookies)
+  const [triedInvalid, setTriedInvalid] = useState(false)
+  const dirty = !sameList(origins, saved.allowedOrigins) || secureCookies !== saved.secureCookies
 
-  useEffect(() => { reset(settings) }, [settings, reset])
+  // A refetch (another tab, the env reload) is taken in only while nothing is being edited, and
+  // only when it says something new: the fields keep their focus otherwise.
+  const [lastSettings, setLastSettings] = useState(settings)
+  if (settings !== lastSettings) {
+    setLastSettings(settings)
+    const changed = !sameList(settings.allowedOrigins, lastSettings.allowedOrigins) || settings.secureCookies !== lastSettings.secureCookies
+    if (changed && !dirty) {
+      setSaved(settings)
+      setOrigins(settings.allowedOrigins)
+      setSecureCookies(settings.secureCookies)
+    }
+  }
 
-  const { fields, append, remove } = useFieldArray({ control, name: 'allowedOrigins' as never })
+  const filled = origins.filter((o) => o.trim().length > 0)
+  const normalized = filled.map(toOrigin)
+  const valid = filled.length > 0 && normalized.every((o) => o !== null)
+  const fieldInvalid = (value: string) => triedInvalid && value.trim().length > 0 && toOrigin(value) === null
 
-  const onSubmit = handleSubmit(async (values) => {
-    await update.mutateAsync({
-      allowedOrigins: values.allowedOrigins.filter((o) => o.trim().length > 0),
-      secureCookies: values.secureCookies,
+  function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (!valid) {
+      setTriedInvalid(true)
+      return
+    }
+    setTriedInvalid(false)
+    const payload = { allowedOrigins: [...new Set(normalized as string[])], secureCookies }
+    update.mutate(payload, {
+      onSuccess: () => {
+        setSaved(payload)
+        setOrigins(payload.allowedOrigins)
+        toast.success(t('admin.security.saved'))
+      },
     })
-  })
+  }
+
+  function reloadFromEnv() {
+    reloadCors.mutate(undefined, {
+      onSuccess: (data) => {
+        // The server replaced the stored list; an unsaved HTTPS choice stays a pending edit.
+        setSaved({ allowedOrigins: data.allowedOrigins, secureCookies: saved.secureCookies })
+        setOrigins(data.allowedOrigins)
+        setTriedInvalid(false)
+        toast.success(t('admin.security.reloadFromEnvDone'))
+      },
+    })
+  }
 
   return (
-    <Card className="rounded-xl bg-card">
-      <CardHeader>
-        <CardTitle className="text-base font-semibold">
-          {t('admin.security.title')}
-        </CardTitle>
-        <CardDescription>{t('admin.security.description')}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={onSubmit} className="space-y-5" noValidate>
-          <div className="space-y-2">
-            <Label>{t('admin.security.originsLabel')}</Label>
-            <p className="text-sm text-muted-foreground">{t('admin.security.originsHint')}</p>
-            <div className="space-y-2">
-              {fields.map((field, idx) => (
-                <div key={field.id} className="flex items-center gap-2">
-                  <Input
-                    placeholder="https://example.com"
-                    {...register(`allowedOrigins.${idx}` as const)}
-                  />
-                  {fields.length > 1 && (
-                    <Button type="button" variant="ghost" size="icon" onClick={() => remove(idx)}
-                      aria-label={t('admin.security.originRemove')}>
-                      <X className="h-4 w-4" />
-                    </Button>
-                  )}
-                </div>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => append('')} className="mt-1">
-                <PlusCircle className="h-4 w-4" />
-                {t('admin.security.originAdd')}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="mt-1"
-                onClick={() => reloadCors.mutate()}
-                disabled={reloadCors.isPending}
-                title={t('admin.security.reloadFromEnvHint')}
-              >
-                <ArrowClockwise className="h-4 w-4" />
-                {reloadCors.isPending
-                  ? t('admin.security.reloadFromEnvLoading')
-                  : t('admin.security.reloadFromEnv')}
-              </Button>
-            </div>
-            {reloadCors.error && (
-              <p role="alert" className="text-sm text-destructive">
-                {extractErrorMessage(reloadCors.error)}
-              </p>
-            )}
-            {reloadCors.isSuccess && (
-              <p className="text-sm text-emerald-600">{t('admin.security.reloadFromEnvDone')}</p>
-            )}
+    <Card padding={5}>
+      <CardHeader title={t('admin.security.title')} />
+      <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
+        <div role="group" aria-labelledby={originsId} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <Text id={originsId} weight="medium">{t('admin.security.originsLabel')}</Text>
+            <Text type="supporting" color="secondary">{t('admin.security.originsHint')}</Text>
           </div>
-
-          <div className="flex items-start justify-between gap-4 rounded-xl border border-border/60 p-4">
-            <div className="space-y-1">
-              <Label htmlFor="admin-secure-cookies" className="text-sm font-medium">
-                {t('admin.security.secureCookiesLabel')}
-              </Label>
-              <p className="text-sm text-muted-foreground">{t('admin.security.secureCookiesHint')}</p>
-            </div>
-            <Controller control={control} name="secureCookies"
-              render={({ field }) => (
-                <Switch id="admin-secure-cookies" checked={field.value} onCheckedChange={field.onChange} />
+          {origins.map((origin, index) => (
+            <div key={index} className="flex items-center gap-1">
+              <div className="min-w-0 flex-1 sm:max-w-md">
+                <TextInput
+                  label={t('admin.security.originLabel', { index: index + 1 })}
+                  isLabelHidden
+                  placeholder="https://picsou.example.com"
+                  value={origin}
+                  onChange={(value) => setOrigins((prev) => prev.map((item, i) => (i === index ? value : item)))}
+                  status={fieldInvalid(origin) ? { type: 'error' } : undefined}
+                  width="100%"
+                  inputMode="url"
+                  autoCapitalize="none"
+                  hasAutoCorrect={false}
+                  hasSpellCheck={false}
+                />
+              </div>
+              {origins.length > 1 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  isIconOnly
+                  icon={<Icon icon={X} />}
+                  className="picsou-touch-hit"
+                  label={t('admin.security.originRemove', { index: index + 1 })}
+                  onClick={() => setOrigins((prev) => prev.filter((_, i) => i !== index))}
+                />
               )}
+            </div>
+          ))}
+          {triedInvalid && !valid && (
+            <Text role="alert" type="supporting" color="inherit" className="text-destructive">
+              {t('admin.security.originsInvalid')}
+            </Text>
+          )}
+          <div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              icon={<Icon icon={Plus} />}
+              className="picsou-touch-hit"
+              label={t('admin.security.originAdd')}
+              onClick={() => setOrigins((prev) => [...prev, ''])}
             />
           </div>
+        </div>
 
-          {update.error && (
-            <p role="alert" className="text-sm text-destructive">
-              {extractErrorMessage(update.error)}
-            </p>
-          )}
+        <div className="flex items-start justify-between gap-4 border-t border-border pt-5">
+          <div className="flex min-w-0 flex-col gap-1">
+            <Text weight="medium">{t('admin.security.secureCookiesLabel')}</Text>
+            <Text id={secureHintId} type="supporting" color="secondary">{t('admin.security.secureCookiesHint')}</Text>
+          </div>
+          <Switch
+            label={t('admin.security.secureCookiesLabel')}
+            isLabelHidden
+            aria-describedby={secureHintId}
+            value={secureCookies}
+            onChange={setSecureCookies}
+          />
+        </div>
+        {/* A browser drops a Secure cookie sent over plain HTTP: whoever signs in next from
+            this address would be turned away. Not on localhost, which browsers treat as secure. */}
+        {secureCookies && isPlainHttpRemote(window.location) && (
+          <Banner
+            status="warning"
+            title={t('admin.security.secureCookiesHttpWarning')}
+            description={t('admin.security.secureCookiesHttpWarningDetail')}
+          />
+        )}
 
-          <Button type="submit" disabled={update.isPending || !formState.isDirty} className="min-w-44">
-            {update.isPending ? t('admin.security.saving') : t('admin.security.save')}
-          </Button>
-          {update.isSuccess && !formState.isDirty && (
-            <span className="ml-3 text-sm text-emerald-600">{t('admin.security.saved')}</span>
-          )}
-        </form>
-      </CardContent>
+        <Collapsible trigger={<Text weight="medium">{t('admin.security.advanced')}</Text>} defaultIsOpen={false}>
+          <div className="flex flex-col items-start gap-3 pt-2">
+            <Text type="supporting" color="secondary">{t('admin.security.reloadFromEnvHint')}</Text>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              icon={<Icon icon={ArrowClockwise} />}
+              className="picsou-touch-hit"
+              label={t('admin.security.reloadFromEnv')}
+              isLoading={reloadCors.isPending}
+              onClick={reloadFromEnv}
+            />
+            {reloadCors.error && (
+              <Banner status="error" title={t('common.error')} description={extractErrorMessage(reloadCors.error)} role="alert" />
+            )}
+          </div>
+        </Collapsible>
+
+        {update.error && (
+          <Banner status="error" title={t('common.error')} description={extractErrorMessage(update.error)} role="alert" />
+        )}
+
+        <div className="flex justify-end">
+          <Button type="submit" variant="primary" label={t('common.save')} isLoading={update.isPending} isDisabled={!dirty} />
+        </div>
+      </form>
     </Card>
   )
 }

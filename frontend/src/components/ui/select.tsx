@@ -3,6 +3,7 @@ import { Select as SelectPrimitive } from "radix-ui"
 import { Check, CaretDown, CaretUp } from '@phosphor-icons/react'
 
 import { cn } from "@/lib/utils"
+import { usePortalContainer } from "@/lib/portal-container"
 
 function Select({
   ...props
@@ -31,7 +32,7 @@ function SelectTrigger({
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       className={cn(
-        "flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-input bg-input/20 px-3.5 text-sm text-foreground outline-none transition-[border-color,background-color] hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 data-placeholder:text-muted-foreground dark:bg-input/30 [&>span]:truncate",
+        "flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-input bg-input/20 px-3.5 text-sm text-foreground transition-[border-color,background-color] hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50 data-placeholder:text-muted-foreground dark:bg-input/30 [&>span]:truncate",
         className
       )}
       {...props}
@@ -87,8 +88,9 @@ function SelectContent({
   collisionPadding = 16,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
+  const container = usePortalContainer()
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={container}>
       <SelectPrimitive.Content
         data-slot="select-content"
         position={position}

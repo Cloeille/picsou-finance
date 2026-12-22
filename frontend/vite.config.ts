@@ -78,6 +78,7 @@ export default defineConfig(({ command }) => {
         'clsx',
         'tailwind-merge',
         'input-otp',
+        '@novnc/novnc',
       ],
     },
     server: {
@@ -91,6 +92,8 @@ export default defineConfig(({ command }) => {
           changeOrigin: true,
           // Dev only: the IdP post-logout URL names the Vite origin, as /oauth2 does below.
           xfwd: true,
+          // The AMEX remote browser relays VNC over /api/amex/webview/view/{id}.
+          ws: true,
         },
         '/actuator': {
           target: process.env.VITE_API_TARGET || 'http://localhost:8080',
@@ -105,13 +108,13 @@ export default defineConfig(({ command }) => {
           changeOrigin: true,
           xfwd: true,
         },
-      },
-      // Embedded MCP server (HTTP+SSE): GET /mcp stream + POST /mcp/message.
-      // http-proxy streams Server-Sent Events as-is, so an MCP client can point
-      // at the dev origin (:5173) instead of reaching the backend directly.
-      '/mcp': {
-        target: process.env.VITE_API_TARGET || 'http://localhost:8080',
-        changeOrigin: true,
+        // Embedded MCP server (HTTP+SSE): GET /mcp stream + POST /mcp/message.
+        // http-proxy streams Server-Sent Events as-is, so an MCP client can point
+        // at the dev origin (:5173) instead of reaching the backend directly.
+        '/mcp': {
+          target: process.env.VITE_API_TARGET || 'http://localhost:8080',
+          changeOrigin: true,
+        },
       },
     },
     build: {

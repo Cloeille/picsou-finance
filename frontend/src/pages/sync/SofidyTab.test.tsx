@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 
@@ -84,6 +84,26 @@ describe('SofidyTab', () => {
     expect(await screen.findByLabelText('sync.sofidy.otpCode')).toBeInTheDocument()
     // The code comes by e-mail, so there is no app to open and no app prompt.
     expect(screen.queryByText('sync.sofidy.appValidationPrompt')).not.toBeInTheDocument()
+  })
+
+  it('keeps leading zeroes and requires six digits for both the associate and email codes', async () => {
+    apiPost.mockResolvedValueOnce({ data: PENDING })
+    renderTab()
+    const login = await screen.findByLabelText('sync.sofidy.login')
+    expect(login).toHaveAttribute('inputmode', 'numeric')
+    fireEvent.change(login, { target: { value: '00x12' } })
+    expect(login).toHaveValue('0012')
+    expect(login).toBeInvalid()
+    await signIn()
+    const otp = await screen.findByLabelText('sync.sofidy.otpCode')
+    expect(otp).toHaveAttribute('autocomplete', 'one-time-code')
+    fireEvent.change(otp, { target: { value: '00123' } })
+    // Never greyed out: a short code is refused under the field, and nothing is sent.
+    fireEvent.click(screen.getByRole('button', { name: 'sync.sofidy.validate' }))
+    expect(screen.getAllByText('sync.field.digitsExact').length).toBeGreaterThan(0)
+    fireEvent.change(otp, { target: { value: '001234' } })
+    expect(otp).not.toHaveAttribute('aria-invalid', 'true')
+    expect(apiPost).toHaveBeenCalledTimes(1)
   })
 
   it('opens the session once the code is validated', async () => {
@@ -172,6 +192,9 @@ describe('SofidyTab', () => {
     renderTab()
 
     fireEvent.click(await screen.findByText('sync.sofidy.clearSession'))
+    expect(apiDelete).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sync.sofidy.clearSession' }))
 
     await vi.waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/sofidy/session'))
   })

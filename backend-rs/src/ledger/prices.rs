@@ -7,10 +7,11 @@ use std::collections::{BTreeSet, HashMap};
 use crate::db::Db;
 use async_trait::async_trait;
 use chrono::{Days, NaiveDate};
+use futures::stream::{self, StreamExt};
 use rust_decimal::Decimal;
 
 use super::model::{Account, AccountHolding, AccountType, PriceSnapshot, normalize_isin};
-use super::sync_values::java_is_blank;
+use super::sync_values::{java_is_blank, java_trim};
 use crate::db::DbExec;
 
 /// How old a recorded price may be and still stand in for a live one.
@@ -65,10 +66,16 @@ impl PriceNeeds {
 
     /// The EUR rate of a currency an amount is about to be converted from.
     pub fn currency(&mut self, currency: &str) -> &mut Self {
-        if !java_is_blank(currency) && !currency.eq_ignore_ascii_case("EUR") {
-            self.currencies.insert(currency.to_owned());
+        let trimmed = java_trim(currency);
+        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("EUR") {
+            self.currencies.insert(trimmed.to_uppercase());
         }
         self
+    }
+
+    /// The currencies whose EUR rates a prefetch resolves.
+    pub fn currencies(&self) -> &BTreeSet<String> {
+        &self.currencies
     }
 
     /// The quote of a ticker an account is about to hold.
@@ -77,6 +84,22 @@ impl PriceNeeds {
             self.tickers.insert(ticker.to_uppercase());
         }
         self
+    }
+
+    /// The quote of a crypto ticker on a CRYPTO account.
+    pub fn crypto_ticker(&mut self, ticker: &str) -> &mut Self {
+        if !java_is_blank(ticker) {
+            self.crypto_tickers.insert(ticker.to_uppercase());
+        }
+        self
+    }
+
+    /// True when no currency, ticker, crypto ticker, or ISIN needs warming.
+    pub fn is_empty(&self) -> bool {
+        self.currencies.is_empty()
+            && self.tickers.is_empty()
+            && self.crypto_tickers.is_empty()
+            && self.isins.is_empty()
     }
 
     /// The ISIN of a line an account is about to hold: that line is priced by its ISIN first.
@@ -96,23 +119,37 @@ impl PriceNeeds {
         self
     }
 
+    /// A line an account is about to hold, asked as valuation::quotes_for reads it: the ISIN of
+    /// a line with one on a non-crypto account, the ticker of every other line. An ISIN line's
+    /// ticker is never priced (#706), so it is not asked for.
+    pub fn line(&mut self, kind: AccountType, ticker: &str, isin: Option<&str>) -> &mut Self {
+        match normalize_isin(isin) {
+            Some(isin) if kind != AccountType::Crypto => {
+                self.isins.insert(isin);
+            }
+            _ if kind == AccountType::Crypto => {
+                if !java_is_blank(ticker) {
+                    self.crypto_tickers.insert(ticker.to_uppercase());
+                }
+            }
+            _ => {
+                self.ticker(ticker);
+            }
+        }
+        self
+    }
+
     /// The same, for an account as it stands and the holdings it has.
     pub fn of(account: &Account, holdings: &[AccountHolding]) -> Self {
-        // As valuation::quotes_for reads them: ISINs on non-crypto accounts, plus tickers so the
-        // ticker fallback is already cached before a write transaction opens (SQLite single
-        // writer) whenever an ISIN lookup misses.
-        let by_isin = account.account_type != AccountType::Crypto;
         let mut needs = Self::default();
         needs.account(
             account.account_type,
             &account.currency,
             account.ticker.as_deref(),
-            holdings.iter().map(|h| h.ticker.as_str()),
+            [""; 0],
         );
-        if by_isin {
-            for h in holdings {
-                needs.isin(h.isin.as_deref());
-            }
+        for h in holdings {
+            needs.line(account.account_type, &h.ticker, h.isin.as_deref());
         }
         needs
     }
@@ -125,18 +162,34 @@ pub trait PriceRead: Send + Sync {
     /// made inside the transaction are answered from memory: no provider is awaited while
     /// SQLite's only writer is held (docs/conventions/database.md, "One writer on SQLite").
     async fn prefetch(&self, needs: &PriceNeeds, today: NaiveDate) {
-        for currency in &needs.currencies {
-            self.fx_rate_eur(currency).await;
+        if needs.is_empty() {
+            return;
         }
-        if !needs.tickers.is_empty() {
-            self.quotes(&needs.tickers, false, today).await;
-        }
-        if !needs.crypto_tickers.is_empty() {
-            self.quotes(&needs.crypto_tickers, true, today).await;
-        }
-        if !needs.isins.is_empty() {
-            self.isin_quotes(&needs.isins, today).await;
-        }
+        let fx = async {
+            stream::iter(needs.currencies.iter().cloned())
+                .map(|currency| async move {
+                    self.fx_rate_eur(&currency).await;
+                })
+                .buffer_unordered(4)
+                .collect::<Vec<_>>()
+                .await;
+        };
+        let eq = async {
+            if !needs.tickers.is_empty() {
+                self.quotes(&needs.tickers, false, today).await;
+            }
+        };
+        let crypto = async {
+            if !needs.crypto_tickers.is_empty() {
+                self.quotes(&needs.crypto_tickers, true, today).await;
+            }
+        };
+        let isins = async {
+            if !needs.isins.is_empty() {
+                self.isin_quotes(&needs.isins, today).await;
+            }
+        };
+        tokio::join!(fx, eq, crypto, isins);
     }
 
     /// getQuotes / getCryptoQuotes: keyed by upper-cased ticker; a ticker nothing can price is
@@ -301,6 +354,9 @@ impl PriceRead for RecordedPrices {
     async fn fx_rate_eur(&self, _currency: &str) -> Option<Decimal> {
         None
     }
+
+    // RecordedPrices has no in-memory cache; prefetching would only duplicate database reads.
+    async fn prefetch(&self, _needs: &PriceNeeds, _today: NaiveDate) {}
 }
 
 /// The recorded fallback of [`PriceRead::isin_quotes`]: the newest price_snapshot row stored
@@ -390,6 +446,31 @@ pub async fn latest_price_on_or_before<'e>(
     .await
 }
 
+/// Batched counterpart of [`latest_price_on_or_before`]: the newest `price_snapshot` row on or
+/// before `date` for each ticker in `tickers`, keyed by `price_snapshot.ticker`.
+pub async fn latest_prices_on_or_before<'e>(
+    db: impl DbExec<'e>,
+    tickers: &BTreeSet<String>,
+    date: NaiveDate,
+) -> sqlx::Result<HashMap<String, PriceSnapshot>> {
+    if tickers.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let tickers: Vec<&str> = tickers.iter().map(String::as_str).collect();
+    let rows: Vec<PriceSnapshot> = crate::db::query_as(
+        "SELECT id, ticker, date, price_eur, created_at \
+         FROM (SELECT id, ticker, date, price_eur, created_at, \
+               ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY date DESC, id DESC) AS rn \
+               FROM price_snapshot WHERE ticker = ANY($1) AND date <= $2) ranked \
+         WHERE rn = 1 ORDER BY ticker",
+    )
+    .bind(tickers.as_slice())
+    .bind(date)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.ticker.clone(), r)).collect())
+}
+
 /// findByTickerInAndDateBetween: the recorded series, by ticker then date.
 pub async fn price_history<'e>(
     db: impl DbExec<'e>,
@@ -419,4 +500,58 @@ pub async fn priced_tickers<'e>(
     .bind(tickers)
     .fetch_all(db)
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PriceNeeds;
+    use crate::ledger::model::AccountType;
+
+    const ISIN: &str = "LU1829219390";
+
+    fn tickers(needs: &PriceNeeds) -> Vec<&str> {
+        needs.tickers.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn line_with_an_isin_on_a_non_crypto_account_asks_the_isin_and_not_the_ticker() {
+        let mut needs = PriceNeeds::default();
+        needs.line(AccountType::CompteTitres, "mulyf", Some(ISIN));
+        assert!(tickers(&needs).is_empty());
+        assert!(needs.crypto_tickers.is_empty());
+        assert_eq!(needs.isins.iter().collect::<Vec<_>>(), vec![ISIN]);
+    }
+
+    #[test]
+    fn line_without_a_usable_isin_asks_the_ticker() {
+        let mut needs = PriceNeeds::default();
+        needs
+            .line(AccountType::Pea, "aapl", None)
+            .line(AccountType::Pea, "msft", Some("not-an-isin"))
+            .line(AccountType::Pea, " ", None);
+        assert_eq!(tickers(&needs), vec!["AAPL", "MSFT"]);
+        assert!(needs.isins.is_empty());
+    }
+
+    #[test]
+    fn line_on_a_crypto_account_asks_the_crypto_ticker_even_with_an_isin() {
+        let mut needs = PriceNeeds::default();
+        needs.line(AccountType::Crypto, "btc", Some(ISIN));
+        assert!(tickers(&needs).is_empty());
+        assert!(needs.isins.is_empty());
+        assert_eq!(needs.crypto_tickers.iter().collect::<Vec<_>>(), vec!["BTC"]);
+    }
+
+    #[test]
+    fn currency_trims_uppercases_deduplicates_and_skips_eur_or_blank() {
+        let mut needs = PriceNeeds::default();
+        needs
+            .currency(" usd ")
+            .currency("USD")
+            .currency("gbp")
+            .currency(" eur ")
+            .currency("   ");
+        let got: Vec<&str> = needs.currencies().iter().map(String::as_str).collect();
+        assert_eq!(got, vec!["GBP", "USD"]);
+    }
 }

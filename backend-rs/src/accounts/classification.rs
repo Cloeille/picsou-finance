@@ -152,9 +152,14 @@ async fn classify(
     Path((id, ticker)): Path<(i64, String)>,
     Json(request): Json<HoldingClassificationRequest>,
 ) -> AppResult<axum::Json<HoldingClassificationResponse>> {
+    let upper = java_trim(&ticker).to_uppercase();
+    if upper.is_empty() || upper.chars().count() > 100 {
+        return Err(crate::error::AppError::BadRequest(
+            "Invalid ticker".to_owned(),
+        ));
+    }
     let mut tx = state.db.begin().await?;
     access::require_owner(&mut tx.as_handle(), id, auth.member_id).await?;
-    let upper = java_trim(&ticker).to_uppercase();
     let existing = find(&mut tx, auth.member_id, &upper).await?;
     if request.wealth_tier.is_none()
         && request.sector_key.is_none()

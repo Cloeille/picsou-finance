@@ -859,6 +859,119 @@ async fn category_of(app: &TestApp, external_id: &str) -> Option<String> {
 }
 
 #[tokio::test]
+async fn an_immediate_debit_cards_operations_leave_the_budget_only_beside_its_current_account() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    // The current account repeats each immediate-debit purchase: its line is the one counted.
+    let snapshot = json!({ "accounts": [
+        account("1", "CURRENT_ACCOUNT", "100", json!({ "transactions": [
+            tx("a1", "2026-01-10", "-12.34", "CB SHOP", json!({})),
+        ] })),
+        account("5", "CARD", "0", json!({ "cardNature": "IMMEDIATE_DEBIT", "parentExternalId": "1", "transactions": [
+            tx("i1", "2026-01-10", "-12.34", "SHOP", json!({})),
+        ] })),
+        account("6", "CARD", "-9", json!({ "cardNature": "DEFERRED_DEBIT", "parentExternalId": "1", "nextDueDate": "2026-02-10", "transactions": [
+            tx("d1", "2026-01-12", "-9", "SHOP", json!({ "dueDate": "2026-02-10" })),
+        ] })),
+        // Drawn on a current account this import does not hold: its rows are the only trace.
+        account("7", "CARD", "0", json!({ "cardNature": "IMMEDIATE_DEBIT", "parentExternalId": "8", "transactions": [
+            tx("o1", "2026-01-14", "-7", "SHOP", json!({})),
+        ] })),
+    ] });
+    assert_eq!(
+        sync_with(&sidecar, &app, &client, member_id, snapshot).await["syncStatus"],
+        "SUCCESS"
+    );
+    let rows: Vec<(String, bool)> = picsou::db::query_as(
+        "SELECT external_id, budget_neutral FROM \"transaction\" ORDER BY external_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("ce_a1".into(), false),
+            ("ce_d1".into(), false),
+            ("ce_i1".into(), true),
+            ("ce_o1".into(), false)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_immediate_debit_cards_operations_keep_counting_beside_a_parent_deleted_here() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    let current = account("1", "CURRENT_ACCOUNT", "100", json!({}));
+    sync_with(
+        &sidecar,
+        &app,
+        &client,
+        member_id,
+        json!({ "accounts": [current.clone()] }),
+    )
+    .await;
+    picsou::db::query("UPDATE account SET deleted_at = now()")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    sidecar.reset().await;
+    let snapshot = json!({ "accounts": [
+        current,
+        account("5", "CARD", "0", json!({ "cardNature": "IMMEDIATE_DEBIT", "parentExternalId": "1", "transactions": [
+            tx("i1", "2026-01-10", "-12.34", "SHOP", json!({})),
+        ] })),
+    ] });
+    assert_eq!(
+        sync_with(&sidecar, &app, &client, member_id, snapshot).await["syncStatus"],
+        "SUCCESS"
+    );
+    let neutral: bool = picsou::db::query_scalar(
+        "SELECT budget_neutral FROM \"transaction\" WHERE external_id = 'ce_i1'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert!(!neutral, "the parent's rows count nowhere: the card's stay");
+}
+
+#[tokio::test]
+async fn an_immediate_debit_cards_operations_count_again_once_its_parent_is_deleted_here() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    let snapshot = json!({ "accounts": [
+        account("1", "CURRENT_ACCOUNT", "100", json!({ "transactions": [
+            tx("a1", "2026-01-10", "-12.34", "CB SHOP", json!({})),
+        ] })),
+        account("5", "CARD", "0", json!({ "cardNature": "IMMEDIATE_DEBIT", "parentExternalId": "1", "transactions": [
+            tx("i1", "2026-01-10", "-12.34", "SHOP", json!({})),
+        ] })),
+    ] });
+    let neutral = || async {
+        picsou::db::query_scalar::<bool>(
+            "SELECT budget_neutral FROM \"transaction\" WHERE external_id = 'ce_i1'",
+        )
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap()
+    };
+    sync_with(&sidecar, &app, &client, member_id, snapshot.clone()).await;
+    assert!(neutral().await);
+    // The parent's line leaves the budget with it: the card's comes back.
+    picsou::db::query("UPDATE account SET deleted_at = now() WHERE external_account_id = 'ce_1'")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    sidecar.reset().await;
+    assert_eq!(
+        sync_with(&sidecar, &app, &client, member_id, snapshot).await["syncStatus"],
+        "SUCCESS"
+    );
+    assert!(!neutral().await);
+}
+
+#[tokio::test]
 async fn a_deferred_card_settlement_is_tagged_as_an_internal_transfer_once() {
     let sidecar = MockServer::start().await;
     let (app, client, member_id) = app(&sidecar).await;
@@ -1131,4 +1244,189 @@ async fn recovery_fails_only_this_banks_in_flight_syncs() {
         session.last_sync_error.map(|c| c.as_str()),
         Some("INTERNAL_ERROR")
     );
+}
+
+#[tokio::test]
+async fn daily_sync_reuses_the_approved_session_until_expiry() {
+    check_daily_bpce(
+        URL,
+        BASE,
+        json!({"customerId": "12345678"}),
+        "Caisse d'Epargne",
+    )
+    .await;
+}
+
+pub async fn check_daily_bpce(url: &str, base: &str, login: Value, provider: &str) {
+    use super::support::next_daily_sync;
+
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(url, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    mount_initiate(&sidecar, keypad(10)).await;
+    mount_keypad_and_complete(&sidecar).await;
+    for (step, body) in [
+        ("initiate", login),
+        ("keypad", positions()),
+        ("complete", json!({"processId":"p-1"})),
+    ] {
+        let response = client
+            .post(&format!("{base}/auth/{step}"))
+            .json(&body)
+            .send()
+            .await;
+        assert_eq!(response.status, 200, "{step}");
+    }
+    sidecar.reset().await;
+    app.state.jobs.catch_up.tick(Some(&app.state)).await;
+    settle(&app).await;
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
+
+    fail(&sidecar, "/accounts", 503, json!({})).await;
+    next_daily_sync(&app).await;
+    let status_path = format!("{base}/status");
+    let status = app
+        .login_admin()
+        .await
+        .get(&status_path)
+        .send()
+        .await
+        .json();
+    assert_eq!(status["lastSyncError"], "UPSTREAM_UNAVAILABLE");
+    assert_eq!(status["isActive"], true);
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+
+    sidecar.reset().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({"accounts":[account("1", "CURRENT_ACCOUNT", "42", json!({}))]}),
+    )
+    .await;
+    next_daily_sync(&app).await;
+    let calls = sidecar.received_requests().await.unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].url.path(), "/accounts");
+    assert_eq!(
+        calls[0].body_json::<Value>().unwrap(),
+        json!({"sessionState":"plain-state"})
+    );
+    let status = app
+        .login_admin()
+        .await
+        .get(&status_path)
+        .send()
+        .await
+        .json();
+    assert_eq!(status["syncStatus"], "SUCCESS");
+    assert!(status["lastSuccessfulSyncAt"].is_string());
+
+    sidecar.reset().await;
+    fail(&sidecar, "/accounts", 410, json!({})).await;
+    next_daily_sync(&app).await;
+    next_daily_sync(&app).await;
+    let expired = app
+        .login_admin()
+        .await
+        .get(&status_path)
+        .send()
+        .await
+        .json();
+    assert_eq!(expired["lastSyncError"], "SESSION_EXPIRED");
+    assert_eq!(expired["isActive"], false);
+    assert_eq!(
+        expired["lastSuccessfulSyncAt"],
+        status["lastSuccessfulSyncAt"]
+    );
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+    let balances: Vec<(i64, String, Decimal)> =
+        picsou::db::query_as("SELECT member_id, provider, current_balance FROM account")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(balances, vec![(owner, provider.to_owned(), d("42"))]);
+}
+
+#[tokio::test]
+async fn approved_cookie_changes_survive_a_failed_import() {
+    check_bpce_renewal(URL, BANK, ".caisse-epargne.fr").await;
+}
+
+pub async fn check_bpce_renewal(url: &str, bank: SidecarBank, host: &str) {
+    use picsou::sync::member_sync::resync_scheduled;
+
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(url, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    let jar = |value: &str, domain: &str, hint: &str| {
+        json!({
+            "cookies": [{"name": "SSO", "value": value, "domain": domain, "path": "/"}],
+            "authorizeParams": {
+                "client_id": "test", "redirect_uri": "https://example.com", "login_hint": hint
+            }
+        })
+        .to_string()
+    };
+    let old = jar("old", host, "same");
+    let new = jar("new", host, "same");
+    let mut extended: Value = serde_json::from_str(&new).unwrap();
+    extended["cookies"][0]["expires"] = json!(4_000_000_000_u64);
+    store_session(&app, bank, owner, &old).await;
+    let status_path = format!("/api/{}/status", bank.source());
+    for (replacement, expected) in [
+        (jar("new", host, "changed"), &old),
+        (jar("new", ".outside.invalid", "same"), &old),
+        (extended.to_string(), &old),
+        (new.clone(), &new),
+    ] {
+        sidecar.reset().await;
+        answer(
+            &sidecar,
+            "/accounts",
+            json!({
+                "sessionState":replacement, "collectionError":"UPSTREAM_UNAVAILABLE"
+            }),
+        )
+        .await;
+        resync_scheduled(&app.state, owner).await;
+        settle(&app).await;
+        let status = client.get(&status_path).send().await.json();
+        assert_eq!(status["isActive"], true);
+        assert_eq!(status["lastSyncError"], "UPSTREAM_UNAVAILABLE");
+        assert!(status["lastSuccessfulSyncAt"].is_null());
+        let saved = session_of(&app, bank, owner).await.unwrap();
+        assert_eq!(
+            &app.state.crypto.decrypt(&saved.session_state).unwrap(),
+            expected
+        );
+    }
+    sidecar.reset().await;
+    app.clock.advance(Duration::from_secs(86_400));
+    let latest = jar("latest", host, "same");
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(body_json(json!({"sessionState":new})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "sessionState":latest, "accounts":[account("1","CURRENT_ACCOUNT","42",json!({}))]
+        })))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    sidecar.verify().await;
+    let saved = session_of(&app, bank, owner).await.unwrap();
+    assert_eq!(
+        app.state.crypto.decrypt(&saved.session_state).unwrap(),
+        latest
+    );
+    let status = app
+        .login_admin()
+        .await
+        .get(&status_path)
+        .send()
+        .await
+        .json();
+    assert_eq!(status["syncStatus"], "SUCCESS");
+    assert!(!status.to_string().contains("login_hint"));
 }

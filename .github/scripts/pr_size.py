@@ -4,12 +4,13 @@ Counts the lines a reviewer actually reads (added + deleted) and, above the budg
 CONTRIBUTING.md, keeps one comment on the pull request saying so. The comment is updated in
 place on later pushes and never duplicated.
 
-  pr_size.py   reads $GH_TOKEN, $REPO and $PR_NUMBER and calls the GitHub API with `gh`;
-               the unit tests import counted() and render()
+  pr_size.py   reads the CI run from $GITHUB_EVENT_PATH and calls the GitHub API
+               for $REPO with `gh` and $GH_TOKEN. For local use, set $PR_NUMBER.
 
-Excluded from the count: lockfiles, CHANGELOG.md, snapshots and fixtures.
+Excluded from the count: lockfiles, CHANGELOG.md and changelog.d/, snapshots and fixtures.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -20,7 +21,7 @@ MARKER = "<!-- pr-size-check -->"
 BOT = "github-actions[bot]"
 EXCLUDED = re.compile(
     r"(^|/)(bun\.lockb?|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|poetry\.lock|Cargo\.lock|CHANGELOG\.md)$"
-    r"|\.lock$|\.snap$|(^|/)(__snapshots__|fixtures)/"
+    r"|\.lock$|\.snap$|(^|/)(__snapshots__|fixtures)/|^changelog\.d/"
     # fixture files that sit next to the code: fixtures.py, fixtures_synthetic.json, SomeFixture.java
     r"|(^|/)fixtures[^/]*\.(py|json)$|(^|/)[A-Za-z]*Fixture\.java$"
 )
@@ -58,8 +59,35 @@ def gh(*args):
         raise
 
 
-def main():
-    repo, number = os.environ["REPO"], os.environ["PR_NUMBER"]
+def matching_pulls(repo, run):
+    source = run.get("head_repository")
+    branch = run.get("head_branch")
+    if run["event"] != "pull_request" or not source or not branch:
+        return
+
+    # The association can be empty, especially for forks. Let gh encode the
+    # branch as a query parameter and verify the live head before commenting.
+    linked = {pr["number"] for pr in run.get("pull_requests") or []}
+    pages = json.loads(gh(
+        "api", "--method", "GET", "--paginate", "--slurp", f"repos/{repo}/pulls",
+        "-f", "state=open", "-f", f"head={source['owner']['login']}:{branch}",
+    ))
+    for page in pages:
+        for pr in page:
+            if linked and pr["number"] not in linked:
+                continue
+            if pr["state"] != "open" or pr["draft"] or (pr["user"] or {}).get("type") != "User":
+                continue
+            base, head = pr["base"]["ref"], pr["head"]
+            if base != "main" and not base.startswith("release/"):
+                continue
+            if (head["repo"] or {}).get("id") != source["id"]:
+                continue
+            if head["ref"] == branch and head["sha"] == run["head_sha"]:
+                yield pr["number"]
+
+
+def comment(repo, number):
     tsv = gh("api", "--paginate", f"repos/{repo}/pulls/{number}/files",
              "--jq", r'.[] | [.filename, .additions, .deletions] | @tsv')
     files = []
@@ -77,6 +105,16 @@ def main():
         gh("api", "--method", "PATCH", f"repos/{repo}/issues/comments/{comment_id}", "-f", f"body={render(lines, repo)}")
     elif lines > BUDGET:
         gh("api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "-f", f"body={render(lines, repo)}")
+
+
+def main():
+    repo = os.environ["REPO"]
+    if "GITHUB_EVENT_PATH" not in os.environ:
+        return comment(repo, os.environ["PR_NUMBER"])
+    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+        run = json.load(event)["workflow_run"]
+    for number in matching_pulls(repo, run):
+        comment(repo, number)
 
 
 if __name__ == "__main__":

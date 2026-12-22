@@ -12,11 +12,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use chrono::{DateTime, Local, NaiveDateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
@@ -24,9 +24,9 @@ use tauri::{
 use uuid::Uuid;
 
 use super::{
-    check_navigation_scheme, document_ready_complete, enforce_main_frame_url,
-    is_allowed_main_frame_with, is_domain_or_subdomain, poll_webview_slot, read_capped_text,
-    EvalPollError, ReadBodyError, PENDING_SENTINEL,
+    EvalPollError, PENDING_SENTINEL, ReadBodyError, check_navigation_scheme,
+    document_ready_complete, enforce_main_frame_url, is_allowed_main_frame_with,
+    is_domain_or_subdomain, poll_webview_slot, read_capped_text,
 };
 
 use super::bnp_parsers::{
@@ -54,8 +54,7 @@ const MAX_CACHE_ENTRIES: usize = 8;
 const MAX_COOKIES: usize = 200;
 const MAX_SESSION_STATE_BYTES: usize = 150_000;
 const MAX_RESPONSE_BYTES: usize = 8_000_000;
-const REFRESH_USER_AGENT: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const REFRESH_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Brand {
@@ -721,15 +720,19 @@ impl BnpWebviewManager {
     }
 
     /// Serves `POST /accounts` using either the fresh in-memory WebView snapshot or stored cookies.
-    pub async fn accounts(&self, session_state: &str) -> Result<AccountsResponse, ApiError> {
+    pub async fn accounts(
+        &self,
+        session_state: &str,
+    ) -> Result<super::renewal::Read<AccountsResponse>, ApiError> {
+        use super::renewal::{Read, checkpoint};
         let decoded = decode_session_state(session_state)?;
         if let Some((accounts, unsupported)) = self.take_cached_snapshot(session_state) {
-            return Ok(AccountsResponse {
+            return Ok(Read::Complete(AccountsResponse {
                 brand: decoded.brand.name.to_owned(),
                 accounts,
                 unsupported,
                 session_state: session_state.to_owned(),
-            });
+            }));
         }
         if decoded.cookies.is_empty() {
             return Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
@@ -739,7 +742,7 @@ impl BnpWebviewManager {
             .landing
             .clone()
             .unwrap_or_else(|| decoded.brand.site.to_owned());
-        let jar = Arc::new(Mutex::new(decoded.cookies));
+        let jar = Arc::new(Mutex::new(decoded.cookies.clone()));
 
         // Probe session first via InfosClient, matching services/bnp-auth/bank.py.
         let info = self
@@ -749,12 +752,19 @@ impl BnpWebviewManager {
             return Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
         }
 
-        let (accounts, unsupported) = fetch_snapshot_with(|method, path, body| {
+        let confirmed = checkpoint(&decoded.cookies, &jar).and_then(|cookies| {
+            encode_session(decoded.brand, cookies, decoded.landing.as_deref()).ok()
+        });
+        let (accounts, unsupported) = match fetch_snapshot_with(|method, path, body| {
             let host = host.clone();
             let jar = Arc::clone(&jar);
             async move { self.http_fetch_json(&host, &jar, method, path, body).await }
         })
-        .await?;
+        .await
+        {
+            Ok(snapshot) => snapshot,
+            Err(error) => return Read::failed(error, confirmed),
+        };
 
         let updated_cookies = jar
             .lock()
@@ -764,14 +774,14 @@ impl BnpWebviewManager {
             .cloned()
             .collect();
         let next_state = encode_session(decoded.brand, updated_cookies, Some(&host))
-            .unwrap_or_else(|_| session_state.to_owned());
+            .unwrap_or_else(|_| confirmed.unwrap_or_else(|| session_state.to_owned()));
 
-        Ok(AccountsResponse {
+        Ok(Read::Complete(AccountsResponse {
             brand: decoded.brand.name.to_owned(),
             accounts,
             unsupported,
             session_state: next_state,
-        })
+        }))
     }
 
     async fn http_fetch_json(

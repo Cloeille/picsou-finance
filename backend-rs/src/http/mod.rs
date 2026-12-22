@@ -1,5 +1,4 @@
-//! The HTTP edge: forwarded headers, body limit, CORS, security headers, CSRF, setup gate,
-//! problem bodies, compression and the SPA, in the order the Java filters run.
+//! Request guards, response headers, compression, and SPA fallback for the HTTP router.
 
 pub mod client_ip;
 pub mod json;
@@ -17,8 +16,8 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use tower_http::compression::CompressionLayer;
 use tower_http::compression::predicate::{Predicate, SizeAbove};
+use tower_http::compression::{CompressionLayer, CompressionLevel};
 
 use crate::AppState;
 use crate::auth::cookies;
@@ -45,6 +44,7 @@ const COMPRESSIBLE: &[&str] = &[
     "application/javascript",
     "application/json",
     "application/manifest+json",
+    "image/svg+xml",
 ];
 
 /// SpaPaths.isBackend: the URL space the SPA never answers.
@@ -255,7 +255,9 @@ fn payload_too_large(version: http::Version) -> Response {
 /// AnonymousBodyLimitFilter: refuses large or chunked bodies on the endpoints anyone can reach.
 async fn anonymous_body_limit(request: Request, next: Next) -> Response {
     let path = decoded_path(request.uri().path());
-    if ANONYMOUS_BODY_PREFIXES.iter().any(|p| path.starts_with(p)) {
+    if path != crate::setup_auth::archive::IMPORT_PATH
+        && ANONYMOUS_BODY_PREFIXES.iter().any(|p| path.starts_with(p))
+    {
         let version = request.version();
         let length = header_str(request.headers(), header::CONTENT_LENGTH)
             .and_then(|v| v.parse::<u64>().ok());
@@ -289,13 +291,11 @@ pub async fn cors_origins(state: &AppState) -> Option<Vec<String>> {
             .map(str::to_owned)
             .collect()
     };
-    let stored =
-        crate::setup_auth::settings::read(state, crate::setup_auth::settings::CORS_ALLOWED_ORIGINS)
-            .await
-            .ok()
-            .flatten()
-            .map(|v| parse(&v))
-            .filter(|l| !l.is_empty());
+    let stored = crate::setup_auth::settings::security_values(state)
+        .await
+        .and_then(|v| v.cors_allowed_origins)
+        .map(|v| parse(&v))
+        .filter(|l| !l.is_empty());
     let origins = stored.unwrap_or_else(|| parse(&state.config.cors_allowed_origins));
     (!origins.is_empty()).then_some(origins)
 }
@@ -308,7 +308,7 @@ fn origin_allowed(allowed: &[String], origin: &str) -> bool {
 }
 
 /// Same scheme, host and port as the request (CorsUtils / CrossSiteCookieRequestMatcher).
-fn is_same_origin(origin: &RequestOrigin, url: &str) -> bool {
+pub(crate) fn is_same_origin(origin: &RequestOrigin, url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
     };
@@ -323,7 +323,11 @@ fn is_same_origin(origin: &RequestOrigin, url: &str) -> bool {
         }
     };
     parsed.scheme().eq_ignore_ascii_case(origin.scheme)
-        && host.eq_ignore_ascii_case(origin.host.trim_start_matches('[').trim_end_matches(']'))
+        // `Url::host_str` keeps the brackets of an IPv6 host, as `RequestOrigin::host` does: compare without.
+        && host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .eq_ignore_ascii_case(origin.host.trim_start_matches('[').trim_end_matches(']'))
         && parsed.port().unwrap_or_else(|| default(parsed.scheme())) == origin.port
 }
 
@@ -431,7 +435,7 @@ async fn cors(State(state): State<AppState>, request: Request, next: Next) -> Re
     response
 }
 
-/// The security headers Spring Security writes on every response of the chain.
+/// Apply the response policy without replacing route-specific caching or a stricter CSP.
 async fn security_headers(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let backend = is_backend_path(&decoded_path(request.uri().path()));
     let secure = request
@@ -454,7 +458,7 @@ async fn security_headers(State(state): State<AppState>, request: Request, next:
     );
     headers.insert(header::X_XSS_PROTECTION, HeaderValue::from_static("0"));
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    // ContentSecurityPolicyHeaderWriter leaves a policy the handler set (served logos).
+    // Served logos have their own policy.
     if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
         headers.insert(
             header::CONTENT_SECURITY_POLICY,
@@ -627,14 +631,20 @@ async fn catch_panics(request: Request, next: Next) -> Response {
 /// waiting on `/auth/complete`; axum then drops the handler with it, and the session the bank just
 /// granted was never stored, so the panel's status polling waited for nothing. The handler runs as
 /// its own task, so only the answer is lost; each connector's own timeouts still bound it, and a
-/// panic is handed back to `catch_panics`.
+/// panic is handed back to `catch_panics`. Enable Banking's completion is
+/// `/api/sync/complete` (#920): a bank with several accounts (N26 and its Spaces) outlasts the
+/// phone's browser, and the requisition stayed pending with nothing imported.
 async fn finish_login_completions(request: Request, next: Next) -> Response {
-    if request.method() != Method::POST || !request.uri().path().ends_with("/auth/complete") {
+    if request.method() != Method::POST || !is_login_completion(request.uri().path()) {
         return next.run(request).await;
     }
     tokio::spawn(next.run(request))
         .await
         .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))
+}
+
+fn is_login_completion(path: &str) -> bool {
+    path.ends_with("/auth/complete") || path == "/api/sync/complete"
 }
 
 /// No route: the SPA for a browser read outside the backend, else Spring's 404.
@@ -678,7 +688,7 @@ impl Predicate for CompressibleType {
     }
 }
 
-/// The full application router with every layer, in Java filter order (outermost first).
+/// Axum applies the last layer first on the way in.
 pub fn build(routes: crate::routes::Routes, state: AppState) -> Router {
     let (router, permits) = routes.into_parts();
     let security = SecurityState {
@@ -693,14 +703,21 @@ pub fn build(routes: crate::routes::Routes, state: AppState) -> Router {
         .layer(from_fn_with_state(state.clone(), setup_gate))
         .layer(from_fn_with_state(state.clone(), cross_site_guard))
         .layer(from_fn(catch_panics))
-        .layer(from_fn_with_state(state.clone(), security_headers))
         .layer(from_fn_with_state(state.clone(), cors))
         .layer(from_fn(anonymous_body_limit))
         .layer(from_fn_with_state(state.clone(), desktop_setup_guard))
         .layer(from_fn_with_state(state.clone(), desktop_host_guard))
+        // Wrap every early return, but resolve the public scheme first for HSTS.
+        .layer(from_fn_with_state(state.clone(), security_headers))
         .layer(from_fn_with_state(state.clone(), client_ip::resolve))
         .layer(from_fn(render_problems))
-        .layer(CompressionLayer::new().compress_when(SizeAbove::new(20).and(CompressibleType)))
+        // Brotli's Default quality in async-compression is 11 (archival), which adds tens of
+        // milliseconds of CPU per response; Precise(4) keeps high compression at dynamic speed.
+        .layer(
+            CompressionLayer::new()
+                .quality(CompressionLevel::Precise(4))
+                .compress_when(SizeAbove::new(20).and(CompressibleType)),
+        )
         .with_state(state)
 }
 
@@ -739,6 +756,52 @@ mod tests {
             .expect("build the request");
 
         // The OS dropped the request: its future goes away unanswered.
+        let answered = tokio::time::timeout(Duration::from_millis(50), app.call(request)).await;
+        assert!(answered.is_err());
+        release.notify_one();
+
+        tokio::time::timeout(Duration::from_secs(5), done_rx)
+            .await
+            .expect("the completion ran to its end")
+            .expect("the handler finished");
+    }
+
+    #[test]
+    fn every_bank_login_completion_outlives_the_browser() {
+        assert!(is_login_completion("/api/caisse-epargne/auth/complete"));
+        assert!(is_login_completion("/api/sync/complete"));
+        assert!(!is_login_completion("/api/sync/complete/extra"));
+        assert!(!is_login_completion("/api/setup/complete"));
+        assert!(!is_login_completion("/api/recurring/1/confirm"));
+    }
+
+    #[tokio::test]
+    async fn an_enable_banking_completion_runs_to_its_end_after_the_browser_left() {
+        use std::time::Duration;
+        use tower::Service;
+
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        let done_tx = Arc::new(std::sync::Mutex::new(Some(done_tx)));
+        let handler = {
+            let release = release.clone();
+            move || async move {
+                // The bank still has balances to send when the phone's browser goes away.
+                release.notified().await;
+                if let Some(tx) = done_tx.lock().expect("lock").take() {
+                    let _ = tx.send(());
+                }
+            }
+        };
+        let mut app: Router = Router::new()
+            .route("/api/sync/complete", axum::routing::post(handler))
+            .layer(from_fn(finish_login_completions));
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri("/api/sync/complete")
+            .body(axum::body::Body::empty())
+            .expect("build the request");
+
         let answered = tokio::time::timeout(Duration::from_millis(50), app.call(request)).await;
         assert!(answered.is_err());
         release.notify_one();
@@ -859,5 +922,20 @@ mod tests {
                 "expected {bad:?} to be rejected"
             );
         }
+    }
+
+    #[test]
+    fn compressible_type_includes_svg_and_excludes_raster_images() {
+        let with_ct = |ct: &str| {
+            axum::http::Response::builder()
+                .header(header::CONTENT_TYPE, ct)
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
+        assert!(CompressibleType.should_compress(&with_ct("image/svg+xml")));
+        assert!(CompressibleType.should_compress(&with_ct("image/svg+xml; charset=utf-8")));
+        assert!(CompressibleType.should_compress(&with_ct("application/json; charset=utf-8")));
+        assert!(!CompressibleType.should_compress(&with_ct("image/png")));
+        assert!(!CompressibleType.should_compress(&with_ct("application/octet-stream")));
     }
 }

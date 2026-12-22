@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
-import { CheckCircle, WarningCircle, CircleNotch } from '@phosphor-icons/react'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Spinner } from '@astryxdesign/core/Spinner'
+import { Text } from '@astryxdesign/core/Text'
 import { BoursoBankLogo } from '../components/IntegrationLogos'
-import { Button } from '@/components/ui/button'
+import { SetupHeader } from '../components/SetupHeader'
 import { useBoursoBankHealth } from '@/features/setup/hooks'
 import { useAppStore } from '@/stores/app-store'
 import { useSetupFlowStore } from '@/stores/setup-flow-store'
@@ -42,7 +45,8 @@ export function SetupStepBoursoBank() {
           markDone('boursobank')
         } else {
           setPhase('ko')
-          setDetail(result.hint)
+          // An empty hint would leave the banner with a title and nothing to do: fall back to ours.
+          setDetail(result.hint || null)
         }
       },
       onError: () => {
@@ -66,78 +70,43 @@ export function SetupStepBoursoBank() {
   const proceed = () => navigate(nextIntegrationRoute('boursobank', selected))
 
   return (
-    <div className="mx-auto w-full max-w-lg space-y-6">
-      <div className="text-center space-y-2">
-        <div className="flex justify-center">
-          <span className="inline-flex size-12 items-center justify-center text-foreground">
-            <BoursoBankLogo className="size-6" />
-          </span>
-        </div>
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
-          {t('setup.bourso.title')}
-        </h1>
-        <p className="mx-auto max-w-md text-sm text-muted-foreground">
-          {t('setup.bourso.body')}
-        </p>
+    <div className="mx-auto flex w-full max-w-md flex-col gap-6">
+      <div className="flex flex-col items-center gap-4">
+        <BoursoBankLogo className="size-9 text-foreground" />
+        <SetupHeader title={t('setup.bourso.title')}>{t('setup.bourso.body')}</SetupHeader>
       </div>
 
       {phase === 'checking' && (
-        <div className="flex flex-col items-center gap-2 py-6 text-muted-foreground">
-          <CircleNotch className="h-6 w-6 animate-spin" />
-          <p className="text-sm">{t('setup.bourso.pinging')}</p>
+        <div role="status" className="flex items-center justify-center gap-2">
+          <Spinner size="sm" />
+          <Text color="secondary">{t('setup.bourso.pinging')}</Text>
         </div>
       )}
 
-      {phase === 'ok' && (
-        <div className="flex flex-col items-center gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-6 text-center">
-          <CheckCircle className="h-10 w-10 text-emerald-500" />
-          <p className="text-lg font-medium">{t('setup.bourso.ok')}</p>
-        </div>
-      )}
+      {phase === 'ok' && <Banner status="success" role="status" title={t('setup.bourso.ok')} />}
 
       {phase === 'ko' && (
-        <div
+        <Banner
+          status="error"
           role="alert"
-          className="space-y-3 rounded-xl border border-destructive/40 bg-destructive/5 p-6"
-        >
-          <div className="flex items-start gap-3">
-            <WarningCircle className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
-            <div className="space-y-1">
-              <p className="font-medium text-destructive">{t('setup.bourso.downTitle')}</p>
-              <p className="text-sm text-muted-foreground">
-                {detail ?? (desktopMode ? t('setup.bourso.downHintDesktop') : t('setup.bourso.downHint'))}
-              </p>
-            </div>
-          </div>
-        </div>
+          title={t('setup.bourso.downTitle')}
+          description={detail ?? (desktopMode ? t('setup.bourso.downHintDesktop') : t('setup.bourso.downHint'))}
+        />
       )}
 
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-3">
         {phase === 'ko' ? (
-          <Button
-            onClick={run}
-            disabled={health.isPending}
-            className="w-full rounded-lg"
-          >
-            {t('setup.bourso.retry')}
-          </Button>
+          <Button label={t('setup.bourso.retry')} variant="primary" isLoading={health.isPending} onClick={run} className="w-full" />
         ) : (
           <Button
+            label={t('setup.bourso.continue')}
+            variant="primary"
+            isLoading={phase === 'checking'}
             onClick={proceed}
-            disabled={phase === 'checking'}
-            className="w-full rounded-lg"
-          >
-            {t('setup.bourso.continue')}
-          </Button>
+            className="w-full"
+          />
         )}
-        <Button
-          type="button"
-          variant="outline"
-          onClick={proceed}
-          className="w-full rounded-lg"
-        >
-          {t('setup.bourso.skip')}
-        </Button>
+        <Button label={t('setup.bourso.skip')} variant="secondary" onClick={proceed} className="w-full" />
       </div>
     </div>
   )

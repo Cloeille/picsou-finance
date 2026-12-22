@@ -10,10 +10,16 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname, './src'),
     },
   },
+  server: {
+    fs: {
+      allow: ['.', '../desktop/ui'],
+    },
+  },
   test: {
     globals: true,
     environment: 'jsdom',
-    setupFiles: [],
+    // Fills what jsdom lacks and Astryx needs, for every test file (src/test/setup.ts).
+    setupFiles: ['./src/test/setup.ts'],
     // Unit tests live under src/. The e2e/ specs are Playwright tests (run via
     // `bun run test:e2e`) and share the .spec.ts extension, so scope vitest to
     // src/ to keep the two runners from picking up each other's files.

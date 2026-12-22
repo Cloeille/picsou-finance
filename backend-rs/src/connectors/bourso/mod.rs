@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
-pub use sync::{recover_interrupted_syncs, resync_reporting};
+pub use sync::{evict_expired_pending_logins, recover_interrupted_syncs, resync_reporting};
 
 use super::sidecar::web::{AuthInitResponse, SessionStatusResponse, consume};
 use crate::AppState;

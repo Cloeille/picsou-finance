@@ -1,6 +1,6 @@
 # Feature: Bank Sync
 
-> Last updated: 2026-11-26 (explain restricted-mode empty authorized Enable Banking sessions with `ENABLE_BANKING_NO_ACCOUNTS`)
+> Last updated: 2026-12-17
 
 > **Status (1.3.0).** Enable Banking is the only provider. The Powens adapter of
 > the Java backend was experimental and untested, and was not carried over to the
@@ -9,7 +9,7 @@
 
 ## Context
 
-Picsou syncs bank accounts from Enable Banking's ~29-country EEA coverage — bank search and connection are not restricted to France (see [Country selection](#country-selection)), though France remains the default/primary market. In 1.0.0 the active provider is Enable Banking (PSD2, open banking). A second provider — Powens / Budget Insight (screen scraping) — is implemented behind `BankConnectorPort` but disabled because it has not been tested against a real Powens tenant. The scheduler runs daily auto-sync at 08:00 for all linked requisitions.
+Picsou syncs bank accounts from Enable Banking's ~29-country EEA coverage — bank search and connection are not restricted to France (see [Country selection](#country-selection)), though France remains the default/primary market. In 1.0.0 the active provider is Enable Banking (PSD2, open banking). A second provider — Powens / Budget Insight (screen scraping) — is implemented behind `BankConnectorPort` but disabled because it has not been tested against a real Powens tenant. The scheduler runs daily auto-sync at 08:00 by default (configurable on the admin page to 1 to 4 distinct local times in `APP_TIMEZONE`, capped at 4 scheduled runs per local day to stay within the PSD2 unattended access quota) for all linked requisitions.
 
 ## How it works
 
@@ -19,12 +19,18 @@ Both providers implement the `BankConnectorPort` interface: `initiateConnection`
 
 ### Transaction ingestion (1.1.0)
 
-Since 1.1.0 the sync also ingests **transactions**, not just balances. After upserting balances, `SyncService` calls `BankConnectorPort.fetchTransactions(sessionId, externalAccountId, from)` for each Enable Banking account (`GET /accounts/{id}/transactions`, mapping creditor/debtor → `counterparty`, remittance → `description`). Transactions are deduplicated by `(account, externalId)`, persisted with `isManual=false`, then categorized by `CategorizationService.apply`. Ingestion is incremental on `lastSyncedAt`; the first attach pulls the maximum available window (≈90 days). This feeds the entire Budget module — see [budget.md](./budget.md).
+The Rust importers read only the fields used for matching and insert rows in
+batches of at most 32. For sidecars, exact provider ids take precedence over a
+legacy content match. A match consumes one stored occurrence. A complete row
+without an id still takes its slot in the synthetic sequence when the currency
+filter skips it, keeping previously stored keys stable.
+
+Since 1.1.0 the sync also ingests **transactions**, not just balances. After upserting balances, `SyncService` calls `BankConnectorPort.fetchTransactions(sessionId, externalAccountId, from)` for each Enable Banking account (`GET /accounts/{id}/transactions`, mapping creditor/debtor → `counterparty`, remittance → `description`). Transactions are deduplicated by `(account, externalId)` plus content, then by the same id, date and amount when one description extends the other, as Boursorama re-sends a movement with its reference suffix added or removed (#1096); the rest overlaps by content (date, amount, description), one for one, and asymmetrically: an incoming row without a usable id may match any stored row still unclaimed, while an incoming row with a stable id only matches a stored row without one. A positional reference, one that only says where the entry sits in the bank's answer, counts as no id (`bank_import::is_positional_reference`): La Banque Postale numbers each day's entries in the order of the current answer (`2026-11-30.1`), Caixa Geral sends `9__15` then `13__15` (#442), so the same movement comes back under another reference on the next sync. Banks with stable references are not affected: a new movement identical to a stored one with another stable id is always imported. New rows pass through `categorize::auto_categorize` before insertion with `isManual=false`. Enable Banking and SimpleFIN load the member’s rules and merchant data once per sync transaction. The creditor on a debit or debtor on a credit supplies the exact counterparty even when remittance text is present. Resync preserves manual choices. When a deferred card statement arrives, a matching settlement can replace a reproducible automatic category with an internal transfer so the purchases count once. Ingestion is incremental on `lastSyncedAt`; the first attach pulls the maximum available window (≈90 days). This feeds the entire Budget module — see [budget.md](./budget.md).
 
 `BankTransactionImportService` also stores SimpleFIN's transactions, which arrive with the
 balances (`importProvided`); see [simplefin-sync.md](./simplefin-sync.md). For both providers it
 clips description and category to their column widths, skips an amount that does not fit
-`numeric(20,8)`, and hashes an external id longer than 255 characters into an `fp:` key. The
+`numeric(20,8)`, and hashes an external id longer than 128 characters into an `id:` key. The
 fingerprint rounds the amount to 8 decimals before hashing, so it matches the stored value.
 Rows on an investment-typed account (PEA, compte-titres, brokerage...) are stored budget-neutral for
 both providers, so they stay out of budgets and cashflow; rows stored before an account was retyped
@@ -67,7 +73,9 @@ Picsou now handles this with a two-pronged strategy:
    and converting the snapshot. This repairs legacy accounts found by uid whose currency
    was misparsed before IBANs were imported. Their original rows remain separate on later
    syncs, and the current day's snapshot is corrected using the reconciled currency.
-   Historical snapshots remain unchanged because the provider supplies only the current balance.
+   The provider supplies only the current balance, so this step writes no history itself; the days
+   before the sync are rebuilt from the synced ledger afterwards for the sources on the
+   allow-list (see [Balance-history reconstruction by source](#balance-history-reconstruction-by-source)).
    Revolut discovery, persistence, and IBAN-based deletion checks use the same currency-aware
    identity when matching accounts previously imported by Enable Banking.
    - New column: `account.iban VARCHAR(34)`, added by `V46__account_iban.sql`.
@@ -169,6 +177,10 @@ Within the candidates, the adapter prefers the following
 4. `ITAV`, interim available.
 5. `CLAV`, closing available.
 
+Exception: when the selected `CLBD` is exactly zero and the same candidates hold exactly one
+non-zero `ITAV`, that `ITAV` is used instead, because some banks send a zero `CLBD` placeholder
+(#1159). A zero `CLBD` with no non-zero `ITAV`, or with several, is kept.
+
 Other or missing types have lower priority. For shared or unproven responses, when the
 description is missing, shared, or matches no balance, fallback first excludes entries
 claimed by any session description.
@@ -269,6 +281,10 @@ Live bank behavior remains unverified.
 
 ### Country selection
 
+The Enable Banking picker ignores case and accents. For example, `credit agricole`
+finds regional entries spelled `Crédit Agricole`. The first 30 distinct results keep
+their original names and IDs. Logo and consent lookups still use the catalog spelling.
+
 Bank search is not restricted to France — `GET /api/sync/institutions?query=...&country=CC` accepts any ISO 3166-1 alpha-2 code, and `GET /api/sync/countries` lists what the active provider actually supports. It has its **own** rate-limit bucket, separate from `POST /api/sync/initiate`'s (`SyncController.checkSyncRateLimit` keys buckets by `ip + endpoint name`) — sharing one bucket would let a passive, auto-fetched read (the picker populating on every "Add Account" open) exhaust the budget meant for an explicit user action like connecting a bank. The frontend's `BankCountrySelect` (`frontend/src/components/shared/BankCountrySelect.tsx`) populates its options live from that endpoint rather than a hardcoded list, so it never drifts from real coverage; it snaps back to the first available option if the current selection isn't in the loaded list (e.g. a provider without France coverage), and a visible error — while staying functional on the France-only fallback — is shown whenever it's genuinely stuck there (in bank search, `InstitutionSearch` passes `silentFallback` to the select and renders that error full-width below the search row, since the narrow select column wrapped it): the request failed, *or* it succeeded but came back empty (both cases are indistinguishable from "no other countries exist" without an explicit message). That error is intentionally **not** shown just because a background refetch failed while good data from a prior fetch is still being rendered — the message would then be false ("showing France only" while the full list is on screen). `BankConnectorPort.DEFAULT_COUNTRY` ("FR") is the single named fallback used by the controller's `@RequestParam defaultValue` and by every caller that needs a concrete country — previously this was scattered across independent `"FR"` string literals, one of which could silently mis-resolve a bank with a blank country field.
 
 `BankConnectorPort.parseInstitutionId()` is the shared, provider-agnostic parser used by `SyncService.parseCountry` (which backs logo backfill). It reads the **country as the second segment** of the id, which is the position it occupies in both the current `name::country::psuType` form and the legacy `name::country` one (see [PSU types](#psu-types-retail-vs-business-banks)) — reading the *last* segment instead would silently return `"business"` as the country for every three-segment id. It returns a blank name/country (rather than throwing) for a `null` input. Callers decide their own fallback for a blank/absent country: `parseCountry` returns `null`, so an unknown-country logo lookup searches unfiltered across all countries rather than narrowing to France and possibly missing the real institution, while `EnableBankingBankConnector.initiateConnection` needs a concrete value to send upstream and therefore uses its own PSU-aware `parseInstitutionId`, which falls back to `DEFAULT_COUNTRY`. `SyncController.InitiateRequest`'s fields are `@NotBlank`-validated (422 on a missing `institutionId`/`institutionName`), so the parser's null-safety is defense in depth, not the primary guard.
@@ -300,10 +316,11 @@ offers it — so every retail bank behaves exactly as before — otherwise the
 bank's first declared type, passed through verbatim rather than coerced to
 `business`, so an unrecognised provider value can't turn into an `/auth` the API
 rejects. The resolved type is carried on `InstitutionData.psuType`, surfaced in
-both bank pickers as a **Pro** badge, and echoed back on `/auth`. The badge is
+both bank pickers (a "Business accounts" line under the name, on the Connections page
+as in the Add account dialog), and echoed back on `/auth`. The mark is
 keyed on `business` exactly, not on "not `personal`": the pass-through above means
 an unrecognised value can reach the picker, and it is not evidence that the bank is
-a professional one — so it renders unbadged.
+a professional one — so it stays unmarked.
 
 **Institution id format.** The id is an opaque round-trip token the client never
 parses, so the PSU type rides along inside it rather than as a second field the
@@ -322,24 +339,208 @@ preference instead of degrading to a bare name match.
 
 ### Requisition lifecycle
 
+**Consent length (#909).** `/auth` asks `access.valid_until` from the bank's catalog entry
+(`maximum_consent_validity` in `GET /aspsps`, seconds): the bank's own maximum less 10 minutes,
+capped at 180 days (EBA RTS 2022/2360 lets account information run 180 days without a new strong
+authentication). Without a usable maximum, or when the catalog cannot be read, it asks 90 days as
+before. The same lookup gives the logo at `initiate` and the length at `reconnect`.
+
 1. **CREATED** -- `SyncService.initiateConnection()` calls the port and stores a `Requisition` with `authLink`.
 2. **LINKED** -- `SyncService.completeConnection()` exchanges the OAuth callback code, fetches balances, upserts at least one account, and marks the requisition as LINKED. Immediately after a successful exchange, `RequisitionLifecycleWriter` commits the `session_id` and clears the spent OAuth nonce in an independent `REQUIRES_NEW` transaction. A later fetch or account-upsert rollback therefore cannot restore the stale authorization id.
 3. **FAILED** -- If the code exchange, balance fetch, or account upsert fails, or if Enable Banking returns zero accounts after polling, the requisition is marked FAILED (preserving the session id when the code was already exchanged) so `retrySync()` can retry later. When the session is `AUTHORIZED` with zero accounts after the polling window (`SESSION_ATTEMPTS = 3`), on completion or on retry of a non-`LINKED` requisition, the requisition is instead marked `FAILED` with `error_code = 'ENABLE_BANKING_NO_ACCOUNTS'` (`V158__requisition_error_code.sql` / SQLite `V5__requisition_error_code.sql`), and the endpoint answers HTTP 422 with that typed error code. Automatic retries skip it until the user reconnects.
-4. **Reconnect** -- `POST /api/sync/{id}/reconnect` (`SyncService.reconnect()`) re-initiates the OAuth flow **on the existing requisition** for the cases a retry can never fix: a failed code exchange (the stored id is an authorization id, not a session), an expired/revoked PSD2 consent (~90 days), or an `ENABLE_BANKING_NO_ACCOUNTS` connection after linking accounts in the Enable Banking Control Panel. Status returns to CREATED with a fresh `authLink` and `error_code` is cleared; accounts survive because `upsertAccount` matches on `externalAccountId`. **Refused for LINKED requisitions** — overwriting a working session id with an unconsumed authorization id would break scheduled syncs if the user abandons the new OAuth flow. Exposed in the UI as a "Reconnect to bank" button on FAILED and `ENABLE_BANKING_NO_ACCOUNTS` connections (`BankSyncTab` and `SyncAllModal`). Rate-limited like `/initiate` (it triggers an outbound EB `/auth` call), on its own `ip + endpoint` bucket — as is `/complete`, whose `exchangeCode` + `fetchBalances` also hit the provider.
+4. **Reconnect** -- `POST /api/sync/{id}/reconnect` (`SyncService.reconnect()`) re-initiates the OAuth flow **on the existing requisition** for the cases a retry can never fix: a failed code exchange (the stored id is an authorization id, not a session), an expired/revoked PSD2 consent (up to 180 days, see below), or an `ENABLE_BANKING_NO_ACCOUNTS` connection after linking accounts in the Enable Banking Control Panel. Status returns to CREATED with a fresh `authLink` and `error_code` is cleared; accounts survive because `upsertAccount` matches on `externalAccountId`. **Refused for LINKED requisitions** — overwriting a working session id with an unconsumed authorization id would break scheduled syncs if the user abandons the new OAuth flow. Exposed in the UI as a "Reconnect" button on FAILED, EXPIRED and `ENABLE_BANKING_NO_ACCOUNTS` connections (`BankSyncTab`, where an expired consent offers neither a retry nor a problem report, and `SyncAllModal`). Rate-limited like `/initiate` (it triggers an outbound EB `/auth` call), on its own `ip + endpoint` bucket — as is `/complete`, whose `exchangeCode` + `fetchBalances` also hit the provider.
 
 Every public method of `EnableBankingBankConnector` maps **all** provider failures (HTTP errors, timeouts, connection errors) to `SyncException`, keeping the external-error contract stable. `completeConnection()` additionally catches arbitrary runtime failures from account persistence, marks the requisition retryable through the independent lifecycle writer, and lets its main transaction roll back partial account/snapshot work.
 
+### The European banks page
+
+`BankSyncTab` shows the connected banks first, then "Add a bank" with the PSD2 note and the
+search, as wide as the other connectors' sign-in panels. With no connection the search stands
+alone. Each connection row gives its state in words
+beside a dot (red only for a failure or a bank that shared no account, the theme's grey warning
+for an expired consent) and a quiet delete button that asks first. Under the name come the named actions the
+state allows: Retry and Reconnect for a failure, Reconnect for an expired consent or a bank that
+shared nothing, and the problem report for the two failures. Coming back from the bank shows a
+waiting card; a failed return, a failed connection start or a failed retry shows one error card
+whose Retry clears it.
+
 ### Automatic retry of FAILED sessions
 
-`SchedulerService.dailyBankSync()` calls `retry_failed_reporting(memberId)` (after `resync_all_reporting`) for every member. It finds all retryable FAILED requisitions — excluding those with `error_code = 'ENABLE_BANKING_NO_ACCOUNTS'`, since an authorized session that shares no accounts cannot succeed on retry until the member acts in the Enable Banking Control Panel (or re-consents) and reconnects — and calls `retry_sync()` for each. If accounts are now populated, the requisition transitions to LINKED (clearing `error_code`) and accounts are upserted. If a previously pending session is now `AUTHORIZED` with zero accounts, `retry_sync()` persists `error_code = 'ENABLE_BANKING_NO_ACCOUNTS'` so background retries stop from that point on. Enable Banking sessions are valid for 90 days (`valid_until`), so there is ample time for banks that take hours to asynchronously populate accounts while still pending (observed: Boursorama ~4 h+). An already-`LINKED` requisition keeps `LINKED` on a transient empty resync.
+`SchedulerService.dailyBankSync()` calls `retry_failed_reporting(memberId)` (after `resync_all_reporting`) for every member. It finds all retryable FAILED requisitions — excluding those with `error_code = 'ENABLE_BANKING_NO_ACCOUNTS'`, since an authorized session that shares no accounts cannot succeed on retry until the member acts in the Enable Banking Control Panel (or re-consents) and reconnects — and calls `retry_sync()` for each. If accounts are now populated, the requisition transitions to LINKED (clearing `error_code`) and accounts are upserted. If a previously pending session is now `AUTHORIZED` with zero accounts, `retry_sync()` persists `error_code = 'ENABLE_BANKING_NO_ACCOUNTS'` so background retries stop from that point on. Enable Banking sessions are valid for the consent length asked at `/auth` (`valid_until`), so there is ample time for banks that take hours to asynchronously populate accounts while still pending (observed: Boursorama ~4 h+). An already-`LINKED` requisition keeps `LINKED` on a transient empty resync.
+
+### Direct connector controls
+
+The [shared controls](../decisions/2026-12-14-connector-controls.md) cover identifiers,
+passwords, phone numbers, one-time codes, submit buttons, sync and disconnect.
+Numeric inputs keep leading zeroes. A bank can still require a virtual keypad,
+a masked code, an app approval or a browser window. The provider owns those steps.
+
+In **Sync all**, a queued request stays busy until the job finishes. A failed
+first import stays visible even if it created no accounts. For a failed sidecar
+job, the completion time is the last attempt. The row explains what happened
+and what to do. **Technical code** reveals only an allowlisted code. A rejected
+session needs a new login and is skipped by the batch. A temporary outage leaves
+a live session available for retry. If the first status check fails for an
+existing account, Retry reads the status again without submitting credentials
+or starting an import. This UI does not schedule imports or replay credentials.
+
+Linxea, Sofidy and Euro-Information keep the original login deadline while
+checking a code or approval. If that deadline passes before a retry can be
+saved, the same request returns `AUTH_ATTEMPT_EXPIRED` (410). A full store
+still reports the connector's temporary error (503).
+
+Linxea checks the page count and item count across the entire portfolio read.
+If either changes, the import fails with `PORTFOLIO_INCOMPLETE` so a partial
+list cannot replace the last complete one.
+
+#### Last successful import
+
+The 16 connectors with a job status share two timestamps. A job that commits
+the accounts sets `lastSuccessfulSyncAt` in the same transaction. Queueing
+another job clears `lastSyncCompletedAt`, which records the end of that
+attempt whether it succeeds or fails. Renewing a token can change
+`lastValidatedAt` without updating either import timestamp.
+
+**Sync all** shows the last known success while a job runs. After a failure
+it shows the time of the failed attempt separately. With an older server,
+only a `SUCCESS` result can establish a date from the completion time.
+MCP reports the successful import as `lastSync` for the same sessions.
+
+PostgreSQL V171 and SQLite V18 initialise the new column on
+`sidecar_session` and `lbp_session` only for rows that still show `SUCCESS`.
+An earlier success is unknown if a later failure already replaced it.
+A disconnected or replaced session takes its own history with it.
+
+#### Starting an employee savings connector
+
+Run `make new-connector NAME=example-savings` from the repository root.
+Use lowercase words separated by hyphens. The generator rejects Rust
+keywords such as `self` because the name also identifies a Rust module.
+It writes a new directory under `connector-starters/` and refuses to replace
+an existing draft. Read its `README.md` before moving files. The generator
+leaves the service list, bank registry, database and scheduler untouched.
+
+The [starter](../templates/connector/README.md.in) uses the shared Python
+app and its authentication tests, a six-digit SMS challenge, a Rust
+`SavingsImport` and the React `SidecarSessionPanel`. Its sample bank exists
+only in the adapter tests. Run those tests offline before implementing
+the provider. The generated Rust and React tests exercise the sync and
+sign-in paths once the bank is registered.
+
+`SavingsImport` accepts a nonempty list of complete employee savings plans
+in EUR. It checks each plan against its positions and writes the accounts
+and holdings in the job transaction. A new draft disables automatic retries.
+A portal that rotates sessions during a read or exposes a different product
+needs its own `SyncStrategy`. Keep the shared controls, error contract and
+session lifecycle. See [the registration steps](../conventions/frontend.md#adding-a-browser-sidecar-provider).
+
+#### Registering a connector for background sync
+
+Use the [shared import path](../decisions/2026-12-14-scheduled-sidecars.md).
+Define the source id and session-ending errors on `SidecarBank`. Register the
+handler in `ConnectorSidecars` and add a supported source to `CANONICAL_ORDER`.
+Use `template().resync_reporting(state, member_id)` for a standard stored session.
+The [scheduler](scheduler-catch-up.md) and MCP status reader use that order.
+Check the source's behaviour with an active, pending and expired session before
+enabling background imports.
+
+Caisse d'Épargne, Banque Populaire and DEGIRO can import with an active session
+even though a new login requires the member. Their daily job never submits
+credentials or requests approval. The next slot may fall after session expiry.
+See [scheduled imports](scheduler-catch-up.md#direct-bank-connectors).
+
+#### Recovering a snapshot after a brief outage
+
+During member sync, `job.read_snapshot(state, || ...)` can repeat a read once
+after five seconds. Wrap only the first read with an existing session. Keep
+credential submission, challenges, token renewal and writes outside the
+closure. The [shared import decision](../decisions/2026-12-14-scheduled-sidecars.md)
+lists the eligible transport errors. The public error code alone is ambiguous.
+
+Python adapters use `picsou_sidecar.upstream_unavailable` with the original
+status and the presence of `Retry-After`, or the connection exception. Native
+adapters use `NativeSidecarError::unavailable` or `request_failed`. Keep the
+delay unknown when a browser hides response headers. A rate limit, unknown
+delay or unmarked error response cannot trigger the extra read.
+
+Amex, Amundi, Bourse Direct, BoursoBank, CIC, CMES, CORUM, Fortuneo and
+Sofidy opt in. BNP, Bricks, Natixis, Première Brique and Trade Republic can renew or
+open a session during a fetch. They keep a single attempt in the template.
+La Banque Postale and Revolut have separate sync paths. Enable Banking keeps
+its own policy.
+
+When adding a connector, include it in the request-count test in
+`backend-rs/tests/integration/connectors/sidecar.rs`. Check that a failed
+renewal never sends the credentials twice.
+
+#### Keeping a replacement session when an import fails
+
+BNP Paribas (including Hello bank!), Natixis and La Première Brique use
+`SyncTemplate::read_rotating_snapshot`. A successful JSON response can
+contain a new `sessionState`. The template encrypts a nonblank string and
+commits it before decoding the portfolio. A rejected balance or a failed
+database write can then roll back the financial import without losing the
+replacement. The job still reports the import failure. HTTP failures, error
+envelopes and missing or unusable replacements leave the stored state alone.
+
+Natixis can also [return a renewed session when plan collection fails](../decisions/2026-12-14-natixis-renewal.md).
+American Express, BNP Paribas, Hello bank!, La Banque Postale and La Première Brique can report the same outcome
+after a successful signed-in check, bank page or balance read. The response must contain
+exactly a validated replacement and a recognised `collectionError`. Natixis
+checks the employee and device. The cookie adapters can update only existing
+cookie values and expiry dates within the same scope. The job reports the
+error without importing a portfolio. Yomoni commits a rotated token directly
+against the member's connection revision before requesting the portfolio.
+
+BoursoBank, CIC, CMES and CORUM also use `SyncTemplate::save_renewal` after
+their existing authorised sign-in flow. The write requires the same member,
+bank and active running session. If stale recovery has already queued the
+next attempt, the previous worker cannot fail that attempt. Neither path
+retries a login, stores new credentials or prolongs a revoked session.
+
+#### BPCE session renewal
+
+Caisse d’Épargne and Banque Populaire share `bpce.accounts.AccountRead`.
+A cached bearer must cover the 100-second import budget. With 100 seconds
+or less left, the reader requests a fresh one using the saved session.
+A data call that rejects the bearer allows one retry. A refused bank sign-in
+ends the attempt immediately. The access token stays in memory.
+
+A successful token exchange may replace existing cookie values. The reader
+uses the latest values for subsequent requests in the same import. The
+backend verifies the bank domain, cookie names, paths and unchanged login
+parameters before saving the session encrypted. If collection then fails,
+only `sessionState` and `collectionError` come back. The next sync can reuse
+the new cookies without treating the failed import as an empty portfolio.
+
+The bearer expiry gives no deadline for the underlying bank session. No
+request runs between imports to keep the session open. Overnight acceptance
+still needs testing with each bank.
+
+#### Checking a connector with your own account
+
+1. On your own instance, check the fields in Add account and the bank's tab.
+   Use the normal login flow once. Keep all codes and credentials private.
+2. Check that the first import finishes, that the accounts appear only once
+   and that a manual sync updates the existing accounts. A queued job is still pending.
+3. For a connector included in your daily schedule, check Sync all after the next
+   run before trying a manual sync. If the bank asks for approval, complete it
+   yourself. Do not trigger failed logins to test a limit.
+4. If reporting a problem, use the built-in report preview. Share only the
+   connector slug, technical code, failing step, app version and runtime. Keep logs, screenshots,
+   session data, holdings and identifiers out of issues and fixtures.
 
 ### Reporting a broken bank connector
 
 When a sidecar connector (`SidecarSessionPanel`, `BpceSessionPanel`, `BoursoPanel`, `FortuneoPanel`, `LbpPanel`, `BnpPanel`, `DegiroPanel`, `TradeRepublicTab`/`TradeRepublicLogin`, `RevolutTab`/`RevolutWizard`) or Enable Banking (`BankSyncTab`, `BankWizard`) displays a connector/server sync failure (excluding local client-side validation or CSV import errors), a **Report this problem** action (`ReportConnectorIssueButton`) lets the user file a GitHub issue with one click and no telemetry server.
 
 - Before opening GitHub, a dialog shows the exact `title` and `body` text that will be prefilled. Picsou sends nothing itself; the primary action is a plain `target="_blank"` link to `https://github.com/Cloeille/picsou-finance/issues/new` with `title` and `body` query parameters.
-- Only strictly allowlisted technical fields are prefilled (`frontend/src/lib/connector-report.ts`): the canonical connector id (e.g. `bourso`, `enable-banking`), the typed error code (from the `SidecarErrorCode` / typed connector code allowlist, falling back to `UNKNOWN` or `SYNC_FAILED`), the failing connector step when known (`initiate`, `keypad`, `webview`, `complete`, `sync`, `status`, or `disconnect`), the frontend build version (`APP_VERSION`), and the runtime (`desktop` or `web`), followed by a static optional context prompt reminding the user never to paste personal data. Any free-text bank error message, account name, institution name, amount, IBAN, or username is excluded.
-- The action is hidden in demo mode and on expected user or session-lifecycle errors (`SESSION_EXPIRED`, `HUMAN_VERIFICATION_REQUIRED`, `INVALID_CREDENTIALS`, `INVALID_OTP`, `MFA_INVALID`, `RATE_LIMITED`, timeouts, keypad expiration, bank-side actions, and `ENABLE_BANKING_NOT_CONFIGURED`) via `isReportableConnectorErrorCode()`, so routine re-authentication prompts do not generate noise issues.
+- Only strictly allowlisted technical fields are included (`frontend/src/lib/connector-report.ts`): the canonical connector id (e.g. `bourso`, `enable-banking`), the typed error code (from the `SidecarErrorCode` / typed connector code allowlist, falling back to `UNKNOWN` or `SYNC_FAILED`), the step that failed when it is known, the frontend build version (`APP_VERSION`), and the runtime (`desktop` or `web`). Any free-text bank error message, account name, institution name, amount, IBAN, or username is excluded. A fixed prompt for optional context follows, with a reminder that the issue is public.
+- The step names the call that failed (`CONNECTOR_REPORT_STEPS`): `initiate`, `keypad`, `webview`, `complete`, `sync`, `status` or `disconnect`. It is left out when the call is not known: a failed Enable Banking connection is stored without its phase, so its row reports no step.
+- The action is hidden in demo mode and on an expected user or session error (`SESSION_EXPIRED`, `INVALID_CREDENTIALS`, `RATE_LIMITED`, a time-out, a step to complete on the bank's site): `REPORTABLE_CONNECTOR_ERROR_CODES` lists the codes worth an issue, and a test makes every new code choose a side.
+- The trigger is an Astryx button (secondary, or a ghost icon with a tooltip on dense rows) and
+  the preview an Astryx dialog. The dialog stays open when the link is followed: closing it would
+  unmount the anchor before the browser or the desktop WebView has opened GitHub.
 
 ### Account type detection
 
@@ -373,18 +574,196 @@ Known gaps:
   every sync even after the user sets it back to `CHECKING`; its debits then leave the expense
   analysis, which reads `CHECKING` accounts only. Setting another type (e.g. `OTHER`) sticks.
 
+### Deferred-debit cards published statement by statement
+
+Some ASPSPs publish a deferred-debit card through Enable Banking as one `CARD` resource per monthly
+statement, each with its own uid. Observed at La Banque Postale; nothing below depends on the bank,
+only on these signals: `details` ends with the statement's debit date as an ISO
+local date-time (`HOLDER/NAME-2026-11-30T00:00:00`), `product` names the card (`CARTE VISA ...
+DEBIT DIFF`), the balance (`OTHR`, "L'encours de votre carte") is that statement's amount, and
+`identification_hash` is the same for every statement of one card. Only closed statements are
+published (about three months), never the running outstanding, and a statement that leaves the list
+answers `ASPSP_ACCOUNT_NOT_ACCESSIBLE`. Imported as they came, every statement became an account,
+its debt counted after the current account had paid it, and two accounts appeared each month.
+
+`balances::statement_of` recognises such a resource (a `CARD` with an identification hash whose
+`details` ends with a parseable date-time) and records `AccountData.statement`: the card key (the
+hash) and the debit date. For it, a product containing `DEBIT DIFF` (La Banque Postale's wording) gives
+the `DEFERRED_DEBIT` nature, and the product is the name (without a product, the resource's `name`,
+then `Card`); a card published statement by statement
+is debited later by construction, so the fold does not depend on that nature. `statements.rs` then folds the statements of one card before
+the upsert:
+
+- **One account per card.** The folded entry is the latest statement's (latest debit date, uid as
+  tie-break) and the account follows its uid. Accounts an earlier sync stored for other statements
+  of the card (found by any of their uids) are merged into the oldest one, which keeps the user's
+  settings: operations are moved (one the card already holds, by `external_transaction_id` or
+  `external_id`, is dropped), the duplicate's snapshots are deleted, its uid cleared, and it is
+  soft-deleted, so it never reads as a card the user deleted. A card counts as deleted by the user
+  only when a deleted account holds its latest statement's uid or was already a folded card (it
+  carries the deferred-debit nature): an account a release before this fold made for a single
+  statement, deleted by hand, does not hide the card. A deleted latest statement wins over an older
+  statement account still live. A card with an account taken over by hand (#560) is left alone:
+  nothing is merged, re-pointed, renamed nor created next to it. Moving operations drops one the card already holds only
+  when its reference, date, label and amount match (references can be reused, V88), keeping a
+  category the user set by hand on the copy that goes unless the one that stays was also set by
+  hand (an automatic category gives way), and moving a peer loan lent or repaid through the copy
+  to the one that stays; a debt linked to the merged account follows it to the
+  card. A peer loan, which may only link a cash account, is unlinked once the account is written
+  as a card, not while it waits as a current account (no readable balance yet); operations two
+  statements both list are kept once.
+- **Balance = what is still to be debited**: the sum of the statements whose debit date is after
+  today; a settled statement owes nothing. A pending statement without a readable balance leaves the
+  stored balance as is.
+- **Payment due = the latest statement**: its amount and debit date. When that date is already past,
+  the dashboard liabilities card and the account page call it the last statement ("Dernier relevé ·
+  Prélevé le …") rather than an amount due.
+- **Operations** of every statement are imported into the card account.
+- **Settlement tagging.** Only for a card written this sync (not one skipped as deleted or taken
+  over by hand), and once the statement's purchases are imported (its transactions answered this
+  sync with at least one operation; tagging the debit while they are missing would drop both from
+  the budget). For each settled statement, the candidates are the debits of exactly the
+  statement's amount on a current account (`CHECKING`) of the same requisition, synced, not
+  already taken by another statement of the same pass, on the debit day or the nearest day
+  within three days of it (a weekend or holiday debit date is booked a day or two off). They must
+  be one debit: a single operation, or copies of one (same account, label and bank reference);
+  two debits that only share an amount, a day and a label are left alone. The candidates still
+  uncategorised are then tagged with the `virement-interne` transfer category, as the BPCE
+  connector does: the card operations already count as expenses. A categorised debit on the
+  nearest day stays as it is and still counts as that day's candidate.
+- **The name** is replaced only while the stored one was generated (`Account`, or the statement's
+  `details`); a name the user typed is kept. A known nature is never overwritten.
+
+Known gaps: the card is found by the statement uids the bank lists now, so a card the user
+deleted can come back once all its listed statements have left the list (about three months),
+and a statement whose details or balances fail to load for one sync is left out of that sync's
+fold (the card owes less, or a second card is created and merged on the next sync); storing the
+card key on the account would close both. The API reply of the sync that first links the card
+still carries the statement's generated name. Statements that left the list before this fold existed (already
+`ASPSP_ACCOUNT_NOT_ACCESSIBLE`) cannot be tied to their card and stay as they were; the user deletes
+them. The unpublished running outstanding of the current month is not counted: the card owes only
+the published statements still to be debited.
+
+### Deferred-debit cards published as one resource
+
+Other ASPSPs publish a deferred-debit card as one `CARD` resource (observed at Boursorama) and
+book every operation, pending (`OTHR`) ones too, on its statement's debit date, so the operations
+of one booking date are one statement (`entries::fetched`; `avis-` authorisations, without a
+booking date, are in none). For a euro card stored as `DEFERRED_DEBIT` and not published statement
+by statement, a statement is settled (`statements::settled_of`) when the answer also holds an
+operation booked on a future date, its debit date is before today (on the day the forecast still
+shows the payment to come), its operations are all `BOOK` in euros, so all imported, and they were
+bought (`transaction_date`) on at least two days, the last at least five before the debit
+(Boursorama: six). A bank booking each purchase on its day, or a weekend on Monday, has none.
+
+- **Settlement tagging** as above, for each settled statement in the answer.
+- **Payment due = the latest settled statement whose debit was found**, uncategorised or tagged
+  `virement-interne` (untagged without that category), shown as the last statement. A statement
+  cut short (an operation in another currency or without an amount) is not settled, and an answer
+  whose paging stopped early (page cap, empty page) has none;
+  a debit the member put in another category is no settlement; the stored due is never replaced
+  by an older statement.
+- **Transactions are asked 40 days further back** than the usual window, never before a first
+  sync's 90 days: the latest row is a debit date, and Boursorama reads `date_from` as the purchase
+  date, so the usual window would cut the statement debited on that date short.
+
+Known gaps: only booked operations are imported, dated by their booking date, so the card shows
+nothing between two statements and a statement's purchases are dated on its debit date. An
+operation the bank moves to the next statement after it was imported leaves the first untagged
+(due unchanged) and counts twice once booked again. Without a current account in the same
+connection, or for a statement bought on a single day, there is no payment due.
+
+An immediate-debit card's purchases are each debited on its current account too: Boursorama lists
+each one both on the card and on the current account (observed: 177 of 178 rows). The current
+account's line is the one counted, so every sync leaves the card's synced rows out of the budget
+(`budget_neutral`, see [Budget](./budget.md)), new rows and rows stored before the card was
+recognised alike, even when the sync brings no new row (`leave_card_copies_out_of_budget`, #667).
+Only when the sync also wrote a current account of the session with synced rows: Enable Banking
+does not say which account a card draws on, so any account both the bank and Picsou call
+`CHECKING` stands for it, a card the shared-list fallback imports as `CHECKING` included. A card
+consented alone, beside a current account deleted here or taken over by hand (both skipped by the
+sync), or beside a card the sync recognises but that is still stored as `CHECKING`, keeps its
+rows counted, since they are then the purchases' only trace. A hidden current account still
+stands for it: it is often a second connector's copy, whose visible twin counts. Only the card's
+rows dated from the day every such current account holds synced rows leave the budget (the latest
+of their oldest rows): the one the card draws on may be the one with the shortest history, and
+older purchases, from a card synced alone before, may have no copy there, so they keep counting.
+The flag is recomputed on every sync, both ways: once no such current account remains (deleted or
+taken over by hand), the card's next sync brings its rows back into the budget. A current account
+whose rows the bank refuses this time still stands for the card by the rows stored before (one
+with none does not).
+They stay on the card's page and in its export; rows the member typed on the card keep counting.
+Categories put on the card's rows leave the budget with them.
+
 Known gaps (#664 follow-ups):
-- **Immediate-debit purchases count twice in the budget.** Boursorama lists each purchase both on
-  the immediate-debit card and on the current account (observed: 177 of 178 rows). This predates
-  #664; typing the account as a card does not change it (#667).
-- **Deferred-debit cards** have no `paymentDueAmount` / `paymentDueDate`, no link to their current
-  account and no settlement tagging: Enable Banking says neither which account a card is debited
-  from nor when (#668). The card's balance is its `XPCD` balance (the real-time amount still owed).
+- **Some purchases count nowhere.** Until the card's next sync after its current account is
+  deleted; until the current account's first or next read for the card's purchases a sync brings
+  while the bank refuses that account's rows (another current account of the session then sets the
+  date); for good once the card is no longer an immediate-debit card while its rows keep the
+  flag: a Caisse d'Epargne or La Banque Postale sync that reports it as another type, or the member
+  retyping it to a type other than `CHECKING` on Enable Banking (Enable Banking never retypes a
+  stored card, and turns a card set back to `CHECKING` into a card again on its next sync); after
+  hiding a current account that is not a copy, or for a card drawn on an account outside the
+  session while another current account is in it.
+- **Some purchases count twice:** those between two current accounts' oldest rows, when the card
+  draws on the one with the longer history; and, from the card's next sync on, those a current
+  account taken over by hand already holds, since it keeps its rows but no longer stands for the
+  card.
+- **A card whose consent expired, or taken over by hand (#560),** keeps the flags its last sync
+  set. A card read from a shared balance list has no nature and stays `CHECKING`: its rows count
+  until a later sync recognises it.
+- **Deferred-debit cards** have no link to their current account: Enable Banking does not say
+  which account a card is debited from (#668). Their payment due and settlement tagging come from
+  their statements (see the two sections above), and a settlement is found by amount among the
+  requisition's current accounts. The balance of a card published as one resource is its `XPCD`
+  balance (the real-time amount still owed); a card published statement by statement owes the sum
+  of the statements still to be debited (`OTHR`).
 - **A card never stores or matches an IBAN**: a card may carry its current account's IBAN, and
   matching on it would turn that account into the card, while storing it would leave two accounts
   sharing `(iban, currency)` and break the current account's own uid-rotation fallback. An IBAN
   stored before the card was recognised is cleared on its next sync. A rotated card uid therefore
   creates a second card. This predates #664 (the rows were `CHECKING` without an IBAN too).
+
+### Balance-history reconstruction by source
+
+After a sync commits, past balance snapshots are rebuilt from the synced ledger (see
+[fortuneo.md](./fortuneo.md) for the securities replay). Participation is an **affirmative
+allow-list**, not a default: a feed that silently drops rows would offset every earlier day,
+and since `ON CONFLICT DO NOTHING` keeps written rows for good, only feeds proven complete
+over their window are reconstructed. The lists live in `ledger/providers.rs`
+(`COMPLETE_LEDGER_PREFIXES`, `COMPLETE_LEDGER_PROVIDERS`), each entry with the doc line that
+proves it:
+
+- **Enable Banking** (identified by the requisition id, never by the institution name in
+  `provider`): bank-sync.md:28 — the first attach pulls the maximum available window (≈90 days)
+  of booked rows, so the walk-back from today's balance is exact within that window. The first
+  connection (callback, replayed callback, manual retry) and the scheduled cycle all reconstruct it
+  the same way; days before the window are never invented. Covered by the once-per-cycle member
+  sweep (`member_sync::after_import`).
+- **Revolut**: revolut-sidecar.md:96 — the bounded 90-day window is fetched for every real
+  pocket; non-EUR pockets import no transactions at all, so their ledger is empty and nothing
+  is drawn for them. Covered by the member-wide sweep, and right after a first import is
+  confirmed.
+- **BoursoBank** (`bourso_` prefix, per-job sweep): bourso-bank.md:34,59-60 — 90 days of
+  transactions per account from its own `/mouvements` page; aggregated third-party accounts are
+  excluded entirely, so they have no account row and no ledger to walk.
+- **Fortuneo**: its own post-commit pass (`ft_` prefix), scoped to accounts whose ledger was
+  reconciled in full.
+- **IBKR**: excluded from the shared sweep; its guarded trade-history importer
+  (`fetched_through`, holdings revision) is the only writer of its history, with the cash it
+  reports day by day.
+
+Every other source (Trade Republic, whose ledger is "deliberately partial",
+trade-republic.md:159; Wise, SimpleFIN, Finary, Louve, the exchanges and wallets; and the
+sidecar banks not yet listed above) stays out of the sweeps until its doc proves a complete
+window — adding one is a one-line entry plus its proving doc line.
+
+Safety guards: backfill inserts never overwrite a stored snapshot, on the cash and the securities
+path alike (`ON CONFLICT DO NOTHING` — a same-day sync upsert can still update that day's stored
+row, only the backfill is fill-only). Two further checks exist on the **cash path only**
+(`reconstruct.rs::cash`): derived days that already have a stored snapshot are reconciled against
+it within 0.01 EUR (a mismatch skips the whole account), and the opening balance is checked
+against the last snapshot before the first movement. The securities replay has neither check.
 
 ### Key files
 
@@ -396,7 +775,8 @@ Known gaps (#664 follow-ups):
 - `RequisitionLifecycleWriter.java` -- Independent transaction checkpoints for consumed OAuth sessions and retryable failures
 - `backend-rs/src/sync/enable_banking/` -- REST endpoints under `/api/sync/`
 - `backend-rs/src/sync/enable_banking/requisitions.rs` -- Tracks connection lifecycle (CREATED/LINKED/FAILED)
-- `frontend/src/components/shared/BankCountrySelect.tsx` -- Country picker, populated from `GET /api/sync/countries`
+- `frontend/src/components/shared/BankCountrySelect.tsx` -- Country picker, an Astryx `Selector` (a bottom sheet on a phone) populated from `GET /api/sync/countries`; its label hides with the search's in the add-account dialog, and a list it could not load shows as a warning under the field
+- `frontend/src/features/sync/bank-countries.ts` -- `useBankCountryOptions`, the ordered countries and the snap to the first one, shared by `BankCountrySelect` and the account form's Astryx country field
 
 ### Flow
 
@@ -411,8 +791,12 @@ SyncController.initiate() --> SyncService --> BankConnectorPort.initiateConnecti
         |
         v
 User authorizes in browser --> redirect to /sync/callback?code=xxx&state=yyy
-        |                      (frontend POSTs code + state to /api/sync/complete;
-        |                       the requisition is resolved by its stored state nonce)
+        |                      (frontend POSTs code + state to /api/sync/complete,
+        |                       then lists the accounts it returns with a switch each
+        |                       and goes to /accounts on Done;
+        |                       the requisition is resolved by its stored state nonce;
+        |                       http::finish_login_completions runs it as its own task,
+        |                       so it ends even when the phone's browser drops it, #920)
         |
         v
 SyncController.complete() --> SyncService.completeConnection()
@@ -458,21 +842,28 @@ before the credentials form. **Request activation** is the commercial path. The 
 is the downloaded PEM filename without `.pem`. Import that application's private key instead
 of generating an unrelated server key. See [setup-wizard.md](./setup-wizard.md).
 
-In restricted mode, the application can access only accounts linked to it in the Enable
-Banking Control Panel. Link another bank's accounts there before adding that bank in Picsou.
+In restricted mode, the application can access only the Control Panel holder's own accounts
+linked to that specific application in the Enable Banking Control Panel. Because Enable Banking
+credentials are instance-wide, linking accounts in a separate Enable Banking account does not
+expose them to this Picsou instance; syncing individually owned accounts of other family
+members requires lifting the restriction with Enable Banking (or using a dedicated integration
+or manual entry). Link another eligible bank's accounts there before adding that bank in Picsou.
 If a bank is authorized before its accounts are linked there (or if no account was selected on
 the bank's consent screen), Enable Banking returns an `AUTHORIZED` session with `accounts: []`:
 after polling, Picsou marks the requisition with `error_code = 'ENABLE_BANKING_NO_ACCOUNTS'`,
 stops background retries, explains the likely cause in `BankSyncTab` and `SyncAllModal` (with a
 direct Reconnect action and typed error code for the broken-connector report button), and reminds
 members of per-bank linking in `InstitutionSearch` and Admin → Integrations → Enable Banking.
+`BankSyncTab` gives the restricted-mode explanation to an administrator in advanced mode, who set
+Enable Banking up; anyone else reads what to do: reconnect and tick the accounts on the bank's
+screen.
 The setup test checks application credentials and connectivity. It does not create a bank
 connection or import accounts into Picsou.
 
 Two pitfalls cost real users a lot of time during 1.0.0 testing — both are surfaced in the wizard now (`EBStep1Explain`, `EBStep2Credentials`):
 
 - **PRODUCTION vs SANDBOX**: The Enable Banking developer dashboard defaults to SANDBOX, which only exposes fictitious test banks. A user who creates a SANDBOX application will reach the bank picker, see a list of unfamiliar test banks, and never find their real one. The wizard now shows a warning encart on step 1 and forces the user to tick a "my application is in PRODUCTION mode" checkbox before submitting credentials on step 3.
-- **PSD2 scope is cash accounts**: PSD2 standardises consent for payment accounts (`CACC`). A bank may also share savings accounts (`SVGS`, such as a passbook), which are imported too (their type: see [account type detection](#account-type-detection)); whether it does depends on the bank. PEA, Assurance Vie and other investment products are out of scope — Enable Banking has no API for them. This is a permanent product limitation, not a Picsou bug. Users should be directed to the dedicated integrations (Trade Republic, BoursoBank sidecar, Finary) or manual entry. The wizard surfaces this on step 1, and `BankSyncTab` repeats the note above the connection list: current accounts, and savings accounts when the bank shares them.
+- **PSD2 scope is cash accounts**: PSD2 standardises consent for payment accounts (`CACC`). A bank may also share savings accounts (`SVGS`, such as a passbook), which are imported too (their type: see [account type detection](#account-type-detection)); whether it does depends on the bank. PEA, Assurance Vie and other investment products are out of scope — Enable Banking has no API for them. This is a permanent product limitation, not a Picsou bug. Users should be directed to the dedicated integrations (Trade Republic, BoursoBank sidecar, Finary) or manual entry. The wizard surfaces this on step 1, and `BankSyncTab` repeats the note under "Add a bank", above the search: current accounts, and savings accounts when the bank shares them.
 
 ## Enable Banking configuration: the configured pieces
 
@@ -480,9 +871,9 @@ Enable Banking needs the following, stored/loaded in **two different places** �
 
 | Piece | Stored in | Set via |
 | --- | --- | --- |
-| Application ID | DB (`app_setting`) or `ENABLEBANKING_APPLICATION_ID` | Setup wizard / Admin → Integrations |
-| Redirect URI | DB (`app_setting`) or `ENABLEBANKING_REDIRECT_URI` | Setup wizard / Admin → Integrations |
-| **RSA private key** | **Filesystem** (`/data/keys/enablebanking-private.pem` in Docker, `backend/.local/keys/enablebanking-private.pem` in dev), or `ENABLEBANKING_PRIVATE_KEY_PATH` / inline `ENABLEBANKING_PRIVATE_KEY` | Setup wizard keypair step / **Admin → Integrations keypair panel** |
+| Application ID | DB (`app_setting`) or `ENABLEBANKING_APPLICATION_ID` | Setup wizard / Administration → Banques et intégrations |
+| Redirect URI | DB (`app_setting`) or `ENABLEBANKING_REDIRECT_URI` | Setup wizard / Administration → Banques et intégrations |
+| **RSA private key** | **Filesystem** (`/data/keys/enablebanking-private.pem` in Docker, `backend/.local/keys/enablebanking-private.pem` in dev), or `ENABLEBANKING_PRIVATE_KEY_PATH` / inline `ENABLEBANKING_PRIVATE_KEY` | Setup wizard keypair step / **Administration → Banques et intégrations, key step** |
 
 **Application ID == Key ID.** Per Enable Banking's [quick-start spec](https://enablebanking.com/docs/api/quick-start/) the JWT header `kid` *is* the application's ID and the private key file is named `<applicationId>.pem` — so the "Key ID" is never a distinct value. Picsou therefore collects **only the Application ID** (in both the wizard and the admin page) and derives the Key ID from it: `EnableBankingConfigProvider.keyId()` returns an explicitly-configured value if present (legacy `ENABLEBANKING_KEY_ID` env / `key-id` DB row, kept for backward compatibility), otherwise falls back to `applicationId()`. `SetupService.writeEnableBankingConfig(applicationId, redirectUri)` writes the `key-id` row in lock-step with `application-id` so a later app-id change can't be shadowed by a stale DB key-id (which, being DB-first in `resolve()`, would otherwise win).
 
@@ -491,7 +882,7 @@ Enable Banking needs the following, stored/loaded in **two different places** �
 Because the text fields (Application ID + Redirect URI) live in Postgres while the key is a file, they can be "saved" while the key is absent — e.g. configuring via the Admin page, abandoning the wizard after the credentials step, or losing the `/data/keys` volume while the DB survives. Symptom: institution search / sync fails with a `SyncException` (HTTP 502).
 
 **Recovery / management:**
-- The **Admin → Integrations → Enable Banking** section shows a readiness banner naming every missing piece (incl. the private key) and provides a keypair panel to **generate** (idempotent — never invalidates an already-uploaded public key) or **import** a `.pem`. Endpoints: `POST /api/admin/settings/enablebanking/keypair` and `/keypair/import` (mirror the wizard's but without the setup-complete guard, so they work post-setup). `GET /api/admin/settings` returns `enableBanking.privateKeyPresent`.
+- The **Administration → Banques et intégrations → Enable Banking** card shows a readiness banner and two steps, each checked once the server has it: the application (ID and redirect URI) and its key. Choosing the `.pem` Enable Banking downloaded imports it; behind « Avancé », the key can be pasted, or **generated** on the server (idempotent — the stored pair's public part comes back, never a new key, so an uploaded public key stays valid). Endpoints: `POST /api/admin/settings/enablebanking/keypair` and `/keypair/import` (mirror the wizard's but without the setup-complete guard, so they work post-setup). `GET /api/admin/settings` returns `enableBanking.privateKeyPresent`.
 - Connector errors are **field-specific**: `EnableBankingBankConnector` names the single missing piece (e.g. *"Enable Banking private key is missing on the server…"*) instead of a blanket "not configured", so the operator knows exactly what to fix.
 
 ## Gotchas / Pitfalls
@@ -531,14 +922,15 @@ Because the text fields (Application ID + Redirect URI) live in Postgres while t
 - `EnableBankingAccountDataTest` -- card resources (type, nature per `details` token, name order, `legacyName`, `XXX` currency); a current account keeps its type and name order; a whole session shaped like a redacted live Boursorama capture (three current accounts, immediate cards with a lone `OTHR`, a deferred card with `OTHR` and `XPCD`)
 - `SyncServiceTest` -- unit tests for upsert logic, retry flow, checkpoint ordering on fetch/upsert failures, and logo matching for both the current and the legacy institution id format
 - `RequisitionLifecycleWriterTest` -- session/nonce transitions and `REQUIRES_NEW` propagation invariant
-- `AddAccountModal.test.tsx` -- the Pro badge shows for a business-only institution, and not for a retail one nor for an unrecognised PSU type
+- `AddAccountModal.test.tsx` -- the "Business accounts" line shows for a business-only institution, and not for a retail one nor for an unrecognised PSU type; the bank's link is asked for only after the authorize screen's Continue
 - `EnableBankingConfigProviderTest` -- DB/env resolution precedence, and `keyId()` falling back to the Application ID vs honoring an explicitly-configured value
 - `EnableBankingBankConnectorTest` -- JWT build / institution search against a mocked provider, plus the pure catalog helpers: `resolvePsuType` (business-only banks, the Swan regression), `toInstitutions` (composite id, de-duplication, country fallback) and `parseInstitutionId` (three-segment, legacy two-segment, unexpected PSU segment)
 - `BankConnectorPortTest` -- `parseInstitutionId` cases (name+country, three-segment id with a PSU type, blank country segment, no separator, name containing `"::"`, `null` input)
 - `SyncControllerTest` -- `GET /countries` returns the service result; rate-limit-exceeded returns 429 without calling the service; `/countries` and `/initiate` use independent buckets
 - `ReportConnectorIssueButton.test.tsx` (frontend) -- prefilled GitHub URL contains only connector id, typed error code, app version, and runtime; free-text bank errors and PII are dropped; dialog shows exact prefilled text with no network calls; hidden in demo mode; wired on sidecar panels and Enable Banking failed rows
 - `BankCountrySelect.test.tsx` (frontend) -- loading fallback (no error shown), live options with default-country-first ordering, `onChange` on selection, visible error on a failed fetch with no prior data, visible error on an empty-but-successful response, error suppressed when stale-but-real data is still shown during a failed background refetch, snap-to-first-available when the current value isn't in the loaded list
-- `InstitutionSearch.test.tsx` (frontend) -- the not-configured notice replaces the countries error and the search error (admin link, member wording), and a transient countries error is rendered full-width
+- `InstitutionSearch.test.tsx` (frontend) -- the not-configured notice replaces the countries error and the search error (admin link, member wording), a transient countries error is rendered full-width, the restricted-mode note shows to an administrator only, and an empty search says no bank of that name serves the country
+- `BankSyncTab.test.tsx` (frontend) -- back from the bank, only the accounts it shared are listed with their switches, and Done goes to Accounts; a failed return clears with Retry; an expired consent offers Reconnect only; the restricted-mode explanation goes to the administrator
 - `AdminControllerTest` -- `getSettings` reads the resolved provider; `updateEnableBanking` delegates the 2-arg writer
 - `IntegrationsServiceTest` -- `isEffectivelyEnabled` = stored flag OR detected config (env/DB/session presence)
 - Manual integration testing against real provider APIs

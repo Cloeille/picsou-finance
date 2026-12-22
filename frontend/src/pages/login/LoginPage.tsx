@@ -11,13 +11,15 @@ import { useAppStore } from '@/stores/app-store'
 import { safeRedirect, isOAuthAuthorizeRedirect } from '@/lib/utils'
 import { formatApiError, getErrorStatus } from '@/lib/errors'
 import { consumeSsoRevalidate, rememberSsoPreference, ssoRememberPreference } from '@/lib/sso-revalidate'
-import { Button } from '@/components/ui/button'
-import { AlertBanner } from '@/components/shared/AlertBanner'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { Eye, EyeSlash, Key, CircleNotch } from '@phosphor-icons/react'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
+import { Divider } from '@astryxdesign/core/Divider'
+import { Icon } from '@astryxdesign/core/Icon'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { Key } from '@phosphor-icons/react'
+import { FieldToggle, PasswordField } from '@/components/shared/AuthFields'
+import { PublicCard, PublicPage } from '@/components/shared/PublicPage'
 import { SsoProgressScreen } from './SsoProgressScreen'
 
 export function LoginPage() {
@@ -28,6 +30,8 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
   const [rememberMe, setRememberMe] = useState(false)
   const [showPw, setShowPw] = useState(false)
+  // Set by a press of Sign in: an empty field then says so under itself, not before.
+  const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState<string | null>(() => {
     const ssoError = searchParams.get('ssoError')
     return ssoError ? ssoErrorMessage(t, ssoError) : null
@@ -105,9 +109,14 @@ export function LoginPage() {
     else navigate(target, { replace: true })
   }
 
+  const usernameMissing = username.trim() === ''
+  const passwordMissing = password === ''
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setSubmitted(true)
     setError(null)
+    if (usernameMissing || passwordMissing || loginMutation.isPending) return
     try {
       const result = await loginMutation.mutateAsync({ username, password, rememberMe })
       if (result.mfaRequired) {
@@ -140,164 +149,84 @@ export function LoginPage() {
   if (ssoRedirecting) return <SsoProgressScreen message={t('auth.sso.redirecting')} />
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-background px-4 py-10">
-      <div className="mx-auto flex w-full max-w-md flex-col gap-4">
-        {(showDesktopLockNotice || showDesktopRestartNotice) && (
-          <Card
-            role="status"
-            className="rounded-xl border-0 bg-muted/50 py-0 ring-1 ring-foreground/10"
-          >
-            <CardContent className="space-y-1 px-6 py-4 sm:px-8">
-              <p className="text-sm font-semibold text-foreground">
-                {showDesktopRestartNotice
-                  ? t('desktop.autologinFailed.title')
-                  : t('desktop.oauthLogin.title')}
-              </p>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                {showDesktopRestartNotice
-                  ? t('desktop.autologinFailed.description')
-                  : t('desktop.oauthLogin.description')}
-              </p>
-            </CardContent>
-          </Card>
+    <PublicPage>
+      {(showDesktopLockNotice || showDesktopRestartNotice) && (
+        <Banner
+          role="status"
+          status="info"
+          title={showDesktopRestartNotice ? t('desktop.autologinFailed.title') : t('desktop.oauthLogin.title')}
+          description={
+            showDesktopRestartNotice ? t('desktop.autologinFailed.description') : t('desktop.oauthLogin.description')
+          }
+        />
+      )}
+
+      <PublicCard title={t('auth.login')} subtitle={t('auth.loginTagline')}>
+        {!demoMode && ssoInfo.isError && (
+          <Banner
+            role="alert"
+            status="error"
+            title={t('auth.sso.infoError')}
+            endContent={
+              <Button label={t('common.retry')} variant="secondary" size="sm" onClick={() => void ssoInfo.refetch()} />
+            }
+          />
+        )}
+        {sso && (
+          <>
+            <Button
+              label={t('auth.sso.button', { provider: sso.providerName })}
+              variant="secondary"
+              icon={<Icon icon={Key} />}
+              onClick={handleSsoClick}
+              className="w-full"
+            />
+            <Divider label={t('auth.sso.or')} />
+          </>
         )}
 
-        <Card className="rounded-xl border border-border/60 py-7 ring-0 sm:py-8">
-          <CardHeader className="items-center gap-1.5 px-6 text-center sm:px-8">
-            <CardTitle className="text-2xl font-semibold tracking-tight sm:text-3xl">
-              {t('auth.login')}
-            </CardTitle>
-            <CardDescription className="text-sm leading-relaxed">
-              {t('auth.loginTagline')}
-            </CardDescription>
-          </CardHeader>
+        <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-5">
+          <TextInput
+            label={t('auth.username')}
+            value={username}
+            onChange={setUsername}
+            autoComplete="username"
+            autoCapitalize="none"
+            hasSpellCheck={false}
+            status={submitted && usernameMissing ? { type: 'error', message: t('auth.usernameMissing') } : undefined}
+          />
+          <div className="flex flex-col gap-2">
+            <PasswordField
+              ref={passwordInput}
+              label={t('auth.password')}
+              value={password}
+              onChange={setPassword}
+              revealed={showPw}
+              error={submitted && passwordMissing ? t('auth.passwordMissing') : undefined}
+            />
+            <FieldToggle
+              label={showPw ? t('auth.hidePassword') : t('auth.showPassword')}
+              onClick={() => setShowPw(v => !v)}
+            />
+          </div>
+          <CheckboxInput
+            label={t('auth.rememberMe')}
+            description={t('auth.rememberMeDesc')}
+            value={rememberMe}
+            onChange={setRememberMe}
+          />
 
-          <CardContent className="px-6 sm:px-8">
-            {!demoMode && ssoInfo.isError && (
-              <AlertBanner
-                variant="roomy"
-                role="alert"
-                className="mb-5"
-                action={
-                  <Button type="button" variant="outline" size="sm" onClick={() => void ssoInfo.refetch()} className="rounded-lg">
-                    {t('common.retry')}
-                  </Button>
-                }
-              >
-                {t('auth.sso.infoError')}
-              </AlertBanner>
-            )}
-            {sso && (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleSsoClick}
-                  className="h-auto min-h-10 w-full whitespace-normal rounded-lg px-4 py-2.5 text-sm font-medium"
-                >
-                  <Key className="size-4" aria-hidden="true" />
-                  {t('auth.sso.button', { provider: sso.providerName })}
-                </Button>
-                <div className="my-5 flex items-center gap-3">
-                  <Separator className="h-px flex-1" />
-                  <span className="text-xs text-muted-foreground">{t('auth.sso.or')}</span>
-                  <Separator className="h-px flex-1" />
-                </div>
-              </>
-            )}
+          {error && <Banner role="alert" status="error" title={error} />}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="username" className="text-sm font-semibold">
-                  {t('auth.username')}
-                </Label>
-                <Input
-                  id="username"
-                  type="text"
-                  value={username}
-                  onChange={e => setUsername(e.target.value)}
-                  autoComplete="username"
-                  required
-                  placeholder={desktopMode ? undefined : 'admin'}
-                  className="h-10 rounded-lg px-3.5 text-sm"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="password" className="text-sm font-semibold">
-                  {t('auth.password')}
-                </Label>
-                <div className="relative">
-                  <Input
-                    id="password"
-                    type={showPw ? 'text' : 'password'}
-                    value={password}
-                    onChange={e => setPassword(e.target.value)}
-                    autoComplete="current-password"
-                    required
-                    ref={passwordInput}
-                    placeholder="••••••••"
-                    className="h-10 rounded-lg px-3.5 pr-11 text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPw(v => !v)}
-                    className="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                    aria-label={showPw ? t('auth.hidePassword') : t('auth.showPassword')}
-                    aria-pressed={showPw}
-                  >
-                    {showPw ? (
-                      <EyeSlash className="size-4" aria-hidden="true" />
-                    ) : (
-                      <Eye className="size-4" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-2.5 pt-0.5">
-                <input
-                  id="rememberMe"
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={e => setRememberMe(e.target.checked)}
-                  className="mt-0.5 size-4 shrink-0 rounded accent-primary"
-                />
-                <div className="flex flex-col gap-0.5">
-                  <Label htmlFor="rememberMe" className="cursor-pointer text-sm font-medium leading-snug">
-                    {t('auth.rememberMe')}
-                  </Label>
-                  <p className="text-sm text-muted-foreground">{t('auth.rememberMeDesc')}</p>
-                </div>
-              </div>
-
-              {error && (
-                <AlertBanner variant="prominent" role="alert">{error}</AlertBanner>
-              )}
-
-              <Button
-                type="submit"
-                disabled={loginMutation.isPending}
-                className="mt-1 h-10 w-full rounded-lg text-sm font-medium"
-              >
-                {loginMutation.isPending && (
-                  <CircleNotch className="size-4 animate-spin" />
-                )}
-                {loginMutation.isPending ? t('auth.loggingIn') : t('auth.loginButton')}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-
-        {demoMode && (
-          <Card className="rounded-xl border border-border/60 bg-muted/40 py-0 ring-0">
-            <CardContent className="px-6 py-4 sm:px-8">
-              <p className="text-sm font-semibold text-foreground">{t('auth.demoMode')}</p>
-              <p className="mt-0.5 text-sm text-muted-foreground">{t('auth.demoModeDesc')}</p>
-            </CardContent>
-          </Card>
-        )}
-      </div>
-    </div>
+          <Button
+            type="submit"
+            label={t('auth.loginButton')}
+            variant="primary"
+            isLoading={loginMutation.isPending}
+            className="w-full"
+          />
+        </form>
+      </PublicCard>
+    </PublicPage>
   )
 }

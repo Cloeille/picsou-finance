@@ -16,8 +16,8 @@ changed the shape of the interactive controls without touching the theme token. 
 `rounded-full` filter chips across pages. The result was fully-round "pill" controls sitting next to
 `rounded-lg`/`rounded-xl` cards — the controls looked like they came from a different design system.
 The regression was invisible in review because the same PR also rewrote the frontend convention to
-declare pills the standard (addressed separately in [`docs/CODING_RULES.md`](../CODING_RULES.md)
-rule 0). A human caught it visually weeks later.
+declare pills the standard (addressed separately in rule 0 of `docs/CODING_RULES.md`, since replaced
+by the guard tests and `CLAUDE.md`). A human caught it visually weeks later.
 
 This ADR settles the shape question so it is not re-litigated per component or per PR.
 
@@ -93,7 +93,7 @@ suits the product less.
   must not override a shadcn primitive's radius via className.
 - New controls start from the shadcn primitive and inherit shape — no per-page radius styling.
 - Enforced by the Don'ts in [`docs/conventions/frontend.md`](../conventions/frontend.md) and the
-  charter in [`docs/CODING_RULES.md`](../CODING_RULES.md).
+  charter in `docs/CODING_RULES.md` (since replaced by the guard tests and `CLAUDE.md`).
 
 ## Related features
 

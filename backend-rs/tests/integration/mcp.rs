@@ -18,8 +18,10 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
-/// Mints a valid OAuth2 MCP JWT (`type=mcp`, `aud=picsou-mcp`) for the given user and scopes.
-fn mint_mcp_jwt(
+/// Mints a valid OAuth2 MCP JWT (`type=mcp`, `aud=picsou-mcp`) and records its active
+/// `oauth2_authorization` row for the given user and scopes.
+async fn mint_mcp_jwt(
+    app: &TestApp,
     user_id: i64,
     username: &str,
     token_version: i64,
@@ -37,7 +39,20 @@ fn mint_mcp_jwt(
         "exp": now + 3600,
     });
     let key = EncodingKey::from_secret(JWT_SECRET.as_bytes()).expect("jwt key");
-    jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &key).expect("encode mcp jwt")
+    let token = jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &key)
+        .expect("encode mcp jwt");
+    picsou::db::query(
+        "INSERT INTO oauth2_authorization \
+         (id, registered_client_id, principal_name, authorization_grant_type, access_token_value, access_token_metadata) \
+         VALUES ($1, 'test-mcp-client', $2, 'authorization_code', $3, '{\"metadata.token.invalidated\":false}')",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(username)
+    .bind(&token)
+    .execute(&app.state.db)
+    .await
+    .expect("seed oauth2_authorization for test mcp jwt");
+    token
 }
 
 async fn admin_ids(app: &TestApp) -> (i64, i64) {
@@ -45,6 +60,13 @@ async fn admin_ids(app: &TestApp) -> (i64, i64) {
         .fetch_one(&app.state.db)
         .await
         .expect("admin user")
+}
+
+fn assert_private_event_stream(response: &reqwest::Response) {
+    let headers = response.headers();
+    assert_eq!(headers["x-accel-buffering"], "no");
+    let cache = headers["cache-control"].to_str().unwrap();
+    assert!(cache.split(',').any(|s| s.trim() == "no-store"), "{cache}");
 }
 
 /// Helper for driving Streamable HTTP sessions cleanly.
@@ -132,6 +154,9 @@ impl StreamableClient {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_owned();
+        if content_type.starts_with("text/event-stream") {
+            assert_private_event_stream(&resp);
+        }
         let text = resp.text().await.expect("body text");
         (status, content_type, text)
     }
@@ -479,7 +504,7 @@ async fn security_properties_a_b_and_cookie_defense_in_depth() {
     .unwrap();
 
     let key = app.create_access_key(admin_uid, &["accounts:read"]).await;
-    let jwt = mint_mcp_jwt(admin_uid, "admin", 0, &["accounts:read"]);
+    let jwt = mint_mcp_jwt(&app, admin_uid, "admin", 0, &["accounts:read"]).await;
     let http = reqwest::Client::new();
 
     // Property A: neither access key nor MCP JWT can call /api/**.
@@ -566,7 +591,7 @@ async fn streamable_http_works_with_access_key_and_oauth2_jwt_and_enforces_isola
     .unwrap();
 
     let alice_key = app.create_access_key(alice_uid, &["accounts:read"]).await;
-    let alice_jwt = mint_mcp_jwt(alice_uid, "alice", 0, &["accounts:read"]);
+    let alice_jwt = mint_mcp_jwt(&app, alice_uid, "alice", 0, &["accounts:read"]).await;
     let bob_key = app.create_access_key(bob_uid, &["accounts:read"]).await;
 
     for (label, bearer) in [("access-key", alice_key), ("oauth2", alice_jwt)] {
@@ -723,6 +748,7 @@ async fn streamable_http_get_sse_receives_keep_alive_ping_and_closes_on_delete()
         .await
         .unwrap();
     assert_eq!(sse_resp.status(), StatusCode::OK);
+    assert_private_event_stream(&sse_resp);
     let mut stream = sse_resp.bytes_stream();
 
     let mut seen = String::new();
@@ -761,7 +787,7 @@ async fn streamable_http_get_sse_receives_keep_alive_ping_and_closes_on_delete()
     assert!(ended.is_ok(), "GET SSE stream should end on DELETE /mcp");
 }
 
-// ─── 4. SSE Transport (Default Mode + Keep-Alive + Auth) ────────────────────
+// ─── 4. SSE Transport (Explicit SSE Mode + Keep-Alive + Auth) ───────────────
 
 #[tokio::test]
 async fn sse_transport_drives_full_handshake_tool_call_and_keep_alive_pings() {
@@ -785,7 +811,7 @@ async fn sse_transport_drives_full_handshake_tool_call_and_keep_alive_pings() {
     .unwrap();
 
     let alice_key = app.create_access_key(alice_uid, &["accounts:read"]).await;
-    let alice_jwt = mint_mcp_jwt(alice_uid, "sse-alice", 0, &["accounts:read"]);
+    let alice_jwt = mint_mcp_jwt(&app, alice_uid, "sse-alice", 0, &["accounts:read"]).await;
     let bob_key = app.create_access_key(bob_uid, &["accounts:read"]).await;
     let http = reqwest::Client::new();
 
@@ -819,6 +845,7 @@ async fn sse_transport_drives_full_handshake_tool_call_and_keep_alive_pings() {
             .await
             .unwrap();
         assert_eq!(sse.status(), StatusCode::OK);
+        assert_private_event_stream(&sse);
         let mut stream = sse.bytes_stream();
         let mut buf = String::new();
 
@@ -940,6 +967,198 @@ async fn sse_transport_drives_full_handshake_tool_call_and_keep_alive_pings() {
             ));
         }
     }
+}
+
+#[tokio::test]
+async fn auto_mode_is_default_and_serves_streamable_http_and_legacy_sse_simultaneously() {
+    // Deliberately omit MCP_PROTOCOL so this exercises the default AUTO mode.
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_KEEP_ALIVE_INTERVAL", "0s")
+        .spawn()
+        .await;
+    let (alice_uid, alice_mid) = app.create_member("auto-alice", "pass12345678").await;
+    picsou::db::query(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'Auto Dual Account', 'CHECKING', 'EUR', 1234, true, '#111111')",
+    )
+    .bind(alice_mid)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let alice_key = app.create_access_key(alice_uid, &["accounts:read"]).await;
+    let http = reqwest::Client::new();
+
+    // 1. Streamable HTTP client connects on POST /mcp without setting MCP_PROTOCOL.
+    let (streamable, init) = StreamableClient::connect(&app, &alice_key, "2025-11-25").await;
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    let streamable_accounts = streamable
+        .rpc(json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": { "name": "list_accounts", "arguments": {} }
+        }))
+        .await;
+    assert!(
+        streamable_accounts["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Auto Dual Account")
+    );
+
+    // Streamable GET /mcp with MCP-Protocol-Version and no Mcp-Session-Id returns 400 (not legacy SSE).
+    let missing_session = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("MCP-Protocol-Version", "2025-11-25")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_session.status(), StatusCode::BAD_REQUEST);
+
+    // Blank Mcp-Session-Id header also routes to Streamable and returns 400 (never silently opens legacy SSE).
+    let blank_session = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", "   ")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blank_session.status(), StatusCode::BAD_REQUEST);
+
+    // Unknown Mcp-Session-Id on GET /mcp returns 404.
+    let unknown_session = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", "non-existent-session")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown_session.status(), StatusCode::NOT_FOUND);
+
+    // Valid Streamable GET /mcp with Mcp-Session-Id opens the Streamable SSE stream (200).
+    let streamable_sse = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", &streamable.session_id)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(streamable_sse.status(), StatusCode::OK);
+    drop(streamable_sse);
+
+    // 2. Simultaneously, a legacy SSE client connects via GET /mcp (no Mcp-Session-Id) + /mcp/message.
+    let sse = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse.status(), StatusCode::OK);
+    let mut stream = sse.bytes_stream();
+    let mut buf = String::new();
+    timeout(Duration::from_secs(5), async {
+        while !(buf.contains("sessionId=") && (buf.contains("\n\n") || buf.contains("\r\n\r\n"))) {
+            let chunk = stream.next().await.expect("stream").expect("chunk");
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    })
+    .await
+    .expect("endpoint event");
+    let endpoint = buf
+        .lines()
+        .filter_map(|l| l.strip_prefix("data:"))
+        .map(str::trim)
+        .find(|l| l.contains("sessionId="))
+        .expect("endpoint path")
+        .to_owned();
+    let sse_session_id = endpoint
+        .split("sessionId=")
+        .nth(1)
+        .expect("sse session id")
+        .to_owned();
+    let message_url = format!("{}{endpoint}", app.base_url);
+
+    // Cross-transport isolation: Streamable session ID rejected on /mcp/message, SSE session ID rejected on /mcp.
+    let wrong_sse = http
+        .post(format!(
+            "{}/mcp/message?sessionId={}",
+            app.base_url, streamable.session_id
+        ))
+        .bearer_auth(&alice_key)
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_sse.status(), StatusCode::NOT_FOUND);
+
+    let wrong_streamable = http
+        .post(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", &sse_session_id)
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_streamable.status(), StatusCode::NOT_FOUND);
+
+    // Legacy SSE initialize + tool call succeed on the same server instance.
+    let init_post = http
+        .post(&message_url)
+        .bearer_auth(&alice_key)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(init_post.status(), StatusCode::OK);
+    timeout(Duration::from_secs(5), async {
+        while !buf.contains("\"protocolVersion\":\"2024-11-05\"") {
+            let chunk = stream.next().await.expect("stream").expect("chunk");
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    })
+    .await
+    .expect("SSE initialize response");
+
+    let call_post = http
+        .post(&message_url)
+        .bearer_auth(&alice_key)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "list_accounts", "arguments": {} }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(call_post.status(), StatusCode::OK);
+    timeout(Duration::from_secs(5), async {
+        while !buf.contains("Auto Dual Account") {
+            let chunk = stream.next().await.expect("stream").expect("chunk");
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    })
+    .await
+    .expect("SSE list_accounts response");
+
+    // Streamable DELETE /mcp closes the Streamable session cleanly.
+    let del = http
+        .delete(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", &streamable.session_id)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del.status(), StatusCode::OK);
 }
 
 // ─── 5. Tool Behavior Tests Across All 10 Tool Groups ───────────────────────
@@ -1072,11 +1291,12 @@ async fn account_and_transaction_tools_lifecycle_and_member_isolation() {
                 "date": "2026-01-12",
                 "description": "Salary Bonus",
                 "amount": 3200,
-                "txType": "DEPOSIT"
+                "txType": "INTEREST"
             }),
         )
         .await;
     assert_eq!(tx_upd["description"], "Salary Bonus");
+    assert_eq!(tx_upd["txType"], "INTEREST");
     let del_tx = mcp
         .call_tool_ok(
             11,
@@ -1180,6 +1400,198 @@ async fn account_and_transaction_tools_lifecycle_and_member_isolation() {
         .call_tool(21, "get_account", json!({ "accountId": acc_id }))
         .await;
     assert!(gone);
+}
+
+#[tokio::test]
+async fn upsert_holding_sets_validates_and_keeps_the_average_buy_in() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    let (uid, mid) = app.create_member("buyin-alice", "pass12345678").await;
+    let key = app
+        .create_access_key(uid, &["accounts:read", "accounts:write"])
+        .await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+    let pea = mcp
+        .call_tool_json(
+            2,
+            "create_manual_account",
+            json!({ "name": "My PEA", "type": "PEA", "currency": "EUR" }),
+        )
+        .await;
+    let pea_id = pea["id"].as_i64().unwrap();
+    let line = |holdings: &Value, ticker: &str| -> Value {
+        holdings
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["ticker"] == ticker)
+            .unwrap_or_else(|| panic!("no {ticker} line in {holdings}"))
+            .clone()
+    };
+    let upsert = |id: i64, args: Value| {
+        let mut args = args;
+        args["accountId"] = json!(pea_id);
+        args["name"] = json!("Amundi MSCI World");
+        mcp.call_tool(id, "upsert_holding", args)
+    };
+
+    // Created with a cost basis: it is stored as given and the cost basis follows it.
+    let (err, text) = upsert(
+        3,
+        json!({ "ticker": "CW8.PA", "quantity": 10, "currentPriceEur": 500, "averageBuyIn": 412.5 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let created = line(&serde_json::from_str(&text).unwrap(), "CW8.PA");
+    assert_eq!(created["averageBuyIn"].as_f64(), Some(412.5));
+    assert_eq!(created["costBasisEur"].as_f64(), Some(4125.0));
+
+    // Omitted on update: the stored cost basis is kept.
+    let (err, text) = upsert(
+        4,
+        json!({ "ticker": "CW8.PA", "quantity": 12, "currentPriceEur": 520 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let kept = line(&serde_json::from_str(&text).unwrap(), "CW8.PA");
+    assert_eq!(kept["averageBuyIn"].as_f64(), Some(412.5));
+    assert_eq!(kept["quantity"].as_f64(), Some(12.0));
+
+    // Given on update: it replaces the stored one.
+    let (err, text) = upsert(
+        5,
+        json!({ "ticker": "CW8.PA", "quantity": 12, "currentPriceEur": 520, "averageBuyIn": "430" }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let edited = line(&serde_json::from_str(&text).unwrap(), "CW8.PA");
+    assert_eq!(edited["averageBuyIn"].as_f64(), Some(430.0));
+    assert_eq!(edited["costBasisEur"].as_f64(), Some(5160.0));
+
+    // Omitted on create: the line starts at the current price, as before.
+    let (err, text) = upsert(
+        6,
+        json!({ "ticker": "ESE.PA", "quantity": 2, "currentPriceEur": 25 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert_eq!(
+        line(&serde_json::from_str(&text).unwrap(), "ESE.PA")["averageBuyIn"].as_f64(),
+        Some(25.0)
+    );
+
+    // A negative or non-numeric cost basis is rejected and nothing is written.
+    // Out of the NUMERIC(20, 8) column (PostgreSQL would answer with a 500), and blank strings,
+    // which would otherwise read as omitted while quantity and price are written.
+    for (id, bad) in [
+        (7, json!(-1)),
+        (8, json!("abc")),
+        (20, json!(1e12)),
+        (21, json!("1000000000000")),
+        (22, json!("")),
+        (23, json!("  ")),
+    ] {
+        let (err, text) = upsert(
+            id,
+            json!({ "ticker": "CW8.PA", "quantity": 1, "currentPriceEur": 1, "averageBuyIn": bad }),
+        )
+        .await;
+        assert!(err, "averageBuyIn {bad} should be rejected: {text}");
+        assert!(text.contains("averageBuyIn"), "{text}");
+    }
+    let unchanged = mcp
+        .call_tool_json(9, "get_account_holdings", json!({ "accountId": pea_id }))
+        .await;
+    assert_eq!(
+        line(&unchanged, "CW8.PA")["averageBuyIn"].as_f64(),
+        Some(430.0)
+    );
+    assert_eq!(line(&unchanged, "CW8.PA")["quantity"].as_f64(), Some(12.0));
+
+    // A quantity or a price out of the column is rejected the same way.
+    for (id, field) in [(24, "quantity"), (25, "currentPriceEur")] {
+        let mut args = json!({ "ticker": "CW8.PA", "quantity": 1, "currentPriceEur": 1 });
+        args[field] = json!(1e12);
+        let (err, text) = upsert(id, args).await;
+        assert!(err, "{field} 1e12 should be rejected: {text}");
+        assert!(text.contains(field), "{text}");
+    }
+
+    // An explicit null is read as omitted: the stored cost basis is kept.
+    let (err, text) = upsert(
+        26,
+        json!({ "ticker": "CW8.PA", "quantity": 12, "currentPriceEur": 520, "averageBuyIn": null }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert_eq!(
+        line(&serde_json::from_str(&text).unwrap(), "CW8.PA")["averageBuyIn"].as_f64(),
+        Some(430.0)
+    );
+
+    // Zero is a valid cost basis (a gifted or free share).
+    let (err, text) = upsert(
+        27,
+        json!({ "ticker": "ESE.PA", "quantity": 2, "currentPriceEur": 25, "averageBuyIn": 0 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert_eq!(
+        line(&serde_json::from_str(&text).unwrap(), "ESE.PA")["averageBuyIn"].as_f64(),
+        Some(0.0)
+    );
+
+    // On a synced line, a new cost basis invalidates the broker's value and P&L like the form
+    // edit does, so the P&L is recomputed from it; a call without one leaves them alone.
+    let synced_id: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'Broker', 'COMPTE_TITRES', 'EUR', 1000, false, '#111111') RETURNING id",
+    )
+    .bind(mid)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO account_holding (account_id, ticker, name, quantity, average_buy_in, \
+         current_price, provider_value_eur, provider_pnl_eur) \
+         VALUES ($1, 'AIR.PA', 'Airbus', 5, 100, 200, 1000, 500)",
+    )
+    .bind(synced_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let provider_columns = || async {
+        picsou::db::query_as::<(Option<rust_decimal::Decimal>, Option<rust_decimal::Decimal>)>(
+            "SELECT provider_value_eur, provider_pnl_eur FROM account_holding WHERE account_id = $1",
+        )
+        .bind(synced_id)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap()
+    };
+    let synced_args = |buy_in: Option<i64>| {
+        let mut args = json!({
+            "accountId": synced_id,
+            "ticker": "AIR.PA",
+            "name": "Airbus",
+            "quantity": 5,
+            "currentPriceEur": 200
+        });
+        if let Some(b) = buy_in {
+            args["averageBuyIn"] = json!(b);
+        }
+        args
+    };
+    mcp.call_tool_ok(10, "upsert_holding", synced_args(None))
+        .await;
+    let (value, pnl) = provider_columns().await;
+    assert!(value.is_some() && pnl.is_some());
+    mcp.call_tool_ok(11, "upsert_holding", synced_args(Some(150)))
+        .await;
+    assert_eq!(provider_columns().await, (None, None));
 }
 
 #[tokio::test]
@@ -1309,7 +1721,7 @@ async fn goal_and_insight_tools_lifecycle() {
         .await;
     assert!(nw.is_array());
     let pnl = mcp
-        .call_tool_json(12, "get_profit_and_loss", json!({}))
+        .call_tool_json(12, "get_profit_and_loss", json!({ "accountIds": [acc_id] }))
         .await;
     assert_eq!(
         pnl["total"]
@@ -1333,6 +1745,91 @@ async fn goal_and_insight_tools_lifecycle() {
 }
 
 #[tokio::test]
+async fn profit_and_loss_defaults_to_the_accounts_that_hold_positions() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    let (uid, mid) = app.create_member("pnl-alice", "pass12345678").await;
+    let livret: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'Livret A', 'LIVRET_A', 'EUR', 5000, true, '#111111') RETURNING id",
+    )
+    .bind(mid)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let pea: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'PEA', 'PEA', 'EUR', 0, true, '#222222') RETURNING id",
+    )
+    .bind(mid)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in) VALUES ($1, 'REG', 2, 40)",
+    )
+    .bind(pea)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur) VALUES ('REG', $1, 60)",
+    )
+    .bind(NaiveDate::from_ymd_opt(2026, 1, 15).unwrap())
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let key = app.create_access_key(uid, &["dashboard:read"]).await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+    let dec = |v: &Value| v.to_string().parse::<rust_decimal::Decimal>().unwrap();
+
+    let default = mcp
+        .call_tool_json(2, "get_profit_and_loss", json!({}))
+        .await;
+    assert_eq!(dec(&default["total"]), rust_decimal::Decimal::from(120));
+    assert_eq!(dec(&default["invested"]), rust_decimal::Decimal::from(80));
+    assert_eq!(dec(&default["pnl"]), rust_decimal::Decimal::from(40));
+
+    let explicit = mcp
+        .call_tool_json(3, "get_profit_and_loss", json!({ "accountIds": [livret] }))
+        .await;
+    assert_eq!(dec(&explicit["total"]), rust_decimal::Decimal::from(5000));
+}
+
+#[tokio::test]
+async fn profit_and_loss_is_zero_by_default_when_no_account_holds_positions() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    let (uid, mid) = app.create_member("pnl-bob", "pass12345678").await;
+    picsou::db::query(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'Livret A', 'LIVRET_A', 'EUR', 5000, true, '#111111')",
+    )
+    .bind(mid)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let key = app.create_access_key(uid, &["dashboard:read"]).await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+    let dec = |v: &Value| v.to_string().parse::<rust_decimal::Decimal>().unwrap();
+
+    let default = mcp
+        .call_tool_json(2, "get_profit_and_loss", json!({}))
+        .await;
+    assert_eq!(dec(&default["total"]), rust_decimal::Decimal::ZERO);
+    assert_eq!(dec(&default["invested"]), rust_decimal::Decimal::ZERO);
+    assert_eq!(dec(&default["pnl"]), rust_decimal::Decimal::ZERO);
+    assert!(default.get("pnlPercent").is_none(), "{default}");
+    assert!(default.get("excludedAccountIds").is_none(), "{default}");
+}
+
+#[tokio::test]
 async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
     let app = TestApp::builder()
         .with_admin()
@@ -1341,6 +1838,24 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
         .await;
     let (uid, mid) = app.create_member("sync-alice", "pass12345678").await;
 
+    let last_success = app.state.clock.now() - chrono::Duration::days(1);
+    for (bank, code) in [
+        ("SOFIDY", "SESSION_EXPIRED"),
+        ("BNP", "INVALID_SESSION_STATE"),
+    ] {
+        picsou::db::query(
+            "INSERT INTO sidecar_session (bank, member_id, session_state, is_active, sync_status, last_sync_error, last_sync_completed_at, last_successful_sync_at) \
+             VALUES ($1, $2, 'unused-state', false, 'FAILED', $3, $4, $5)",
+        )
+        .bind(bank)
+        .bind(mid)
+        .bind(code)
+        .bind(app.state.clock.now())
+        .bind(last_success)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
     // Seed a Wise connection in REAUTH_REQUIRED and an Enable Banking requisition in
     // ENABLE_BANKING_NO_ACCOUNTS to check get_sync_status.
     picsou::db::query(
@@ -1387,17 +1902,38 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
         )
         .await;
     let jwt = mint_mcp_jwt(
+        &app,
         uid,
         "sync-alice",
         0,
         &["oauth2:discover", "oauth2:session-status"],
-    );
+    )
+    .await;
 
     let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
 
     // get_sync_status: includes all sources, reports Wise and Enable Banking NO_ACCOUNTS as
     // NEEDS_REAUTH, never leaks secrets.
     let status = mcp.call_tool_ok(2, "get_sync_status", json!({})).await;
+    for &source in picsou::sync::member_sync::CANONICAL_ORDER {
+        if picsou::ledger::sidecar::SidecarBank::from_source(source).is_some() {
+            assert_eq!(
+                status
+                    .lines()
+                    .filter(|l| l.starts_with(&format!("{source}:")))
+                    .count(),
+                1,
+                "{source}"
+            );
+        }
+    }
+    assert!(status.contains("sofidy: NEEDS_REAUTH"));
+    assert!(status.contains("bnp: NEEDS_REAUTH"));
+    assert!(status.contains(&format!(
+        "bnp: NEEDS_REAUTH lastSync={}",
+        last_success.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+    )));
+    assert!(!status.contains("unused-state"));
     assert!(status.contains("wise: NEEDS_REAUTH"));
     assert!(status.contains("reauth=true"));
     let eb_line = status
@@ -1433,6 +1969,12 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
     ] {
         app.clock.advance(Duration::from_secs(15 * 60));
         let out = mcp.call_tool_ok(step, tool, json!({})).await;
+        if tool == "trigger_broker_sync" {
+            assert!(out.contains("yomoni: SKIPPED_NOT_CONNECTED"), "{out}");
+            assert!(out.contains("sofidy: NEEDS_REAUTH"), "{out}");
+            assert!(out.contains("bnp: NEEDS_REAUTH"), "{out}");
+            assert!(!out.contains("unused-state"));
+        }
         assert!(
             !out.contains("cooldown"),
             "{tool} unexpected cooldown: {out}"
@@ -1743,11 +2285,13 @@ async fn budget_tools_full_lifecycle_and_cross_scope_card_filtering() {
 
     // With accounts:read, credit-card payment IS included.
     let jwt_with_accounts = mint_mcp_jwt(
+        &app,
         uid,
         "budget-alice",
         0,
         &["budget:recurring-read", "accounts:read"],
-    );
+    )
+    .await;
     let (mcp_acc, _) = StreamableClient::connect(&app, &jwt_with_accounts, "2025-11-25").await;
     let cal_with_card = mcp_acc
         .call_tool_json(25, "get_recurring_calendar", json!({ "horizonDays": 30 }))
@@ -2292,4 +2836,416 @@ async fn tools_call_enforces_timeout() {
         is_err && text.to_ascii_lowercase().contains("timed out"),
         "expected timed-out tool error, got is_err={is_err}, text={text:?}"
     );
+}
+
+// ─── 6. Transaction hook (POST /mcp/hooks/transactions, #721) ───────────────
+
+mod hook {
+    use picsou::ledger::accounts::{self, NewAccount};
+    use picsou::ledger::model::AccountType;
+    use picsou::testing::{Client, TestApp, epoch};
+    use reqwest::StatusCode;
+    use serde_json::{Value, json};
+
+    struct Fixture {
+        app: TestApp,
+        alice: Client,
+        user_id: i64,
+        account_id: i64,
+        food: i64,
+    }
+
+    /// Alice's manual checking account, a "carrefour" rule into Food and a 100 Food envelope.
+    async fn fixture() -> Fixture {
+        let app = TestApp::with_admin().await;
+        let (user_id, member) = app.create_member("alice", "password-1234").await;
+        let alice = app.login("alice", "password-1234").await;
+        let mut draft = NewAccount::new(member, "Courant", AccountType::Checking);
+        draft.currency = "EUR".into();
+        let account = accounts::insert(&app.state.db, &draft, epoch())
+            .await
+            .unwrap();
+        let r = alice
+            .post("/api/categories")
+            .json(&json!({"name": "Food", "kind": "EXPENSE"}))
+            .send()
+            .await;
+        assert_eq!(r.status, 201, "{}", r.text());
+        let food = r.json()["id"].as_i64().unwrap();
+        let r = alice
+            .post("/api/categorization-rules")
+            .json(&json!({"matchType": "KEYWORD", "pattern": "carrefour", "categoryId": food}))
+            .send()
+            .await;
+        assert_eq!(r.status, 201, "{}", r.text());
+        let r = alice
+            .post("/api/budgets")
+            .json(&json!({"categoryId": food, "monthlyLimit": 100}))
+            .send()
+            .await;
+        assert_eq!(r.status, 201, "{}", r.text());
+        Fixture {
+            app,
+            alice,
+            user_id,
+            account_id: account.id,
+            food,
+        }
+    }
+
+    async fn post(app: &TestApp, bearer: Option<&str>, body: &Value) -> reqwest::Response {
+        let mut req = reqwest::Client::new()
+            .post(format!("{}/mcp/hooks/transactions", app.base_url))
+            .json(body);
+        if let Some(b) = bearer {
+            req = req.bearer_auth(b);
+        }
+        req.send().await.unwrap()
+    }
+
+    fn payment(account_id: i64, key: &str) -> Value {
+        json!({
+            "accountId": account_id,
+            "date": "2026-01-14",
+            "amount": -92,
+            "description": "CARTE CARREFOUR CITY PARIS",
+            "idempotencyKey": key,
+        })
+    }
+
+    async fn rows(app: &TestApp, account_id: i64) -> i64 {
+        picsou::db::query_scalar("SELECT COUNT(*) FROM \"transaction\" WHERE account_id = $1")
+            .bind(account_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_payment_is_categorized_and_answers_its_envelope() {
+        let f = fixture().await;
+        let key = f
+            .app
+            .create_access_key(f.user_id, &["transactions:write"])
+            .await;
+
+        let r = post(&f.app, Some(&key), &payment(f.account_id, "sms-1")).await;
+        assert_eq!(r.status(), StatusCode::CREATED);
+        let body: Value = r.json().await.unwrap();
+        assert_eq!(body["transaction"]["categoryId"], f.food);
+        assert_eq!(body["transaction"]["categoryName"], "Food");
+        assert_eq!(body["transaction"]["isManual"], true);
+        assert_eq!(body["envelope"]["categoryId"], f.food);
+        assert_eq!(body["envelope"]["percent"].as_f64(), Some(92.0));
+        assert_eq!(body["envelope"]["remaining"].as_f64(), Some(8.0));
+        assert_eq!(body["envelope"]["overBudget"], false);
+
+        // The row is a manual one like the UI's: it shows up in the account's list.
+        let list = f
+            .alice
+            .get(&format!("/api/accounts/{}/transactions", f.account_id))
+            .send()
+            .await
+            .json();
+        assert_eq!(list.as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_replayed_key_answers_the_first_row_without_booking_it_twice() {
+        let f = fixture().await;
+        let key = f
+            .app
+            .create_access_key(f.user_id, &["transactions:write"])
+            .await;
+
+        let first: Value = post(&f.app, Some(&key), &payment(f.account_id, "sms-1"))
+            .await
+            .json()
+            .await
+            .unwrap();
+        let again = post(&f.app, Some(&key), &payment(f.account_id, "sms-1")).await;
+        assert_eq!(again.status(), StatusCode::OK);
+        let again: Value = again.json().await.unwrap();
+        assert_eq!(again["transaction"]["id"], first["transaction"]["id"]);
+        assert_eq!(again["envelope"]["percent"].as_f64(), Some(92.0));
+        assert_eq!(rows(&f.app, f.account_id).await, 1);
+
+        let other = post(&f.app, Some(&key), &payment(f.account_id, "sms-2")).await;
+        assert_eq!(other.status(), StatusCode::CREATED);
+        assert_eq!(rows(&f.app, f.account_id).await, 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_replays_book_one_row() {
+        let f = fixture().await;
+        let key = f
+            .app
+            .create_access_key(f.user_id, &["transactions:write"])
+            .await;
+        let body = payment(f.account_id, "race");
+        let calls = (0..4).map(|_| post(&f.app, Some(&key), &body));
+        let statuses: Vec<StatusCode> = futures::future::join_all(calls)
+            .await
+            .into_iter()
+            .map(|r| r.status())
+            .collect();
+        assert!(
+            statuses
+                .iter()
+                .all(|s| *s == StatusCode::CREATED || *s == StatusCode::OK),
+            "{statuses:?}"
+        );
+        assert_eq!(
+            statuses
+                .iter()
+                .filter(|s| **s == StatusCode::CREATED)
+                .count(),
+            1
+        );
+        assert_eq!(rows(&f.app, f.account_id).await, 1);
+    }
+
+    #[tokio::test]
+    async fn the_hook_needs_a_transactions_write_key() {
+        let f = fixture().await;
+        let body = payment(f.account_id, "sms-1");
+
+        assert_eq!(
+            post(&f.app, None, &body).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            post(&f.app, Some("psk_invalid000000000000000000000000"), &body)
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let read_only = f
+            .app
+            .create_access_key(f.user_id, &["transactions:read", "accounts:write"])
+            .await;
+        assert_eq!(
+            post(&f.app, Some(&read_only), &body).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        // A browser session is not a credential for /mcp/**.
+        let r = f
+            .alice
+            .post("/mcp/hooks/transactions")
+            .json(&body)
+            .send()
+            .await;
+        assert_eq!(r.status, 401);
+        assert_eq!(rows(&f.app, f.account_id).await, 0);
+    }
+
+    #[tokio::test]
+    async fn the_hook_writes_only_to_the_key_owners_manual_accounts() {
+        let f = fixture().await;
+        let key = f
+            .app
+            .create_access_key(f.user_id, &["transactions:write"])
+            .await;
+        let (_, bob) = f.app.create_member("bob", "password-1234").await;
+        let bobs = accounts::insert(
+            &f.app.state.db,
+            &NewAccount::new(bob, "Bob", AccountType::Checking),
+            epoch(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            post(&f.app, Some(&key), &payment(bobs.id, "x"))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+
+        let (_, alice_member) =
+            picsou::db::query_as::<(i64, i64)>("SELECT id, member_id FROM app_user WHERE id = $1")
+                .bind(f.user_id)
+                .fetch_one(&f.app.state.db)
+                .await
+                .unwrap();
+        let mut synced = NewAccount::new(alice_member, "Synced", AccountType::Checking);
+        synced.is_manual = false;
+        let synced = accounts::insert(&f.app.state.db, &synced, epoch())
+            .await
+            .unwrap();
+        let r = post(&f.app, Some(&key), &payment(synced.id, "x")).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(rows(&f.app, synced.id).await, 0);
+        let pea = accounts::insert(
+            &f.app.state.db,
+            &NewAccount::new(alice_member, "PEA", AccountType::Pea),
+            epoch(),
+        )
+        .await
+        .unwrap();
+        let r = post(&f.app, Some(&key), &payment(pea.id, "x")).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(rows(&f.app, bobs.id).await, 0);
+    }
+
+    #[tokio::test]
+    async fn the_hook_refuses_manual_loan_accounts() {
+        let f = fixture().await;
+        let key = f
+            .app
+            .create_access_key(f.user_id, &["transactions:write"])
+            .await;
+        let (_, alice_member) =
+            picsou::db::query_as::<(i64, i64)>("SELECT id, member_id FROM app_user WHERE id = $1")
+                .bind(f.user_id)
+                .fetch_one(&f.app.state.db)
+                .await
+                .unwrap();
+        let initial_balance = rust_decimal::Decimal::from(150_000);
+        let mut loan = NewAccount::new(alice_member, "Mortgage", AccountType::Loan);
+        loan.current_balance = initial_balance;
+        let loan = accounts::insert(&f.app.state.db, &loan, epoch())
+            .await
+            .unwrap();
+
+        let r = post(&f.app, Some(&key), &payment(loan.id, "loan-1")).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        let body: Value = r.json().await.unwrap();
+        assert_eq!(
+            body["detail"],
+            "Transactions can only be added to a manual cash account"
+        );
+        assert_eq!(rows(&f.app, loan.id).await, 0);
+        let reloaded = accounts::find_by_id(&f.app.state.db, loan.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(reloaded.current_balance, initial_balance);
+    }
+
+    #[tokio::test]
+    async fn the_hook_validates_its_body_and_follows_mcp_enabled() {
+        let f = fixture().await;
+        let key = f
+            .app
+            .create_access_key(f.user_id, &["transactions:write"])
+            .await;
+        let r = post(
+            &f.app,
+            Some(&key),
+            &json!({"accountId": f.account_id, "amount": -1, "description": "x"}),
+        )
+        .await;
+        assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let errors: Value = r.json().await.unwrap();
+        assert!(errors["errors"].get("idempotencyKey").is_some(), "{errors}");
+        for bad in [
+            json!({"amount": 0}),
+            json!({"amount": 1_000_000_000_000i64}),
+            json!({"currency": " AE"}),
+        ] {
+            let mut body = payment(f.account_id, "bad");
+            body.as_object_mut()
+                .unwrap()
+                .extend(bad.as_object().unwrap().clone());
+            let r = post(&f.app, Some(&key), &body).await;
+            assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        }
+        assert_eq!(rows(&f.app, f.account_id).await, 0);
+
+        let disabled = TestApp::builder()
+            .with_admin()
+            .env("MCP_ENABLED", "false")
+            .spawn()
+            .await;
+        let (uid, _) = disabled.create_member("carol", "password-1234").await;
+        let key = disabled
+            .create_access_key(uid, &["transactions:write"])
+            .await;
+        assert_eq!(
+            post(&disabled, Some(&key), &payment(1, "x")).await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
+    async fn a_foreign_payment_reads_its_rate_before_the_writer_opens() {
+        use crate::writer_free::{Slow, stays_writable_while};
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let yahoo = MockServer::start().await;
+        let (slow, asked) = Slow::answering(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 0.25},
+                "timestamp": [1768471200],
+                "indicators": {"quote": [{"close": [0.25]}]}
+            }], "error": null}
+        })));
+        Mock::given(method("GET"))
+            .and(path("/v8/finance/chart/AEDEUR=X"))
+            .respond_with(slow)
+            .mount(&yahoo)
+            .await;
+        let app = TestApp::builder()
+            .with_admin()
+            .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+            .spawn()
+            .await;
+        let (user_id, member) = app.create_member("alice", "password-1234").await;
+        let account = accounts::insert(
+            &app.state.db,
+            &NewAccount::new(member, "Courant", AccountType::Checking),
+            epoch(),
+        )
+        .await
+        .unwrap();
+        let key = app
+            .create_access_key(user_id, &["transactions:write"])
+            .await;
+        let mut body = payment(account.id, "aed-1");
+        body["currency"] = json!("AED");
+
+        let r = stays_writable_while(&app.state.db, &asked, post(&app, Some(&key), &body)).await;
+        assert_eq!(r.status(), StatusCode::CREATED);
+        let body: Value = r.json().await.unwrap();
+        assert_eq!(body["transaction"]["nativeCurrency"], "AED");
+        assert_eq!(rows(&app, account.id).await, 1);
+    }
+}
+
+#[tokio::test]
+async fn broker_sync_reports_an_unreadable_bricks_session_as_needing_reauth() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    let (uid, mid) = app.create_member("bricks-bob", "pass12345678").await;
+    // What a sync leaves when the sidecar answers INVALID_SESSION_STATE: the row deactivated.
+    picsou::db::query(
+        "INSERT INTO sidecar_session (bank, member_id, session_state, last_validated_at, is_active, sync_status, last_sync_error) \
+         VALUES ('BRICKS', $1, 'unreadable', now(), false, 'FAILED', 'INVALID_SESSION_STATE')",
+    )
+    .bind(mid)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let key = app
+        .create_access_key(uid, &["sync:read", "sync:trigger"])
+        .await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+
+    let triggered = mcp.call_tool_ok(2, "trigger_broker_sync", json!({})).await;
+    assert!(
+        triggered
+            .lines()
+            .any(|line| line.starts_with("bricks: NEEDS_REAUTH")),
+        "{triggered}"
+    );
+    let status = mcp.call_tool_ok(3, "get_sync_status", json!({})).await;
+    let line = status
+        .lines()
+        .find(|line| line.starts_with("bricks:"))
+        .unwrap_or_else(|| panic!("missing bricks line in:\n{status}"));
+    assert!(line.contains("NEEDS_REAUTH"), "{line}");
 }

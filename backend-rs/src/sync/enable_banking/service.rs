@@ -5,24 +5,31 @@ use crate::db::DbHandle;
 use serde::Serialize;
 
 use super::balances::AccountData;
-use super::connector::{self, FetchedBalances, InstitutionData};
+use super::connector::{self, FetchedBalances, InstitutionData, InstitutionQuery};
+use super::entries;
 use super::error::{self, EbError};
 use super::requisitions::{self, NewRequisition, Requisition, RequisitionStatus};
+use super::statements;
 use super::wire::fingerprint;
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::bank_import::{self, DEFAULT_INITIAL_HISTORY_DAYS, TransactionData};
+use crate::ledger::categorize::{self, CategorizationContext};
 use crate::ledger::members;
-use crate::ledger::model::{Account, AccountType};
+use crate::ledger::model::{Account, AccountType, CardNature};
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
+use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
-use chrono::NaiveDate;
+use chrono::{Days, NaiveDate};
 use rust_decimal::Decimal;
 
 pub const SOURCE: &str = "enable-banking";
 pub const RETRY_SOURCE: &str = "enable-banking-retry";
+
+/// How long a FAILED requisition rests before the automatic retry calls the bank again.
+pub const RETRY_COOLDOWN: chrono::TimeDelta = chrono::TimeDelta::minutes(30);
 const ACCOUNT_COLOR: &str = "#6366f1";
 
 /// SyncService.InitiateResponse.
@@ -45,18 +52,41 @@ pub async fn initiate_connection(
     institution_name: &str,
     member_id: i64,
 ) -> Result<InitiateResponse, EbError> {
+    connector::with_member_scope(
+        member_id,
+        initiate_connection_inner(state, institution_id, institution_name, member_id),
+    )
+    .await
+}
+
+async fn initiate_connection_inner(
+    state: &AppState,
+    institution_id: &str,
+    institution_name: &str,
+    member_id: i64,
+) -> Result<InitiateResponse, EbError> {
     members::find_by_id(&state.db, member_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Family member not found".to_owned()))?;
     let nonce = new_state();
-    let result = connector::initiate(state, institution_id, &nonce).await?;
-    let logo_url = logo_url_or_null(
+    // The catalog entry gives the logo and how long a consent this bank grants.
+    let entry = catalog_entry_or_null(
         state,
         connector::country_of(institution_id).as_deref(),
         Some(institution_id),
         Some(institution_name),
     )
     .await;
+    let result = connector::initiate(
+        state,
+        institution_id,
+        &nonce,
+        entry
+            .as_ref()
+            .and_then(|e| exact_max_consent(e, institution_id)),
+    )
+    .await?;
+    let logo_url = entry.and_then(|e| e.logo_url);
     let requisition_id = result.requisition_id.clone().ok_or_else(|| {
         EbError::Other(AppError::internal(
             "Enable Banking /auth returned no authorization id",
@@ -82,15 +112,25 @@ pub async fn initiate_connection(
     })
 }
 
-/// Step 2: exchange the OAuth code, fetch the balances and upsert the accounts. The member is
-/// the one the state nonce was issued for, not the caller's (admin impersonation).
+/// Step 2: exchange the OAuth code, fetch the balances and upsert the accounts. The requisition
+/// resolved from `oauth_state` must belong to the caller (or to a managed, non-independent profile
+/// when the caller is an admin), preventing cross-member OAuth callback hijacking.
 pub async fn complete_connection(
     state: &AppState,
     code: &str,
     oauth_state: Option<&str>,
-    member_id: i64,
+    auth: &crate::auth::Auth,
 ) -> Result<Vec<serde_json::Value>, EbError> {
-    let requisition = resolve_callback(state, oauth_state, member_id).await?;
+    let requisition = resolve_callback(state, oauth_state, auth).await?;
+    let target = requisition.member_id;
+    connector::with_member_scope(target, complete_connection_inner(state, code, requisition)).await
+}
+
+async fn complete_connection_inner(
+    state: &AppState,
+    code: &str,
+    requisition: Requisition,
+) -> Result<Vec<serde_json::Value>, EbError> {
     let target = requisition.member_id;
     let session_id = match connector::exchange_code(state, code).await {
         Ok(session_id) => session_id,
@@ -179,7 +219,7 @@ async fn link_session(
     };
     let asked = ask_first(state, &data, requisition.member_id, session_id).await?;
     let mut tx = state.db.begin().await?;
-    let responses = upsert_all(state, &mut tx.as_handle(), &data, &requisition, &asked).await?;
+    let responses = upsert_all(state, &mut tx.as_handle(), &data, &requisition, asked).await?;
     let now = state.clock.now();
     requisition.requisition_id = session_id.to_owned();
     requisition.oauth_state = None;
@@ -189,6 +229,7 @@ async fn link_session(
     requisitions::save(&mut tx, &requisition, now).await?;
     tx.commit().await?;
     detect_recurring(state, requisition.member_id).await;
+    back_propagate_history(state, requisition.member_id).await;
     tracing::info!(
         "Completed Enable Banking sync for {}: {} accounts linked",
         requisition.institution_name.as_deref().unwrap_or("null"),
@@ -202,7 +243,7 @@ pub async fn search_institutions(
     query: &str,
     country: &str,
 ) -> Result<Vec<InstitutionData>, EbError> {
-    connector::search_institutions(state, Some(query), Some(country)).await
+    connector::search_institutions(state, InstitutionQuery::Search(query), Some(country)).await
 }
 
 pub async fn list_countries(state: &AppState) -> Result<Vec<String>, EbError> {
@@ -216,6 +257,14 @@ pub async fn all_requisitions(state: &AppState, member_id: i64) -> AppResult<Vec
 /// Refetches the accounts of a requisition with its stored session id. A SyncException marks it
 /// FAILED, and that status is kept.
 pub async fn retry_sync(
+    state: &AppState,
+    id: i64,
+    member_id: i64,
+) -> Result<Vec<serde_json::Value>, EbError> {
+    connector::with_member_scope(member_id, retry_sync_inner(state, id, member_id)).await
+}
+
+async fn retry_sync_inner(
     state: &AppState,
     id: i64,
     member_id: i64,
@@ -264,7 +313,7 @@ pub async fn retry_sync(
     };
     let asked = ask_first(state, &data, member_id, &req.requisition_id).await?;
     let mut tx = state.db.begin().await?;
-    let responses = upsert_all(state, &mut tx.as_handle(), &data, &req, &asked).await?;
+    let responses = upsert_all(state, &mut tx.as_handle(), &data, &req, asked).await?;
     let now = state.clock.now();
     req.status = RequisitionStatus::Linked;
     req.error_code = None;
@@ -272,6 +321,7 @@ pub async fn retry_sync(
     requisitions::save(&mut tx, &req, now).await?;
     tx.commit().await?;
     detect_recurring(state, member_id).await;
+    back_propagate_history(state, member_id).await;
     tracing::info!(
         "Retry sync OK for {}: {} accounts linked",
         req.institution_name.as_deref().unwrap_or("null"),
@@ -287,6 +337,14 @@ pub async fn reconnect(
     id: i64,
     member_id: i64,
 ) -> Result<InitiateResponse, EbError> {
+    connector::with_member_scope(member_id, reconnect_inner(state, id, member_id)).await
+}
+
+async fn reconnect_inner(
+    state: &AppState,
+    id: i64,
+    member_id: i64,
+) -> Result<InitiateResponse, EbError> {
     let mut req = requisitions::find_by_id_and_member(&state.db, id, member_id)
         .await?
         .ok_or_else(requisitions::not_found)?;
@@ -297,7 +355,16 @@ pub async fn reconnect(
         ));
     }
     let nonce = new_state();
-    let result = connector::initiate(state, &req.institution_id, &nonce).await?;
+    let max_consent_seconds = catalog_entry_or_null(
+        state,
+        connector::country_of(&req.institution_id).as_deref(),
+        Some(&req.institution_id),
+        req.institution_name.as_deref(),
+    )
+    .await
+    .and_then(|e| exact_max_consent(&e, &req.institution_id));
+    let result =
+        connector::initiate(state, &req.institution_id, &nonce, max_consent_seconds).await?;
     req.requisition_id = result.requisition_id.clone().ok_or_else(|| {
         EbError::Other(AppError::internal(
             "Enable Banking /auth returned no authorization id",
@@ -329,10 +396,14 @@ pub async fn delete_requisition(state: &AppState, id: i64, member_id: i64) -> Ap
 
 /// SyncService.retryFailedReporting: retries every retryable FAILED requisition of the member.
 pub async fn retry_failed_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    let failed = match requisitions::find_retryable_failed_by_member(&state.db, member_id).await {
-        Ok(failed) => failed,
-        Err(e) => return unexpected(RETRY_SOURCE, member_id, &e),
-    };
+    let failed_before = state.clock.now() - RETRY_COOLDOWN;
+    let failed =
+        match requisitions::find_retryable_failed_by_member(&state.db, member_id, failed_before)
+            .await
+        {
+            Ok(failed) => failed,
+            Err(e) => return unexpected(RETRY_SOURCE, member_id, &e),
+        };
     if failed.is_empty() {
         return result(
             RETRY_SOURCE,
@@ -405,6 +476,11 @@ pub async fn resync_all_reporting(state: &AppState, member_id: i64) -> SourceSyn
 }
 
 async fn resync_one(state: &AppState, req: &mut Requisition) -> Result<(), EbError> {
+    let member_id = req.member_id;
+    connector::with_member_scope(member_id, resync_one_inner(state, req)).await
+}
+
+async fn resync_one_inner(state: &AppState, req: &mut Requisition) -> Result<(), EbError> {
     ensure_logo_url(state, req).await;
     let data = match connector::fetch_balances(state, &req.requisition_id).await? {
         FetchedBalances::Accounts(data) if !data.is_empty() => data,
@@ -420,7 +496,7 @@ async fn resync_one(state: &AppState, req: &mut Requisition) -> Result<(), EbErr
     };
     let asked = ask_first(state, &data, req.member_id, &req.requisition_id).await?;
     let mut tx = state.db.begin().await?;
-    upsert_all(state, &mut tx.as_handle(), &data, req, &asked).await?;
+    upsert_all(state, &mut tx.as_handle(), &data, req, asked).await?;
     let now = state.clock.now();
     req.error_code = None;
     req.last_synced_at = Some(now);
@@ -451,15 +527,30 @@ fn unexpected(source: &str, member_id: i64, error: &sqlx::Error) -> SourceSyncRe
 
 /// The requisition an OAuth callback belongs to: by state nonce, else (a state never stored by a
 /// pre-nonce install, or none) the latest CREATED requisition of the member without a nonce.
+///
+/// A requisition resolved by `oauth_state` is accepted only if it belongs to `auth.member_id`
+/// or, when `auth.is_admin()`, to a managed (non-independent) profile.
 async fn resolve_callback(
     state: &AppState,
     oauth_state: Option<&str>,
-    member_id: i64,
+    auth: &crate::auth::Auth,
 ) -> Result<Requisition, EbError> {
+    let member_id = auth.member_id;
     match oauth_state.filter(|s| !crate::ledger::sync_values::java_is_blank(s)) {
         Some(nonce) => {
             if let Some(req) = requisitions::find_by_oauth_state(&state.db, nonce).await? {
-                return Ok(req);
+                if can_complete_requisition(state, auth, req.member_id).await? {
+                    return Ok(req);
+                }
+                tracing::warn!(
+                    "Rejected Enable Banking OAuth callback: caller member {} is not authorized for requisition #{} (owner member {})",
+                    auth.user.member_id,
+                    req.id,
+                    req.member_id
+                );
+                return Err(EbError::sync(
+                    "Unknown or expired bank connection. Please initiate a new connection.",
+                ));
             }
             tracing::warn!(
                 "OAuth callback state not found — trying legacy (pre-nonce) requisitions for member {member_id}"
@@ -476,6 +567,24 @@ async fn resolve_callback(
         .ok_or_else(|| {
             EbError::sync("Unknown or expired bank connection. Please initiate a new connection.")
         })
+}
+
+async fn can_complete_requisition(
+    state: &AppState,
+    auth: &crate::auth::Auth,
+    target_member_id: i64,
+) -> AppResult<bool> {
+    if target_member_id == auth.user.member_id || target_member_id == auth.member_id {
+        return Ok(true);
+    }
+    if !auth.is_admin() {
+        return Ok(false);
+    }
+    let independent = crate::auth::users::find_by_member_id(&state.db, target_member_id)
+        .await?
+        .as_ref()
+        .is_some_and(crate::auth::is_independent_user);
+    Ok(!independent)
 }
 
 /// A replayed callback refreshes the latest LINKED session of the same institution only.
@@ -509,13 +618,14 @@ async fn resync_latest(
     };
     let asked = ask_first(state, &data, member_id, &req.requisition_id).await?;
     let mut tx = state.db.begin().await?;
-    let responses = upsert_all(state, &mut tx.as_handle(), &data, &req, &asked).await?;
+    let responses = upsert_all(state, &mut tx.as_handle(), &data, &req, asked).await?;
     let now = state.clock.now();
     req.error_code = None;
     req.last_synced_at = Some(now);
     requisitions::save(&mut tx, &req, now).await?;
     tx.commit().await?;
     detect_recurring(state, member_id).await;
+    back_propagate_history(state, member_id).await;
     tracing::info!(
         "Refreshed {} accounts for {}",
         responses.len(),
@@ -544,6 +654,18 @@ fn mark_retryable_if_empty(req: &mut Requisition, data: &[AccountData], operatio
         req.id
     );
     true
+}
+
+/// A connection that imports accounts for the first time writes one point dated today; the
+/// imported window (≈90 days of booked rows) is walked back from it into the balance curves right
+/// away, exactly as the scheduled cycle sweep (`member_sync::after_import`) does. Called after
+/// every commit that can create accounts outside that cycle: the OAuth callback, its replay on an
+/// already-used code, and a manual retry. A failure is logged and never fails the connection.
+async fn back_propagate_history(state: &AppState, member_id: i64) {
+    if let Err(e) = crate::ledger::reconstruct::reconstruct_member_accounts(state, member_id).await
+    {
+        tracing::warn!("Enable Banking history reconstruction failed (member={member_id}): {e}");
+    }
 }
 
 async fn detect_recurring(state: &AppState, member_id: i64) {
@@ -593,9 +715,48 @@ pub async fn logo_url(
     institution_id: Option<&str>,
     institution_name: Option<&str>,
 ) -> Result<Option<String>, EbError> {
-    let matches = connector::search_institutions(state, institution_name, country).await?;
+    let matches =
+        connector::search_institutions(state, InstitutionQuery::Catalog(institution_name), country)
+            .await?;
     Ok(find_institution(&matches, institution_id, institution_name)
         .and_then(|i| i.logo_url.clone()))
+}
+
+/// The consent length of the entry only when it is this exact institution (name, country and PSU
+/// type): a looser match (same name, other PSU type) may grant longer than this one, and a bank
+/// that refuses the length refuses the connection. Anything else asks the default length.
+fn exact_max_consent(entry: &InstitutionData, institution_id: &str) -> Option<i64> {
+    (entry.id == institution_id)
+        .then_some(entry.max_consent_seconds)
+        .flatten()
+}
+
+/// The institution's catalog entry, matched as `logo_url` does; a catalog outage or an
+/// unconfigured install only means no entry (no logo, the default consent length).
+async fn catalog_entry_or_null(
+    state: &AppState,
+    country: Option<&str>,
+    institution_id: Option<&str>,
+    institution_name: Option<&str>,
+) -> Option<InstitutionData> {
+    match connector::search_institutions(
+        state,
+        InstitutionQuery::Catalog(institution_name),
+        country,
+    )
+    .await
+    {
+        Ok(matches) => find_institution(&matches, institution_id, institution_name).cloned(),
+        Err(e) => {
+            tracing::warn!(
+                "Could not read the catalog entry of institution {} ({}): {}",
+                institution_id.unwrap_or("null"),
+                institution_name.unwrap_or("null"),
+                e.message()
+            );
+            None
+        }
+    }
 }
 
 /// BankLogoResolver.logoUrlOrNull: a catalog outage or an unconfigured install only means no logo.
@@ -652,11 +813,20 @@ fn find_institution<'a>(
         })
 }
 
+/// Days of purchases a deferred-debit card's statement holds, and more.
+const STATEMENT_PERIOD_DAYS: u64 = 40;
+
+fn is_deferred_card(account: &Account) -> bool {
+    account.account_type == AccountType::CreditCard
+        && account.card_nature == Some(CardNature::DeferredDebit)
+}
+
 /// The transactions of one bank entry, asked of the bank before the write transaction opens.
-struct AskedTransactions {
+pub(super) struct AskedTransactions {
     /// The day they were asked from.
-    since: NaiveDate,
-    rows: Vec<TransactionData>,
+    pub(super) since: NaiveDate,
+    pub(super) rows: Vec<TransactionData>,
+    pub(super) statements: Vec<entries::Statement>,
 }
 
 /// Everything the write needs from outside, asked before its transaction opens: each entry's
@@ -675,7 +845,7 @@ async fn ask_first(
     let mut asked = Vec::with_capacity(data.len());
     for d in data {
         let since = match match_account(&mut conn, d, member_id).await? {
-            Stored::Deleted => {
+            Stored::Deleted | Stored::Manual => {
                 asked.push(None);
                 continue;
             }
@@ -683,13 +853,23 @@ async fn ask_first(
                 // The account is valued as stored: a balance the bank left out keeps its
                 // currency, and its ticker and holdings are the member's.
                 needs.merge(valuation::needs_of(&mut conn, &account).await?);
-                bank_import::window_start(
+                let since = bank_import::window_start(
                     &mut conn,
                     account.id,
                     today,
                     DEFAULT_INITIAL_HISTORY_DAYS,
                 )
-                .await?
+                .await?;
+                // A one-resource deferred card's latest row is a debit date, and its bank reads
+                // date_from as the purchase date (Boursorama): ask back to the purchases of the
+                // statement debited then, never before the first sync's reach.
+                let reach = bank_import::shared_history_start(today, DEFAULT_INITIAL_HISTORY_DAYS);
+                match since.checked_sub_days(Days::new(STATEMENT_PERIOD_DAYS)) {
+                    Some(back) if d.statement.is_none() && is_deferred_card(&account) => {
+                        back.max(reach).min(since)
+                    }
+                    _ => since,
+                }
             }
             Stored::None => bank_import::shared_history_start(today, DEFAULT_INITIAL_HISTORY_DAYS),
         };
@@ -711,7 +891,11 @@ async fn ask_transactions(
         return None;
     }
     match connector::fetch_transactions(state, &data.external_id, Some(since)).await {
-        Ok(rows) => Some(AskedTransactions { since, rows }),
+        Ok(fetched) => Some(AskedTransactions {
+            since,
+            rows: fetched.rows,
+            statements: fetched.statements,
+        }),
         Err(e) => {
             tracing::warn!(
                 "Could not fetch transactions for account externalId={} since {since}: {}",
@@ -728,13 +912,125 @@ async fn upsert_all(
     conn: &mut DbHandle<'_>,
     data: &[AccountData],
     req: &Requisition,
-    asked: &[Option<AskedTransactions>],
+    asked: Vec<Option<AskedTransactions>>,
 ) -> Result<Vec<serde_json::Value>, EbError> {
+    let now = state.clock.now();
+    let kb = state.ledger.knowledge_base_on(conn).await?;
+    let categories = categorize::load_context_on(conn, kb, req.member_id, now).await?;
+    // A card published statement by statement becomes one entry (statements.rs).
+    let folded = statements::fold(data, asked, state.clock.today());
+    let cards = statements::card_by_uid(&folded.cards);
     let mut responses = Vec::new();
-    for (d, transactions) in data.iter().zip(asked) {
-        if let Some(response) = upsert_account(state, conn, d, req, transactions.as_ref()).await? {
-            responses.push(response);
+    let mut saved = Vec::new();
+    // Enable Banking does not say which account a card draws on: any current account this sync
+    // wrote stands for it, by the rows stored so far. A deleted or hand-kept one is skipped, and a
+    // card still stored as Checking is no current account. One whose rows the bank refused this
+    // time still stands for it: the copies of the card's newest rows come with its next read.
+    let mut current_accounts = Vec::new();
+    // The cards written this run: a card skipped (deleted, or taken over by hand) imports no
+    // purchase, so its settlement must not be tagged either.
+    let mut written: Vec<&str> = Vec::new();
+    // Statements settled by the cards published as one resource this run wrote, and each such
+    // card: its index in `saved` and the range of its statements in `one_resource`.
+    let mut one_resource = Vec::new();
+    let mut one_resource_cards = Vec::new();
+    for (d, transactions) in folded.data.iter().zip(&folded.asked) {
+        if let Some(card) = cards.get(d.external_id.as_str()) {
+            let adopted =
+                statements::adopt(conn, card, req.member_id, now, state.clock.zone()).await?;
+            if adopted == statements::Adopted::Deleted {
+                tracing::info!(
+                    "Skipping resurrection of soft-deleted card externalId={} member={}",
+                    fingerprint(Some(&d.external_id)),
+                    req.member_id
+                );
+                continue;
+            }
+            if adopted == statements::Adopted::Manual {
+                tracing::info!(
+                    "Skipping card externalId={} member={}: taken over by hand",
+                    fingerprint(Some(&d.external_id)),
+                    req.member_id
+                );
+                continue;
+            }
         }
+        let Some((mut response, mut account)) =
+            upsert_account(state, conn, d, req, transactions.as_ref(), &categories).await?
+        else {
+            // Skipped (deleted or taken over by hand since `adopt` read it): nothing written.
+            continue;
+        };
+        if let Some(card) = cards.get(d.external_id.as_str()) {
+            if let Some(finished) = statements::finish(conn, card, req.member_id, now).await? {
+                // The response shows the statement just written, not the one stored before.
+                response = state
+                    .sync
+                    .enable_banking
+                    .accounts
+                    .to_response(state, conn, &finished)
+                    .await?;
+                account = finished;
+            }
+            written.push(d.external_id.as_str());
+        } else if is_deferred_card(&account)
+            // Rows without a currency take the account's: a card stored in another one imports
+            // none of them, so its statements are not what was imported.
+            && account.currency.eq_ignore_ascii_case("EUR")
+            && let Some(asked) = transactions
+        {
+            let card = statements::settled_of(&asked.statements, state.clock.today());
+            one_resource_cards.push((
+                saved.len(),
+                one_resource.len()..one_resource.len() + card.len(),
+            ));
+            one_resource.extend(card);
+        }
+        if d.account_type == AccountType::Checking && account.account_type == AccountType::Checking
+        {
+            current_accounts.push(account.id);
+        }
+        responses.push(response);
+        saved.push(account);
+    }
+    // Statement-by-statement cards first: they were matched alone before one-resource cards were.
+    let mut settled: Vec<_> = folded
+        .cards
+        .iter()
+        .filter(|card| written.contains(&card.latest_uid()))
+        .flat_map(|card| card.settled.iter().copied())
+        .collect();
+    let offset = settled.len();
+    settled.extend(one_resource);
+    let found =
+        statements::tag_settlements(conn, &settled, req.id, req.member_id, &categories).await?;
+    for (index, range) in one_resource_cards {
+        let debited: Vec<_> = range
+            .map(|i| i + offset)
+            .filter(|i| found[*i])
+            .map(|i| settled[i])
+            .collect();
+        let account = &mut saved[index];
+        if let Some((amount, date)) = statements::latest_due(account.payment_due_date, &debited)
+            && (account.payment_due_amount, account.payment_due_date) != (Some(amount), Some(date))
+        {
+            account.payment_due_amount = Some(amount);
+            account.payment_due_date = Some(date);
+            // The response keeps the balance as the bank sent it, not as the column rescaled it.
+            let balance = account.current_balance;
+            *account = accounts::update(&mut *conn, account, now).await?;
+            account.current_balance = balance;
+            responses[index] = state
+                .sync
+                .enable_banking
+                .accounts
+                .to_response(state, conn, account)
+                .await?;
+        }
+    }
+    for account in &saved {
+        // Also without new rows: rows stored before, or before the card was recognised, catch up.
+        transactions::leave_card_copies_out_of_budget(conn, account, &current_accounts).await?;
     }
     Ok(responses)
 }
@@ -745,6 +1041,9 @@ enum Stored {
     None,
     /// Soft-deleted here: a bank re-sending an id is no consent to resurrect it.
     Deleted,
+    /// Taken over by hand (issue #560): its balance follows the member's statements and rows,
+    /// so a sync neither overwrites it nor imports rows into it.
+    Manual,
 }
 
 /// Matches the external uid first, then (uid rotation) the IBAN and currency.
@@ -789,6 +1088,7 @@ async fn match_account(
         }
     }
     Ok(match existing {
+        Some(account) if account.is_manual => Stored::Manual,
         Some(account) => Stored::Account(Box::new(account)),
         None => Stored::None,
     })
@@ -801,7 +1101,8 @@ async fn upsert_account(
     data: &AccountData,
     req: &Requisition,
     transactions: Option<&AskedTransactions>,
-) -> Result<Option<serde_json::Value>, EbError> {
+    categories: &CategorizationContext,
+) -> Result<Option<(serde_json::Value, Account)>, EbError> {
     let member_id = req.member_id;
     let currency = data.currency.clone().unwrap_or_else(|| "EUR".to_owned());
     let is_card = data.account_type == AccountType::CreditCard;
@@ -816,6 +1117,7 @@ async fn upsert_account(
             );
             return Ok(None);
         }
+        Stored::Manual => return Ok(None),
         Stored::Account(account) => Some(*account),
         Stored::None => None,
     };
@@ -907,7 +1209,8 @@ async fn upsert_account(
     // Balances first, transactions after: the import is best-effort, so an ASPSP serving balances
     // but refusing /transactions still produces the sync the user asked for.
     if let Some(asked) = transactions {
-        bank_import::import_fetched(conn, &account, asked.since, &asked.rows, now).await?;
+        bank_import::import_fetched(conn, &account, asked.since, &asked.rows, now, categories)
+            .await?;
     }
     let response = state
         .sync
@@ -915,7 +1218,7 @@ async fn upsert_account(
         .accounts
         .to_response(state, conn, &account)
         .await?;
-    Ok(Some(response))
+    Ok(Some((response, account)))
 }
 
 /// Brings a savings account synced before the provider's savings type was read up to date, as

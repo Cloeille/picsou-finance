@@ -78,17 +78,16 @@ describe('admin timestamps', () => {
   })
 
   it('formats AI activity with the app locale and follows a mounted language switch', () => {
-    vi.spyOn(Date.prototype, 'toLocaleString').mockImplementation((locales) => (
-      `date:${localeName(locales)}`
-    ))
+    // The log writes its times through Intl for the app's language, not the page's `lang`:
+    // German separates the date with dots, Spanish with slashes.
     const view = render(<AiActivitySection />)
     fireEvent.click(screen.getByText('admin.aiActivity.view'))
 
-    expect(screen.getByText('date:de-DE')).toBeInTheDocument()
+    expect(screen.getByText(/26\.06\.2026/)).toBeInTheDocument()
 
     appLocale.language = 'es'
     view.rerender(<AiActivitySection />)
-    expect(screen.getByText('date:es-ES')).toBeInTheDocument()
+    expect(screen.getByText(/26\/06\/2026/)).toBeInTheDocument()
   })
 
   it('formats Enable Banking call times with the app locale and follows a mounted language switch', () => {
@@ -96,12 +95,12 @@ describe('admin timestamps', () => {
       `time:${localeName(locales)}`
     ))
     const view = render(<EnableBankingDebugSection />)
-    fireEvent.click(screen.getByText('Voir les appels'))
+    fireEvent.click(screen.getByText('admin.ebDebug.view'))
 
-    expect(screen.getByText('time:de-DE')).toBeInTheDocument()
+    expect(screen.getByText(/26\.06\.2026 time:de-DE/)).toBeInTheDocument()
 
     appLocale.language = 'es'
     view.rerender(<EnableBankingDebugSection />)
-    expect(screen.getByText('time:es-ES')).toBeInTheDocument()
+    expect(screen.getByText(/26\/06\/2026 time:es-ES/)).toBeInTheDocument()
   })
 })

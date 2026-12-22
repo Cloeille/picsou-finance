@@ -1,6 +1,6 @@
 # Feature: Loan accounts (LOAN type)
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-16
 
 ## Sign convention
 
@@ -59,8 +59,17 @@ remaining capital from the formula. As a result, the historical balance chart sh
   - `getLoanSummary(id, memberId)` — loads the Debt, validates type, delegates to amortization service
 - `backend-rs/src/accounts/service.rs` — `GET /accounts/{id}/loan-summary`
 - `backend-rs/migrations/V27__loan_extra_fields.sql` — adds `insurance_monthly`, `file_fees`
-- `frontend/src/components/loan/LoanDetailSection.tsx` — orchestrator
-  (monthly breakdown, progress, cost summary, amortization chart)
+- `frontend/src/pages/accounts/account-facts.ts` (`loanFacts`) — the loan page's summary: what is
+  still owed, in plain ink, then the monthly payment and the interest in it, the end date and the
+  payments left, the cost still to pay (interest and insurance not yet paid) and the capital
+  repaid. From the schedule's summary, so a co-owned loan reads the member's share and says so
+- `frontend/src/components/loan/LoanDetailSection.tsx` — under the summary, the schedule (the
+  capital left from the first installment to the last, `ValueChart` with a "Today" marker whose
+  label stays inside the card) and "The loan": amount borrowed, rate as the bank writes it, start,
+  term in years and months, interest, insurance and fees when there are any, their sum only when
+  it adds two, what has been paid, and the account the loan is tied to, named "Property financed"
+  or "Paid from" by its type. The old page showed the remaining capital twice, once large and
+  red, and nested three cards in a fourth
 - `frontend/src/components/shared/AccountForm.tsx` — extended form for LOAN
 - `frontend/src/pages/accounts/AccountDetailPage.tsx` — replaces holdings/transactions with the loan section
 
@@ -79,10 +88,10 @@ useLoanSummary(id)  ─▶  GET /api/accounts/{id}/loan-summary
                   LoanAmortizationService.compute(debt, today)
                               │
                               ▼
-              { summary, schedule[]: 60 monthly entries }
+              { summary, schedule[]: every installment }
                               │
                               ▼
-   LoanDetailSection ─▶ MonthlyBreakdown · Progress · Summary · AmortizationChart
+   AccountsSummaryCard (loanFacts) ─▶ LoanDetailSection ─▶ schedule curve · terms
 
 
 Daily 08:05 cron
@@ -123,6 +132,7 @@ BalanceSnapshot persisted  →  historical balance chart steps down monthly
   invalidates `['loan-summary', id]` so the loan detail cards refresh immediately.
 - **A computed monthly payment includes the insurance.** `monthlyPayment` is the whole installment; the schedule subtracts `insuranceMonthly` from it before amortising. A user-entered payment already includes the insurance, a computed annuity does not, so `LoanAmortizationService` adds it when it computes the payment itself. Before that, every installment under-amortised the capital by the insurance and the last installment absorbed the shortfall. `resolveMonthlyPayment` follows the same rule, so the dashboard's liabilities card and the XLSX export's monthly total show the same installment as the loan page.
 - **A `Debt` without a start and an end date has no schedule.** `computeRemainingBalance` then answers the borrowed amount, not what is owed, so `AccountService.valuation` and `RealEstateSummaryService` check `LoanAmortizationService.hasSchedule` first and fall back to the balance stored on the loan account.
+- **Multi-currency loans compute in native currency and convert once to EUR.** `Debt` fields (`borrowedAmount`, `monthlyPayment`, `insuranceMonthly`, `fileFees`) and `account.current_balance` are stored in the loan account's currency (e.g., `USD`, `CHF`, `GBP`). `valuation::valuation` and `valuation::valuation_from_batch` compute any scheduled remaining capital in native currency first, then convert both `live_eur` and `invested_eur` via `PriceRead::to_eur` (so initial and daily balance snapshots persist EUR values). `PriceNeeds::account` / `PriceNeeds::of` include the loan account's currency so FX rates are prefetched before opening write transactions. On the dashboard, `monthlyPayment` and `totalMonthlyPayment` are converted to EUR before share weighting, while `percentPaid` is computed directly in native currency (`(borrowedAmount - remainingNative) / borrowedAmount`) so FX rates cannot skew repayment progress.
 - **Installment *i* falls *i* months after `startDate`, each clamped to its own month.** The due
   day is `startDate`'s, except when `startDate` is the last day of its month and `endDate` falls on
   a later day: `startDate` was then clamped (a loan due on the 31st whose first installment is
@@ -169,3 +179,9 @@ BalanceSnapshot persisted  →  historical balance chart steps down monthly
   (100% identity, 50%, fractional HALF_UP rounding, 0%)
 - `backend-rs/tests/integration/accounts/reads.rs` — `GET /api/accounts/{id}/loan-summary` error cases
   and ownership-share weighting (50/50 owner & co-owner reads, stranger 404, 100% restored, 0%-share owner)
+- `frontend/src/components/loan/LoanDetailSection.test.tsx` — the curve's points on their calendar
+  days west of Greenwich, today marked only inside the schedule, the terms without the summary's
+  figures, a rate to two decimals, a term in years and months, no cost in all for interest alone,
+  the linked account named by its type and left out once unlisted, nothing while loading or failing
+- `frontend/src/pages/accounts/account-facts.test.ts` (`loanFacts`) — the four facts uncoloured, the
+  insurance named in the payment, none for an interest-free loan, a co-owned loan's footnote

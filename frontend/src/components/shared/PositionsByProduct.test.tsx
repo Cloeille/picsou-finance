@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import type { ExchangePositionResponse } from '@/types/api'
 
 vi.mock('react-i18next', () => ({
@@ -75,7 +76,7 @@ describe('PositionsByProduct', () => {
   it('marks a price that is a recorded one rather than a live quote', () => {
     // The point of the marker: the figure is still shown. Blanking these lines is what made an
     // untouched account read as a large loss the morning the price API rate-limited us.
-    render(<PositionsByProduct positions={[{ ...POSITIONS[0], priceStale: true, priceAsOf: '2026-07-31' }]} />)
+    render(<TooltipProvider><PositionsByProduct positions={[{ ...POSITIONS[0], priceStale: true, priceAsOf: '2026-07-31' }]} /></TooltipProvider>)
 
     expect(screen.getByLabelText(/accounts\.priceAsOf/)).toBeInTheDocument()
     expect(sectionFor('SPOT').getByText('+25.0%')).toBeInTheDocument()
@@ -87,7 +88,7 @@ describe('PositionsByProduct', () => {
     // user is being asked to judge as stale, dated wrong.
     vi.stubEnv('TZ', 'America/New_York')
     try {
-      render(<PositionsByProduct positions={[{ ...POSITIONS[0], priceStale: true, priceAsOf: '2026-07-31' }]} />)
+      render(<TooltipProvider><PositionsByProduct positions={[{ ...POSITIONS[0], priceStale: true, priceAsOf: '2026-07-31' }]} /></TooltipProvider>)
 
       // Matched on the day alone, whichever component the active date format puts first.
       const label = screen.getByLabelText(/accounts\.priceAsOf/).getAttribute('aria-label') ?? ''

@@ -1,6 +1,6 @@
 # Feature: Portfolio diversification (sector + geography)
 
-> Last updated: 2026-11-27
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -105,6 +105,31 @@ For an ETF whose profile carries positive slices on an axis (`SECTOR` or `COUNTR
   from the share's ISIN prefix (validated with `openfigi::is_isin`, skipping Boursorama lookup when
   an ISIN is already known even if supranational such as `XS…`, and otherwise reading Boursorama's
   quote page `fv_code_isin` after verifying `fv_symb_societe`).
+- **A share held under its ISIN** (the ticker is the ISIN: OpenFIGI found nothing that quotes it,
+  or a plan connector keyed the position on its ISIN) has no symbol the chart endpoint knows, so
+  `instrument_type` cannot say what it is, and no fund publishes a composition for it. Once the
+  composition providers have answered nothing, `get_insight` reads its type from what Yahoo's
+  search indexes under that ISIN (`isin_listing`, the quotes' `quoteType`), and its sector from
+  the same answer: an ISIN names one security, so no symbol has to match and the first listing
+  that carries a sector gives it. The insight carries that sector to `refresh_one`
+  (`listing_sector`, not serialised), so it is not asked for a second time: a second search
+  could fail and leave the share `OK` without the sector that had just been read. The country is
+  the ISIN prefix. Three guards keep a fund from getting a share's profile, since Yahoo files an
+  exchange-traded commodity or note as `EQUITY` on some exchanges. The composition is asked
+  first, so a fund held under its ISIN keeps its look-through whatever its listings are called. A
+  fund on **any** listing is a fund (`EQUITY` on one exchange, `MUTUALFUND` or `ETF` on another):
+  without a composition such a line is recorded as an `ETF` with no data. And `EQUITY` alone is
+  believed only when a listing carries a sector, as a share's does and a commodity's does not:
+  otherwise the type stays `UNKNOWN`. Either way the line stays in the list to classify, where a
+  share's profile would have filed all of it under the country of its ISIN. An unlisted fund
+  (an OPCVM Yahoo files as `MUTUALFUND`) therefore shows the `ETF` badge with no data. The same
+  lookup serves a line that knows its ISIN but whose ticker Yahoo does not chart: its type is read
+  from the ISIN, with its sector. A share typed by its ticker's chart that knows its ISIN is
+  another case: `refresh_one` asks `equity_sector` with the ISIN once the ticker gave no sector.
+  Only an ISIN whose check digit holds is searched. Profiles that know their ISIN and
+  were left `NO_DATA` with type `UNKNOWN` before this are made due once at startup by
+  `schedule_isin_share_profile_recheck` (`app_setting` key
+  `security_profile.isin_share_fix_v1_done`); without it they would wait out the 30-day refresh.
 - **Existing profiles** written before these fixes are queued once at startup by
   `schedule_security_profile_recheck` (atomically claiming `app_setting` key
   `security_profile.composition_fix_v1_done` inside a transaction): it staggers `refreshed_at` in
@@ -129,8 +154,8 @@ member-owned `accountId` — omitted when the member only co-owns the holding so
 `NO_PROFILE`, `LOOKUP_FAILED`, `NO_DATA`, or `INCOMPLETE_COMPOSITION` when published slices fall
 below the 50 % floor). The headline `coveragePercent` and `unclassifiedValueEur` come from the
 leading axis (higher rounded `classifiedValueEur`, breaking ties by lower `unclassifiedValueEur`,
-defaulting to sectors), matching the frontend's default dialog tab. In the UI, the overall `"X €
-unclassified"` badge and each dimension's badge render only when their amount is > 0 and open
+defaulting to sectors), matching the frontend's default dialog tab. In the UI, each dimension's
+`"X € unclassified"` badge renders only when its amount is > 0 and opens
 `UnclassifiedBreakdownDialog`, where `NO_PROFILE`, `LOOKUP_FAILED`, and `NO_DATA` rows with an
 owned `accountId` offer `"Classify"` (wired to `HoldingClassificationModal`) while
 `INCOMPLETE_COMPOSITION` rows explain that the published composition is partial rather than
@@ -149,16 +174,48 @@ reports the true number.
 Names and accounts live in a top-level `securities` dictionary rather than being repeated: one ETF
 lands in a dozen slices across two axes.
 
+### How the tab says it
+
+The tab opens on **one sentence**: the largest named slice of the axis with the lower score
+(« Votre plus forte dépendance : États-Unis, 60 % de vos actions et ETF »), or, once both axes
+score 75 or more, that the holdings are well spread. A share is something a member can weigh;
+"71 out of 100" is not. Under it, one row gives the coverage (« Couverture 93 % »), the sentence
+saying what it covers behind its info icon, then the **lines to classify**, before any chart,
+since they are what the member can act on. Each is a row that opens Classify when pressed, with
+its amount in a column of its own and a chevron; a line whose fund published only part of its
+composition says so instead, at body size, and has no chevron.
+
+Each axis then gives its score as « 78 sur 100 », with what the effective count means behind an
+info icon beside it (« Comme 4,7 secteurs de même poids ; la note est pleine à partir de 6 »), not
+"4.7 effective positions / 6 targeted". The unclassified lines open in a side panel (a sheet on a phone) with one tab per axis.
+
 ### Ways to draw it
 
-Bars, donut or treemap, chosen in the card header and remembered in `localStorage`. All three
-share **one** selection model, so a slice opened from the treemap shows the same panel the legend
-opens. The selected slice keeps its colour and the others dim — highlighting the selection instead
-would break the tie between chart, legend and panel that makes the three read as one chart.
+A list, a donut or a treemap, chosen in the card header and remembered in `localStorage`. The
+**list** is the default: one row per slice, its share over a bar, which reads before it is
+decoded; each row opens the holdings behind it beneath itself. The stored value stays `bar`, the
+key the stacked bar it replaced used, so an earlier choice still lands somewhere sensible.
 
-The treemap layout is `frontend/src/lib/treemap.ts`, shared with the account distribution chart
-rather than reimplemented. Recharts' own `Treemap` is unused: it cannot express the hover
-behaviour that chart had already worked out.
+All three share **one** selection model, so a slice opened from the treemap shows the same panel
+the legend opens. The selected slice keeps its colour and the others dim; highlighting the
+selection instead would break the tie between chart, legend and panel that makes the three read
+as one chart.
+
+Slices are drawn in the app's green, from the deepest on the largest slice to the palest
+(`--slice-1..10`, reversed on dark so the largest is the brightest); the remainder is grey. Ten
+hues made a portfolio read like a children's chart and fought the One Voice rule; the names
+carry identity, the ramp carries rank. The ramp is never cycled (`sliceColor()`): an eleventh
+slice takes the palest step rather than coming back to the deepest, which would read as the
+largest. Its steps jump between the fourth and the fifth so a label drawn on a treemap tile keeps
+4.5:1, white on the deep greens and Forest on the pale ones (`sliceInk()`). The holding panel's
+composition uses the same ramp.
+
+The treemap layout is `frontend/src/lib/treemap.ts`, a squarified layout (Bruls, Huizing and van
+Wijk) laid out for the box's measured shape, 220 px tall and as wide as the card. The layout it
+replaced split a square in alternate directions whatever the box, and a card 2.5 times wider than
+tall ended in 4 px slivers along its edges; tiles now stay within 4:1. A tile prints its name only
+whole, on two lines at most, and its share under it when there is room; the legend under the tiles
+names every one. Recharts' own `Treemap` is unused: it cannot express the shared selection.
 
 ### The scores
 
@@ -227,10 +284,14 @@ and "deliberately unclassified" cannot diverge.
 - `SecurityIdentityService.java` — ticker → ISIN, recorded at sync
 - `backend-rs/src/market/justetf.rs` — fees, policy, fallback breakdown
 - `ClassificationKeys.java` — the unlisted sector and region
-- `frontend/src/lib/treemap.ts` — the layout, shared with the account distribution chart
+- `frontend/src/lib/treemap.ts` — the squarified layout, for a box of any shape
 - `frontend/src/pages/analysis/BreakdownChart.tsx`, `SliceContributors.tsx`
 - `frontend/src/pages/analysis/DiversificationSection.tsx`, `UnclassifiedBreakdownDialog.tsx`, `unclassified.ts`, `frontend/src/lib/chart-palette.ts`
-- `frontend/src/pages/analysis/HoldingClassificationModal.tsx` — the editor, shared by both entry points
+- `frontend/src/pages/analysis/HoldingClassificationModal.tsx` — the editor, shared by the
+  analysis and the holding panel: an Astryx `Dialog` with three `Selector`s, whose "Let Picsou
+  decide" is a value of its own (`inherit`, sent as null) and whose unlisted sector and region sit
+  apart below a divider; what the sources found is written under its field, never pre-selected.
+  Being an Astryx layer, it opens over the holding panel, which stays open beneath.
 
 ### Flow
 
@@ -308,8 +369,15 @@ PUT /api/accounts/{id}/holdings/{ticker}/classification
   shares applied once, `N_eff` on concentrated vs even portfolios, `EXPOSURE` vs `MIXED`, a line
   the provider files as real estate left out, the member's tier beating the provider's
 - `tests/integration/accounts/analysis.rs` — a tracked account as one line spread by its profile,
-  merged with a held line, unclassified while unlinked, left out when overridden out of equity
-- `DiversificationSection.test.tsx`, `e2e/analysis.spec.ts`
+  merged with a held line, unclassified while unlinked, left out when overridden out of equity; a
+  share held under its ISIN classified from its Yahoo listing, without a chart call; a share
+  whose ticker Yahoo does not chart classified by its known ISIN
+- `tests/integration/market/runners.rs` — the one-shot recheck of the `NO_DATA` profiles that
+  know their ISIN, due at once and applied once
+- `DiversificationSection.test.tsx` — the sentence from the axis that leans hardest, the list as
+  the default view, the effective counts in words, the merged remainder's drill-down, the
+  unclassified panel's axes and its Classify rules
+- `e2e/analysis.spec.ts`
 
 ## Links
 

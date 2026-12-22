@@ -301,6 +301,41 @@ async fn balance(app: &TestApp, account_id: i64) -> Decimal {
 }
 
 #[tokio::test]
+async fn editing_an_imported_description_refreshes_the_list_label_and_brand_only() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let checking = account(&app, admin_member(&app).await, AccountType::Checking, true).await;
+    let content = "Date;Libellé;Débit;Crédit\n02/11/2024;CB CARREFOUR MARCH�;45,30;\n";
+    let import = statement_import(&client, checking.id, content, false).await;
+    assert_eq!(import.status, 201, "{}", import.text());
+    let path = format!("/api/accounts/{}/transactions", checking.id);
+    let list = client.get(&path).send().await.json();
+    let original = &list[0];
+    assert!(original["merchantBrandId"].is_number());
+    assert!(original["categoryId"].is_number());
+    let id = original["id"].as_i64().unwrap();
+    // Renaming to a local shop must also clear the old logo. A later rename may match again.
+    for (description, label, branded) in [
+        ("CB MARCHÉ BLEU", "Marché Bleu", false),
+        ("CB CARREFOUR MARCHÉ", "Carrefour Marché", true),
+    ] {
+        let response = client
+            .put(&format!("{path}/{id}"))
+            .json(&json!({"description":description, "date":"2024-11-02", "amount":-45.30}))
+            .send()
+            .await;
+        assert_eq!(response.status, 200, "{}", response.text());
+        let refreshed = client.get(&path).send().await.json();
+        for row in [&response.json(), &refreshed[0]] {
+            assert_eq!(row["description"], description);
+            assert_eq!(row["merchantLabel"], label);
+            assert_eq!(row["merchantBrandId"].is_number(), branded);
+            assert_eq!(row["categoryId"], original["categoryId"]);
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_statement_preview_on_a_checking_account_guesses_label_debit_and_credit() {
     let app = TestApp::with_admin().await;
     let client = app.login_admin().await;
@@ -437,6 +472,26 @@ async fn a_repeat_inside_one_statement_is_kept_and_a_second_import_of_it_is_not(
     assert_eq!(again.json()["imported"], 0);
     assert_eq!(again.json()["duplicates"], 2);
     assert_eq!(lines(&app, checking.id).await.len(), 2);
+}
+
+#[tokio::test]
+async fn repeated_purchases_cross_batch_and_snapshot_boundaries() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let checking = account(&app, admin_member(&app).await, AccountType::Checking, true).await;
+    let mut csv = "Date;Libellé;Montant\n".to_owned();
+    for day in 1..=105 {
+        let date = chrono::NaiveDate::from_yo_opt(2024, day)
+            .unwrap()
+            .format("%d/%m/%Y");
+        csv.push_str(&format!("{date};Cafe;-2,50\n{date};Cafe;-2,50\n"));
+    }
+    let first = statement_import(&client, checking.id, &csv, false).await;
+    let replay = statement_import(&client, checking.id, &csv, false).await;
+    assert_eq!(first.json()["imported"], 210);
+    assert_eq!(replay.json()["duplicates"], 210);
+    assert_eq!(lines(&app, checking.id).await.len(), 210);
+    assert_eq!(balance(&app, checking.id).await, Decimal::from(-525));
 }
 
 #[tokio::test]
@@ -730,4 +785,179 @@ fn csv_parser_never_panics_on_a_mangled_file() {
             let _ = csv::java_big_decimal(cell);
         }
     });
+}
+
+#[tokio::test]
+async fn the_database_stays_writable_while_a_statement_import_converts_its_currency() {
+    use crate::writer_free::{Slow, stays_writable_while};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let yahoo = MockServer::start().await;
+    let (slow, asked) = Slow::answering(ResponseTemplate::new(200).set_body_json(json!({
+        "chart": {"result": [{
+            "meta": {"currency": "EUR", "regularMarketPrice": 0.9},
+            "timestamp": [1768471200],
+            "indicators": {"quote": [{"close": [0.9]}]}
+        }], "error": null}
+    })));
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/USDEUR=X"))
+        .respond_with(slow)
+        .mount(&yahoo)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let client = app.login_admin().await;
+    let checking = account(&app, admin_member(&app).await, AccountType::Checking, true).await;
+    picsou::db::query("UPDATE account SET currency = 'USD' WHERE id = $1")
+        .bind(checking.id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let r = stays_writable_while(
+        &app.state.db,
+        &asked,
+        statement_import(&client, checking.id, STATEMENT, false),
+    )
+    .await;
+
+    assert_eq!(r.status, 201, "{}", r.text());
+    assert_eq!(lines(&app, checking.id).await.len(), 3);
+}
+
+#[tokio::test]
+async fn trade_import_rejects_fees_exceeding_amount_oversized_numbers_and_sanitizes_currency() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let cto = account(
+        &app,
+        admin_member(&app).await,
+        AccountType::CompteTitres,
+        true,
+    )
+    .await;
+
+    // Row 1: valid trade with an invalid/overlong currency cell -> falls back to account currency (EUR).
+    // Row 2: valid trade with case-sensitive pence currency "GBp" -> preserved verbatim (not uppercased to GBP).
+    // Row 3: BUY where fees (50) > amount (10) with feesIncludedInAmount=true -> row error (no negative unit price).
+    // Row 4: oversized quantity >= 10^12 -> row error (never aborts tx with HTTP 500).
+    let csv = concat!(
+        "Date;Sens;Ticker;Nom;Quantite;Montant;Frais;Devise\n",
+        "10/01/2026;ACHAT;CW8.PA;Amundi World;2;-205,00;5,00;NOT_A_VALID_CURRENCY_CODE\n",
+        "11/01/2026;ACHAT;VWRL.L;Vanguard FTSE;1;-100,00;0;GBp\n",
+        "12/01/2026;ACHAT;CW8.PA;Amundi World;1;-10,00;50,00;EUR\n",
+        "13/01/2026;ACHAT;CW8.PA;Amundi World;1000000000000;-100,00;0;EUR\n",
+    );
+    let prev = preview(&client, cto.id, csv).await;
+    assert_eq!(prev.status, 200, "{}", prev.text());
+    let prev_json = prev.json();
+
+    let payload = json!({
+        "fileToken": prev_json["fileToken"],
+        "mapping": {"date": 0, "side": 1, "tickerOrIsin": 2, "name": 3, "quantity": 4, "amount": 5, "fees": 6, "currency": 7},
+        "dialect": prev_json["dialect"],
+        "hasHeaderRow": true,
+        "feesIncludedInAmount": true,
+        "sideValueMap": {"ACHAT": "BUY", "VENTE": "SELL"},
+    });
+    let res = client
+        .post(&format!("/api/accounts/{}/transactions/import", cto.id))
+        .json(&payload)
+        .send()
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text());
+    let body = res.json();
+    assert_eq!(body["imported"], 2);
+    assert_eq!(body["skipped"], 2);
+    let errors: Vec<&str> = body["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["message"].as_str().unwrap())
+        .collect();
+    assert!(
+        errors
+            .iter()
+            .any(|r| r.contains("Fees exceed transaction amount")),
+        "expected fees-exceed-amount row error, got {errors:?}"
+    );
+    assert!(
+        errors.iter().any(|r| r.contains("Amount out of range")),
+        "expected out-of-range row error, got {errors:?}"
+    );
+
+    let saved: Vec<(String, Decimal, String)> = picsou::db::query_as(
+        "SELECT tx_type, price_per_unit, native_currency FROM \"transaction\" WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(cto.id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(saved.len(), 2);
+    assert_eq!(saved[0].0, "BUY");
+    assert_eq!(saved[0].1, "100".parse::<Decimal>().unwrap());
+    assert_eq!(saved[0].2, "EUR");
+    assert_eq!(saved[1].2, "GBp");
+}
+
+#[tokio::test]
+async fn trade_import_preserves_derived_amount_and_rejects_price_underflow() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let cto = account(
+        &app,
+        admin_member(&app).await,
+        AccountType::CompteTitres,
+        true,
+    )
+    .await;
+
+    // Row 1: quantity rounds to 0.00000001 before deriving price from amount -0.014 -> saved amount stays -0.014.
+    // Row 2: positive unit price 0.000000001 rounds to 0 at NUMERIC(20, 8) -> rejected instead of saving 0 cost.
+    // Row 3: derived unit price (400 / 100000000000 = 0.000000004) rounds to 0 -> rejected instead of saving 0 cost.
+    let csv = concat!(
+        "date,side,ticker,qty,price,fees,amount\n",
+        "2026-01-10,buy,CW8.PA,0.000000014,,0,-0.014\n",
+        "2026-01-11,buy,CW8.PA,100000000000,0.000000001,0,\n",
+        "2026-01-12,buy,CW8.PA,100000000000,,0,-400\n",
+    );
+    let prev = preview(&client, cto.id, csv).await;
+    assert_eq!(prev.status, 200, "{}", prev.text());
+    let prev_json = prev.json();
+
+    let payload = json!({
+        "fileToken": prev_json["fileToken"],
+        "mapping": {"date": 0, "side": 1, "tickerOrIsin": 2, "quantity": 3, "unitPrice": 4, "fees": 5, "amount": 6},
+        "dialect": {"delimiter": ",", "decimal": "DOT", "dateFormat": "yyyy-MM-dd"},
+        "hasHeaderRow": true,
+        "feesIncludedInAmount": true,
+    });
+    let res = client
+        .post(&format!("/api/accounts/{}/transactions/import", cto.id))
+        .json(&payload)
+        .send()
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text());
+    let body = res.json();
+    assert_eq!(body["imported"], 1);
+    assert_eq!(body["skipped"], 2);
+    assert_eq!(body["errors"][0]["message"], "Amount out of range");
+    assert_eq!(body["errors"][1]["message"], "Amount out of range");
+
+    let saved: Vec<(Decimal, Decimal, Decimal)> = picsou::db::query_as(
+        "SELECT quantity, price_per_unit, amount FROM \"transaction\" WHERE account_id = $1",
+    )
+    .bind(cto.id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].0, "0.00000001".parse::<Decimal>().unwrap());
+    assert_eq!(saved[0].1, "1400000".parse::<Decimal>().unwrap());
+    assert_eq!(saved[0].2, "-0.014".parse::<Decimal>().unwrap());
 }

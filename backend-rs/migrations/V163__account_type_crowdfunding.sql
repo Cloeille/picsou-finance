@@ -1,0 +1,11 @@
+-- Crowdfunding contracts (real-estate bonds on Bricks.co, business crowdlending) get their own
+-- account type (issue #902). They are not SCPI shares nor property: the member holds a bond on
+-- a project, so the risk is the project's, and the wealth pyramid counts them as an alternative
+-- asset, next to peer loans and private equity. Like SCPI, the account is a valued balance,
+-- typed by hand until a connector fills it.
+--
+-- Kept alone in its own migration on purpose, like V82 and V123: PostgreSQL refuses to use a
+-- new enum value in the transaction that added it, so nothing here may reference the label.
+-- Appended just before 'OTHER', which keeps that catch-all last (SQLite counterpart:
+-- backend-rs/src/db/sqlite/migrations/V10__account_type_crowdfunding.sql).
+ALTER TYPE account_type ADD VALUE 'CROWDFUNDING' BEFORE 'OTHER';

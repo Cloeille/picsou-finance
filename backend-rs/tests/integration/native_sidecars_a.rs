@@ -13,7 +13,7 @@ use picsou::ledger::sidecar::SidecarBank;
 use picsou::native_sidecars::NativeSidecar;
 use picsou::native_sidecars::cic::{self, NativeCic};
 use picsou::native_sidecars::cmes::{self, NativeCmes};
-use picsou::native_sidecars::degiro::{self, NativeDegiro, RawPosition};
+use picsou::native_sidecars::degiro::{self, CashBalanceOutput, NativeDegiro, RawPosition};
 use picsou::native_sidecars::euro_info;
 use picsou::native_sidecars::sofidy::{self, NativeSofidy};
 use picsou::testing::{ADMIN_USERNAME, Client, TestApp};
@@ -21,6 +21,8 @@ use rust_decimal::Decimal;
 use serde_json::{Map, Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+mod euro_info_login;
 
 fn d(s: &str) -> Decimal {
     s.parse().expect("valid decimal literal")
@@ -336,6 +338,7 @@ async fn degiro_end_to_end_native_through_test_app() {
                     "isin": "IE00B4L5Y983",
                     "symbol": "IWDA",
                     "name": "iShares Core MSCI World",
+                    "currency": "EUR",
                     "closePrice": n("45.00")
                 }
             }
@@ -385,6 +388,247 @@ async fn degiro_end_to_end_native_through_test_app() {
     .await
     .unwrap();
     assert_eq!((qty, buy_in, price), (d("10"), d("35.00"), d("45.00")));
+}
+
+#[test]
+fn degiro_portfolio_parser_preserves_currency_and_foreign_cash_pockets() {
+    let ccy = |raw| degiro::sanitize_product_info(&json!({"currency": raw})).currency;
+    assert_eq!(ccy("GBp").as_deref(), Some("GBp"));
+    assert_eq!(ccy("gbx").as_deref(), Some("GBX"));
+    assert_eq!(ccy(" usd ").as_deref(), Some("USD"));
+    assert_eq!(ccy("NULL"), None);
+    assert_eq!(
+        ccy("FLATEX_EUR"),
+        None,
+        "an internal pocket name is not a currency"
+    );
+
+    let cash_row = |code, val| json!({"value": [{"name": "currencyCode", "value": code}, {"name": "value", "value": n(val)}]});
+    let cash_rows = [
+        cash_row("EUR", "100.00"),
+        cash_row("EUR", "25.50"),
+        cash_row("USD", "200.00"),
+        cash_row("CHF", "-20.00"),
+        cash_row("JPY", "0"),
+        cash_row("NULL", "50.00"),
+        cash_row("FLATEX_EUR", "75.00"),
+    ];
+    let cb = |c: &str, a: &str| CashBalanceOutput {
+        currency: c.into(),
+        amount: d(a),
+    };
+    assert_eq!(
+        degiro::parse_cash_balances(&cash_rows),
+        vec![
+            cb("CHF", "-20.00"),
+            cb("EUR", "125.50"),
+            cb("USD", "200.00")
+        ]
+    );
+    assert_eq!(degiro::parse_cash_eur(&cash_rows), d("125.50"));
+}
+
+#[tokio::test]
+async fn degiro_end_to_end_native_converts_usd_gbp_pence_and_chf_to_eur() {
+    let bank = MockServer::start().await;
+    let yahoo = MockServer::start().await;
+    let sid = "FXTEST.prod_1";
+
+    for (pair, rate, times) in [
+        ("USDEUR=X", "0.90", 1),
+        ("GBPEUR=X", "1.15", 1),
+        ("CHFEUR=X", "1.05", 1),
+        ("JPYEUR=X", "0.006", 0),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/v8/finance/chart/{pair}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chart": {"result": [{"meta": {"currency": "EUR", "regularMarketPrice": n(rate)}, "timestamp": [1768471200], "indicators": {"quote": [{"close": [n(rate)]}]}}], "error": null}
+            })))
+            .expect(times)
+            .mount(&yahoo)
+            .await;
+    }
+
+    Mock::given(method("POST"))
+        .and(path("/login/secure/login"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Set-Cookie", format!("JSESSIONID={sid}; Path=/"))
+                .set_body_json(json!({"status": 0, "statusText": "success"})),
+        )
+        .mount(&bank)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/pa/secure/client"))
+        .and(query_param("sessionId", sid))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"data": {"intAccount": 445566}})),
+        )
+        .mount(&bank)
+        .await;
+    let cash_row = |code, val| json!({"value": [{"name": "currencyCode", "value": code}, {"name": "value", "value": n(val)}]});
+    let pos_row = |id, size, price, bep| json!({"id": id, "value": [{"name": "size", "value": n(size)}, {"name": "price", "value": n(price)}, {"name": "breakEvenPrice", "value": n(bep)}]});
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/trading/secure/v5/update/445566;jsessionid={sid}"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "cashFunds": {"value": [
+                cash_row("EUR", "100.00"), cash_row("USD", "200.00"),
+                cash_row("GBP", "40.00"), cash_row("CHF", "-50.00"), cash_row("JPY", "0")
+            ]},
+            "portfolio": {"value": [
+                pos_row("FLATEX_EUR", "100.00", "1", "1"),
+                pos_row("FLATEX_USD", "200.00", "1", "1"),
+                pos_row("1001", "4", "195", "100.00"),
+                pos_row("1005", "6", "195", "200.00"),
+                pos_row("1002", "50", "1180", "1000"),
+                pos_row("1003", "20", "590", "500"),
+                pos_row("1004", "4", "88", "80.00"),
+                pos_row("1006", "0", "10", "10")
+            ]}
+        })))
+        .mount(&bank)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/product_search/secure/v5/products/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": {
+                "1001": {"symbol": "ACME", "name": "Acme Corp", "currency": "USD", "closePrice": n("200.00")},
+                "1005": {"symbol": "ACME", "name": "Acme Corp", "currency": "USD", "closePrice": n("200.00")},
+                "1002": {"symbol": "LOND", "name": "London Plc", "currency": "GBp", "closePrice": n("1200")},
+                "1003": {"symbol": "PENC", "name": "Pence Plc", "currency": "GBX", "closePrice": n("600")},
+                "1004": {"symbol": "HELV", "name": "Helvetia AG", "currency": "CHF", "closePrice": n("90.00")}
+            }
+        })))
+        .mount(&bank)
+        .await;
+
+    let app = TestApp::builder()
+        .with_admin()
+        .env("DEGIRO_AUTH_URL", "native://degiro-auth")
+        .env("DEGIRO_BASE_URL", bank.uri())
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let (client, _) = admin_client(&app).await;
+    let init = client
+        .post("/api/degiro/auth/initiate")
+        .json(&json!({"username": "demo", "password": "secret"}))
+        .send()
+        .await;
+    assert_eq!(init.status, 200, "{}", init.text());
+
+    // Cash = 100 + 200*0.90 + 40*1.15 - 50*1.05 = 273.50; positions = 3006.00; total = 3279.50.
+    let (balance, cash): (Decimal, Decimal) = picsou::db::query_as(
+        "SELECT current_balance, cash_balance FROM account WHERE external_account_id = 'degiro-portfolio'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!((balance, cash), (d("3279.50"), d("273.50")));
+
+    let rows: Vec<(String, Decimal, Decimal, Decimal, Option<String>)> = picsou::db::query_as(
+        "SELECT ticker, quantity, average_buy_in, current_price, quote_currency \
+         FROM account_holding ORDER BY ticker",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    let line = |t: &str, q: &str, b: &str, p: &str| {
+        (t.to_owned(), d(q), d(b), d(p), Some("EUR".to_owned()))
+    };
+    assert_eq!(
+        rows,
+        vec![
+            line("ACME", "10", "144.00", "180.00"),
+            line("HELV", "4", "84.00", "94.50"),
+            line("LOND", "50", "11.50", "13.80"),
+            line("PENC", "20", "5.75", "6.90"),
+        ]
+    );
+    let (snap_balance, snap_invested): (Decimal, Decimal) = picsou::db::query_as(
+        "SELECT balance, invested_amount FROM balance_snapshot ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    // The snapshot keeps the converted total. Each position carries its DEGIRO EUR value as
+    // provider_value_eur, so valuation includes all four converted cost bases alongside cash:
+    // 273.50 + 10*144 + 4*84 + 50*11.50 + 20*5.75 = 2739.50.
+    assert_eq!((snap_balance, snap_invested), (d("3279.50"), d("2739.50")));
+}
+
+#[tokio::test]
+async fn degiro_native_refuses_a_portfolio_whose_position_currency_is_unknown() {
+    let bank = MockServer::start().await;
+    let sid = "NOCCY.prod_1";
+    Mock::given(method("POST"))
+        .and(path("/login/secure/login"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Set-Cookie", format!("JSESSIONID={sid}; Path=/"))
+                .set_body_json(json!({"status": 0, "statusText": "success"})),
+        )
+        .mount(&bank)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/pa/secure/client"))
+        .and(query_param("sessionId", sid))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"data": {"intAccount": 445566}})),
+        )
+        .mount(&bank)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/trading/secure/v5/update/445566;jsessionid={sid}"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "cashFunds": {"value": []},
+            "portfolio": {"value": [
+                {"id": "1001", "value": [{"name": "size", "value": n("5")}, {"name": "price", "value": n("120")}, {"name": "breakEvenPrice", "value": n("100")}]}
+            ]}
+        })))
+        .mount(&bank)
+        .await;
+    // The product lookup fails once: the USD price must not be stored as euros.
+    Mock::given(method("POST"))
+        .and(path("/product_search/secure/v5/products/info"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&bank)
+        .await;
+
+    let app = TestApp::builder()
+        .with_admin()
+        .env("DEGIRO_AUTH_URL", "native://degiro-auth")
+        .env("DEGIRO_BASE_URL", bank.uri())
+        .spawn()
+        .await;
+    let (client, _) = admin_client(&app).await;
+    let init = client
+        .post("/api/degiro/auth/initiate")
+        .json(&json!({"username": "demo", "password": "secret"}))
+        .send()
+        .await;
+    assert_eq!(init.status, 200, "{}", init.text());
+
+    let accounts: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM account WHERE external_account_id = 'degiro-portfolio'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        accounts, 0,
+        "nothing is written when a position currency is unknown"
+    );
+    let holdings: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM account_holding")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(holdings, 0);
 }
 
 // ============================================================================
@@ -951,6 +1195,49 @@ async fn cmes_mobile_confirmation_remembered_device_and_unattended_withdrawal() 
 }
 
 #[tokio::test]
+async fn an_unknown_confirmation_state_is_named_in_the_log() {
+    let bank = MockServer::start().await;
+    let fake = Arc::new(CmesFakeSite {
+        second_factor: "mobile",
+        poll_calls: AtomicUsize::new(0),
+        poll_states: vec!["REFUSED"],
+        cancelled: AtomicUsize::new(0),
+        dashboard_status: 200,
+    });
+    Mock::given(wiremock::matchers::any())
+        .respond_with(CmesResponder(fake.clone()))
+        .mount(&bank)
+        .await;
+    let mut site = cmes::default_site(&bank.uri());
+    site.app_validation_poll = Duration::ZERO;
+    let cmes_sidecar = NativeCmes::with_site(site);
+    let init = cmes_sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            json!({"login": "12345678", "password": "secret"}),
+        )
+        .await
+        .unwrap();
+    let pid = init["processId"].as_str().unwrap().to_owned();
+    let (logs, _capture) = euro_info_login::capture_logs();
+
+    let err = cmes_sidecar
+        .call(
+            Method::POST,
+            "/complete",
+            json!({"processId": pid, "code": Value::Null}),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.detail, "UPSTREAM_FORMAT_CHANGED");
+    assert_eq!(fake.cancelled.load(Ordering::SeqCst), 1);
+    let text = logs.text();
+    assert!(text.contains("unknown state (state=REFUSED)"), "{text}");
+}
+
+#[tokio::test]
 async fn cmes_sms_retry_and_end_to_end_test_app() {
     let bank = MockServer::start().await;
     let fake = Arc::new(CmesFakeSite {
@@ -1508,6 +1795,10 @@ fn cic_accounts_parser_matches_python_security_and_edge_cases() {
         "LIVRET_A"
     );
     assert_eq!(
+        cic::account_type(cic::SAVINGS_CATEGORY, "LIVRET BLEU"),
+        "LIVRET_A"
+    );
+    assert_eq!(
         cic::account_type(cic::SAVINGS_CATEGORY, "Plan d\u{2019}épargne logement"),
         "PEL"
     );
@@ -1888,6 +2179,167 @@ async fn cic_end_to_end_native_through_test_app() {
     );
 
     let _ = SidecarBank::Cic; // verify bank enum linkage
+}
+
+/// A fake bank without a second factor: a login lands in the customer space at once.
+async fn cic_bank_without_second_factor() -> MockServer {
+    let bank = MockServer::start().await;
+    let fake = Arc::new(CicFakeBank {
+        second_factor: "",
+        authority_notice: AtomicUsize::new(0),
+        poll_calls: AtomicUsize::new(0),
+        poll_status: AtomicUsize::new(0),
+        cancelled: AtomicUsize::new(0),
+    });
+    Mock::given(wiremock::matchers::any())
+        .respond_with(CicResponder(fake))
+        .mount(&bank)
+        .await;
+    bank
+}
+
+async fn requests_to(bank: &MockServer) -> usize {
+    bank.received_requests().await.expect("recorded").len()
+}
+
+#[tokio::test]
+async fn a_credit_mutuel_login_and_its_accounts_only_reach_the_credit_mutuel_host() {
+    let cic_bank = cic_bank_without_second_factor().await;
+    let credit_mutuel = cic_bank_without_second_factor().await;
+    let sidecar = NativeCic::with_base_urls(&cic_bank.uri(), &credit_mutuel.uri());
+
+    let init = sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            json!({"login": "12345678", "password": "secret", "bank": cic::BANK_CREDIT_MUTUEL}),
+        )
+        .await
+        .unwrap();
+    let listing = sidecar
+        .call(
+            Method::POST,
+            "/accounts/listing",
+            json!({"sessionState": init["sessionState"], "bank": cic::BANK_CREDIT_MUTUEL}),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(listing["accounts"].as_array().unwrap().len(), 4);
+    assert_eq!(listing["accounts"][0]["externalId"], "cic_1000000012345601");
+    assert!(requests_to(&credit_mutuel).await > 0);
+    assert_eq!(requests_to(&cic_bank).await, 0);
+}
+
+#[tokio::test]
+async fn an_unknown_bank_is_refused_before_any_request_to_a_site() {
+    let cic_bank = cic_bank_without_second_factor().await;
+    let credit_mutuel = cic_bank_without_second_factor().await;
+    let sidecar = NativeCic::with_base_urls(&cic_bank.uri(), &credit_mutuel.uri());
+
+    for bank in ["credit_mutuel", "BECM", ""] {
+        let err = sidecar
+            .call(
+                Method::POST,
+                "/initiate",
+                json!({"login": "12345678", "password": "secret", "bank": bank}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (err.status, err.detail.as_str()),
+            (StatusCode::BAD_REQUEST, "INVALID_DATA"),
+            "{bank}"
+        );
+    }
+    assert_eq!(requests_to(&cic_bank).await, 0);
+    assert_eq!(requests_to(&credit_mutuel).await, 0);
+}
+
+#[tokio::test]
+async fn a_second_factor_started_at_one_site_cannot_be_completed_at_the_other() {
+    let bank = MockServer::start().await;
+    let fake = Arc::new(CicFakeBank {
+        second_factor: "sms",
+        authority_notice: AtomicUsize::new(0),
+        poll_calls: AtomicUsize::new(0),
+        poll_status: AtomicUsize::new(0),
+        cancelled: AtomicUsize::new(0),
+    });
+    Mock::given(wiremock::matchers::any())
+        .respond_with(CicResponder(fake))
+        .mount(&bank)
+        .await;
+    let sidecar = NativeCic::with_base_urls(&bank.uri(), &bank.uri());
+
+    let init = sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            json!({"login": "12345678", "password": "secret", "bank": cic::BANK_CREDIT_MUTUEL}),
+        )
+        .await
+        .unwrap();
+    let pid = init["processId"].as_str().unwrap().to_owned();
+
+    let err = sidecar
+        .call(
+            Method::POST,
+            "/complete",
+            json!({"processId": pid, "code": "123456"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (err.status, err.detail.as_str()),
+        (StatusCode::GONE, "AUTH_ATTEMPT_EXPIRED")
+    );
+    let done = sidecar
+        .call(
+            Method::POST,
+            "/complete",
+            json!({"processId": pid, "code": "123456", "bank": cic::BANK_CREDIT_MUTUEL}),
+        )
+        .await
+        .unwrap();
+    assert!(done["sessionState"].is_string());
+}
+
+#[tokio::test]
+async fn credit_mutuel_end_to_end_native_through_test_app() {
+    let cic_bank = cic_bank_without_second_factor().await;
+    let credit_mutuel = cic_bank_without_second_factor().await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("CIC_AUTH_URL", "native://cic-auth")
+        .env("CIC_BASE_URL", cic_bank.uri())
+        .env("CREDIT_MUTUEL_BASE_URL", credit_mutuel.uri())
+        .spawn()
+        .await;
+    let (client, member_id) = admin_client(&app).await;
+
+    let init = client
+        .post("/api/cic/auth/initiate")
+        .json(&json!({"login": "12345678", "password": "secret", "bank": "CREDIT_MUTUEL"}))
+        .send()
+        .await;
+    assert_eq!(init.status, 200, "{}", init.text());
+    assert_eq!(init.json()["mfaRequired"], false);
+    settle(&app).await;
+
+    let status = client.get("/api/cic/status").send().await.json();
+    assert_eq!(status["syncStatus"], "SUCCESS");
+    let rows: Vec<(String, String)> = picsou::db::query_as(
+        "SELECT external_account_id, provider FROM account WHERE member_id = $1 \
+         ORDER BY external_account_id",
+    )
+    .bind(member_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().all(|(_, provider)| provider == "Crédit Mutuel"));
+    assert_eq!(requests_to(&cic_bank).await, 0);
 }
 
 // ---------------------------------------------------------------------------------------------

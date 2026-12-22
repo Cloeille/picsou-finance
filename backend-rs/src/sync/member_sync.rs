@@ -8,9 +8,10 @@ use std::panic::AssertUnwindSafe;
 use async_trait::async_trait;
 use futures::FutureExt;
 
-use super::{enable_banking, exchanges, finary, ibkr, louve, simplefin, wallets, wise};
+use super::{enable_banking, exchanges, finary, ibkr, louve, simplefin, wallets, wise, yomoni};
 use crate::AppState;
-use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
+use crate::ledger::reconstruct;
+use crate::ledger::sidecar::{SidecarBank, SourceSyncResult, SyncStatus};
 use crate::ledger::transfers;
 
 /// The order every run follows. Revolut owns the IBAN row before Enable Banking: the Enable
@@ -19,31 +20,35 @@ pub const CANONICAL_ORDER: &[&str] = &[
     "revolut",
     "enable-banking",
     "enable-banking-retry",
-    "trade-republic",
-    "bourso",
-    "bourse-direct",
-    "amundi",
-    "fortuneo",
-    "amex",
+    SidecarBank::TradeRepublic.source(),
+    SidecarBank::Bourso.source(),
+    SidecarBank::BourseDirect.source(),
+    SidecarBank::Amundi.source(),
+    SidecarBank::Fortuneo.source(),
+    SidecarBank::Amex.source(),
     "ibkr",
     simplefin::SOURCE,
     wise::SOURCE,
+    yomoni::SOURCE,
     "crypto-exchanges",
     "wallets",
     "finary",
     "degiro",
-    "cmes",
-    "cic",
-    "corum",
-    "natixis",
-    "lbp",
-    "bnp",
+    SidecarBank::Cmes.source(),
+    SidecarBank::Cic.source(),
+    SidecarBank::Corum.source(),
+    SidecarBank::Natixis.source(),
+    SidecarBank::CaisseEpargne.source(),
+    SidecarBank::BanquePopulaire.source(),
+    SidecarBank::Lbp.source(),
+    SidecarBank::Bnp.source(),
+    SidecarBank::Bricks.source(),
+    SidecarBank::PremiereBrique.source(),
+    SidecarBank::Sofidy.source(),
     "louve",
 ];
 
-/// The sources whose sync track T6 owns (the bank sidecars), each as MemberSyncService runs it:
-/// resyncReporting, userSyncReporting for DEGIRO (the scheduled path never reaches it), and the
-/// status-then-queue mapping for LBP.
+/// Each connector decides whether the saved session can run without user input.
 #[async_trait]
 pub trait SidecarSources: Send + Sync {
     async fn resync_reporting(
@@ -69,22 +74,9 @@ impl SidecarSources for NoSidecarSessions {
     }
 }
 
-/// resyncScheduled: every source except DEGIRO, whose unattended sync is disabled.
+/// Scheduled and full member syncs share the same sources and post-import work.
 pub async fn resync_scheduled(state: &AppState, member_id: i64) -> Vec<SourceSyncResult> {
-    let mut results = Vec::with_capacity(CANONICAL_ORDER.len());
-    for &source in CANONICAL_ORDER {
-        if source == "degiro" {
-            results.push(result(
-                source,
-                SyncStatus::Skipped,
-                "Unattended DEGIRO sync is disabled",
-            ));
-        } else {
-            results.push(execute_source(state, source, member_id).await);
-        }
-    }
-    after_import(state, member_id).await;
-    results
+    resync_for_user(state, member_id, None).await
 }
 
 /// resyncForUser: every source, or only those in `sources`, in the canonical order.
@@ -99,11 +91,11 @@ pub async fn resync_for_user(
             results.push(execute_source(state, source, member_id).await);
         }
     }
-    after_import(state, member_id).await;
+    after_import(state, member_id, &results).await;
     results
 }
 
-async fn after_import(state: &AppState, member_id: i64) {
+async fn after_import(state: &AppState, member_id: i64, results: &[SourceSyncResult]) {
     transfers::after_import(
         &state.db,
         &*state.ledger.dividends,
@@ -112,6 +104,15 @@ async fn after_import(state: &AppState, member_id: i64) {
         state.clock.now(),
     )
     .await;
+    // Back-propagate the ledger into the balance curves of the member's non-sidecar accounts
+    // once per cycle, and only when a source actually imported something (sidecar banks are
+    // swept by their own queued job): a failure is logged and never fails the sync.
+    if !results.iter().any(|r| r.status == SyncStatus::Synced) {
+        return;
+    }
+    if let Err(e) = reconstruct::reconstruct_member_accounts(state, member_id).await {
+        tracing::warn!("History reconstruction failed (member={member_id}): {e}");
+    }
 }
 
 async fn execute_source(
@@ -136,6 +137,7 @@ async fn run_source(state: &AppState, source: &'static str, member_id: i64) -> S
         "ibkr" => ibkr::resync_reporting(state, member_id).await,
         simplefin::SOURCE => simplefin::resync_reporting(state, member_id).await,
         wise::SOURCE => wise::resync_reporting(state, member_id).await,
+        yomoni::SOURCE => yomoni::resync_reporting(state, member_id).await,
         "crypto-exchanges" => exchanges::resync_all_reporting(state, member_id).await,
         "wallets" => match wallets::resync_all(state, member_id).await {
             Ok(summary) => wallets_result(&summary),

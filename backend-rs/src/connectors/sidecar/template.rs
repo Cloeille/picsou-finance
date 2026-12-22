@@ -1,19 +1,21 @@
 //! SidecarSyncTemplate: the initiate / queue / execute / commit cycle every sidecar bank shares.
-//! A sync runs in three short transactions fenced on the session row (QUEUED, RUNNING, then the
-//! commit or the failure); the sidecar call runs between them outside any transaction, and a
-//! result whose session was disconnected or replaced meanwhile is discarded.
+//! Each transition locks the session row. Network calls run outside transactions. A renewed
+//! session can be committed separately before the financial import. Results for disconnected
+//! or replaced sessions are discarded.
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::db::AsDbHandle;
 use crate::db::DbHandle;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
+use super::client::SidecarClient;
 use super::error::{JobError, JobResult, SyncError};
 use super::jobs::Pool;
-use super::session::{self, NewSession, SidecarSession};
+use super::session::{self, NewSession, SidecarSession, SidecarSyncStatus};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::members;
@@ -22,14 +24,69 @@ use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult, Sy
 use crate::ledger::sync_values;
 use crate::ledger::valuation;
 
-/// One queued import: the session row it is fenced to, its member, the decrypted session state,
-/// and whether it fetches the provider's full history instead of the routine window.
+#[derive(Clone, Copy, Debug)]
+enum ImportMode {
+    Interactive,
+    History,
+    MemberSync(SidecarBank),
+}
+
+impl ImportMode {
+    fn interactive(history: bool) -> Self {
+        if history {
+            Self::History
+        } else {
+            Self::Interactive
+        }
+    }
+}
+
+/// One queued import, fenced to the session row and its member.
 #[derive(Clone)]
 pub struct SyncJob {
     pub session_id: i64,
     pub member_id: i64,
     pub plain_state: String,
-    pub history: bool,
+    mode: ImportMode,
+}
+
+impl SyncJob {
+    pub fn history(&self) -> bool {
+        matches!(self.mode, ImportMode::History)
+    }
+
+    /// Only wrap a repeatable snapshot read. Login, token rotation and
+    /// database writes stay outside this boundary, even when they use the same client.
+    pub(crate) async fn read_snapshot<T, E, F>(
+        &self,
+        state: &AppState,
+        read: impl Fn() -> F,
+    ) -> JobResult<T>
+    where
+        F: Future<Output = Result<T, E>>,
+        E: Into<JobError>,
+    {
+        let first = read().await.map_err(Into::into);
+        let ImportMode::MemberSync(bank) = self.mode else {
+            return first;
+        };
+        if !matches!(&first, Err(JobError::Sync(error)) if error.transient) {
+            return first;
+        }
+
+        // Stay RUNNING so a manual request joins this job. No database connection
+        // is held while a just-woken device or a restarting sidecar comes back.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let current = session::find(&state.db, bank, self.member_id).await?;
+        if !current.is_some_and(|s| s.id == self.session_id && s.active && s.is_running()) {
+            return first;
+        }
+        tracing::info!(
+            "Retrying {} snapshot after a temporary outage",
+            bank.label()
+        );
+        read().await.map_err(Into::into)
+    }
 }
 
 impl fmt::Debug for SyncJob {
@@ -37,7 +94,7 @@ impl fmt::Debug for SyncJob {
         f.debug_struct("SyncJob")
             .field("session_id", &self.session_id)
             .field("member_id", &self.member_id)
-            .field("history", &self.history)
+            .field("mode", &self.mode)
             .finish_non_exhaustive()
     }
 }
@@ -47,6 +104,16 @@ impl fmt::Debug for SyncJob {
 pub trait SyncStrategy: Send + Sync + 'static {
     /// The prepared data, built outside any transaction.
     type Prepared: Send + Sync + 'static;
+
+    /// Opt in only when the adapter can prove a grant completed before the read failed.
+    fn renewal_only_error(
+        &self,
+        _original: &str,
+        _replacement: &str,
+        _code: &str,
+    ) -> Option<SidecarErrorCode> {
+        None
+    }
 
     /// Calls the sidecar and prepares its answer; may be slow.
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Self::Prepared>;
@@ -92,12 +159,6 @@ pub trait SyncStrategy: Send + Sync + 'static {
     fn redacts_unexpected_failures(&self) -> bool {
         false
     }
-}
-
-/// The facts the daily scheduler reads from a bank's status (SidecarSessionView).
-pub trait SessionView {
-    fn is_active(&self) -> bool;
-    fn last_sync_error(&self) -> Option<SidecarErrorCode>;
 }
 
 pub struct SyncTemplate<S: SyncStrategy> {
@@ -177,6 +238,104 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         Ok(())
     }
 
+    /// A successful read may invalidate the cookie or refresh token used to make it.
+    /// Never replay this POST. Persist the replacement before even decoding amounts:
+    /// a schema change or a rolled-back import must not force another login.
+    pub(crate) async fn read_rotating_snapshot<T: serde::de::DeserializeOwned>(
+        &self,
+        state: &AppState,
+        job: &SyncJob,
+        client: SidecarClient,
+        path: &str,
+        timeout: Duration,
+        message: &str,
+    ) -> JobResult<Option<T>> {
+        let response = client
+            .post_raw(
+                path,
+                &serde_json::json!({ "sessionState": job.plain_state }),
+                timeout,
+            )
+            .await
+            .map_err(|e| client.map_call_error(message, e))?;
+        if !response.is_success() {
+            return Err(client
+                .map_status(message, &response, Some(SidecarErrorCode::SessionExpired))
+                .into());
+        }
+        let Some(mut payload) = client.decode_json(message, &response)? else {
+            return Ok(None);
+        };
+        // A sidecar error envelope is never a renewal, even on a misreported HTTP 200.
+        // Keep decoder errors out of logs: they may include values from the payload.
+        let invalid = || error(SidecarErrorCode::UpstreamUnavailable, message);
+        let object = payload.as_object_mut().ok_or_else(invalid)?;
+        if object.contains_key("detail") {
+            return Err(invalid().into());
+        }
+        if let Some(reason) = object.get("collectionError") {
+            // This response must never reach an importer. In particular, an empty
+            // plan list could close accounts even though no snapshot was collected.
+            if object.len() != 2 {
+                return Err(invalid().into());
+            }
+            let plain = object
+                .get("sessionState")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(invalid)?;
+            let code = self
+                .strategy
+                .renewal_only_error(
+                    &job.plain_state,
+                    plain,
+                    reason.as_str().ok_or_else(invalid)?,
+                )
+                .ok_or_else(invalid)?;
+            self.save_renewal(state, job, plain).await?;
+            return Err(error(code, message).into());
+        }
+        match object.remove("sessionState") {
+            Some(serde_json::Value::String(plain)) => {
+                if !plain.trim().is_empty() && !sync_values::java_is_blank(&plain) {
+                    self.save_renewal(state, job, &plain).await?;
+                }
+            }
+            None | Some(serde_json::Value::Null) => {}
+            Some(_) => return Err(invalid().into()),
+        }
+        Ok(Some(
+            serde_json::from_value(payload).map_err(|_| invalid())?,
+        ))
+    }
+
+    /// The bank already issued this state, whether on a read or a permitted re-login.
+    /// Use the same lock order as the import and never revive a superseded session.
+    pub(crate) async fn save_renewal(
+        &self,
+        state: &AppState,
+        job: &SyncJob,
+        plain: &str,
+    ) -> JobResult<()> {
+        let encrypted = state.crypto.encrypt(plain)?;
+        let mut tx = state.db.begin().await?;
+        self.lock_member_if_needed(&mut tx.as_handle(), job.member_id)
+            .await?;
+        let mut current = session::find_by_id_for_update(&mut tx, job.session_id, job.member_id)
+            .await?
+            .filter(|s| s.bank == self.bank && s.active && s.is_running())
+            .ok_or_else(|| {
+                error(
+                    SidecarErrorCode::SessionExpired,
+                    format!("{} session changed", self.bank.label()),
+                )
+            })?;
+        let now = state.clock.now();
+        current.update_session_state(encrypted, now);
+        session::save(&mut tx, &current, now).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Queues an import of the stored session and returns the session as it stands; an import
     /// already in flight is left alone. An undecryptable session is recorded as failed for the
     /// banks that declare INVALID_SESSION_STATE.
@@ -185,6 +344,16 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         state: &AppState,
         member_id: i64,
         history: bool,
+    ) -> AppResult<SidecarSession> {
+        self.queue_existing(state, member_id, ImportMode::interactive(history))
+            .await
+    }
+
+    async fn queue_existing(
+        &self,
+        state: &AppState,
+        member_id: i64,
+        mode: ImportMode,
     ) -> AppResult<SidecarSession> {
         let label = self.queue_label;
         let mut tx = state.db.begin().await?;
@@ -240,7 +409,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                 session_id: current.id,
                 member_id,
                 plain_state,
-                history,
+                mode,
             },
         )?;
         Ok(current)
@@ -313,7 +482,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
             session_id: stored.id,
             member_id,
             plain_state,
-            history,
+            mode: ImportMode::interactive(history),
         })
     }
 
@@ -344,39 +513,37 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         Ok(recovered)
     }
 
-    /// The daily scheduler's entry: queues an import when the session can run, and says why not.
-    pub async fn resync_reporting<V, FQ, Q>(
-        &self,
-        member_id: i64,
-        source: &str,
-        status: impl Future<Output = AppResult<V>>,
-        queue: FQ,
-    ) -> SourceSyncResult
-    where
-        V: SessionView,
-        FQ: FnOnce() -> Q,
-        Q: Future<Output = AppResult<()>>,
-    {
+    /// Background imports use the stored session directly. Building a web status can
+    /// decrypt additional fields (such as the masked phone) that a job never needs.
+    pub async fn resync_reporting(&self, state: &AppState, member_id: i64) -> SourceSyncResult {
         let label = self.bank.label();
+        let source = self.bank.source();
         let result = async {
-            let current = status.await?;
-            if !current.is_active() {
-                if let Some(error) = current.last_sync_error() {
-                    let outcome = if needs_reauth(source, error) {
+            let current = self.find(state, member_id).await?;
+            match current {
+                Some(session) if session.active => {
+                    // queue rechecks under lock in case of a disconnect or a manual import.
+                    self.queue_existing(state, member_id, ImportMode::MemberSync(self.bank))
+                        .await?;
+                    Ok::<_, AppError>(result_of(source, SyncStatus::Queued, ""))
+                }
+                Some(SidecarSession {
+                    last_sync_error: Some(error),
+                    ..
+                }) => {
+                    let outcome = if self.bank.needs_reauth(error) {
                         SyncStatus::NeedsReauth
                     } else {
                         SyncStatus::Failed
                     };
-                    return Ok(result_of(source, outcome, error.as_str()));
+                    Ok(result_of(source, outcome, error.as_str()))
                 }
-                return Ok(result_of(
+                _ => Ok(result_of(
                     source,
                     SyncStatus::SkippedNotConnected,
                     "No active session",
-                ));
+                )),
             }
-            queue().await?;
-            Ok::<_, AppError>(result_of(source, SyncStatus::Queued, ""))
         }
         .await;
         match result {
@@ -440,7 +607,12 @@ impl<S: SyncStrategy> SyncTemplate<S> {
             let state = state.clone();
             tokio::spawn(async move {
                 template
-                    .mark_failed(&state, &job, SidecarErrorCode::InternalError)
+                    .mark_failed(
+                        &state,
+                        &job,
+                        SidecarSyncStatus::Queued,
+                        SidecarErrorCode::InternalError,
+                    )
                     .await
             });
             return Err(error(
@@ -460,11 +632,17 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         match self.mark_running(state, &job).await {
             Ok(true) => {}
             Ok(false) => return,
-            Err(e) => {
-                tracing::error!(
-                    "{label} sync could not start (member={}): {e}",
-                    job.member_id
-                );
+            Err(_) => {
+                // QUEUED was committed before submission. Without a terminal state, every
+                // subsequent request would join a job that no worker is going to run.
+                tracing::error!("{label} sync could not start (member={})", job.member_id);
+                self.mark_failed(
+                    state,
+                    &job,
+                    SidecarSyncStatus::Queued,
+                    SidecarErrorCode::InternalError,
+                )
+                .await;
                 return;
             }
         }
@@ -477,6 +655,27 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                     self.strategy.describe(&prepared)
                 );
                 self.strategy.after_commit(state, &job, &prepared).await;
+                // Back-propagate the ledger into the balance curves of this bank's own accounts
+                // (the other sources are swept once per sync cycle) — only for banks whose feed
+                // is proven complete over its window (COMPLETE_LEDGER_PREFIXES); a partial
+                // ledger would draw permanently wrong days. Fortuneo is left to its own
+                // after_commit pass, which scopes to complete ledgers. A failure never fails
+                // the import.
+                if self.bank != crate::ledger::sidecar::SidecarBank::Fortuneo
+                    && crate::ledger::providers::COMPLETE_LEDGER_PREFIXES
+                        .contains(&self.bank.id_prefix())
+                    && let Err(e) = crate::ledger::reconstruct::reconstruct_provider_accounts(
+                        state,
+                        job.member_id,
+                        self.bank.id_prefix(),
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        "{label} post-commit history reconstruction failed (member={}): {e}",
+                        job.member_id
+                    );
+                }
                 crate::ledger::transfers::after_import(
                     &state.db,
                     &*state.ledger.dividends,
@@ -498,15 +697,21 @@ impl<S: SyncStrategy> SyncTemplate<S> {
             Ok(()) => {}
             Err(JobError::Sync(sync)) => {
                 let code = self.code_of(&sync);
-                self.mark_failed(state, &job, code).await;
+                self.mark_failed(state, &job, SidecarSyncStatus::Running, code)
+                    .await;
                 tracing::warn!(
                     "{label} sync failed (member={}; code={code})",
                     job.member_id
                 );
             }
             Err(other) => {
-                self.mark_failed(state, &job, SidecarErrorCode::InternalError)
-                    .await;
+                self.mark_failed(
+                    state,
+                    &job,
+                    SidecarSyncStatus::Running,
+                    SidecarErrorCode::InternalError,
+                )
+                .await;
                 if self.strategy.redacts_unexpected_failures() {
                     tracing::error!(
                         "{label} sync failed unexpectedly (member={}; type={})",
@@ -607,8 +812,15 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         Ok(true)
     }
 
-    /// Records a failure on the job's own session, unless it was replaced or finished meanwhile.
-    pub async fn mark_failed(&self, state: &AppState, job: &SyncJob, code: SidecarErrorCode) {
+    /// Stale recovery can queue a new attempt on the same row while the old
+    /// worker is finishing. Its late error must not expire the queued session.
+    async fn mark_failed(
+        &self,
+        state: &AppState,
+        job: &SyncJob,
+        expected: SidecarSyncStatus,
+        code: SidecarErrorCode,
+    ) {
         let label = self.bank.label();
         let outcome = async {
             let mut tx = state.db.begin().await?;
@@ -623,7 +835,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                 );
                 return Ok(());
             };
-            if !current.is_sync_in_flight() {
+            if current.bank != self.bank || current.sync_status != expected {
                 tracing::warn!(
                     "{label} sync failure ignored from state {} (member={}; code={code})",
                     current.sync_status,
@@ -673,11 +885,6 @@ fn kind(error: &JobError) -> &'static str {
         JobError::Db(_) => "DataAccessException",
         JobError::App(_) => "RuntimeException",
     }
-}
-
-fn needs_reauth(source: &str, error: SidecarErrorCode) -> bool {
-    SourceSyncResult::from_sync_exception(source, Some(error.as_str()), Some(error.as_str())).status
-        == SyncStatus::NeedsReauth
 }
 
 fn result_of(source: &str, status: SyncStatus, message: &str) -> SourceSyncResult {

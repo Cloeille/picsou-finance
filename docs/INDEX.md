@@ -6,10 +6,6 @@
 > This file is the entry point for technical documentation.
 > Read it first to know where to find information.
 
-## Coding rules
-
-- [CODING_RULES.md](./CODING_RULES.md) -- Non-negotiable charter (convention integrity, theme, layers). Read before a large refactor or review.
-
 ## Architecture
 
 - [ARCHITECTURE.md](./ARCHITECTURE.md) -- Overview, modules, data flows
@@ -39,12 +35,13 @@
 | 2026-06-02 | [Budget cycle, categorization engine, and transfer kind](./decisions/2026-06-02-budget-cycle-and-categorization.md) | Active |
 | 2026-06-05 | [Access-key auth + embedded MCP server](./decisions/2026-06-05-access-key-auth-and-embedded-mcp.md) | Active (amended) |
 | 2026-06-09 | [Offline merchant knowledge base and nested-route Budget IA](./decisions/2026-06-09-merchant-kb-and-budget-ia.md) | Active |
-| 2026-06-26 | [Optional AI transaction categorization via TransactionCategorizerPort](./decisions/2026-06-26-ai-transaction-categorization.md) | Active |
+| 2026-06-26 | [Optional AI transaction categorization via TransactionCategorizerPort](./decisions/2026-06-26-ai-transaction-categorization.md) | Active (member switch superseded) |
 | 2026-06-26 | [AI provider runtime admin config (DB-only, no restart)](./decisions/2026-06-26-ai-provider-runtime-admin-config.md) | Active |
 | 2026-06-28 | [Reconstruct Revolut pockets from PSD2 internal-transfer rows](./decisions/2026-06-28-revolut-pockets-reconstruction.md) | ⚠️ Superseded |
 | 2026-06-28 | [Savings livrets: classify accounts and project interest (not written to balance)](./decisions/2026-06-28-savings-livrets-interest-projection.md) | Active |
 | 2026-07-03 | [OAuth2 Authorization Server for the native iOS app](./decisions/2026-07-03-oauth2-authorization-server-for-native-app.md) | Active |
 | 2026-07-06 | [Drop oauth2:token scope from MCP allowlist](./decisions/2026-07-06-drop-oauth2-token-scope.md) | Active |
+| 2026-07-08 | [OAuth `state` nonce correlates bank callbacks to their requisition](./decisions/2026-07-08-oauth-state-requisition-correlation.md) | Active |
 | 2026-07-11 | [Realized P&L: average-cost, computed on the fly](./decisions/2026-07-11-realized-pnl-average-cost-on-the-fly.md) | Active |
 | 2026-07-12 | [Remote-MCP OAuth authorization for third-party clients (claude.ai)](./decisions/2026-07-12-remote-mcp-oauth-authorization.md) | Active |
 | 2026-07-12 | [UI controls follow the shadcn theme radius, not a pill shape](./decisions/2026-07-12-ui-controls-follow-shadcn-theme-radius.md) | Active |
@@ -68,7 +65,7 @@
 | 2026-08-15 | [Key security lookups on the ISIN, and read fund facts from justETF](./decisions/2026-08-15-isin-keyed-lookups-and-justetf.md) | Active |
 | 2026-08-18 | [Client-supplied labels for the xlsx account export](./decisions/2026-08-18-client-supplied-labels-for-xlsx-export.md) | Active |
 | 2026-09-17 | [Defer the MCP protocol upgrade until the Spring Boot 4 migration](./decisions/2026-09-17-defer-mcp-protocol-upgrade.md) | Superseded by opt-in Streamable HTTP |
-| 2026-10-31 | [Opt-in Streamable HTTP for modern MCP clients](./decisions/2026-10-31-opt-in-streamable-mcp.md) | Active |
+| 2026-10-31 | [Opt-in Streamable HTTP for modern MCP clients](./decisions/2026-10-31-opt-in-streamable-mcp.md) | Superseded by dual-transport AUTO default |
 | 2026-09-23 | [A SCPI share is not a property](./decisions/2026-09-23-scpi-not-a-property.md) | Active |
 | 2026-09-26 | [CORUM client space fills existing SCPI accounts through a browser sidecar](./decisions/2026-09-26-corum-scpi-sidecar.md) | Active (points 5 and 7 superseded) |
 | 2026-09-27 | [Sofidy Espace Associé fills existing SCPI accounts through a browserless sidecar](./decisions/2026-09-27-sofidy-scpi-sidecar.md) | Active (point 5 superseded) |
@@ -94,6 +91,7 @@
 | 2026-11-09 | [BNP Paribas and Hello bank! through a dedicated Camoufox sidecar](./decisions/2026-11-09-bnp-paribas-sidecar.md) | Proposed (unverified) |
 | 2026-11-17 | [Louve Invest through its official MCP server and OAuth, not a sidecar](./decisions/2026-11-17-louve-invest-official-mcp.md) | Proposed (run against one real account) |
 | 2026-11-06 | [Natixis Interépargne through a browserless sidecar that keeps only the refresh token](./decisions/2026-11-06-natixis-interepargne-httpx-sidecar.md) | Active |
+| 2026-11-26 | [American Express login through a remote Firefox the member drives, without Camoufox](./decisions/2026-11-26-amex-remote-browser-login.md) | Active |
 | 2026-11-07 | [Contract kinds seen in few live runs are enabled per bank and demoted, not fatal](./decisions/2026-11-07-provisional-kinds-per-bank.md) | Active |
 | 2026-11-06 | [Parallel CI legs that prove their own completeness](./decisions/2026-11-06-parallel-ci-legs.md) | Active |
 | 2026-11-20 | [Exchange credentials carry an API passphrase and region when required](./decisions/2026-11-20-exchange-api-passphrase.md) | Active |
@@ -103,6 +101,18 @@
 | 2026-11-22 | [Dual-engine database architecture (Embedded SQLite + PostgreSQL)](./decisions/2026-11-22-sqlite-dual-engine.md) | Proposed |
 | 2026-11-24 | [A dependency cache and test shards for the Rust CI jobs](./decisions/2026-11-24-rust-ci-cache-and-shards.md) | Active |
 | 2026-11-25 | [How Picsou names a fund the provider does not identify](./decisions/2026-11-25-tracked-fund-isin.md) | Active |
+| 2026-11-30 | [Changelog fragments instead of edits to CHANGELOG.md](./decisions/2026-11-30-changelog-fragments.md) | Active |
+| 2026-12-01 | [AI categorization without a member switch](./decisions/2026-12-01-ai-categorization-without-member-switch.md) | Active |
+| 2026-12-02 | [Dual-transport MCP (`AUTO`) by default](./decisions/2026-12-02-mcp-auto-dual-transport.md) | Active |
+| 2026-12-03 | [Yomoni assurance-vie sync](./decisions/2026-12-03-yomoni-sync.md) | Proposed |
+| 2026-12-03 | [The transaction hook lives under /mcp, behind the access key](./decisions/2026-12-03-transaction-hook-under-mcp.md) | Active |
+| 2026-12-14 | [BuildKit layer caches in GHCR tags, not in the Actions cache](./decisions/2026-12-14-buildkit-layer-cache-in-ghcr.md) | Active |
+| 2026-12-14 | [Shared controls for direct bank connectors](./decisions/2026-12-14-connector-controls.md) | Active |
+| 2026-12-14 | [Share the scheduled import path for bank connectors](./decisions/2026-12-14-scheduled-sidecars.md) | Active |
+| 2026-12-14 | [Keep a Natixis renewal when plan collection fails](./decisions/2026-12-14-natixis-renewal.md) | Active |
+| 2026-12-14 | [La Première Brique loans as the lines of one account](./decisions/2026-12-14-premiere-brique-one-account.md) | Proposed |
+| 2026-12-14 | [Crowdfunding loans stored per account, read under `/api/accounts/{id}`](./decisions/2026-12-14-crowdfunding-loans.md) | Proposed |
+| 2026-12-16 | [Redesign the interface on Astryx, with Hubot Sans and Libre Franklin](./decisions/2026-12-16-astryx-redesign.md) | Active |
 
 ## Feature notes
 
@@ -113,89 +123,101 @@
 
 | Feature | Last updated | Note |
 |---------|-------------|------|
-| Desktop app (Linux shell) | 2026-11-15 | [desktop-app.md](./features/desktop-app.md) |
-| Scheduler catch-up after a missed slot | 2026-11-15 | [scheduler-catch-up.md](./features/scheduler-catch-up.md) |
-| MCP server + scoped access-keys | 2026-06-26 | [mcp-server.md](./features/mcp-server.md) |
+| Contributors page | 2026-11-30 | [contributors-page.md](./features/contributors-page.md) |
+| Desktop app (Linux shell) | 2026-12-14 | [desktop-app.md](./features/desktop-app.md) |
+| Encrypted archive Docker ⇄ desktop | 2026-11-28 | [docker-desktop-archive.md](./features/docker-desktop-archive.md) |
+| Scheduler catch-up after a missed slot | 2026-12-14 | [scheduler-catch-up.md](./features/scheduler-catch-up.md) |
+| MCP server + scoped access-keys | 2026-12-15 | [mcp-server.md](./features/mcp-server.md) |
+| Transaction hook for automations | 2026-12-03 | [transaction-hook.md](./features/transaction-hook.md) |
 | Budget + OAuth2 tools in MCP | 2026-07-06 | [mcp-budget-oauth2.md](./features/mcp-budget-oauth2.md) |
-| Remote-MCP OAuth (claude.ai connector) | 2026-07-12 | [mcp-oauth-remote.md](./features/mcp-oauth-remote.md) |
-| Internationalization (FR/EN/DE/ES) | 2026-11-03 | [i18n.md](./features/i18n.md) |
+| Remote-MCP OAuth (claude.ai connector) | 2026-11-30 | [mcp-oauth-remote.md](./features/mcp-oauth-remote.md) |
+| Internationalization (FR/EN/DE/ES) | 2026-12-16 | [i18n.md](./features/i18n.md) |
 | German and Spanish strings awaiting translation | 2026-11-03 | [i18n-untranslated.md](./features/i18n-untranslated.md) |
 | Frontend utilities (lib/utils.ts) | 2026-11-01 | [frontend-utils.md](./features/frontend-utils.md) |
-| Demo mode | 2026-10-31 | [demo-mode.md](./features/demo-mode.md) |
+| Demo mode | 2026-12-13 | [demo-mode.md](./features/demo-mode.md) |
 | Account list display order and collapse (Tout tab) | 2026-11-18 | [account-list-display.md](./features/account-list-display.md) |
-| Theme (dark / light / system) + theme-adaptive rendering | 2026-10-31 | [theme-persistence.md](./features/theme-persistence.md) |
-| Dashboard — Time range isolation | 2026-11-26 | [dashboard-time-range-isolation.md](./features/dashboard-time-range-isolation.md) |
-| Bank sync | 2026-11-25 | [bank-sync.md](./features/bank-sync.md) |
+| Home page: wealth, to do, this month, allocation, goals, debts | 2026-12-19 | [home-page.md](./features/home-page.md) |
+| Favourite accounts on the dashboard | 2026-12-16 | [dashboard-favourite-accounts.md](./features/dashboard-favourite-accounts.md) |
+| Theme (dark / light / system) + theme-adaptive rendering | 2026-12-16 | [theme-persistence.md](./features/theme-persistence.md) |
+| Dashboard — Time range isolation | 2026-12-16 | [dashboard-time-range-isolation.md](./features/dashboard-time-range-isolation.md) |
+| Bank sync | 2026-12-14 | [bank-sync.md](./features/bank-sync.md) |
 | SimpleFIN sync | 2026-10-04 | [simplefin-sync.md](./features/simplefin-sync.md) |
 | Wise jars | 2026-11-03 | [wise-jars.md](./features/wise-jars.md) |
-| Budget & Cashflow | 2026-11-05 | [budget.md](./features/budget.md) |
-| Budget categorization rules (word-picker authoring UX) | 2026-06-28 | [budget-rules.md](./features/budget-rules.md) |
+| Budget & Cashflow | 2026-12-13 | [budget.md](./features/budget.md) |
+| Budget categorization rules (word-picker authoring UX) | 2026-11-30 | [budget-rules.md](./features/budget-rules.md) |
 | Optional AI transaction categorization | 2026-06-26 | [ai-categorization.md](./features/ai-categorization.md) |
-| Dashboard — Liabilities separated from performance | 2026-11-26 | [dashboard-liabilities-separation.md](./features/dashboard-liabilities-separation.md) |
-| Dashboard — Liabilities card (repayment progress) | 2026-06-28 | [dashboard-liabilities-card.md](./features/dashboard-liabilities-card.md) |
-| Trade Republic | 2026-11-26 | [trade-republic.md](./features/trade-republic.md) |
+| Dashboard — Liabilities separated from performance | 2026-12-16 | [dashboard-liabilities-separation.md](./features/dashboard-liabilities-separation.md) |
+| Dashboard — Liabilities card (repayment progress) | 2026-12-16 | [dashboard-liabilities-card.md](./features/dashboard-liabilities-card.md) |
+| Trade Republic | 2026-12-15 | [trade-republic.md](./features/trade-republic.md) |
 | Bourse Direct | 2026-07-21 | [bourse-direct.md](./features/bourse-direct.md) |
-| Fortuneo — PEA/CTO positions, cash accounts, transactions | 2026-09-03 | [fortuneo.md](./features/fortuneo.md) |
+| Fortuneo — PEA/CTO positions, cash accounts, transactions | 2026-12-14 | [fortuneo.md](./features/fortuneo.md) |
 | Interactive Brokers (IBKR) sync | 2026-07-19 | [ibkr-sync.md](./features/ibkr-sync.md) |
-| DEGIRO sync | 2026-08-05 | [degiro-sync.md](./features/degiro-sync.md) |
+| DEGIRO sync | 2026-12-14 | [degiro-sync.md](./features/degiro-sync.md) |
 | Amundi Épargne Salariale sync | 2026-08-09 | [amundi-epargne-salariale.md](./features/amundi-epargne-salariale.md) |
-| Crédit Mutuel / CIC Épargne Salariale sync | 2026-10-24 | [cmes-epargne-salariale.md](./features/cmes-epargne-salariale.md) |
-| Natixis Interépargne sync | 2026-11-06 | [natixis-interepargne.md](./features/natixis-interepargne.md) |
-| CIC online-banking sync (livrets) | 2026-10-24 | [cic-banking.md](./features/cic-banking.md) |
-| American Express France credit-card sidecar | 2026-10-31 | [amex-sidecar.md](./features/amex-sidecar.md) |
+| Crédit Mutuel / CIC Épargne Salariale sync | 2026-12-15 | [cmes-epargne-salariale.md](./features/cmes-epargne-salariale.md) |
+| Natixis Interépargne sync | 2026-12-15 | [natixis-interepargne.md](./features/natixis-interepargne.md) |
+| CIC and Crédit Mutuel online-banking sync (livrets) | 2026-12-15 | [cic-banking.md](./features/cic-banking.md) |
+| American Express France credit-card sidecar | 2026-12-14 | [amex-sidecar.md](./features/amex-sidecar.md) |
 | Trade Republic — Holdings deduplication | 2026-05-18 | [trade-republic-holding-deduplication.md](./features/trade-republic-holding-deduplication.md) |
 | ISIN → Ticker conversion | 2026-08-10 | [ISIN_TO_TICKER_CONVERSION.md](./features/ISIN_TO_TICKER_CONVERSION.md) |
 | Pricing by ISIN | 2026-11-25 | [isin-pricing.md](./features/isin-pricing.md) |
+| Price alias (a line follows another instrument's price) | 2026-12-02 | [price-alias.md](./features/price-alias.md) |
 | Encryption at rest | 2026-04-08 | [encryption-at-rest.md](./features/encryption-at-rest.md) |
 | Crypto tracking and exchange adapters | 2026-11-20 | [crypto-tracking.md](./features/crypto-tracking.md) |
-| Wealth pyramid (Analysis) | 2026-11-26 | [wealth-pyramid.md](./features/wealth-pyramid.md) |
+| Wealth pyramid (Analysis) | 2026-12-01 | [wealth-pyramid.md](./features/wealth-pyramid.md) |
 | Portfolio diversification (sector + geography) | 2026-11-25 | [portfolio-diversification.md](./features/portfolio-diversification.md) |
 | Tracked fund (an account that holds one fund) | 2026-11-25 | [tracked-fund.md](./features/tracked-fund.md) |
+| Wealth simulations (what-if scenarios) | 2026-12-01 | [wealth-simulations.md](./features/wealth-simulations.md) |
 | Recurring investment plans + wealth projection | 2026-08-19 | [goal-recurring-investment.md](./features/goal-recurring-investment.md) |
-| Member profile (age, TMI, income) | 2026-08-19 | [member-profile.md](./features/member-profile.md) |
-| Savings goals | 2026-06-02 | [goals.md](./features/goals.md) |
-| Goals — Grid view (donuts) | 2026-06-02 | [goal-calendar-donut.md](./features/goal-calendar-donut.md) |
-| Price service | 2026-08-07 | [price-service.md](./features/price-service.md) |
+| Member profile (age, TMI, income) | 2026-12-16 | [member-profile.md](./features/member-profile.md) |
+| Savings goals | 2026-12-16 | [goals.md](./features/goals.md) |
+| Price service | 2026-12-03 | [price-service.md](./features/price-service.md) |
 | Live prices (holdings) | 2026-10-31 | [live-prices-holdings.md](./features/live-prices-holdings.md) |
 | Security Insight (asset type + ETF composition) | 2026-06-02 | [security-insight.md](./features/security-insight.md) |
 | Finary import + auto-sync | 2026-08-17 | [finary-import.md](./features/finary-import.md) |
 | HomeBank iOS and desktop history import (.hbk / encrypted .hbexport / .qif) | 2026-10-05 | [homebank-import.md](./features/homebank-import.md) |
-| Manual transactions + holdings derivation | 2026-09-02 | [manual-transactions.md](./features/manual-transactions.md) |
-| Transactions — global view (all accounts) | 2026-11-05 | [transactions-global-view.md](./features/transactions-global-view.md) |
-| CSV transaction import (trades and bank/card statements) | 2026-11-25 | [csv-transaction-import.md](./features/csv-transaction-import.md) |
+| Manual transactions + holdings derivation | 2026-12-13 | [manual-transactions.md](./features/manual-transactions.md) |
+| Transactions — global view (all accounts) | 2026-12-13 | [transactions-global-view.md](./features/transactions-global-view.md) |
+| CSV transaction import (trades and bank/card statements) | 2026-12-13 | [csv-transaction-import.md](./features/csv-transaction-import.md) |
 | Actual Budget import | 2026-10-04 | [actual-budget-import.md](./features/actual-budget-import.md) |
 | Realized P&L on closed positions | 2026-07-11 | [realized-pnl.md](./features/realized-pnl.md) |
-| BoursoBank sync | 2026-09-28 | [bourso-bank.md](./features/bourso-bank.md) |
-| Caisse d'Epargne sync (browser-assisted login, on-demand sync) | 2026-11-28 | [caisse-epargne.md](./features/caisse-epargne.md) |
-| Banque Populaire sync (shared BPCE code, region + keypad + Sécur'Pass login, on demand) | 2026-11-28 | [banque-populaire.md](./features/banque-populaire.md) |
-| Accounts overview (PnL chart + summary card + filters + card anatomy + sortable positions) | 2026-11-26 | [accounts-overview.md](./features/accounts-overview.md) |
+| BoursoBank sync | 2026-12-14 | [bourso-bank.md](./features/bourso-bank.md) |
+| Caisse d'Epargne sync (browser-assisted login, scheduled imports) | 2026-12-14 | [caisse-epargne.md](./features/caisse-epargne.md) |
+| Banque Populaire sync (shared BPCE code, region + keypad + Sécur'Pass login, scheduled imports) | 2026-12-14 | [banque-populaire.md](./features/banque-populaire.md) |
+| Accounts overview (PnL & cash balance charts + summary card + filters + grouped account list + sortable positions) | 2026-12-19 | [accounts-overview.md](./features/accounts-overview.md) |
 | Savings livrets (classification + projected interest) | 2026-06-28 | [savings-livrets.md](./features/savings-livrets.md) |
-| Logos on account cards (catalog-resolved, bundled, wallet picker, property kind) | 2026-11-05 | [bank-logos.md](./features/bank-logos.md) |
-| Logos beside holding tickers (crypto: batched CoinGecko lookup; shares/ETFs: Yahoo quote page, stored in PostgreSQL) | 2026-11-05 | [holding-logos.md](./features/holding-logos.md) |
-| La Banque Postale sync (sidecar replacing Enable Banking) | 2026-11-06 | [la-banque-postale.md](./features/la-banque-postale.md) |
-| BNP Paribas / Hello bank! sync (sidecar, unverified) | 2026-11-09 | [bnp-paribas.md](./features/bnp-paribas.md) |
+| Logos on account cards (catalog-resolved, bundled, wallet picker, property kind) | 2026-12-16 | [bank-logos.md](./features/bank-logos.md) |
+| Logos beside holding tickers (crypto: batched CoinGecko lookup; shares/ETFs: Yahoo quote page, stored in PostgreSQL) | 2026-12-16 | [holding-logos.md](./features/holding-logos.md) |
+| La Banque Postale sync (sidecar replacing Enable Banking) | 2026-12-15 | [la-banque-postale.md](./features/la-banque-postale.md) |
+| BNP Paribas / Hello bank! sync (sidecar, unverified) | 2026-12-15 | [bnp-paribas.md](./features/bnp-paribas.md) |
+| Crédit Agricole sidecar (keypad + SécuriPass or SMS login, synthesis balances; not wired yet) | 2026-12-18 | [credit-agricole.md](./features/credit-agricole.md) |
 | Add Account modal (unified sync + manual) | 2026-11-28 | [add-account-modal.md](./features/add-account-modal.md) |
-| Account visibility (hidden accounts, `/sync` Comptes tab) | 2026-07-15 | [account-visibility.md](./features/account-visibility.md) |
-| Docker deployment and migration-safe releases | 2026-11-26 | [docker-deployment.md](./features/docker-deployment.md) |
+| Account visibility (hidden accounts, `/sync` “All current accounts” tab) | 2026-07-15 | [account-visibility.md](./features/account-visibility.md) |
+| Restore soft-deleted accounts | 2026-12-16 | [account-restore.md](./features/account-restore.md) |
+| Docker deployment and migration-safe releases | 2026-12-14 | [docker-deployment.md](./features/docker-deployment.md) |
 | Production release backup, preflight, migration and rollback | 2026-10-08 | [release-deployment.md](./features/release-deployment.md) |
-| Kubernetes deployment (Helm chart) | 2026-11-01 | [helm-chart.md](./features/helm-chart.md) |
-| Navigation (sidebar + mobile bottom nav) | 2026-07-12 | [sidebar-navigation.md](./features/sidebar-navigation.md) |
+| Kubernetes deployment (Helm chart) | 2026-11-30 | [helm-chart.md](./features/helm-chart.md) |
+| Navigation and web app installation | 2026-12-20 | [sidebar-navigation.md](./features/sidebar-navigation.md) |
 | UI control shape (shadcn theme radius) | 2026-08-10 | [ui-control-shape-system.md](./features/ui-control-shape-system.md) |
-| Privacy mode (hiding amounts for demos) | 2026-10-31 | [privacy-mode.md](./features/privacy-mode.md) |
-| Multi-account family system | 2026-11-04 | [multi-account-family.md](./features/multi-account-family.md) |
+| Privacy mode (hiding amounts for demos) | 2026-12-16 | [privacy-mode.md](./features/privacy-mode.md) |
+| Multi-account family system | 2026-12-16 | [multi-account-family.md](./features/multi-account-family.md) |
 | CORS & cookie security | 2026-11-04 | [security-cors-cookies.md](./features/security-cors-cookies.md) |
 | 24H Intraday net worth chart | 2026-04-18 | [intraday-chart.md](./features/intraday-chart.md) |
 | First-launch Setup Wizard | 2026-11-04 | [setup-wizard.md](./features/setup-wizard.md) |
-| Admin page (instance settings) | 2026-05-29 | [admin-page.md](./features/admin-page.md) |
+| Settings page (a list of sections, Administration included) | 2026-12-19 | [settings-page.md](./features/settings-page.md) |
+| Admin page (instance settings) | 2026-12-16 | [admin-page.md](./features/admin-page.md) |
 | Admin instance-status alert (sidecar health, update available) | 2026-10-31 | [admin-instance-status.md](./features/admin-instance-status.md) |
 | Admin recovery (lost-admin console reset) | 2026-11-04 | [admin-recovery.md](./features/admin-recovery.md) |
-| Frontend error display (`extractErrorMessage`) | 2026-05-31 | [frontend-error-display.md](./features/frontend-error-display.md) |
+| Frontend error display (`extractErrorMessage`) | 2026-12-14 | [frontend-error-display.md](./features/frontend-error-display.md) |
 | Loan accounts (LOAN type, amortization view) | 2026-04-26 | [loans.md](./features/loans.md) |
 | Peer loans (receivables between individuals) | 2026-11-05 | [peer-loans.md](./features/peer-loans.md) |
-| Real estate valuation | 2026-08-11 | [real-estate-valuation.md](./features/real-estate-valuation.md) |
-| SCPI shares | 2026-11-17 | [scpi.md](./features/scpi.md) |
+| Real estate valuation | 2026-12-16 | [real-estate-valuation.md](./features/real-estate-valuation.md) |
+| SCPI shares | 2026-12-14 | [scpi.md](./features/scpi.md) |
 | Louve Invest SCPI sync (official MCP server, OAuth, no sidecar) | 2026-11-17 | [louve-invest.md](./features/louve-invest.md) |
 | CORUM Life (assurance-vie) sync | 2026-11-05 | [corum-life.md](./features/corum-life.md) |
+| Yomoni assurance-vie | 2026-12-14 | [yomoni.md](./features/yomoni.md) |
+| Bricks.co connector (`bricks-auth` sidecar, Camoufox) | 2026-12-15 | [bricks.md](./features/bricks.md) |
+| La Première Brique connector and sidecar (`premiere-brique-auth`, Camoufox) | 2026-12-15 | [la-premiere-brique.md](./features/la-premiere-brique.md) |
 | Precious metals (gold bullion and coins) | 2026-11-06 | [precious-metals.md](./features/precious-metals.md) |
 | Ownership shares | 2026-08-10 | [account-ownership-shares.md](./features/account-ownership-shares.md) |
 | 2FA (TOTP) and Remember Me | 2026-11-04 | [mfa-and-remember-me.md](./features/mfa-and-remember-me.md) |
@@ -205,20 +227,16 @@
 | Opt-in anonymous telemetry & privacy (GlitchTip) | 2026-10-05 | [telemetry.md](./features/telemetry.md) |
 | Account spreadsheet export (xlsx) | 2026-08-18 | [account-xlsx-export.md](./features/account-xlsx-export.md) |
 | Revolut pockets (reconstruction from PSD2 internal-transfer rows) (removed, 2026-07-14) | 2026-06-28 | [revolut-pockets.md](./features/revolut-pockets.md) |
-| Revolut sidecar (assisted-enrolment login connector) | 2026-10-31 | [revolut-sidecar.md](./features/revolut-sidecar.md) |
+| Revolut sidecar (assisted-enrolment login connector) | 2026-12-14 | [revolut-sidecar.md](./features/revolut-sidecar.md) |
 | Dividend forecast (shares, ETFs, SCPI) as upcoming capital income | 2026-11-05 | [dividend-forecast.md](./features/dividend-forecast.md) |
 
 ## Lessons
 
 | Lesson | Recorded | Note |
 |--------|----------|------|
-| Thread-bound context lost across an async thread hop (Spring Security × Spring AI MCP) | 2026-06-26 | [thread-local-context-across-async-hop.md](./lessons/thread-local-context-across-async-hop.md) |
 | Test a constant-time fix by counting crypto ops, not wall-clock time | 2026-06-27 | [timing-attack-test-by-op-count.md](./lessons/timing-attack-test-by-op-count.md) |
 | Demo-mode data resilience — truthy `{}` objects and stale TanStack Query references | 2026-06-28 | [demo-mode-data-resilience.md](./lessons/demo-mode-data-resilience.md) |
 | The savings-livrets integration seam — defects survive where two green streams meet | 2026-06-28 | [savings-livrets-integration-seam.md](./lessons/savings-livrets-integration-seam.md) |
-| Stop protocol surfaces false brief hypotheses before cargo-cult code | 2026-07-06 | [stop-protocol-discovers-false-hypotheses.md](./lessons/stop-protocol-discovers-false-hypotheses.md) |
-| Demo data must include all required interface properties | 2026-07-06 | [demo-data-interface-completeness.md](./lessons/demo-data-interface-completeness.md) |
-| A child row whose parent is filtered out of a list needs an explicit rendering fallback | 2026-07-14 | [orphaned-child-needs-a-rendering-fallback.md](./lessons/orphaned-child-needs-a-rendering-fallback.md) |
 | A final whole-branch review catches call sites no single task-scoped review can | 2026-07-14 | [final-whole-branch-review-catches-what-task-scoped-review-cannot.md](./lessons/final-whole-branch-review-catches-what-task-scoped-review-cannot.md) |
 
 ## Conventions

@@ -1,14 +1,10 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent } from '@/components/ui/card'
-import {
-  Warning,
-  ArrowsClockwise,
-  UploadSimple,
-  SignOut,
-} from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Text } from '@astryxdesign/core/Text'
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
+import { UploadSimple } from '@phosphor-icons/react'
 import {
   useClearTrSession,
   useImportTrCsv,
@@ -19,12 +15,14 @@ import { useAccounts } from '@/features/accounts/hooks'
 import { useConnectorError } from '@/features/sync/use-connector-error'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { formatTrAuthError, trErrorMessage } from '@/lib/errors'
-import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
+import { ConnectorErrorCard } from '@/components/sync/ConnectorDiagnostic'
+import { ConnectorNote, ConnectorSessionActions, ConnectorStatus } from '@/components/sync/ConnectorControls'
 import { TradeRepublicLogin } from '@/components/sync/TradeRepublicLogin'
 
 export function TradeRepublicTab() {
   const { t } = useTranslation()
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   const { error, errorCode, errorStep, reportable, setError, setLocalError } = useConnectorError()
 
   const { data: sessionStatus, isLoading: statusLoading } = useTrSessionStatus()
@@ -34,6 +32,9 @@ export function TradeRepublicTab() {
   const logoutMutation = useClearTrSession()
 
   const isConnected = sessionStatus?.isActive ?? false
+  if (confirmingDisconnect && !isConnected && !logoutMutation.isPending) {
+    setConfirmingDisconnect(false)
+  }
   const syncStatus = sessionStatus?.syncStatus ?? 'IDLE'
   const isSyncing = syncStatus === 'QUEUED' || syncStatus === 'RUNNING'
   const requestingSync = syncMutation.isPending || isSyncing
@@ -43,7 +44,6 @@ export function TradeRepublicTab() {
   const visibleError = error ?? backgroundError
   const canReportError = error ? reportable : Boolean(backgroundError)
   const visibleErrorCode = error ? errorCode : backgroundError ? (sessionStatus?.lastSyncError ?? null) : null
-  const visibleErrorStep = error ? errorStep : backgroundError ? 'sync' : null
   // Accounts a past session imported stop updating once it is gone (an expiry, a disconnect, or
   // the upgrade that dropped the old sessions): say so, the daily sync skips them silently.
   // CSV imports (tr_csv_*) never had a session, so they say nothing.
@@ -71,95 +71,67 @@ export function TradeRepublicTab() {
 
   function handleClear() {
     setError(null)
-    logoutMutation.mutate(undefined, { onError: (err: unknown) => setError(formatTrAuthError(err, t), extractTypedErrorCode(err), 'disconnect') })
+    logoutMutation.mutate(undefined, {
+      onSuccess: () => setConfirmingDisconnect(false),
+      onError: (err: unknown) => {
+        setConfirmingDisconnect(false)
+        setError(formatTrAuthError(err, t), extractTypedErrorCode(err), 'disconnect')
+      },
+    })
   }
 
   if (statusLoading) {
-    return <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+    return <Text type="supporting" color="secondary">{t('common.loading')}</Text>
   }
 
   return (
-    <div className="space-y-6">
-      {/* Session status card */}
-      <Card size="sm">
-        <CardContent>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              {isConnected ? (
-                <Badge className="bg-green-500/10 text-green-600 dark:text-green-400">
-                  {t('sync.tr.sessionActive')}
-                </Badge>
-              ) : (
-                <Badge variant="outline">
-                  {t('sync.tr.noSession')}
-                </Badge>
-              )}
-            </div>
-          </div>
-          {isSyncing && (
-            <p className="mt-2 text-sm text-muted-foreground">
-              {syncStatus === 'QUEUED' ? t('sync.tr.queued') : t('sync.tr.syncing')}
-            </p>
-          )}
-          {syncStatus === 'SUCCESS' && sessionStatus?.lastSyncCompletedAt && (
-            <p className="mt-2 text-sm text-emerald-600 dark:text-emerald-400">
-              {t('sync.tr.syncSuccess')}
-            </p>
-          )}
-        </CardContent>
-      </Card>
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus connected={isConnected} activeLabel={t('sync.tr.sessionActive')}>
+        {isSyncing && <ConnectorNote>{syncStatus === 'QUEUED' ? t('sync.tr.queued') : t('sync.tr.syncing')}</ConnectorNote>}
+        {syncStatus === 'SUCCESS' && sessionStatus?.lastSyncCompletedAt && (
+          <ConnectorNote tone="success">{t('sync.tr.syncSuccess')}</ConnectorNote>
+        )}
+      </ConnectorStatus>
 
       {visibleError && (
-        <Card size="sm" className="border-destructive/30">
-          <CardContent className="flex flex-wrap items-center gap-3">
-            <Warning className="size-5 shrink-0 text-destructive" />
-            <p className="min-w-0 flex-1 text-sm text-destructive">{visibleError}</p>
-            {canReportError && (
-              <ReportConnectorIssueButton
-                connectorId="trade-republic"
-                errorCode={visibleErrorCode}
-                step={visibleErrorStep}
-              />
-            )}
-            {error && (
-              <Button size="sm" variant="outline" onClick={() => setError(null)}>
-                {t('common.retry')}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+        <ConnectorErrorCard
+          message={visibleError} code={visibleErrorCode} step={error ? errorStep : 'sync'}
+          connectorId={canReportError ? 'trade-republic' : undefined}
+          onRetry={error ? () => setError(null) : undefined}
+        />
       )}
 
-      {/* Connected controls */}
       {isConnected && (
-        <div className="flex flex-wrap gap-3">
-          <Button onClick={handleSync} disabled={requestingSync}>
-            <ArrowsClockwise className={requestingSync ? 'animate-spin' : undefined} />
-            {requestingSync ? t('sync.tr.syncing') : t('sync.tr.sync')}
-          </Button>
-
-          <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={importCsvMutation.isPending}>
-            <UploadSimple />
-            {t('sync.tr.importCsv')}
-          </Button>
-
-          <Button variant="destructive" onClick={handleClear} disabled={logoutMutation.isPending}>
-            <SignOut />
-            {t('sync.tr.clearSession')}
-          </Button>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv"
-            className="hidden"
-            onChange={handleCsvChange}
+        <ConnectorSessionActions
+          translationPrefix="sync.tr" syncing={requestingSync} disconnecting={logoutMutation.isPending}
+          onSync={handleSync} onDisconnect={() => setConfirmingDisconnect(true)}
+        >
+          <Button
+            label={t('sync.tr.importCsv')}
+            icon={<Icon icon={UploadSimple} />}
+            variant="secondary"
+            isLoading={importCsvMutation.isPending}
+            onClick={() => fileInputRef.current?.click()}
           />
-        </div>
+          <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={handleCsvChange} />
+        </ConnectorSessionActions>
       )}
+
+      <ConfirmDialog
+        open={confirmingDisconnect}
+        onOpenChange={(open) => {
+          if (!open && !logoutMutation.isPending) setConfirmingDisconnect(false)
+        }}
+        title={t('sync.tr.clearSession')}
+        description={t('sync.disconnectSessionConfirm')}
+        confirmLabel={t('sync.tr.clearSession')}
+        variant="destructive"
+        loading={logoutMutation.isPending}
+        onConfirm={handleClear}
+      />
 
       {staleAccounts && !visibleError && (
-        <p className="text-sm text-muted-foreground">{t('sync.tr.staleAccounts')}</p>
+        <Text type="supporting" color="secondary">{t('sync.tr.staleAccounts')}</Text>
       )}
 
       {!isConnected && <TradeRepublicLogin variant="page" maskedPhone={sessionStatus?.maskedPhone ?? null} />}

@@ -4,9 +4,9 @@
 //! - `GET /health` -> `{"status": "ok"}`
 //! - `POST /initiate` `{username, password}` -> `{processId, totpRequired, sessionBlob?}`
 //! - `POST /complete` `{processId, code}` -> `{sessionBlob}`
-//! - `POST /portfolio` `{sessionBlob}` -> `{cashEur, positions: [...]}`
+//! - `POST /portfolio` `{sessionBlob}` -> `{cashEur, cashBalances: [...], positions: [...]}`
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -256,7 +256,12 @@ impl NativeDegiro {
             .map(Vec::as_slice)
             .unwrap_or(&[]);
 
-        let cash_eur = parse_cash_eur(cash_rows);
+        let cash_balances = parse_cash_balances(cash_rows);
+        let cash_eur = cash_balances
+            .iter()
+            .find(|b| b.currency == "EUR")
+            .map(|b| b.amount)
+            .unwrap_or(Decimal::ZERO);
         let raw_positions = parse_raw_positions(portfolio_rows);
         let product_ids: Vec<String> = raw_positions
             .iter()
@@ -270,8 +275,20 @@ impl NativeDegiro {
                 .await
         };
         let positions = build_positions(&raw_positions, &products);
+        // Without the product currency a USD or GBp price would be counted as euros: refuse the
+        // portfolio (a failed product lookup or a product without currency) rather than guess.
+        if positions
+            .iter()
+            .any(|p| !p.quantity.is_zero() && p.currency.is_none())
+        {
+            return Err(NativeSidecarError::new(
+                StatusCode::BAD_GATEWAY,
+                "Could not identify the currency of a DEGIRO position",
+            ));
+        }
         Ok(PortfolioOutput {
             cash_eur,
+            cash_balances,
             positions,
         })
     }
@@ -489,6 +506,7 @@ pub struct ProductInfo {
     pub isin: Option<String>,
     pub symbol: Option<String>,
     pub name: Option<String>,
+    pub currency: Option<String>,
     pub close_price: Option<Decimal>,
 }
 
@@ -502,10 +520,20 @@ pub struct RawPosition {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CashBalanceOutput {
+    pub currency: String,
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    pub amount: Decimal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PositionOutput {
     pub isin: Option<String>,
     pub symbol: String,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
     #[serde(with = "rust_decimal::serde::arbitrary_precision")]
     pub quantity: Decimal,
     #[serde(with = "rust_decimal::serde::arbitrary_precision")]
@@ -519,6 +547,7 @@ pub struct PositionOutput {
 pub struct PortfolioOutput {
     #[serde(with = "rust_decimal::serde::arbitrary_precision")]
     pub cash_eur: Decimal,
+    pub cash_balances: Vec<CashBalanceOutput>,
     pub positions: Vec<PositionOutput>,
 }
 
@@ -566,11 +595,27 @@ fn parse_decimal_or_zero(value: Option<&Value>) -> Decimal {
     parse_decimal_opt(value).unwrap_or(Decimal::ZERO)
 }
 
+/// An ISO 4217 code (three letters) or GBp/GBX pence. Anything else (DEGIRO also reports
+/// internal pockets such as `FLATEX_EUR`) is not a currency and gets no FX lookup.
+fn sanitize_currency(value: Option<&Value>) -> Option<String> {
+    let raw = sanitize_string(value)?;
+    let trimmed = raw.trim();
+    if trimmed == "GBp" {
+        return Some("GBp".to_owned());
+    }
+    if trimmed.len() == 3 && trimmed.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return Some(trimmed.to_ascii_uppercase());
+    }
+    tracing::warn!("DEGIRO: ignoring a non-ISO currency code {trimmed:?}");
+    None
+}
+
 pub fn sanitize_product_info(info: &Value) -> ProductInfo {
     ProductInfo {
         isin: sanitize_string(info.get("isin")),
         symbol: sanitize_string(info.get("symbol")),
         name: sanitize_string(info.get("name")),
+        currency: sanitize_currency(info.get("currency")),
         close_price: parse_decimal_opt(info.get("closePrice")),
     }
 }
@@ -591,14 +636,32 @@ pub fn value_pairs_to_dict(item: &Value) -> Map<String, Value> {
     item.as_object().cloned().unwrap_or_default()
 }
 
-pub fn parse_cash_eur(cash_funds_rows: &[Value]) -> Decimal {
+pub fn parse_cash_balances(cash_funds_rows: &[Value]) -> Vec<CashBalanceOutput> {
+    let mut totals: BTreeMap<String, Decimal> = BTreeMap::new();
     for row in cash_funds_rows {
         let flat = value_pairs_to_dict(row);
-        if flat.get("currencyCode").and_then(Value::as_str) == Some("EUR") {
-            return parse_decimal_or_zero(flat.get("value"));
+        let Some(currency) = sanitize_currency(flat.get("currencyCode")) else {
+            continue;
+        };
+        let amount = parse_decimal_or_zero(flat.get("value"));
+        if amount.is_zero() {
+            continue;
         }
+        *totals.entry(currency).or_insert(Decimal::ZERO) += amount;
     }
-    Decimal::ZERO
+    totals
+        .into_iter()
+        .filter(|(_, amount)| !amount.is_zero())
+        .map(|(currency, amount)| CashBalanceOutput { currency, amount })
+        .collect()
+}
+
+pub fn parse_cash_eur(cash_funds_rows: &[Value]) -> Decimal {
+    parse_cash_balances(cash_funds_rows)
+        .into_iter()
+        .find(|b| b.currency == "EUR")
+        .map(|b| b.amount)
+        .unwrap_or(Decimal::ZERO)
 }
 
 pub fn is_real_product_id(product_id: Option<&Value>) -> bool {
@@ -682,6 +745,7 @@ pub fn build_positions(
                     .and_then(|i| i.symbol.clone())
                     .unwrap_or_else(|| fallback_id.clone()),
                 name: info.and_then(|i| i.name.clone()).unwrap_or(fallback_id),
+                currency: info.and_then(|i| i.currency.clone()),
                 quantity: p.size,
                 buying_price: p.break_even_price,
                 current_price,

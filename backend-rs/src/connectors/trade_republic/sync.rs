@@ -19,7 +19,7 @@ use super::csv;
 use crate::AppState;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
-    JobResult, SessionView, SidecarSession, SidecarSyncStatus, SyncJob, SyncStrategy, SyncTemplate,
+    JobResult, SidecarSession, SidecarSyncStatus, SyncJob, SyncStrategy, SyncTemplate,
 };
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
@@ -35,7 +35,6 @@ use crate::ledger::{holdings, members, transactions};
 
 const BANK: SidecarBank = SidecarBank::TradeRepublic;
 pub const PROVIDER: &str = "Trade Republic";
-const SOURCE: &str = "trade-republic";
 const FIRST_IMPORT_YEARS: u32 = 3;
 const OVERLAP_DAYS: u64 = 14;
 /// The longest window tr-auth's /transactions accepts (EXPORT_MAX_DAYS there).
@@ -55,6 +54,7 @@ pub struct SessionStatusResponse {
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     pub masked_phone: Option<String>,
 }
@@ -66,19 +66,10 @@ impl SessionStatusResponse {
             sync_status: SidecarSyncStatus::Idle,
             last_sync_started_at: None,
             last_sync_completed_at: None,
+            last_successful_sync_at: None,
             last_sync_error: None,
             masked_phone: None,
         }
-    }
-}
-
-impl SessionView for SessionStatusResponse {
-    fn is_active(&self) -> bool {
-        self.is_active
-    }
-
-    fn last_sync_error(&self) -> Option<SidecarErrorCode> {
-        self.last_sync_error
     }
 }
 
@@ -95,6 +86,7 @@ pub struct AuthInitResponse {
 /// call), and TR's CSV export of the activity (None when it was not fetched).
 pub struct Prepared {
     accounts: Vec<TrAccountData>,
+    default_complete: bool,
     tickers: HashMap<String, TickerResult>,
     csv: Option<String>,
 }
@@ -112,10 +104,10 @@ impl SyncStrategy for Strategy {
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Prepared> {
         let session = adapter::open_session(state, &job.plain_state).await?;
         let token = session.session_token.clone().unwrap_or_default();
-        let accounts = adapter::fetch_accounts(state, &token, session.claims.as_ref()).await?;
+        let portfolio = adapter::fetch_accounts(state, &token, session.claims.as_ref()).await?;
         // OpenFIGI can take seconds per ISIN: resolved here, outside the commit.
         let mut tickers = HashMap::new();
-        for data in &accounts {
+        for data in &portfolio.accounts {
             for position in &data.positions {
                 if !tickers.contains_key(&position.isin) {
                     let resolved = state.connectors.seams.isin.resolve(&position.isin).await;
@@ -125,7 +117,8 @@ impl SyncStrategy for Strategy {
         }
         let csv = fetch_transactions_csv(state, job).await?;
         Ok(Prepared {
-            accounts,
+            accounts: portfolio.accounts,
+            default_complete: portfolio.default_complete,
             tickers,
             csv,
         })
@@ -158,17 +151,13 @@ impl SyncStrategy for Strategy {
         if pea_persisted {
             zero_legacy_duplicate_pea_accounts(state, conn, job.member_id, synced_at).await?;
         }
-        // Native crypto lives in the default portfolio: when it answered with none left, an
-        // existing TR Crypto is cleared, but an empty one is never created.
-        let default_answered = prepared
-            .accounts
-            .iter()
-            .any(|a| a.external_id == EXTERNAL_ID_SECURITIES);
+        // Native crypto lives in the default portfolio: when every default sub-account answered
+        // cleanly with none left, an existing TR Crypto is cleared, but an empty one is never created.
         let crypto_returned = prepared
             .accounts
             .iter()
             .any(|a| a.external_id == EXTERNAL_ID_CRYPTO);
-        if default_answered
+        if prepared.default_complete
             && !crypto_returned
             && let Some(existing) = accounts::find_by_external_id_and_member(
                 &mut *conn,
@@ -231,20 +220,13 @@ impl SyncStrategy for Strategy {
     fn price_needs(&self, prepared: &Prepared) -> PriceNeeds {
         let mut needs = PriceNeeds::default();
         for account in &prepared.accounts {
-            needs.account(
-                account.account_type,
-                "EUR",
-                None,
-                account
-                    .positions
-                    .iter()
-                    .filter_map(|position| prepared.tickers.get(&position.isin))
-                    .map(|resolved| resolved.ticker.as_str()),
-            );
-            if account.account_type != AccountType::Crypto {
-                for position in &account.positions {
-                    needs.isin(Some(&position.isin));
-                }
+            needs.account(account.account_type, "EUR", None, [""; 0]);
+            for position in &account.positions {
+                let ticker = prepared
+                    .tickers
+                    .get(&position.isin)
+                    .map_or("", |resolved| resolved.ticker.as_str());
+                needs.line(account.account_type, ticker, Some(&position.isin));
             }
         }
         needs
@@ -433,11 +415,7 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {
 
 /// The daily scheduler's entry (track T8).
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(member_id, SOURCE, get_status(state, member_id), || async {
-            queue_sync(state, member_id).await.map(|_| ())
-        })
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 fn to_status(state: &AppState, session: &SidecarSession) -> SessionStatusResponse {
@@ -446,6 +424,7 @@ fn to_status(state: &AppState, session: &SidecarSession) -> SessionStatusRespons
         sync_status: session.sync_status,
         last_sync_started_at: session.last_sync_started_at,
         last_sync_completed_at: session.last_sync_completed_at,
+        last_successful_sync_at: session.last_successful_sync_at,
         last_sync_error: session.last_sync_error,
         masked_phone: mask_phone(phone_of(state, session).as_deref()),
     }
@@ -682,30 +661,21 @@ async fn zero_legacy_duplicate_pea_accounts(
     member_id: i64,
     synced_at: DateTime<Utc>,
 ) -> AppResult<()> {
+    // A concurrent manual takeover must be visible before deleting holdings. Avoid
+    // locking cleared accounts while sync owns the session that deletion may need.
     let candidates =
-        accounts::find_all_by_member_and_provider(&mut *conn, member_id, PROVIDER).await?;
+        accounts::lock_nonempty_synced_accounts(&mut *conn, member_id, "tr_pea_", AccountType::Pea)
+            .await?;
     let ctx = SnapshotContext {
         prices: &*state.ledger.prices,
         today: state.clock.today(),
         now: synced_at,
     };
     for account in candidates {
-        if account.is_manual || account.account_type != AccountType::Pea {
-            continue;
-        }
         let Some(external_id) = account.external_account_id.as_deref() else {
             continue;
         };
         if !is_legacy_duplicate_pea_id(external_id) {
-            continue;
-        }
-        let has_holdings = !holdings::find_by_account(&mut *conn, account.id)
-            .await?
-            .is_empty();
-        if account.current_balance.is_zero()
-            && account.cash_balance.is_none_or(|c| c.is_zero())
-            && !has_holdings
-        {
             continue;
         }
         tracing::info!(

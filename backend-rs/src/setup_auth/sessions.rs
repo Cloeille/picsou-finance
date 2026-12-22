@@ -27,8 +27,17 @@ struct SessionResponse {
     current: bool,
 }
 
-fn current_series(headers: &HeaderMap) -> Option<uuid::Uuid> {
-    cookies::read(headers, cookies::PERSISTENT).and_then(|c| persistent::series_from_cookie(&c))
+async fn current_session(
+    state: &AppState,
+    headers: &HeaderMap,
+    user_id: i64,
+) -> AppResult<Option<persistent::PersistentSession>> {
+    match cookies::read(headers, cookies::PERSISTENT).filter(|c| !c.trim().is_empty()) {
+        Some(cookie) => Ok(persistent::find_verified_active(state, &cookie)
+            .await?
+            .filter(|s| s.user_id == user_id)),
+        None => Ok(None),
+    }
 }
 
 pub async fn list(
@@ -36,7 +45,9 @@ pub async fn list(
     auth: Auth,
     headers: HeaderMap,
 ) -> AppResult<Response> {
-    let current = current_series(&headers);
+    let current = current_session(&state, &headers, auth.user.id)
+        .await?
+        .map(|s| s.series_id);
     let sessions = persistent::list_active_for_user(&state.db, auth.user.id).await?;
     let body: Vec<SessionResponse> = sessions
         .into_iter()
@@ -72,14 +83,10 @@ pub async fn revoke_all_except_current(
     auth: Auth,
     headers: HeaderMap,
 ) -> AppResult<Response> {
-    let current = current_series(&headers);
-    let except = persistent::list_active_for_user(&state.db, auth.user.id)
-        .await?
-        .into_iter()
-        .find(|s| current == Some(s.series_id))
-        .map(|s| s.id);
-    match except {
-        Some(id) => persistent::revoke_all_for_user_except(&state, auth.user.id, id).await?,
+    match current_session(&state, &headers, auth.user.id).await? {
+        Some(session) => {
+            persistent::revoke_all_for_user_except(&state, auth.user.id, session.id).await?
+        }
         None => persistent::revoke_all_for_user(&state, auth.user.id).await?,
     };
     Ok(StatusCode::NO_CONTENT.into_response())

@@ -1,18 +1,14 @@
-import { useState } from 'react'
-import { NativeSelect } from '@/components/shared/NativeSelect'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { Skeleton } from '@/components/ui/skeleton'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
+import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout'
+import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
 import { useClassifyHolding, useHoldingClassification } from '@/features/analysis/hooks'
+import { extractErrorMessage } from '@/lib/errors'
 import { translateCountryName } from '@/lib/utils'
 import type {
   HoldingClassificationRequest,
@@ -65,139 +61,166 @@ const TIER_KEYS: WealthTier[] = [
 ]
 
 /**
+ * "Let Picsou decide": the field keeps no override and follows the data sources. A Selector's
+ * value cannot be the empty string, so the choice has a value of its own.
+ */
+const INHERIT = 'inherit'
+
+const fromChoice = (value: string) => (value === INHERIT ? null : value)
+
+/** Cancel and Save side by side from 640 px; stacked at full width below, Save on top. */
+const FOOTER_ROW = 'flex flex-col-reverse gap-3 sm:flex-row sm:justify-end [&>*]:w-full sm:[&>*]:w-auto'
+
+/** A field, then what the sources found or why to change it, in small grey text under it. */
+function ClassificationField({
+  label,
+  value,
+  options,
+  onChange,
+  hint,
+}: {
+  label: string
+  value: string
+  options: SelectorOptionType[]
+  onChange: (value: string) => void
+  hint?: string
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Selector
+        label={label}
+        width="100%"
+        presentation="adaptive"
+        hasSearch={options.length > 12}
+        searchPlaceholder={t('common.search')}
+        emptySearchText={t('common.noResults')}
+        options={options}
+        value={value}
+        onChange={onChange}
+      />
+      {hint && <Text type="supporting" color="secondary">{hint}</Text>}
+    </div>
+  )
+}
+
+/**
  * The editor body, mounted only once the current classification has loaded and keyed on it, so
  * every field can seed from a lazy `useState` initializer instead of an effect — the shape the
  * React Compiler's `set-state-in-effect` rule requires, and what the sibling modals already do.
  */
 function ClassificationForm({
+  header,
   current,
   saving,
+  error,
   onSubmit,
   onClose,
 }: {
+  /** The dialog's header: the form draws the whole layout, its footer with it. */
+  header: ReactNode
   current: HoldingClassificationView
   saving: boolean
+  error: string | null
   onSubmit: (body: HoldingClassificationRequest) => void
   onClose: () => void
 }) {
   const { t, i18n } = useTranslation()
   const language = i18n?.resolvedLanguage ?? i18n?.language
 
-  const [sector, setSector] = useState(() => current.sectorKey ?? '')
-  const [country, setCountry] = useState(() => current.countryKey ?? '')
-  const [tier, setTier] = useState<string>(() => current.wealthTier ?? '')
+  const [sector, setSector] = useState(() => current.sectorKey ?? INHERIT)
+  const [country, setCountry] = useState(() => current.countryKey ?? INHERIT)
+  const [tier, setTier] = useState<string>(() => current.wealthTier ?? INHERIT)
 
   function submit() {
-    // Empty means "stop overriding this field" — the backend drops the row once all three are
-    // null, so clearing a mistake restores the provider's own answer rather than freezing a blank.
+    // "Let Picsou decide" means "stop overriding this field": the backend drops the row once all
+    // three are null, so clearing a mistake restores the provider's own answer rather than
+    // freezing a blank.
     onSubmit({
-      sectorKey: sector === '' ? null : sector,
-      countryKey: country === '' ? null : country,
-      wealthTier: tier === '' ? null : (tier as WealthTier),
+      sectorKey: fromChoice(sector),
+      countryKey: fromChoice(country),
+      wealthTier: fromChoice(tier) as WealthTier | null,
     })
   }
+
+  const inherit = { value: INHERIT, label: t('analysis.classification.inherit') }
+  // The unlisted choice sits apart from the real sectors and regions, as a different kind of answer.
+  const sectorOptions: SelectorOptionType[] = [
+    inherit,
+    ...SECTOR_KEYS.map((key) => ({ value: key, label: t(`holdings.insight.sectorNames.${key}`, key) })),
+    { type: 'divider' },
+    { value: UNLISTED_SECTOR, label: t(`holdings.insight.sectorNames.${UNLISTED_SECTOR}`) },
+  ]
+  const countryOptions: SelectorOptionType[] = [
+    inherit,
+    ...COUNTRY_KEYS.map((key) => ({ value: key, label: translateCountryName(t, key, language) })),
+    { type: 'divider' },
+    { value: UNLISTED_COUNTRY, label: t(`holdings.insight.countryNames.${UNLISTED_COUNTRY}`) },
+  ]
+  const tierOptions: SelectorOptionType[] = [
+    inherit,
+    ...TIER_KEYS.map((key) => ({ value: key, label: t(`analysis.tiers.${key}`, key) })),
+  ]
 
   const inferredSector = current.inferredSectorKey
   const inferredCountry = current.inferredCountryKey
 
   return (
-    <>
-      <div className="space-y-6">
-        <div className="space-y-2">
-          <Label htmlFor="classification-sector">
-            {t('analysis.classification.sector')}
-          </Label>
-          <NativeSelect
-            id="classification-sector"
-            
-            value={sector}
-            onChange={(e) => setSector(e.target.value)}
-          >
-            <option value="">{t('analysis.classification.inherit')}</option>
-            {SECTOR_KEYS.map((key) => (
-              <option key={key} value={key}>
-                {t(`holdings.insight.sectorNames.${key}`, key)}
-              </option>
-            ))}
-            <option disabled>──────────</option>
-            <option value={UNLISTED_SECTOR}>
-              {t(`holdings.insight.sectorNames.${UNLISTED_SECTOR}`)}
-            </option>
-          </NativeSelect>
-          {/* Shown, never pre-selected: adopting a guess by default would turn it into a permanent
-              hand-made override that stops tracking the provider. */}
-          {inferredSector && (
-            <p className="text-sm text-muted-foreground">
-              {t('analysis.classification.inferred', {
-                value: t(`holdings.insight.sectorNames.${inferredSector}`, inferredSector),
-              })}
-            </p>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="classification-country">
-            {t('analysis.classification.country')}
-          </Label>
-          <NativeSelect
-            id="classification-country"
-            
-            value={country}
-            onChange={(e) => setCountry(e.target.value)}
-          >
-            <option value="">{t('analysis.classification.inherit')}</option>
-            {COUNTRY_KEYS.map((key) => (
-              <option key={key} value={key}>
-                {translateCountryName(t, key, language)}
-              </option>
-            ))}
-            <option disabled>──────────</option>
-            <option value={UNLISTED_COUNTRY}>
-              {t(`holdings.insight.countryNames.${UNLISTED_COUNTRY}`)}
-            </option>
-          </NativeSelect>
-          {inferredCountry && (
-            <p className="text-sm text-muted-foreground">
-              {t('analysis.classification.inferred', {
-                value: translateCountryName(t, inferredCountry, language),
-              })}
-            </p>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="classification-tier">{t('analysis.classification.tier')}</Label>
-          <NativeSelect
-            id="classification-tier"
-            
-            value={tier}
-            onChange={(e) => setTier(e.target.value)}
-          >
-            <option value="">{t('analysis.classification.inherit')}</option>
-            {TIER_KEYS.map((key) => (
-              <option key={key} value={key}>
-                {t(`analysis.tiers.${key}`, key)}
-              </option>
-            ))}
-          </NativeSelect>
-          <p className="text-sm text-muted-foreground">
-            {t('analysis.classification.tierHint')}
-          </p>
-        </div>
-      </div>
-
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose}>
-          {t('common.cancel')}
-        </Button>
-        <Button type="button" onClick={submit} disabled={saving}>
-          {t('common.save')}
-        </Button>
-      </DialogFooter>
-    </>
+    <Layout
+      header={header}
+      content={
+        <LayoutContent>
+          <div className="flex flex-col gap-5">
+            {error && <Banner status="error" title={error} role="alert" />}
+            {/* What the sources found is shown, never pre-selected: adopting a guess by default
+                would turn it into a permanent hand-made override that stops tracking them. */}
+            <ClassificationField
+              label={t('analysis.classification.sector')}
+              value={sector}
+              options={sectorOptions}
+              onChange={setSector}
+              hint={inferredSector
+                ? t('analysis.classification.inferred', {
+                    value: t(`holdings.insight.sectorNames.${inferredSector}`, inferredSector),
+                  })
+                : undefined}
+            />
+            <ClassificationField
+              label={t('analysis.classification.country')}
+              value={country}
+              options={countryOptions}
+              onChange={setCountry}
+              hint={inferredCountry
+                ? t('analysis.classification.inferred', { value: translateCountryName(t, inferredCountry, language) })
+                : undefined}
+            />
+            <ClassificationField
+              label={t('analysis.classification.tier')}
+              value={tier}
+              options={tierOptions}
+              onChange={setTier}
+              hint={t('analysis.classification.tierHint')}
+            />
+          </div>
+        </LayoutContent>
+      }
+      footer={
+        <LayoutFooter>
+          <div className={FOOTER_ROW}>
+            <Button label={t('common.cancel')} variant="secondary" onClick={onClose} className="picsou-touch-hit" />
+            <Button label={t('common.save')} variant="primary" onClick={submit} isLoading={saving} className="picsou-touch-hit" />
+          </div>
+        </LayoutFooter>
+      }
+    />
   )
 }
 
+/**
+ * Corrects what the data sources say about a security: its sector, its region and the wealth
+ * tier it counts in. An Astryx dialog, so it opens over the position's own details instead of
+ * closing them.
+ */
 export function HoldingClassificationModal({
   open,
   accountId,
@@ -225,36 +248,71 @@ export function HoldingClassificationModal({
   // resolves. The keyed remount stays, because docs/conventions/frontend.md forbids re-seeding
   // form state from an effect.
   const classify = useClassifyHolding()
+  const handleClose = () => {
+    classify.reset()
+    onClose()
+  }
+
+  const header = (
+    <DialogHeader
+      title={t('analysis.classification.title')}
+      subtitle={name && name !== ticker ? `${name} · ${ticker}` : (ticker ?? undefined)}
+      onOpenChange={(next) => { if (!next) handleClose() }}
+    />
+  )
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t('analysis.classification.title')}</DialogTitle>
-          <DialogDescription>
-            {name ? `${name} · ${ticker}` : ticker}
-          </DialogDescription>
-        </DialogHeader>
-
-        {current.isPending || !current.data || accountId == null || !ticker ? (
-          <div className="space-y-4">
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
-          </div>
-        ) : (
-          <ClassificationForm
-            // Remounts when the loaded classification changes, so the lazy initializers re-seed.
-            key={`${current.data.ticker}-${current.data.sectorKey}-${current.data.countryKey}-${current.data.wealthTier}`}
-            current={current.data}
-            saving={classify.isPending}
-            onSubmit={(body) =>
-              classify.mutate({ accountId, ticker, body }, { onSuccess: onClose })
-            }
-            onClose={onClose}
-          />
-        )}
-      </DialogContent>
+    <Dialog
+      isOpen={open}
+      onOpenChange={(next) => { if (!next) handleClose() }}
+      width={480}
+      padding={6}
+      purpose="form"
+    >
+      {current.isError && !current.data ? (
+        <Layout
+          header={header}
+          content={
+            <LayoutContent>
+              <Banner status="error" title={extractErrorMessage(current.error, t('common.error'))} role="alert" />
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter>
+              <div className={FOOTER_ROW}>
+                <Button label={t('common.close')} variant="secondary" onClick={handleClose} className="picsou-touch-hit" />
+                <Button label={t('common.retry')} variant="primary" onClick={() => void current.refetch()} className="picsou-touch-hit" />
+              </div>
+            </LayoutFooter>
+          }
+        />
+      ) : current.isPending || !current.data || accountId == null || !ticker ? (
+        <Layout
+          header={header}
+          content={
+            <LayoutContent>
+              <div className="flex flex-col gap-5" aria-busy>
+                <Skeleton height={56} />
+                <Skeleton height={56} />
+                <Skeleton height={56} />
+              </div>
+            </LayoutContent>
+          }
+        />
+      ) : (
+        <ClassificationForm
+          // Remounts when the loaded classification changes, so the lazy initializers re-seed.
+          key={`${current.data.ticker}-${current.data.sectorKey}-${current.data.countryKey}-${current.data.wealthTier}`}
+          header={header}
+          current={current.data}
+          saving={classify.isPending}
+          error={classify.error ? extractErrorMessage(classify.error, t('common.error')) : null}
+          onSubmit={(body) =>
+            classify.mutate({ accountId, ticker, body }, { onSuccess: handleClose })
+          }
+          onClose={handleClose}
+        />
+      )}
     </Dialog>
   )
 }

@@ -376,3 +376,12 @@ PAYMENT_DEMAND = {'amount': {'value': 1473.5, 'currencyCode': 'EUR'},
  'status': 'PAID',
  'taxExemptionDemand': False,
  'type': 'EARLY_RELEASE'}
+
+# A payment demand the saver canceled: listed as finished, with no detail link.
+CANCELED_PAYMENT = {'_links': {},
+ 'date': '2023-09-04',
+ 'finished': True,
+ 'id': '10000-1000000000001-PAYMENT_DEMANDS-2023-09-04-IND-2',
+ 'nature': {'code': 'EARLY_RELEASE'},
+ 'status': 'CANCELED',
+ 'type': 'PAYMENT_DEMANDS'}

@@ -83,10 +83,14 @@ pub fn register(routes: &mut Routes) {
         .delete("/api/natixis/session", clear);
 }
 
+const MAX_COMPANY_NUMBER: u64 = 999_999_999_999_999;
+
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct InitiateRequest {
     email: Option<String>,
     password: Option<String>,
+    company_number: Option<u64>,
 }
 
 impl Validate for InitiateRequest {
@@ -95,6 +99,15 @@ impl Validate for InitiateRequest {
         e.not_blank("email", email).size("email", email, 0, 254);
         e.not_blank("password", password)
             .size("password", password, 0, 100);
+        if let Some(company_number) = self.company_number
+            && !(1..=MAX_COMPANY_NUMBER).contains(&company_number)
+        {
+            let message = e.default_message(
+                "must be between 1 and 999999999999999",
+                "doit être compris entre 1 et 999999999999999",
+            );
+            e.add("companyNumber", message);
+        }
     }
 }
 
@@ -136,10 +149,14 @@ async fn initiate(
     consume(&state, &policies::NATIXIS_AUTH, &ip, AUTH_RATE_LIMITED)?;
     let member_id = auth.member_id;
     let generation = logins(&state).generation(member_id);
+    let mut payload = json!({ "email": req.email, "password": req.password });
+    if let Some(company_number) = req.company_number {
+        payload["companyNumber"] = json!(company_number);
+    }
     let result: SidecarInitiate = client(&state)
         .post(
             "/initiate",
-            &json!({ "email": req.email, "password": req.password }),
+            &payload,
             AUTH_TIMEOUT,
             "Could not initiate Natixis Interépargne authentication",
             Some(SidecarErrorCode::InvalidCredentials),
@@ -169,6 +186,7 @@ async fn initiate(
                 Pending {
                     login: String::new(),
                     password: String::new(),
+                    site: None,
                     expires_at: now + chrono::Duration::seconds(PENDING_ATTEMPT_SECONDS),
                     member_id,
                     generation,
@@ -336,14 +354,7 @@ async fn recover_before(state: &AppState, stale_before: DateTime<Utc>) -> sqlx::
 
 /// The daily scheduler's entry (track T8).
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(
-            member_id,
-            "natixis",
-            get_status(state, member_id),
-            || async { queue_sync(state, member_id).await.map(|_| ()) },
-        )
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -367,7 +378,6 @@ struct Operation {
 #[serde(rename_all = "camelCase")]
 struct PositionsData {
     plans: Option<Vec<Option<PlanData>>>,
-    session_state: Option<String>,
     operations_complete: Option<bool>,
     operations: Option<Vec<Option<Operation>>>,
     operations_from: Option<String>,
@@ -403,28 +413,32 @@ pub struct Strategy;
 impl SyncStrategy for Strategy {
     type Prepared = Prepared;
 
+    fn renewal_only_error(
+        &self,
+        original: &str,
+        replacement: &str,
+        code: &str,
+    ) -> Option<SidecarErrorCode> {
+        use crate::native_sidecars::natixis::{is_collection_error, is_rotation};
+
+        if !is_collection_error(code) || !is_rotation(original, replacement) {
+            return None;
+        }
+        BANK.parse(Some(code))
+    }
+
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Prepared> {
-        let fetched: Option<PositionsData> = {
-            let client = client(state);
-            let message = "Could not fetch Natixis Interépargne plans";
-            let response = client
-                .post_raw(
-                    "/positions",
-                    &json!({ "sessionState": job.plain_state }),
-                    POSITIONS_TIMEOUT,
-                )
-                .await
-                .map_err(|e| client.map_call_error(message, e))?;
-            if !response.is_success() {
-                return Err(client
-                    .map_status(message, &response, Some(SidecarErrorCode::SessionExpired))
-                    .into());
-            }
-            client.decode(message, &response)?
-        };
-        let fetched = fetched
+        let fetched: PositionsData = template()
+            .read_rotating_snapshot(
+                state,
+                job,
+                client(state),
+                "/positions",
+                POSITIONS_TIMEOUT,
+                "Could not fetch Natixis Interépargne plans",
+            )
+            .await?
             .ok_or_else(|| error(SidecarErrorCode::InvalidData, "Natixis returned no answer"))?;
-        store_refreshed_state(state, job, fetched.session_state.as_deref()).await?;
         let plans = fetched.plans.clone().ok_or_else(|| {
             error(
                 SidecarErrorCode::PortfolioIncomplete,
@@ -447,10 +461,10 @@ impl SyncStrategy for Strategy {
         prepared: &Prepared,
         synced_at: DateTime<Utc>,
     ) -> JobResult<()> {
-        let imported = accounts::find_all_by_member_and_provider_for_update(
+        let imported = accounts::find_all_by_member_and_external_id_prefix_for_update(
             &mut *conn,
             job.member_id,
-            PROVIDER,
+            EXTERNAL_ID_PREFIX,
         )
         .await?;
         if members::find_by_id(&mut *conn, job.member_id)
@@ -489,8 +503,8 @@ impl SyncStrategy for Strategy {
             let Some(external_id) = account.external_account_id.as_deref() else {
                 continue;
             };
-            if !external_id.starts_with(EXTERNAL_ID_PREFIX)
-                || listed.contains(external_id)
+            if listed.contains(external_id)
+                || account.is_manual
                 || account.current_balance.is_zero()
             {
                 continue;
@@ -517,33 +531,6 @@ impl SyncStrategy for Strategy {
     fn describe(&self, prepared: &Prepared) -> String {
         format!("plans={}", prepared.plans.len())
     }
-}
-
-/// Keeps the renewed refresh token the sidecar handed back, even if the import then fails.
-async fn store_refreshed_state(
-    state: &AppState,
-    job: &SyncJob,
-    plain: Option<&str>,
-) -> JobResult<()> {
-    let Some(plain) = plain.filter(|s| !s.trim().is_empty()) else {
-        tracing::warn!(
-            "Natixis returned no session state, keeping the stored one (member={})",
-            job.member_id
-        );
-        return Ok(());
-    };
-    let encrypted = state.crypto.encrypt(plain)?;
-    let mut tx = state.db.begin().await?;
-    if let Some(mut current) =
-        session::find_by_id_for_update(&mut tx, job.session_id, job.member_id).await?
-        && current.active
-    {
-        let now = state.clock.now();
-        current.update_session_state(encrypted, now);
-        session::save(&mut tx, &current, now).await?;
-    }
-    tx.commit().await?;
-    Ok(())
 }
 
 /// The operations history, or None when it is missing or unreadable: the stored one is kept.
@@ -670,13 +657,15 @@ async fn reconcile_operations(
     member_id: i64,
 ) -> JobResult<()> {
     let mut by_account: BTreeMap<String, (i64, Vec<&PreparedOperation>)> = BTreeMap::new();
-    for account in
-        accounts::find_all_by_member_and_provider(&mut *conn, member_id, PROVIDER).await?
+    // By external id, as for closing: the member can edit the provider label.
+    for account in accounts::find_all_by_member_and_external_id_prefix(
+        &mut *conn,
+        member_id,
+        EXTERNAL_ID_PREFIX,
+    )
+    .await?
     {
-        if let Some(id) = account
-            .external_account_id
-            .filter(|id| id.starts_with(EXTERNAL_ID_PREFIX))
-        {
+        if let Some(id) = account.external_account_id {
             by_account.insert(id, (account.id, Vec::new()));
         }
     }

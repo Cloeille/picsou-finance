@@ -1,6 +1,6 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query'
+import type { QueryKey, UseMutationResult, UseQueryResult } from '@tanstack/react-query'
 import { QUERY_STALE_TIMES } from '@/lib/constants'
 import { trackFeature } from '@/lib/telemetry'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
@@ -16,6 +16,7 @@ import {
   ibkrApi,
   simplefinApi,
   wiseApi,
+  yomoniApi,
   louveApi,
 } from './api'
 import { ACCOUNT_VIEWS, syncKeys } from './keys'
@@ -118,12 +119,48 @@ export function useDeleteBankConnection() {
   })
 }
 
+/**
+ * Invalidates dependent views only when a polled sync transitions into `SUCCESS` or advances to a
+ * newer `lastSyncCompletedAt` after mount — never on initial mount for an already-completed sync.
+ */
+function useRefreshOnSyncCompletion(
+  scopeKey: string,
+  hasData: boolean,
+  syncStatus: string | undefined,
+  completedAt: string | null | undefined,
+  keys: readonly QueryKey[],
+) {
+  const queryClient = useQueryClient()
+  const prevRef = useRef<{
+    scopeKey: string
+    syncStatus: string | undefined
+    completedAt: string | null | undefined
+  } | null>(null)
+
+  useEffect(() => {
+    if (!hasData) return
+    const prev = prevRef.current
+    prevRef.current = { scopeKey, syncStatus, completedAt }
+
+    // Seed baseline on first observed status (or when switching provider) so opening a screen
+    // with a previously completed sync does not defeat cached views' staleTime.
+    if (!prev || prev.scopeKey !== scopeKey) return
+
+    if (
+      syncStatus === 'SUCCESS'
+      && completedAt
+      && (prev.syncStatus !== 'SUCCESS' || prev.completedAt !== completedAt)
+    ) {
+      for (const key of keys) queryClient.invalidateQueries({ queryKey: key })
+    }
+  }, [completedAt, hasData, keys, queryClient, scopeKey, syncStatus])
+}
+
 // ---------------------------------------------------------------------------
 // Trade Republic
 // ---------------------------------------------------------------------------
 
 export function useTrSessionStatus() {
-  const queryClient = useQueryClient()
   const query = useQuery({
     queryKey: syncKeys.tr(),
     queryFn: trApi.getSessionStatus,
@@ -134,14 +171,15 @@ export function useTrSessionStatus() {
       return state === 'QUEUED' || state === 'RUNNING' ? 1_500 : 60_000
     },
   })
-  const completedAt = query.data?.lastSyncCompletedAt
-  const succeeded = query.data?.syncStatus === 'SUCCESS'
 
-  // The queued sync imports in the background: refresh the account views once it has landed.
-  useEffect(() => {
-    if (!succeeded || !completedAt) return
-    for (const key of ACCOUNT_VIEWS) queryClient.invalidateQueries({ queryKey: key })
-  }, [completedAt, queryClient, succeeded])
+  // The queued sync imports in the background: refresh the account views once a new one lands.
+  useRefreshOnSyncCompletion(
+    'tr',
+    query.data !== undefined,
+    query.data?.syncStatus,
+    query.data?.lastSyncCompletedAt,
+    ACCOUNT_VIEWS,
+  )
 
   return query
 }
@@ -201,7 +239,6 @@ const entryOf = (id: SidecarProviderId): SidecarProviderEntry => sidecarProvider
  */
 export function useProviderStatus<I extends SidecarProviderId>(id: I): UseQueryResult<ProviderStatus<I>> {
   const { queryKey, getStatus, refreshOnSuccess } = entryOf(id)
-  const queryClient = useQueryClient()
   const query = useQuery({
     queryKey,
     queryFn: getStatus,
@@ -211,13 +248,14 @@ export function useProviderStatus<I extends SidecarProviderId>(id: I): UseQueryR
       return state === 'QUEUED' || state === 'RUNNING' ? 1_500 : 30_000
     },
   })
-  const completedAt = query.data?.lastSyncCompletedAt
-  const succeeded = query.data?.syncStatus === 'SUCCESS'
 
-  useEffect(() => {
-    if (!succeeded || !completedAt) return
-    for (const key of refreshOnSuccess) queryClient.invalidateQueries({ queryKey: key })
-  }, [completedAt, queryClient, refreshOnSuccess, succeeded])
+  useRefreshOnSyncCompletion(
+    id,
+    query.data !== undefined,
+    query.data?.syncStatus,
+    query.data?.lastSyncCompletedAt,
+    refreshOnSuccess,
+  )
 
   return query as UseQueryResult<ProviderStatus<I>>
 }
@@ -459,7 +497,24 @@ export function useRecoverAmexHistory() {
   return useInvalidatingMutation({
     mutationFn: () => amexApi.recoverHistory(),
     when: 'settled',
-    invalidates: [sidecarProviders.amex.queryKey, ...ACCOUNT_VIEWS, ['history']],
+    invalidates: [sidecarProviders.amex.queryKey, ...ACCOUNT_VIEWS],
+  })
+}
+
+export function useEnableAmexAutoReconnect() {
+  return useInvalidatingMutation({
+    mutationFn: ({ login, password }: { login: string; password: string }) =>
+      amexApi.enableAutoReconnect(login, password),
+    writesTo: sidecarProviders.amex.queryKey,
+    invalidates: [sidecarProviders.amex.queryKey],
+  })
+}
+
+export function useDisableAmexAutoReconnect() {
+  return useInvalidatingMutation({
+    mutationFn: () => amexApi.disableAutoReconnect(),
+    writesTo: sidecarProviders.amex.queryKey,
+    invalidates: [sidecarProviders.amex.queryKey],
   })
 }
 
@@ -491,6 +546,8 @@ export function useConnectIbkr() {
 export function useSyncIbkr() {
   return useInvalidatingMutation({
     mutationFn: ibkrApi.sync,
+    // A failed sync stores ERROR or REAUTH_REQUIRED on the connection: refresh either way.
+    when: 'settled',
     invalidates: [syncKeys.ibkr(), ...ACCOUNT_VIEWS],
   })
 }
@@ -534,6 +591,44 @@ export function useDisconnectSimplefin() {
   return useInvalidatingMutation({
     mutationFn: simplefinApi.disconnect,
     invalidates: [syncKeys.simplefin(), ['accounts']],
+  })
+}
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Yomoni
+// ---------------------------------------------------------------------------
+
+export function useYomoniStatus() {
+  return useQuery({
+    queryKey: syncKeys.yomoni(),
+    queryFn: yomoniApi.getStatus,
+    staleTime: QUERY_STALE_TIMES.sync,
+  })
+}
+
+export function useConnectYomoni() {
+  return useInvalidatingMutation({
+    mutationFn: ({ username, password }: { username: string; password: string }) =>
+      yomoniApi.connect(username, password),
+    invalidates: [syncKeys.yomoni(), ...ACCOUNT_VIEWS],
+    awaitRefresh: true,
+  })
+}
+
+export function useSyncYomoni() {
+  return useInvalidatingMutation({
+    mutationFn: yomoniApi.sync,
+    // A failed sync stores ERROR or REAUTH_REQUIRED on the connection, so refresh status either way.
+    when: 'settled',
+    invalidates: [syncKeys.yomoni(), ...ACCOUNT_VIEWS],
+  })
+}
+
+export function useDisconnectYomoni() {
+  return useInvalidatingMutation({
+    mutationFn: yomoniApi.disconnect,
+    invalidates: [syncKeys.yomoni(), ['accounts']],
   })
 }
 
@@ -681,16 +776,22 @@ export function usePreviewFinaryFile() {
   })
 }
 
+// Refreshes the connection status either way: a success records the sync time, and a
+// failure may have forgotten credentials Finary refused, which brings back the login form.
 export function usePreviewFinaryApi() {
-  return useMutation({
+  return useInvalidatingMutation({
     mutationFn: (totp?: string) => finaryApi.previewApi(totp),
+    when: 'settled',
+    invalidates: [syncKeys.finary()],
   })
 }
+
+const FINARY_VIEWS = [...ACCOUNT_VIEWS, ['real-estate'], ['analysis'], ['scpi-funds']] as const
 
 export function useImportFinary() {
   return useInvalidatingMutation({
     mutationFn: (request: FinaryImportRequest) => finaryApi.import(request),
-    invalidates: ACCOUNT_VIEWS,
+    invalidates: FINARY_VIEWS,
   })
 }
 
@@ -698,13 +799,17 @@ export function useExecuteFinaryApiSync() {
   return useInvalidatingMutation({
     mutationFn: ({ syncToken, mappings }: { syncToken: string; mappings: FinaryAccountMapping[] }) =>
       finaryApi.executeApiSync(syncToken, mappings),
-    invalidates: ACCOUNT_VIEWS,
+    invalidates: FINARY_VIEWS,
   })
 }
 
 export function useFinaryAutoSync() {
+  const queryClient = useQueryClient()
   return useInvalidatingMutation({
     mutationFn: () => finaryApi.autoSync(),
-    invalidates: data => (data.status === 'OK' ? [...ACCOUNT_VIEWS, syncKeys.finary()] : []),
+    invalidates: data => (data.status === 'OK' ? [...FINARY_VIEWS, syncKeys.finary()] : []),
+    // A refused password deletes the stored session server side: re-read the status so the
+    // login form comes back.
+    onError: () => queryClient.invalidateQueries({ queryKey: syncKeys.finary() }),
   })
 }

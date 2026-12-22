@@ -29,12 +29,10 @@ Auth flow:
     → {cashEur: 0.0, positions: [{isin, symbol, name, quantity, buyingPrice, currentPrice}]}
 
 Session state is stored in memory only during the auth flow (keyed by processId).
-After auth completes, an opaque {sessionId, intAccount} blob is returned to Java
-for encrypted storage. Unlike the other broker sidecars, this session is
-short-lived (DEGIRO times out the cookie after ~30 min of inactivity, no refresh
-token) — a 401 from DEGIRO always surfaces as HTTP 401 from /portfolio, never
-retried here. Picsou never stores the account's TOTP secret, so there is no
-unattended re-authentication — see
+After auth completes, the backend encrypts the {sessionId, intAccount} blob.
+It carries neither an expiry time nor a refresh token. A scheduled read uses
+the same /portfolio route as a manual import. A refused session surfaces as
+HTTP 401 without a retry. Picsou never stores the account's TOTP secret. See
 docs/decisions/2026-08-05-degiro-session-only-no-stored-totp.md.
 """
 
@@ -49,7 +47,13 @@ from fastapi import HTTPException
 from picsou_sidecar import PendingStore, configure_logging, create_app, safe
 from pydantic import BaseModel
 
-from portfolio_parser import build_positions, build_product_info_map, parse_cash_eur, parse_raw_positions
+from portfolio_parser import (
+    build_positions,
+    build_product_info_map,
+    parse_cash_balances,
+    parse_cash_eur,
+    parse_raw_positions,
+)
 
 log = configure_logging("degiro-auth")
 
@@ -213,14 +217,20 @@ async def _fetch_portfolio(client: httpx.AsyncClient, session_id: str, int_accou
         raise HTTPException(status_code=502, detail="Could not fetch DEGIRO portfolio")
 
     data = resp.json()
-    cash_eur = parse_cash_eur(data.get("cashFunds", {}).get("value", []))
+    cash_rows = data.get("cashFunds", {}).get("value", [])
+    cash_eur = parse_cash_eur(cash_rows)
+    cash_balances = parse_cash_balances(cash_rows)
     raw_positions = parse_raw_positions(data.get("portfolio", {}).get("value", []))
     product_ids = [p["productId"] for p in raw_positions if p["productId"] is not None]
 
     products = await _fetch_product_info(client, session_id, int_account, product_ids) if product_ids else {}
     positions = build_positions(raw_positions, products)
+    # Without the product currency a USD or GBp price would be counted as euros: refuse the
+    # portfolio (a failed product lookup or a product without currency) rather than guess.
+    if any(p["quantity"] and p["currency"] is None for p in positions):
+        raise HTTPException(status_code=502, detail="Could not identify the currency of a DEGIRO position")
 
-    return {"cashEur": cash_eur, "positions": positions}
+    return {"cashEur": cash_eur, "cashBalances": cash_balances, "positions": positions}
 
 
 async def _fetch_product_info(client: httpx.AsyncClient, session_id: str, int_account: int, product_ids: list) -> dict:

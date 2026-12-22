@@ -71,16 +71,22 @@ unchanged. The container listens on port 8001.
 4. The authorize query is captured from the first authorize request made from the
    client space. The login pages' own authorize (another client, implicit flow, made
    from icgauth) is ignored.
+5. Any 5xx login failure (`UPSTREAM_FORMAT_CHANGED`, `UPSTREAM_UNAVAILABLE`,
+   `INTERNAL_ERROR`) emits one anonymized `login failed: <code> stage=<stage> cause=<cause> host=<...> path=<...> blocked=<n>`
+   line under `bpce.login` (including the establishment-picker stages `region_picker`,
+   `cookie_banner`, `region_open`, `region_option`, `region_select`, `region_confirm`),
+   with no URL, region label, identifier, or cookie. See `../caisse-epargne-auth/README.md`.
 
 ## Accounts
 
 Imported: the current account, `3/01` Livret A, `3/01` Livret Jeune
 (`LIVRET_JEUNE`, told apart by a `productLabel` with the word `JEUNE`), `3/28` LDDS,
-`3/02` Compte sur Livret (`SAVINGS`, provisional) and `3/04` PEL (`PEL`, provisional),
+`3/02` Compte sur Livret (`SAVINGS`, provisional), `3/04` PEL (`PEL`, provisional)
+and `3/27` LEP (`LEP`, provisional),
 all with their PFM transactions, plus `4/09` term deposit (`TERM_DEPOSIT`, provisional)
 and `4/10` cooperative shares (`COOPERATIVE_SHARES`, provisional) from their synthesis
 balance (without PFM transactions). A `3/01` label that names a LEP (`LEP`,
-`EPARGNE POPULAIRE`) is imported as `LEP`.
+`EPARGNE POPULAIRE`) is imported as `LEP` (also provisional).
 
 Cards are not imported (`Site.cards=False`): the `augmentedCards` list of a
 contract is checked for shape, then ignored. The list of a Compte sur Livret, a PEL
@@ -102,9 +108,9 @@ the revolving credit `2/11` ("Credit Renouvelable Facelia", null balance), and a
 not listed above. The PER `4/05` is read from the insurer app (minting a third OAuth
 token on demand, like Caisse d'Epargne; pinned to `PERIB`).
 
-## Observed live (2026-11-05, 2026-11-08) and not
+## Observed live (2026-11-05, 2026-11-08, 2026-11-28) and not
 
-Observed on a Rives de Paris account (2026-11-05) and a Val de France account (2026-11-08):
+Observed on a Rives de Paris account (2026-11-05) and a Val de France account (2026-11-08, 2026-11-28):
 
 - the entry URL (`service=dei` lands on `/se-connecter/erreur`), the establishment
   picker and its 12 options, the consent banner button, the identifier, keypad,
@@ -115,16 +121,16 @@ Observed on a Rives de Paris account (2026-11-05) and a Val de France account (2
   icgauth with its 303, `consume` and `token`: the chain Caisse d'Epargne replays;
 - the synthesis and transactions endpoints and their envelopes, a current account
   with an immediate-debit card, a Livret A and a Livret Jeune both `3/01`, an LDDS
-  `3/28`, a Compte sur Livret `3/02` and a PEL `3/04` (both with `contractPfmId`),
-  a revolving credit `2/11`, and `4/05` (PER), `4/09` (term deposit) and `4/10`
-  (cooperative shares) without `contractPfmId`.
+  `3/28`, a Compte sur Livret `3/02`, a PEL `3/04` and a LEP `3/27` (all three with
+  `contractPfmId`), a revolving credit `2/11`, and `4/05` (PER), `4/09` (term deposit)
+  and `4/10` (cooperative shares) without `contractPfmId`.
 
-Run live end to end on 2026-11-05 (Rives de Paris) and 2026-11-08 (Val de France):
+Run live end to end on 2026-11-05 (Rives de Paris) and 2026-11-08, 2026-11-28 (Val de France):
 region, identifier, keypad, Sécur'Pass, session replay and `/accounts`. A wrong
 identifier or password was seen too: the bank shows a keypad for any identifier,
 then a modal "Identifiant ou mot de passe erroné", read as `INVALID_CREDENTIALS`.
 
-Not observed: the revolving-credit detail, LEP, and the personal and home loans (`6/12`, `6/13`): their clients were read from the public web app configuration on 2026-11-14, not seen in a live sync.
+Not observed: the revolving-credit detail, a `3/01` contract labelled LEP, and the personal and home loans (`6/12`, `6/13`): their clients were read from the public web app configuration on 2026-11-14, not seen in a live sync.
 
 ## Tests
 

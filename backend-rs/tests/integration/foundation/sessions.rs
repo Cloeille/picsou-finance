@@ -93,3 +93,25 @@ async fn another_users_session_is_not_found() {
         "Failed to convert 'id' with value: 'abc'"
     );
 }
+
+#[tokio::test]
+async fn forged_persistent_secret_is_not_treated_as_current_session() {
+    let app = TestApp::with_admin().await;
+    let phone = remembered(&app, ADMIN_USERNAME, ADMIN_PASSWORD, "phone").await;
+    let persistent = phone.cookie("persistent_token").unwrap();
+    let series = persistent.split(':').next().unwrap();
+
+    let browser = app.login_admin().await;
+    browser.set_cookie("persistent_token", &format!("{series}:forged-secret"));
+    let listed = browser.get("/api/auth/sessions").send().await.json();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["current"], false);
+    assert_eq!(
+        browser.delete("/api/auth/sessions").send().await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        browser.get("/api/auth/sessions").send().await.json(),
+        json!([])
+    );
+}

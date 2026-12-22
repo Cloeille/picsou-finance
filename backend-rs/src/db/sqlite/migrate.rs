@@ -24,6 +24,38 @@ const V5_REQUISITION_ERROR_CODE: &str = include_str!("migrations/V5__requisition
 
 const V6_BOURSO_SKIPPED_ACCOUNTS: &str = include_str!("migrations/V6__bourso_skipped_accounts.sql");
 
+const V7_ACCOUNT_DASHBOARD_PINNED: &str =
+    include_str!("migrations/V7__account_dashboard_pinned.sql");
+
+const V8_REVOLUT_SESSION_MEMBER_CASCADE: &str =
+    include_str!("migrations/V8__revolut_session_member_cascade.sql");
+
+const V9_SCHEMA_INDEX_CLEANUP: &str = include_str!("migrations/V9__schema_index_cleanup.sql");
+
+const V10_ACCOUNT_TYPE_CROWDFUNDING: &str =
+    include_str!("migrations/V10__account_type_crowdfunding.sql");
+
+const V11_WIDEN_DOWNSTREAM_TICKER_COLUMNS: &str =
+    include_str!("migrations/V11__widen_downstream_ticker_columns.sql");
+const V12_IBKR_TRADE_HISTORY: &str = include_str!("migrations/V12__ibkr_trade_history.sql");
+const V13_YOMONI_CONNECTION: &str = include_str!("migrations/V13__yomoni_connection.sql");
+const V14_PRICE_ALIAS: &str = include_str!("migrations/V14__price_alias.sql");
+const V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER: &str =
+    include_str!("migrations/V15__trade_republic_trades_as_transfer.sql");
+const V16_IBKR_CASH_HISTORY: &str = include_str!("migrations/V16__ibkr_cash_history.sql");
+const V17_PREMIERE_BRIQUE_SIDECAR_SESSION: &str =
+    include_str!("migrations/V17__premiere_brique_sidecar_session.sql");
+
+const V18_LAST_SUCCESSFUL_SIDECAR_SYNC: &str =
+    include_str!("migrations/V18__last_successful_sidecar_sync.sql");
+const V19_BRICKS_SIDECAR_SESSION: &str = include_str!("migrations/V19__bricks_sidecar_session.sql");
+const V20_CROWDFUNDING_LOAN: &str = include_str!("migrations/V20__crowdfunding_loan.sql");
+const V21_AMEX_STORED_CREDENTIALS: &str =
+    include_str!("migrations/V21__amex_stored_credentials.sql");
+
+const V22_IBKR_CASH_HISTORY_BACKFILL: &str =
+    include_str!("migrations/V22__ibkr_cash_history_backfill.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -129,6 +161,118 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "bourso skipped accounts",
             sql: V6_BOURSO_SKIPPED_ACCOUNTS,
             checksum: sha256_checksum(V6_BOURSO_SKIPPED_ACCOUNTS),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "7",
+            description: "account dashboard pinned",
+            sql: V7_ACCOUNT_DASHBOARD_PINNED,
+            checksum: sha256_checksum(V7_ACCOUNT_DASHBOARD_PINNED),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "8",
+            description: "revolut session member cascade",
+            sql: V8_REVOLUT_SESSION_MEMBER_CASCADE,
+            checksum: sha256_checksum(V8_REVOLUT_SESSION_MEMBER_CASCADE),
+            mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "9",
+            description: "schema index cleanup",
+            sql: V9_SCHEMA_INDEX_CLEANUP,
+            checksum: sha256_checksum(V9_SCHEMA_INDEX_CLEANUP),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "10",
+            description: "account type crowdfunding",
+            sql: V10_ACCOUNT_TYPE_CROWDFUNDING,
+            checksum: sha256_checksum(V10_ACCOUNT_TYPE_CROWDFUNDING),
+            mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "11",
+            description: "widen downstream ticker columns",
+            sql: V11_WIDEN_DOWNSTREAM_TICKER_COLUMNS,
+            checksum: sha256_checksum(V11_WIDEN_DOWNSTREAM_TICKER_COLUMNS),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "12",
+            description: "ibkr trade history",
+            sql: V12_IBKR_TRADE_HISTORY,
+            checksum: sha256_checksum(V12_IBKR_TRADE_HISTORY),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "13",
+            description: "yomoni connection",
+            sql: V13_YOMONI_CONNECTION,
+            checksum: sha256_checksum(V13_YOMONI_CONNECTION),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "14",
+            description: "price alias",
+            sql: V14_PRICE_ALIAS,
+            checksum: sha256_checksum(V14_PRICE_ALIAS),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "15",
+            description: "trade republic trades as transfer",
+            sql: V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER,
+            checksum: sha256_checksum(V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "16",
+            description: "ibkr cash history",
+            sql: V16_IBKR_CASH_HISTORY,
+            checksum: sha256_checksum(V16_IBKR_CASH_HISTORY),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "17",
+            description: "premiere brique sidecar session",
+            sql: V17_PREMIERE_BRIQUE_SIDECAR_SESSION,
+            checksum: sha256_checksum(V17_PREMIERE_BRIQUE_SIDECAR_SESSION),
+            mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "18",
+            description: "last successful sidecar sync",
+            sql: V18_LAST_SUCCESSFUL_SIDECAR_SYNC,
+            checksum: sha256_checksum(V18_LAST_SUCCESSFUL_SIDECAR_SYNC),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "19",
+            description: "bricks sidecar session",
+            sql: V19_BRICKS_SIDECAR_SESSION,
+            checksum: sha256_checksum(V19_BRICKS_SIDECAR_SESSION),
+            mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "20",
+            description: "crowdfunding loan",
+            sql: V20_CROWDFUNDING_LOAN,
+            checksum: sha256_checksum(V20_CROWDFUNDING_LOAN),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "21",
+            description: "amex stored credentials",
+            sql: V21_AMEX_STORED_CREDENTIALS,
+            checksum: sha256_checksum(V21_AMEX_STORED_CREDENTIALS),
+            mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "22",
+            description: "ibkr cash history backfill",
+            sql: V22_IBKR_CASH_HISTORY_BACKFILL,
+            checksum: sha256_checksum(V22_IBKR_CASH_HISTORY_BACKFILL),
             mode: MigrationMode::Transactional,
         },
     ]
@@ -767,5 +911,503 @@ mod tests {
             Ok(())
         })
         .expect("malformed isin");
+    }
+
+    #[test]
+    fn v8_cascades_revolut_session_on_member_delete_and_preserves_rows() {
+        #[derive(Debug, PartialEq)]
+        struct SessionRow {
+            id: i64,
+            member_id: i64,
+            expires_at: Option<String>,
+            created_at: String,
+            updated_at: String,
+            credentials_enc: Option<String>,
+            remember_credentials: i64,
+            last_synced_at: Option<String>,
+        }
+
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..7])?, 7);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO family_member (id, display_name, is_managed) VALUES (2, 'Carol', 0);
+                 INSERT INTO revolut_session
+                     (id, member_id, expires_at, created_at, updated_at, credentials_enc, remember_credentials, last_synced_at)
+                 VALUES
+                     (10, 1, '2026-02-01T00:00:00.000000Z', '2026-01-15T10:00:00.000000Z',
+                      '2026-01-15T10:05:00.000000Z', NULL, 0, '2026-01-15T10:05:00.000000Z'),
+                     (11, 2, NULL, '2026-01-15T11:00:00.000000Z',
+                      '2026-01-15T11:10:00.000000Z', 'enc-synthetic-carol', 1, '2026-01-15T11:10:00.000000Z');",
+            )?;
+
+            // Before V8, deleting a member with a revolut_session fails the foreign-key check.
+            let pre_err = conn
+                .execute("DELETE FROM family_member WHERE id = 1", [])
+                .expect_err("deleting member with revolut_session must fail before V8");
+            assert!(
+                pre_err.to_string().contains("FOREIGN KEY constraint failed"),
+                "expected FOREIGN KEY constraint failed, got: {pre_err}"
+            );
+
+            assert_eq!(migrate_with(conn, &all)?, all.len() - 7);
+
+            // Existing rows survive the table rebuild with every column intact.
+            let mut stmt = conn.prepare(
+                "SELECT id, member_id, expires_at, created_at, updated_at, \
+                 credentials_enc, remember_credentials, last_synced_at \
+                 FROM revolut_session ORDER BY id",
+            )?;
+            let before_delete: Vec<SessionRow> = stmt
+                .query_map([], |r| {
+                    Ok(SessionRow {
+                        id: r.get(0)?,
+                        member_id: r.get(1)?,
+                        expires_at: r.get(2)?,
+                        created_at: r.get(3)?,
+                        updated_at: r.get(4)?,
+                        credentials_enc: r.get(5)?,
+                        remember_credentials: r.get(6)?,
+                        last_synced_at: r.get(7)?,
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
+            assert_eq!(
+                before_delete,
+                vec![
+                    SessionRow {
+                        id: 10,
+                        member_id: 1,
+                        expires_at: Some("2026-02-01T00:00:00.000000Z".to_owned()),
+                        created_at: "2026-01-15T10:00:00.000000Z".to_owned(),
+                        updated_at: "2026-01-15T10:05:00.000000Z".to_owned(),
+                        credentials_enc: None,
+                        remember_credentials: 0,
+                        last_synced_at: Some("2026-01-15T10:05:00.000000Z".to_owned()),
+                    },
+                    SessionRow {
+                        id: 11,
+                        member_id: 2,
+                        expires_at: None,
+                        created_at: "2026-01-15T11:00:00.000000Z".to_owned(),
+                        updated_at: "2026-01-15T11:10:00.000000Z".to_owned(),
+                        credentials_enc: Some("enc-synthetic-carol".to_owned()),
+                        remember_credentials: 1,
+                        last_synced_at: Some("2026-01-15T11:10:00.000000Z".to_owned()),
+                    },
+                ]
+            );
+
+            // After V8, deleting Bob cascades Bob's session without touching Carol's.
+            conn.execute("DELETE FROM family_member WHERE id = 1", [])?;
+            let remaining: Vec<(i64, i64, Option<String>)> = conn
+                .prepare("SELECT id, member_id, credentials_enc FROM revolut_session ORDER BY id")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<_, _>>()?;
+            assert_eq!(
+                remaining,
+                vec![(11, 2, Some("enc-synthetic-carol".to_owned()))]
+            );
+            Ok(())
+        })
+        .expect("v8 revolut_session cascade");
+
+        db.verify_schema().expect("schema parity after V8");
+        let integrity = db.check_integrity().expect("integrity check after V8");
+        assert!(integrity.integrity_ok, "{:?}", integrity.integrity_messages);
+        assert!(integrity.foreign_key_violations.is_empty());
+    }
+
+    #[test]
+    fn v9_drops_the_duplicate_indexes_and_keeps_external_id_unique() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all)?, all.len());
+            let indexes: Vec<String> = conn
+                .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            for gone in [
+                "idx_transaction_account_external",
+                "idx_price_snapshot_ticker_date",
+                "idx_persistent_session_series",
+                "idx_savings_interest_config_account",
+                "idx_goal_account_goal",
+            ] {
+                assert!(!indexes.iter().any(|i| i == gone), "{gone} still exists");
+            }
+            for kept in [
+                "ux_transaction_account_external_id",
+                "idx_peer_loan_terms_lending_transaction",
+                "idx_peer_loan_repayment_cash_transaction",
+            ] {
+                assert!(indexes.iter().any(|i| i == kept), "{kept} is missing");
+            }
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO account (id, member_id, name, type) VALUES (1, 1, 'Main', 'CHECKING');
+                 INSERT INTO \"transaction\" (account_id, date, amount, external_id) VALUES (1, '2026-01-02', '-1', 'ext-1');",
+            )?;
+            let duplicate = conn.execute(
+                "INSERT INTO \"transaction\" (account_id, date, amount, external_id) VALUES (1, '2026-01-03', '-2', 'ext-1')",
+                [],
+            );
+            assert!(duplicate.is_err(), "an account's external id stays unique");
+            Ok(())
+        })
+        .expect("v9");
+        db.verify_schema().expect("schema parity after V9");
+    }
+
+    #[test]
+    fn v10_accepts_crowdfunding_and_keeps_the_accounts_their_children_and_indexes() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        let before_v10: Vec<SqliteMigration> =
+            all.iter().filter(|m| m.version != "10").cloned().collect();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &before_v10)?, all.len() - 1);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO account (id, member_id, name, type, current_balance) VALUES (1, 1, 'Main', 'CHECKING', '12.34');
+                 INSERT INTO account (id, member_id, name, type, parent_account_id, tracked_isin) VALUES (2, 1, 'Pocket', 'SAVINGS', 1, 'FR0000120271');
+                 INSERT INTO \"transaction\" (account_id, date, amount, external_id) VALUES (1, '2026-01-02', '-1', 'ext-1');",
+            )?;
+            let refused = conn.execute(
+                "INSERT INTO account (member_id, name, type) VALUES (1, 'Bricks', 'CROWDFUNDING')",
+                [],
+            );
+            assert!(refused.is_err(), "the old CHECK refuses the new type");
+
+            assert_eq!(migrate_with(conn, &all)?, 1);
+
+            let fk_on: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
+            assert_eq!(fk_on, 1);
+            let kept: (String, Option<i64>, Option<String>) = conn.query_row(
+                "SELECT (SELECT current_balance FROM account WHERE id = 1), parent_account_id, tracked_isin \
+                 FROM account WHERE id = 2",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            assert_eq!(
+                kept,
+                ("12.34".to_owned(), Some(1), Some("FR0000120271".to_owned()))
+            );
+            let children: i64 = conn.query_row(
+                "SELECT count(*) FROM \"transaction\" WHERE account_id = 1",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(children, 1);
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+
+            conn.execute(
+                "INSERT INTO account (member_id, name, type) VALUES (1, 'Bricks', 'CROWDFUNDING')",
+                [],
+            )?;
+            let bogus = conn.execute(
+                "INSERT INTO account (member_id, name, type) VALUES (1, 'X', 'BOGUS')",
+                [],
+            );
+            assert!(bogus.is_err(), "unknown types are still refused");
+
+            let indexes: Vec<String> = conn
+                .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'account' AND name NOT LIKE 'sqlite_%'")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            for index in [
+                "account_external_unique_active",
+                "idx_account_deleted_at",
+                "idx_account_external_id",
+                "idx_account_iban_member",
+                "idx_account_member",
+                "idx_account_parent_account_id",
+                "idx_account_requisition",
+            ] {
+                assert!(indexes.iter().any(|i| i == index), "{index} is missing");
+            }
+            Ok(())
+        })
+        .expect("v10");
+        db.verify_schema().expect("schema parity after V10");
+    }
+
+    #[test]
+    fn v13_creates_yomoni_connection_with_constraints_and_member_cascade() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all)?, all.len());
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Alice', 0);",
+            )?;
+            conn.execute(
+                "INSERT INTO yomoni_connection (member_id, refresh_token, revision, status) \
+                 VALUES (1, 'enc-tok', 'rev-1', 'CONNECTED')",
+                [],
+            )?;
+            assert!(
+                conn.execute(
+                    "INSERT INTO yomoni_connection (member_id, refresh_token, revision, status) \
+                     VALUES (1, 'enc-tok-2', 'rev-2', 'CONNECTED')",
+                    [],
+                )
+                .is_err(),
+                "at most one Yomoni connection per member"
+            );
+            assert!(
+                conn.execute(
+                    "INSERT INTO yomoni_connection (member_id, refresh_token, revision, status) \
+                     VALUES (2, 'enc-tok', 'rev-1', 'CONNECTED')",
+                    [],
+                )
+                .is_err(),
+                "member_id must reference family_member"
+            );
+            assert!(
+                conn.execute(
+                    "UPDATE yomoni_connection SET status = 'BOGUS' WHERE member_id = 1",
+                    [],
+                )
+                .is_err(),
+                "status CHECK rejects unknown values"
+            );
+            for status in ["ERROR", "REAUTH_REQUIRED", "CONNECTED"] {
+                conn.execute(
+                    "UPDATE yomoni_connection SET status = ?1 WHERE member_id = 1",
+                    [status],
+                )?;
+            }
+            conn.execute("DELETE FROM family_member WHERE id = 1", [])?;
+            let remaining: i64 =
+                conn.query_row("SELECT count(*) FROM yomoni_connection", [], |row| {
+                    row.get(0)
+                })?;
+            assert_eq!(
+                remaining, 0,
+                "deleting a member cascades to yomoni_connection"
+            );
+            Ok(())
+        })
+        .expect("v13");
+        db.verify_schema().expect("schema parity after V13");
+    }
+
+    #[test]
+    fn v15_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..14])?, 14);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES
+                     (1, 'Alice', 0),
+                     (2, 'Bob', 0),
+                     (3, 'Carol', 0),
+                     (4, 'Dave', 0),
+                     (5, 'Eve', 0);
+                 INSERT INTO account (id, member_id, name, type, provider, currency, current_balance, is_manual) VALUES
+                     (10, 1, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', '100', 0),
+                     (20, 2, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', '100', 0),
+                     (21, 2, 'Other Bank', 'CHECKING', 'OtherBank', 'EUR', '100', 0),
+                     (30, 3, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', '100', 0),
+                     (40, 4, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', '100', 0),
+                     (50, 5, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', '100', 0);
+                 INSERT INTO category (id, member_id, slug, name, kind, archived) VALUES
+                     (101, 1, 'investissement', 'Investissement', 'TRANSFER', 0),
+                     (102, 1, 'investissement-titres', 'Investissement', 'EXPENSE', 0),
+                     (201, 2, 'investissement', 'Investissement', 'TRANSFER', 0),
+                     (202, 2, 'investissement-titres', 'Investissement', 'EXPENSE', 0),
+                     (301, 3, 'investissement', 'Investissement', 'TRANSFER', 0),
+                     (302, 3, 'investissement-titres', 'Investissement', 'EXPENSE', 0),
+                     (401, 4, 'investissement', 'Investissement', 'TRANSFER', 1),
+                     (402, 4, 'investissement-titres', 'Investissement', 'EXPENSE', 0),
+                     (501, 5, 'investissement', 'Investissement', 'EXPENSE', 0),
+                     (502, 5, 'investissement-titres', 'Investissement', 'EXPENSE', 0);
+                 INSERT INTO \"transaction\"
+                     (id, account_id, date, description, amount, category, is_manual, category_manual, external_id, category_id)
+                 VALUES
+                     (1001, 10, '2026-01-05', 'BUY World ETF', '-100', 'TRADING', 0, 0, 'tr-1_cash', 102),
+                     (1002, 10, '2026-01-06', 'SELL World ETF', '50', 'trading', 0, 0, 'tr-2_cash', 102),
+                     (2001, 20, '2026-01-05', 'Auto TR buy', '-100', 'TRADING', 0, 0, 'tr-b1_cash', 202),
+                     (2002, 20, '2026-01-06', 'Manual category', '-200', 'TRADING', 0, 1, 'tr-b2_cash', 202),
+                     (2003, 20, '2026-01-07', 'Manual row', '-300', 'TRADING', 1, 0, 'tr-b3_cash', 202),
+                     (2004, 21, '2026-01-08', 'Other bank', '-50', 'TRADING', 0, 0, 'other-1_cash', 202),
+                     (3001, 30, '2026-01-05', 'Auto TR buy', '-100', 'TRADING', 0, 0, 'tr-c1_cash', 302),
+                     (4001, 40, '2026-01-05', 'Archived target', '-100', 'TRADING', 0, 0, 'tr-d1_cash', 402),
+                     (5001, 50, '2026-01-05', 'Non-transfer target', '-100', 'TRADING', 0, 0, 'tr-e1_cash', 502);
+                 INSERT INTO budget (id, member_id, category_id, monthly_limit)
+                     VALUES (1, 3, 302, '500.00');
+                 INSERT INTO categorization_rule (id, member_id, match_type, pattern, category_id)
+                     VALUES (1, 3, 'KEYWORD', 'etf', 302);",
+            )?;
+
+            assert_eq!(migrate_with(conn, &all)?, all.len() - 14);
+
+            let tx_categories: Vec<(i64, Option<i64>)> = conn
+                .prepare("SELECT id, category_id FROM \"transaction\" ORDER BY id")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            assert_eq!(
+                tx_categories,
+                vec![
+                    (1001, Some(101)),
+                    (1002, Some(101)),
+                    (2001, Some(201)),
+                    (2002, Some(202)),
+                    (2003, Some(202)),
+                    (2004, Some(202)),
+                    (3001, Some(301)),
+                    (4001, Some(402)),
+                    (5001, Some(502)),
+                ]
+            );
+
+            let remaining_old: Vec<i64> = conn
+                .prepare(
+                    "SELECT id FROM category WHERE slug = 'investissement-titres' ORDER BY id",
+                )?
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            assert_eq!(remaining_old, vec![202, 302, 402, 502]);
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            Ok(())
+        })
+        .expect("v15");
+        db.verify_schema().expect("schema parity after V15");
+        let integrity = db.check_integrity().expect("integrity check after V15");
+        assert!(integrity.integrity_ok, "{:?}", integrity.integrity_messages);
+        assert!(integrity.foreign_key_violations.is_empty());
+    }
+
+    #[test]
+    fn v19_accepts_bricks_and_keeps_the_stored_sessions() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        let sessions = "SELECT bank, session_state, skipped_accounts, region, last_successful_sync_at \
+                        FROM sidecar_session ORDER BY id";
+        type Stored = (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
+        let read = |conn: &Connection| -> Result<Vec<Stored>, rusqlite::Error> {
+            conn.prepare(sessions)?
+                .query_map([], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })?
+                .collect()
+        };
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..18])?, 18);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
+                     VALUES ('BOURSO', 1, 'a', '1', '2026-01-02T03:04:05.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, region)
+                     VALUES ('BANQUE_POPULAIRE', 1, 'b', 'BRED');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, last_successful_sync_at)
+                     VALUES ('PREMIERE_BRIQUE', 1, 'c', '2026-01-03T03:04:05.000000Z');",
+            )?;
+            let bricks =
+                "INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('BRICKS', 1, 'd')";
+            assert!(
+                conn.execute(bricks, []).is_err(),
+                "the old CHECK refuses the new bank"
+            );
+            let before = read(conn)?;
+            assert_eq!(before.len(), 3);
+
+            assert_eq!(migrate_with(conn, &all[..19])?, 1);
+
+            assert_eq!(read(conn)?, before);
+            conn.execute(bricks, [])?;
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            Ok(())
+        })
+        .expect("v19");
+    }
+
+    #[test]
+    fn v21_lets_an_amex_session_keep_credentials_and_keeps_the_rows_and_index() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        let before_v21: Vec<SqliteMigration> =
+            all.iter().filter(|m| m.version != "21").cloned().collect();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &before_v21)?, all.len() - 1);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('CORUM', 1, 's', 'c');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts) VALUES ('BOURSO', 1, 's', 'x');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, last_successful_sync_at) VALUES ('PREMIERE_BRIQUE', 1, 's', '2026-01-02T03:04:05.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('BRICKS', 1, 'b');
+                 INSERT INTO sidecar_session (id, bank, member_id, session_state) VALUES (50, 'SOFIDY', 1, 's');
+                 DELETE FROM sidecar_session WHERE id = 50;",
+            )?;
+            let refused = conn.execute(
+                "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('AMEX', 1, 's', 'c')",
+                [],
+            );
+            assert!(refused.is_err(), "the old CHECK refuses AMEX credentials");
+
+            assert_eq!(migrate_with(conn, &all)?, 1);
+
+            let fk_on: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
+            assert_eq!(fk_on, 1);
+            let kept: (String, Option<String>) = conn.query_row(
+                "SELECT (SELECT encrypted_credentials FROM sidecar_session WHERE bank = 'CORUM'), skipped_accounts \
+                 FROM sidecar_session WHERE bank = 'BOURSO'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!(kept, ("c".to_owned(), Some("x".to_owned())));
+            let last_success: Option<String> = conn.query_row(
+                "SELECT last_successful_sync_at FROM sidecar_session WHERE bank = 'PREMIERE_BRIQUE'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(
+                last_success.as_deref(),
+                Some("2026-01-02T03:04:05.000000Z"),
+                "the column V18 added and the bank V17 added survive the rebuild"
+            );
+            let bricks: i64 = conn.query_row(
+                "SELECT count(*) FROM sidecar_session WHERE bank = 'BRICKS'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(bricks, 1, "the bank V19 added survives the rebuild"
+            );
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+
+            conn.execute(
+                "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('AMEX', 1, 's', 'c')",
+                [],
+            )?;
+            assert!(
+                conn.last_insert_rowid() > 50,
+                "the id of a deleted row is not reused after the rebuild"
+            );
+            let other = conn.execute(
+                "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('TRADE_REPUBLIC', 1, 's', 'c')",
+                [],
+            );
+            assert!(other.is_err(), "banks without a stored login are still refused");
+            let index: i64 = conn.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'ix_sidecar_session_member'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(index, 1);
+            Ok(())
+        })
+        .expect("v21");
+        db.verify_schema().expect("schema parity after V21");
     }
 }

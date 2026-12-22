@@ -1,14 +1,13 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Card, CardContent } from '@/components/ui/card'
-import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp'
-import { Warning, CircleNotch, Lock, ShieldCheck, DeviceMobile } from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Text } from '@astryxdesign/core/Text'
+import { ConnectorField, ConnectorSubmit } from './ConnectorControls'
+import { DeviceMobile } from '@phosphor-icons/react'
 import { useInitiateTrAuth, useCompleteTrAuth, useReconnectTrAuth } from '@/features/sync/hooks'
 import { useConnectorError } from '@/features/sync/use-connector-error'
-import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
+import { ConnectorErrorCard } from './ConnectorDiagnostic'
 import { TrAppConfirmation } from '@/components/sync/TrAppConfirmation'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { formatTrAuthError, isTrAttemptOverError, isTrInvalidSessionStateError } from '@/lib/errors'
@@ -21,7 +20,7 @@ type TrAuthState = 'IDLE' | 'AWAITING_APP' | 'AWAITING_TAN'
 interface TradeRepublicLoginProps {
   /** Called once the login is confirmed (in the app or with the code). */
   onConnected?: () => void
-  /** `page`: Sync tab (cards, plain inputs). `modal`: add-account wizard / dialogs (spinners). */
+  /** `modal`: add-account wizard and dialogs, where the first field takes the focus. `page`: Sync tab. */
   variant: 'page' | 'modal'
   /**
    * Masked phone stored with an expired session. When set, the form asks for the PIN or password
@@ -135,215 +134,87 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
   }
 
   const phoneField = reconnecting ? (
-    <div className="space-y-1">
-      <p className="text-sm text-muted-foreground">
-        <DeviceMobile className="size-4 inline-block mr-1" />
-        {t('sync.tr.reconnectPhone')}
-      </p>
-      <p className="font-mono text-sm" data-testid="tr-masked-phone">{maskedPhone}</p>
+    <div className="flex flex-col gap-1">
+      <span className="flex items-center gap-1.5">
+        <Icon icon={DeviceMobile} size="sm" color="secondary" />
+        <Text type="supporting" color="secondary">{t('sync.tr.reconnectPhone')}</Text>
+      </span>
+      <Text hasTabularNumbers data-testid="tr-masked-phone">{maskedPhone}</Text>
     </div>
   ) : (
-    <div className="space-y-2">
-      <Label htmlFor="tr-phone">
-        <DeviceMobile className="size-4 inline-block mr-1" />
-        {t('sync.tr.phone')}
-      </Label>
-      <Input
-        id="tr-phone"
-        type="tel"
-        value={phone}
-        onChange={(e) => setPhone(e.target.value)}
-        required
-        placeholder="+49..."
-        autoFocus={modal}
-      />
-    </div>
+    <ConnectorField
+      id="tr-phone" kind="phone" label={t('sync.tr.phone')} placeholder="+49..."
+      value={phone} onChange={setPhone} autoFocus={modal}
+    />
   )
 
   const pinField = (
-    <div className="space-y-2">
-      <Label htmlFor="tr-pin">
-        {modal ? <ShieldCheck className="size-4 inline-block mr-1" /> : <Lock className="size-4 inline-block mr-1" />}
-        {t('sync.tr.pin')}
-      </Label>
-      <Input
-        id="tr-pin"
-        type="password"
-        value={pin}
-        onChange={(e) => setPin(e.target.value)}
-        maxLength={TR_PIN_MAX_LENGTH}
-        autoComplete="current-password"
-        required
-        autoFocus={modal && reconnecting}
-      />
-    </div>
+    <ConnectorField
+      id="tr-pin" kind="password" label={t('sync.tr.pin')} maxLength={TR_PIN_MAX_LENGTH}
+      value={pin} onChange={setPin} autoFocus={modal && reconnecting}
+    />
   )
 
-  const tanField = modal ? (
-    <div className="space-y-2">
-      <Label htmlFor="tr-tan">
-        <ShieldCheck className="size-4 inline-block mr-1" />
-        {authenticator ? t('sync.tr.authenticatorCode') : t('sync.tr.tan')}
-      </Label>
-      {authenticator && <p className="text-sm text-muted-foreground">{t('sync.tr.authenticatorPrompt')}</p>}
-      <InputOTP
-        id="tr-tan"
-        maxLength={codeLength}
-        value={tan}
-        onChange={(value) => setTan(value.replace(/\D/g, '').slice(0, codeLength))}
-        autoFocus
-      >
-        <InputOTPGroup>
-          {Array.from({ length: codeLength }, (_, i) => i).map((i) => (
-            <InputOTPSlot key={i} index={i} />
-          ))}
-        </InputOTPGroup>
-      </InputOTP>
-    </div>
-  ) : (
-    <div className="space-y-2">
-      <Label htmlFor="tr-tan">
-        <ShieldCheck className="size-4 inline-block mr-1" />
-        {authenticator ? t('sync.tr.authenticatorCode') : t('sync.tr.tan')}
-      </Label>
-      {authenticator && <p className="text-sm text-muted-foreground">{t('sync.tr.authenticatorPrompt')}</p>}
-      <Input
-        id="tr-tan"
-        value={tan}
-        onChange={(e) => setTan(e.target.value.replace(/\D/g, '').slice(0, codeLength))}
-        inputMode="numeric"
-        autoComplete="one-time-code"
-        maxLength={codeLength}
-        required
-        autoFocus
-      />
-    </div>
+  const tanField = (
+    <ConnectorField
+      id="tr-tan" kind="otp" label={authenticator ? t('sync.tr.authenticatorCode') : t('sync.tr.tan')}
+      minLength={codeLength} maxLength={codeLength} value={tan} onChange={setTan} autoFocus
+      hint={authenticator ? t('sync.tr.authenticatorPrompt') : undefined}
+    />
   )
 
   const initiatePending = initiateMutation.isPending || reconnectMutation.isPending
-  const initiateSubmit = (
-    <Button type="submit" disabled={initiatePending} className="w-full">
-      {modal && initiatePending && <CircleNotch className="size-4 animate-spin" />}
-      {t('sync.tr.connect')}
-    </Button>
-  )
+  const initiateSubmit = <ConnectorSubmit busy={initiatePending} label={t('sync.tr.connect')} layout="full" />
   const tanSubmit = (
-    <Button
-      type="submit"
-      disabled={completeMutation.isPending || tan.length !== codeLength}
-      className="w-full"
-    >
-      {modal && completeMutation.isPending && <CircleNotch className="size-4 animate-spin" />}
-      {t('sync.tr.connect')}
-    </Button>
+    <ConnectorSubmit
+      busy={completeMutation.isPending}
+      label={t('sync.tr.connect')} layout="full"
+    />
   )
 
   const anotherNumber = reconnecting && (
     <Button
       type="button"
-      variant="outline"
+      label={t('sync.tr.useAnotherNumber')}
+      variant="ghost"
       size="sm"
-      className="w-full"
+      width="100%"
       onClick={() => {
         setReconnectDisabled(true)
         setPin('')
         setErrorMsg(null)
       }}
-    >
-      {t('sync.tr.useAnotherNumber')}
-    </Button>
+    />
   )
 
-  const errorBanner = errorMsg && (modal ? (
-    <div className="flex flex-col gap-3 rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">
-      <span className="leading-6">{errorMsg}</span>
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <ReportConnectorIssueButton connectorId="trade-republic" errorCode={errorCode} step={errorStep} />
-        <Button
-          variant="ghost"
-          size="sm"
-          className="px-4 text-sm text-destructive hover:bg-destructive/10 hover:text-destructive"
-          onClick={dismissError}
-        >
-          {t('sync.banks.retry')}
-        </Button>
-      </div>
-    </div>
-  ) : (
-    <Card size="sm" className="border-destructive/30">
-      <CardContent>
-        <div className="flex flex-wrap items-center gap-3">
-          <Warning className="size-5 text-destructive shrink-0" />
-          <p className="min-w-0 text-sm text-destructive flex-1">{errorMsg}</p>
-          <ReportConnectorIssueButton connectorId="trade-republic" errorCode={errorCode} step={errorStep} />
-          <Button size="sm" variant="outline" onClick={dismissError}>
-            {t('sync.banks.retry')}
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
-  ))
+  const errorBanner = errorMsg && (
+    <ConnectorErrorCard
+      message={errorMsg} code={errorCode} step={errorStep}
+      connectorId="trade-republic" onRetry={dismissError}
+    />
+  )
 
+  // No box of its own: the form sits in the add-account dialog or in the Sync page's card.
   const form = authState === 'AWAITING_APP' ? (
-    modal ? (
-      <TrAppConfirmation countdownInSeconds={countdown} />
-    ) : (
-      <Card size="sm">
-        <CardContent>
-          <TrAppConfirmation countdownInSeconds={countdown} />
-        </CardContent>
-      </Card>
-    )
+    <TrAppConfirmation countdownInSeconds={countdown} />
   ) : authState === 'AWAITING_TAN' ? (
-    <form key="tan" onSubmit={handleTan} className="space-y-4">
-      {modal ? (
-        <>
-          {tanField}
-          {tanSubmit}
-        </>
-      ) : (
-        <Card size="sm">
-          <CardContent className="space-y-4">
-            {tanField}
-            {tanSubmit}
-          </CardContent>
-        </Card>
-      )}
+    <form key="tan" onSubmit={handleTan} className="flex flex-col gap-4">
+      {tanField}
+      {tanSubmit}
     </form>
   ) : (
-    <form key="initiate" onSubmit={handleInitiate} className="space-y-4">
-      {modal ? (
-        <>
-          {phoneField}
-          {pinField}
-          {initiateSubmit}
-          {anotherNumber}
-        </>
-      ) : (
-        <Card size="sm">
-          <CardContent className="space-y-4">
-            {phoneField}
-            {pinField}
-            {initiateSubmit}
-            {anotherNumber}
-          </CardContent>
-        </Card>
-      )}
+    <form key="initiate" onSubmit={handleInitiate} className="flex flex-col gap-4">
+      {phoneField}
+      {pinField}
+      {initiateSubmit}
+      {anotherNumber}
     </form>
   )
 
-  if (modal) {
-    return (
-      <div className="space-y-4">
-        {errorBanner}
-        {form}
-      </div>
-    )
-  }
   return (
-    <>
+    <div className="flex flex-col gap-4">
       {errorBanner}
       {form}
-    </>
+    </div>
   )
 }

@@ -316,7 +316,7 @@ fn missing(field: &str) -> AppError {
     AppError::BadRequest(format!("Missing required parameter: {field}"))
 }
 
-fn invalid(field: &str, detail: impl std::fmt::Display) -> AppError {
+pub(crate) fn invalid(field: &str, detail: impl std::fmt::Display) -> AppError {
     AppError::BadRequest(format!("Invalid parameter '{field}': {detail}"))
 }
 

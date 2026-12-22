@@ -39,7 +39,24 @@ def sanitize_product_info(info: dict) -> dict:
         # Java as a non-numeric node — decoded as 0, pricing the holding at zero and
         # silently understating the account balance with no error anywhere.
         "closePrice": _sanitize(info.get("closePrice")),
+        "currency": sanitize_currency(info.get("currency")),
     }
+
+
+def sanitize_currency(value):
+    """An ISO 4217 code (three letters) or GBp/GBX pence; anything else is not a currency.
+
+    DEGIRO also reports internal pockets such as `FLATEX_EUR`, which must get no FX lookup.
+    """
+    raw = _sanitize(value)
+    if not isinstance(raw, str):
+        return None
+    trimmed = raw.strip()
+    if trimmed == "GBp":
+        return "GBp"
+    if len(trimmed) == 3 and trimmed.isascii() and trimmed.isalpha():
+        return trimmed.upper()
+    return None
 
 
 def value_pairs_to_dict(item: dict) -> dict:
@@ -60,6 +77,25 @@ def parse_cash_eur(cash_funds_rows: list) -> float:
         if flat.get("currencyCode") == "EUR":
             return float(flat.get("value", 0) or 0)
     return 0.0
+
+
+def parse_cash_balances(cash_funds_rows: list) -> list[dict]:
+    """Every non-zero cash pocket, summed per currency, so the backend converts each to EUR."""
+    totals: dict[str, float] = {}
+    for row in cash_funds_rows or []:
+        flat = value_pairs_to_dict(row)
+        currency = sanitize_currency(flat.get("currencyCode"))
+        if currency is None:
+            continue
+        amount = float(flat.get("value", 0) or 0)
+        if amount == 0:
+            continue
+        totals[currency] = totals.get(currency, 0.0) + amount
+    return [
+        {"currency": currency, "amount": amount}
+        for currency, amount in sorted(totals.items())
+        if amount != 0
+    ]
 
 
 def is_real_product_id(product_id) -> bool:
@@ -143,5 +179,6 @@ def build_positions(raw_positions: list[dict], products: dict) -> list[dict]:
             "quantity": p["size"],
             "buyingPrice": p["breakEvenPrice"],
             "currentPrice": info.get("closePrice") or p["price"],
+            "currency": info.get("currency"),
         })
     return positions

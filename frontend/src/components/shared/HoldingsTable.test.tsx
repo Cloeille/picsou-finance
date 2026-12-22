@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { StubImage } from '@/test/stubImage'
 import type { HoldingResponse } from '@/types/api'
+import { useAppStore } from '@/stores/app-store'
 
 vi.mock('react-i18next', () => ({
   // CurrencyDisplay reads i18n.resolvedLanguage to pick its number format.
@@ -57,16 +58,12 @@ const MC_LOGO = '/api/instrument-logos/MC.PA?v=1759400000'
 // An equity whose mark the backend stored: the URL is Picsou's own endpoint, never Yahoo's.
 const MC: HoldingResponse = { ...BTC, ticker: 'MC.PA', name: 'LVMH', logoUrl: MC_LOGO }
 
-/** The tickers in render order — the first cell of every body row, without the logo's initials. */
+/** The tickers in render order, one per body row. */
 function renderedTickers(): string[] {
   return screen
     .getAllByRole('row')
     .slice(1)
-    .map(row => {
-      const cell = row.querySelector('td')!.cloneNode(true) as HTMLElement
-      cell.querySelectorAll('[aria-hidden="true"]').forEach(n => n.remove())
-      return cell.textContent!.trim()
-    })
+    .map(row => row.getAttribute('data-ticker')!)
 }
 
 /** Exact match, not a regex: `holdings.pnl` is a prefix of `holdings.pnlPercent`. */
@@ -97,10 +94,11 @@ describe('HoldingsTable sorting', () => {
     expect(renderedTickers()).toEqual(['CW8', 'ESE', 'AAPL', 'ZZZ'])
   })
 
-  it('sorts the ticker column alphabetically and the P&L column numerically', () => {
+  it('sorts the position column alphabetically by name and the P&L column numerically', () => {
     render(<HoldingsTable holdings={HOLDINGS} />)
 
-    fireEvent.click(header('holdings.ticker'))
+    // Apple, Élan Monde, Emerging, Zeta: the accent sorts with its letter, not after the alphabet.
+    fireEvent.click(header('holdings.position'))
     expect(renderedTickers()).toEqual(['AAPL', 'CW8', 'ESE', 'ZZZ'])
 
     fireEvent.click(header('holdings.pnlPercent'))
@@ -124,7 +122,7 @@ describe('HoldingsTable sorting', () => {
 
     const valueHead = screen.getByRole('columnheader', { name: 'portfolio.value' })
     expect(valueHead).toHaveAttribute('aria-sort', 'descending')
-    expect(screen.getByRole('columnheader', { name: 'holdings.ticker' })).toHaveAttribute('aria-sort', 'none')
+    expect(screen.getByRole('columnheader', { name: 'holdings.position' })).toHaveAttribute('aria-sort', 'none')
 
     fireEvent.click(header('portfolio.value'))
     expect(valueHead).toHaveAttribute('aria-sort', 'ascending')
@@ -187,5 +185,163 @@ describe('HoldingsTable logos', () => {
     })
     expect(rowFor('AAPL').queryByRole('img')).not.toBeInTheDocument()
     expect(screen.getByText('accounts.holdings')).toBeInTheDocument()
+  })
+
+  it('opens row detail on click and exposes edit, classify, and delete in the actions menu without triggering row select', async () => {
+    const onSelect = vi.fn()
+    const onEdit = vi.fn()
+    const onClassify = vi.fn()
+    const onDelete = vi.fn()
+    render(
+      <HoldingsTable
+        holdings={[AAPL]}
+        onSelect={onSelect}
+        onEdit={onEdit}
+        onClassify={onClassify}
+        onDelete={onDelete}
+      />,
+    )
+
+    fireEvent.click(screen.getByText('Apple'))
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect).toHaveBeenCalledWith(AAPL)
+
+    const actionsBtn = screen.getByRole('button', { name: 'common.actions' })
+    fireEvent.pointerDown(actionsBtn, { button: 0, ctrlKey: false })
+    fireEvent.click(actionsBtn)
+    expect(onSelect).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'common.edit' }))
+    expect(onEdit).toHaveBeenCalledWith(AAPL)
+
+    fireEvent.pointerDown(actionsBtn, { button: 0, ctrlKey: false })
+    fireEvent.click(actionsBtn)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'analysis.classification.action' }))
+    expect(onClassify).toHaveBeenCalledWith(AAPL)
+
+    fireEvent.pointerDown(actionsBtn, { button: 0, ctrlKey: false })
+    fireEvent.click(actionsBtn)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'common.delete' }))
+    expect(onDelete).toHaveBeenCalledWith(AAPL)
+    expect(onSelect).toHaveBeenCalledTimes(1)
+
+    // A keyboard reaches the position through its name, a button; a pointer anywhere on the row.
+    expect(screen.getByRole('button', { name: 'Apple' })).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Apple').closest('tr')!)
+    expect(onSelect).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves the name as text, and the row inert, when there is nothing to open', () => {
+    const { container } = render(<HoldingsTable holdings={[AAPL]} />)
+
+    expect(screen.queryByRole('button', { name: 'Apple' })).not.toBeInTheDocument()
+    expect(container.querySelector('tr.cursor-pointer')).toBeNull()
+  })
+})
+
+/** Gives every element the width of a card on the given screen, so the table picks its columns. */
+function measuredAt(width: number) {
+  return vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    { width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect,
+  )
+}
+
+function headers(): string[] {
+  return screen.getAllByRole('columnheader').map(h => h.textContent!.trim()).filter(Boolean)
+}
+
+describe('HoldingsTable columns by width', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('keeps every column on a wide card, the ticker under the name', () => {
+    render(<HoldingsTable holdings={[AAPL]} />)
+
+    expect(headers()).toEqual([
+      'holdings.position', 'holdings.quantity', 'holdings.avgBuyIn', 'holdings.assetPrice',
+      'portfolio.value', 'holdings.pnl', 'holdings.pnlPercent',
+    ])
+    expect(rowFor('Apple').getByText('AAPL')).toBeInTheDocument()
+  })
+
+  it('drops the quantity and the average price beside a sidebar, the quantity moving under the name', () => {
+    measuredAt(660)
+    render(<HoldingsTable holdings={[AAPL]} />)
+
+    expect(headers()).toEqual([
+      'holdings.position', 'holdings.assetPrice', 'portfolio.value', 'holdings.pnl', 'holdings.pnlPercent',
+    ])
+    expect(rowFor('Apple').getByText(/^AAPL · .* dashboard\.shares$/)).toBeInTheDocument()
+  })
+
+  it('keeps the name and the value on a phone, the gain under the value and read with its name', () => {
+    measuredAt(303)
+    render(<HoldingsTable holdings={[AAPL]} onEdit={() => {}} />)
+
+    expect(headers()).toEqual(['holdings.position', 'portfolio.value', 'common.actions'])
+    const gain = rowFor('Apple').getByText('+25.0%', { exact: false })
+    expect(gain).toHaveTextContent('holdings.pnlPercent +25.0%')
+    // Once: the gain's own column is gone, not hidden with its text still there.
+    expect(screen.getAllByText(/\+25[.,]0/)).toHaveLength(1)
+  })
+
+  it('writes a quantity in the reader\'s language', () => {
+    // The table used to print the raw number: "0.5" for a French reader.
+    document.documentElement.lang = 'fr'
+    try {
+      render(<HoldingsTable holdings={[BTC]} />)
+      expect(rowFor('Bitcoin').getByText('0,5')).toBeInTheDocument()
+    } finally {
+      document.documentElement.lang = ''
+    }
+  })
+
+  it('counts a coin in its own unit, the ticker said once', () => {
+    measuredAt(303)
+    render(<HoldingsTable holdings={[BTC]} countsInCoins />)
+
+    expect(rowFor('Bitcoin').getByText(/^0[.,]5 BTC$/)).toBeInTheDocument()
+    expect(screen.queryByText('BTC')).not.toBeInTheDocument()
+  })
+})
+
+describe('HoldingsTable in privacy mode', () => {
+  // A crowdfunding line: one unit whose buy-in and price are the amount the member lent.
+  const LOAN: HoldingResponse = holding({
+    ticker: 'LPB-LOAN-1', name: 'Le Projet', quantity: 1,
+    averageBuyIn: 987654, currentPrice: 987654, currentValueEur: 987654, costBasisEur: 987654,
+    pnlEur: 0, pnlPercent: 0,
+  })
+
+  function digits(): string {
+    return document.body.textContent!.replace(/\D/g, '')
+  }
+
+  beforeEach(() => { useAppStore.getState().setHideAmounts(true) })
+  afterEach(() => { useAppStore.getState().setHideAmounts(false) })
+
+  it('masks the buy-in and the price when they are the member own figures', () => {
+    render(<HoldingsTable holdings={[LOAN]} privatePrices />)
+
+    expect(digits()).not.toContain('987654')
+  })
+
+  it('keeps a public quote legible', () => {
+    render(<HoldingsTable holdings={[LOAN]} />)
+
+    expect(digits()).toContain('987654')
+  })
+})
+
+describe('HoldingsTable title', () => {
+  it('takes the title it is given, the holdings by default', () => {
+    const { unmount } = render(<HoldingsTable holdings={HOLDINGS} />)
+    expect(screen.getByText('accounts.holdings')).toBeInTheDocument()
+    unmount()
+
+    render(<HoldingsTable holdings={HOLDINGS} title="Other lines" />)
+    expect(screen.getByText('Other lines')).toBeInTheDocument()
+    expect(screen.queryByText('accounts.holdings')).not.toBeInTheDocument()
   })
 })

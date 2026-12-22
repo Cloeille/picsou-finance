@@ -1,7 +1,9 @@
 """Maps Natixis Interépargne `savings` and `products` responses to Picsou plans.
 
 `saving/v1/employees/{id}/savings` lists the saver's plans (PEE, PERCO, ...),
-each split into compartments whose `investmentOptions` are the fund lines.
+each split into compartments whose `investmentOptions` are the fund lines. A
+managed allocation ("gestion pilotée") is one option of its own, holding its
+funds one level down.
 `saving/v1/employees/{id}/products` carries the same totals, computed on the
 other side of the API; the two are checked against each other so a partial
 answer is never taken for the whole portfolio.
@@ -11,6 +13,9 @@ from decimal import Decimal, InvalidOperation
 
 FORMAT_CHANGED = "UPSTREAM_FORMAT_CHANGED"
 PORTFOLIO_INCOMPLETE = "PORTFOLIO_INCOMPLETE"
+
+FUND = "FUND"
+DIRECTED_SCHEME = "DIRECTED_SCHEME"
 
 # Same tolerance as the backend's SyncValues.moneyClose.
 MONEY_ABSOLUTE_TOLERANCE = Decimal("0.05")
@@ -69,6 +74,10 @@ def _text(value, what: str, *, required: bool = True) -> str | None:
     return None
 
 
+def _int_id(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def _items(payload, what: str) -> list:
     items = payload.get("items") if isinstance(payload, dict) else None
     if not isinstance(items, list):
@@ -97,15 +106,55 @@ def _options(plan: dict):
             yield option
 
 
+def _fund_lines(plan: dict):
+    """A plan's fund lines, each with Natixis' fund id when it gives one.
+
+    A managed allocation (`DIRECTED_SCHEME`) is not a fund but a set of them, listed in
+    its `adhesionFundList`: its funds are the lines, and must add up to its amount. They
+    carry their fund id as `id`, in digits, where a plan's own fund line has `fundId`.
+    """
+    for option in _options(plan):
+        kind = option.get("type")
+        if kind in (None, FUND):
+            fund_id = option.get("fundId")
+            yield option, _int_id(fund_id)
+        elif kind == DIRECTED_SCHEME:
+            funds = option.get("adhesionFundList")
+            if not isinstance(funds, list):
+                raise SavingsFormatError(FORMAT_CHANGED, "A managed allocation lists no funds")
+            held = Decimal(0)
+            for fund in funds:
+                if not isinstance(fund, dict) or fund.get("type") not in (None, FUND):
+                    raise SavingsFormatError(FORMAT_CHANGED, "A managed allocation holds a line that is not a fund")
+                held += _amount(fund, "amount", "Fund amount")
+            if not money_close(held, _amount(option, "amount", "Managed allocation amount")):
+                raise SavingsFormatError(PORTFOLIO_INCOMPLETE, "Funds do not add up to the managed allocation amount")
+            for fund in funds:
+                yield fund, _allocation_fund_id(fund)
+        else:
+            raise SavingsFormatError(FORMAT_CHANGED, "An investment option is not a fund")
+
+
+def _allocation_fund_id(fund: dict) -> int | None:
+    fund_id = _int_id(fund.get("fundId"))
+    if fund_id is not None:
+        return fund_id
+    # Short enough for its `NIE-` code to fit the 20 characters of a fund code.
+    raw = fund.get("id")
+    if isinstance(raw, str) and raw.isascii() and raw.isdigit() and len(raw) <= 16:
+        return int(raw)
+    return None
+
+
 def fund_ids(savings: dict) -> list[int]:
     """Every fund the plans hold, once, in the order they first appear."""
     seen: dict[int, None] = {}
     for plan in _items(savings, "savings"):
         if not isinstance(plan, dict):
             raise SavingsFormatError(FORMAT_CHANGED, "A plan is not an object")
-        for option in _options(plan):
-            if isinstance(option.get("fundId"), int):
-                seen.setdefault(option["fundId"], None)
+        for _, fund_id in _fund_lines(plan):
+            if fund_id is not None:
+                seen.setdefault(fund_id, None)
     return list(seen)
 
 
@@ -121,14 +170,12 @@ def fund_code(detail: dict) -> str | None:
 
 def _positions(plan: dict, codes: dict[int, str | None]) -> list[dict]:
     """One position per fund: a fund held in two compartments (employee savings
-    and voluntary payments) is one holding, its units and amounts added up."""
+    and voluntary payments), or on its own and through a managed allocation, is one
+    holding, its units and amounts added up."""
     merged: dict[object, dict] = {}
-    for option in _options(plan):
-        if option.get("type") not in (None, "FUND"):
-            raise SavingsFormatError(FORMAT_CHANGED, "An investment option is not a fund")
-        fund_id = option.get("fundId")
+    for option, fund_id in _fund_lines(plan):
         label = _text(option.get("label"), "Fund label")
-        if isinstance(fund_id, int):
+        if fund_id is not None:
             key: object = fund_id
         else:
             # Without Natixis' fund id, a label seen twice cannot be told apart
@@ -147,7 +194,7 @@ def _positions(plan: dict, codes: dict[int, str | None]) -> list[dict]:
                 "isin": None,
                 # The AMF code when Natixis gives one, else its own fund id: every
                 # line keeps a distinct, stable identifier either way.
-                "fundCode": (codes.get(fund_id) or f"NIE-{fund_id}") if isinstance(fund_id, int) else None,
+                "fundCode": (codes.get(fund_id) or f"NIE-{fund_id}") if fund_id is not None else None,
                 "label": label,
                 "quantity": quantity,
                 "unitValue": unit_value,
@@ -193,7 +240,10 @@ def parse_plans(savings: dict, products: dict, employee_id: str, codes: dict[int
     info = products.get("additionalInformation") if isinstance(products, dict) else None
     if not isinstance(info, dict):
         raise SavingsFormatError(FORMAT_CHANGED, "Products carry no totals")
-    managed = info.get("internalAmountsManagedByNIE") or info.get("internalAmounts")
+    # `internalAmounts` covers every plan kept here, the count checked below: Natixis'
+    # own (`internalAmountsManagedByNIE`) and a PER an insurer manages, which `savings`
+    # lists with the others but Natixis totals apart (`internalAmountsManagedByInsurer`).
+    managed = info.get("internalAmounts") or info.get("internalAmountsManagedByNIE")
     if not isinstance(managed, dict):
         raise SavingsFormatError(FORMAT_CHANGED, "Products carry no Natixis total")
     products_total = _amount(managed, "total", "Products total")

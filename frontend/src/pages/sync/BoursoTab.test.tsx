@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 
@@ -166,6 +166,30 @@ describe('BoursoTab', () => {
     expect(screen.queryByText('raw upstream detail')).not.toBeInTheDocument()
   })
 
+  it('reports an internal sign-in error without claiming an import failed', async () => {
+    apiPost.mockRejectedValueOnce({
+      response: { status: 500, data: { code: 'INTERNAL_ERROR' } },
+    })
+
+    renderTab()
+    await signIn()
+
+    expect(await screen.findByText('common.errors.serverError')).toBeInTheDocument()
+    expect(screen.queryByText('sync.failure.internal')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('sync.failure.code'))
+    expect(screen.getByText('INTERNAL_ERROR')).toBeInTheDocument()
+  })
+
+  it('keeps the import message for an internal failure in a background job', async () => {
+    apiGet.mockResolvedValue({
+      data: { ...DISCONNECTED, isActive: true, syncStatus: 'FAILED', lastSyncError: 'INTERNAL_ERROR' },
+    })
+
+    renderTab()
+
+    expect(await screen.findByText('sync.failure.internal')).toBeInTheDocument()
+  })
+
   it('reports a failed background sync from the polled status alone', async () => {
     apiGet.mockResolvedValue({
       data: {
@@ -207,6 +231,9 @@ describe('BoursoTab', () => {
     renderTab()
 
     fireEvent.click(await screen.findByText('sync.bourso.clearSession'))
+    expect(apiDelete).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sync.bourso.clearSession' }))
 
     await vi.waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/bourso/session'))
   })

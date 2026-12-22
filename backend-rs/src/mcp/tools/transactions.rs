@@ -14,7 +14,15 @@ use crate::mcp::tools::{
     req_date, req_decimal, req_i64, req_str, schema_obj, to_json_text, validate,
 };
 
-const TX_TYPES: &[&str] = &["DEPOSIT", "WITHDRAWAL", "BUY", "SELL", "DIVIDEND", "FEE"];
+const TX_TYPES: &[&str] = &[
+    "DEPOSIT",
+    "WITHDRAWAL",
+    "BUY",
+    "SELL",
+    "DIVIDEND",
+    "FEE",
+    "INTEREST",
+];
 
 pub fn specs() -> Vec<ToolSpec> {
     vec![
@@ -26,7 +34,7 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "add_transaction",
-            description: "Add a manual transaction to an account. amount is signed (negative for outflow). txType is one of DEPOSIT, WITHDRAWAL, BUY, SELL, DIVIDEND, FEE. For BUY/SELL you may also pass ticker, name, quantity and pricePerUnit.",
+            description: "Add a manual transaction to an account. amount is signed (negative for outflow). txType is one of DEPOSIT, WITHDRAWAL, BUY, SELL, DIVIDEND, FEE, INTEREST. For BUY/SELL you may also pass ticker, name, quantity and pricePerUnit.",
             scope: "transactions:write",
             input_schema: schema_obj(vec![
                 ("accountId", prop_int("The account id"), true),
@@ -39,7 +47,10 @@ pub fn specs() -> Vec<ToolSpec> {
                 ),
                 (
                     "txType",
-                    prop_enum("DEPOSIT, WITHDRAWAL, BUY, SELL, DIVIDEND or FEE", TX_TYPES),
+                    prop_enum(
+                        "DEPOSIT, WITHDRAWAL, BUY, SELL, DIVIDEND, FEE or INTEREST",
+                        TX_TYPES,
+                    ),
                     false,
                 ),
                 (
@@ -73,7 +84,10 @@ pub fn specs() -> Vec<ToolSpec> {
                 ),
                 (
                     "txType",
-                    prop_enum("DEPOSIT, WITHDRAWAL, BUY, SELL, DIVIDEND or FEE", TX_TYPES),
+                    prop_enum(
+                        "DEPOSIT, WITHDRAWAL, BUY, SELL, DIVIDEND, FEE or INTEREST",
+                        TX_TYPES,
+                    ),
                     false,
                 ),
                 (
@@ -188,5 +202,6 @@ fn parse_tx_request(args: &Map<String, Value>) -> AppResult<TransactionRequest> 
         currency,
         category_id: None,
         fees: None,
+        external_id: None,
     })
 }

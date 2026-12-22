@@ -12,7 +12,7 @@ async fn disabled_by_default_returns_404_and_keeps_setup_status_unchanged() {
     assert_eq!(status.status, StatusCode::OK);
     assert_eq!(
         status.text(),
-        r#"{"state":"PENDING_ADMIN","needsSetup":true,"integrations":{"enablebanking":false,"boursobank":false,"boursedirect":false,"fortuneo":false,"traderepublic":false,"lbp":false,"finary":false,"crypto":false},"sso":{"enabled":false,"providerName":"SSO","adminBootstrap":false}}"#
+        r#"{"state":"PENDING_ADMIN","needsSetup":true,"integrations":{"enablebanking":false,"boursobank":false,"boursedirect":false,"fortuneo":false,"traderepublic":false,"lbp":false,"finary":false,"crypto":false},"sso":{"enabled":false,"providerName":"SSO","adminBootstrap":false},"referenceCurrency":"EUR"}"#
     );
 
     // Quick-start returns 404 when desktop mode is disabled (even without a JSON body).
@@ -491,6 +491,7 @@ async fn non_admin_member_is_forbidden_from_desktop_lock_and_lock_cannot_be_over
 async fn desktop_lock_and_autologin_enforce_rate_limits() {
     let app = TestApp::builder()
         .env("APP_DESKTOP_MODE", "true")
+        .env("PICSOU_PROXY_IP", "127.0.0.1")
         .spawn()
         .await;
     let qs = app
@@ -534,6 +535,33 @@ async fn desktop_lock_and_autologin_enforce_rate_limits() {
         .send()
         .await;
     assert_eq!(throttled_lock.status, StatusCode::TOO_MANY_REQUESTS);
+
+    // Switching loopback addresses (127.0.0.1 -> ::1) does not grant a fresh DESKTOP_LOCK budget.
+    let throttled_v6 = admin
+        .put("/api/desktop/lock")
+        .header("x-forwarded-for", "::1")
+        .json(&json!({"enabled": false, "currentPassword": "rate-limit-pass-1"}))
+        .send()
+        .await;
+    assert_eq!(throttled_v6.status, StatusCode::TOO_MANY_REQUESTS);
+
+    // Another admin on the same loopback address has an independent DESKTOP_LOCK budget.
+    let (other_admin_id, _) = app.create_member("bob", "bob-password-1").await;
+    picsou::db::query("UPDATE app_user SET role = 'ADMIN' WHERE id = $1")
+        .bind(other_admin_id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let other_admin = app.login("bob", "bob-password-1").await;
+    assert_eq!(
+        other_admin
+            .put("/api/desktop/lock")
+            .json(&json!({"enabled": false, "currentPassword": "wrong-pw"}))
+            .send()
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
 
     // Unauthorized clients without the desktop token are rejected BEFORE consuming rate-limit budget.
     for _ in 0..5 {
@@ -796,6 +824,11 @@ async fn desktop_host_allowlist_blocks_dns_rebinding_and_cross_site_requests() {
             head.starts_with("HTTP/1.1 403 Forbidden\r\n"),
             "expected 403 for Host={host} path={path}, got: {head}"
         );
+        assert!(
+            head.lines()
+                .any(|line| line.eq_ignore_ascii_case("x-frame-options: DENY")),
+            "desktop rejection lacks frame protection: {head}"
+        );
     }
 
     // Missing Host header (HTTP/1.0) is rejected with 403.
@@ -979,6 +1012,7 @@ async fn mfa_enrollment_requires_desktop_lock_and_autologin_refuses_mfa_users() 
         &app.state.db,
         picsou::setup_auth::settings::DESKTOP_LOCK_ENABLED,
         "false",
+        app.state.clock.now(),
     )
     .await
     .unwrap();
@@ -993,6 +1027,7 @@ async fn mfa_enrollment_requires_desktop_lock_and_autologin_refuses_mfa_users() 
         &app.state.db,
         picsou::setup_auth::settings::DESKTOP_LOCK_ENABLED,
         "true",
+        app.state.clock.now(),
     )
     .await
     .unwrap();
@@ -1366,4 +1401,90 @@ async fn update_lock_rolls_back_password_and_sessions_when_setting_write_fails()
         .await;
     assert_eq!(ok.status, StatusCode::OK);
     assert_eq!(ok.json()["enabled"], true);
+}
+
+#[tokio::test]
+async fn desktop_bootstrap_issues_session_cookies_when_setup_complete_and_unlocked() {
+    let app = TestApp::builder()
+        .env("APP_DESKTOP_MODE", "true")
+        .spawn()
+        .await;
+
+    // Complete setup via quick-start (header-gated before bootstrap is consumed).
+    let qs = app
+        .desktop_client()
+        .post("/api/setup/desktop-quick-start")
+        .json(&json!({"displayName": "Camille"}))
+        .send()
+        .await;
+    assert_eq!(qs.status, StatusCode::OK);
+
+    // Fresh WebView bootstrapping on relaunch gets both the gate cookie AND session cookies.
+    let webview = app.client();
+    let token = app.desktop_token().expect("a launch token");
+    let boot = webview
+        .get(&format!("/api/auth/desktop-bootstrap?token={token}"))
+        .send()
+        .await;
+    assert_eq!(boot.status, StatusCode::SEE_OTHER);
+    assert_eq!(boot.header("location"), Some("/"));
+    let cookies = boot.set_cookies();
+    assert!(
+        cookies
+            .iter()
+            .any(|c| c.starts_with("picsou_desktop_gate=")),
+        "expected gate cookie in {cookies:?}"
+    );
+    assert!(
+        cookies.iter().any(|c| c.starts_with("access_token=")),
+        "expected access_token cookie in {cookies:?}"
+    );
+    assert!(
+        cookies.iter().any(|c| c.starts_with("refresh_token=")),
+        "expected refresh_token cookie in {cookies:?}"
+    );
+
+    // The frontend's first /api/auth/refresh succeeds immediately without a 401 -> autologin hop.
+    let refresh = webview.post("/api/auth/refresh").send().await;
+    assert_eq!(refresh.status, StatusCode::OK, "{}", refresh.text());
+    assert_eq!(refresh.json()["username"], "camille");
+}
+
+#[tokio::test]
+async fn desktop_bootstrap_omits_session_cookies_when_password_lock_is_enabled() {
+    let app = TestApp::builder()
+        .env("APP_DESKTOP_MODE", "true")
+        .spawn()
+        .await;
+
+    let admin = app.desktop_client();
+    let qs = admin
+        .post("/api/setup/desktop-quick-start")
+        .json(&json!({"displayName": "Camille"}))
+        .send()
+        .await;
+    assert_eq!(qs.status, StatusCode::OK);
+
+    let lock = admin
+        .put("/api/desktop/lock")
+        .json(&json!({"enabled": true, "newPassword": "strong-password-123"}))
+        .send()
+        .await;
+    assert_eq!(lock.status, StatusCode::OK);
+
+    // Locked Desktop relaunch must emit ONLY the gate cookie (never auto-sign-in).
+    let webview = app.client();
+    let token = app.desktop_token().expect("a launch token");
+    let boot = webview
+        .get(&format!("/api/auth/desktop-bootstrap?token={token}"))
+        .send()
+        .await;
+    assert_eq!(boot.status, StatusCode::SEE_OTHER);
+    let cookies = boot.set_cookies();
+    assert_eq!(cookies.len(), 1, "expected only gate cookie: {cookies:?}");
+    assert!(cookies[0].starts_with("picsou_desktop_gate="));
+    assert_eq!(
+        webview.post("/api/auth/refresh").send().await.status,
+        StatusCode::UNAUTHORIZED
+    );
 }

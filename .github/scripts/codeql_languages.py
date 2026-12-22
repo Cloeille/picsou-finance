@@ -6,15 +6,28 @@
                         JSON list of the pull request's changed paths.
 
 A pull request analyses only the languages its changed files can affect. Docs and
-Markdown files affect none; a file no rule names selects every language.
+Markdown files affect none; changes to CodeQL itself or a file no rule names select
+every language.
 """
 
 import json
 import os
 import sys
 
-LANGUAGES = ["javascript-typescript", "python", "actions"]
+LANGUAGES = ["rust", "javascript-typescript", "python", "actions"]
+ALL_LANGUAGES_FILES = frozenset({
+    ".github/workflows/codeql.yml",
+    ".github/scripts/codeql_languages.py",
+})
 PREFIXES = {
+    "backend-rs/scripts/": ["python"],
+    "backend-rs/contract/": ["javascript-typescript"],
+    "backend-rs/": ["rust"],
+    "desktop/scripts/": ["python"],
+    "desktop/ui/": ["javascript-typescript"],
+    # desktop/src-tauri requires Linux WebKitGTK/GTK/AppIndicator dev packages and a
+    # pre-created desktop/runtime/ folder for tauri-build, so CodeQL excludes it in codeql.yml.
+    "desktop/src-tauri/": [],
     "frontend/": ["javascript-typescript"],
     ".design-sync/": ["javascript-typescript"],
     "services/": ["python"],
@@ -22,6 +35,7 @@ PREFIXES = {
     "charts/": ["python"],
     ".github/": ["python", "actions"],
 }
+_PREFIX_RULES = sorted(PREFIXES.items(), key=lambda item: len(item[0]), reverse=True)
 
 
 def languages(files):
@@ -32,7 +46,9 @@ def languages(files):
     for path in files:
         if path.startswith("docs/") or path.endswith(".md"):
             continue
-        for prefix, mapped in PREFIXES.items():
+        if path in ALL_LANGUAGES_FILES:
+            return list(LANGUAGES)
+        for prefix, mapped in _PREFIX_RULES:
             if path.startswith(prefix):
                 selected.update(mapped)
                 break

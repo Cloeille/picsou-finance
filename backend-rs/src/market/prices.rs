@@ -6,7 +6,8 @@
 //! Routing as CompositePriceProvider: a precious-metals product, else a coin the crypto registry
 //! maps (CoinGecko), else Yahoo Finance.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::db::Db;
@@ -15,6 +16,7 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use rust_decimal::Decimal;
 
 use futures::stream::{self, StreamExt};
+use tokio::sync::watch;
 
 use super::coingecko::CoinGecko;
 use super::isin_prices::{IsinPriceService, IsinQuote};
@@ -26,7 +28,8 @@ use crate::ledger::sync_values::java_is_blank;
 
 const CACHE_TTL: chrono::Duration = chrono::Duration::seconds(900);
 const MISS_CACHE_TTL: chrono::Duration = chrono::Duration::seconds(60);
-/// A recorded series with a hole wider than this is fetched again by the backfill.
+/// A recorded series with a hole wider than this is fetched again by the backfill; a range of
+/// twice this or less is always fetched (`already_covered`).
 const MAX_HISTORY_GAP_DAYS: i64 = 7;
 /// A definitive answer (Yahoo quotes it, or CoinGecko refused it) is not re-asked for a day.
 const DECIDED_RETRY: chrono::Duration = chrono::Duration::hours(24);
@@ -42,6 +45,47 @@ const MAX_LEARNABLE_TICKER_LENGTH: usize = 30;
 /// A price or a miss, and when it was fetched.
 type CachedPrice = (Option<Decimal>, DateTime<Utc>);
 
+#[derive(Clone, Copy, Debug)]
+enum FlightState {
+    Pending,
+    Done(Option<Decimal>),
+    Cancelled,
+}
+
+struct FlightEntry {
+    tx: watch::Sender<FlightState>,
+    remember_misses: Arc<AtomicBool>,
+}
+
+/// Removes owned in-flight tickers and notifies waiters when a coalesced batch finishes or drops.
+struct FlightGuard<'a> {
+    map: &'a Mutex<HashMap<String, FlightEntry>>,
+    owned: Vec<(String, watch::Sender<FlightState>, Arc<AtomicBool>)>,
+}
+
+impl<'a> FlightGuard<'a> {
+    fn complete(mut self, fetched: &HashMap<String, Decimal>) {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        for (ticker, tx, _) in self.owned.drain(..) {
+            map.remove(&ticker);
+            let _ = tx.send(FlightState::Done(fetched.get(&ticker).copied()));
+        }
+    }
+}
+
+impl Drop for FlightGuard<'_> {
+    fn drop(&mut self) {
+        if self.owned.is_empty() {
+            return;
+        }
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        for (ticker, tx, _) in self.owned.drain(..) {
+            map.remove(&ticker);
+            let _ = tx.send(FlightState::Cancelled);
+        }
+    }
+}
+
 pub struct PriceService {
     db: Db,
     clock: AppClock,
@@ -51,6 +95,8 @@ pub struct PriceService {
     isin: Arc<IsinPriceService>,
     cache: Mutex<HashMap<String, CachedPrice>>,
     retry_after: Mutex<HashMap<String, DateTime<Utc>>>,
+    /// Per-ticker single-flight registry so concurrent requests share one upstream fetch.
+    in_flight: Mutex<HashMap<String, FlightEntry>>,
 }
 
 impl PriceService {
@@ -71,6 +117,7 @@ impl PriceService {
             isin,
             cache: Mutex::new(HashMap::new()),
             retry_after: Mutex::new(HashMap::new()),
+            in_flight: Mutex::new(HashMap::new()),
         }
     }
 
@@ -118,17 +165,126 @@ impl PriceService {
             .filter(|t| metals::supports(t))
             .cloned()
             .collect();
-        let mut result = HashMap::new();
-        if !metal.is_empty() {
-            result.extend(self.metals.prices_eur(&metal).await);
-        }
-        if !crypto.is_empty() {
-            result.extend(self.coingecko.prices_eur(&crypto).await);
-        }
-        if !other.is_empty() {
-            result.extend(self.yahoo.prices_eur(&other).await);
-        }
+        let (metal_prices, crypto_prices, other_prices) = tokio::join!(
+            async {
+                if metal.is_empty() {
+                    HashMap::new()
+                } else {
+                    self.metals.prices_eur(&metal).await
+                }
+            },
+            async {
+                if crypto.is_empty() {
+                    HashMap::new()
+                } else {
+                    self.coingecko.prices_eur(&crypto).await
+                }
+            },
+            async {
+                if other.is_empty() {
+                    HashMap::new()
+                } else {
+                    self.yahoo.prices_eur(&other).await
+                }
+            },
+        );
+        let mut result =
+            HashMap::with_capacity(metal_prices.len() + crypto_prices.len() + other_prices.len());
+        result.extend(metal_prices);
+        result.extend(crypto_prices);
+        result.extend(other_prices);
         result
+    }
+
+    /// Coalesces concurrent live fetches per ticker: callers claim unowned tickers atomically,
+    /// fetch their owned slice once, populate the cache, and then await any tickers already in
+    /// flight from another caller. Because owned fetches always complete before awaiting other
+    /// flights, the wait graph is strictly acyclic.
+    async fn fetch_live_coalesced(
+        &self,
+        tickers: &BTreeSet<String>,
+        remember_misses: bool,
+    ) -> HashMap<String, Decimal> {
+        let mut resolved = HashMap::new();
+        let mut remaining: BTreeSet<String> = tickers.clone();
+
+        while !remaining.is_empty() {
+            let mut owned_tickers = BTreeSet::new();
+            let mut owned_entries = Vec::new();
+            let mut waiters: Vec<(String, watch::Receiver<FlightState>)> = Vec::new();
+
+            {
+                // Lock order is strictly `in_flight` -> `cache` (never reversed).
+                let mut flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+                for ticker in std::mem::take(&mut remaining) {
+                    if let Some(entry) = flights.get(&ticker) {
+                        if remember_misses {
+                            entry.remember_misses.store(true, Ordering::Release);
+                        }
+                        waiters.push((ticker, entry.tx.subscribe()));
+                        continue;
+                    }
+                    match self.cached(&ticker) {
+                        Some(Some(price)) => {
+                            resolved.insert(ticker, price);
+                        }
+                        Some(None) => {}
+                        None => {
+                            let (tx, _rx) = watch::channel(FlightState::Pending);
+                            let miss_flag = Arc::new(AtomicBool::new(remember_misses));
+                            flights.insert(
+                                ticker.clone(),
+                                FlightEntry {
+                                    tx: tx.clone(),
+                                    remember_misses: Arc::clone(&miss_flag),
+                                },
+                            );
+                            owned_tickers.insert(ticker.clone());
+                            owned_entries.push((ticker, tx, miss_flag));
+                        }
+                    }
+                }
+            }
+
+            if !owned_tickers.is_empty() {
+                let guard = FlightGuard {
+                    map: &self.in_flight,
+                    owned: owned_entries,
+                };
+                let live = self.provider_prices(&owned_tickers).await;
+                // Only the leader writes misses/hits into `cache` (before removing from
+                // `in_flight`), so a slow waiter can never clobber a newer hit with `None`.
+                for (ticker, _, miss_flag) in &guard.owned {
+                    let price = live.get(ticker).copied();
+                    if price.is_some() || miss_flag.load(Ordering::Acquire) {
+                        self.remember(ticker, price);
+                    }
+                    if let Some(price) = price {
+                        resolved.insert(ticker.clone(), price);
+                    }
+                }
+                guard.complete(&live);
+            }
+
+            for (ticker, mut rx) in waiters {
+                let state = rx
+                    .wait_for(|s| !matches!(s, FlightState::Pending))
+                    .await
+                    .map(|s| *s)
+                    .unwrap_or(FlightState::Cancelled);
+                match state {
+                    FlightState::Done(Some(price)) => {
+                        resolved.insert(ticker, price);
+                    }
+                    FlightState::Done(None) => {}
+                    FlightState::Cancelled | FlightState::Pending => {
+                        remaining.insert(ticker);
+                    }
+                }
+            }
+        }
+
+        resolved
     }
 
     /// CompositePriceProvider.learnCryptoTickers + PriceService.learnCryptoTickers: probes Yahoo
@@ -256,6 +412,7 @@ impl PriceService {
             BTreeSet::new()
         };
         let mut result = HashMap::new();
+        let mut cached_hits = HashMap::new();
         let mut to_fetch = BTreeSet::new();
         for upper in upper_all {
             if upper == "EUR" {
@@ -267,6 +424,7 @@ impl PriceService {
             }
             match self.cached(&upper) {
                 Some(Some(price)) => {
+                    cached_hits.insert(upper.clone(), price);
                     result.insert(upper, price);
                 }
                 Some(None) => {}
@@ -275,16 +433,50 @@ impl PriceService {
                 }
             }
         }
-        if to_fetch.is_empty() {
-            return result;
-        }
-        let fetched = self.provider_prices(&to_fetch).await;
+        let fetched = if to_fetch.is_empty() {
+            HashMap::new()
+        } else {
+            self.fetch_live_coalesced(&to_fetch, false).await
+        };
         let today = self.clock.today();
+        let now = self.clock.now();
         for (ticker, price) in &fetched {
-            self.remember(ticker, Some(*price));
-            if let Err(e) = upsert_snapshot(&self.db, ticker, today, *price, self.clock.now()).await
-            {
+            if let Err(e) = upsert_snapshot(&self.db, ticker, today, *price, now).await {
                 tracing::warn!("Could not record the price of {ticker}: {e}");
+            }
+        }
+        // A fast-open dashboard/accounts read can warm `self.cache` via `quotes()` before the
+        // delayed cold-boot `refresh_prices` tick runs. Persist today's snapshot for cached hits
+        // that lack a row for `today` so offline/429 fallback and instrument logo resolution
+        // never miss a day's snapshot, while keeping steady-state polls write-free.
+        if !cached_hits.is_empty() {
+            let cached_tickers: Vec<String> = cached_hits.keys().cloned().collect();
+            match crate::db::query_scalar::<String>(
+                "SELECT ticker FROM price_snapshot WHERE date = $1 AND ticker = ANY($2)",
+            )
+            .bind(today)
+            .bind(&cached_tickers)
+            .fetch_all(&self.db)
+            .await
+            {
+                Ok(rows) => {
+                    let recorded_today: HashSet<String> = rows.into_iter().collect();
+                    for (ticker, price) in &cached_hits {
+                        if !recorded_today.contains(ticker)
+                            && let Err(e) =
+                                insert_snapshot_if_absent(&self.db, ticker, today, *price, now)
+                                    .await
+                        {
+                            tracing::warn!("Could not record the price of {ticker}: {e}");
+                            break;
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "Could not check recorded price snapshots for cached tickers: {e}"
+                    );
+                }
             }
         }
         result.extend(fetched);
@@ -292,7 +484,8 @@ impl PriceService {
     }
 
     /// backfillHistoricalPrices: fills price_snapshot from the provider's daily series for every
-    /// ticker whose recorded series has a hole wider than a week; returns the rows written.
+    /// ticker whose recorded series has a hole wider than a week, or whose range is two weeks
+    /// or less (`already_covered`); returns the rows written.
     pub async fn backfill_historical_prices(
         &self,
         tickers: &BTreeSet<String>,
@@ -375,7 +568,7 @@ impl PriceService {
 
     /// The ISIN counterpart of `backfill_historical_prices` (#702): fills price_snapshot under
     /// each ISIN from the ISIN sources' daily closes, skipping an ISIN whose recorded series has
-    /// no hole wider than a week; returns the rows written.
+    /// no hole wider than a week over a range longer than two weeks; returns the rows written.
     pub async fn backfill_isin_history(&self, isins: &BTreeSet<String>, from: NaiveDate) -> usize {
         let normalized: BTreeSet<String> = isins
             .iter()
@@ -429,8 +622,15 @@ impl PriceService {
         from: NaiveDate,
         to: NaiveDate,
     ) -> sqlx::Result<bool> {
+        // A range that starts after today (an operation dated ahead) has nothing to fetch yet.
+        if from > to {
+            return Ok(true);
+        }
         let rows = prices::price_history(&self.db, &[ticker.to_owned()], from, to).await?;
-        if rows.is_empty() {
+        // A range of two gap tolerances or less is always asked: the quotes the refresh writes
+        // (today's, or a fund NAV dated a day or two back) would otherwise pass for its history,
+        // and a line first traded a few days ago would never get the days before them.
+        if rows.is_empty() || (to - from).num_days() <= 2 * MAX_HISTORY_GAP_DAYS {
             return Ok(false);
         }
         let mut cursor = from;
@@ -520,20 +720,16 @@ impl PriceRead for PriceService {
             return resolved;
         }
         if !fetchable.is_empty() {
-            let live = self.provider_prices(&fetchable).await;
-            for ticker in &fetchable {
-                let price = live.get(ticker).copied();
-                self.remember(ticker, price);
-                if let Some(price) = price {
-                    resolved.insert(
-                        ticker.clone(),
-                        Quote {
-                            price,
-                            as_of: today,
-                            live: true,
-                        },
-                    );
-                }
+            let live = self.fetch_live_coalesced(&fetchable, true).await;
+            for (ticker, price) in live {
+                resolved.insert(
+                    ticker,
+                    Quote {
+                        price,
+                        as_of: today,
+                        live: true,
+                    },
+                );
             }
         }
         let unresolved: BTreeSet<String> = pending
@@ -626,18 +822,18 @@ async fn upsert_snapshot(
     price: Decimal,
     now: DateTime<Utc>,
 ) -> sqlx::Result<()> {
-    let updated = crate::db::query(
-        "UPDATE price_snapshot SET price_eur = $3 WHERE ticker = $1 AND date = $2",
+    // One atomic statement: a concurrent refresh or backfill writing the same (ticker, date)
+    // can no longer fail the second writer on uk_price_snapshot_ticker_date.
+    crate::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (ticker, date) DO UPDATE SET price_eur = EXCLUDED.price_eur",
     )
     .bind(ticker)
     .bind(date)
     .bind(price)
+    .bind(now)
     .execute(db)
-    .await?
-    .rows_affected();
-    if updated == 0 {
-        insert_snapshot_if_absent(db, ticker, date, price, now).await?;
-    }
+    .await?;
     Ok(())
 }
 
@@ -648,24 +844,16 @@ async fn insert_snapshot_if_absent(
     price: Decimal,
     now: DateTime<Utc>,
 ) -> sqlx::Result<bool> {
-    let exists: bool = crate::db::query_scalar::<bool>(
-        "SELECT EXISTS (SELECT 1 FROM price_snapshot WHERE ticker = $1 AND date = $2)",
-    )
-    .bind(ticker)
-    .bind(date)
-    .fetch_one(db)
-    .await?;
-    if exists {
-        return Ok(false);
-    }
-    crate::db::query(
-        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, $4)",
+    let inserted = crate::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (ticker, date) DO NOTHING",
     )
     .bind(ticker)
     .bind(date)
     .bind(price)
     .bind(now)
     .execute(db)
-    .await?;
-    Ok(true)
+    .await?
+    .rows_affected();
+    Ok(inserted == 1)
 }

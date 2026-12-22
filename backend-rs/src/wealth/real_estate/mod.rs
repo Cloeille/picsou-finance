@@ -22,8 +22,9 @@ use crate::error::AppResult;
 use crate::http::json::Path;
 use crate::http::rate_limit::policies;
 use crate::ledger::decimal::{HALF_UP, divide, set_scale};
-use crate::ledger::model::{Account, AccountType};
-use crate::ledger::{access, accounts, liabilities, loans, valuation as ledger_valuation};
+use crate::ledger::model::{Account, AccountType, Debt};
+use crate::ledger::prices::PriceRead;
+use crate::ledger::{access, liabilities, loans, valuation as ledger_valuation};
 use crate::market::geocoding;
 use crate::routes::Routes;
 use crate::wealth::params::{self, Query};
@@ -154,6 +155,7 @@ pub struct RealEstateSummaryResponse {
 
 #[derive(DbFromRow)]
 struct Metadata {
+    account_id: i64,
     purchase_price: Option<Decimal>,
     agency_fees: Option<Decimal>,
     notary_fees: Option<Decimal>,
@@ -163,7 +165,9 @@ struct Metadata {
     city: Option<String>,
     surface_area: Option<Decimal>,
     rental_income: Option<Decimal>,
-    valuation_mode: String,
+    valuation_mode: Option<String>,
+    valued_at: Option<NaiveDate>,
+    confidence: Option<String>,
 }
 
 impl Metadata {
@@ -183,6 +187,7 @@ impl Metadata {
 
 #[derive(DbFromRow)]
 struct ScpiPosition {
+    account_id: i64,
     management_company: Option<String>,
     share_count: Decimal,
     withdrawal_price_eur: Option<Decimal>,
@@ -190,8 +195,67 @@ struct ScpiPosition {
     valuation_status: String,
 }
 
-/// RealEstateSummaryService.summarize: hidden accounts included, every figure weighted by the
-/// member's share.
+#[derive(Default)]
+struct PropertyDetails {
+    positions: HashMap<i64, ScpiPosition>,
+    metadata: HashMap<i64, Metadata>,
+    debts: HashMap<i64, Vec<Debt>>,
+}
+
+impl PropertyDetails {
+    async fn load(
+        conn: &mut DbHandle<'_>,
+        properties: &[Account],
+        readable: &[Account],
+    ) -> sqlx::Result<Self> {
+        let mut details = Self::default();
+        if properties.is_empty() {
+            return Ok(details);
+        }
+        let ids_for = |kind| {
+            properties
+                .iter()
+                .filter(|a| a.account_type == kind)
+                .map(|a| a.id)
+                .collect::<Vec<_>>()
+        };
+        let paper = ids_for(AccountType::Scpi);
+        if !paper.is_empty() {
+            for row in crate::db::query_as::<ScpiPosition>(
+                "SELECT s.account_id, s.management_company, s.share_count, s.withdrawal_price_eur, \
+                 s.subscription_price_eur, s.valuation_status FROM scpi_position s \
+                 JOIN account a ON a.id = s.account_id AND a.member_id = s.member_id WHERE s.account_id = ANY($1)",
+            ).bind(&paper).fetch_all(&mut *conn).await? {
+                details.positions.insert(row.account_id, row);
+            }
+        }
+        let direct = ids_for(AccountType::RealEstate);
+        if !direct.is_empty() {
+            // Start from account so a valuation without metadata (and vice versa)
+            // survives. One round trip also covers a portfolio with just one home.
+            for row in crate::db::query_as::<Metadata>(
+                "SELECT a.id AS account_id, m.purchase_price, m.agency_fees, m.notary_fees, \
+                 m.works_cost, m.property_type, m.category, m.city, m.surface_area, m.rental_income, \
+                 m.valuation_mode, v.valued_at, v.confidence FROM account a \
+                 LEFT JOIN real_estate_metadata m ON m.account_id = a.id \
+                 LEFT JOIN property_valuation v ON v.id = (SELECT p.id FROM property_valuation p \
+                 WHERE p.account_id = a.id ORDER BY p.valued_at DESC LIMIT 1) WHERE a.id = ANY($1)",
+            ).bind(&direct).fetch_all(&mut *conn).await? {
+                details.metadata.insert(row.account_id, row);
+            }
+        }
+        // Ownership and visibility apply independently to the property and its loans.
+        let ids: Vec<_> = readable.iter().map(|a| a.id).collect();
+        for debt in liabilities::debts_of_accounts(&mut *conn, &ids).await? {
+            if let Some(id) = debt.linked_account_id {
+                details.debts.entry(id).or_default().push(debt);
+            }
+        }
+        Ok(details)
+    }
+}
+
+/// Weight each visible property and linked loan by the member's own share.
 pub async fn summarize(
     state: &AppState,
     member_id: i64,
@@ -212,29 +276,29 @@ pub async fn summarize(
     let mut properties = Vec::new();
     let mut paper = Vec::new();
 
-    for account in &readable {
-        let Some(share) = shares
+    let eligible: Vec<_> = readable
+        .iter()
+        .filter(|a| {
+            matches!(a.account_type, AccountType::RealEstate | AccountType::Scpi)
+                && shares.get(&a.id).is_some_and(|s| *s > Decimal::ZERO)
+        })
+        .cloned()
+        .collect();
+    let batch = ledger_valuation::ValuationBatch::load(&mut conn, &eligible).await?;
+    let mut details = PropertyDetails::load(&mut conn, &eligible, &readable).await?;
+    let by_id = readable.iter().map(|a| (a.id, a)).collect();
+    for account in &eligible {
+        let share = shares[&account.id];
+        let value = ledger_valuation::valuation_from_batch(prices, account, &batch, today).await;
+        let gross = access::weigh(value.live_eur, share);
+        let debts = details
+            .debts
             .get(&account.id)
-            .copied()
-            .filter(|s| *s > Decimal::ZERO)
-        else {
-            continue;
-        };
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let (debt, loans) = loans_for(prices, debts, &by_id, &shares, today).await;
         if account.account_type == AccountType::Scpi {
-            let gross = access::weigh(
-                ledger_valuation::live_balance_eur(&mut conn, prices, account, today).await?,
-                share,
-            );
-            let position: Option<ScpiPosition> = crate::db::query_as::<ScpiPosition>(
-                "SELECT management_company, share_count, withdrawal_price_eur, subscription_price_eur, valuation_status \
-                 FROM scpi_position WHERE account_id = $1 AND member_id = $2",
-            )
-            .bind(account.id)
-            .bind(account.member_id)
-            .fetch_optional(&mut conn)
-            .await?;
-            let (debt, loans) =
-                loans_for(&mut conn, account, member_id, today, include_hidden).await?;
+            let position = details.positions.remove(&account.id);
             paper.push(PaperLine {
                 account_id: account.id,
                 name: account.name.clone(),
@@ -254,34 +318,24 @@ pub async fn summarize(
             paper_debt += debt;
             continue;
         }
-        if account.account_type != AccountType::RealEstate {
-            continue;
-        }
-        let gross = access::weigh(
-            ledger_valuation::live_balance_eur(&mut conn, prices, account, today).await?,
-            share,
-        );
-        let metadata: Option<Metadata> = crate::db::query_as::<Metadata>(
-            "SELECT purchase_price, agency_fees, notary_fees, works_cost, property_type, category, city, \
-             surface_area, rental_income, valuation_mode FROM real_estate_metadata WHERE account_id = $1",
-        )
-        .bind(account.id)
-        .fetch_optional(&mut conn)
-        .await?;
-        let cost_basis = metadata
-            .as_ref()
-            .map_or(Decimal::ZERO, |m| access::weigh(m.cost_basis(), share));
-        let rent = metadata.as_ref().map_or(Decimal::ZERO, |m| {
-            access::weigh(m.rental_income.unwrap_or_default(), share)
-        });
-        let (debt, loans) = loans_for(&mut conn, account, member_id, today, include_hidden).await?;
-        let latest: Option<(NaiveDate, Option<String>)> =
-            crate::db::query_as::<(NaiveDate, Option<String>)>(
-                "SELECT valued_at, confidence FROM property_valuation WHERE account_id = $1 ORDER BY valued_at DESC LIMIT 1",
-            )
-            .bind(account.id)
-            .fetch_optional(&mut conn)
-            .await?;
+        let metadata = details.metadata.remove(&account.id);
+        let cost_basis = match metadata.as_ref().filter(|m| m.valuation_mode.is_some()) {
+            Some(m) => {
+                let raw = m.cost_basis();
+                let eur = prices
+                    .to_eur(Some(raw), &account.currency, None, today)
+                    .await;
+                access::weigh(eur, share)
+            }
+            None => Decimal::ZERO,
+        };
+        let rent = match metadata.as_ref().and_then(|m| m.rental_income) {
+            Some(r) => {
+                let eur = prices.to_eur(Some(r), &account.currency, None, today).await;
+                access::weigh(eur, share)
+            }
+            None => Decimal::ZERO,
+        };
         properties.push(PropertyLine {
             account_id: account.id,
             name: account.name.clone(),
@@ -299,9 +353,10 @@ pub async fn summarize(
             rental_income: scale(rent),
             valuation_mode: metadata
                 .as_ref()
-                .map_or("ESTIMATED".to_owned(), |m| m.valuation_mode.clone()),
-            last_valued_at: latest.as_ref().map(|l| l.0),
-            last_confidence: latest.and_then(|l| l.1),
+                .and_then(|m| m.valuation_mode.clone())
+                .unwrap_or_else(|| "ESTIMATED".to_owned()),
+            last_valued_at: metadata.as_ref().and_then(|m| m.valued_at),
+            last_confidence: metadata.and_then(|m| m.confidence),
             loans,
         });
         gross_total += gross;
@@ -331,35 +386,21 @@ pub async fn summarize(
     })
 }
 
-/// The loans financing the property, each at the member's share of the loan account.
+/// The loans financing the property, each at the member's share of the loan account, converted
+/// into EUR so mixed-currency mortgages match the property's EUR valuation.
 async fn loans_for(
-    conn: &mut DbHandle<'_>,
-    property: &Account,
-    member_id: i64,
+    prices: &dyn PriceRead,
+    debts: &[Debt],
+    loan_accounts: &HashMap<i64, &Account>,
+    loan_shares: &HashMap<i64, Decimal>,
     today: NaiveDate,
-    include_hidden: bool,
-) -> AppResult<(Decimal, Vec<LinkedLoan>)> {
-    let debts = liabilities::debts_linked_to(&mut *conn, property.id).await?;
-    if debts.is_empty() {
-        return Ok((Decimal::ZERO, Vec::new()));
-    }
-    let ids: Vec<i64> = debts.iter().map(|d| d.account_id).collect();
-    let loan_accounts: HashMap<i64, Account> = accounts::find_by_ids(&mut *conn, &ids)
-        .await?
-        .into_iter()
-        .map(|a| (a.id, a))
-        .collect();
-    let listed: Vec<Account> = loan_accounts.values().cloned().collect();
-    let loan_shares = access::shares_for(&mut *conn, &listed, member_id).await?;
+) -> (Decimal, Vec<LinkedLoan>) {
     let mut total = Decimal::ZERO;
     let mut lines = Vec::new();
-    for debt in &debts {
+    for debt in debts {
         let Some(loan) = loan_accounts.get(&debt.account_id) else {
             continue;
         };
-        if !include_hidden && loan.hidden {
-            continue;
-        }
         let share = loan_shares.get(&loan.id).copied().unwrap_or_default();
         if share <= Decimal::ZERO {
             continue;
@@ -369,19 +410,29 @@ async fn loans_for(
         } else {
             loan.current_balance
         };
-        let outstanding = access::weigh(remaining, share);
+        let remaining_eur = prices
+            .to_eur(Some(remaining), &loan.currency, None, today)
+            .await;
+        let outstanding = access::weigh(remaining_eur, share);
         total += outstanding;
+        let monthly_payment = match debt.monthly_payment {
+            Some(m) => {
+                let m_eur = prices.to_eur(Some(m), &loan.currency, None, today).await;
+                Some(scale(access::weigh(m_eur, share)))
+            }
+            None => None,
+        };
         lines.push(LinkedLoan {
             account_id: loan.id,
             name: loan.name.clone(),
             lender_name: debt.lender_name.clone(),
             outstanding_balance: scale(outstanding),
             share_percent: share,
-            monthly_payment: debt.monthly_payment.map(|m| scale(access::weigh(m, share))),
+            monthly_payment,
             end_date: debt.end_date,
         });
     }
-    Ok((total, lines))
+    (total, lines)
 }
 
 async fn summary(
@@ -462,9 +513,9 @@ async fn geocode(
     }
     if !state
         .limits
-        .try_consume(&policies::GEOCODE, &auth.member_id.to_string())
+        .try_consume(&policies::GEOCODE, &auth.user.member_id.to_string())
     {
-        tracing::warn!("geocode.rate_limited memberId={}", auth.member_id);
+        tracing::warn!("geocode.rate_limited memberId={}", auth.user.member_id);
         return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
     }
     let results = geocoding::autocomplete(

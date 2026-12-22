@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use super::cycle::{self, CashflowPeriod};
 use super::params::Params;
-use super::repo::{self, Refs};
+use super::repo::{self, Selection};
 use super::{jdec, settings};
 use crate::AppState;
 use crate::auth::Auth;
@@ -67,21 +67,26 @@ pub struct AllocationResponse {
 /// Values each account once, on demand: a skipped account is never valued.
 struct Values<'a> {
     state: &'a AppState,
+    batch: valuation::ValuationBatch,
     today: NaiveDate,
     by_id: HashMap<i64, Decimal>,
 }
 
 impl Values<'_> {
-    async fn eur(&mut self, account: &Account) -> AppResult<Decimal> {
+    async fn eur(&mut self, account: &Account) -> Decimal {
         if let Some(value) = self.by_id.get(&account.id) {
-            return Ok(*value);
+            return *value;
         }
-        let mut conn = self.state.db.pool_handle();
-        let value =
-            valuation::live_balance_eur(&mut conn, &*self.state.ledger.prices, account, self.today)
-                .await?;
+        let value = valuation::valuation_from_batch(
+            &*self.state.ledger.prices,
+            account,
+            &self.batch,
+            self.today,
+        )
+        .await
+        .live_eur;
         self.by_id.insert(account.id, value);
-        Ok(value)
+        value
     }
 }
 
@@ -112,10 +117,13 @@ fn percent_of(amount: Decimal, total: Decimal) -> Decimal {
 }
 
 async fn stock(state: &AppState, member_id: i64) -> AppResult<Vec<AllocationStock>> {
-    let accounts = accounts::find_visible_by_member(&state.db, member_id).await?;
+    let mut accounts = accounts::find_visible_by_member(&state.db, member_id).await?;
+    accounts.retain(|a| AssetClass::of(a.account_type) != AssetClass::Other);
     let by_id: HashMap<i64, &Account> = accounts.iter().map(|a| (a.id, a)).collect();
+    // Load the positions together, but price only the accounts the pocket rules include.
     let mut values = Values {
         state,
+        batch: valuation::ValuationBatch::load(&mut state.db.pool_handle(), &accounts).await?,
         today: state.clock.today(),
         by_id: HashMap::new(),
     };
@@ -124,11 +132,8 @@ async fn stock(state: &AppState, member_id: i64) -> AppResult<Vec<AllocationStoc
     let mut parent_left: HashMap<i64, Decimal> = HashMap::new();
     for account in &accounts {
         let class = AssetClass::of(account.account_type);
-        if class == AssetClass::Other {
-            continue;
-        }
         let Some(parent_id) = account.parent_account_id else {
-            let value = values.eur(account).await?;
+            let value = values.eur(account).await;
             merge(&mut by_class, class, value);
             continue;
         };
@@ -139,14 +144,14 @@ async fn stock(state: &AppState, member_id: i64) -> AppResult<Vec<AllocationStoc
             continue;
         };
         let parent_class = AssetClass::of(parent.account_type);
-        if parent_class == AssetClass::Other || parent_class == class {
+        if parent_class == class {
             continue;
         }
         let left = match parent_left.get(&parent.id) {
             Some(left) => *left,
-            None => values.eur(parent).await?,
+            None => values.eur(parent).await,
         };
-        let value = values.eur(account).await?;
+        let value = values.eur(account).await;
         let moved = java_min(
             java_max(value, Decimal::ZERO),
             java_max(left, Decimal::ZERO),
@@ -172,8 +177,7 @@ async fn contributions(
     from: NaiveDate,
     to: NaiveDate,
 ) -> AppResult<Vec<AllocationContribution>> {
-    let rows = repo::member_transfers_between(&state.db, member_id, from, to).await?;
-    let refs = Refs::load(&state.db, &rows).await?;
+    let (rows, refs) = repo::movements(state, member_id, from, to, Selection::Transfers).await?;
     let mut by_account: Vec<AllocationContribution> = Vec::new();
     for tx in &rows {
         // Only money arriving in a savings or investment account counts; the matching outflow
@@ -181,7 +185,7 @@ async fn contributions(
         if tx.amount <= Decimal::ZERO {
             continue;
         }
-        let Some(account) = refs.account(tx) else {
+        let Some(account) = refs.accounts.get(&tx.account_id) else {
             continue;
         };
         let class = AssetClass::of(account.account_type);

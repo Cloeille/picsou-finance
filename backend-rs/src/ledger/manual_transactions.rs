@@ -12,6 +12,7 @@ use super::holding_compute;
 use super::holdings;
 use super::instrument::{self, TickerResult};
 use super::manual_ledger;
+use super::merchants::KnowledgeBase;
 use super::model::{Account, AccountType, Category, NewTransaction, Transaction, TransactionType};
 use super::prices::PriceRead;
 use super::sync_values::{java_is_blank, java_trim};
@@ -35,6 +36,9 @@ pub struct TransactionRequest {
     pub currency: Option<String>,
     pub category_id: Option<i64>,
     pub fees: Option<Decimal>,
+    /// Set by the transaction hook for its idempotency key; never read from a request body.
+    #[serde(skip)]
+    pub external_id: Option<String>,
 }
 
 /// The @NotNull and @NotBlank fields once validated.
@@ -261,6 +265,15 @@ fn validate_fees(fees: Option<Decimal>) -> AppResult<()> {
     Ok(())
 }
 
+/// Normalizes an optional request currency, defaulting omitted or blank values to the account's
+/// currency (and EUR only if the account itself carries no currency).
+fn resolved_currency(requested: Option<&str>, account_currency: &str) -> String {
+    requested
+        .filter(|c| !java_is_blank(c))
+        .or_else(|| (!java_is_blank(account_currency)).then_some(account_currency))
+        .map_or_else(|| "EUR".to_owned(), |c| java_trim(c).to_uppercase())
+}
+
 async fn resolve_category<'e>(
     db: impl DbExec<'e>,
     category_id: i64,
@@ -286,7 +299,7 @@ async fn find_manual_transaction<'e>(
     Ok(tx)
 }
 
-async fn respond<'e>(
+pub(crate) async fn respond<'e>(
     db: impl DbExec<'e>,
     tx: &Transaction,
     account: &Account,
@@ -332,7 +345,8 @@ pub async fn add_transaction(
     tx.price_per_unit = req.price_per_unit;
     tx.fees = req.fees;
     tx.is_manual = true;
-    tx.native_currency = req.currency.clone().unwrap_or_else(|| "EUR".to_owned());
+    tx.external_id = req.external_id.clone();
+    tx.native_currency = resolved_currency(req.currency.as_deref(), &account.currency);
     if let Some(resolved) = instrument_fields(account.account_type, req, lookup).await? {
         remember_isin(&mut *conn, &account, &resolved, ctx.now).await?;
         tx.ticker = Some(resolved.ticker);
@@ -370,8 +384,8 @@ pub async fn add_transaction(
 pub async fn update_transaction(
     conn: &mut DbHandle<'_>,
     ctx: ManualEntryContext<'_>,
-    account_id: i64,
-    tx_id: i64,
+    knowledge_base: &KnowledgeBase,
+    (account_id, tx_id): (i64, i64),
     member_id: i64,
     req: &TransactionRequest,
     lookup: impl AsyncFnOnce(&str) -> TickerResult,
@@ -388,7 +402,7 @@ pub async fn update_transaction(
     validate_fees(req.fees)?;
 
     tx.date = required.date;
-    tx.description = required.description;
+    let previous_description = std::mem::replace(&mut tx.description, required.description);
     tx.amount = required.amount;
     if req.tx_type.is_some() {
         tx.tx_type = req.tx_type;
@@ -402,14 +416,21 @@ pub async fn update_transaction(
     if req.fees.is_some() {
         tx.fees = req.fees;
     }
-    if let Some(currency) = &req.currency {
-        tx.native_currency.clone_from(currency);
+    if let Some(currency) = req.currency.as_deref().filter(|c| !java_is_blank(c)) {
+        tx.native_currency = java_trim(currency).to_uppercase();
     }
     if let Some(resolved) = instrument_fields(account.account_type, req, lookup).await? {
         remember_isin(&mut *conn, &account, &resolved, ctx.now).await?;
         tx.ticker = Some(resolved.ticker);
         tx.name = resolved.name;
         tx.description = resolved.description;
+    }
+    if tx.description != previous_description {
+        // The list displays the normalized label first. Enrichment keeps an existing brand
+        // on a miss, so discard the previous merchant before matching the final description.
+        tx.merchant_label = None;
+        tx.merchant_brand_id = None;
+        categorize::enrich(&mut tx, knowledge_base);
     }
     if let Some(category_id) = req.category_id {
         let category = resolve_category(&mut *conn, category_id, member_id).await?;
@@ -444,8 +465,8 @@ pub async fn delete_transaction(
 }
 
 /// Only a manual account derives state from its rows: an investment one its holdings, a ledger
-/// one its balance and history. A valued account (SCPI, property, employee savings) keeps its
-/// valuation, and a synced one its provider's figures.
+/// one its balance and history. A valued account (SCPI, property, crowdfunding, employee
+/// savings) keeps its valuation, and a synced one its provider's figures.
 pub async fn recompute_derived_state(
     conn: &mut DbHandle<'_>,
     ctx: ManualEntryContext<'_>,

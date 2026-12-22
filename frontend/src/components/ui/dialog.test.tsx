@@ -26,5 +26,54 @@ describe('DialogContent layout safeguards', () => {
     expect(content.className).toContain('overflow-x-hidden')
     expect(content.className).toContain('overflow-y-auto')
     expect(content.className).toContain('max-h-[calc(100dvh-2rem)]')
+    expect(content.className).toContain('sm:max-w-lg')
+  })
+
+  it('applies typed size tiers without sm:max-w-lg overriding smaller widths', () => {
+    const { rerender } = render(
+      <Dialog open>
+        <DialogContent size="sm">
+          <DialogHeader>
+            <DialogTitle>Compact dialog</DialogTitle>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    )
+
+    const small = screen.getByRole('dialog')
+    expect(small.className).toContain('sm:max-w-md')
+    expect(small.className).not.toContain('sm:max-w-lg')
+
+    rerender(
+      <Dialog open>
+        <DialogContent size="lg">
+          <DialogHeader>
+            <DialogTitle>Wide form dialog</DialogTitle>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    )
+
+    const large = screen.getByRole('dialog')
+    expect(large.className).toContain('sm:max-w-2xl')
+    expect(large.className).not.toContain('sm:max-w-lg')
+
+    rerender(
+      <Dialog open>
+        <DialogContent size="lg" className="flex flex-col gap-0 overflow-hidden p-0 text-sm">
+          <DialogHeader>
+            <DialogTitle>Custom layout dialog</DialogTitle>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    )
+
+    const custom = screen.getByRole('dialog')
+    expect(custom.className).toContain('sm:max-w-2xl')
+    expect(custom.className).toContain('flex')
+    expect(custom.className).toContain('overflow-hidden')
+    expect(custom.className).toContain('p-0')
+    expect(custom.className).not.toContain('overflow-y-auto')
+    expect(custom.className).not.toContain('p-6')
   })
 })

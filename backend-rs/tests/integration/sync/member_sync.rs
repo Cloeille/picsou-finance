@@ -11,7 +11,7 @@ use picsou::db::AsDbHandle;
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::locks::LockedConnection;
 use picsou::ledger::model::{AccountType, CategoryKind};
-use picsou::ledger::sidecar::{SourceSyncResult, SyncStatus};
+use picsou::ledger::sidecar::{SidecarBank, SourceSyncResult, SyncStatus};
 use picsou::sync::member_sync::{self, CANONICAL_ORDER, SidecarSources};
 use picsou::testing::TestApp;
 use regex::Regex;
@@ -130,8 +130,21 @@ async fn member_id(app: &TestApp) -> i64 {
         .expect("seeded member")
 }
 
+#[test]
+fn every_sidecar_has_one_source_and_an_explicit_schedule() {
+    assert_eq!(
+        CANONICAL_ORDER.iter().collect::<HashSet<_>>().len(),
+        CANONICAL_ORDER.len()
+    );
+    for &bank in SidecarBank::ALL {
+        let source = bank.source();
+        assert_eq!(SidecarBank::from_source(source), Some(bank));
+        assert!(CANONICAL_ORDER.contains(&source), "{source}");
+    }
+}
+
 #[tokio::test]
-async fn resync_scheduled_runs_canonical_order_and_skips_degiro() {
+async fn resync_scheduled_runs_every_connected_source_in_canonical_order() {
     let app = TestApp::with_admin().await;
     let sidecars = Arc::new(RecordingSidecars::new());
     app.state.sync.set_sidecars(sidecars.clone());
@@ -141,21 +154,17 @@ async fn resync_scheduled_runs_canonical_order_and_skips_degiro() {
 
     let sources: Vec<&str> = results.iter().map(|r| r.source.as_str()).collect();
     assert_eq!(sources, CANONICAL_ORDER);
-    assert_eq!(results.len(), 23);
+    assert_eq!(results.len(), 29);
 
-    // Revolut precedes Enable Banking; Louve is last; DEGIRO is skipped without calling its hook.
+    // Revolut precedes Enable Banking; Louve is last.
     assert_eq!(results[0].source, "revolut");
     assert_eq!(results[1].source, "enable-banking");
     assert_eq!(results[2].source, "enable-banking-retry");
-    assert_eq!(results[15].source, "degiro");
-    assert_eq!(results[15].status, SyncStatus::Skipped);
-    assert_eq!(results[15].message, "Unattended DEGIRO sync is disabled");
-    assert_eq!(results[22].source, "louve");
+    assert_eq!(results[16].source, "degiro");
+    assert_eq!(results[16].status, SyncStatus::Synced);
+    assert_eq!(results[27].source, "sofidy");
+    assert_eq!(results[28].source, "louve");
 
-    assert!(
-        !sidecars.calls().contains(&"degiro"),
-        "scheduled run must never invoke degiro"
-    );
     assert_eq!(
         sidecars.calls(),
         vec![
@@ -166,12 +175,18 @@ async fn resync_scheduled_runs_canonical_order_and_skips_degiro() {
             "amundi",
             "fortuneo",
             "amex",
+            "degiro",
             "cmes",
             "cic",
             "corum",
             "natixis",
+            "caisse-epargne",
+            "banque-populaire",
             "lbp",
             "bnp",
+            "bricks",
+            "premiere-brique",
+            "sofidy",
         ]
     );
 
@@ -182,6 +197,7 @@ async fn resync_scheduled_runs_canonical_order_and_skips_degiro() {
         "ibkr",
         "simplefin",
         "wise",
+        "yomoni",
         "crypto-exchanges",
         "wallets",
         "finary",
@@ -223,7 +239,7 @@ async fn resync_for_user_includes_degiro_and_filters_in_canonical_order() {
     let mid = member_id(&app).await;
 
     let full = member_sync::resync_for_user(&app.state, mid, None).await;
-    assert_eq!(full.len(), 23);
+    assert_eq!(full.len(), 29);
     let degiro = full.iter().find(|r| r.source == "degiro").unwrap();
     assert_eq!(degiro.status, SyncStatus::Synced);
     assert!(sidecars.calls().contains(&"degiro"));
@@ -421,4 +437,28 @@ async fn wallets_database_error_reports_failed_instead_of_no_wallets() {
     assert_eq!(results[0].source, "wallets");
     assert_eq!(results[0].status, SyncStatus::Failed);
     assert_eq!(results[0].message, "Unexpected sync error");
+}
+
+#[tokio::test]
+async fn a_failing_history_sweep_never_fails_the_sync() {
+    let app = TestApp::with_admin().await;
+    let sidecars = Arc::new(RecordingSidecars::panicking_on("degiro"));
+    app.state.sync.set_sidecars(sidecars);
+    // A member id with no family_member row: the sweep's member lock fails with NotFound.
+    let ghost = 424_242_i64;
+    assert!(
+        picsou::ledger::reconstruct::reconstruct_member_accounts(&app.state, ghost)
+            .await
+            .is_err(),
+        "the sweep itself can fail"
+    );
+
+    let filter: HashSet<String> = ["bourso".to_owned()].into_iter().collect();
+    let results = member_sync::resync_for_user(&app.state, ghost, Some(&filter)).await;
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results[0].status,
+        SyncStatus::Synced,
+        "a failed history sweep is logged and never changes the sync result"
+    );
 }

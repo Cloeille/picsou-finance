@@ -48,6 +48,25 @@ pub trait AccountResponses: Send + Sync {
     ) -> AppResult<serde_json::Value> {
         self.to_response(state, account).await
     }
+
+    async fn to_responses_on(
+        &self,
+        state: &AppState,
+        conn: &mut crate::db::DbHandle<'_>,
+        accounts: &[Account],
+        _preloaded_batch: Option<&crate::ledger::valuation::ValuationBatch>,
+    ) -> AppResult<std::collections::HashMap<i64, (serde_json::Value, Option<rust_decimal::Decimal>)>>
+    {
+        let mut out = std::collections::HashMap::with_capacity(accounts.len());
+        for account in accounts {
+            if out.contains_key(&account.id) {
+                continue;
+            }
+            let value = self.to_response_on(state, &mut *conn, account).await?;
+            out.insert(account.id, (value, None));
+        }
+        Ok(out)
+    }
 }
 
 /// The savings domain's state: the AccountResponses seam, wired once at start (until then the
@@ -159,6 +178,7 @@ async fn upsert_config(
             tax_rate_pct: req.tax_rate_pct,
             ceiling: req.ceiling,
         },
+        state.clock.now(),
     )
     .await?;
     account.account_type = if product == SavingsProduct::Lep {
@@ -196,7 +216,7 @@ pub async fn projection(
     let account = accounts::get_or_throw(&mut conn, id, auth.member_id).await?;
     let config = model::find_by_account(&mut conn, id)
         .await?
-        .ok_or_else(|| AppError::NotFound(format!("No savings config for account {id}")))?;
+        .ok_or_else(|| AppError::NotFound("No savings config for this account".into()))?;
     Ok(axum::Json(
         interest::compute_projection(&mut conn, &account, &config, state.clock.today()).await?,
     ))

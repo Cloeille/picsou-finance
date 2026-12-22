@@ -224,6 +224,7 @@ pub async fn initiate_auth(
             Pending {
                 login: login.to_owned(),
                 password: password.to_owned(),
+                site: None,
                 expires_at: now + chrono::Duration::seconds(PENDING_CREDENTIALS_SECONDS),
                 member_id,
                 generation,
@@ -355,11 +356,7 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {
 
 /// The daily scheduler's entry (track T8).
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(member_id, "cmes", get_status(state, member_id), || async {
-            queue_sync(state, member_id).await.map(|_| ())
-        })
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 async fn fetch_plans(
@@ -422,24 +419,7 @@ async fn reauthenticate_and_fetch(
         .session_state
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| error(SidecarErrorCode::InvalidData, "CMES returned no session"))?;
-    let encrypted = state.crypto.encrypt(&new_state)?;
-    let mut tx = state.db.begin().await?;
-    let updated =
-        match session::find_by_id_for_update(&mut tx, job.session_id, job.member_id).await? {
-            Some(mut current)
-                if current.active && current.sync_status == SidecarSyncStatus::Running =>
-            {
-                let now = state.clock.now();
-                current.update_session_state(encrypted, now);
-                session::save(&mut tx, &current, now).await?;
-                true
-            }
-            _ => false,
-        };
-    tx.commit().await?;
-    if !updated {
-        return Err(expired("CMES session changed").into());
-    }
+    template().save_renewal(state, job, &new_state).await?;
     tracing::info!(
         "CMES re-logged in with stored credentials (member={})",
         job.member_id
@@ -466,12 +446,17 @@ impl SyncStrategy for Strategy {
     type Prepared = Vec<PreparedPlan>;
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Vec<PreparedPlan>> {
-        let fetched = match fetch_plans(state, &job.plain_state).await {
+        let fetched = match job
+            .read_snapshot(state, || fetch_plans(state, &job.plain_state))
+            .await
+        {
             Ok(fetched) => fetched,
-            Err(e) if template().code_of(&e) == SidecarErrorCode::SessionExpired => {
+            Err(JobError::Sync(e))
+                if template().code_of(&e) == SidecarErrorCode::SessionExpired =>
+            {
                 reauthenticate_and_fetch(state, job).await?
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(e),
         };
         Ok(RULES.prepare(fetched)?)
     }
@@ -491,8 +476,12 @@ impl SyncStrategy for Strategy {
         {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
-        let imported =
-            accounts::find_all_by_member_and_provider(&mut *conn, job.member_id, PROVIDER).await?;
+        let imported = accounts::find_all_by_member_and_external_id_prefix(
+            &mut *conn,
+            job.member_id,
+            EXTERNAL_ID_PREFIX,
+        )
+        .await?;
         let mut inherited = inherited_accounts(prepared, &imported)?;
         let deleted =
             accounts::soft_deleted_external_ids(&mut *conn, job.member_id, EXTERNAL_ID_PREFIX)
@@ -765,7 +754,7 @@ async fn close_unlisted_plans(
         let Some(external_id) = account.external_account_id.as_deref() else {
             continue;
         };
-        if !external_id.starts_with(EXTERNAL_ID_PREFIX)
+        if account.is_manual
             || listed.contains(external_id)
             || moved.contains(&account.id)
             || account.current_balance.is_zero()

@@ -63,6 +63,35 @@ fn bearer(request: &Request) -> Option<String> {
     value.strip_prefix("Bearer ").map(|t| t.trim().to_owned())
 }
 
+/// Verifies that an OAuth2-issued JWT (`type=mcp`, or `type=access` minted by the authorization
+/// server) still has a live, non-invalidated row in `oauth2_authorization`. Ensures both
+/// connected-app revocation (`DELETE /api/connected-apps/{id}`) and authorization-code replay
+/// invalidation (`metadata.token.invalidated = true`) take effect immediately.
+async fn oauth_access_token_active(state: &AppState, principal_name: &str, token: &str) -> bool {
+    let row: Result<Option<Option<String>>, _> = crate::db::query_scalar(
+        "SELECT access_token_metadata FROM oauth2_authorization \
+         WHERE access_token_value = $1 AND principal_name = $2 \
+         LIMIT 1",
+    )
+    .bind(token)
+    .bind(principal_name)
+    .fetch_optional(&state.db)
+    .await;
+    match row {
+        Ok(Some(metadata)) => {
+            !crate::identity::oauth::jackson::token_metadata_invalidated(metadata.as_deref())
+        }
+        Ok(None) => false,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                "failed to verify oauth2_authorization row for bearer token; rejecting fail-closed"
+            );
+            false
+        }
+    }
+}
+
 /// JwtTokenAuthenticator.authenticate: an access JWT of an activated user whose token version
 /// still matches.
 pub async fn authenticate_access_token(state: &AppState, token: &str) -> Option<Principal> {
@@ -74,7 +103,15 @@ pub async fn authenticate_access_token(state: &AppState, token: &str) -> Option<
         return None;
     }
     let user = users::find_by_id(&state.db, claims.uid?).await.ok()??;
-    (user.activated && claims.tv == Some(user.token_version)).then(|| Principal::session(user))
+    if !user.activated || claims.tv != Some(user.token_version) {
+        return None;
+    }
+    if claims.is_authorization_server_token()
+        && !oauth_access_token_active(state, &user.username, token).await
+    {
+        return None;
+    }
+    Some(Principal::session(user))
 }
 
 /// JwtTokenAuthenticator.authenticateMcpToken: a type=mcp token for the picsou-mcp audience.
@@ -85,6 +122,9 @@ async fn authenticate_mcp_token(state: &AppState, token: &str) -> Option<Princip
     }
     let user = users::find_by_id(&state.db, claims.uid?).await.ok()??;
     if !user.activated || claims.tv != Some(user.token_version) {
+        return None;
+    }
+    if !oauth_access_token_active(state, &user.username, token).await {
         return None;
     }
     let scopes = claims
@@ -196,6 +236,15 @@ async fn authenticate(state: &AppState, request: &mut Request, cookies: &mut Coo
                     Err(e) => tracing::warn!("Access key validation failed: {e}"),
                 }
             } else if let Some(mcp) = authenticate_mcp_token(state, &token).await {
+                if !state
+                    .limits
+                    .try_consume(&policies::MCP_KEY, &format!("oauth:{}", mcp.user.id))
+                {
+                    return Outcome::Respond(raw::response(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        raw::ACCESS_KEY_RATE_LIMITED,
+                    ));
+                }
                 principal = Some(mcp);
             }
         }

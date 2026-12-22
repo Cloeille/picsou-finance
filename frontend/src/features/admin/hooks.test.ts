@@ -75,3 +75,19 @@ describe('AI mutation hooks scrub apiKey from cached variables', () => {
     }
   })
 })
+
+describe('useUpdateAi', () => {
+  // Without this, "Categorize with AI" stayed hidden until the budget settings went stale.
+  it('refreshes the budget settings, which say whether AI categorization is available', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    updateAi.mockResolvedValueOnce(undefined)
+
+    const { result } = renderHook(() => useUpdateAi(), { wrapper: makeWrapper(queryClient) })
+    await act(async () => {
+      await result.current.mutateAsync({ provider: 'openai', apiKey: 'sk-test', model: 'm', baseUrl: '', maxConcurrency: 4 } as never)
+    })
+
+    expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ['budget', 'settings'] }))
+  })
+})

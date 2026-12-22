@@ -12,18 +12,22 @@ import type { Account } from '@/types/api'
  * <p>A property is the exception. It holds nothing, so `AccountService.valuation` falls back
  * to `invested = currentBalance` and its PnL is structurally 0 — yet its real basis (purchase
  * price plus every acquisition fee) is right there on the account as
- * `realEstate.costBasis`, and is what `RealEstateSummaryCard` and the property valuation chart
- * already measure against. These helpers substitute it so the accounts page reports the same
+ * `realEstate.costBasis`, and is what the property position under Real estate and the property
+ * valuation chart already measure against. These helpers substitute it so the accounts page reports the same
  * gain those two do.
  */
 
-/** The property's basis, or null when it has none we can measure a gain against. */
+/**
+ * The property's basis as the viewer owns it, or null when it has none we can measure a gain
+ * against. The snapshot total is already weighted by the viewer's share, so the basis is too.
+ */
 function propertyCostBasis(account: Account): number | null {
   if (account.type !== 'REAL_ESTATE') return null
   const basis = account.realEstate?.costBasis
   // `== null` on purpose: Jackson's non_null inclusion omits the key, so a null arrives as
   // undefined. See docs/conventions/api-rest.md.
-  return basis == null || basis <= 0 ? null : basis
+  if (basis == null || basis <= 0) return null
+  return (basis * (account.sharePercent ?? 100)) / 100
 }
 
 /**

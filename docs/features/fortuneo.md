@@ -72,6 +72,17 @@ If neither the authenticated page nor the one-time-code form appears before the
 login deadline, the attempt is reported as an upstream availability failure.
 A timeout is not treated as proof that the submitted credentials were invalid.
 
+The login is detected when the SPA's `/oauth-pkce/token` request fires, but the
+SPA writes the tokens the `api.fortuneo.fr` calls need to web storage only once
+that request's response is back. The sidecar therefore waits for the response,
+then for sessionStorage and localStorage to stop changing, before it saves the
+session (both waits are bounded). A snapshot taken earlier lacked the tokens and
+the first `/accounts` call got a 401 right after a successful login.
+`wait_for_load_state("networkidle")` does not cover this: the SPA does not
+navigate, so it returns at once. When `/accounts` reopens the session, the saved
+sessionStorage is installed by an init script before any page script runs, so the
+SPA boots signed in instead of finding no session.
+
 The authenticated browser state is encrypted by the backend before it is
 stored. Session status lookups are scoped to the current member. Startup
 recovery enumerates members at the system boundary, then repairs interrupted
@@ -112,7 +123,11 @@ display label alone.
 ## Portfolio collection
 
 Securities positions come from the provider's legacy portfolio view after the
-sidecar establishes the corresponding legacy session. The parser reads:
+sidecar establishes the corresponding legacy session. The legacy site keys each
+account by its own `ca` id, read from the legacy home page's account links
+(`mes-comptes/<segment>/situation/?ca=…`, or `situation/portefeuille-temps-reel.jsp?ca=…`,
+the only form the PEA link still takes). The id is 31 or 32 lowercase hex
+digits: a PEA id can be 31. The parser reads:
 
 - the provider instrument label and identifier;
 - quantity, current price and average purchase price;
@@ -129,8 +144,12 @@ total. The sidecar verifies that the position rows match the securities summary
 and that securities plus cash match the total before returning this single
 snapshot. The separately fetched Equipment total is diagnostic only, because a
 normal market move between the two requests must not reject valid data. Public
-market data may not cover unlisted or provider-specific instruments, so Picsou
-keeps the broker total when not every Fortuneo holding can be priced externally.
+market data may not cover unlisted or provider-specific instruments. A fully
+quoted account follows its quotes. When some lines have no quote, Picsou starts
+from the broker total and moves it by how far each quoted line has gone from the
+EUR value Fortuneo reported for it: the account follows the market between syncs,
+and with no quote at all it is the broker total to the cent. A manual account
+keeps the broker total.
 
 Cash is accepted only when it can be derived from or checked against the same
 complete portfolio snapshot. Picsou does not default a securities account's
@@ -195,23 +214,119 @@ IDs for idempotent reconciliation.
 
 ## Balance-history reconstruction
 
-After transaction import, `BalanceHistoryReconstructor` rebuilds daily balances
-backwards from the provider's current balance.
+After the import commits, `Fortuneo::Strategy::after_commit` calls
+`ledger::reconstruct::reconstruct_accounts` on the Fortuneo accounts whose
+ledger was reconciled in full (skipping accounts that fell back to the id-less
+90-day rolling window and never touching accounts synced by other connectors).
+The sweep runs in its own transaction serialized with Fortuneo's commit through
+the member row lock (`family_member FOR UPDATE`), so a reconstruction failure
+never rolls back the import.
 
-For cash accounts, each transaction amount is reversed from the current balance
-to recover earlier closing balances. Days without activity carry the prior
+Other sources are swept only when their feed is proven complete over its window
+(the affirmative allow-list `COMPLETE_LEDGER_PREFIXES` / `COMPLETE_LEDGER_PROVIDERS`
+in `ledger/providers.rs`, each entry with the doc line that proves it): the
+member-wide sweep after a sync cycle covers Enable Banking accounts (requisition id)
+and the allow-listed providers, and a sidecar bank's own job sweeps its accounts
+post-commit only when its prefix is allow-listed. The opening-balance and
+per-stored-day reconciles skip accounts whose ledger contradicts a stored
+snapshot, but an anchor-only history (no older snapshot to compare against)
+cannot prove completeness, which is exactly why unproven feeds stay out.
+
+For cash accounts, each transaction amount is reversed from the anchor -- the
+latest stored snapshot on or before today, using its balance and its date (the
+provider's current balance only when that snapshot holds it; ledger movements
+newer than the anchor belong to later snapshots and do not change the earlier
+reconstructed balances) -- to recover earlier closing balances. Days without activity carry the prior
 closing balance. Existing snapshots for the ledger range are loaded once before
 the replay, so long histories do not issue one repository query per movement.
+
+Only the synced ledger is walked: manual rows on a synced account are annotations
+and never move the balance. Account types whose balance is not a ledger sum, and
+liabilities (whose rows include pending card lines that are not settled
+movements), are skipped -- with one exception: PEA and CTO accounts are
+non-ledger accounts too, but they are handled by the securities replay described
+below. A foreign-currency account is walked in its native
+currency (converting any row booked in another currency through EUR at the same
+rate) and each derived day is converted to EUR once, so the anchor and the
+derived days share the same rate basis. Before any row is written, the walk is
+reconciled against the snapshots already stored (0.01 EUR tolerance, allowing a
+past day's snapshot to reflect an intraday balance before that day's movements
+settled): the account is skipped when the walk disagrees with an existing
+snapshot. This check detects only inconsistencies exposed by existing snapshots
+-- with only the anchor stored it cannot establish ledger completeness -- and
+existing rows are never overwritten, so a wrong derived day would persist.
 
 For securities accounts, quantities are replayed forward from the first trade in
 the ledger and valued day by day against `price_snapshot`. A day where any held
 instrument has no price is skipped rather than valued at a stale one, so a gap
 in the curve means "not established", never "worth nothing".
 
-Prices for every traded ticker and existing account snapshots are loaded in two
-range queries before the daily replay. The day loop performs no repository
-lookup, keeping long-lived accounts from generating a query per ticker and day
-while preserving the import transaction's atomicity.
+A conversion the provider reports as untyped, zero-amount movements (the old
+shares out under one ticker, a new line in under another, the same day: e.g.
+shares turned into a loyalty-bonus line under its own ISIN) is replayed as a sale
+of the old line on that day and, when the new line is priced over the days the
+replay actually values it (up to the day before its position closes, else the
+day before the anchor, with no gap longer than a week), a purchase of it with no
+execution price. A line closed by the end of its conversion day or converted on
+the anchor day is never valued by the replay and keeps its synthetic purchase
+without needing a price, so a same-day sale stays balanced. Its basis is then
+unknown, so on valued days the priced positions' basis falls back to their value
+(no gain claimed for those lines). Only movements whose stored provider operation
+label (`transaction.type`, populated by Fortuneo's `Opération` column) names an
+exchange or conversion (`Echange`, `OST de mutation - Echange automatique`,
+`OST d'échange`, `Fusion`) are eligible; cancellations
+(`ANNUL. ...`), a change of form (`Conversion forme de titre`), transfers, bonus-share attributions, splits and unlabelled rows
+are ignored, and an exchange group is not replayed at all when a later or same-day
+`ANNUL. <exchange label>` row names one of its tickers. Eligible movements are grouped by `(date, normalized_label)` so
+unrelated operations on the same day cannot mix, and within each group only the
+unambiguous shape is read: exactly one movement whose quantity (signed negative
+exits take precedence when present, else positive unsigned quantities) is the
+whole position the trades hold in that ticker that day, and at least one
+movement with a positive quantity under another ticker. The same ticker out and
+in (a reverse split or share-form conversion) and an "out" that does not match
+the position (a restructuring the ledger only partly shows) are left as they
+were. Conversion detection does not consult today's live holdings, because later
+splits, transfers or anchors older than the last sync can legitimately diverge
+from a past conversion's quantities. A provider exchange label outside the
+recognised prefixes is left un-replayed (falling back to the holdings anchor),
+and an unsigned group where two held tickers both match their whole position is
+skipped as ambiguous. A new line priced only partly is not bought: held without
+a price, it would blank every day it lacks one for the whole account. The
+candidate tickers join the replay's single price load, which stops the day
+before the anchor.
+
+The replay is anchored to the holdings the account reports today. A reverse
+split, a conversion or a delisting reaches the ledger as movements that are
+neither BUY nor SELL (the old shares out, new ones in), so a forward replay never
+sees the old shares leave and would value them at the new line's price for every
+later day. For each traded ticker, the shares the replay still counts beyond
+today's holding are taken off every day, and the day's cost basis follows at the
+position's average. The date of such a movement is unknown, so the history before
+it understates rather than invents value. Shares held beyond the replay (a
+transfer in) are left alone, and an account that reports no holdings is replayed
+as before.
+
+What the replay cannot price joins the history at today's figure, so the history
+meets today's live point instead of stepping up to it on the sync day. A line
+held today that has never been priced, at any date and under its ticker or its
+ISIN (an unlisted share, a loyalty-bonus line quoted under its own ISIN), counts
+at the value the provider reports (else quantity x current price when quoted
+explicitly in euros); holdings of one ticker add up. Its basis follows the live
+valuation (`valuation::cost_basis_of`): the provider's value minus its reported
+P&L, else the average buy-in, else its value. A line the trades move counts at
+today's unit value times the shares replayed as held each day minus any
+unrecorded exits (nothing before its first trade); a line no trade moves (shares
+transferred in) counts whole from the first ledger row naming it. When the
+replay finds no price data at all over the replay window (an empty
+`price_snapshot` or a failed backfill), it draws nothing for that range, so the
+next sync can fill the days instead of freezing flat ones. The fixed lines
+describe today's holdings, so an anchor older than the account's last sync
+(compared in the application timezone) carries none back. Days drawn by an
+earlier version keep their figures.
+
+Prices for every traded or held ticker and existing account snapshots are loaded in
+two range queries before the daily replay. The day loop performs no repository
+lookup, keeping long-lived accounts from generating a query per ticker and day.
 
 The cost basis is replayed alongside the quantities and written to the
 snapshot's `invested_amount`: a purchase adds `quantity x execution price` plus
@@ -236,12 +351,48 @@ was restarted and the account synced a second time. The backfill runs outside
 the commit transaction and a failure only shortens the curve: it never fails the
 import.
 
+Like the IBKR sync, each instrument's prices are asked from its first operation,
+not from a trailing year. The operations read are the ones the response carries
+(the whole history the provider shows) and the ones already stored for the account
+(cash accounts are skipped: they hold no instrument). An empty answer leaves the
+stored ledger in place and is not reconstructed after the commit (`after_commit`
+only rebuilds accounts whose answer carried operations, all with stable ids), but
+its prices are still fetched, so the next sync that returns operations draws those
+days. Each account dates its positions from its own operations. A position without
+a matching trade uses the first trade in the account or, if there are none, a year
+of history. Instruments with the same first day share one backfill call. The price
+service checks coverage and fetches missing data separately for each instrument.
+For ranges longer than two weeks, coverage gaps of at most a week are acceptable.
+A range of two weeks or less always triggers a fetch, since a recent quote alone
+cannot tell us the prices on the days before it. For periods longer than a year,
+Picsou uses a date range to get past Yahoo's five-year limit on named ranges.
+Requests to Yahoo and justETF that need a start date use the first of the month
+to avoid disclosing the exact trade day. Picsou drops earlier quotes locally and
+keeps prices already stored (insert-if-absent). The
+reconstruction that follows only fills empty days: MANUAL rows, the rows earlier
+syncs wrote and the days an earlier reconstruction drew keep their figures. So a
+history cut a year before the first sync fills its older days at the next sync.
+
+A delisted line (a share cancelled in a restructuring, for example) is often missing
+from the public sources before some date, or entirely. The request still starts at
+its first operation, but each source returns only what it has, so every day the line
+is held without a price stays undrawn for the whole account. A gap in the curve
+there means "not established", never "worth nothing". The exception is a line held
+today that no source has ever priced: when the provider reports its value, it is a
+fixed line (see above) and its days are drawn at that value. A delisted line never reads as
+covered, so the sync asks for its whole range again each time, as the IBKR sync
+does; that is the only cost. The same holds for any series that starts after the
+line's first operation or has a hole wider than a week (a long trading suspension). Once the
+line has been sold, the following days are drawn as usual.
+
 The securities cash pocket is deliberately excluded from the reconstructed
 value. The legacy history page reports securities operations only, never a
 transfer funding the account, so past cash could only be extrapolated by
-assuming the account was never fed. Cash therefore enters value and basis
-identically on the live point and the P&L is unaffected, but the balance curve
-does step by the cash pocket on the day the live point takes over.
+assuming the account was never fed, and counting today's cash on past days would
+count recent sale proceeds twice (the shares sold are still drawn before the
+sale). Cash therefore enters value and basis identically on the live point and
+the P&L is unaffected, but the balance curve does step by the cash pocket on the
+day the live point takes over.
 
 The normal snapshot scheduler may later replace the current day, but older
 reconstructed days remain available.
@@ -303,10 +454,10 @@ They must be deleted after diagnosis and must not be attached to public issues.
   adapter and its typed transport records.
 - `backend-rs/src/connectors/fortuneo/sync.rs` — sync
   orchestration and persistence.
-- `backend-rs/src/connectors/fortuneo/history.rs` —
+- `backend-rs/src/ledger/reconstruct.rs` — shared
   historical balance reconstruction.
-- `frontend/src/components/sync/FortuneoPanel.tsx` — shared authentication and
-  sync UI.
+- `frontend/src/components/sync/FortuneoPanel.tsx` — configures the shared
+  `SidecarSessionPanel` with Fortuneo’s six-digit code and investor-profile guidance.
 - `frontend/src/pages/sync/FortuneoTab.tsx` — dedicated sync page.
 
 ## Related documentation

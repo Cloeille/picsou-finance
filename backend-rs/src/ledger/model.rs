@@ -99,6 +99,7 @@ string_enum!(AccountType {
     Per = "PER",
     CreditCard = "CREDIT_CARD",
     PeerLoan = "PEER_LOAN",
+    Crowdfunding = "CROWDFUNDING",
     PreciousMetals = "PRECIOUS_METALS",
     Brokerage = "BROKERAGE",
     Other = "OTHER",
@@ -117,7 +118,11 @@ impl AccountType {
     /// The balance is the sum of the account's own transactions.
     pub fn is_ledger(self) -> bool {
         use AccountType::*;
-        !self.is_investment() && !matches!(self, EmployeeSavings | RealEstate | Scpi | PeerLoan)
+        !self.is_investment()
+            && !matches!(
+                self,
+                EmployeeSavings | RealEstate | Scpi | PeerLoan | Crowdfunding
+            )
     }
 
     /// Money owed rather than wealth.
@@ -149,7 +154,7 @@ impl AssetClass {
             Checking => Self::Current,
             Lep | Savings | LivretA | Ldds | LivretJeune | Pel | Cel => Self::Savings,
             Pea | CompteTitres | Crypto | EmployeeSavings | AssuranceVie | Per | PreciousMetals
-            | Brokerage => Self::Investment,
+            | Brokerage | Crowdfunding => Self::Investment,
             RealEstate | Scpi | Loan | CreditCard | PeerLoan | Other => Self::Other,
         }
     }
@@ -175,7 +180,7 @@ impl WealthTier {
             RealEstate | Scpi | Loan => Self::RealEstate,
             Pea | CompteTitres | EmployeeSavings | AssuranceVie | Per | Brokerage => Self::Equity,
             Crypto => Self::Crypto,
-            CreditCard | PeerLoan | Other | PreciousMetals => Self::Alternative,
+            CreditCard | PeerLoan | Crowdfunding | Other | PreciousMetals => Self::Alternative,
         }
     }
 }
@@ -187,6 +192,9 @@ string_enum!(TransactionType {
     Sell = "SELL",
     Dividend = "DIVIDEND",
     Fee = "FEE",
+    // Interest received (a loan repayment's interest, a savings account's): income, but read by
+    // neither the dividend views nor transfer pairing.
+    Interest = "INTEREST",
 });
 
 string_enum!(
@@ -221,6 +229,21 @@ string_enum!(RuleSource {
     User = "USER",
     Auto = "AUTO",
 });
+
+string_enum!(
+    /// The platform a crowdfunding loan comes from (`crowdfunding_loan.provider`, no CHECK).
+    LoanProvider {
+        PremiereBrique = "PREMIERE_BRIQUE",
+    }
+);
+
+string_enum!(
+    /// A crowdfunding loan's product (`crowdfunding_loan.product`, no CHECK).
+    LoanProduct {
+        Operation = "OPERATION",
+        Rental = "RENTAL",
+    }
+);
 
 string_enum!(RuleMatchType {
     Counterparty = "COUNTERPARTY",
@@ -268,6 +291,8 @@ string_enum!(ValuationConfidence {
 
 /// The externalAccountId prefix the CORUM Life sync writes.
 pub const CORUM_LIFE_EXTERNAL_ID_PREFIX: &str = "corum_life_";
+/// The externalAccountId prefix the Yomoni assurance-vie sync writes.
+pub const YOMONI_LIFE_EXTERNAL_ID_PREFIX: &str = "yomoni_life_";
 
 /// An account row (soft-deleted rows are never loaded, as Account's @SQLRestriction).
 #[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]
@@ -313,6 +338,15 @@ pub struct Account {
 }
 
 impl Account {
+    /// A non-manual account the Yomoni sync writes, recognised by its external id.
+    pub fn is_synced_yomoni_life(&self) -> bool {
+        !self.is_manual
+            && self
+                .external_account_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with(YOMONI_LIFE_EXTERNAL_ID_PREFIX))
+    }
+
     /// A non-manual account the CORUM Life sync writes, recognised by its external id.
     pub fn is_synced_corum_life(&self) -> bool {
         !self.is_manual
@@ -320,6 +354,23 @@ impl Account {
                 .external_account_id
                 .as_deref()
                 .is_some_and(|id| id.starts_with(CORUM_LIFE_EXTERNAL_ID_PREFIX))
+    }
+
+    /// Whether a synced account can be switched to a hand-kept manual ledger (#560).
+    /// Only synced Enable Banking cash-ledger accounts (excluding loans) qualify: Enable Banking
+    /// is the connector that skips manual accounts on re-sync.
+    pub fn can_be_taken_over(&self) -> bool {
+        !self.is_manual
+            && self.requisition_id.is_some()
+            && self.account_type.is_ledger()
+            && self.account_type != AccountType::Loan
+    }
+
+    /// An immediate-debit card: each of its purchases is also debited, line by line, on the
+    /// current account it draws on, so its rows repeat expenses counted there (#667).
+    pub fn is_immediate_debit_card(&self) -> bool {
+        self.account_type == AccountType::CreditCard
+            && self.card_nature == Some(CardNature::ImmediateDebit)
     }
 }
 
@@ -566,6 +617,7 @@ pub struct AccountDisplayPref {
     pub member_id: i64,
     pub list_position: Option<i32>,
     pub list_collapsed: bool,
+    pub dashboard_pinned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]

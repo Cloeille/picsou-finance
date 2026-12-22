@@ -9,6 +9,7 @@ use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::bank_import::{self, DEFAULT_INITIAL_HISTORY_DAYS, TransactionData};
 use picsou::ledger::categorize;
 use picsou::ledger::model::{Account, AccountType, NewTransaction, Transaction};
+use picsou::ledger::sidecar_import::SidecarProvider;
 use picsou::ledger::transactions;
 use picsou::testing::{ADMIN_USERNAME, TestApp};
 use rust_decimal::Decimal;
@@ -49,6 +50,7 @@ fn amount() -> Decimal {
 struct Fixture {
     app: TestApp,
     member_id: i64,
+    categories: categorize::CategorizationContext,
 }
 
 impl Fixture {
@@ -59,7 +61,20 @@ impl Fixture {
             .unwrap()
             .unwrap()
             .member_id;
-        Self { app, member_id }
+        let kb = app
+            .state
+            .ledger
+            .knowledge_base(&app.state.db)
+            .await
+            .unwrap();
+        let categories = categorize::load_context(&app.state.db, kb, member_id, now())
+            .await
+            .unwrap();
+        Self {
+            app,
+            member_id,
+            categories,
+        }
     }
 
     async fn conn(&self) -> picsou::db::DbConn {
@@ -114,7 +129,7 @@ impl Fixture {
     /// importFor after the fetch: the window it would have requested, then the fetched rows.
     async fn import_for(&self, account: &Account, fetched: &[TransactionData]) -> usize {
         let mut conn = self.conn().await;
-        import_for_on(&mut conn.as_handle(), account, fetched).await
+        import_for_on(&mut conn.as_handle(), account, fetched, &self.categories).await
     }
 
     async fn import_provided(&self, account: &Account, fetched: &[TransactionData]) -> usize {
@@ -126,6 +141,7 @@ impl Fixture {
             ledger_today(),
             DEFAULT_INITIAL_HISTORY_DAYS,
             now(),
+            &self.categories,
         )
         .await
         .unwrap()
@@ -136,6 +152,7 @@ async fn import_for_on(
     conn: &mut DbHandle<'_>,
     account: &Account,
     fetched: &[TransactionData],
+    categories: &categorize::CategorizationContext,
 ) -> usize {
     let start = bank_import::window_start(
         &mut *conn,
@@ -145,7 +162,7 @@ async fn import_for_on(
     )
     .await
     .unwrap();
-    bank_import::import_fetched(conn, account, start, fetched, now())
+    bank_import::import_fetched(conn, account, start, fetched, now(), categories)
         .await
         .unwrap()
 }
@@ -161,6 +178,7 @@ fn tx_data(
         external_id: id.map(str::to_owned),
         date: Some(on),
         description: description.map(str::to_owned),
+        counterparty: None,
         amount: Some(value),
         currency: currency.map(str::to_owned),
         category: None,
@@ -406,6 +424,71 @@ async fn import_for_keeps_reused_reference_rows_and_deduplicates_exact_repeats_a
 }
 
 #[tokio::test]
+async fn import_for_matches_a_stored_row_the_bank_re_describes_under_the_same_id() {
+    let f = Fixture::new().await;
+    let long = "PRLV SEPA MERCHANT 1111111111111/MERCHANT 1111111111111 RUM XXXXXXXX";
+    let short = "PRLV SEPA MERCHANT";
+    for (first, second) in [(long, short), (short, long)] {
+        let account = f.eb_account().await;
+        assert_eq!(
+            f.import_for(&account, &[data(Some("eb-redescribed"), first)])
+                .await,
+            1
+        );
+        let stored = f.rows(&account).await;
+
+        assert_eq!(
+            f.import_for(&account, &[data(Some("eb-redescribed"), second)])
+                .await,
+            0
+        );
+        assert_eq!(f.rows(&account).await, stored);
+        assert_eq!(stored[0].description, first);
+    }
+}
+
+/// A bank may reuse a reference for another movement: only a description that extends the other
+/// by whole words is a re-description, never a blank one, and a positional reference identifies
+/// nothing.
+#[tokio::test]
+async fn import_for_keeps_a_same_day_same_amount_movement_that_is_not_a_re_description() {
+    let f = Fixture::new().await;
+    for (id, second) in [
+        ("eb-reused", "CB OTHER SHOP"),
+        ("eb-blank", " "),
+        ("eb-longer-word", "PRLV SEPA MERCHANTS 2222222222222"),
+        (
+            "2026-11-30.1",
+            "PRLV SEPA MERCHANT 2222222222222 RUM XXXXXXXX",
+        ),
+    ] {
+        let account = f.eb_account().await;
+        f.import_for(&account, &[data(Some(id), "PRLV SEPA MERCHANT")])
+            .await;
+
+        assert_eq!(f.import_for(&account, &[data(Some(id), second)]).await, 1);
+        assert_eq!(f.rows(&account).await.len(), 2);
+    }
+}
+
+/// The exact pass reserves the stored row first, whatever the order of the batch.
+#[tokio::test]
+async fn import_for_keeps_a_re_described_copy_sent_with_the_exact_one_in_one_batch() {
+    let f = Fixture::new().await;
+    let account = f.eb_account().await;
+    let short = "PRLV SEPA MERCHANT";
+    let long = "PRLV SEPA MERCHANT 1111111111111 RUM XXXXXXXX";
+    f.import_for(&account, &[data(Some("eb-batch"), short)])
+        .await;
+
+    let batch = [data(Some("eb-batch"), long), data(Some("eb-batch"), short)];
+    assert_eq!(f.import_for(&account, &batch).await, 1);
+    let rows = f.rows(&account).await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].description, long);
+}
+
+#[tokio::test]
 async fn import_for_skips_transactions_whose_effective_currency_is_not_eur() {
     let f = Fixture::new().await;
     for (account_currency, transaction_currency, expected) in [
@@ -557,6 +640,20 @@ async fn import_provided_long_description_is_clipped_to_the_column() {
 }
 
 #[tokio::test]
+async fn case_conversion_must_not_overflow_the_merchant_column() {
+    let f = Fixture::new().await;
+    let account = f.usd_account().await;
+    // The dotted I lowercases to two code points.
+    f.import_provided(&account, &[row("tx-1", Some(&"İ".repeat(255)))])
+        .await;
+    let rows = f.rows(&account).await;
+    assert_eq!(
+        rows[0].merchant_label.as_ref().unwrap().chars().count(),
+        255
+    );
+}
+
+#[tokio::test]
 async fn import_provided_emoji_ending_exactly_on_the_limit_is_kept() {
     let f = Fixture::new().await;
     let account = f.usd_account().await;
@@ -614,6 +711,40 @@ async fn import_provided_external_id_over255_is_hashed_with_the_stable_id_prefix
         .unwrap();
     assert!(key.starts_with("id:"));
     assert!(key.chars().count() <= 255);
+}
+
+#[tokio::test]
+async fn a_late_constraint_failure_rolls_back_every_batch_but_not_the_callers_transaction() {
+    let f = Fixture::new().await;
+    let account = f.usd_account().await;
+    let mut tx = f.app.state.db.begin().await.unwrap();
+    // Force a failure in the last chunk on both engines without changing the shipped schema.
+    picsou::db::query(
+        "CREATE UNIQUE INDEX fixture_unique_label ON \"transaction\" (account_id, description)",
+    )
+    .execute(&mut tx)
+    .await
+    .unwrap();
+    let mut rows: Vec<_> = (0..64)
+        .map(|i| row(&format!("row-{i}"), Some(&format!("Shop {i}"))))
+        .collect();
+    rows.push(row("last", Some("Shop 0")));
+    let result = bank_import::import_provided(
+        &mut tx.as_handle(),
+        &account,
+        &rows,
+        ledger_today(),
+        DEFAULT_INITIAL_HISTORY_DAYS,
+        now(),
+        &f.categories,
+    )
+    .await;
+    assert!(result.is_err());
+    let saved = transactions::find_synced_by_account(&mut tx, account.id, None)
+        .await
+        .unwrap();
+    assert!(saved.is_empty());
+    tx.rollback().await.unwrap();
 }
 
 #[tokio::test]
@@ -852,7 +983,7 @@ async fn a_manual_category_survives_a_re_sync_unchanged() {
 
     let mut conn = f.app.state.db.begin().await.unwrap();
     assert_eq!(
-        import_for_on(&mut conn.as_handle(), &account, &fetched).await,
+        import_for_on(&mut conn.as_handle(), &account, &fetched, &f.categories).await,
         0
     );
     conn.commit().await.unwrap();
@@ -864,4 +995,158 @@ async fn a_manual_category_survives_a_re_sync_unchanged() {
             .iter()
             .all(|r| r.category_id == Some(category) && r.category_manual)
     );
+}
+
+#[tokio::test]
+async fn import_for_deduplicates_against_stored_sidecar_rows_for_every_provider() {
+    let f = Fixture::new().await;
+    let category = f.courses_category().await;
+    for &provider in SidecarProvider::ALL {
+        let prefix = provider.key_prefix();
+        let account = f.eb_account().await;
+        let stored_key = format!("{prefix}:sidecar-transaction-1");
+        let sidecar = f
+            .store(&eb_stored(
+                &account,
+                &stored_key,
+                Some("sidecar-transaction-1"),
+                Some(category),
+            ))
+            .await;
+
+        let overlapping = [data(Some("eb-transaction-1"), DESCRIPTION)];
+        assert_eq!(
+            f.import_for(&account, &overlapping).await,
+            0,
+            "overlapping Enable Banking row should not duplicate stored {prefix}: row"
+        );
+        assert_eq!(f.rows(&account).await, std::slice::from_ref(&sidecar));
+
+        let with_additional = [
+            data(Some("eb-transaction-1"), DESCRIPTION),
+            data(Some("eb-transaction-2"), DESCRIPTION),
+        ];
+        assert_eq!(
+            f.import_for(&account, &with_additional).await,
+            1,
+            "stored {prefix}: row should consume one overlapping row and keep the second"
+        );
+        let rows = f.rows(&account).await;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0], sidecar);
+        assert_eq!(
+            rows[1].external_transaction_id.as_deref(),
+            Some("eb-transaction-2")
+        );
+    }
+}
+
+/// An ASPSP whose `entry_reference` is the entry's position in the answer (#442): the same
+/// movement comes back under another id, and another movement may take its old one.
+#[tokio::test]
+async fn import_for_recognises_a_movement_the_bank_renumbers() {
+    let f = Fixture::new().await;
+    let account = f.eb_account().await;
+    let mut salary = stored_row(&account, date(), "VIREMENT SALAIRE", "4378.07");
+    salary.external_transaction_id = Some("2026-11-30.1".to_owned());
+    f.store(&salary).await;
+
+    // Next sync: the salary is now `.2`, and `.1` is a debit that was not there before.
+    let fetched = [
+        tx_data(
+            Some("2026-11-30.1"),
+            date(),
+            Some("DEBIT CARTE"),
+            dec("-9710.97"),
+            Some("EUR"),
+        ),
+        tx_data(
+            Some("2026-11-30.2"),
+            date(),
+            Some("VIREMENT SALAIRE"),
+            dec("4378.07"),
+            Some("EUR"),
+        ),
+    ];
+    assert_eq!(
+        f.import_for(&account, &fetched).await,
+        1,
+        "only the debit is new"
+    );
+    let rows = f.rows(&account).await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].description, "DEBIT CARTE");
+
+    // Another sync renumbers both again: nothing new.
+    let fetched = [
+        tx_data(
+            Some("2026-11-30.2"),
+            date(),
+            Some("DEBIT CARTE"),
+            dec("-9710.97"),
+            Some("EUR"),
+        ),
+        tx_data(
+            Some("9__15"),
+            date(),
+            Some("VIREMENT SALAIRE"),
+            dec("4378.07"),
+            Some("EUR"),
+        ),
+    ];
+    assert_eq!(f.import_for(&account, &fetched).await, 0);
+    assert_eq!(f.rows(&account).await.len(), 2);
+}
+
+/// A bank with stable references keeps a second identical movement even when the first one is
+/// not in the answer: content alone never absorbs a row with its own stable id.
+#[tokio::test]
+async fn import_for_keeps_an_identical_movement_with_a_new_stable_id_when_the_first_is_absent() {
+    let f = Fixture::new().await;
+    let account = f.eb_account().await;
+    let mut first = stored_row(&account, date(), "CB RATP", "-2.15");
+    first.external_transaction_id = Some("tx-a".to_owned());
+    f.store(&first).await;
+
+    let second = tx_data(
+        Some("tx-b"),
+        date(),
+        Some("CB RATP"),
+        dec("-2.15"),
+        Some("EUR"),
+    );
+    assert_eq!(f.import_for(&account, &[second]).await, 1);
+    assert_eq!(f.rows(&account).await.len(), 2);
+}
+
+/// Two identical movements with their own ids stay two, whatever their order.
+#[tokio::test]
+async fn import_for_keeps_a_second_identical_movement_with_its_own_id() {
+    let f = Fixture::new().await;
+    let account = f.eb_account().await;
+    let mut coffee = stored_row(&account, date(), "CAFE", "-2.00");
+    coffee.external_transaction_id = Some("tx-1".to_owned());
+    f.store(&coffee).await;
+
+    let first = tx_data(
+        Some("tx-1"),
+        date(),
+        Some("CAFE"),
+        dec("-2.00"),
+        Some("EUR"),
+    );
+    let second = tx_data(
+        Some("tx-2"),
+        date(),
+        Some("CAFE"),
+        dec("-2.00"),
+        Some("EUR"),
+    );
+    assert_eq!(
+        f.import_for(&account, &[second.clone(), first.clone()])
+            .await,
+        1
+    );
+    assert_eq!(f.import_for(&account, &[first, second]).await, 0);
+    assert_eq!(f.rows(&account).await.len(), 2);
 }

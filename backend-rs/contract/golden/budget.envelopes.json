@@ -4,7 +4,7 @@
   "steps": [
     {
       "body": {
-        "aiCategorizationEnabled": false,
+        "aiAvailable": false,
         "aiConfidenceThreshold": 75,
         "aiMode": "AUTO_HIGH_CONFIDENCE",
         "currentCycleEnd": "<month:last>",
@@ -30,7 +30,7 @@
     },
     {
       "body": {
-        "aiCategorizationEnabled": false,
+        "aiAvailable": false,
         "aiConfidenceThreshold": 80,
         "aiMode": "SUGGEST",
         "currentCycleEnd": "<month:last>",

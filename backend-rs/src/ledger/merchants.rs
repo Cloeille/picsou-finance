@@ -33,6 +33,23 @@ static CARD_REF: LazyLock<Regex> = LazyLock::new(|| {
     ascii_regex(r"(?i-u)\b(?:carte|cb|card)[ \t\n\x0B\f\r]*n?o?\.?[ \t\n\x0B\f\r]*[0-9]{2,}\b")
 });
 
+/// Masked card numbers: digits followed by two or more `*` (`123456******7`, `1234********5678`,
+/// `456******9`, `56** ****`, `1234 **** **** 5678`) or digits followed by `x`/`X` masking
+/// (`1234xxxxxxxx5678`, `1234xxxx`, `1234 xxxx xxxx 5678`, `1234 56xx xxxx 7890`), optionally
+/// preceded by a card marker (`carte`, `cb`, `card`). Spaced mask forms require 4+ leading digits
+/// at a whitespace/start/opening-bracket boundary so date years or 2-digit tokens
+/// (`31/05/2026 xxxx1234`, `31/05/26 xxxx1234`, `PARIS 12`) are never swallowed.
+/// Stripped before `strip_processor_prefix` so a masked card number's last `*` is never mistaken
+/// for a payment-processor separator (`SUMUP *MERCHANT`).
+static MASKED_CARD: LazyLock<Regex> = LazyLock::new(|| {
+    ascii_regex(concat!(
+        r"(?i-u)(?:",
+        r"\b(?:(?:carte|cb|card)[ \t]*n?o?\.?[ \t]*)?[0-9]{2,}(?:\*{2,}(?:[ \t]+\*{2,})*(?:[0-9]+\b)?|(?:x{4,}(?:[ \t]+x{2,})*|x{2,}[ \t]+x{2,}(?:[ \t]+x{2,})*)(?:[0-9]+)?\b)",
+        r"|(?:^|[ \t\n\x0B\f\r(\[{])(?:(?:carte|cb|card)[ \t]*n?o?\.?[ \t]*)?[0-9]{4,}[ \t]+(?:\*{2,}(?:[ \t]+\*{2,})*(?:[0-9]+\b)?|x{4,}(?:[ \t]+x{2,})*(?:[0-9]+)?\b)",
+        r")",
+    ))
+});
+
 /// Date fragments: 01/02, 01.02.23, 2023-01-02, 12-04.
 static DATE_FRAGMENT: LazyLock<Regex> =
     LazyLock::new(|| ascii_regex(r"(?-u)\b[0-9]{1,4}[./-][0-9]{1,2}(?:[./-][0-9]{1,4})?\b"));
@@ -40,7 +57,11 @@ static DATE_FRAGMENT: LazyLock<Regex> =
 /// Runs of 3+ digits (card suffixes, store ids, reference numbers).
 static LONG_DIGITS: LazyLock<Regex> = LazyLock::new(|| ascii_regex(r"(?-u)\b[0-9]{3,}\b"));
 
-static PUNCT: LazyLock<Regex> = LazyLock::new(|| ascii_regex(r"[*#/\\|]+"));
+static PUNCT: LazyLock<Regex> = LazyLock::new(|| ascii_regex(r"[*#/\\|()\[\]{}]+"));
+
+/// Brackets and parentheses removed as word separators in `match_key` so labels like
+/// `"Free (mobile)"` or `"[SEPA] Spotify"` still match space-delimited brand aliases.
+static MATCH_KEY_BRACKETS: LazyLock<Regex> = LazyLock::new(|| ascii_regex(r"[()\[\]{}]+"));
 
 /// Apostrophes are removed (not spaced) so MCDONALD'S becomes mcdonalds.
 static APOSTROPHE: LazyLock<Regex> = LazyLock::new(|| ascii_regex("['\u{2019}`]"));
@@ -70,7 +91,8 @@ pub fn normalize(counterparty: Option<&str>, description: Option<&str>) -> Strin
         Some(base) => base,
         None => return String::new(),
     };
-    let s = strip_processor_prefix(java_trim(base));
+    let without_card = MASKED_CARD.replace_all(java_trim(base), " ");
+    let s = strip_processor_prefix(java_trim(&without_card));
     let s = APOSTROPHE.replace_all(s, "");
     let s = LEADING_NOISE.replace_all(&s, "");
     let s = CARD_REF.replace_all(&s, " ");
@@ -85,13 +107,14 @@ pub fn normalize(counterparty: Option<&str>, description: Option<&str>) -> Strin
     title_case(&s)
 }
 
-/// Lower-cased, accent-stripped, apostrophe-free, whitespace-collapsed key for lookups.
+/// Lower-cased, accent-stripped, apostrophe- and bracket-free, whitespace-collapsed key for lookups.
 pub fn match_key(label: &str) -> String {
     if label.is_empty() {
         return String::new();
     }
     let lower = label.to_lowercase();
     let lower = APOSTROPHE.replace_all(&lower, "");
+    let lower = MATCH_KEY_BRACKETS.replace_all(&lower, " ");
     let folded: String = lower.chars().map(strip_accent).collect();
     let stripped = COMBINING_MARKS.replace_all(&folded, "");
     java_trim(&MULTISPACE.replace_all(&stripped, " ")).to_owned()

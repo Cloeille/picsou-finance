@@ -17,9 +17,10 @@ import type {
   ChildSpend,
   FlowLink,
   FlowNode,
-  RecurringActivity,
   RecurringOccurrence,
   RecurringSeries,
+  RuleMatchType,
+  RulePreviewResponse,
   SpendingByCategoryResponse,
   SpendingDetailResponse,
   Transaction,
@@ -157,7 +158,7 @@ export const mockBudgets: Budget[] = [
 export const mockBudgetSettings: BudgetSettings = {
   cycleStartDay: 1,
   logoFetchEnabled: false,
-  aiCategorizationEnabled: true,
+  aiAvailable: true,
   aiMode: 'AUTO_HIGH_CONFIDENCE',
   aiConfidenceThreshold: 75,
   currentCycleStart: isoDate(CYCLE_START),
@@ -204,6 +205,7 @@ function assetClassOf(type: AccountType): AssetClass {
     case 'LEP': case 'SAVINGS': case 'LIVRET_A': case 'LDDS': case 'LIVRET_JEUNE': case 'PEL': case 'CEL':
       return 'SAVINGS'
     case 'PEA': case 'COMPTE_TITRES': case 'CRYPTO': case 'EMPLOYEE_SAVINGS': case 'ASSURANCE_VIE': case 'PER': case 'BROKERAGE':
+    case 'CROWDFUNDING':
       return 'INVESTMENT'
     default:
       return 'OTHER'
@@ -264,22 +266,20 @@ export function mockAllocation(period: CashflowPeriod, accounts: Account[]): All
 // low-confidence suggestion (manual confirm/ignore); the car insurance is a variable-amount
 // series the user ignored. runtimeStatus is what the backend would compute from nextDueDate vs
 // today (Netflix at +6d → DUE_SOON, everything else outside the 7-day window → SCHEDULED).
+// The rent and the salary are dated as the ledger below pays them (rent two days ago, pay on the
+// cycle's first day), and fall due again next cycle: a rent still "due" in a cycle that has paid it
+// would be counted twice in the month's amount left. The subscriptions keep their own dates, to
+// leave a due or two ahead in the cycle.
+const RENT_PAID = daysAgoWithin(2, CYCLE_FROM)
+const RENT_NEXT = isoDate(nextMonth(new Date(`${RENT_PAID}T00:00:00`)))
+const PAY_NEXT = isoDate(new Date(NOW.getFullYear(), NOW.getMonth() + 1, 1))
+
 export const mockRecurring: RecurringSeries[] = [
   { id: 1, label: 'Netflix', counterparty: 'NETFLIX.COM', expectedAmount: -13.49, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: daysFromNow(6), lastSeenDate: daysFromNow(-24), categoryId: 6, categoryName: 'Abonnements', categoryColor: '#8b5cf6', categoryIcon: null, confidence: 0.86, amountMin: -13.49, amountMax: -13.49, variable: false, previousAmount: -10.99, priceChangedAt: daysFromNow(-3), autoConfirmed: true, runtimeStatus: 'DUE_SOON' },
-  { id: 2, label: 'Loyer', counterparty: 'AGENCE IMMO', expectedAmount: -1100, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: daysFromNow(12), lastSeenDate: daysFromNow(-18), categoryId: 3, categoryName: 'Logement', categoryColor: '#6366f1', categoryIcon: null, confidence: 0.92, amountMin: -1100, amountMax: -1100, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED' },
+  { id: 2, label: 'Loyer', counterparty: 'AGENCE IMMO', expectedAmount: -900, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: RENT_NEXT, lastSeenDate: RENT_PAID, categoryId: 3, categoryName: 'Logement', categoryColor: '#6366f1', categoryIcon: null, confidence: 0.92, amountMin: -900, amountMax: -900, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED' },
   { id: 3, label: 'Spotify', counterparty: 'SPOTIFY', expectedAmount: -10.99, cadence: 'MONTHLY', status: 'SUGGESTED', nextDueDate: daysFromNow(9), lastSeenDate: daysFromNow(-21), categoryId: 6, categoryName: 'Abonnements', categoryColor: '#8b5cf6', categoryIcon: null, confidence: 0.74, amountMin: -10.99, amountMax: -10.99, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED' },
-  { id: 4, label: 'Salaire', counterparty: 'EMPLOYEUR SAS', expectedAmount: 3200, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: daysFromNow(20), lastSeenDate: daysFromNow(-5), categoryId: 1, categoryName: 'Salaire', categoryColor: '#10b981', categoryIcon: null, confidence: 0.95, amountMin: 3180, amountMax: 3220, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: true, runtimeStatus: 'SCHEDULED' },
+  { id: 4, label: 'Salaire', counterparty: 'EMPLOYEUR SAS', expectedAmount: 3200, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: PAY_NEXT, lastSeenDate: CYCLE_FROM, categoryId: 1, categoryName: 'Salaire', categoryColor: '#10b981', categoryIcon: null, confidence: 0.95, amountMin: 3180, amountMax: 3220, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: true, runtimeStatus: 'SCHEDULED' },
   { id: 5, label: 'Assurance auto', counterparty: 'MAIF', expectedAmount: -42.6, cadence: 'MONTHLY', status: 'IGNORED', nextDueDate: daysFromNow(15), lastSeenDate: daysFromNow(-16), categoryId: 4, categoryName: 'Transport', categoryColor: '#0ea5e9', categoryIcon: null, confidence: 0.61, amountMin: -55.2, amountMax: -38.4, variable: true, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED' },
-]
-
-/**
- * The "what changed" feed, newest first — mirrors what the backend derives from series state:
- * a recent price step (Netflix) preferred over the auto-confirm note, then a silent
- * high-confidence auto-confirm (the salary). Drives `ActivityFeed` + the undo affordance.
- */
-export const mockActivity: RecurringActivity[] = [
-  { seriesId: 1, label: 'Netflix', type: 'PRICE_CHANGE', occurredOn: daysFromNow(-3), expectedAmount: -13.49, previousAmount: -10.99, cadence: 'MONTHLY', categoryId: 6, categoryName: 'Abonnements', categoryColor: '#8b5cf6', categoryIcon: null },
-  { seriesId: 4, label: 'Salaire', type: 'AUTO_CONFIRMED', occurredOn: daysFromNow(-5), expectedAmount: 3200, previousAmount: null, cadence: 'MONTHLY', categoryId: 1, categoryName: 'Salaire', categoryColor: '#10b981', categoryIcon: null },
 ]
 
 // Clamp monthly dates like LocalDate.plusMonths(1), so October 31 does not skip November.
@@ -292,7 +292,8 @@ function nextMonth(d: Date): Date {
 export function mockCalendar(horizonDays: number): RecurringOccurrence[] {
   const occ: RecurringOccurrence[] = []
   for (const s of mockRecurring) {
-    if (s.status === 'IGNORED' || !s.nextDueDate) continue
+    // As the backend: only followed series that still come; a suggestion is not counted on yet.
+    if (s.status !== 'CONFIRMED' || s.runtimeStatus === 'STALE' || !s.nextDueDate) continue
     let due = new Date(`${s.nextDueDate}T00:00:00`)
     const limit = new Date(NOW)
     limit.setDate(limit.getDate() + horizonDays)
@@ -478,17 +479,52 @@ function isTransfer(tx: Transaction): boolean {
 const categoryById = (id: number | null | undefined): Category | undefined =>
   id == null ? undefined : mockCategories.find((c) => c.id === id)
 
+/** The rows a member filed by hand in this session. */
+let manuallyFiled = new Set<number>()
+
 /**
  * Files a transaction under a category as `PUT /transactions/{id}/category` does: the ledger row
  * takes the category and leaves the review inbox, so every view that reads the ledger follows.
  * The ledger and changed row are replaced, so previous query responses stay unchanged. An unknown
  * transaction or category changes nothing and returns false.
  */
-export function categorizeDemoTransaction(id: number, categoryId: number): boolean {
-  const category = categoryById(categoryId)
-  if (!category || !mockLedger.some((tx) => tx.id === id)) return false
-  mockLedger = mockLedger.map((tx) => (tx.id === id ? { ...tx, category: category.name, categoryId: category.id } : tx))
+/** `null` puts the row back in the review inbox, as the real endpoint does to undo a choice. */
+export function categorizeDemoTransaction(id: number, categoryId: number | null, byHand = true): boolean {
+  const category = categoryId == null ? null : categoryById(categoryId)
+  if (category === undefined || !mockLedger.some((tx) => tx.id === id)) return false
+  mockLedger = mockLedger.map((tx) => (tx.id === id
+    ? { ...tx, category: category?.name ?? null, categoryId: category?.id ?? null }
+    : tx))
+  // As `category_manual` on the server: a member's own choice, which no rule moves; a row put
+  // back among the ones to classify, or filed by a rule, is fair game again.
+  manuallyFiled = new Set(manuallyFiled)
+  if (byHand && category) manuallyFiled.add(id)
+  else manuallyFiled.delete(id)
   return true
+}
+
+/**
+ * `POST /categorization-rules/preview` over the ledger: the rows whose label holds every word
+ * (`KEYWORDS_ALL`) or one of them (`KEYWORDS_ANY`), newest first and at most 200 listed, as the
+ * server does. Rows filed by hand are left out, since the rule would not move them.
+ */
+export function previewDemoRule(matchType: RuleMatchType, pattern: string): RulePreviewResponse {
+  const words = pattern.toLowerCase().split(/\s+/).filter(Boolean)
+  const matches = words.length === 0 ? [] : mockLedger.filter((tx) => {
+    if (manuallyFiled.has(tx.id)) return false
+    const text = `${tx.merchantLabel ?? ''} ${tx.description}`.toLowerCase()
+    return matchType === 'KEYWORDS_ANY' ? words.some((w) => text.includes(w)) : words.every((w) => text.includes(w))
+  })
+  return {
+    matchCount: matches.length,
+    transactions: matches.slice(0, 200).map((tx) => ({
+      id: tx.id,
+      date: tx.date,
+      label: tx.merchantLabel ?? tx.description,
+      amount: tx.amount,
+      currentCategoryName: tx.category ?? null,
+    })),
+  }
 }
 
 function ledgerIn(period: CashflowPeriod): Transaction[] {

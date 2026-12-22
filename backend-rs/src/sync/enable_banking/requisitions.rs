@@ -105,17 +105,22 @@ pub async fn find_by_status_and_member<'e>(
 /// FAILED requisitions eligible for automatic background retry.
 /// Requisitions marked with ENABLE_BANKING_NO_ACCOUNTS need user action in the Enable Banking
 /// Control Panel and a fresh reconnect, so background retries cannot succeed.
+/// Only requisitions that failed before `failed_before` qualify: one that failed a moment ago (in
+/// the same sync run, right before the retry step) would be called again at once, spending the
+/// bank's daily PSD2 quota for nothing.
 pub async fn find_retryable_failed_by_member<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
+    failed_before: DateTime<Utc>,
 ) -> sqlx::Result<Vec<Requisition>> {
     db::query_as(&format!(
         "SELECT {COLUMNS} FROM requisition WHERE status = 'FAILED' AND member_id = $1 \
-         AND (error_code IS NULL OR error_code <> $2) \
+         AND (error_code IS NULL OR error_code <> $2) AND updated_at < $3 \
          ORDER BY created_at DESC, id DESC"
     ))
     .bind(member_id)
     .bind(super::error::NO_ACCOUNTS)
+    .bind(failed_before)
     .fetch_all(db)
     .await
 }

@@ -9,7 +9,6 @@ desktop/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
-frontend/CLAUDE.md
 docs/
 e2e/
 secrets/

@@ -73,6 +73,17 @@ class AccountCardsTest(unittest.TestCase):
         self.assertEqual(before[0]["externalId"], after[0]["externalId"])
         self.assertNotEqual(before[0]["statementId"], after[0]["statementId"])
 
+    def test_the_ldds_full_label_with_et_solidaire_is_read(self):
+        # The bank now spells the LDDS out in full; an unknown label fails the whole sync.
+        for label in (
+            "Livret de D&eacute;veloppement Durable et Solidaire&nbsp;",
+            "Livret de Developpement Durable et Solidaire",
+        ):
+            with self.subTest(label=label):
+                changed = fixtures.SYNTHESE_EP_HTML.replace("Livret A&nbsp;", label)
+                accounts = parsers.parse_account_cards(changed)
+                self.assertEqual([a["kind"] for a in accounts], ["LDDS", "LEP"])
+
     def test_an_unknown_product_label_is_a_format_error(self):
         changed = fixtures.SYNTHESE_CCP_HTML.replace("Compte Bancaire", "Produit inconnu")
         with self.assertRaises(parsers.FormatError):
@@ -108,6 +119,176 @@ class AccountCardsTest(unittest.TestCase):
         maintenance = "<html><body><p>Service momentanement indisponible</p></body></html>"
         with self.assertRaises(parsers.FormatError):
             parsers.parse_account_cards(maintenance)
+
+    def test_a_valid_empty_savings_page_is_accepted(self):
+        page = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats"
+            '<span class="sr-only"> : Épargne &amp; placements</span></h2></body></html>'
+        )
+        self.assertEqual(parsers.parse_account_cards(page), [])
+
+    def test_a_valid_empty_savings_page_with_html_entities_is_accepted(self):
+        page = (
+            "<html><head><title>Vos comptes &eacute;pargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats"
+            '<span class="sr-only"> : &Eacute;pargne &amp; placements</span></h2></body></html>'
+        )
+        self.assertEqual(parsers.parse_account_cards(page), [])
+
+    def test_an_empty_savings_page_with_only_the_title_is_a_format_error(self):
+        page = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><p>Service momentanement indisponible</p></body></html>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_an_empty_savings_page_truncated_inside_the_title_is_a_format_error(self):
+        page = (
+            "<html><head><title>Vos comptes épargne"
+            "<body><h2>Mes comptes et contrats : Épargne</h2></body></html>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_an_empty_savings_page_truncated_inside_the_heading_is_a_format_error(self):
+        page = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats : Épargne"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_an_empty_savings_page_with_a_linkless_card_is_a_format_error(self):
+        page = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats : Épargne</h2>"
+            '<div class="account-resume2020 account-resume--cne">'
+            "<p>Compte épargne sans lien de relevé</p></div></body></html>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_commented_out_savings_markers_are_not_a_valid_empty_page(self):
+        page = (
+            "<html><body><!-- <title>Vos comptes épargne</title>"
+            "<h2>Mes comptes et contrats : Épargne</h2> --></body></html>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_escaped_savings_markup_is_not_a_valid_empty_page(self):
+        page = (
+            "&lt;title&gt;Vos comptes épargne&lt;/title&gt;"
+            "&lt;h2&gt;Mes comptes et contrats : Épargne&lt;/h2&gt;"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_a_single_quoted_card_marker_is_not_mistaken_for_empty_savings(self):
+        page = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats : Épargne</h2>"
+            "<div class='account-resume2020 account-resume--cne'>"
+            '<a href="/releve?compte.numero=11111111-1111-1111-1111-111111111111'
+            '&amp;typeRecherche=15">Compte épargne</a></div></body></html>'
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_savings_markers_only_inside_scripts_or_styles_are_not_a_valid_empty_page(self):
+        page = (
+            "<html><head><script type='text/plain'>"
+            "<title>Vos comptes épargne</title>"
+            "<h2>Mes comptes et contrats : Épargne</h2>"
+            "</script><style>"
+            "<title>Vos comptes épargne</title>"
+            "<h2>Mes comptes et contrats : Épargne</h2>"
+            "</style></head><body></body></html>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_an_empty_savings_page_with_an_unavailability_message_is_a_format_error(self):
+        for message in (
+            "Service momentanément indisponible",
+            "Le service est momentanément indisponible",
+        ):
+            with self.subTest(message=message):
+                page = (
+                    "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+                    "<body><h2>Mes comptes et contrats : Épargne</h2>"
+                    f"<p>{message}</p></body></html>"
+                )
+                with self.assertRaises(parsers.FormatError):
+                    parsers.parse_account_cards(page)
+
+    def test_an_unterminated_comment_hiding_savings_markers_is_not_a_valid_empty_page(self):
+        page = (
+            "<html><body><!-- commentaire non terminé "
+            "<title>Vos comptes épargne</title>"
+            "<h2>Mes comptes et contrats : Épargne</h2></body></html>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_an_empty_savings_page_truncated_after_the_heading_is_a_format_error(self):
+        page = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats : Épargne</h2>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_comment_openers_in_scripts_or_styles_do_not_hide_active_account_markers(self):
+        for inert in (
+            '<script>const marker="<!--";</script>',
+            '<style>.x{content:"<!--";}</style>',
+        ):
+            with self.subTest(inert=inert):
+                page = (
+                    "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+                    "<body><h2>Mes comptes et contrats : Épargne</h2>"
+                    f'{inert}<p class="amount-euro"> + 1 000,00 €</p></body></html>'
+                )
+                with self.assertRaises(parsers.FormatError):
+                    parsers.parse_account_cards(page)
+
+    def test_comment_openers_in_scripts_or_styles_do_not_hide_valid_savings_markers(self):
+        for inert in (
+            '<script>const marker="<!--";</script>',
+            '<style>.x{content:"<!--";}</style>',
+        ):
+            with self.subTest(inert=inert):
+                page = (
+                    f"<html><head>{inert}"
+                    "<title>Vos comptes épargne - La Banque Postale</title></head>"
+                    "<body><h2>Mes comptes et contrats : Épargne</h2></body></html>"
+                )
+                self.assertEqual(parsers.parse_account_cards(page), [])
+
+    def test_a_closed_comment_before_valid_savings_markup_still_accepts_the_empty_page(self):
+        page = (
+            "<html><head><!-- tracking -->"
+            "<title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats : Épargne</h2></body></html>"
+        )
+        self.assertEqual(parsers.parse_account_cards(page), [])
+
+    def test_an_empty_savings_page_with_unparsed_account_markers_is_a_format_error(self):
+        for content in (
+            '<p class="amount-euro"> + 1 000,00 €</p>',
+            '<a href="/releve?compte.numero=11111111-1111-1111-1111-111111111111">Relevé</a>',
+        ):
+            with self.subTest(content=content):
+                page = (
+                    "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+                    "<body><h2>Mes comptes et contrats : Épargne</h2>"
+                    f"{content}</body></html>"
+                )
+                with self.assertRaises(parsers.FormatError):
+                    parsers.parse_account_cards(page)
 
     def test_a_cardless_page_with_a_container_but_no_empty_message_is_a_format_error(self):
         # The list marker survived but no card parsed (stripped links): without

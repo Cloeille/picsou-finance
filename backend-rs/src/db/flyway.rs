@@ -268,7 +268,7 @@ const RENUMBERINGS: &[Renumbering] = &[
 ];
 
 /// Flyway's PostgreSQL advisory lock number: "Flyway" in ASCII plus the table's hash.
-fn advisory_lock_id() -> i64 {
+pub(crate) fn advisory_lock_id() -> i64 {
     let magic: i64 = (0x46 << 40) + (0x6C << 32) + (0x79 << 24) + (0x77 << 16) + (0x61 << 8) + 0x79;
     let hash = QUOTED_TABLE
         .encode_utf16()

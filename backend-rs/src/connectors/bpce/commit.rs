@@ -75,6 +75,7 @@ pub async fn write(
         write.upsert_account(conn, data, provider, logo_url).await?;
     }
     write.upsert_loan_debts(conn).await?;
+    write.leave_card_copies_out_of_budget(conn).await?;
     write.tag_card_settlements(conn).await?;
     write.tag_loan_rows(conn).await?;
     Ok(())
@@ -332,6 +333,37 @@ impl Write<'_> {
             for id in changed {
                 if let Some(row) = rows.get(id) {
                     transactions::update(&mut *conn, row).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// An immediate-debit card's rows leave the budget when this sync also wrote the current
+    /// account the bank says it draws on (#667), from that account's oldest row on; a
+    /// soft-deleted parent is skipped, so it does not count and the rows come back. The rows held
+    /// here follow, so no later save writes the old flag back.
+    async fn leave_card_copies_out_of_budget(&mut self, conn: &mut DbHandle<'_>) -> JobResult<()> {
+        let snapshot = self.snapshot;
+        for card in &snapshot.accounts {
+            let Some(account) = self.saved.get(&card.external_id) else {
+                continue;
+            };
+            let parent: Vec<i64> = card
+                .parent_external_id
+                .as_deref()
+                .and_then(|parent| self.saved.get(parent))
+                .map(|parent| parent.id)
+                .into_iter()
+                .collect();
+            let since =
+                transactions::leave_card_copies_out_of_budget(conn, account, &parent).await?;
+            if let (true, Some(rows)) = (
+                account.is_immediate_debit_card(),
+                self.rows.get_mut(&card.external_id),
+            ) {
+                for row in rows.values_mut() {
+                    row.budget_neutral = since.is_some_and(|since| row.date >= since);
                 }
             }
         }

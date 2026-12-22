@@ -14,7 +14,6 @@ import type {
   CategorizationRuleRequest,
   CategoryRequest,
   CategorizeRequest,
-  RecurringActivity,
   RecurringOccurrence,
   RecurringSeries,
   RecurringSeriesRequest,
@@ -53,8 +52,8 @@ export const budgetApi = {
   deleteRule: (id: number) => api.delete(`/categorization-rules/${id}`),
   recategorize: () =>
     api.post<{ categorized: number }>('/categorization-rules/recategorize').then(r => r.data),
-  previewRule: (data: RulePreviewRequest) =>
-    api.post<RulePreviewResponse>('/categorization-rules/preview', data).then(r => r.data),
+  previewRule: (data: RulePreviewRequest, signal?: AbortSignal) =>
+    api.post<RulePreviewResponse>('/categorization-rules/preview', data, { signal }).then(r => r.data),
 
   // ─── Cross-account transaction search ────────────────────────────────────
   searchTransactions: (from: string, to: string, accountId?: number, categoryId?: number) => {
@@ -113,6 +112,9 @@ export const budgetApi = {
       .then(r => r.data),
   createRecurring: (data: RecurringSeriesRequest) =>
     api.post<RecurringSeries>('/recurring', data).then(r => r.data),
+  // PUT replaces every editable field: an omitted counterparty, due date or category is cleared.
+  updateRecurring: (id: number, data: RecurringSeriesRequest) =>
+    api.put<RecurringSeries>(`/recurring/${id}`, data).then(r => r.data),
   confirmRecurring: (id: number) =>
     api.post<RecurringSeries>(`/recurring/${id}/confirm`).then(r => r.data),
   ignoreRecurring: (id: number) =>
@@ -120,9 +122,7 @@ export const budgetApi = {
   deleteRecurring: (id: number) => api.delete(`/recurring/${id}`),
   detectRecurring: () =>
     api.post<{ detected: number }>('/recurring/detect').then(r => r.data),
-  // "What changed" feed (auto-confirms + price steps, member-scoped) and its context-aware undo.
-  getRecurringActivity: () =>
-    api.get<RecurringActivity[]>('/recurring/activity').then(r => r.data),
+  // Context-aware undo: acknowledges a price step, else rejects a silent auto-confirm.
   undoRecurring: (id: number) =>
     api.post<RecurringSeries>(`/recurring/${id}/undo`).then(r => r.data),
 }

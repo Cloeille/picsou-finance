@@ -21,6 +21,10 @@ use crate::http::rate_limit::policies;
 use crate::setup_auth::audit::{self, AuditContext};
 use crate::setup_auth::{enable_banking, settings};
 
+/// The currency every converted total is expressed in. Fixed until valuation and snapshots can
+/// target another one (#849); the SPA reads it from the status instead of hard-coding EUR.
+pub const REFERENCE_CURRENCY: &str = "EUR";
+
 pub const INTEGRATIONS: &[&str] = &[
     "enablebanking",
     "boursobank",
@@ -86,7 +90,7 @@ pub async fn enable_integration(state: &AppState, key: &str) -> AppResult<()> {
     if !INTEGRATIONS.contains(&key) {
         return Err(AppError::BadRequest(format!("Unknown integration: {key}")));
     }
-    settings::upsert(&state.db, &integration_key(key), "true").await?;
+    settings::upsert(&state.db, &integration_key(key), "true", state.clock.now()).await?;
     tracing::info!("setup.integration.enabled key={key}");
     Ok(())
 }
@@ -121,12 +125,15 @@ struct StatusResponse {
     needs_setup: bool,
     integrations: Integrations,
     sso: SsoInfo,
+    reference_currency: &'static str,
     desktop_mode: Option<bool>,
     desktop_lock_enabled: Option<bool>,
     /// The account the desktop password lock opens, for the app's own window only.
     desktop_username: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     legacy_postgres_detected: bool,
+    /// An archive import staged from the first screen: `pending`, `done` or `failed` with a code.
+    archive_import: Option<super::archive::ImportStatus>,
 }
 
 /// The username the locked desktop app signs in with. Quick start derives it from the space
@@ -149,17 +156,32 @@ pub async fn status(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<axum::Json<impl Serialize>> {
-    let current = current_state(&state).await?;
-    let mut flags = Vec::new();
+    let mut keys: Vec<String> = Vec::with_capacity(INTEGRATIONS.len() + 2);
+    keys.push(settings::SETUP_STATE.to_owned());
     for name in INTEGRATIONS {
-        let on = settings::read(&state, &integration_key(name))
-            .await?
-            .is_some_and(|v| settings::parse_bool(&v));
+        keys.push(integration_key(name));
+    }
+    if state.config.desktop_mode {
+        keys.push(settings::DESKTOP_LOCK_ENABLED.to_owned());
+    }
+    let values = settings::read_many(&state.db, &keys).await?;
+
+    let current = match values.get(settings::SETUP_STATE) {
+        Some(raw) => SetupState::parse(raw)?,
+        None => SetupState::PendingAdmin,
+    };
+    let mut flags = Vec::with_capacity(INTEGRATIONS.len());
+    for name in INTEGRATIONS {
+        let on = values
+            .get(&integration_key(name))
+            .is_some_and(|v| settings::parse_bool(v));
         flags.push((*name, on));
     }
     let sso = &state.config.sso;
     let (desktop_mode, desktop_lock_enabled, desktop_username) = if state.config.desktop_mode {
-        let lock_enabled = settings::desktop_lock_enabled(&state).await?;
+        let lock_enabled = values
+            .get(settings::DESKTOP_LOCK_ENABLED)
+            .is_some_and(|v| settings::parse_bool(v));
         (
             Some(true),
             Some(lock_enabled),
@@ -180,10 +202,12 @@ pub async fn status(
             provider_name: sso.provider_name.clone(),
             admin_bootstrap: sso.admin_group_configured(),
         },
+        reference_currency: REFERENCE_CURRENCY,
         desktop_mode,
         desktop_lock_enabled,
         desktop_username,
         legacy_postgres_detected,
+        archive_import: super::archive::status(&state, !needs_setup),
     }))
 }
 
@@ -335,6 +359,7 @@ pub(crate) async fn seed_admin_on(
     .bind(member_id)
     .fetch_one(&mut *tx)
     .await?;
+    crate::identity::oauth::apps::forget_principal(tx, username).await?;
     users::find_by_id(&mut *tx, user_id)
         .await?
         .ok_or_else(|| AppError::Internal("admin vanished".into()))
@@ -373,7 +398,13 @@ pub(crate) fn mark_complete_cached(state: &AppState) {
 }
 
 pub async fn mark_complete(state: &AppState) -> AppResult<()> {
-    settings::upsert(&state.db, settings::SETUP_STATE, "COMPLETE").await?;
+    settings::upsert(
+        &state.db,
+        settings::SETUP_STATE,
+        "COMPLETE",
+        state.clock.now(),
+    )
+    .await?;
     mark_complete_cached(state);
     Ok(())
 }
@@ -498,14 +529,9 @@ pub async fn security(
             ));
         }
     };
-    settings::upsert(
-        &state.db,
-        settings::CORS_ALLOWED_ORIGINS,
-        &origins.join(","),
-    )
-    .await?;
-    settings::upsert(
-        &state.db,
+    settings::upsert_security(&state, settings::CORS_ALLOWED_ORIGINS, &origins.join(",")).await?;
+    settings::upsert_security(
+        &state,
         settings::SECURE_COOKIES,
         if req.secure_cookies { "true" } else { "false" },
     )
@@ -568,12 +594,25 @@ pub async fn enable_banking_config(
     }
     require_not_complete(&state).await?;
     let app_id = req.application_id.unwrap_or_default();
-    settings::upsert(&state.db, settings::ENABLEBANKING_APP_ID, &app_id).await?;
-    settings::upsert(&state.db, settings::ENABLEBANKING_KEY_ID, &app_id).await?;
+    settings::upsert(
+        &state.db,
+        settings::ENABLEBANKING_APP_ID,
+        &app_id,
+        state.clock.now(),
+    )
+    .await?;
+    settings::upsert(
+        &state.db,
+        settings::ENABLEBANKING_KEY_ID,
+        &app_id,
+        state.clock.now(),
+    )
+    .await?;
     settings::upsert(
         &state.db,
         settings::ENABLEBANKING_REDIRECT_URI,
         &req.redirect_uri.unwrap_or_default(),
+        state.clock.now(),
     )
     .await?;
     tracing::info!("setup.integration.enablebanking.configured");
@@ -747,6 +786,84 @@ struct CryptoKeyResponse {
     path: String,
 }
 
+fn set_path_mode(path: &std::path::Path, mode: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, mode);
+        Ok(())
+    }
+}
+
+fn set_file_mode(file: &std::fs::File, mode: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(mode))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, mode);
+        Ok(())
+    }
+}
+
+fn write_and_sync<F>(mut file: std::fs::File, bytes: &[u8], enforce_mode: F) -> std::io::Result<()>
+where
+    F: FnOnce(&std::fs::File) -> std::io::Result<()>,
+{
+    use std::io::Write;
+    enforce_mode(&file)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Creates a new crypto key file with mode 0600 on Unix; returns `Ok(true)` when created and
+/// `Ok(false)` when a file already existed at `path`.
+fn create_crypto_key_file_with<F>(
+    path: &std::path::Path,
+    encoded: &str,
+    enforce_mode: F,
+) -> std::io::Result<bool>
+where
+    F: FnOnce(&std::fs::File) -> std::io::Result<()>,
+{
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent)?;
+        set_path_mode(parent, 0o700)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() => {
+            return Ok(false);
+        }
+        Err(e) => return Err(e),
+    };
+    if let Err(e) = write_and_sync(file, encoded.as_bytes(), enforce_mode) {
+        let _ = std::fs::remove_file(path);
+        return Err(e);
+    }
+    Ok(true)
+}
+
+fn create_crypto_key_file(path: &std::path::Path, encoded: &str) -> std::io::Result<bool> {
+    create_crypto_key_file_with(path, encoded, |file| set_file_mode(file, 0o600))
+}
+
 /// CryptoKeyGeneratorService: a runtime CRYPTO_ENCRYPTION_KEY is the key; otherwise the key file
 /// at APP_CRYPTO_KEY_PATH is written once and never replaced.
 fn ensure_crypto_key(state: &AppState) -> AppResult<(bool, String)> {
@@ -758,19 +875,20 @@ fn ensure_crypto_key(state: &AppState) -> AppResult<(bool, String)> {
     if path.exists() {
         return Ok((true, location));
     }
-    let failed = |_| AppError::Internal(format!("Failed to generate crypto key at {location}"));
-    if let Some(parent) = path.parent()
-        && !parent.exists()
-    {
-        std::fs::create_dir_all(parent).map_err(failed)?;
-    }
     let key: [u8; 32] = rand::random();
     use base64::Engine;
-    std::fs::write(path, base64::engine::general_purpose::STANDARD.encode(key)).map_err(failed)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key);
+    let created = match create_crypto_key_file(path, &encoded) {
+        Ok(created) => created,
+        Err(e) => {
+            tracing::error!("Failed to generate crypto key at {location}: {e}");
+            return Err(AppError::Internal(format!(
+                "Failed to generate crypto key at {location}"
+            )));
+        }
+    };
+    if !created {
+        return Ok((true, location));
     }
     tracing::info!("setup.crypto.key.generated path={location}");
     Ok((false, location))
@@ -849,4 +967,61 @@ pub async fn complete(
     )
     .await;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(prefix: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn create_crypto_key_file_sets_0600_mode_and_preserves_existing() {
+        let root = temp_dir("picsou-crypto-create");
+        let nested = root.join("secrets");
+        let path = nested.join("crypto_key");
+        assert!(create_crypto_key_file(&path, "key-v1").unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "key-v1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = std::fs::metadata(&nested).unwrap().permissions().mode() & 0o777;
+            let file_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
+        assert!(!create_crypto_key_file(&path, "key-v2").unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "key-v1");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn create_crypto_key_file_surfaces_permission_error_and_removes_file() {
+        let root = temp_dir("picsou-crypto-perm-err");
+        let path = root.join("crypto_key");
+        let denied = std::io::ErrorKind::PermissionDenied;
+        let err = create_crypto_key_file_with(&path, "secret-key", |_| {
+            Err(std::io::Error::new(denied, "chmod refused"))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), denied);
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_crypto_key_file_refuses_dangling_symlink() {
+        let root = temp_dir("picsou-crypto-symlink");
+        let target = root.join("outside-target");
+        let link = root.join("crypto_key");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(create_crypto_key_file(&link, "secret-key").is_err());
+        assert!(!target.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

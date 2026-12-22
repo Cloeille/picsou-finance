@@ -1,6 +1,6 @@
 # Feature: Optional AI transaction categorization
 
-> Last updated: 2026-11-27
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -8,8 +8,9 @@ The deterministic categorization pipeline (rules + offline brand knowledge base)
 merchants it already knows; the long tail of unknown merchants stays in the inbox for manual
 sorting. This feature adds an **opt-in** LLM categorizer that absorbs that long tail, with a
 swappable provider (Anthropic, OpenAI, Google Gemini, Mistral, OpenRouter, Ollama, or a custom
-OpenAI-compatible endpoint) and member-tunable autonomy. It is **off by default** and never
-overrides a rule or manual choice.
+OpenAI-compatible endpoint) and member-tunable autonomy. Nothing is sent to a provider until an
+administrator configures one and a member runs the job, and it never overrides a rule or manual
+choice.
 
 The AI provider (provider type, API key, model, base URL) is configured at runtime through
 **Admin → Settings → AI categorization** and stored encrypted in the database — no env vars,
@@ -22,7 +23,12 @@ advanced mode and opens `/admin?tab=ai` directly.
 
 AI is a **fallback layer**, not a replacement. The deterministic pipeline runs first and always
 wins; the LLM is only asked about transactions still uncategorized afterwards, and only when the
-member has enabled it. It runs as a **background job** (not inline during sync, which must stay fast
+member asks for it. There is no per-member switch: the job runs only from an explicit request
+(the **Automate** menu or the MCP tool), so that request is the opt-in, and the action is offered
+whenever a provider is configured (`aiAvailable` on `GET /api/budget/settings`). The switch that
+used to sit in Budget → Manage had to be found and turned on after configuring the provider, and
+the menu offered nothing until then; see the
+[decision](../decisions/2026-12-01-ai-categorization-without-member-switch.md). It runs as a **background job** (not inline during sync, which must stay fast
 and offline), triggered on demand from the inbox.
 
 When a member clicks "Categorize with AI", `POST /api/transactions/categorize-ai` returns **202
@@ -36,17 +42,28 @@ member at a time (atomic guard).
 The job processes a snapshot of uncategorized transaction IDs on visible accounts (a hidden
 account counts nowhere in the budget, see [Account visibility](./account-visibility.md)) in
 **chunks of size C**
-(`ai.max-concurrency`, clamped 1..16 — set in Admin → Settings → AI categorization "Parallel
-requests"). It controls how many categorization requests run concurrently: higher values speed up
+(`ai.max-concurrency`, clamped 1..16 — set in Settings → Intelligence artificielle → the service
+dialog → « Avancé » → « Demandes en même temps », a whole-number field that keeps itself within
+1..16). It controls how many categorization requests run concurrently: higher values speed up
 categorization, while lower values help avoid provider rate-limit errors or overloading a local
 model. The settings form defaults it to **8** for Anthropic, OpenAI, and OpenRouter, and **4** for
-the other providers (and resets it to **4** when the provider is removed). Each chunk runs C
+the other providers, a first service included (and resets it to **4** when the provider is
+removed). Each chunk runs C
 `categorizer.categorize()` calls **concurrently** on a dedicated inference executor, then commits
 the chunk's results in its own transaction. Progress increments after every chunk.
 
 ### Providers and defaults
 
-The admin form pre-fills the base URL, model, and parallel-request defaults when a provider is
+The admin page shows the saved service as a summary (name, model, and the address only when it
+differs from the service's default) with « Tester la connexion », « Modifier » and a bin that
+removes it after a confirmation; with none saved, a line says the rules alone sort operations and
+« Choisir un service » opens the same dialog. The dialog asks for the service, the model and the
+key; the address and the number of requests at once sit behind « Avancé », except for the custom
+service, whose address is required and stays in view. A success of the connection test shows
+« Le service répond. » alone, since the server words its outcome in English; a failure keeps the
+server's words, which carry the provider's reason. Saving closes the dialog with a notification.
+
+The dialog pre-fills the base URL, model, and parallel-request defaults when a provider is
 selected. A change of provider always starts from the defaults of the new provider, or from the
 saved values when the user comes back to the saved provider:
 
@@ -91,8 +108,9 @@ taxonomy), a few **few-shot examples** from the member's recent manual choices, 
 - `AUTO_HIGH_CONFIDENCE` (default) — set it when `confidence ≥ threshold`, else store a suggestion.
 - `SUGGEST` — only store a suggestion.
 
-A stored suggestion lives on the transaction (`ai_suggested_category_id` + `ai_confidence`) so the
-inbox can render "AI: Transport · 92%" and pre-select that category — accepting is one click.
+A stored suggestion lives on the transaction (`ai_suggested_category_id` + `ai_confidence`). The
+inbox does not show it today: the 2026-11-20 redesign dropped the "AI: Transport · 92%" chip and the
+preselection, and the To categorize rows open on an empty category field.
 
 ### Key files
 
@@ -117,10 +135,15 @@ inbox can render "AI: Transport · 92%" and pre-select that category — accepti
 - `backend-rs/src/admin/settings.rs` — `PUT /api/admin/settings/ai` + `POST /api/admin/settings/ai/test` + `POST /api/admin/settings/ai/models` + `GET /api/admin/ai-calls`
 - `backend-rs/migrations/V41__ai_categorization.sql` — settings + suggestion columns
 - `backend-rs/migrations/V42__ai_call_log.sql` — `ai_call_log` table
-- `frontend/.../pages/budget/ManageTab.tsx` — `AiCategorizationCard` (toggle + mode + sensitivity)
-- `frontend/.../pages/budget/CategorizeTab.tsx` — suggestion chip + "Categorize with AI" button + live job progress poll
-- `frontend/.../pages/admin/sections/AiCategorizationSection.tsx` — admin UI: provider, pre-filled base URL, model with `<datalist>` suggestions, parallel requests, API key, test button
-- `frontend/.../pages/admin/sections/AiActivitySection.tsx` — admin "AI activity" modal: paginated call log with expandable prompt/response + total token counts
+- `frontend/.../pages/budget/ManageTab.tsx` — the AI row of the budget preferences: mode and
+  sensitivity when a provider is configured, a link to configure one (admin) otherwise
+- `frontend/.../pages/budget/CategorizeTab.tsx` — "Categorize with AI" in the Automate menu + live job progress
+- `frontend/.../pages/admin/sections/AiCategorizationSection.tsx` — admin UI, Astryx: the summary
+  card and the `ProviderForm` dialog (service `Selector`, model with `<datalist>` suggestions,
+  API key, « Avancé » with the address and a `NumberInput` for parallel requests, the test)
+- `frontend/.../pages/admin/sections/AiActivitySection.tsx` — « Journal des demandes », advanced
+  mode: a side panel (a sheet on a phone) listing the calls fifty at a time, each with its outcome
+  in words and, opened, its model, category, tokens, time taken and exchanged texts
 
 ### Flow
 
@@ -143,7 +166,7 @@ member clicks "Categorize with AI" ──► POST /api/transactions/categorize-a
                                │                                         │
                                │  confidence ≥ threshold (or AUTO_ALL)  │
                                │    yes → set categoryRef                │
-                               │    no  → store suggestion (inbox chip)  │
+                               │    no  → store suggestion (not shown)   │
                                │                                         │
                                │  per-chunk DB commit → progress++       │
                                └────────── repeat until done ───────────┘
@@ -159,9 +182,15 @@ Every AI call — whether it sets a category, stores a suggestion, or fails — 
 token counts, latency ms, status, provider + model name, the chosen category slug, and whether it
 was applied. The table is pruned to the **newest 2000 rows** after each write.
 
-Admins can inspect the log via **Admin → AI activity**: a modal lists calls paginated, with
-expandable prompt/response columns and total token usage aggregated across the page. The data is
-served by `GET /api/admin/ai-calls` (admin-only).
+Admins read the log in advanced mode, under Settings → Intelligence artificielle → « Journal des
+demandes »: « Ouvrir le journal » opens a side panel (a sheet on a phone) that sums up the calls
+and the tokens, then lists the calls fifty at a time, newest first. Each row names the operation,
+its time and tokens, and its outcome in words: « Rangée » (`OK`, applied), « Suggérée » (`OK`, kept
+as a suggestion), « Aucune catégorie » (`EMPTY`) or « Échec » (`ERROR`, the only one in red).
+Opening a row shows the model, the chosen category slug with its confidence, the tokens sent and
+received, the time taken, the error if any, and the request and answer texts; the details mount
+only while open. The data is served by `GET /api/admin/ai-calls` (admin-only), read only while the
+panel is open.
 
 ## Technical choices
 
@@ -241,9 +270,14 @@ served by `GET /api/admin/ai-calls` (admin-only).
   `OK` passes; thinking only (empty or summarized) fails.
 - `AiChatModelFactoryTest` — the Anthropic model pins `maxTokens=4096` for thinking + answer,
   preserves the model ID, and leaves temperature unset.
-- `CategorizeTab.test.tsx` — suggestion pre-selects the dropdown + renders the chip; the
-  "Categorize with AI" button is gated on the setting; progress indicator renders while status is
-  `RUNNING`.
+- `AiActivitySection.test.tsx` — the log is read only once open, the summary, each outcome in
+  words, one request open at a time, a failure's error, the empty and error states, the pages.
+- `AiCategorizationSection.test.tsx` — provider order and defaults, the saved values restored,
+  the summary (default address unsaid), the test outcome, model suggestions (on open, after the
+  key, for Ollama, failure), the required fields, the kept key bound to its origin, parallel
+  requests clamped to 1..16 and preserved on edit, removal after confirmation.
+- `CategorizeTab.test.tsx` — no preselection and no chip on a row with a suggestion; "Categorize
+  with AI" is offered once a provider is configured; the progress shows, busy, while the job runs.
 
 ## Running Ollama in Docker
 

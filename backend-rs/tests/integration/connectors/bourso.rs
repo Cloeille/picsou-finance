@@ -499,6 +499,31 @@ async fn the_transactions_of_a_cash_account_are_imported_once() {
 }
 
 #[tokio::test]
+async fn the_synced_ledger_is_back_propagated_into_the_curve_after_the_job_commits() {
+    // The app clock starts at 2026-01-15: the day of a movement is drawn at its end-of-day balance.
+    let mut account = checking("100");
+    account["transactions"] = json!([
+        { "externalId": "op-1", "date": "2026-01-13", "description": "CB BOULANGERIE", "amount": n("-10") }
+    ]);
+    let (app, _, _, after, _sidecar) = synced(json!([account])).await;
+    assert_eq!(after["syncStatus"], "SUCCESS");
+
+    let snapshots: Vec<(String, Decimal)> =
+        picsou::db::query_as("SELECT date::text, balance FROM balance_snapshot ORDER BY date")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        snapshots,
+        vec![
+            ("2026-01-13".to_owned(), d("100")),
+            ("2026-01-15".to_owned(), d("100")),
+        ],
+        "Bourso is on the complete-ledger allow-list: the day of the movement is drawn"
+    );
+}
+
+#[tokio::test]
 async fn a_legacy_account_with_the_same_verified_iban_is_taken_over() {
     let sidecar = MockServer::start().await;
     answer(&sidecar, "/accounts", json!([checking("20810.50")])).await;
@@ -1115,6 +1140,54 @@ async fn a_transient_failure_keeps_the_session_usable() {
     let after = status(&client).await;
     assert_eq!(after["isActive"], true);
     assert_eq!(after["lastSyncError"], "UPSTREAM_UNAVAILABLE");
+}
+
+#[tokio::test]
+async fn two_scheduled_outages_leave_the_session_ready_for_tomorrow_without_login() {
+    use picsou::sync::member_sync::resync_scheduled;
+
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    store_session_with_credentials(&app, owner).await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(body_json(json!({ "sessionState": "old-state" })))
+        .respond_with(
+            ResponseTemplate::new(502)
+                .insert_header("X-Picsou-Upstream-Transient", "1")
+                .set_body_json(json!({ "detail": "UPSTREAM_UNAVAILABLE" })),
+        )
+        .up_to_n_times(2)
+        .expect(2)
+        .mount(&sidecar)
+        .await;
+
+    resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    let failed = status(&client).await;
+    assert_eq!(failed["lastSyncError"], "UPSTREAM_UNAVAILABLE");
+    assert_eq!(failed["isActive"], true);
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 2);
+
+    app.clock
+        .advance(std::time::Duration::from_secs(24 * 60 * 60));
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(body_json(json!({ "sessionState": "old-state" })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([checking("5")])))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    // The test user's Picsou access token expires during the simulated day.
+    // Sign in to Picsou to inspect the result after the unattended job has finished.
+    assert_eq!(
+        status(&app.login_admin().await).await["syncStatus"],
+        "SUCCESS"
+    );
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 3);
 }
 
 #[tokio::test]

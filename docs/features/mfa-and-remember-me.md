@@ -1,6 +1,6 @@
 # Feature: 2FA (TOTP) and Remember Me
 
-> Last updated: 2026-11-04 (SSO-born Remember-Me series and local 2FA)
+> Last updated: 2026-12-17
 > Status: ✅ Implemented (2026-04-26)
 >
 > Implementation notes vs. original design:
@@ -8,6 +8,7 @@
 > - `MfaController.regenerate` accepts only TOTP, not recovery codes (rejects `isRecoveryCode=true`) — extra paranoia: don't let one stolen recovery code mint a fresh batch of ten.
 > - `FamilyMemberResponse` was extended with `mfaEnabled: boolean` so the admin Members list can show a "2FA on" badge and gate the Reset 2FA button without an extra round-trip.
 > - Settings UI: `pages/settings/security/` (`SecuritySection`, `MfaEnrollDialog`, `MfaDisableDialog`, `RecoveryCodesDialog`, `RecoveryCodesView`, `SessionsList`) — split out of the design's flat `features/mfa/` proposal because the dialogs are tightly coupled to the settings page layout.
+> - Each opening starts a fresh form. Reopening during the closing animation cannot restore a previous password, enrollment secret or set of recovery codes.
 > - `MfaChallengePage` lives under `<PublicOnly>` (not anonymous-permitted): the user is mid-login (no `access_token`), so `RequireAuth` would loop.
 
 ## Context
@@ -99,7 +100,7 @@ AppUser (id, username, password_hash, role, member_id, ...)
 |---|---|---|---|---|
 | `access_token` | 15 min | API auth (existing) | login, refresh, mfa/verify, persistent-filter | logout; login (severs a pending/foreign session) |
 | `refresh_token` | 7 days | Rotate access token (existing) | login, refresh, mfa/verify, persistent-filter | logout, password change, mfa change; login (sever) |
-| `mfa_challenge` | 5 min | Single-purpose token to call `/api/auth/mfa/verify` | login (when 2FA on) | mfa/verify success, mfa/verify rate-limit lockout |
+| `mfa_challenge` | 5 min | Single-purpose token to call `/api/auth/mfa/verify` | login (when 2FA on) | mfa/verify success, mfa/verify rate-limit lockout, stale/invalid challenge rejection |
 | `persistent_token` | 90 days | Remember Me / trusted-device | login, mfa/verify (if rememberMe), SSO callback (if rememberMe), persistent-filter rotation | logout, password change, mfa change, session revoke; login (foreign "Remember Me") |
 | `reauth_proof` | 5 min | Proof of a fresh re-authentication for credential changes and the export | `POST /api/auth/reauth`, SSO `reauth` callback | logout; expiry |
 
@@ -112,10 +113,10 @@ All cookies share the same attributes: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Se
 A separate JWT type, distinct from `access`/`refresh`:
 
 ```
-{ sub: <username>, uid: <id>, type: "mfa_challenge", remember_me: <bool>, exp: now+5min }
+{ sub: <username>, uid: <id>, tv: <token_version>, type: "mfa_challenge", remember_me: <bool>, exp: now+5min }
 ```
 
-Only `/api/auth/mfa/verify` reads it; no other endpoint accepts it. Implemented via an explicit cookie read in `AuthController.mfaVerify`, not via the `JwtAuthenticationFilter`. The filter chain leaves `mfaVerify` accessible to anonymous requests in `SecurityConfig`.
+Only `/api/auth/mfa/verify` reads it; no other endpoint accepts it. Implemented via an explicit cookie read in `setup_auth::auth::mfa_verify`, not via the auth middleware. `mfa_verify` requires the account to still be active (`is_activated = true`) and `claims.tv == user.token_version`; a password change, reset, or admin-recovery deactivation invalidates any outstanding challenge cookie and clears it with `401`.
 
 ### `persistent_token` format
 
@@ -153,13 +154,17 @@ The cookie value is opaque to the client. The server splits on `:` and looks up 
 
 ### Rate limiting
 
-| Bucket | Scope | Limit | Tool |
+| Policy (`http::rate_limit::policies`) | Scope | Limit | Endpoints |
 |---|---|---|---|
-| `loginBuckets` (existing) | IP | 5 / 15 min | Bucket4j |
-| `mfaVerifyBuckets` (new) | uid | 5 / 15 min | Bucket4j |
-| `mfaEnrollBuckets` (new) | uid | 10 / 1 h | Bucket4j |
+| `LOGIN` (`loginBuckets`) | IP | 5 / 15 min | `POST /api/auth/login` |
+| `MFA_VERIFY` (`mfaVerifyBuckets`) | uid | 5 / 15 min | `POST /api/auth/mfa/verify` |
+| `MFA_VERIFY_IP` (`mfaVerifyIpBuckets`) | IP | 20 / 15 min | `POST /api/auth/mfa/verify` (coarse cap before cookie parsing) |
+| `MFA_ENROLL` (`mfaEnrollBuckets`) | uid | 10 / 1 h | `POST /api/auth/mfa/enroll/init` |
+| `MFA_ENROLL_VERIFY` (`mfaEnrollVerifyBuckets`) | uid | 5 / 15 min | `POST /api/auth/mfa/enroll/verify` |
+| `MFA_MANAGE` (`mfaManageBuckets`) | uid | 5 / 15 min | `POST /api/auth/mfa/disable`, `POST /api/auth/mfa/recovery-codes/regenerate` |
+| `CHANGE_PASSWORD` (`changePasswordBuckets`) | uid | 5 / 15 min | `POST /api/auth/change-password` |
 
-On `mfaVerifyBuckets` exhaustion, the `mfa_challenge` cookie is **cleared** so the user has to re-enter the password (kills any active challenge after lockout). 429 ProblemDetail returned.
+On `MFA_VERIFY` or `MFA_VERIFY_IP` exhaustion, the `mfa_challenge_token` cookie is **cleared** so the user has to re-enter the password (kills any active challenge after lockout). 429 ProblemDetail returned.
 
 ### Step-up reauthentication
 
@@ -183,7 +188,7 @@ The SSO sign-in-method changes (turning password login off or on, unlinking an i
 | Disable 2FA | Revoke all persistent sessions (paranoid wipe — even non-trusted ones, in case the disable was a recovery action). |
 | Regenerate recovery codes | No session impact (only revokes the codes themselves). |
 | Admin force-disables target's 2FA | Same as user-initiated disable: wipe target's persistent sessions. |
-| Logout | Revoke only the current device's persistent session. |
+| Logout | Revoke only the current device's persistent session (verifying the `persistent_token` secret hash before revoking or deriving SSO logout state). |
 | Turn password login off / set a password (`/api/auth/password`) | Bump `tokenVersion`, revoke all persistent sessions, re-issue session-scoped cookies for the current browser. Turning it off also disables 2FA. |
 
 ### Cross-identity session bleed at login
@@ -192,7 +197,7 @@ On a **shared family browser**, login cookies from a *previous* user can outlive
 
 `AuthController.login` closes this at the instant the password is verified:
 
-1. **MFA-required branch** — before issuing the `mfa_challenge`, it calls `AuthCookieWriter.clearSessionCookies` (access + refresh + persistent). The caller has proven a password but is **not** authenticated yet; any session cookies present must not bleed through while the second factor is pending or abandoned. A genuinely **trusted device** is detected first (`PersistentSessionService.isTrustedDeviceFor`, user-scoped) and is exempt — it falls through to a normal session.
+1. **MFA-required branch** — before issuing the `mfa_challenge`, it calls `AuthCookieWriter.clearSessionCookies` (access + refresh + persistent). The caller has proven a password but is **not** authenticated yet; any session cookies present must not bleed through while the second factor is pending or abandoned. A genuinely **trusted device** is detected first (`persistent::is_trusted_device_for`, user-scoped, verifying the secret token's SHA-256 in constant time against `token_hash` or `previous_token_hash` within the rotation grace window — never `series_id` alone) and is exempt — it falls through to a normal session.
 2. **Session-completion without Remember Me** — `SessionIssuer.issue` (shared by password, MFA and SSO sign-ins) drops a leftover `persistent_token` whose `series_id` resolves to a **different** `AppUser` (`PersistentSessionService.ownerUserId`, a series-only lookup that never validates the token hash and never grants access). A cookie belonging to the *same* user (a trusted device logging in without re-ticking Remember Me) is left intact so the device stays trusted.
 
 This is the server-side half of the shared-browser fix; the client-side half — resetting the cache + impersonation target when the new identity is written — lives in [multi-account-family.md](./multi-account-family.md#client-state-isolation-across-the-login-boundary).
@@ -311,44 +316,39 @@ CREATE INDEX idx_persistent_session_series ON persistent_session(series_id);
 
 **Settings → Security section:**
 
-```
-┌─ Sécurité ─────────────────────────────────────┐
-│ Authentification à deux facteurs                │
-│   ○ Désactivée  [ Activer la 2FA ]              │
-│   ● Activée depuis le 26 avril 2026             │
-│      • 8 codes de secours restants              │
-│      [ Régénérer les codes ]                    │
-│      [ Désactiver la 2FA ]                      │
-│                                                  │
-│ Appareils connectés                             │
-│ ┌──────────────────────────────────────────┐   │
-│ │ 💻 Firefox · macOS · 192.168.1.•         │   │
-│ │ 🔒 De confiance · vu il y a 2 min        │   │
-│ │                            [ Révoquer ]   │   │
-│ ├──────────────────────────────────────────┤   │
-│ │ 📱 Safari · iOS · 192.168.1.•            │   │
-│ │ vu il y a 3 jours                         │   │
-│ │                            [ Révoquer ]   │   │
-│ └──────────────────────────────────────────┘   │
-│                                                  │
-│ [ Révoquer toutes les autres sessions ]         │
-└──────────────────────────────────────────────────┘
-```
+- A card « Double authentification »: its state as a badge, the recovery codes left, and one
+  button, « Activer la double authentification » when it is off; « Nouveaux codes de
+  récupération » and « Désactiver la double authentification » when it is on.
+- A card « Appareils connectés »: one row per device kept signed in (browser and system, the
+  start of its IP address, its last use), « Cet appareil » and « Appareil de confiance » as badges,
+  a « Déconnecter » button on every other row, and, once two or more other devices are listed,
+  « Déconnecter les autres appareils » behind a confirmation. The last use is written in the
+  member's date format.
 
-**Login page:**
-- Add a checkbox `☐ Se souvenir de moi sur cet appareil` below password field.
+**Login page:** the sign-in pages (login, 2FA, activation, SSO progress, the connection check)
+share `components/shared/PublicPage.tsx`: the wordmark over one card, hung from the top so a
+message never makes the card jump. Their password and code fields come from
+`components/shared/AuthFields.tsx`, as in Settings.
+- A checkbox « Se souvenir de moi » with what it does under it, below the password.
+- A field left empty says so under itself; a refused sign-in is said in a banner above the button.
 
 **MFA challenge page (`/login/mfa`):**
-- 6-digit code input, auto-advance, paste support.
+- 6-digit code input, auto-advance, paste support. A code too short is said under the field,
+  and so is a wrong one (« Ce code est incorrect. »), cleared as soon as the code changes; an
+  expired session, too many tries or a network failure go in a banner.
 - Link "Utiliser un code de secours" toggles to a single-line input.
 - Checkbox `☐ Faire confiance à cet appareil pendant 30 jours` (only shown if `requires2fa=true && rememberMe=true` from the original login).
-- "Annuler" returns to `/login` (clears `mfa_challenge` cookie via a `POST /api/auth/logout`-equivalent).
+- « Revenir à la connexion » returns to `/login` (clears `mfa_challenge` cookie via a `POST /api/auth/logout`-equivalent).
 
 **Enroll dialog (4 steps, modal):**
 1. Réauth password.
 2. Show QR code + secret in base32 with a copy button + instructions ("Scannez avec Google Authenticator, Aegis, 1Password, …").
 3. 6-digit input to verify enrollment.
-4. Backup codes shown once with [Télécharger .txt] [Imprimer] [Copier]; checkbox "J'ai sauvegardé mes codes" required to close.
+4. Save the recovery codes by copying or downloading them and confirm that they are saved.
+
+Enrollment verification and regeneration both return recovery codes only once. While the
+request is pending, the dialog blocks dismissal and back navigation within the form. An error
+allows retry or cancellation. On success, check the saved-codes box and select Done to close.
 
 All UIs are mobile-responsive (per repo convention).
 
@@ -381,7 +381,7 @@ All UIs are mobile-responsive (per repo convention).
 **Frontend (modified):**
 - `frontend/src/pages/login/LoginPage.tsx` — add Remember Me checkbox; on `requires2fa=true` redirect to `/login/mfa`.
 - `frontend/src/pages/settings/SettingsPage.tsx` — add Security section.
-- `frontend/src/pages/admin/sections/MembersSection.tsx` — "Disable 2FA" action when target has it enabled.
+- `frontend/src/pages/admin/sections/MembersSection.tsx` — « Désactiver la double authentification » in the member's menu when they have it on (never on oneself), confirmed in a dialog named after them.
 - `App.tsx` / router — add `/login/mfa` route (anonymous-accessible).
 - `frontend/src/i18n/locales/{fr,en,de,es}.json` — all MFA strings (every locale kept in sync).
 

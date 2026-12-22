@@ -16,20 +16,20 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use axum::http::StatusCode;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use uuid::Uuid;
 
 use super::bnp::{
-    build_cookie_header, merge_set_cookies, random_hex, unwrap_eval_string, ApiError, StoredCookie,
-    WebviewStartResponse, WebviewStatusResponse,
+    ApiError, StoredCookie, WebviewStartResponse, WebviewStatusResponse, build_cookie_header,
+    merge_set_cookies, random_hex, unwrap_eval_string,
 };
 use super::revolut_parsers::{self, RevolutHarvestPayload};
 use super::{
-    check_navigation_scheme, document_ready_complete, enforce_main_frame_url,
-    is_domain_or_subdomain, poll_webview_slot, read_capped_text, EvalPollError, PENDING_SENTINEL,
+    EvalPollError, PENDING_SENTINEL, check_navigation_scheme, document_ready_complete,
+    enforce_main_frame_url, is_domain_or_subdomain, poll_webview_slot, read_capped_text,
 };
 
 const APP_URL: &str = "https://app.revolut.com/";
@@ -56,8 +56,7 @@ const MAX_CACHE_ENTRIES: usize = 16;
 const MAX_SESSIONS: usize = 64;
 const MAX_PROGRESS: usize = 64;
 const MAX_RESPONSE_BYTES: usize = 8_000_000;
-const REFRESH_USER_AGENT: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const REFRESH_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 #[derive(Debug, Clone)]
 enum ProcessStatus {
@@ -396,6 +395,36 @@ impl RevolutWebviewManager {
         );
     }
 
+    /// A refresh may rotate the session before the next request fails. An
+    /// older worker must never overwrite or clear a newer interactive login.
+    fn apply_session_response(
+        &self,
+        key: &str,
+        revision: &mut Instant,
+        status: u16,
+        jar: &Mutex<Vec<StoredCookie>>,
+    ) -> Result<(), ApiError> {
+        let unavailable = || ApiError::new(StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE");
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let current = sessions
+            .get_mut(key)
+            .filter(|s| s.updated_at == *revision)
+            .ok_or_else(unavailable)?;
+        if matches!(status, 401 | 403) {
+            sessions.remove(key);
+            return Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
+        }
+        if !(200..300).contains(&status) {
+            return Err(unavailable());
+        }
+        if let Some(cookies) = super::renewal::checkpoint(&current.cookies, jar) {
+            current.cookies = cookies;
+            current.updated_at = Instant::now();
+            *revision = current.updated_at;
+        }
+        Ok(())
+    }
+
     /// Serves `POST /revolut/sync` and `POST /revolut/accounts`: returns a fresh in-memory
     /// snapshot captured from the native WebView, or replays stored retail cookies over `reqwest`
     /// if the session is still alive, returning `401 SESSION_EXPIRED` when re-login is needed.
@@ -414,9 +443,9 @@ impl RevolutWebviewManager {
             let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             guard
                 .get(&key)
-                .map(|s| (s.device_id.clone(), s.cookies.clone()))
+                .map(|s| (s.device_id.clone(), s.cookies.clone(), s.updated_at))
         };
-        let Some((device_id, cookies)) = stored else {
+        let Some((device_id, cookies, mut revision)) = stored else {
             return Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
         };
         if cookies.is_empty() || device_id.is_empty() {
@@ -429,30 +458,18 @@ impl RevolutWebviewManager {
         let refresh = self
             .http_api_call(&jar, &device_id, "PUT", TOKEN_REFRESH_PATH, &[])
             .await;
-        if refresh.status == 401 || refresh.status == 403 {
-            self.sessions
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&key);
-            return Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
-        }
+        self.apply_session_response(&key, &mut revision, refresh.status, &jar)?;
 
         let info = self
             .http_api_call(&jar, &device_id, "GET", TOKEN_INFO_PATH, &[])
             .await;
-        if info.status != 200 {
-            if info.status == 401 || info.status == 403 {
-                self.sessions
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&key);
-                return Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
-            }
+        if (200..300).contains(&info.status) && info.status != 200 {
             return Err(ApiError::new(
                 StatusCode::BAD_GATEWAY,
                 "UPSTREAM_UNAVAILABLE",
             ));
         }
+        self.apply_session_response(&key, &mut revision, info.status, &jar)?;
 
         self.set_progress(&key, "HARVESTING", Some(0));
         let now_ms = Utc::now().timestamp_millis();
@@ -479,23 +496,27 @@ impl RevolutWebviewManager {
             Ok(payload) => payload,
             Err(err) => {
                 if err.status == StatusCode::UNAUTHORIZED {
-                    self.sessions
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .remove(&key);
+                    self.apply_session_response(&key, &mut revision, 401, &jar)?;
                 }
                 return Err(err);
             }
         };
 
-        let updated_cookies: Vec<StoredCookie> = jar
+        // A complete read can also introduce new first-party cookies.
+        // Recheck ownership before replacing the entire in-memory jar.
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let current = sessions
+            .get_mut(&key)
+            .filter(|s| s.updated_at == revision)
+            .ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE"))?;
+        current.cookies = jar
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
             .filter(|c| cookie_in_scope(c))
             .cloned()
             .collect();
-        self.store_session(key, device_id, updated_cookies);
+        current.updated_at = Instant::now();
         Ok(payload)
     }
 
@@ -831,7 +852,7 @@ impl RevolutWebviewManager {
                 return FetchResponse {
                     status: 0,
                     data: None,
-                }
+                };
             }
         };
         if !params.is_empty() {
@@ -869,7 +890,7 @@ impl RevolutWebviewManager {
             .iter()
             .filter_map(|v| v.to_str().ok().map(str::to_owned))
             .collect();
-        if !set_cookies.is_empty() {
+        if resp.status().is_success() && !set_cookies.is_empty() {
             let mut guard = jar.lock().unwrap_or_else(|e| e.into_inner());
             merge_set_cookies(&mut guard, &set_cookies, API_HOST);
         }
@@ -1424,6 +1445,50 @@ mod tests {
         let second = mgr.sync_member("7").await.unwrap_err();
         assert_eq!(second.status, StatusCode::UNAUTHORIZED);
         assert_eq!(second.detail, "SESSION_EXPIRED");
+    }
+
+    #[test]
+    fn refresh_survives_an_outage_but_cannot_replace_a_new_login() {
+        let mgr = RevolutWebviewManager::new();
+        let cookies = |value: &str| {
+            serde_json::from_value::<Vec<StoredCookie>>(serde_json::json!([
+                {"name":"id","domain":"app.revolut.com","value":value}
+            ]))
+            .unwrap()
+        };
+        mgr.store_session("42".into(), "dev".into(), cookies("old"));
+        let mut revision = mgr.sessions.lock().unwrap()["42"].updated_at;
+        let jar = Mutex::new(cookies("renewed"));
+        mgr.apply_session_response("42", &mut revision, 204, &jar)
+            .unwrap();
+        for status in [0, 429, 503] {
+            let error = mgr
+                .apply_session_response("42", &mut revision, status, &Mutex::new(cookies("other")))
+                .unwrap_err();
+            assert_eq!(error.detail, "UPSTREAM_UNAVAILABLE");
+            assert_eq!(
+                mgr.sessions.lock().unwrap()["42"].cookies[0].value,
+                "renewed"
+            );
+        }
+        mgr.clear_member("42");
+        assert!(
+            mgr.apply_session_response("42", &mut revision, 200, &jar)
+                .is_err()
+        );
+        assert!(mgr.sessions.lock().unwrap().is_empty());
+        mgr.store_session("42".into(), "new".into(), cookies("login"));
+        revision = Instant::now() - Duration::from_secs(5);
+        assert!(
+            mgr.apply_session_response("42", &mut revision, 401, &jar)
+                .is_err()
+        );
+        revision = mgr.sessions.lock().unwrap()["42"].updated_at;
+        let err = mgr
+            .apply_session_response("42", &mut revision, 401, &jar)
+            .unwrap_err();
+        assert_eq!(err.detail, "SESSION_EXPIRED");
+        assert!(mgr.sessions.lock().unwrap().is_empty());
     }
 
     #[test]

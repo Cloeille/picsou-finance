@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use chrono::{Local, NaiveDate, TimeDelta};
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use http::{Method, StatusCode};
 use regex::Regex;
 use rust_decimal::Decimal;
@@ -30,6 +30,7 @@ use self::accounts_parser::{
 use self::cookies::SessionCookieJar;
 use self::html::html_unescape;
 use self::virtual_pad::{encode_password, extract_challenge, parse_virtual_pad};
+use crate::clock::{Clock, SystemClock};
 use crate::native_sidecars::common;
 use crate::native_sidecars::{
     NativeCallResult, NativeError, NativeResponse, method_not_allowed, not_found,
@@ -97,6 +98,11 @@ static CURRENCY_CODE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z]{
 static SAFE_PATH_SEGMENT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{1,128}$").unwrap());
 
+/// The application's calendar day at `now`: Bourso's movement window is a civil-date range.
+fn civil_today(now: DateTime<Utc>, zone: chrono_tz::Tz) -> NaiveDate {
+    now.with_timezone(&zone).date_naive()
+}
+
 /// Configuration for `NativeBourso`, allowing tests to point at `wiremock` and tighten timeouts.
 #[derive(Debug, Clone)]
 pub struct BoursoConfig {
@@ -109,6 +115,9 @@ pub struct BoursoConfig {
     pub pending_ttl: Duration,
     pub max_pending: usize,
     pub today_override: Option<NaiveDate>,
+    /// The application's civil time zone (APP_TIMEZONE): "today" for the movement window is the
+    /// app's day, not the container's (often UTC while the app runs on Europe/Paris).
+    pub zone: chrono_tz::Tz,
 }
 
 impl Default for BoursoConfig {
@@ -123,6 +132,7 @@ impl Default for BoursoConfig {
             pending_ttl: Duration::from_secs(PENDING_TTL_SECONDS),
             max_pending: MAX_PENDING,
             today_override: None,
+            zone: chrono_tz::UTC,
         }
     }
 }
@@ -1019,6 +1029,16 @@ impl NativeBourso {
 
     async fn home(&self, session: &SessionClient) -> Result<String, NativeError> {
         let resp = session.get("/", true).await?;
+        // An outage page also lacks the signed-in marker. Treating it as a
+        // logout would discard a usable session or resubmit saved credentials.
+        let status = resp.status();
+        if matches!(
+            status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+        ) || status.is_server_error()
+        {
+            return Err(NativeError::unavailable(status, resp.headers()));
+        }
         read_text(resp).await
     }
 
@@ -1301,10 +1321,7 @@ impl NativeBourso {
                 status.as_u16()
             );
             if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-                return Err(NativeError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "UPSTREAM_UNAVAILABLE",
-                ));
+                return Err(NativeError::unavailable(status, response.headers()));
             }
             return Err(NativeError::new(
                 StatusCode::BAD_GATEWAY,
@@ -1356,10 +1373,7 @@ impl NativeBourso {
         if status != StatusCode::OK {
             tracing::warn!("BoursoBank {kind} page failed (HTTP {})", status.as_u16());
             if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-                return Err(NativeError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "UPSTREAM_UNAVAILABLE",
-                ));
+                return Err(NativeError::unavailable(status, response.headers()));
             }
         }
         let text = read_text(response).await?;
@@ -1474,7 +1488,7 @@ impl NativeBourso {
     ) -> Result<(Vec<MovementTransaction>, bool), String> {
         let today = today
             .or(self.config.today_override)
-            .unwrap_or_else(|| Local::now().date_naive());
+            .unwrap_or_else(|| civil_today(SystemClock.now(), self.config.zone));
         let from_date = today - TimeDelta::days(90);
 
         let account_url =
@@ -1755,5 +1769,26 @@ fn http_err(err: reqwest::Error) -> NativeError {
         err.is_timeout(),
         err.is_connect()
     );
-    NativeError::new(StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE")
+    NativeError::request_failed(&err)
+}
+
+#[cfg(test)]
+mod civil_day_tests {
+    use chrono::TimeZone;
+
+    use super::*;
+
+    #[test]
+    fn the_movement_window_ends_on_the_app_day_not_the_container_day() {
+        // 00:30 in Paris on 1 March is still 28 February in UTC.
+        let now = Utc.with_ymd_and_hms(2026, 2, 28, 23, 30, 0).unwrap();
+        assert_eq!(
+            civil_today(now, chrono_tz::Europe::Paris),
+            NaiveDate::from_ymd_opt(2026, 3, 1).unwrap()
+        );
+        assert_eq!(
+            civil_today(now, chrono_tz::UTC),
+            NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()
+        );
+    }
 }

@@ -1,7 +1,7 @@
 //! AccountRepository: account rows, always without the soft-deleted ones unless a query says
 //! otherwise. Member scoping is the caller's argument; co-owned reads go through access.rs.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use rust_decimal::Decimal;
 
 use super::model::{ACCOUNT_COLUMNS, ACCOUNT_RETURNING, Account, AccountType, CardNature};
@@ -123,18 +123,59 @@ pub async fn find_all_by_member_and_provider<'e>(
     .await
 }
 
-/// The provider's accounts of the member, row-locked until the transaction ends.
-pub async fn find_all_by_member_and_provider_for_update<'e>(
+/// The member's accounts whose external id starts with `prefix`, whatever their provider: the
+/// member can edit that label, not the external id.
+pub async fn find_all_by_member_and_external_id_prefix<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
-    provider: &str,
+    prefix: &str,
+) -> sqlx::Result<Vec<Account>> {
+    crate::db::query_as(&format!(
+        "{} ORDER BY a.id",
+        select("a.member_id = $1 AND substr(a.external_account_id, 1, length($2)) = $2")
+    ))
+    .bind(member_id)
+    .bind(prefix)
+    .fetch_all(db)
+    .await
+}
+
+/// `find_all_by_member_and_external_id_prefix`, row-locked until the transaction ends.
+pub async fn find_all_by_member_and_external_id_prefix_for_update<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+    prefix: &str,
 ) -> sqlx::Result<Vec<Account>> {
     crate::db::query_as(&format!(
         "{} ORDER BY a.id FOR UPDATE",
-        select("a.member_id = $1 AND a.provider = $2")
+        select("a.member_id = $1 AND substr(a.external_account_id, 1, length($2)) = $2")
     ))
     .bind(member_id)
-    .bind(provider)
+    .bind(prefix)
+    .fetch_all(db)
+    .await
+}
+
+/// Lock only rows that still need cleanup. SQLite stores balances as decimal text, so
+/// compare numerically even when an empty balance is written as `0.00`.
+pub(crate) async fn lock_nonempty_synced_accounts<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+    prefix: &str,
+    account_type: AccountType,
+) -> sqlx::Result<Vec<Account>> {
+    crate::db::query_as(&format!(
+        "{} ORDER BY a.id FOR UPDATE",
+        select(
+            "a.member_id = $1 AND substr(a.external_account_id, 1, length($2)) = $2 \
+             AND a.type = $3::account_type AND a.is_manual = false \
+             AND (CAST(a.current_balance AS NUMERIC) <> 0 OR CAST(a.cash_balance AS NUMERIC) <> 0 \
+             OR EXISTS (SELECT 1 FROM account_holding h WHERE h.account_id = a.id))"
+        )
+    ))
+    .bind(member_id)
+    .bind(prefix)
+    .bind(account_type)
     .fetch_all(db)
     .await
 }
@@ -275,6 +316,96 @@ pub async fn find_revolut_wallets<'e>(
     .bind(member_id)
     .fetch_all(db)
     .await
+}
+
+/// Minimal projection of a soft-deleted account row (`deleted_at` is stored as a naive local
+/// timestamp in PostgreSQL, so decoding it as `NaiveDateTime` works identically on both engines).
+#[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]
+pub struct DeletedAccountRow {
+    pub id: i64,
+    pub name: String,
+    #[sqlx(rename = "type")]
+    pub account_type: AccountType,
+    pub provider: Option<String>,
+    pub institution_name: Option<String>,
+    pub currency: String,
+    pub current_balance: Decimal,
+    pub external_account_id: Option<String>,
+    pub iban: Option<String>,
+    pub is_manual: bool,
+    pub deleted_at: NaiveDateTime,
+}
+
+const DELETED_ACCOUNT_COLUMNS: &str = "a.id, a.name, a.type::text AS type, a.provider, \
+    a.institution_name, a.currency, a.current_balance, a.external_account_id, a.iban, a.is_manual, \
+    a.deleted_at";
+
+/// The member's own soft-deleted accounts, most recently deleted first.
+pub async fn find_soft_deleted_by_member<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+) -> sqlx::Result<Vec<DeletedAccountRow>> {
+    crate::db::query_as(&format!(
+        "SELECT {DELETED_ACCOUNT_COLUMNS} FROM account a \
+         WHERE a.member_id = $1 AND a.deleted_at IS NOT NULL \
+         ORDER BY a.deleted_at DESC, a.id DESC"
+    ))
+    .bind(member_id)
+    .fetch_all(db)
+    .await
+}
+
+/// One soft-deleted account owned by the member, or `None` if unknown, live, or owned by another.
+pub async fn find_soft_deleted_by_id_and_member<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    member_id: i64,
+) -> sqlx::Result<Option<DeletedAccountRow>> {
+    crate::db::query_as(&format!(
+        "SELECT {DELETED_ACCOUNT_COLUMNS} FROM account a \
+         WHERE a.id = $1 AND a.member_id = $2 AND a.deleted_at IS NOT NULL"
+    ))
+    .bind(id)
+    .bind(member_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// Whether another live account of the member already carries this `external_account_id`.
+pub async fn exists_live_by_external_id_other_than<'e>(
+    db: impl DbExec<'e>,
+    external_account_id: &str,
+    member_id: i64,
+    id: i64,
+) -> sqlx::Result<bool> {
+    crate::db::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM account WHERE deleted_at IS NULL AND external_account_id = $1 \
+         AND member_id = $2 AND id <> $3)",
+    )
+    .bind(external_account_id)
+    .bind(member_id)
+    .bind(id)
+    .fetch_one(db)
+    .await
+}
+
+/// Undeletes one owned soft-deleted account by id, stamping `updated_at`.
+pub async fn restore_soft_deleted_by_id<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    member_id: i64,
+    now: DateTime<Utc>,
+) -> sqlx::Result<u64> {
+    Ok(crate::db::query(
+        "UPDATE account SET deleted_at = NULL, updated_at = $3 \
+         WHERE id = $1 AND member_id = $2 AND deleted_at IS NOT NULL",
+    )
+    .bind(id)
+    .bind(member_id)
+    .bind(now)
+    .execute(db)
+    .await?
+    .rows_affected())
 }
 
 /// Undeletes every soft-deleted account of the provider for the member (Trade Republic, Revolut).

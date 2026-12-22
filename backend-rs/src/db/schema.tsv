@@ -46,6 +46,7 @@ column	account	type	account_type
 column	account	updated_at	timestamptz
 column	account_display_pref	account_id	int8
 column	account_display_pref	created_at	timestamptz
+column	account_display_pref	dashboard_pinned	bool
 column	account_display_pref	id	int8
 column	account_display_pref	list_collapsed	bool
 column	account_display_pref	list_position	int4
@@ -153,6 +154,37 @@ column	category	parent_id	int8
 column	category	slug	varchar
 column	category	sort_order	int4
 column	category	updated_at	timestamptz
+column	crowdfunding_instalment	amount_eur	numeric
+column	crowdfunding_instalment	bonus_eur	numeric
+column	crowdfunding_instalment	capital_eur	numeric
+column	crowdfunding_instalment	capital_owed_before_eur	numeric
+column	crowdfunding_instalment	due_on	date
+column	crowdfunding_instalment	extended	bool
+column	crowdfunding_instalment	id	int8
+column	crowdfunding_instalment	interest_eur	numeric
+column	crowdfunding_instalment	loan_id	int8
+column	crowdfunding_instalment	number	int4
+column	crowdfunding_instalment	paid	bool
+column	crowdfunding_instalment	paid_on	date
+column	crowdfunding_instalment	penalty_eur	numeric
+column	crowdfunding_instalment	status	varchar
+column	crowdfunding_loan	account_id	int8
+column	crowdfunding_loan	capital_repaid_eur	numeric
+column	crowdfunding_loan	collected_on	date
+column	crowdfunding_loan	created_at	timestamptz
+column	crowdfunding_loan	id	int8
+column	crowdfunding_loan	invested_eur	numeric
+column	crowdfunding_loan	last_synced_at	timestamptz
+column	crowdfunding_loan	late	bool
+column	crowdfunding_loan	maturity_on	date
+column	crowdfunding_loan	name	varchar
+column	crowdfunding_loan	product	varchar
+column	crowdfunding_loan	project_key	varchar
+column	crowdfunding_loan	provider	varchar
+column	crowdfunding_loan	rate_percent	numeric
+column	crowdfunding_loan	repaid	bool
+column	crowdfunding_loan	status	varchar
+column	crowdfunding_loan	updated_at	timestamptz
 column	crypto_asset	coingecko_id	varchar
 column	crypto_asset	name	varchar
 column	crypto_asset	resolved_at	timestamptz
@@ -273,7 +305,11 @@ column	holding_classification	sector_key	varchar
 column	holding_classification	ticker	varchar
 column	holding_classification	updated_at	timestamptz
 column	holding_classification	wealth_tier	varchar
+column	ibkr_cash_history	account_id	int8
+column	ibkr_cash_history	cash_eur	numeric
+column	ibkr_cash_history	date	date
 column	ibkr_connection	created_at	timestamptz
+column	ibkr_connection	credentials_generation	int4
 column	ibkr_connection	id	int8
 column	ibkr_connection	last_synced_at	timestamptz
 column	ibkr_connection	member_id	int8
@@ -281,6 +317,11 @@ column	ibkr_connection	query_id	varchar
 column	ibkr_connection	status	varchar
 column	ibkr_connection	token	varchar
 column	ibkr_connection	updated_at	timestamptz
+column	ibkr_trade_history	account_id	int8
+column	ibkr_trade_history	cash_asked_through	date
+column	ibkr_trade_history	cash_drawn	bool
+column	ibkr_trade_history	cash_from_opening	bool
+column	ibkr_trade_history	fetched_through	date
 column	instrument_logo	attempted_at	timestamptz
 column	instrument_logo	content_type	varchar
 column	instrument_logo	content_type_dark	varchar
@@ -294,6 +335,7 @@ column	lbp_session	created_at	timestamptz
 column	lbp_session	encrypted_identifier	text
 column	lbp_session	id	int8
 column	lbp_session	is_active	bool
+column	lbp_session	last_successful_sync_at	timestamptz
 column	lbp_session	last_sync_completed_at	timestamptz
 column	lbp_session	last_sync_error	varchar
 column	lbp_session	last_sync_started_at	timestamptz
@@ -447,6 +489,12 @@ column	persistent_session	token_hash	text
 column	persistent_session	trusted_for_2fa	bool
 column	persistent_session	user_agent	varchar
 column	persistent_session	user_id	int8
+column	price_alias	created_at	timestamptz
+column	price_alias	id	int8
+column	price_alias	member_id	int8
+column	price_alias	target	varchar
+column	price_alias	ticker	varchar
+column	price_alias	updated_at	timestamptz
 column	price_snapshot	created_at	timestamptz
 column	price_snapshot	date	date
 column	price_snapshot	id	int8
@@ -632,6 +680,7 @@ column	sidecar_session	created_at	timestamptz
 column	sidecar_session	encrypted_credentials	text
 column	sidecar_session	id	int8
 column	sidecar_session	is_active	bool
+column	sidecar_session	last_successful_sync_at	timestamptz
 column	sidecar_session	last_sync_completed_at	timestamptz
 column	sidecar_session	last_sync_error	varchar
 column	sidecar_session	last_sync_life_ambiguous	int4
@@ -741,12 +790,22 @@ column	wise_connection	last_synced_at	timestamptz
 column	wise_connection	member_id	int8
 column	wise_connection	status	varchar
 column	wise_connection	updated_at	timestamptz
+column	yomoni_connect_attempt	member_id	int8
+column	yomoni_connect_attempt	nonce	text
+column	yomoni_connection	created_at	timestamptz
+column	yomoni_connection	last_synced_at	timestamptz
+column	yomoni_connection	member_id	int8
+column	yomoni_connection	refresh_token	text
+column	yomoni_connection	revision	text
+column	yomoni_connection	status	varchar
+column	yomoni_connection	updated_at	timestamptz
 enum	account_type	ASSURANCE_VIE
 enum	account_type	BROKERAGE
 enum	account_type	CEL
 enum	account_type	CHECKING
 enum	account_type	COMPTE_TITRES
 enum	account_type	CREDIT_CARD
+enum	account_type	CROWDFUNDING
 enum	account_type	CRYPTO
 enum	account_type	EMPLOYEE_SAVINGS
 enum	account_type	LDDS

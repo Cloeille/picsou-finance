@@ -5,12 +5,12 @@ import { useVerifyMfa } from '@/features/mfa/hooks'
 import { useAppStore } from '@/stores/app-store'
 import { safeRedirect, isOAuthAuthorizeRedirect } from '@/lib/utils'
 import { formatApiError, getErrorStatus } from '@/lib/errors'
-import { Button } from '@/components/ui/button'
-import { AlertBanner } from '@/components/shared/AlertBanner'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { CircleNotch } from '@phosphor-icons/react'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
+import { Link } from '@astryxdesign/core/Link'
+import { CodeField, FieldToggle } from '@/components/shared/AuthFields'
+import { PublicCard, PublicPage } from '@/components/shared/PublicPage'
 
 /**
  * Second step of the MFA login flow. Reached only after `/auth/login`
@@ -34,10 +34,18 @@ export function MfaChallengePage() {
   // before submitting the second factor.
   const [trustDevice, setTrustDevice] = useState(rememberMeFromUrl)
   const [error, setError] = useState<string | null>(null)
+  // A refused code is the field's own problem, said under it; the rest goes in a banner.
+  const [codeError, setCodeError] = useState<string | null>(null)
+  // Set by a press of Verify: a missing or short code then says so under the field, not before.
+  const [submitted, setSubmitted] = useState(false)
+  const codeIncomplete = isRecoveryCode ? code.trim() === '' : code.length !== 6
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setSubmitted(true)
     setError(null)
+    setCodeError(null)
+    if (codeIncomplete || verify.isPending) return
     try {
       await verify.mutateAsync({ code, isRecoveryCode, trustDevice })
       // A /oauth2/ target (native app login) is server-handled — full-navigate to resume the
@@ -57,97 +65,70 @@ export function MfaChallengePage() {
       } else if (status === 429) {
         setError(t('auth.mfaTooManyAttempts'))
       } else if (status === 400) {
-        setError(t('auth.mfaInvalidCode'))
+        setCodeError(t('auth.mfaInvalidCode'))
       } else {
         setError(formatApiError(err, t, 'auth.mfaGenericError'))
       }
     }
   }
 
-  const codeInputId = 'mfa-code'
-  const codePattern = isRecoveryCode ? undefined : '\\d{6}'
-  const codeMaxLength = isRecoveryCode ? 16 : 6
-  const codeInputMode = isRecoveryCode ? 'text' : 'numeric'
-
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-background px-4 py-10">
-      <div className="mx-auto flex w-full max-w-md flex-col gap-4">
-        <Card className="rounded-xl border border-border/60 py-7 ring-0 sm:py-8">
-          <CardHeader className="items-center gap-1.5 px-6 text-center sm:px-8">
-            <CardTitle className="text-2xl font-semibold tracking-tight sm:text-3xl">
-              {t('auth.mfaTitle')}
-            </CardTitle>
-            <CardDescription className="text-sm leading-relaxed">
-              {isRecoveryCode ? t('auth.mfaRecoveryLabel') : t('auth.mfaDesc')}
-            </CardDescription>
-          </CardHeader>
+    <PublicPage>
+      <PublicCard
+        title={t('auth.mfaTitle')}
+        subtitle={isRecoveryCode ? t('auth.mfaRecoveryDesc') : t('auth.mfaDesc')}
+      >
+        <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-5">
+          <div className="flex flex-col gap-2">
+            {/* Keyed: the field changes kind, so it starts empty rather than with the other's text. */}
+            <CodeField
+              key={String(isRecoveryCode)}
+              value={code}
+              onChange={(value) => {
+                setCode(value)
+                setCodeError(null)
+              }}
+              recovery={isRecoveryCode}
+              autoFocus
+              error={
+                submitted && codeIncomplete
+                  ? isRecoveryCode ? t('auth.mfaRecoveryMissing') : t('auth.mfaCodeMissing')
+                  : codeError ?? undefined
+              }
+            />
+            <FieldToggle
+              label={isRecoveryCode ? t('auth.mfaUseTotp') : t('auth.mfaUseRecovery')}
+              onClick={() => {
+                setIsRecoveryCode(v => !v)
+                setCode('')
+                setSubmitted(false)
+                setCodeError(null)
+                setError(null)
+              }}
+            />
+          </div>
+          <CheckboxInput
+            label={t('auth.mfaTrustDevice')}
+            description={t('auth.mfaTrustDeviceDesc')}
+            value={trustDevice}
+            onChange={setTrustDevice}
+          />
 
-          <CardContent className="px-6 sm:px-8">
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor={codeInputId} className="text-sm font-semibold">
-                  {isRecoveryCode ? t('auth.mfaRecoveryLabel') : t('auth.mfaCodeLabel')}
-                </Label>
-                <Input
-                  id={codeInputId}
-                  type="text"
-                  inputMode={codeInputMode}
-                  pattern={codePattern}
-                  maxLength={codeMaxLength}
-                  value={code}
-                  onChange={e => setCode(e.target.value)}
-                  autoComplete="one-time-code"
-                  autoFocus
-                  required
-                  placeholder={isRecoveryCode ? '12345678' : '123456'}
-                  className="h-10 rounded-lg px-3.5 text-center font-mono text-base"
-                />
-              </div>
+          {error && <Banner role="alert" status="error" title={error} />}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setIsRecoveryCode(v => !v)
-                  setCode('')
-                  setError(null)
-                }}
-                className="text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-              >
-                {isRecoveryCode ? t('auth.mfaUseTotp') : t('auth.mfaUseRecovery')}
-              </button>
-
-              <div className="flex items-start gap-2.5 pt-0.5">
-                <input
-                  id="trustDevice"
-                  type="checkbox"
-                  checked={trustDevice}
-                  onChange={e => setTrustDevice(e.target.checked)}
-                  className="mt-0.5 size-4 shrink-0 rounded accent-primary"
-                />
-                <div className="flex flex-col gap-0.5">
-                  <Label htmlFor="trustDevice" className="cursor-pointer text-sm font-medium leading-snug">
-                    {t('auth.mfaTrustDevice')}
-                  </Label>
-                  <p className="text-sm text-muted-foreground">{t('auth.mfaTrustDeviceDesc')}</p>
-                </div>
-              </div>
-
-              {error && (
-                <AlertBanner variant="prominent" role="alert">{error}</AlertBanner>
-              )}
-
-              <Button
-                type="submit"
-                disabled={verify.isPending || code.length === 0}
-                className="mt-1 h-10 w-full rounded-lg text-sm font-medium"
-              >
-                {verify.isPending && <CircleNotch className="size-4 animate-spin" />}
-                {verify.isPending ? t('auth.mfaVerifying') : t('auth.mfaVerifyButton')}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+          <Button
+            type="submit"
+            label={t('auth.mfaVerifyButton')}
+            variant="primary"
+            isLoading={verify.isPending}
+            className="w-full"
+          />
+        </form>
+        {/* Always the sign-in page, never where the member came from: the challenge is spent there. */}
+        <span className="self-center">
+          <Link href="/login" isStandalone type="supporting">{t('auth.mfaBackToLogin')}</Link>
+        </span>
+      </PublicCard>
+    </PublicPage>
   )
 }

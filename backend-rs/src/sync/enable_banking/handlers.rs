@@ -123,7 +123,7 @@ pub async fn complete(
         &state,
         req.code.as_deref().unwrap_or_default(),
         req.state.as_deref(),
-        auth.member_id,
+        &auth,
     )
     .await?;
     Ok(axum::Json(accounts).into_response())

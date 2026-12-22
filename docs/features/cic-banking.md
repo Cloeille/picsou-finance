@@ -1,6 +1,6 @@
-# Feature: CIC online-banking sync (livrets)
+# Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-11-01
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -129,6 +129,50 @@ balance.
   completion lost without an answer (network error, 502/504) keeps the waiting card and polls the
   session status for up to 150 s instead of reporting a failure.
 
+## Crédit Mutuel
+
+Crédit Mutuel's customer site (`www.creditmutuel.fr`) is the same platform as CIC's on another
+host: same login form, same second factor, same accounts page. The connector serves both, and the
+login says which site it is for.
+
+- **Login**: `POST /api/cic/auth/initiate` takes an optional `bank`, `CIC` (the default) or
+  `CREDIT_MUTUEL`, by its exact name; another value is refused (422) before the login budget and
+  the sidecar. `CicPanel` adds the choice to the login form (`sync.cic.bank`).
+- **Stored with the credentials**: the encrypted credentials are `{login, password}` for CIC, as
+  before, and `{login, password, bank: "CREDIT_MUTUEL"}` for Crédit Mutuel. No schema change. A
+  reconnection and the unattended re-login of a sync read the site there, so stored credentials
+  only ever go back to the site they were typed for; credentials naming another site are
+  unreadable: nothing is sent, and a sync of that session fails with `SESSION_EXPIRED`. A session
+  without stored credentials reads as CIC. A login at one site does not replay the session stored
+  for the other.
+- **Sidecar**: every body the backend sends for a Crédit Mutuel login carries
+  `bank: "CREDIT_MUTUEL"` (`/initiate`, `/complete`, `/accounts/listing`). A CIC body carries no
+  `bank`, so it is what it was. The in-process connector (`native_sidecars/cic.rs`) keeps one
+  client per site, each with its own pending second factors: a confirmation started at one site
+  cannot be completed at the other. `CREDIT_MUTUEL_BASE_URL` overrides the host, for tests.
+- **Both connectors**: the in-process connector and the Python `cic-auth` container take the same
+  `bank` on every body and keep one set of pending second factors per site. `CREDIT_MUTUEL_BASE_URL`
+  overrides the Crédit Mutuel host in either, for tests.
+- **Accounts**: a `LIVRET BLEU`, the name Crédit Mutuel gives its Livret A, is typed `LIVRET_A`.
+  `account.provider` is `Crédit Mutuel`, which also names the connection
+  (`connectionLabel`); the external id keeps the connector's `cic_` prefix. A sync only closes unlisted accounts of its own site: accounts imported from the
+  other site by an earlier connection are left as they were. The provider is the only record
+  of an account's site, so editing a synced `cic_` account keeps it, unless the edit converts the
+  account to an SCPI or a peer loan. The form shows the bank read-only when the server sends
+  `providerLocked`. A loan's separate lender field remains editable.
+  An unlisted account relabelled before that rule is closed once
+  its provider is set back to the site's name; one labelled with the other site's name cannot be set
+  back, and is deleted by hand. A manual account is never closed, but only while the site no
+  longer lists it: one the site still lists is synced again and stops being manual.
+- **Going back to an older version**: a version that predates this ignores the stored `bank` and
+  would replay Crédit Mutuel credentials at `www.cic.fr` on its next unattended re-login. A member
+  connected to Crédit Mutuel disconnects before the downgrade.
+- **One connection per member**: a member is connected to CIC or to Crédit Mutuel, not both, as a
+  Banque Populaire member is connected to one regional bank.
+- **Not covered**: the federations whose customer space lives under a sub-path of
+  `www.creditmutuel.fr` instead of `/fr/banque/`, and Crédit Mutuel Arkéa (Bretagne, Sud-Ouest),
+  which runs another platform.
+
 ## Connection lifecycle
 
 Deleting the member's last `cic_` account removes the stored session and encrypted credentials.
@@ -148,6 +192,45 @@ since it started. A newer login's credentials survive an older rejection. The me
 new credentials after rejection. `SESSION_EXPIRED` also makes the session inactive but keeps the
 credentials for reconnect. Other sync failures leave the session active for retry.
 
+**Refused logins** (shared with Crédit Mutuel Épargne Salariale, in `euro_info.rs` and the
+Python `euro_information` client alike). Every error banner of the refused page (`blocmsg err` or
+`blocmsg alerte`) is read, a notice above the refusal included, except a banner the login page
+already showed: a standing notice is not why this login was refused, and a "bloqué" in it must
+not make the backend forget a password. A banner that names a wrong password or a locked access
+itself (`accès est bloqué`…) counts even when the login page showed it: a remembered device can
+make the login page carry the lock. A wrong login or password, or a locked access (`bloqué`,
+`pas autorisé à accéder à ce service`), is `INVALID_CREDENTIALS`, worded "rejected the …
+password, or locked the access": the stored password is forgotten, never replayed against an
+access the site locks. Any other banner is `ACTION_REQUIRED`: the member logs in once on the
+bank's website to see why.
+
+When the login form comes back without a banner of its own, the visible text the refused page
+shows that the login page did not is read the same way, with a locked access matched only as the
+access itself (`accès est bloqué`, `accès bloqué`…), since a help panel can say "carte bloquée".
+Text naming a wrong password or a locked access counts even if the login page carried it hidden.
+Crédit Mutuel Épargne Salariale answers a wrong code this way, with "Votre code d'accès est
+inconnu ou votre mot de passe est faux." in no banner at all: `INVALID_CREDENTIALS`. No such
+text, or text the connector does not know, is `ACTION_REQUIRED`. These cases used to read as
+`UPSTREAM_FORMAT_CHANGED` and sent "broken connector" reports (#1170) for what was the bank
+refusing; like that code, `ACTION_REQUIRED` leaves the session active. A redirect back to the
+login form without a banner of its own stays `INVALID_CREDENTIALS`, the way the site answers a
+wrong password once the form is accepted. Only a page with no banner that is neither the login
+form nor the customer space is `UPSTREAM_FORMAT_CHANGED`.
+
+The banners reach the log, truncated to 200 characters, and the new text of a refused page
+without one, truncated to 300. The login and password the member typed (spaced the way page text
+is), e-mail addresses and digits (a customer number) are masked; another name is not. A message
+holding a typed value shorter than four characters is withheld whole, since masking each place
+it occurs would show it. Visible text leaves out script and style bodies and comments, an
+unclosed one included, reads a `>` inside a quoted attribute value as part of the tag, and an
+apostrophe outside one (`alt=l'aide`) as a plain character. The Rust client decodes fewer named
+HTML entities than the Python one, so a typed value with an unusual accented letter echoed as an
+entity is masked by the sidecars only.
+
+Every `UPSTREAM_FORMAT_CHANGED` of the in-process connector logs its reason ("Euro-Information
+site format changed: …"), as the Python sidecars already did: the messages name a step, a status
+or a row label, never the customer's data. Before, the desktop log only said the sync failed.
+
 Pending second factors hold plaintext credentials in memory for ten minutes. A task runs every
 minute to remove expired entries even without another login. Completing an expired attempt also
 removes its credentials immediately. Unexpired attempts remain available for SMS correction.
@@ -162,13 +245,16 @@ Transient upstream failures report `FAILED` without requiring another login.
 
 Terminal phone-confirmation polling failures withdraw the confirmation request. HTTP 429 and 5xx
 report `UPSTREAM_UNAVAILABLE`. Redirects and authentication errors report `AUTH_ATTEMPT_EXPIRED`.
-Unexpected responses or states report `UPSTREAM_FORMAT_CHANGED`.
+Unexpected responses or states report `UPSTREAM_FORMAT_CHANGED`; an unknown state is named in
+the log (`state=...`).
 
 **Daily sync limit**: CIC asks its customers to confirm on the phone again every 24 hours, with
 no remembered device. The daily 08:00 re-login therefore only gets through within a day of the
 last confirmation; otherwise it withdraws the request at once (no notification left on the phone)
 and the session turns inactive until the customer reconnects. Savings balances move rarely, so
-reconnecting now and then is enough.
+reconnecting now and then is enough. Crédit Mutuel, observed on one account: a re-login 8 minutes
+after a confirmation was asked for a new one, and the scheduled sync 16 hours after another
+confirmation ended as expired too, so its daily sync may need a reconnection every time.
 
 **Confirmation polling and closed connections**: the phone confirmation is polled every 2 s, and
 CIC closes a keep-alive connection after about 2 s idle, so a poll regularly goes out on a

@@ -157,14 +157,18 @@ fn reconstruct_snapshots_from_db_future_statement_keeps_past_derived_history() {
     assert_eq!(dates, [today(), days_ago(7)]);
 }
 
-pub(super) async fn ledger_account(app: &TestApp, currency: &str, balance: &str) -> Account {
-    let (_, member) = app.create_member("alice", "pw-alice-123").await;
+async fn ledger_account_for(app: &TestApp, member: i64, currency: &str, balance: &str) -> Account {
     let mut account = NewAccount::new(member, "Livret", AccountType::LivretA);
     account.currency = currency.to_owned();
     account.current_balance = d(balance);
     accounts::insert(&app.state.db, &account, now())
         .await
         .unwrap()
+}
+
+pub(super) async fn ledger_account(app: &TestApp, currency: &str, balance: &str) -> Account {
+    let (_, member) = app.create_member("alice", "pw-alice-123").await;
+    ledger_account_for(app, member, currency, balance).await
 }
 
 pub(super) async fn book(
@@ -542,4 +546,83 @@ async fn reconstruct_snapshots_from_db_handles_transactions_dated_before_2000() 
             (today(), d("600"), SnapshotSource::Derived),
         ]
     );
+}
+
+#[tokio::test]
+async fn compute_manual_ledger_balance_converts_foreign_currency_transactions_into_account_currency()
+ {
+    let app = TestApp::with_admin().await;
+    let (_, member) = app.create_member("alice", "pw-alice-123").await;
+    let prices = FakePrices::with(&[("USD", "0.9"), ("GBP", "1.2")]);
+
+    let eur_account = ledger_account_for(&app, member, "EUR", "0").await;
+    book(&app, eur_account.id, days_ago(5), "500", "EUR", now()).await;
+    book(&app, eur_account.id, days_ago(2), "100", "USD", now()).await;
+    assert_eq!(
+        balance(&app, &eur_account, &prices).await.unwrap(),
+        d("590")
+    );
+
+    let usd_account = ledger_account_for(&app, member, "USD", "0").await;
+    book(&app, usd_account.id, days_ago(5), "1000", "USD", now()).await;
+    book(&app, usd_account.id, days_ago(3), "90", "GBP", now()).await;
+    book(&app, usd_account.id, days_ago(1), "18", "EUR", now()).await;
+    assert_eq!(
+        balance(&app, &usd_account, &prices).await.unwrap(),
+        d("1140")
+    );
+}
+
+#[tokio::test]
+async fn compute_manual_ledger_balance_after_statement_converts_foreign_currency_transactions() {
+    let app = TestApp::with_admin().await;
+    let account = ledger_account(&app, "USD", "0").await;
+    // A foreign-currency movement before the statement must not affect the balance or need a rate.
+    book(&app, account.id, days_ago(20), "100", "CHF", now()).await;
+    statement(
+        &app,
+        account.id,
+        days_ago(10),
+        "910",
+        Some("1000"),
+        now(),
+        None,
+    )
+    .await;
+    book(&app, account.id, days_ago(3), "90", "EUR", now()).await;
+
+    let result = balance(&app, &account, &FakePrices::with(&[("USD", "0.9")]))
+        .await
+        .unwrap();
+    assert_eq!(result, d("1100"));
+}
+
+#[tokio::test]
+async fn compute_manual_ledger_balance_foreign_transaction_missing_rate_returns_422() {
+    let app = TestApp::with_admin().await;
+    let (_, member) = app.create_member("alice", "pw-alice-123").await;
+
+    let eur_account = ledger_account_for(&app, member, "EUR", "0").await;
+    book(&app, eur_account.id, days_ago(2), "100", "USD", now()).await;
+    for prices in [FakePrices::default(), FakePrices::with(&[("USD", "0")])] {
+        match balance(&app, &eur_account, &prices).await {
+            Err(AppError::Status { status, detail }) => {
+                assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+                assert!(detail.contains("USD"), "{detail}");
+            }
+            other => panic!("expected 422 missing USD rate, got {other:?}"),
+        }
+    }
+
+    let usd_account = ledger_account_for(&app, member, "USD", "0").await;
+    book(&app, usd_account.id, days_ago(2), "100", "EUR", now()).await;
+    for prices in [FakePrices::default(), FakePrices::with(&[("USD", "0")])] {
+        match balance(&app, &usd_account, &prices).await {
+            Err(AppError::Status { status, detail }) => {
+                assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+                assert!(detail.contains("USD"), "{detail}");
+            }
+            other => panic!("expected 422 missing USD rate, got {other:?}"),
+        }
+    }
 }

@@ -5,7 +5,7 @@
 //!
 //! The password never reaches Picsou: /initiate answers with the bank's keypad, the user clicks
 //! it in the browser, /keypad forwards only the positions and /complete waits for the phone
-//! approval. The sync is on demand only, and the identifier of the last login is kept encrypted.
+//! approval. Only the approved session and encrypted identifier survive login.
 
 mod adapter;
 mod commit;
@@ -15,7 +15,7 @@ pub mod web;
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::db::DbHandle;
 use async_trait::async_trait;
@@ -34,7 +34,7 @@ use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::http::rate_limit::Policy;
 use crate::ledger::members;
-use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode};
+use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values;
 
 /// The keypad is 10 images in 5 columns; anything else is a changed page.
@@ -69,6 +69,16 @@ pub struct Bank {
 impl Bank {
     pub fn provider(&self) -> &'static str {
         self.codes.label()
+    }
+
+    /// The saved identifier is only for the interactive keypad flow. A scheduled
+    /// job can read accounts with the approved session and cannot start a login.
+    pub(crate) async fn resync_reporting(
+        &'static self,
+        state: &AppState,
+        member_id: i64,
+    ) -> SourceSyncResult {
+        self.template().resync_reporting(state, member_id).await
     }
 
     fn template(&'static self) -> SyncTemplate<Strategy> {
@@ -136,27 +146,46 @@ impl Logins {
             .copied()
             .unwrap_or(0)
     }
+
+    fn evict_expired(&self, now: DateTime<Utc>) -> usize {
+        let mut guard = self.lock();
+        let before = guard.pending.len();
+        guard
+            .pending
+            .retain(|_, p| p.deadline().is_some_and(|d| d > now));
+        before - guard.pending.len()
+    }
 }
 
-/// The application a login belongs to: the state's address and its database, so two test
-/// applications never see each other's logins even when one reuses a freed address.
-type AppKey = (usize, String, SidecarBank);
+#[derive(Default)]
+struct BpceLogins(Mutex<HashMap<SidecarBank, Arc<Logins>>>);
 
-static LOGINS: LazyLock<Mutex<HashMap<AppKey, Arc<Logins>>>> = LazyLock::new(Mutex::default);
+fn bpce_logins(state: &AppState) -> Arc<BpceLogins> {
+    state.connectors.jobs.local::<BpceLogins>("bpce-logins")
+}
 
 fn logins(state: &AppState, bank: &Bank) -> Arc<Logins> {
-    let inner: &crate::Inner = state;
-    let key = (
-        std::ptr::from_ref(inner) as usize,
-        state.db.identifier(),
-        bank.codes,
-    );
-    LOGINS
+    bpce_logins(state)
+        .0
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .entry(key)
+        .entry(bank.codes)
         .or_default()
         .clone()
+}
+
+/// The scheduled sweep of abandoned BPCE (Caisse d'Epargne and Banque Populaire) keypad and
+/// phone-approval logins.
+pub fn evict_expired_pending_logins(state: &AppState) -> usize {
+    let now = state.clock.now();
+    let banks: Vec<Arc<Logins>> = bpce_logins(state)
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .cloned()
+        .collect();
+    banks.into_iter().map(|l| l.evict_expired(now)).sum()
 }
 
 fn attempt_expired(bank: &Bank) -> SyncError {
@@ -559,6 +588,7 @@ pub struct StatusResponse {
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     pub unsupported: Vec<UnsupportedContract>,
     /// An identifier is remembered: a reconnect can send a blank one. Never the value itself.
@@ -573,6 +603,7 @@ impl StatusResponse {
             sync_status: SidecarSyncStatus::Idle,
             last_sync_started_at: None,
             last_sync_completed_at: None,
+            last_successful_sync_at: None,
             last_sync_error: None,
             unsupported: Vec::new(),
             remembered: false,
@@ -588,6 +619,7 @@ fn status_of(state: &AppState, bank: &Bank, session: &SidecarSession) -> StatusR
         sync_status: session.sync_status,
         last_sync_started_at: session.last_sync_started_at,
         last_sync_completed_at: session.last_sync_completed_at,
+        last_successful_sync_at: session.last_successful_sync_at,
         last_sync_error: session.last_sync_error,
         unsupported_count: unsupported.len(),
         unsupported,
@@ -717,7 +749,7 @@ impl SyncStrategy for Strategy {
     type Prepared = Fetched;
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Fetched> {
-        let fetched = adapter::fetch_accounts(state, self.bank, &job.plain_state).await?;
+        let fetched = adapter::fetch_accounts(state, self.bank, job).await?;
         let snapshot = prepare::snapshot(state, self.bank, fetched).await?;
         // Read once per sync, after the snapshot was accepted: a refused snapshot costs no lookup.
         let region = session::find(&state.db, self.bank.codes, job.member_id)

@@ -63,10 +63,13 @@ async def main() -> int:
     except Exception:  # noqa: BLE001
         pass
     log("launching Camoufox (stealth Firefox), headful — a window should appear on your screen")
-    # os="linux" + geoip keeps the fingerprint consistent with the host; humanize adds
-    # human-like cursor motion. Camoufox manages UA / navigator / canvas / WebGL itself,
-    # so we set no user_agent and inject no webdriver patch.
-    async with AsyncCamoufox(headless=False, humanize=True, os="linux", geoip=True,
+    # os="linux" + explicit fr-FR / Europe/Paris locale and timezone (matching main.py
+    # and amex-auth, without an IP-location database) keep the fingerprint consistent
+    # with the host; humanize adds human-like cursor motion. Camoufox manages
+    # UA / navigator / canvas / WebGL itself, so we set no user_agent and inject no
+    # webdriver patch.
+    async with AsyncCamoufox(headless=False, humanize=True, os="linux",
+                             locale="fr-FR", timezone_id="Europe/Paris",
                              persistent_context=True, user_data_dir=PROFILE_DIR) as ctx:
         page = await ctx.new_page()
         await page.goto(APP, wait_until="domcontentloaded", timeout=45000)

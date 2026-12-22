@@ -37,6 +37,26 @@ export function splitEqually(allocations: AllocationDraft[], total: number): All
   })
 }
 
+/** Where a plan stands this month: paying in, not started yet, or over. */
+export type PlanStatus = 'active' | 'upcoming' | 'ended'
+
+/** `yyyy-MM` of an ISO date: plans pay once a month, so months are what they are compared on. */
+function monthOf(isoDate: string): string {
+  return isoDate.slice(0, 7)
+}
+
+/**
+ * Compared month by month, like the projection on the backend, which counts a plan for every
+ * month from its start month through its end month: a plan ending on the 15th still pays that
+ * month, and both screens have to agree on it.
+ */
+export function planStatus(goal: GoalProgress, today: string): PlanStatus {
+  const month = monthOf(today)
+  if (goal.startDate != null && monthOf(goal.startDate) > month) return 'upcoming'
+  if (goal.endDate != null && monthOf(goal.endDate) < month) return 'ended'
+  return 'active'
+}
+
 /**
  * Whether a plan is paying in this month.
  *
@@ -44,9 +64,27 @@ export function splitEqually(allocations: AllocationDraft[], total: number): All
  * member keeps — but it contributes nothing to what they are putting aside today.
  */
 export function isActiveThisMonth(goal: GoalProgress, today: string): boolean {
-  if (goal.startDate != null && goal.startDate > today) return false
-  if (goal.endDate != null && goal.endDate < today) return false
-  return true
+  return planStatus(goal, today) === 'active'
+}
+
+function monthIndex(isoDate: string): number {
+  return Number(isoDate.slice(0, 4)) * 12 + Number(isoDate.slice(5, 7)) - 1
+}
+
+/**
+ * Which payment of a dated plan this month is, out of how many: both ends count, as on the
+ * backend. Null without both dates, where there is no total to measure against.
+ */
+export function planSchedule(
+  goal: GoalProgress,
+  today: string,
+): { current: number; total: number } | null {
+  if (goal.startDate == null || goal.endDate == null) return null
+  const start = monthIndex(goal.startDate)
+  const total = monthIndex(goal.endDate) - start + 1
+  if (total < 1) return null
+  const current = Math.min(Math.max(monthIndex(today) - start + 1, 0), total)
+  return { current, total }
 }
 
 /**
@@ -60,4 +98,20 @@ export function monthlyContributions(plans: GoalProgress[], today: string): numb
   return plans
     .filter(plan => isActiveThisMonth(plan, today))
     .reduce((sum, plan) => sum + (plan.monthlyAmount ?? 0), 0)
+}
+
+export type SavingsGoalState = 'onTrack' | 'late' | 'reached'
+
+/**
+ * Where a savings target stands. Reached wins over everything; a deadline gone by without the
+ * target is late whatever the past months said; otherwise the backend's verdict, which compares
+ * what went in with what each past month asked for. Without a deadline there is no pace to keep
+ * and no state is claimed, as on the home page.
+ */
+export function savingsGoalState(goal: GoalProgress, today: string): SavingsGoalState | null {
+  const target = goal.targetAmount ?? 0
+  if (target > 0 && goal.currentTotal >= target) return 'reached'
+  if (goal.deadline == null) return null
+  if (goal.deadline.slice(0, 7) < today.slice(0, 7)) return 'late'
+  return goal.isOnTrack ? 'onTrack' : 'late'
 }

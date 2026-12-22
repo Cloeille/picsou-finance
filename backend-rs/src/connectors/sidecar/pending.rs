@@ -4,17 +4,28 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use tokio::sync::{Mutex as AsyncMutex, MutexGuard};
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard, OwnedMutexGuard};
+use zeroize::Zeroize;
 
 #[derive(Clone)]
 pub struct Pending {
     pub login: String,
     pub password: String,
+    /// The site the login is for, on a connector that serves several (CIC and Crédit Mutuel).
+    pub site: Option<&'static str>,
     pub expires_at: DateTime<Utc>,
     pub member_id: i64,
     pub generation: u64,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.login.zeroize();
+        self.password.zeroize();
+    }
 }
 
 impl fmt::Debug for Pending {
@@ -36,7 +47,7 @@ struct Inner {
 pub struct PendingLogins {
     inner: std::sync::Mutex<Inner>,
     /// sessionWriteLock: serializes a session write with a disconnect of the same bank.
-    write: AsyncMutex<()>,
+    write: Arc<AsyncMutex<()>>,
 }
 
 impl PendingLogins {
@@ -50,6 +61,10 @@ impl PendingLogins {
         self.write.lock().await
     }
 
+    pub async fn write_lock_owned(&self) -> OwnedMutexGuard<()> {
+        Arc::clone(&self.write).lock_owned().await
+    }
+
     pub fn generation(&self, member_id: i64) -> u64 {
         self.inner()
             .generations
@@ -58,8 +73,11 @@ impl PendingLogins {
             .unwrap_or(0)
     }
 
-    pub fn evict_expired(&self, now: DateTime<Utc>) {
-        self.inner().pending.retain(|_, p| p.expires_at >= now);
+    pub fn evict_expired(&self, now: DateTime<Utc>) -> usize {
+        let mut inner = self.inner();
+        let before = inner.pending.len();
+        inner.pending.retain(|_, p| p.expires_at > now);
+        before - inner.pending.len()
     }
 
     pub fn put(&self, process_id: String, pending: Pending) {
@@ -88,5 +106,44 @@ impl PendingLogins {
         let mut inner = self.inner();
         *inner.generations.entry(member_id).or_insert(0) += 1;
         inner.pending.retain(|_, p| p.member_id != member_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{TimeDelta, TimeZone};
+
+    use super::*;
+
+    #[test]
+    fn evict_expired_drops_entries_at_or_past_expiry_and_keeps_live_ones() {
+        let logins = PendingLogins::default();
+        let t0 = Utc.with_ymd_and_hms(2026, 6, 1, 10, 0, 0).unwrap();
+        logins.put(
+            "expired".to_owned(),
+            Pending {
+                login: "alice".to_owned(),
+                password: "secret".to_owned(),
+                site: None,
+                expires_at: t0 + TimeDelta::seconds(600),
+                member_id: 1,
+                generation: 0,
+            },
+        );
+        logins.put(
+            "fresh".to_owned(),
+            Pending {
+                login: "bob".to_owned(),
+                password: "secret".to_owned(),
+                site: None,
+                expires_at: t0 + TimeDelta::seconds(601),
+                member_id: 2,
+                generation: 0,
+            },
+        );
+
+        assert_eq!(logins.evict_expired(t0 + TimeDelta::seconds(600)), 1);
+        assert!(logins.get("expired").is_none());
+        assert!(logins.get("fresh").is_some());
     }
 }

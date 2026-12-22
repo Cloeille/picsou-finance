@@ -126,7 +126,15 @@ async fn response(
     let rollup = !children.is_empty();
     let mut ids = vec![category.id];
     ids.extend(children.iter().map(|c| c.id));
-    let signed = repo::sum_by_categories_between(&state.db, &ids, cycle.start, cycle.end).await?;
+    let signed = repo::sum_by_categories_between(
+        &state.db,
+        &*state.ledger.prices,
+        state.clock.today(),
+        &ids,
+        cycle.start,
+        cycle.end,
+    )
+    .await?;
     Ok(build_response(id, category, limit, rollup, signed, cycle))
 }
 
@@ -164,8 +172,15 @@ pub async fn find_all(
     for children in children_by_parent.values() {
         all_ids.extend(children.iter().copied());
     }
-    let sums =
-        repo::sums_by_categories_between(&state.db, &all_ids, cycle.start, cycle.end).await?;
+    let sums = repo::sums_by_categories_between(
+        &state.db,
+        &*state.ledger.prices,
+        state.clock.today(),
+        &all_ids,
+        cycle.start,
+        cycle.end,
+    )
+    .await?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let category = categories
@@ -192,6 +207,46 @@ pub async fn find_all(
         ));
     }
     Ok(axum::Json(out))
+}
+
+/// The envelope that scores a category this cycle: its own, or its parent's, since a parent
+/// envelope covers its whole subtree. None when neither has one.
+pub async fn covering(
+    state: &AppState,
+    member_id: i64,
+    category_id: i64,
+) -> AppResult<Option<BudgetResponse>> {
+    let Some(category) =
+        crate::ledger::categorize::category_of_member(&state.db, category_id, member_id).await?
+    else {
+        return Ok(None);
+    };
+    let ids: Vec<i64> = std::iter::once(category.id)
+        .chain(category.parent_id)
+        .collect();
+    let Some(row) = crate::db::query_as::<BudgetRow>(
+        "SELECT id, category_id, monthly_limit FROM budget \
+         WHERE member_id = $1 AND category_id = ANY($2) \
+         ORDER BY CASE WHEN category_id = $3 THEN 0 ELSE 1 END LIMIT 1",
+    )
+    .bind(member_id)
+    .bind(&ids)
+    .bind(category.id)
+    .fetch_optional(&state.db)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let owner = if row.category_id == category.id {
+        category
+    } else {
+        categories::require(&state.db, row.category_id, member_id).await?
+    };
+    let cycle = current_cycle(state, member_id).await?;
+    let limit = repo::column_scale(row.monthly_limit, 2);
+    Ok(Some(
+        response(state, row.id, &owner, limit, member_id, cycle).await?,
+    ))
 }
 
 async fn exists_for_category(

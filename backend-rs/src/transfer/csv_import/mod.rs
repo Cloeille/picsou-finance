@@ -26,12 +26,13 @@ use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult};
 use crate::http::client_ip::ClientIp;
 use crate::http::json::{Errors, Json, Path, Validate};
-use crate::ledger::decimal::{HALF_UP, set_scale};
+use crate::ledger::decimal::HALF_UP;
 use crate::ledger::manual_transactions::ManualEntryContext;
 use crate::ledger::model::{Account, AccountType, NewTransaction, TransactionType};
 use crate::ledger::sync_values::{java_is_blank, java_trim};
 use crate::ledger::{
     accounts, categorize, holding_compute, holdings, instrument, manual_transactions, transactions,
+    valuation,
 };
 use crate::routes::Routes;
 use crate::transfer::import_rate_limit;
@@ -384,15 +385,32 @@ async fn import_cash(
     let kb = state.ledger.knowledge_base(&state.db).await?;
     let context =
         categorize::load_context(&state.db, kb, account.member_id, state.clock.now()).await?;
+    // Rebuilding this account's ledger converts from its currency, the currencies of the lines
+    // it already holds and those of the new lines: ask those rates before the write transaction
+    // opens, where a slow provider would hold SQLite's only writer. Only this account: the other
+    // accounts of the member are not revalued here.
+    let mut needs =
+        valuation::currency_needs_of_account(&mut state.db.pool_handle(), account).await?;
+    for row in &mapped {
+        needs.currency(&row.native_currency);
+    }
+    state
+        .ledger
+        .prices
+        .prefetch(&needs, state.clock.today())
+        .await;
     let mut tx = state.db.begin().await?;
     let mut to_save = match range {
         Some((from, to)) => {
-            let held: Vec<_> =
-                transactions::find_by_accounts_between(&mut tx, &[account.id], from, to)
-                    .await?
-                    .into_iter()
-                    .map(|t| (t.date, t.amount, t.description))
-                    .collect();
+            let held = crate::db::query_as::<(NaiveDate, Decimal, String)>(
+                "SELECT date, amount, description FROM \"transaction\" \
+                 WHERE account_id = $1 AND date BETWEEN $2 AND $3 ORDER BY date, id",
+            )
+            .bind(account.id)
+            .bind(from)
+            .bind(to)
+            .fetch_all(&mut tx)
+            .await?;
             ledger_lines::without_held(mapped, &held)
         }
         None => mapped,
@@ -402,8 +420,8 @@ async fn import_cash(
         let now = state.clock.now();
         for row in &mut to_save {
             categorize::auto_categorize(row, &context);
-            transactions::insert(&mut tx, row, now).await?;
         }
+        transactions::insert_batch(&mut tx.as_handle(), &to_save, now).await?;
         let ctx = ManualEntryContext {
             prices: &*state.ledger.prices,
             today: state.clock.today(),
@@ -576,15 +594,19 @@ async fn map_row(
     let date: NaiveDate = csv::parse_date(date_raw.as_deref(), &dialect.date_format)
         .map_err(|_| format!("Invalid date '{}'", date_raw.as_deref().unwrap_or("null")))?
         .ok_or("Missing date")?;
-    let quantity = decimal_cell(cell(row, mapping.quantity).as_deref(), dialect, "quantity")?
+    let raw_quantity = decimal_cell(cell(row, mapping.quantity).as_deref(), dialect, "quantity")?
         .filter(|q| *q > Decimal::ZERO)
         .ok_or("Missing or non-positive quantity")?;
+    let quantity = fit_numeric_20_8(raw_quantity)?;
+    if quantity.is_zero() {
+        return Err(OUT_OF_RANGE.into());
+    }
     let fees = match decimal_cell(cell(row, mapping.fees).as_deref(), dialect, "fees")? {
         None => Decimal::ZERO,
         Some(f) if f < Decimal::ZERO => return Err("Fees cannot be negative".into()),
-        Some(f) => f,
+        Some(f) => fit_numeric_20_8(f)?,
     };
-    let price = resolve_price(
+    let raw_price = resolve_price(
         row,
         mapping,
         dialect,
@@ -593,9 +615,11 @@ async fn map_row(
         fees,
         fees_included_in_amount,
     )?;
-    let currency = cell(row, mapping.currency)
-        .filter(|c| !java_is_blank(c))
-        .unwrap_or_else(|| account.currency.clone());
+    let price = fit_numeric_20_8(raw_price)?;
+    if raw_price > Decimal::ZERO && price.is_zero() {
+        return Err(OUT_OF_RANGE.into());
+    }
+    let currency = trade_currency_of(cell(row, mapping.currency).as_deref(), &account.currency);
     let ticker = manual_transactions::canonical_ticker_for(
         account.account_type,
         cell(row, mapping.ticker_or_isin).as_deref(),
@@ -611,7 +635,8 @@ async fn map_row(
     })
     .await
     .ok_or("Missing ticker/ISIN")?;
-    let amount = signed_amount(side, quantity, price, fees).ok_or(OUT_OF_RANGE)?;
+    let amount =
+        fit_numeric_20_8(signed_amount(side, quantity, raw_price, fees).ok_or(OUT_OF_RANGE)?)?;
     let mut tx = NewTransaction::new(account.id, date, resolved.description, amount);
     tx.tx_type = Some(side);
     tx.ticker = Some(resolved.ticker);
@@ -692,9 +717,47 @@ fn resolve_price(
             gross.checked_sub(fees)
         }
         .ok_or(OUT_OF_RANGE)?;
+        if gross < Decimal::ZERO {
+            return Err("Fees exceed transaction amount".into());
+        }
     }
     let price = gross.checked_div(quantity).ok_or(OUT_OF_RANGE)?;
-    Ok(set_scale(price, 8, HALF_UP))
+    Ok(price)
+}
+
+/// Sanitizes a trade CSV currency cell while preserving case-sensitive sub-unit codes (`GBp` /
+/// `GBX`, which Yahoo treats as `GBP / 100`) and short ASCII crypto quote codes (`USDT`, `USDC`).
+/// Symbols, whitespace-bearing words, or strings longer than `VARCHAR(10)` fall back to the
+/// account's currency so they never break FX lookups or abort the commit.
+fn trade_currency_of(raw: Option<&str>, fallback: &str) -> String {
+    let Some(raw) = raw.filter(|r| !java_is_blank(r)) else {
+        return fallback.to_owned();
+    };
+    let trimmed = java_trim(raw);
+    if trimmed == "GBp" {
+        return "GBp".to_owned();
+    }
+    if trimmed.eq_ignore_ascii_case("GBX") {
+        return "GBX".to_owned();
+    }
+    let upper = trimmed.to_uppercase();
+    if upper.len() <= 10
+        && upper.chars().all(|c| c.is_ascii_alphanumeric())
+        && (crate::sync::simplefin::currency::is_known(&upper) || (3..=5).contains(&upper.len()))
+    {
+        return upper;
+    }
+    fallback.to_owned()
+}
+
+/// Ensures a parsed trade figure fits PostgreSQL `NUMERIC(20, 8)` (12 integer digits, 8 decimals)
+/// so an oversized CSV row is reported as a row error instead of aborting the whole commit.
+fn fit_numeric_20_8(value: Decimal) -> Result<Decimal, String> {
+    let rounded = value.round_dp_with_strategy(ledger_lines::LEDGER_SCALE, HALF_UP);
+    if rounded.abs() >= ledger_lines::LEDGER_LIMIT {
+        return Err(OUT_OF_RANGE.into());
+    }
+    Ok(rounded)
 }
 
 /// The row's figures do not fit a decimal: reported on the row, where BigDecimal had no limit.

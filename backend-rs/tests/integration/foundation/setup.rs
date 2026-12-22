@@ -11,7 +11,7 @@ async fn status_before_setup() {
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(
         response.text(),
-        r#"{"state":"PENDING_ADMIN","needsSetup":true,"integrations":{"enablebanking":false,"boursobank":false,"boursedirect":false,"fortuneo":false,"traderepublic":false,"lbp":false,"finary":false,"crypto":false},"sso":{"enabled":false,"providerName":"SSO","adminBootstrap":false}}"#
+        r#"{"state":"PENDING_ADMIN","needsSetup":true,"integrations":{"enablebanking":false,"boursobank":false,"boursedirect":false,"fortuneo":false,"traderepublic":false,"lbp":false,"finary":false,"crypto":false},"sso":{"enabled":false,"providerName":"SSO","adminBootstrap":false},"referenceCurrency":"EUR"}"#
     );
 }
 
@@ -337,6 +337,13 @@ async fn enable_banking_wizard() {
         .await
         .json();
     assert_eq!(first["regenerated"], true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let key_path = keys.join("eb.pem");
+        let mode = std::fs::metadata(&key_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
     let pem = first["publicKeyPem"].as_str().unwrap().to_owned();
     assert!(
         pem.starts_with("-----BEGIN PUBLIC KEY-----\n")

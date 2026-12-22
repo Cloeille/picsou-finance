@@ -1,4 +1,5 @@
-//! Native Rust port of `services/cic-auth/` (CIC online banking accounts & balances).
+//! Native Rust port of `services/cic-auth/` (CIC online banking accounts & balances), which also
+//! serves Crédit Mutuel: `www.creditmutuel.fr` is the same platform on another host.
 //!
 //! Endpoints:
 //! - `GET /health` -> `{"status": "ok"}`
@@ -6,6 +7,9 @@
 //! - `POST /complete` `{processId, code?}`
 //! - `POST /accounts` `{sessionState}` -> `[{externalId, name, type, balanceEur, snapshotComplete}]`
 //! - `POST /accounts/listing` `{sessionState}` -> `{accounts: [...], categoriesRead: ["CHECKING"|"SAVINGS"]}`
+//!
+//! Every `POST` body takes an optional `bank`, `"CIC"` (the default) or `"CREDIT_MUTUEL"`: the
+//! site the request is for. The Python sidecar takes the same field.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -27,6 +31,9 @@ use super::euro_info::{
 use super::{NativeSidecar, NativeSidecarError};
 
 pub const DEFAULT_BASE_URL: &str = "https://www.cic.fr";
+pub const CREDIT_MUTUEL_BASE_URL: &str = "https://www.creditmutuel.fr";
+pub const BANK_CIC: &str = "CIC";
+pub const BANK_CREDIT_MUTUEL: &str = "CREDIT_MUTUEL";
 pub const LOGIN_PATH: &str = "/fr/authentification.html";
 pub const ACCOUNTS_PATH: &str = "/fr/banque/comptes-et-contrats.html";
 pub const DEFAULT_STATE_PATH: &str = "/fr/banque/async/otp/SOSD_OTP_GetTransactionState.htm";
@@ -62,8 +69,18 @@ pub fn default_site(base_url: &str) -> Site {
     }
 }
 
+/// Crédit Mutuel's site: CIC's pages and paths under its own host.
+pub fn credit_mutuel_site(base_url: &str) -> Site {
+    Site {
+        name: "Crédit Mutuel",
+        ..default_site(base_url)
+    }
+}
+
+/// One client per site: a pending second factor and a session belong to the site they started on.
 pub struct NativeCic {
-    euro: EuroInfoClient,
+    cic: EuroInfoClient,
+    credit_mutuel: EuroInfoClient,
 }
 
 impl Default for NativeCic {
@@ -77,13 +94,42 @@ impl NativeCic {
         Self::with_site(default_site(base_url))
     }
 
+    pub fn with_base_urls(cic: &str, credit_mutuel: &str) -> Self {
+        Self::with_sites(default_site(cic), credit_mutuel_site(credit_mutuel))
+    }
+
     pub fn with_site(site: Site) -> Self {
+        Self::with_sites(site, credit_mutuel_site(CREDIT_MUTUEL_BASE_URL))
+    }
+
+    pub fn with_sites(cic: Site, credit_mutuel: Site) -> Self {
         Self {
-            euro: EuroInfoClient::new(site),
+            cic: EuroInfoClient::new(cic),
+            credit_mutuel: EuroInfoClient::new(credit_mutuel),
         }
     }
 
-    async fn read_accounts(&self, body: Value) -> Result<AccountsResponse, NativeSidecarError> {
+    /// The client of the body's `bank`, which is taken out: the routes refuse unknown fields.
+    fn client_of(&self, body: &mut Value) -> Result<&EuroInfoClient, NativeSidecarError> {
+        let bank = body
+            .as_object_mut()
+            .and_then(|fields| fields.remove("bank"));
+        match bank.as_ref().map(Value::as_str) {
+            None => Ok(&self.cic),
+            Some(Some(BANK_CIC)) => Ok(&self.cic),
+            Some(Some(BANK_CREDIT_MUTUEL)) => Ok(&self.credit_mutuel),
+            Some(_) => Err(NativeSidecarError::new(
+                StatusCode::BAD_REQUEST,
+                "INVALID_DATA",
+            )),
+        }
+    }
+
+    async fn read_accounts(
+        &self,
+        euro: &EuroInfoClient,
+        body: Value,
+    ) -> Result<AccountsResponse, NativeSidecarError> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase", deny_unknown_fields)]
         struct Req {
@@ -98,15 +144,13 @@ impl NativeCic {
             ));
         }
 
-        let (client, jar) = self.euro.new_session_client()?;
+        let site = euro.site().name;
+        let (client, jar) = euro.new_session_client()?;
         jar.restore_json(&req.session_state, "INVALID_DATA")?;
 
-        let page = self
-            .euro
-            .fetch_page(&client, ACCOUNTS_PATH, "Accounts")
-            .await?;
+        let page = euro.fetch_page(&client, ACCOUNTS_PATH, "Accounts").await?;
         let (parsed, skipped, categories) = parse_accounts_listing(&page).map_err(|e| {
-            tracing::warn!("CIC accounts rejected (code={}): {}", e.code, e.message);
+            tracing::warn!("{site} accounts rejected (code={}): {}", e.code, e.message);
             UpstreamError::new(e.code, e.message).into_sidecar_error()
         })?;
         if !skipped.is_empty() {
@@ -114,7 +158,7 @@ impl NativeCic {
                 .iter()
                 .map(|c| c.chars().take(60).collect())
                 .collect();
-            tracing::info!("CIC: skipped out-of-scope categories {:?}", bounded);
+            tracing::info!("{site}: skipped out-of-scope categories {:?}", bounded);
         }
         if parsed.is_empty() {
             return Err(UpstreamError::new(
@@ -159,21 +203,32 @@ impl NativeSidecar for NativeCic {
         &self,
         method: Method,
         path: &str,
-        body: Value,
+        mut body: Value,
     ) -> Result<Value, NativeSidecarError> {
-        match (method, path) {
-            (Method::GET, "/health") => Ok(json!({ "status": "ok" })),
-            (Method::POST, "/initiate") => self.euro.handle_initiate(body).await,
-            (Method::POST, "/complete") => self.euro.handle_complete(body).await,
-            (Method::POST, "/accounts") => {
-                let listing = self.read_accounts(body).await?;
+        if (&method, path) == (&Method::GET, "/health") {
+            return Ok(json!({ "status": "ok" }));
+        }
+        if !matches!(
+            (&method, path),
+            (
+                &Method::POST,
+                "/initiate" | "/complete" | "/accounts" | "/accounts/listing"
+            )
+        ) {
+            return Err(NativeSidecarError::new(StatusCode::NOT_FOUND, "Not Found"));
+        }
+        let euro = self.client_of(&mut body)?;
+        match path {
+            "/initiate" => euro.handle_initiate(body).await,
+            "/complete" => euro.handle_complete(body).await,
+            "/accounts" => {
+                let listing = self.read_accounts(euro, body).await?;
                 Ok(serde_json::to_value(listing.accounts).expect("serialize CIC accounts"))
             }
-            (Method::POST, "/accounts/listing") => {
-                let listing = self.read_accounts(body).await?;
+            _ => {
+                let listing = self.read_accounts(euro, body).await?;
                 Ok(serde_json::to_value(listing).expect("serialize CIC listing"))
             }
-            _ => Err(NativeSidecarError::new(StatusCode::NOT_FOUND, "Not Found")),
         }
     }
 }
@@ -267,8 +322,9 @@ static EURO_WORD_START_RE: LazyLock<Regex> =
 
 static SAVINGS_TYPES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     vec![
+        // Livret Bleu is the name Crédit Mutuel gives its Livret A.
         (
-            Regex::new(r"\bLIVRET A\b").expect("static regex"),
+            Regex::new(r"\bLIVRET (A|BLEU)\b").expect("static regex"),
             "LIVRET_A",
         ),
         (

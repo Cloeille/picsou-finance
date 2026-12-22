@@ -1,6 +1,6 @@
 # Feature: Remote-MCP OAuth for third-party clients (claude.ai)
 
-> Last updated: 2026-10-31
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -36,9 +36,9 @@ feature is that design. See the ADR [2026-07-12 remote-MCP OAuth](../decisions/2
      - user ticks scopes, Approve → auth code → redirect to https://claude.ai/api/mcp/auth_callback
 6. POST /oauth2/token (code + PKCE verifier)   → { access_token: <MCP JWT>, refresh_token }
 7. Authorization: Bearer <MCP JWT> on every /mcp request  → scoped MCP session; tools run under the granted scopes
-     - SSE (default): GET /mcp opens the session stream
-     - MCP_PROTOCOL=STREAMABLE: POST /mcp `initialize` starts the session, then JSON-RPC is POSTed to /mcp
-       (GET /mcp is only the optional server stream)
+     - Streamable HTTP (`MCP_PROTOCOL=AUTO` default, or `STREAMABLE`): POST /mcp `initialize` starts the session, then JSON-RPC is POSTed to /mcp
+       (GET /mcp with `Mcp-Session-Id` is the optional server stream)
+     - Legacy SSE (`MCP_PROTOCOL=AUTO` default, or `SSE`): GET /mcp without `Mcp-Session-Id` or `MCP-Protocol-Version` opens the session stream
 ```
 
 ### Token model — the load-bearing security decision
@@ -70,16 +70,41 @@ Properties B (no `?memberId=` override) and C (scope-only authorities, never `RO
   `SpaPaths.isBackend` keeps for the backend). The page reads the requested scopes via `GET /api/oauth2/consent-info` and
   submits a native form POST to `/oauth2/authorize` with one `scope` field per approved scope (deny =
   submit with none → `access_denied`). Only the logged-in user (password + TOTP) can approve, and
-  the consent narrows scopes — it can never widen past `Scopes.ALL`.
+  the consent narrows scopes — it can never widen past `Scopes.ALL`. Every scope starts ticked;
+  Picsou's own scopes are grouped as reading or writing, and a standard one such as `openid`
+  under « Identité » (« Savoir qui vous êtes »), never among the writes.
+- **No `scope` on the authorize request** (claude.ai sends none, #980): a client that requires
+  consent is offered its registered scopes (RFC 6749 §3.3 default), and the member narrows them on
+  the consent page. Before, the page had nothing to approve and the client got `access_denied`.
+  A first-party client without consent (`picsou-ios`) keeps the scope-less grant.
 - **Dynamic Client Registration** (`POST /oauth2/register`, RFC 7591) is open (unauthenticated per
   spec — harmless because issuing a token still requires login + consent). It creates public
   (`none` auth) PKCE clients with `requireAuthorizationConsent(true)` and the `picsou-mcp` client
-  flag; scopes validated ⊆ `Scopes.ALL`; `redirect_uris` stored and exact-matched.
+  flag; scopes validated ⊆ `Scopes.ALL`; `redirect_uris` must be `https://` or loopback
+  `http://127.0.0.1` / `http://localhost` with no fragment, commas, whitespace, or control
+  characters (so comma-delimited storage round-trips identically), capped at 10 entries, 512 bytes
+  per entry, and 1000 UTF-16 code units combined, then stored. `/oauth2/authorize` exact-matches
+  the `redirect_uri`, except for a loopback one (`localhost`, `127.0.0.0/8`, `[::1]`): it may use
+  any port as long as scheme, host, path and query match a registered URI (RFC 8252 §7.3), so MCP
+  clients such as Claude Code, which register `http://localhost:<port>/callback`, can authorize.
 - **Persistence:** the AS uses the JDBC repositories (`oauth2_registered_client`,
   `oauth2_authorization`, `oauth2_authorization_consent`, Flyway `V54`), so registered clients and
   authorizations survive redeploys. `picsou-ios` is seeded at startup if absent.
 - **Revocation:** Settings → "Connected apps" (`GET/DELETE /api/connected-apps`, cookie-authed,
-  member-scoped) lists and revokes OAuth authorizations, mirroring access-key revoke.
+  member-scoped) lists and revokes OAuth authorizations, mirroring access-key revoke. Revoking an
+  authorization deletes both the `oauth2_authorization` row and the matching
+  `(registered_client_id, principal_name)` row in `oauth2_authorization_consent` in the same
+  transaction so the client must go through interactive consent again to reconnect. On every request
+  carrying an OAuth2-issued JWT (`type=mcp` or authorization-server `type=access`), the auth layer
+  verifies that a live, non-invalidated `oauth2_authorization` row still exists for that token and
+  principal, so both connected-app revocation and authorization-code replay invalidation reject the
+  token immediately.
+- **Username changes and member deletion:** Both `oauth2_authorization` and
+  `oauth2_authorization_consent` key rows on `principal_name` (`app_user.username`) with no foreign
+  key. `PATCH /api/auth/username` updates `principal_name` in both tables inside the same
+  transaction as `app_user.username` (clearing any stale orphaned rows for the target username
+  first), and `DELETE /api/family/members/{id}` removes the deleted user's rows from both tables in
+  the same transaction.
 
 ## Key files
 
@@ -97,7 +122,7 @@ Properties B (no `?memberId=` override) and C (scope-only authorities, never `RO
 
 **Frontend**
 - `pages/oauth/ConsentPage.tsx` (route `/consent`) + `features/oauthConsent/`.
-- `features/connectedApps/` + `pages/settings/sections/ConnectedAppsSection.tsx`.
+- `features/connectedApps/` + `pages/settings/sections/ConnectedAppsSection.tsx` — Settings → Applications, under the access keys: one row per approved app with its permissions in words (`scopeSummary`, shared with the access keys; an unknown scope shows under its own id), the date it was connected and its last use, and a revoke button named after the app (`ConnectedAppsSection.test.tsx`).
 
 **Reverse proxy**
 - None in the app image since #342: `/.well-known/oauth-` is a backend prefix in `SpaPaths.isBackend`, so Spring answers it instead of the SPA fallback.
@@ -128,18 +153,16 @@ For `mcp-picsou.patato.es` (→ `192.168.1.149`) the front reverse-proxy on the 
 
 ### Manual e2e check (once up + exposed)
 
-For clients requesting protocol `2025-11-25`, first set `MCP_PROTOCOL=STREAMABLE` in the app
-environment and recreate it. With production Compose, set it in `docker/.env` and run
-`docker compose up -d --force-recreate app` from `docker/`. Update other MCP clients to
-Streamable HTTP at the same `/mcp` URL. See [transport selection](./mcp-server.md#use-protocol-2025-11-25-with-a-hosted-connector)
-for the HTTP client config and rollback. SSE remains the default for existing installations.
+`MCP_PROTOCOL=AUTO` is now the default and serves Streamable HTTP (`2025-11-25`) alongside legacy
+SSE at `/mcp`. Operators who previously set `MCP_PROTOCOL=STREAMABLE` can keep it or remove it. See
+[transport selection](./mcp-server.md#transport-selection-mcp_protocol) for details.
 
 1. `curl -i https://<host>/mcp` → 401 + `WWW-Authenticate … resource_metadata=…`.
 2. `curl https://<host>/.well-known/oauth-protected-resource` and `…/oauth-authorization-server` → JSON.
 3. claude.ai → add custom connector `https://<host>/mcp` → OAuth → login (password+TOTP) → consent → connected.
 4. Confirm `initialize` negotiates `2025-11-25` and `tools/list` includes `list_accounts`. Run a
    read tool and check the member's scoped data. OAuth completion alone is not a successful MCP check.
-5. Settings → Connected apps → revoke → access lost after token expiry.
+5. Settings → Connected apps → revoke → access lost immediately (subsequent `/mcp` calls return 401).
 
 ## Tests
 

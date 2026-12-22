@@ -53,7 +53,7 @@ pub fn register(routes: &mut Routes) {
 pub struct Runtime {
     ws_url: RwLock<String>,
     auth_generations: Mutex<HashMap<i64, u64>>,
-    pub(crate) session_write: tokio::sync::Mutex<()>,
+    pub(crate) session_write: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Default for Runtime {
@@ -61,12 +61,17 @@ impl Default for Runtime {
         Self {
             ws_url: RwLock::new(adapter::DEFAULT_WS_URL.to_owned()),
             auth_generations: Mutex::new(HashMap::new()),
-            session_write: tokio::sync::Mutex::new(()),
+            session_write: std::sync::Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 }
 
 impl Runtime {
+    pub(crate) async fn session_write_lock_owned(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        std::sync::Arc::clone(&self.session_write)
+            .lock_owned()
+            .await
+    }
     pub fn ws_url(&self) -> String {
         self.ws_url.read().expect("ws url lock").clone()
     }

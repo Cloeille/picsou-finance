@@ -13,7 +13,6 @@ use super::math::{jmax, jmin, percent_of, rounded_int, scale2};
 use super::property::visible_property_debt;
 use super::targets::{AllocationProfile, profile_for};
 use crate::accounts::classification::overrides_of;
-use crate::accounts::holdings::holdings_of;
 use crate::accounts::tracked_fund;
 use crate::error::AppResult;
 use crate::ledger::access::{self, weigh};
@@ -21,7 +20,7 @@ use crate::ledger::decimal::{HALF_UP, divide, set_scale};
 use crate::ledger::model::{AccountType, WealthTier};
 use crate::ledger::prices::{PriceRead, registered_coins};
 use crate::ledger::sync_values::java_is_blank;
-use crate::ledger::{holdings, valuation};
+use crate::ledger::valuation::{self, ValuationBatch};
 
 const SCALE: u32 = 8;
 
@@ -108,6 +107,9 @@ pub struct TierAccount {
     pub color: String,
     #[serde(with = "crate::accounts::jdecimal")]
     pub value_eur: Decimal,
+    // A price shock applies to the whole asset, even when its equity is zero.
+    #[serde(with = "crate::accounts::jdecimal::option")]
+    pub gross_value_eur: Option<Decimal>,
 }
 
 #[serde_with::skip_serializing_none]
@@ -154,7 +156,6 @@ struct Tally {
 pub async fn pyramid(
     conn: &mut DbHandle<'_>,
     prices: &dyn PriceRead,
-    logos: &dyn crate::accounts::positions::CryptoLogoRead,
     member_id: i64,
     today: NaiveDate,
 ) -> AppResult<WealthPyramidResponse> {
@@ -165,6 +166,8 @@ pub async fn pyramid(
         .filter(|a| !a.hidden)
         .collect();
     let shares = access::shares_for(&mut *conn, &accounts, member_id).await?;
+    let batch = ValuationBatch::load(&mut *conn, &accounts).await?;
+    valuation::prefetch_batch(prices, &accounts, &batch, today).await;
     let profile = profile_for(&mut *conn, member_id).await?;
     let classifications = overrides_of(&mut *conn, member_id).await?;
     let overrides: HashMap<String, WealthTier> = classifications
@@ -173,7 +176,28 @@ pub async fn pyramid(
         .collect();
     // An account holding one declared fund, without lines, counts in that fund's tier.
     let tracked = tracked_fund::keys(&mut *conn, &accounts.iter().collect::<Vec<_>>()).await?;
+    let all_line_tickers: BTreeSet<String> = accounts
+        .iter()
+        .filter(|a| {
+            !a.account_type.is_liability()
+                && a.account_type != AccountType::PeerLoan
+                && a.parent_account_id.is_none()
+        })
+        .filter_map(|a| batch.holdings.get(&a.id))
+        .flatten()
+        .filter(|h| !java_is_blank(&h.ticker))
+        .map(|h| h.ticker.to_uppercase())
+        .collect();
+    let coins = if all_line_tickers.is_empty() {
+        BTreeSet::new()
+    } else {
+        registered_coins(&mut *conn, &all_line_tickers).await?
+    };
 
+    let property = visible_property_debt(
+        &mut *conn, prices, &accounts, &shares, &batch, member_id, today,
+    )
+    .await?;
     let mut tally = Tally::default();
     for account in &accounts {
         // Liabilities never count as assets (property enters net of its debt below), a peer
@@ -186,13 +210,25 @@ pub async fn pyramid(
         }
         let share = shares.get(&account.id).copied().unwrap_or_default();
         let account_tier = WealthTier::of(account.account_type);
+        // Each loan has already been weighted by its own share. Deduct it once from its
+        // property so the tier, its rows and the concentration alert all use the same equity.
+        let debt = property
+            .by_account
+            .get(&account.id)
+            .copied()
+            .unwrap_or_default();
         let current_account = account.account_type == AccountType::Checking;
-        let live = valuation::valuation(&mut *conn, prices, account, today)
-            .await?
-            .live_eur;
-        let account_total = weigh(live, share);
+        let lines = batch
+            .holdings
+            .get(&account.id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
 
-        if !holdings::exists_for_readable_account(&mut *conn, account.id, member_id).await? {
+        if lines.is_empty() {
+            let live = valuation::valuation_from_batch(prices, account, &batch, today)
+                .await
+                .live_eur;
+            let account_total = weigh(live, share) - debt;
             let tier = tracked.get(&account.id).map_or(account_tier, |key| {
                 tracked_fund::tier(key, &classifications)
             });
@@ -206,33 +242,30 @@ pub async fn pyramid(
                     name: account.name.clone(),
                     color: account.color.clone(),
                     value_eur: account_total,
+                    gross_value_eur: (!debt.is_zero()).then_some(account_total + debt),
                 });
             }
             continue;
         }
 
-        // The wrapper does not determine the asset: split line by line, then reconcile.
-        let lines = holdings_of(&mut *conn, prices, logos, account, today).await?;
-        let line_tickers: BTreeSet<String> = lines
-            .iter()
-            .filter(|l| !java_is_blank(&l.ticker))
-            .map(|l| l.ticker.to_uppercase())
-            .collect();
-        let coins = if line_tickers.is_empty() {
-            BTreeSet::new()
-        } else {
-            registered_coins(&mut *conn, &line_tickers).await?
-        };
+        // The wrapper does not determine the asset: fetch quotes once, value the account and
+        // each line without triggering logo lookups, then reconcile.
+        let quotes = valuation::quotes_for(prices, account, lines, today).await;
+        let live = valuation::valuation_with_quotes(prices, account, lines, &quotes)
+            .await
+            .live_eur;
+        let account_total = weigh(live, share) - debt;
         let mut per_tier: [Option<Decimal>; 5] = [None; 5];
         let mut lines_total = Decimal::ZERO;
-        for line in &lines {
-            let Some(current) = line.current_value_eur else {
+        for holding in lines {
+            let valued = valuation::value_holding(account, holding, &quotes);
+            let Some(current) = valued.current_value_eur else {
                 continue;
             };
             let value = weigh(current, share);
             let tier = tier_for(
-                &line.ticker,
-                line.provider_wealth_tier,
+                &holding.ticker,
+                holding.provider_wealth_tier,
                 account_tier,
                 &overrides,
                 &coins,
@@ -242,14 +275,14 @@ pub async fn pyramid(
             lines_total += value;
             if tier == WealthTier::Crypto {
                 tally.crypto_detailed += value;
-                if TOP_TIER_COINS.contains(&line.ticker.to_uppercase().as_str()) {
+                if TOP_TIER_COINS.contains(&holding.ticker.to_uppercase().as_str()) {
                     tally.crypto_top_ten += value;
                 }
             }
         }
         // Cash inside the envelope and unpriced lines stay with the account's own tier.
         let residual = account_total - lines_total;
-        if !residual.is_zero() {
+        if !residual.is_zero() || !debt.is_zero() {
             let slot = &mut per_tier[index(account_tier)];
             *slot = Some(slot.map_or(residual, |v| v + residual));
         }
@@ -267,17 +300,12 @@ pub async fn pyramid(
                 name: account.name.clone(),
                 color: account.color.clone(),
                 value_eur: value,
+                gross_value_eur: (i == index(account_tier) && !debt.is_zero())
+                    .then_some(value + debt),
             });
         }
     }
 
-    // Property net of its mortgage, physical and paper alike, visible accounts only.
-    let property = visible_property_debt(&mut *conn, prices, member_id, today).await?;
-    let property_debt = property.outstanding + property.paper;
-    if property_debt > Decimal::ZERO {
-        tally.total_assets -= property_debt;
-        tally.by_tier[index(WealthTier::RealEstate)] -= property_debt;
-    }
     Ok(assemble(tally, &profile, property.loan_to_value))
 }
 
@@ -327,6 +355,7 @@ fn assemble(
         Decimal::ZERO,
     );
 
+    let alerts = alerts(&tally, excess, coverage, known);
     let mut tiers = Vec::new();
     let mut divergence = Decimal::ZERO;
     let mut accounts_by_tier = tally.accounts_by_tier;
@@ -368,15 +397,6 @@ fn assemble(
         leverage_bonus,
     );
 
-    let alerts = alerts(
-        &accounts_by_tier[index(WealthTier::SafetyNet)],
-        &tiers,
-        &tally.by_tier,
-        tally.total_assets,
-        excess,
-        coverage,
-        known,
-    );
     WealthPyramidResponse {
         total_assets_eur: scale2(tally.total_assets),
         allocatable_eur: scale2(allocatable),
@@ -404,31 +424,24 @@ fn assemble(
 }
 
 /// Facts about the portfolio's shape that no choice of targets can silence.
-fn alerts(
-    cushion_accounts: &[TierAccount],
-    tiers: &[TierLine],
-    by_tier: &[Decimal; 5],
-    total_assets: Decimal,
-    excess: Decimal,
-    coverage: Option<Decimal>,
-    known: bool,
-) -> Vec<Alert> {
+fn alerts(tally: &Tally, excess: Decimal, coverage: Option<Decimal>, known: bool) -> Vec<Alert> {
     let mut alerts = Vec::new();
-    if total_assets <= Decimal::ZERO {
+    if tally.total_assets <= Decimal::ZERO {
         return alerts;
     }
-    // Tier order, the cushion first; the first of equal values wins, as Stream.max keeps it.
+    // Negative equity reduces net wealth, but it does not increase another asset's share
+    // of the positive balances. Daily cash belongs in that base but never triggers an alert.
+    let mut positive_assets = tally.daily_cash.max(Decimal::ZERO);
+    // Tier order, the cushion first. The first of equal values wins.
     let mut biggest: Option<&TierAccount> = None;
-    for account in cushion_accounts
-        .iter()
-        .chain(tiers.iter().flat_map(|t| &t.accounts))
-    {
+    for account in tally.accounts_by_tier.iter().flatten() {
+        positive_assets += account.value_eur.max(Decimal::ZERO);
         if biggest.is_none_or(|b| account.value_eur > b.value_eur) {
             biggest = Some(account);
         }
     }
     if let Some(b) = biggest {
-        let share = percent_of(b.value_eur, total_assets);
+        let share = percent_of(b.value_eur, positive_assets);
         if share > d(40, 0) {
             alerts.push(Alert {
                 code: "SINGLE_ASSET_CONCENTRATION",
@@ -439,7 +452,7 @@ fn alerts(
         }
     }
     for tier in INVESTMENT_TIERS {
-        if by_tier[index(tier)].is_zero() {
+        if tally.by_tier[index(tier)].is_zero() {
             alerts.push(Alert {
                 code: "EMPTY_TIER",
                 label: Some(tier.as_str().to_owned()),
@@ -450,13 +463,13 @@ fn alerts(
     }
     if known
         && coverage.is_some_and(|c| c > d(120, 2))
-        && percent_of(excess, total_assets) > Decimal::ONE
+        && percent_of(excess, tally.total_assets) > Decimal::ONE
     {
         alerts.push(Alert {
             code: "CUSHION_OVERFUNDED",
             label: None,
             value_eur: scale2(excess),
-            percent: scale2(percent_of(excess, total_assets)),
+            percent: scale2(percent_of(excess, tally.total_assets)),
         });
     }
     alerts

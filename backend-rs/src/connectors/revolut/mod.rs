@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 pub use progress::RevolutProgress;
-pub use sync::resync_reporting;
+pub use sync::{evict_expired_pending_logins, resync_reporting};
 
 use super::sidecar::jobs::Pool;
 use super::sidecar::keypad::no_store;

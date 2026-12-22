@@ -6,7 +6,6 @@ use http::StatusCode;
 use serde::Serialize;
 
 use super::session::{SidecarSession, SidecarSyncStatus};
-use super::template::SessionView;
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::http::client_ip::ClientIp;
@@ -23,9 +22,13 @@ pub struct SessionStatusResponse {
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     /// Present and `true` only on Picsou Desktop for connectors with native OS WebView login.
     pub webview_login_supported: Option<bool>,
+    /// AMEX on server and Docker installs only: whether the member stored a login that lets the
+    /// sync log in again by itself. Never the login or the password.
+    pub auto_reconnect: Option<bool>,
 }
 
 impl SessionStatusResponse {
@@ -36,8 +39,10 @@ impl SessionStatusResponse {
             sync_status: SidecarSyncStatus::Idle,
             last_sync_started_at: None,
             last_sync_completed_at: None,
+            last_successful_sync_at: None,
             last_sync_error: None,
             webview_login_supported: None,
+            auto_reconnect: None,
         }
     }
 
@@ -48,24 +53,22 @@ impl SessionStatusResponse {
             sync_status: session.sync_status,
             last_sync_started_at: session.last_sync_started_at,
             last_sync_completed_at: session.last_sync_completed_at,
+            last_successful_sync_at: session.last_successful_sync_at,
             last_sync_error: session.last_sync_error,
             webview_login_supported: None,
+            auto_reconnect: None,
         }
+    }
+
+    /// `Some(stored)` where the feature exists, `None` (the field is left out) where it does not.
+    pub fn with_auto_reconnect(mut self, stored: Option<bool>) -> Self {
+        self.auto_reconnect = stored;
+        self
     }
 
     pub fn with_webview_supported(mut self, supported: bool) -> Self {
         self.webview_login_supported = supported.then_some(true);
         self
-    }
-}
-
-impl SessionView for SessionStatusResponse {
-    fn is_active(&self) -> bool {
-        self.is_active
-    }
-
-    fn last_sync_error(&self) -> Option<SidecarErrorCode> {
-        self.last_sync_error
     }
 }
 

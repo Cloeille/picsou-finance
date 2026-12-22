@@ -5,10 +5,14 @@ use std::collections::HashSet;
 
 use axum::extract::State;
 use axum::http::StatusCode;
+use chrono::{DateTime, NaiveDateTime, Utc};
+use rust_decimal::Decimal;
 use serde::Serialize;
 
+use super::dto::AccountResponse;
+use super::jdecimal;
 use super::meta::detach_scpi_funds;
-use super::seams::{ConnectionKind, ConnectionRef};
+use super::seams::{ConnectionKind, ConnectionRef, RemovalLock};
 use crate::AppState;
 use crate::auth::Auth;
 use crate::db::{self, AsDbHandle, DbExec, DbHandle};
@@ -16,7 +20,27 @@ use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
 use crate::ledger::accounts;
 use crate::ledger::locks::LockedConnection;
-use crate::ledger::model::{Account, CORUM_LIFE_EXTERNAL_ID_PREFIX};
+use crate::ledger::model::{
+    Account, AccountType, CORUM_LIFE_EXTERNAL_ID_PREFIX, YOMONI_LIFE_EXTERNAL_ID_PREFIX,
+};
+use crate::ledger::providers;
+
+#[serde_with::skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedAccountResponse {
+    pub id: i64,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub account_type: AccountType,
+    pub provider: Option<String>,
+    pub institution_name: Option<String>,
+    pub currency: String,
+    #[serde(with = "jdecimal")]
+    pub current_balance: Decimal,
+    pub is_manual: bool,
+    pub deleted_at: DateTime<Utc>,
+}
 
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -56,7 +80,7 @@ async fn scpi_links(db: impl DbExec<'_>, member_id: i64) -> sqlx::Result<ScpiLin
 }
 
 /// The external-id prefixes of the syncs that own one connection per member.
-const SINGLETON_PREFIXES: [(&str, ConnectionKind); 13] = [
+const SINGLETON_PREFIXES: [(&str, ConnectionKind); 16] = [
     ("amundi_", ConnectionKind::Amundi),
     ("cmes_", ConnectionKind::Cmes),
     ("cic_", ConnectionKind::Cic),
@@ -67,9 +91,12 @@ const SINGLETON_PREFIXES: [(&str, ConnectionKind); 13] = [
     ("ft_", ConnectionKind::Fortuneo),
     ("ibkr_", ConnectionKind::Ibkr),
     ("sfin_", ConnectionKind::Simplefin),
+    (YOMONI_LIFE_EXTERNAL_ID_PREFIX, ConnectionKind::Yomoni),
     ("wise_jar_", ConnectionKind::Wise),
     ("lbp_", ConnectionKind::Lbp),
     ("bnp_", ConnectionKind::Bnp),
+    ("bricks_", ConnectionKind::Bricks),
+    ("premiere_brique_", ConnectionKind::PremiereBrique),
 ];
 
 fn singleton(kind: ConnectionKind) -> Option<ConnectionRef> {
@@ -80,7 +107,9 @@ fn singleton(kind: ConnectionKind) -> Option<ConnectionRef> {
 }
 
 fn resolve(account: &Account, links: &ScpiLinks) -> Option<ConnectionRef> {
-    if let Some(requisition) = account.requisition_id {
+    if !account.is_manual
+        && let Some(requisition) = account.requisition_id
+    {
         return Some(ConnectionRef {
             kind: ConnectionKind::EnableBanking,
             discriminator: requisition.to_string(),
@@ -120,6 +149,24 @@ fn resolve(account: &Account, links: &ScpiLinks) -> Option<ConnectionRef> {
         return singleton(ConnectionKind::Louve);
     }
     None
+}
+
+/// Whether the provider is the only record of the synced account's bank: BNP Paribas and Hello
+/// bank!, like CIC and Crédit Mutuel, share a connector and its id prefix, and a sync closes only
+/// the accounts of the bank it read. An account already under another label may take the bank's
+/// name back.
+pub(super) fn provider_names_the_bank(account: &Account) -> bool {
+    !account.is_manual
+        && matches!(
+            account.provider.as_deref(),
+            Some(
+                providers::BNP | providers::HELLO_BANK | providers::CIC | providers::CREDIT_MUTUEL
+            )
+        )
+        && account
+            .external_account_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("bnp_") || id.starts_with("cic_"))
 }
 
 async fn has_other_live_account(
@@ -165,7 +212,11 @@ async fn label(
         K::Exchange => connection.discriminator.clone(),
         K::Amundi => "Amundi".to_owned(),
         K::Cmes => "Crédit Mutuel / CIC Épargne Salariale".to_owned(),
-        K::Cic => "CIC".to_owned(),
+        // One connector for two banks: the connection is named after the one it logged in to.
+        K::Cic if account.provider.as_deref() == Some(providers::CREDIT_MUTUEL) => {
+            providers::CREDIT_MUTUEL.to_owned()
+        }
+        K::Cic => providers::CIC.to_owned(),
         K::Natixis => "Natixis Interépargne".to_owned(),
         K::TradeRepublic => "Trade Republic".to_owned(),
         K::BourseDirect => "Bourse Direct".to_owned(),
@@ -176,8 +227,11 @@ async fn label(
         K::Louve => "Louve Invest".to_owned(),
         K::Lbp => "La Banque Postale".to_owned(),
         K::Bnp => "BNP Paribas".to_owned(),
+        K::Bricks => "Bricks".to_owned(),
+        K::PremiereBrique => "La Première Brique".to_owned(),
         K::Ibkr => "Interactive Brokers".to_owned(),
         K::Simplefin => "SimpleFIN".to_owned(),
+        K::Yomoni => "Yomoni".to_owned(),
         K::Wise => "Wise Jars".to_owned(),
         K::EnableBanking => {
             let name: Option<Option<String>> =
@@ -241,13 +295,44 @@ pub async fn delete_account_with_impact(
     member_id: i64,
     id: i64,
 ) -> AppResult<DeletionImpact> {
-    let mut tx = state.db.begin().await?;
-    let account = find_owned(&mut tx.as_handle(), id, member_id).await?;
-    let mut links = scpi_links(&mut tx, member_id).await?;
-    let connection = resolve(&account, &links);
+    // Inspect the account's connection kind BEFORE opening a DB write transaction so any
+    // in-process connector write lock is acquired before SQLite's `writer_gate`, matching the
+    // lock order of connector login/disconnect handlers (connector write lock -> DB transaction).
+    let pre_kind = {
+        let mut read = state.db.pool_handle();
+        if let Some(account) = accounts::find_by_id_and_member(&mut read, id, member_id).await? {
+            let links = scpi_links(&mut read, member_id).await?;
+            resolve(&account, &links).map(|c| c.kind)
+        } else {
+            None
+        }
+    };
+    let mut removal_lock = match pre_kind {
+        Some(kind) => state.accounts.connections.lock_for_removal(kind).await,
+        None => RemovalLock::none(),
+    };
+    let (mut tx, account, mut links, connection) =
+        loop {
+            let mut tx = state.db.begin().await?;
+            let account = find_owned(&mut tx.as_handle(), id, member_id).await?;
+            let links = scpi_links(&mut tx, member_id).await?;
+            let connection = resolve(&account, &links);
+            if let Some(kind) = connection.as_ref().map(|c| c.kind).filter(|k| {
+                state.accounts.connections.requires_lock(*k) && !removal_lock.covers(*k)
+            }) {
+                // Account became live or changed kind between pre-read and `tx`: release `tx`
+                // (and SQLite's `writer_gate`) before acquiring the connector write lock, then retry.
+                drop(tx);
+                drop(removal_lock);
+                removal_lock = state.accounts.connections.lock_for_removal(kind).await;
+                continue;
+            }
+            break (tx, account, links, connection);
+        };
     let locked = match connection.as_ref().map(|c| c.kind) {
         Some(ConnectionKind::Corum) => Some(LockedConnection::Corum),
         Some(ConnectionKind::Louve) => Some(LockedConnection::Louve),
+        Some(ConnectionKind::Yomoni) => Some(LockedConnection::Yomoni),
         _ => None,
     };
     if let Some(locked) = locked {
@@ -294,7 +379,7 @@ pub async fn delete_account_with_impact(
             let outcome = state
                 .accounts
                 .connections
-                .remove(&mut tx.as_handle(), &connection, member_id)
+                .remove(&mut tx.as_handle(), &connection, member_id, &removal_lock)
                 .await?;
             after_commit = outcome.after_commit;
             outcome.removed
@@ -307,6 +392,7 @@ pub async fn delete_account_with_impact(
         }
     }
     tx.commit().await?;
+    drop(removal_lock);
     if let Some(run) = after_commit {
         run();
     }
@@ -314,7 +400,7 @@ pub async fn delete_account_with_impact(
 }
 
 /// AccountService.delete: soft-deletes the row after detaching what still points at it.
-async fn soft_delete(
+pub(crate) async fn soft_delete(
     conn: &mut DbHandle<'_>,
     account: &Account,
     member_id: i64,
@@ -323,7 +409,7 @@ async fn soft_delete(
 ) -> AppResult<()> {
     // The fund-code unique indexes do not exclude soft-deleted rows, and a sync would recreate
     // the account of a fund it has not seen: detach and tombstone the funds.
-    detach_scpi_funds(&mut *conn, account.id, member_id).await?;
+    detach_scpi_funds(&mut *conn, account.id, member_id, now).await?;
     // ON DELETE SET NULL never fires on a soft delete.
     db::query("UPDATE debt SET linked_account_id = NULL WHERE linked_account_id = $1")
         .bind(account.id)
@@ -342,4 +428,129 @@ async fn soft_delete(
         .execute(&mut *conn)
         .await?;
     Ok(())
+}
+
+fn deleted_at_utc(local: NaiveDateTime, zone: chrono_tz::Tz) -> DateTime<Utc> {
+    local
+        .and_local_timezone(zone)
+        .earliest()
+        .map(|dt| dt.with_timezone(&Utc))
+        .unwrap_or_else(|| local.and_utc())
+}
+
+/// The `wallet_address` id inside a wallet account's external id (`wallet_<chain>_<id>`).
+fn wallet_address_id(external_id: &str) -> Option<i64> {
+    let rest = external_id.strip_prefix("wallet_")?;
+    let (_, id) = rest.rsplit_once('_')?;
+    id.parse().ok()
+}
+
+async fn wallet_address_exists<'e>(
+    db: impl crate::db::DbExec<'e>,
+    id: i64,
+    member_id: i64,
+) -> AppResult<bool> {
+    Ok(crate::db::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM wallet_address WHERE id = $1 AND member_id = $2)",
+    )
+    .bind(id)
+    .bind(member_id)
+    .fetch_one(db)
+    .await?)
+}
+
+/// `GET /api/accounts/deleted`: lists the authenticated member's own soft-deleted accounts.
+pub async fn list_deleted_accounts(
+    State(state): State<AppState>,
+    auth: Auth,
+) -> AppResult<axum::Json<Vec<DeletedAccountResponse>>> {
+    let zone = state.clock.zone();
+    let rows = accounts::find_soft_deleted_by_member(&state.db, auth.member_id).await?;
+    Ok(axum::Json(
+        rows.into_iter()
+            .map(|row| DeletedAccountResponse {
+                id: row.id,
+                name: row.name,
+                account_type: row.account_type,
+                provider: row.provider,
+                institution_name: row.institution_name,
+                currency: row.currency,
+                current_balance: super::scale::column(row.current_balance, 8),
+                is_manual: row.is_manual,
+                deleted_at: deleted_at_utc(row.deleted_at, zone),
+            })
+            .collect(),
+    ))
+}
+
+/// `POST /api/accounts/{id}/restore`: restores an owned soft-deleted account, refusing live
+/// duplicates (same external id or same IBAN + currency) with 409 Conflict.
+pub async fn restore_account(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<i64>,
+) -> AppResult<axum::Json<AccountResponse>> {
+    let mut tx = state.db.begin().await?;
+    let row = accounts::find_soft_deleted_by_id_and_member(&mut tx, id, auth.member_id)
+        .await?
+        .ok_or_else(accounts::account_not_found)?;
+    if let Some(ext) = row
+        .external_account_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        && accounts::exists_live_by_external_id_other_than(&mut tx, ext, auth.member_id, id).await?
+    {
+        return Err(AppError::coded(
+            StatusCode::CONFLICT,
+            "ACCOUNT_RESTORE_DUPLICATE",
+            "A live account with the same external identifier already exists",
+        ));
+    }
+    // A wallet account's external id embeds its wallet_address row id. Once that row is gone,
+    // adding the address again gives another id, so the restored account could never sync and
+    // would sit beside the new one, counting the same coins twice.
+    if let Some(wallet_id) = row
+        .external_account_id
+        .as_deref()
+        .and_then(wallet_address_id)
+        && !wallet_address_exists(&mut tx, wallet_id, auth.member_id).await?
+    {
+        return Err(AppError::coded(
+            StatusCode::CONFLICT,
+            "ACCOUNT_RESTORE_WALLET_REMOVED",
+            "The wallet behind this account was removed; add the wallet again instead",
+        ));
+    }
+    if let Some(iban) = row.iban.as_deref().filter(|s| !s.trim().is_empty())
+        && accounts::exists_by_iban_currency_and_member_other_than(
+            &mut tx,
+            iban,
+            &row.currency,
+            auth.member_id,
+            id,
+        )
+        .await?
+    {
+        return Err(AppError::coded(
+            StatusCode::CONFLICT,
+            "ACCOUNT_RESTORE_DUPLICATE",
+            "A live account with the same IBAN and currency already exists",
+        ));
+    }
+    let restored =
+        accounts::restore_soft_deleted_by_id(&mut tx, id, auth.member_id, state.clock.now())
+            .await?;
+    if restored == 0 {
+        return Err(accounts::account_not_found());
+    }
+    let account = super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+    tx.commit().await?;
+    let response = super::service::viewer_response(
+        &state,
+        &mut state.db.pool_handle(),
+        &account,
+        auth.member_id,
+    )
+    .await?;
+    Ok(axum::Json(response))
 }

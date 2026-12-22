@@ -3,9 +3,12 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 
 export function LoadingSkeleton() {
   return (
-    <div className="space-y-6">
-      <Skeleton className="h-8 w-48" />
+    <div>
+      <div className="mb-[var(--page-header-gap)] md:min-h-[var(--page-header-height)]">
+        <Skeleton className="h-[34px] w-48" />
+      </div>
 
+      <div className="space-y-6">
       {/* Net worth hero card */}
       <Card>
         <CardContent>
@@ -46,6 +49,7 @@ export function LoadingSkeleton() {
           <Skeleton className="h-16 w-full rounded-xl" />
         </CardContent>
       </Card>
+      </div>
     </div>
   )
 }

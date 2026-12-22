@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { chooseSelectOption } from '@/test/radix-select'
+import { chooseSelectorOption } from '@/test/astryx-selector'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -66,6 +66,15 @@ function renderModal(onClose: () => void) {
   )
 }
 
+/** Waits for the form, then picks a sector in its Selector. */
+async function chooseHealthcare() {
+  await screen.findByRole('button', { name: 'common.save' })
+  await chooseSelectorOption(
+    () => screen.getByRole('button', { name: /analysis\.classification\.sector/ }),
+    'holdings.insight.sectorNames.healthcare',
+  )
+}
+
 describe('HoldingClassificationModal', () => {
   beforeEach(() => {
     holdingClassification.mockReset()
@@ -83,9 +92,8 @@ describe('HoldingClassificationModal', () => {
     const onClose = vi.fn()
     renderModal(onClose)
 
-    await screen.findByText('common.save')
-    chooseSelectOption(screen.getByLabelText('analysis.classification.sector'), 'healthcare')
-    fireEvent.click(screen.getByText('common.save'))
+    await chooseHealthcare()
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
 
     await waitFor(() => expect(classifyHolding).toHaveBeenCalled())
     await waitFor(() => expect(onClose).toHaveBeenCalled())
@@ -97,9 +105,10 @@ describe('HoldingClassificationModal', () => {
 
     renderModal(vi.fn())
 
-    await screen.findByText('common.save')
-    chooseSelectOption(screen.getByLabelText('analysis.classification.sector'), 'healthcare')
-    fireEvent.click(screen.getByText('common.save'))
+    // What the sources found is shown under its field: the sector and the country here.
+    expect(await screen.findAllByText('analysis.classification.inferred')).toHaveLength(2)
+    await chooseHealthcare()
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
 
     // The inferred sector is shown but never pre-selected, so leaving country alone must send
     // null rather than adopting the provider's guess as a permanent override.
@@ -110,5 +119,20 @@ describe('HoldingClassificationModal', () => {
         wealthTier: null,
       }),
     )
+  })
+
+  it('shows a retryable error state when loading fails and displays save errors', async () => {
+    holdingClassification.mockRejectedValueOnce(new Error('Network down'))
+    renderModal(vi.fn())
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Network down')
+
+    holdingClassification.mockResolvedValueOnce(view)
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    await screen.findByRole('button', { name: 'common.save' })
+
+    classifyHolding.mockRejectedValueOnce(new Error('Save failed'))
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Save failed')
   })
 })

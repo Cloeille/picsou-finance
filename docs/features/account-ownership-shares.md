@@ -1,6 +1,6 @@
 # Feature: Ownership shares
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -39,6 +39,7 @@ GET /dashboard
 PUT /accounts/{id}/ownership
   └─> requireOwner            a co-owner cannot reallocate shares
        ├─ type is REAL_ESTATE, SCPI or LOAN?   else 422
+       ├─ non-admin adds a member not in the existing split (besides owner)?   403 (before any member lookup)
        ├─ sum <= 100?                    else 422
        ├─ owner present in the split?    else 422
        └─ delete-then-insert (JPQL delete: a derived one trips the unique key)
@@ -52,7 +53,12 @@ PUT /accounts/{id}/ownership
 - `backend-rs/src/accounts/ownership.rs`, `backend-rs/src/accounts/ownership.rs`
 - Weighted consumers: `backend-rs/src/accounts/dashboard.rs`, `backend-rs/src/accounts/meta.rs` (`loan_summary`),
   `backend-rs/src/accounts/history.rs`, `backend-rs/src/family/view.rs`, `backend-rs/src/wealth/goals/`
-- `components/property/OwnershipEditor.tsx`
+- `components/property/OwnershipEditor.tsx` — the split read on the page (each holder and their
+  share, what nobody in Picsou holds); "Edit", for the owner, opens it in a `DialogForm` with its
+  own Save. Each holder's share is a field named after the holder, written in the reader's language
+  ("33,5"); the total turns red only past 100 %, and then a message under it says why Save does
+  nothing, Save itself staying enabled. The form used to sit open on the page, disabled for a
+  co-owner
 - `pages/accounts/AccountDetailPage.tsx` — the loan account sheet carries the same editor next to the loan section (not inside it), so a mortgage split stays editable without debt details, for owners and co-owners (issues #354, #550)
 
 ## Technical choices
@@ -104,7 +110,11 @@ PUT /accounts/{id}/ownership
 - **Removing a member frees their share rather than redistributing it.** Automatic
   redistribution would be a guess about a real-world event Picsou knows nothing about.
 - **`/family/members` is admin-only.** The ownership editor fetches the roster only for
-  admins — a non-admin owner edits the members already in the split.
+  admins — a non-admin owner edits the members already in the split. The backend
+  (`accounts::ownership::replace_ownership`) enforces the same rule: any `memberId` not already
+  in the account's split (other than the owner) is rejected with `403 Forbidden` before any
+  `family_member` lookup, preventing both member enumeration and unilateral co-ownership
+  attachment.
 - **`shareFor` is for a single account, `sharesFor` for a set — never `shareFor` in a loop.**
   `shareFor` issues one `findByAccountId` per call, so a loop turns into one round trip per
   account; `sharesFor` answers the whole set with one `IN` clause. It matters most where the
@@ -129,6 +139,9 @@ PUT /accounts/{id}/ownership
   trap it was written around — a `replace` that ran earlier in the same context leaves the
   owner loaded, so the association resolves to that managed instance and the proxy never
   appears; only a cold context (every HTTP request) reproduces the failure
+- `OwnershipEditor.test.tsx` — the split read without a Save of its own, changed in a dialog that
+  sends only the holders and closes once saved, a split over 100 % refused with its reason while
+  Save stays enabled, a French share read with its comma, a co-owner given nothing to change
 - `RealEstateSummaryServiceTest` — divergent property/loan shares, and loan shares resolved in
   one query per property
 - `FamilyViewServiceTest` / `GoalServiceTest` — shares resolved in a single batch call

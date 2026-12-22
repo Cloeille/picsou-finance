@@ -1,7 +1,7 @@
 //! DashboardService: totals, net-worth history over the range, distributions, liabilities and
 //! goal summaries of the member's visible accounts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::{RawQuery, State};
 use chrono::{Datelike, NaiveDate};
@@ -16,7 +16,7 @@ use crate::AppState;
 use crate::auth::Auth;
 use crate::error::AppResult;
 use crate::ledger::decimal::divide;
-use crate::ledger::model::{Account, AccountType};
+use crate::ledger::model::{Account, AccountType, CardNature};
 use crate::ledger::{access, loans, valuation};
 
 const HUNDRED: Decimal = Decimal::from_parts(100, 0, 0, false, 0);
@@ -73,6 +73,9 @@ pub struct LiabilityEntry {
     #[serde(with = "jdecimal::option")]
     payment_due_amount_eur: Option<Decimal>,
     payment_due_date: Option<NaiveDate>,
+    /// A card's nature: the liabilities card reads a past due date as the last statement only
+    /// for a deferred-debit card.
+    card_nature: Option<CardNature>,
 }
 
 /// The months of history a dashboard range shows; the range never filters the totals.
@@ -141,6 +144,7 @@ pub async fn get_dashboard(
     visible.retain(|a| !a.hidden);
     let shares = access::shares_for(&mut conn, &visible, member_id).await?;
     let batch = valuation::ValuationBatch::load(&mut conn, &visible).await?;
+    valuation::prefetch_batch(prices, &visible, &batch, today).await;
     let holding_counts: HashMap<i64, usize> = visible
         .iter()
         .map(|a| (a.id, batch.holdings.get(&a.id).map_or(0, Vec::len)))
@@ -149,7 +153,6 @@ pub async fn get_dashboard(
     let mut total_assets = Decimal::ZERO;
     let mut total_liabilities = Decimal::ZERO;
     let mut values: HashMap<i64, Decimal> = HashMap::new();
-    let mut unweighted_liabilities: HashMap<i64, Decimal> = HashMap::new();
     // Child accounts (pockets) are already inside their parent's balance.
     let top_level_accounts: Vec<Account> = visible
         .iter()
@@ -185,9 +188,6 @@ pub async fn get_dashboard(
             }
             _ => val.live_eur,
         };
-        if a.account_type.is_liability() {
-            unweighted_liabilities.insert(a.id, value);
-        }
         let share = shares.get(&a.id).copied().unwrap_or(Decimal::ZERO);
         let value = access::weigh(value, share);
         values.insert(a.id, value);
@@ -252,10 +252,21 @@ pub async fn get_dashboard(
         }
         let (mut monthly, mut percent_paid) = (None, None);
         if let Some(debt) = debts.get(&a.id) {
-            monthly = loans::resolve_monthly_payment(debt).map(|m| access::weigh(m, share));
+            if let Some(m) = loans::resolve_monthly_payment(debt) {
+                let monthly_eur = prices
+                    .to_eur(Some(m), &a.currency, a.ticker.as_deref(), today)
+                    .await;
+                monthly = Some(access::weigh(monthly_eur, share));
+            }
             if debt.borrowed_amount > Decimal::ZERO {
-                let remaining = unweighted_liabilities[&a.id].abs();
-                let repaid = sub(debt.borrowed_amount, remaining);
+                let remaining_native =
+                    if a.account_type == AccountType::Loan && loans::has_schedule(debt) {
+                        loans::compute_remaining_balance(debt, today)
+                    } else {
+                        a.current_balance
+                    }
+                    .abs();
+                let repaid = sub(debt.borrowed_amount, remaining_native);
                 let paid = divide(
                     repaid,
                     debt.borrowed_amount,
@@ -280,9 +291,17 @@ pub async fn get_dashboard(
             percent_paid,
             payment_due_amount_eur: due_amount,
             payment_due_date: due_date,
+            card_nature: a
+                .card_nature
+                .filter(|_| a.account_type == AccountType::CreditCard),
         });
     }
-    let goal_summaries = state.accounts.goals.summaries(&state, member_id).await?;
+    let visible_ids: HashSet<i64> = visible.iter().map(|a| a.id).collect();
+    let goal_summaries = state
+        .accounts
+        .goals
+        .summaries_preloaded(&state, &mut conn, member_id, &shares, &batch, &visible_ids)
+        .await?;
     Ok(axum::Json(DashboardResponse {
         total_net_worth,
         total_liabilities,

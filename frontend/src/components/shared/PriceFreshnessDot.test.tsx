@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('react-i18next', () => ({
@@ -12,7 +12,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/lib/utils', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/utils')>(),
   formatDate: (value: string) => value,
-  formatTimeAgo: (value: string) => value,
+  formatSince: (value: string) => value,
 }))
 
 const { PriceFreshnessDot } = await import('./PriceFreshnessDot')
@@ -27,9 +27,10 @@ describe('PriceFreshnessDot', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    vi.restoreAllMocks()
   })
 
-  it('marks a recently synced bank fallback amber when its NAV date is old', () => {
+  it('marks a recently synced bank fallback as not live when its NAV date is old', () => {
     render(
       <PriceFreshnessDot
         priceUpdatedAt={new Date(NOW.getTime() - 60_000).toISOString()}
@@ -38,7 +39,7 @@ describe('PriceFreshnessDot', () => {
     )
 
     expect(screen.getByRole('img', { name: 'accounts.priceAsOf 2026-08-18' }))
-      .toHaveClass('bg-amber-500')
+      .toHaveClass('bg-[var(--color-icon-warning)]')
     expect(screen.queryByRole('img', { name: 'accounts.priceLive' })).not.toBeInTheDocument()
   })
 
@@ -50,6 +51,41 @@ describe('PriceFreshnessDot', () => {
       />,
     )
 
-    expect(screen.getByRole('img', { name: 'accounts.priceLive' })).toHaveClass('bg-emerald-500')
+    expect(screen.getByRole('img', { name: 'accounts.priceLive' })).toHaveClass('bg-[var(--color-icon-success)]')
+  })
+
+  it('shares a single 30s interval across multiple live dots and flips them stale together', () => {
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+    const updatedAt = new Date(NOW.getTime() - 60_000).toISOString()
+
+    const { unmount } = render(
+      <>
+        <PriceFreshnessDot priceUpdatedAt={updatedAt} />
+        <PriceFreshnessDot priceUpdatedAt={updatedAt} />
+        <PriceFreshnessDot priceUpdatedAt={updatedAt} />
+      </>,
+    )
+
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByRole('img', { name: 'accounts.priceLive' })).toHaveLength(3)
+
+    act(() => { vi.advanceTimersByTime(3 * 60 * 1000) })
+
+    expect(screen.queryByRole('img', { name: 'accounts.priceLive' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('img', { name: `accounts.priceStale ${updatedAt}` })).toHaveLength(3)
+
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does not start any interval when staleAsOf is set or priceUpdatedAt is null', () => {
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+    render(
+      <>
+        <PriceFreshnessDot priceUpdatedAt={null} />
+        <PriceFreshnessDot priceUpdatedAt={NOW.toISOString()} staleAsOf="2026-08-18" />
+      </>,
+    )
+    expect(setIntervalSpy).not.toHaveBeenCalled()
   })
 })

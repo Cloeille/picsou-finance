@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 
@@ -411,6 +411,39 @@ describe('TradeRepublicTab session status', () => {
     renderTab()
 
     expect(await screen.findByText('sync.tr.queued')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['initiate', '/tr/auth/initiate'],
+    ['complete', '/tr/auth/complete'],
+    ['sync', '/tr/sync'],
+    ['disconnect', '/tr/session'],
+  ])('reports the %s step when that call fails', async (step, failing) => {
+    const signedIn = step === 'sync' || step === 'disconnect'
+    serve({ ...DISCONNECTED, isActive: signedIn })
+    const answer = (url: string) => url === failing
+      ? Promise.reject({ response: { status: 502, data: { code: 'UPSTREAM_FORMAT_CHANGED' } } })
+      : Promise.resolve({ data: OTP_INIT })
+    apiPost.mockImplementation(answer)
+    apiDelete.mockImplementation(answer)
+
+    renderTab()
+    if (step === 'sync') {
+      fireEvent.click(await screen.findByRole('button', { name: 'sync.tr.sync' }))
+    } else if (step === 'disconnect') {
+      fireEvent.click(await screen.findByRole('button', { name: 'sync.tr.clearSession' }))
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'sync.tr.clearSession' }))
+    } else {
+      await fillCredentials()
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      if (step === 'complete') {
+        fireEvent.change(await screen.findByLabelText('sync.tr.tan'), { target: { value: '9876' } })
+        fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      }
+    }
+
+    fireEvent.click(await screen.findByRole('button', { name: 'sync.reportProblem.action' }))
+    expect(screen.getByTestId('connector-report-body')).toHaveTextContent(`- Step: ${step}`)
   })
 
   it('does not offer the connector report button on CSV import failures', async () => {

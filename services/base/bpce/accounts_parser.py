@@ -65,8 +65,9 @@ FAMILY_SAVINGS_AVAILABLE = "3"
 LIVRET_A_LABEL = "LIVRET A"
 
 # Observed live 2026-10-13: `productFamilyPFM.code` / `subProductFamilyPFM.code`.
-# PEL `3/04` and LEP `3/27` observed live 2026-11-06; Compte sur Livret `3/02` and
-# PEL `3/04` observed live on Banque Populaire 2026-11-08 (all with a `contractPfmId`);
+# PEL `3/04` and LEP `3/27` observed live on Caisse d'Epargne 2026-11-06;
+# Compte sur Livret `3/02` and PEL `3/04` (2026-11-08) and LEP `3/27` (2026-11-28)
+# observed live on Banque Populaire (all with a `contractPfmId`);
 # term deposit `4/09` and cooperative shares `4/10` observed live on Banque Populaire
 # 2026-11-08 (both without `contractPfmId`).
 # Any other pair (insurance `5`, other sub codes) is unsupported, never fatal.

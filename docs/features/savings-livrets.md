@@ -1,6 +1,6 @@
 # Feature: Savings livrets (interest projection)
 
-> Last updated: 2026-06-28
+> Last updated: 2026-12-17
 > Status: **Implemented** (shipped 2026-06-28).
 
 ## Context
@@ -127,10 +127,14 @@ Per-quinzaine formula:
 interest_k = effective_capital_k × net_annual_rate_pct / 2400
 ```
 
-`effective_capital_k = starting_capital + Σ deposits[Q0…Q(k−1)] − Σ withdrawals[Q0…Qk]`
+`effective_capital_k = max(0, starting_capital + Σ deposits[Q0…Q(k−1)] − Σ withdrawals[Q0…Qk])`
 
 (Deposits from quinzaine *k* earn starting from *k+1*; withdrawals in quinzaine *k* reduce capital
-*immediately* from the start of *k*.)
+*immediately* from the start of *k*; interest-bearing capital per quinzaine is floored at zero so a
+withdrawal preceding a deferred deposit or an overdrawn balance never accrues negative interest.
+Within the current quinzaine, only movements dated on or before `asOf` are included, and remaining
+quinzaines after `asOf` are extrapolated using the floored capital that includes every movement
+dated on or before `asOf` — including deposits made in the current quinzaine.)
 
 **Starting capital** is resolved in order of preference:
 1. Earliest `BalanceSnapshot` found within the current year, minus the net transaction flows booked
@@ -207,12 +211,18 @@ for any account that has a `savings_interest_config` row.
 
 ### Frontend
 
-**`SavingsConfigSection.tsx`** (`frontend/src/features/savings/SavingsConfigSection.tsx`):
-- Product selector, annual rate input, gross/net toggle (hidden for regulated products), tax rate
-  input (shown only for COMMERCIAL + GROSS), optional ceiling field.
-- Projection card below the config form, shown only once a config is saved. Displays YTD estimate,
-  full-year projection, and next capitalisation date. Includes a disclaimer tooltip.
-- Mobile-responsive grid (single-column on narrow viewports, three-column on `sm+`).
+**`SavingsConfigSection.tsx`** (`frontend/src/features/savings/SavingsConfigSection.tsx`), two
+Astryx cards:
+- **Interest first**, once a rate is saved: so far this year, over the year and the next payment
+  date, an Astryx `MetadataList` (three columns, one on a phone with each label above its figure).
+  A skeleton holds its place while it loads.
+- **The rate** under it: the product (an adaptive `Selector`), the annual rate, then "Le taux est"
+  brut or net (a `SegmentedControl`, hidden for a regulated livret, whose rate field says its
+  interest is not taxed), the tax rate when a commercial rate is gross (30 % flat tax by default),
+  and the optional ceiling. Figures are written in the reader's language ("2,4", not "2.4").
+- A field that blocks says why under itself after the first press of Save; Save is never
+  disabled. Saving shows « Taux enregistré. ». Removing the rate asks nothing: « Taux retiré. »
+  comes with Annuler, which saves the previous rate again.
 
 **`isSavings` gate** (`AccountDetailPage.tsx`):
 ```ts
@@ -230,9 +240,11 @@ Rendered when `GET /api/savings/suggestions` returns at least one item. A neutra
 surface as `Card`, monochrome `PiggyBank` badge, outline button) displays a count and deep-links to
 the first suggested account with `?tab=config`.
 
-**Savings tabs** (`AccountDetailPage.tsx`): the Overview / Configuration tabs are controlled by
-the `tab` query parameter (`?tab=config` selects the configuration tab, anything else the
-overview); switching tabs rewrites it with `replace`, as on `/admin`, `/settings` and `/sync`.
+**Savings tabs** (`AccountDetailPage.tsx`): under the balance and its curve, two Astryx tabs,
+"Transactions" and "Rate and interest", are controlled by the `tab` query parameter
+(`?tab=config` selects the rate tab, anything else the transactions); switching tabs rewrites it
+with `replace`, as on `/admin` and `/settings`. The first tab's card leaves its own
+"Transactions" title to the tab.
 
 **Demo mode** (`frontend/src/demo/index.ts`):
 Handlers cover `GET /savings/suggestions`, `PUT /accounts/{id}/savings-config`,
@@ -337,7 +349,7 @@ projection against it.
   404 when no config for projection.
 
 **Frontend:**
-- `frontend/src/features/savings/savings.test.tsx` — component tests for `SavingsConfigSection`.
+- `frontend/src/features/savings/savings.test.tsx` — component tests for `SavingsConfigSection`: the interest card's skeleton and figures, the regulated and commercial forms, the rate in French, the error under the rate after a press with nothing sent, and a removal undone from its notification.
 
 ## Links
 

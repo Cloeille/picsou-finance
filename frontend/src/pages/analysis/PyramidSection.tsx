@@ -1,91 +1,78 @@
 import { useTranslation } from 'react-i18next'
-import { ArrowRight, Check, Info, TrendUp } from '@phosphor-icons/react'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Progress } from '@/components/ui/progress'
-import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { cn, formatDecimal, formatPercent } from '@/lib/utils'
+import { Info } from '@phosphor-icons/react'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Icon } from '@astryxdesign/core/Icon'
+import { ProgressBar } from '@astryxdesign/core/ProgressBar'
+import { Text } from '@astryxdesign/core/Text'
+import { CardHeader } from '@/components/shared/CardHeader'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
+import { formatDecimal, formatPercent } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
-import type { WealthAlert, WealthPyramid, WealthTier, WealthTierLine } from '@/types/api'
+import type { WealthAlert, WealthPyramid, WealthTierLine } from '@/types/api'
 
-/**
- * Tier colours reuse the Accounts page's asset-group palette so the same money keeps the same
- * colour across the app.
- */
-const TIER_COLORS: Record<WealthTier, string> = {
-  SAFETY_NET: '#10b981',
-  REAL_ESTATE: '#8b5cf6',
-  EQUITY: '#3b82f6',
-  CRYPTO: '#0ea5e9',
-  ALTERNATIVE: '#64748b',
-}
-
-/** Gap in points beyond which a tier is worth flagging rather than merely reporting. */
+/** Gap in points beyond which a tier's distance to its target is worth saying in euros. */
 const NOTABLE_GAP = 5
 
-function scoreTone(score: number): string {
-  if (score >= 75) return 'text-emerald-600 dark:text-emerald-400'
-  if (score >= 50) return 'text-foreground'
-  return 'text-rose-600 dark:text-rose-400'
+/**
+ * The tab's conclusion, in one sentence, from the most pressing fact down: no score at all, a
+ * cushion short of its target, money to move between tiers, or nothing to do. Observations,
+ * not advice: the targets are the member's own.
+ */
+function Conclusion({ pyramid }: { pyramid: WealthPyramid }) {
+  const { t } = useTranslation()
+  const { safetyNet, score } = pyramid
+  // The wire format drops null fields: `== null` covers an absent one too.
+  const sentence =
+    score.global == null
+      ? t('analysis.balance.conclusion.notRated')
+      : safetyNet.known && safetyNet.coverage != null && safetyNet.coverage < 1
+        ? t('analysis.balance.conclusion.cushionShort', {
+            percent: formatPercent(safetyNet.coverage * 100, { fractionDigits: 0 }),
+          })
+        : score.allocation != null && score.misplacedPercent >= NOTABLE_GAP
+          ? t('analysis.balance.conclusion.misplaced', { percent: formatPercent(score.misplacedPercent) })
+          : t('analysis.balance.conclusion.onTarget')
+  return <Text type="large" weight="semibold">{sentence}</Text>
 }
 
-function TierRow({ line }: { line: WealthTierLine }) {
+/** The score, what it measures and what moves it, folded under the conclusion. */
+function ScoreDetails({ pyramid }: { pyramid: WealthPyramid }) {
   const { t } = useTranslation()
-  const notable = Math.abs(line.gapPercent) >= NOTABLE_GAP
-  const color = TIER_COLORS[line.tier]
+  const { safetyNet, score } = pyramid
+  const outOf100 = (value: number | null | undefined) =>
+    value == null ? t('analysis.score.notRated') : t('analysis.balance.outOf100', { value })
 
+  // The note and what makes it up, one a line. How it is computed is behind the note's icon:
+  // it used to open from a line of its own, under the note, and say it in a paragraph.
   return (
-    <div className="py-3.5 first:pt-0 last:pb-0">
-      <div className="mb-2 flex items-baseline justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            className="size-2.5 shrink-0 rounded-full"
-            style={{ backgroundColor: color }}
-            aria-hidden="true"
-          />
-          <span className="truncate text-sm font-medium text-foreground">
-            {t(`analysis.tiers.${line.tier}`)}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-baseline gap-2 text-sm tabular-nums">
-          <span className="font-semibold text-foreground">{formatPercent(line.actualPercent)}</span>
-          <span className="text-xs text-muted-foreground">
-            {t('analysis.targetShort', { value: formatPercent(line.targetPercent, { fractionDigits: 0 }) })}
-          </span>
-        </div>
-      </div>
-
-      {/* Target sits as a marker on the actual bar rather than as a second bar. */}
-      <div className="relative h-2 w-full overflow-hidden rounded-full bg-muted">
-        <div
-          className="h-full rounded-full transition-[width]"
-          style={{ width: `${Math.min(100, line.actualPercent)}%`, backgroundColor: color }}
+    <FactTable>
+      {score.global != null && (
+        <FactRow
+          id="score"
+          label={t('analysis.balance.scoreLabel')}
+          help={{ label: t('analysis.balance.howTitle'), content: t('analysis.balance.howBody') }}
+          value={t('analysis.balance.outOf100', { value: score.global })}
         />
-        {line.targetPercent > 0 && (
-          <div
-            className="absolute inset-y-0 w-0.5 bg-foreground/45"
-            style={{ left: `${Math.min(100, line.targetPercent)}%` }}
-            aria-hidden="true"
-          />
-        )}
-      </div>
-
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
-        <CurrencyDisplay value={line.valueEur} className="font-medium text-foreground/80" />
-        <div className="flex items-center gap-2">
-          <span className="text-muted-foreground">
-            {t('analysis.targetAmount')} <CurrencyDisplay value={line.targetEur} />
-          </span>
-          {notable && (
-            <span className="rounded-md bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
-              {line.gapPercent > 0 ? '+' : ''}
-              {formatDecimal(line.gapPercent, 1)} {t('analysis.points')}
-            </span>
-          )}
-        </div>
-      </div>
-    </div>
+      )}
+      <FactRow id="safetyNet" label={t('analysis.balance.safetyNetPart')} value={outOf100(safetyNet.known ? safetyNet.score : null)} />
+      <FactRow id="allocation" label={t('analysis.balance.allocationPart')} value={outOf100(score.allocation)} />
+      {score.cryptoPenalty > 0 && (
+        <FactRow
+          id="cryptoPenalty"
+          label={t('analysis.score.cryptoPenalty')}
+          value={t('analysis.balance.minusPoints', { value: formatDecimal(score.cryptoPenalty, 1) })}
+        />
+      )}
+      {score.leverageBonus > 0 && (
+        <FactRow
+          id="leverageBonus"
+          label={t('analysis.score.leverageBonus')}
+          value={t('analysis.balance.plusPoints', { value: formatDecimal(score.leverageBonus, 1) })}
+        />
+      )}
+    </FactTable>
   )
 }
 
@@ -95,26 +82,21 @@ function Alerts({ alerts }: { alerts: WealthAlert[] }) {
   if (alerts.length === 0) return null
 
   return (
-    <div className="mt-5 border-t border-border/60 pt-4">
-      <p className="mb-2.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-        {t('analysis.alertsTitle')}
-      </p>
-      <ul className="space-y-2">
+    <div className="flex flex-col gap-2 border-t border-border pt-4">
+      <Text weight="medium">{t('analysis.alertsTitle')}</Text>
+      <ul className="flex flex-col gap-2">
         {alerts.map((alert) => (
-          <li key={`${alert.code}-${alert.label ?? ''}`} className="flex items-start gap-2.5 text-sm">
-            <Info
-              className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <span className="text-muted-foreground">
+          <li key={`${alert.code}-${alert.label ?? ''}`} className="flex items-start gap-2.5">
+            <span className="mt-0.5 flex shrink-0 text-muted-foreground" aria-hidden>
+              <Icon icon={Info} />
+            </span>
+            <Text color="secondary">
               {t(`analysis.alerts.${alert.code}`, {
-                label: alert.label
-                  ? t(`analysis.tiers.${alert.label}`, alert.label)
-                  : '',
+                label: alert.label ? t(`analysis.tiers.${alert.label}`, alert.label) : '',
                 percent: formatPercent(alert.percent, { fractionDigits: 0 }),
                 value: money.amount(alert.valueEur),
               })}
-            </span>
+            </Text>
           </li>
         ))}
       </ul>
@@ -122,6 +104,133 @@ function Alerts({ alerts }: { alerts: WealthAlert[] }) {
   )
 }
 
+/**
+ * One investment tier: its share against the target marked on the same bar, its value, and,
+ * once the gap is worth acting on, that gap in euros, which a member can act on where "−6.4
+ * points" is not. Every bar is the app's one green: the name on each row says which tier it is.
+ */
+function TierRow({ line }: { line: WealthTierLine }) {
+  const { t } = useTranslation()
+  const money = useMoney()
+  const name = t(`analysis.tiers.${line.tier}`)
+  const whole = (v: number) => money.amount(v, undefined, { maximumFractionDigits: 0 })
+  const gapEur = line.valueEur - line.targetEur
+  const notable = Math.abs(line.gapPercent) >= NOTABLE_GAP
+  const targetPercent = formatPercent(line.targetPercent, { fractionDigits: 0 })
+
+  return (
+    <li className="flex flex-col gap-2 border-b border-border py-3.5 first:pt-0 last:border-b-0 last:pb-0">
+      <div className="flex items-baseline justify-between gap-3">
+        <Text weight="medium" className="min-w-0">{name}</Text>
+        <Text weight="semibold" hasTabularNumbers>{formatPercent(line.actualPercent)}</Text>
+      </div>
+      <ProgressBar
+        label={t('analysis.balance.tierBar', { tier: name, percent: formatPercent(line.actualPercent) })}
+        isLabelHidden
+        value={Math.min(100, Math.max(0, line.actualPercent))}
+        marks={line.targetPercent > 0 ? [{ value: Math.min(100, line.targetPercent), label: t('analysis.balance.targetMark', { percent: targetPercent }) }] : undefined}
+      />
+      {/* One line under the bar: how far from its target when that matters, else the target.
+          The amount and the target's amount at either end of a second line read as a pair of
+          unrelated figures. */}
+      <Text type="supporting" color="secondary" hasTabularNumbers>
+        {notable
+          ? t(gapEur > 0 ? 'analysis.balance.aboveTarget' : 'analysis.balance.belowTarget', {
+              amount: whole(Math.abs(gapEur)),
+              percent: targetPercent,
+            })
+          : t('analysis.balance.targetMark', { percent: targetPercent })}
+      </Text>
+    </li>
+  )
+}
+
+function SafetyNetCard({
+  pyramid,
+  onConfigureExpenses,
+}: {
+  pyramid: WealthPyramid
+  onConfigureExpenses?: () => void
+}) {
+  const { t } = useTranslation()
+  const money = useMoney()
+  const { safetyNet } = pyramid
+  const whole = (v: number) => money.amount(v, undefined, { maximumFractionDigits: 0 })
+  const coverage = safetyNet.coverage
+  const short = safetyNet.known && coverage != null && coverage < 1
+
+  return (
+    <Card padding={5}>
+      <CardHeader
+        title={t('analysis.safetyNet.cardTitle')}
+        actions={
+          !safetyNet.known ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              label={t('analysis.safetyNet.configureCta')}
+              isDisabled={!onConfigureExpenses}
+              onClick={onConfigureExpenses}
+            />
+          ) : undefined
+        }
+      />
+      <div className="flex flex-col gap-3">
+        {/* The figure alone on its line: its target is a line of the table below. */}
+        <Text type="display-3" weight="semibold" hasTabularNumbers>{whole(safetyNet.valueEur)}</Text>
+        {safetyNet.known && coverage != null && (
+          <>
+            <ProgressBar
+              label={t('analysis.safetyNet.cardTitle')}
+              isLabelHidden
+              value={Math.min(100, coverage * 100)}
+              // Short of its target, the cushion is a risk to watch, not a failure.
+              variant={short ? 'warning' : 'accent'}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              {short && (
+                <Badge
+                  variant="warning"
+                  label={t('analysis.safetyNet.short', { value: formatPercent(coverage * 100, { fractionDigits: 0 }) })}
+                />
+              )}
+              {!short && safetyNet.excessEur === 0 && <Badge variant="success" label={t('analysis.safetyNet.covered')} />}
+            </div>
+          </>
+        )}
+        {!safetyNet.known && <Text color="secondary">{t('analysis.safetyNet.unknown')}</Text>}
+        {(safetyNet.known || safetyNet.dailyCashEur > 0) && (
+          <FactTable className="mt-1">
+            {safetyNet.known && (
+              <FactRow id="target" label={t('analysis.balance.targetLabel')} value={whole(safetyNet.targetEur ?? 0)} />
+            )}
+            {safetyNet.excessEur > 0 && (
+              <FactRow
+                id="excess"
+                label={t('analysis.safetyNet.excess')}
+                help={{ label: t('analysis.safetyNet.excess'), content: t('analysis.balance.excessHint', { amount: whole(safetyNet.excessEur) }) }}
+                value={whole(safetyNet.excessEur)}
+              />
+            )}
+            {safetyNet.dailyCashEur > 0 && (
+              <FactRow
+                id="dailyCash"
+                label={t('analysis.balance.dailyCashLabel')}
+                help={{ label: t('analysis.balance.dailyCashLabel'), content: t('analysis.balance.dailyCash', { amount: whole(safetyNet.dailyCashEur) }) }}
+                value={whole(safetyNet.dailyCashEur)}
+              />
+            )}
+          </FactTable>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+/**
+ * Analysis → Équilibre: one sentence on where the patrimoine stands against the member's own
+ * targets, the score explained beneath it, then the cushion and the investment tiers.
+ */
 export function PyramidSection({
   pyramid,
   onConfigureExpenses,
@@ -130,162 +239,26 @@ export function PyramidSection({
   onConfigureExpenses?: () => void
 }) {
   const { t } = useTranslation()
-  const { safetyNet, score, alerts } = pyramid
-
-  const coveragePercent = safetyNet.coverage == null ? 0 : Math.min(100, safetyNet.coverage * 100)
 
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-12">
-      {/* Left column: score + concise observations */}
-      <Card className="lg:col-span-5">
-        <CardHeader>
-          <CardTitle>{t('analysis.score.title')}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {score.global == null ? (
-            <p className="text-sm text-muted-foreground">{t('analysis.score.notRatedYet')}</p>
-          ) : (
-            <div className="flex items-baseline gap-2 tabular-nums">
-              <span className={cn('text-4xl leading-none font-bold tracking-tight', scoreTone(score.global))}>
-                {score.global}
-              </span>
-              <span className="text-base text-muted-foreground">/ 100</span>
-            </div>
-          )}
-
-          {score.allocation != null && (
-            <p className="mt-2.5 text-sm text-muted-foreground">
-              {t('analysis.score.misplaced', { value: formatPercent(score.misplacedPercent) })}
-            </p>
-          )}
-
-          <dl className="mt-5 grid grid-cols-2 gap-2.5 text-sm">
-            <div className="rounded-lg bg-muted/50 px-3 py-2.5">
-              <dt className="text-xs text-muted-foreground">{t('analysis.score.safetyNet')}</dt>
-              <dd className="mt-1 font-semibold tabular-nums text-foreground">
-                {safetyNet.known && safetyNet.score != null
-                  ? `${safetyNet.score} / 100`
-                  : t('analysis.score.notRated')}
-              </dd>
-            </div>
-            <div className="rounded-lg bg-muted/50 px-3 py-2.5">
-              <dt className="text-xs text-muted-foreground">{t('analysis.score.allocation')}</dt>
-              <dd className="mt-1 font-semibold tabular-nums text-foreground">
-                {score.allocation == null
-                  ? t('analysis.score.notRated')
-                  : `${score.allocation} / 100`}
-              </dd>
-            </div>
-            {score.cryptoPenalty > 0 && (
-              <div className="col-span-2 flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2">
-                <dt className="text-xs text-muted-foreground">{t('analysis.score.cryptoPenalty')}</dt>
-                <dd className="text-sm font-medium tabular-nums text-rose-600 dark:text-rose-400">
-                  −{formatDecimal(score.cryptoPenalty, 1)}
-                </dd>
-              </div>
-            )}
-            {score.leverageBonus > 0 && (
-              <div className="col-span-2 flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2">
-                <dt className="text-xs text-muted-foreground">{t('analysis.score.leverageBonus')}</dt>
-                <dd className="text-sm font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
-                  +{formatDecimal(score.leverageBonus, 1)}
-                </dd>
-              </div>
-            )}
-          </dl>
-
-          <Alerts alerts={alerts} />
-        </CardContent>
+    <div className="flex flex-col gap-4">
+      <Card padding={5}>
+        <div className="flex flex-col gap-4">
+          <Conclusion pyramid={pyramid} />
+          <ScoreDetails pyramid={pyramid} />
+          <Alerts alerts={pyramid.alerts} />
+        </div>
       </Card>
 
-      {/* Right column: Safety net card + Asset allocation card */}
-      <div className="space-y-4 lg:col-span-7">
-        <Card>
-          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-            <CardTitle>{t('analysis.safetyNet.cardTitle')}</CardTitle>
-            {!safetyNet.known && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onConfigureExpenses}
-                disabled={!onConfigureExpenses}
-              >
-                {t('analysis.safetyNet.configureCta')}
-                <ArrowRight className="size-3.5" aria-hidden="true" />
-              </Button>
-            )}
-          </CardHeader>
-          <CardContent>
-            {safetyNet.known ? (
-              <>
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <CurrencyDisplay value={safetyNet.valueEur} className="text-2xl font-bold text-foreground" />
-                  <span className="text-sm text-muted-foreground">
-                    {t('analysis.safetyNet.ofTarget')}{' '}
-                    <CurrencyDisplay value={safetyNet.targetEur ?? 0} />
-                  </span>
-                </div>
-                <Progress value={coveragePercent} className="mt-3" />
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  {safetyNet.coverage != null && safetyNet.coverage < 1 && (
-                    <Badge variant="destructive">
-                      {t('analysis.safetyNet.short', {
-                        value: formatPercent(safetyNet.coverage * 100, { fractionDigits: 0 }),
-                      })}
-                    </Badge>
-                  )}
-                  {safetyNet.excessEur > 0 && (
-                    <Badge variant="secondary">
-                      <TrendUp className="size-3" aria-hidden="true" />
-                      {t('analysis.safetyNet.excess')}
-                    </Badge>
-                  )}
-                  {safetyNet.coverage != null &&
-                    safetyNet.coverage >= 1 &&
-                    safetyNet.excessEur === 0 && (
-                      <Badge variant="default">
-                        <Check className="size-3" aria-hidden="true" />
-                        {t('analysis.safetyNet.covered')}
-                      </Badge>
-                    )}
-                </div>
-                {safetyNet.excessEur > 0 && (
-                  <p className="mt-2.5 text-sm text-muted-foreground">
-                    <CurrencyDisplay value={safetyNet.excessEur} className="font-medium text-foreground" />{' '}
-                    {t('analysis.safetyNet.excessHint')}
-                  </p>
-                )}
-              </>
-            ) : (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <CurrencyDisplay value={safetyNet.valueEur} className="text-2xl font-bold text-foreground" />
-                  <span className="text-sm text-muted-foreground">{t('analysis.safetyNet.inPassbooks')}</span>
-                </div>
-                <p className="text-sm text-muted-foreground">{t('analysis.safetyNet.unknown')}</p>
-              </div>
-            )}
-
-            {safetyNet.dailyCashEur > 0 && (
-              <p className="mt-2.5 text-sm text-muted-foreground">
-                <CurrencyDisplay value={safetyNet.dailyCashEur} /> {t('analysis.safetyNet.dailyCashNote')}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('analysis.allocationCardTitle')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="divide-y divide-border/60">
-              {pyramid.tiers.map((line) => (
-                <TierRow key={line.tier} line={line} />
-              ))}
-            </div>
-          </CardContent>
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <SafetyNetCard pyramid={pyramid} onConfigureExpenses={onConfigureExpenses} />
+        <Card padding={5}>
+          <CardHeader title={t('analysis.allocationCardTitle')} help={t('analysis.balance.allocationHint')} />
+          <ul className="flex flex-col">
+            {pyramid.tiers.map((line) => (
+              <TierRow key={line.tier} line={line} />
+            ))}
+          </ul>
         </Card>
       </div>
     </div>

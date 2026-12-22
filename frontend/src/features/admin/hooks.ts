@@ -1,4 +1,4 @@
-import { useQuery, useMutation } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { adminApi } from './api'
 import { telemetryKeys } from '@/features/telemetry/hooks'
@@ -26,6 +26,14 @@ export function useAdminSettings(enabled = true) {
 export function useUpdateSecurity() {
   return useInvalidatingMutation({
     mutationFn: (body: AdminSecuritySettings) => adminApi.updateSecurity(body),
+    invalidates: [adminKeys.settings()],
+    awaitRefresh: true,
+  })
+}
+
+export function useUpdateSyncSchedule() {
+  return useInvalidatingMutation({
+    mutationFn: (times: string[]) => adminApi.updateSyncSchedule(times),
     invalidates: [adminKeys.settings()],
     awaitRefresh: true,
   })
@@ -77,7 +85,8 @@ async function scrubApiKey<T extends { apiKey?: string }, R>(
 export function useUpdateAi() {
   return useInvalidatingMutation({
     mutationFn: (body: AdminAiRequest) => scrubApiKey(body, (p) => adminApi.updateAi(p)),
-    invalidates: [adminKeys.settings()],
+    // Budget settings carry `aiAvailable`, which decides whether "Categorize with AI" is offered.
+    invalidates: [adminKeys.settings(), ['budget', 'settings']],
     awaitRefresh: true,
   })
 }
@@ -103,11 +112,15 @@ export function useListAiModels() {
   })
 }
 
-export function useAiCalls(limit: number, offset: number) {
+/** One page of the categorisation request log, read only while its panel is open. */
+export function useAiCalls(limit: number, offset: number, enabled = true) {
   return useQuery({
     queryKey: [...adminKeys.all, 'ai-calls', limit, offset],
     queryFn: () => adminApi.listAiCalls(limit, offset),
     staleTime: 10_000,
+    enabled,
+    // Turning a page keeps the previous one in place until the next arrives, so the list never blanks.
+    placeholderData: keepPreviousData,
   })
 }
 

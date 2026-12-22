@@ -73,6 +73,12 @@ function makeSeries(overrides: Partial<RecurringSeries>): RecurringSeries {
 
 describe('AllocationTargetsModal', () => {
   const mutate = vi.fn()
+  // Save is never greyed out: pressed while a field is wrong, it saves nothing.
+  const expectSaveRefused = () => {
+    expect(saveButton()).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(saveButton())
+    expect(mutate).not.toHaveBeenCalled()
+  }
 
   beforeEach(() => {
     mutate.mockReset()
@@ -393,4 +399,117 @@ describe('AllocationTargetsModal', () => {
     expect(screen.getByText(masked, { normalizer: (s) => s })).toBeInTheDocument()
     expect(screen.queryByText(/1\s234/)).not.toBeInTheDocument()
   })
+
+  it('refuses negative expenses and out-of-range shares under each field, and shows a failed save', () => {
+    useSaveAllocationTargets.mockReturnValue({
+      mutate,
+      reset: vi.fn(),
+      isPending: false,
+      error: new Error('Server rejected targets'),
+    })
+
+    render(
+      <AllocationTargetsModal open onOpenChange={vi.fn()} targets={baseTargets} />,
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Server rejected targets')
+
+    const expensesInput = screen.getByLabelText('analysis.targets.expenses')
+    fireEvent.change(expensesInput, { target: { value: '-500' } })
+    expect(expensesInput).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('analysis.targets.expensesInvalid')).toBeInTheDocument()
+    expectSaveRefused()
+
+    fireEvent.change(expensesInput, { target: { value: '1500' } })
+    expect(expensesInput).not.toHaveAttribute('aria-invalid', 'true')
+
+    // A negative share balanced by a larger one still totals 100, but is refused on its own.
+    fireEvent.change(shareField('CRYPTO'), { target: { value: '-10' } })
+    fireEvent.change(shareField('EQUITY'), { target: { value: '70' } })
+    expect(shareField('CRYPTO')).toHaveAttribute('aria-invalid', 'true')
+    expect(shareField('EQUITY')).not.toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('analysis.targets.tierInvalid')).toBeInTheDocument()
+    expectSaveRefused()
+    // No total while a share is wrong: the field says what to fix.
+    expect(screen.queryByText(/^analysis\.targets\.sum/)).not.toBeInTheDocument()
+  })
+
+  it('takes whole months only, as the API stores them, and says so under the field', () => {
+    render(
+      <AllocationTargetsModal open onOpenChange={vi.fn()} targets={{ ...baseTargets, monthlyEssentialExpenses: 1850 }} />,
+    )
+    const months = screen.getByLabelText('analysis.targets.months')
+
+    for (const value of ['6,5', '0', '25', '']) {
+      fireEvent.change(months, { target: { value } })
+      expect(months, value).toHaveAttribute('aria-invalid', 'true')
+      expect(screen.getByText('analysis.targets.monthsInvalid')).toBeInTheDocument()
+      expectSaveRefused()
+    }
+
+    fireEvent.change(months, { target: { value: '12' } })
+    fireEvent.click(saveButton())
+    expect(mutate).toHaveBeenCalledWith(expect.objectContaining({ safetyNetMonths: 12 }), expect.any(Object))
+  })
+
+  it('shows the safety net the two fields make, or why there is none', () => {
+    render(
+      <AllocationTargetsModal open onOpenChange={vi.fn()} targets={{ ...baseTargets, monthlyEssentialExpenses: 1850 }} />,
+    )
+
+    // 6 months of 1 850.
+    expect(screen.getByText(/^analysis\.targets\.safetyNetTarget:11\s100\s\u20ac$/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('analysis.targets.expenses'), { target: { value: '' } })
+    expect(screen.getByText('analysis.targets.safetyNetNoTarget')).toBeInTheDocument()
+  })
+
+  it('says how far the shares are from 100, and saves nothing until they get there', () => {
+    render(
+      <AllocationTargetsModal open onOpenChange={vi.fn()} targets={{ ...baseTargets, monthlyEssentialExpenses: 1850 }} />,
+    )
+    // Astryx keeps live regions of its own, so the total is found by its words.
+    const status = () => screen.getByText(/^analysis\.targets\.sum/)
+
+    expect(status()).toHaveAttribute('role', 'status')
+    expect(status()).toHaveTextContent(/^analysis\.targets\.sumOk:100\s?%$/)
+    expect(status()).not.toHaveClass('text-destructive')
+
+    fireEvent.change(shareField('CRYPTO'), { target: { value: '5' } })
+    expect(status()).toHaveTextContent(/^analysis\.targets\.sumMissing:5\s?%,100\s?%$/)
+    expect(status()).not.toHaveClass('text-destructive')
+    expectSaveRefused()
+
+    // Only an overrun takes the destructive colour.
+    fireEvent.change(shareField('CRYPTO'), { target: { value: '22,5' } })
+    expect(status()).toHaveTextContent(/^analysis\.targets\.sumOver:12[.,]5\s?%,100\s?%$/)
+    expect(status()).toHaveClass('text-destructive')
+
+    // Thirds that add up to 100 to the hundredth are 100, and an empty share counts as 0.
+    fireEvent.change(shareField('REAL_ESTATE'), { target: { value: '33,33' } })
+    fireEvent.change(shareField('EQUITY'), { target: { value: '33,33' } })
+    fireEvent.change(shareField('CRYPTO'), { target: { value: '33,34' } })
+    fireEvent.change(shareField('ALTERNATIVE'), { target: { value: '' } })
+    expect(status()).toHaveTextContent(/^analysis\.targets\.sumOk/)
+    fireEvent.click(saveButton())
+    expect(mutate).toHaveBeenCalledWith(
+      expect.objectContaining({ realEstatePct: 33.33, equityPct: 33.33, cryptoPct: 33.34, alternativePct: 0 }),
+      expect.any(Object),
+    )
+  })
+
+  it('puts the cursor in the expenses when opened to fill them in', () => {
+    render(
+      <AllocationTargetsModal open onOpenChange={vi.fn()} targets={baseTargets} initialFocus="expenses" />,
+    )
+
+    expect(screen.getByLabelText('analysis.targets.expenses')).toHaveFocus()
+  })
 })
+
+function saveButton() {
+  return screen.getByRole('button', { name: 'common.save' })
+}
+
+function shareField(tier: string) {
+  return screen.getByLabelText(`analysis.targets.tierField:analysis.tiers.${tier}`)
+}

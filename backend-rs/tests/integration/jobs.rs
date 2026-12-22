@@ -14,7 +14,7 @@ use picsou::jobs::catch_up::{
 use picsou::jobs::{scheduler, spawn_schedulers, startup};
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::AccountType;
-use picsou::ledger::sidecar::SyncStatus;
+use picsou::ledger::sidecar::{SidecarBank, SyncStatus};
 use picsou::sync::member_sync;
 use picsou::testing::TestApp;
 use rust_decimal::Decimal;
@@ -261,25 +261,31 @@ async fn account_deletion_removes_t5_and_t6_connections_without_deadlocking() {
 }
 
 #[tokio::test]
-async fn member_sync_invokes_wired_t6_sidecars_and_skips_degiro_when_scheduled() {
+async fn scheduled_sync_reports_expired_sessions_for_every_bank() {
     let app = TestApp::with_admin().await;
     let member = admin_member_id(&app).await;
     let now = app.state.clock.now();
 
-    // Seed an inactive Bourso session with SESSION_EXPIRED so T6's real resync_reporting returns
-    // NeedsReauth("SESSION_EXPIRED") instead of NoSidecarSessions's SkippedNotConnected!
-    picsou::db::query(
-        "INSERT INTO sidecar_session (bank, member_id, session_state, is_active, sync_status, \
-         last_sync_error, last_sync_life_ambiguous, created_at, updated_at) \
-         VALUES ('BOURSO', $1, 'enc', false, 'FAILED', 'SESSION_EXPIRED', 0, $2, $2)",
-    )
-    .bind(member)
-    .bind(now)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+    // A disconnected member would hide a missing handler. Each expired session must
+    // be attributed to its own bank, even when the previous bank also failed.
+    let banks = SidecarBank::ALL.iter().copied().filter(|bank| {
+        bank.stored_in_sidecar_session() && member_sync::CANONICAL_ORDER.contains(&bank.source())
+    });
+    for bank in banks.clone() {
+        picsou::db::query(
+            "INSERT INTO sidecar_session (bank, member_id, session_state, is_active, sync_status, \
+             last_sync_error, last_sync_life_ambiguous, created_at, updated_at, region) \
+             VALUES ($1, $2, 'enc', false, 'FAILED', 'SESSION_EXPIRED', 0, $3, $3, $4)",
+        )
+        .bind(bank.as_str())
+        .bind(member)
+        .bind(now)
+        .bind((bank == SidecarBank::BanquePopulaire).then_some("NORD"))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
 
-    // Seed a DEGIRO session with REAUTH_REQUIRED so resync_for_user hits degiro::user_sync_reporting.
     picsou::db::query(
         "INSERT INTO degiro_session (member_id, session_blob, status, created_at, updated_at) \
          VALUES ($1, 'enc', 'REAUTH_REQUIRED', $2, $2)",
@@ -291,11 +297,24 @@ async fn member_sync_invokes_wired_t6_sidecars_and_skips_degiro_when_scheduled()
     .unwrap();
 
     let scheduled = member_sync::resync_scheduled(&app.state, member).await;
-    let bourso = scheduled.iter().find(|r| r.source == "bourso").unwrap();
-    assert_eq!(bourso.status, SyncStatus::NeedsReauth);
+    for bank in banks {
+        let result = scheduled
+            .iter()
+            .find(|r| r.source == bank.source())
+            .unwrap();
+        assert_eq!(result.status, SyncStatus::NeedsReauth, "{bank:?}");
+        assert_eq!(result.message, "SESSION_EXPIRED", "{bank:?}");
+    }
+    let unknown = app
+        .state
+        .sync
+        .sidecars()
+        .resync_reporting(&app.state, "unwired", member)
+        .await;
+    assert_eq!(unknown.status, SyncStatus::Failed);
     let degiro = scheduled.iter().find(|r| r.source == "degiro").unwrap();
-    assert_eq!(degiro.status, SyncStatus::Skipped);
-    assert_eq!(degiro.message, "Unattended DEGIRO sync is disabled");
+    assert_eq!(degiro.status, SyncStatus::NeedsReauth);
+    assert_eq!(degiro.message, "SESSION_EXPIRED");
 
     let only_degiro = HashSet::from(["degiro".to_owned()]);
     let user_sync = member_sync::resync_for_user(&app.state, member, Some(&only_degiro)).await;
@@ -1062,4 +1081,223 @@ async fn real_estate_valuation_refresh_and_connector_savings_auto_config_seams_w
         .await
         .unwrap();
     assert!(!second, "existing config must not be overwritten");
+}
+
+#[tokio::test]
+async fn recover_interrupted_syncs_makes_zero_yahoo_calls_while_schedulers_run_maintenance() {
+    let openfigi = MockServer::start().await;
+    let yahoo = MockServer::start().await;
+    let day = |d: i64| 1_768_478_400 - d * 86_400;
+
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"data": [{"ticker": "MWRD", "exchCode": "FP", "name": "AMUNDI CORE MSCI WORLD"}]}
+        ])))
+        .mount(&openfigi)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/MWRD.PA"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 125.0},
+                "timestamp": [day(2), day(1)],
+                "indicators": {"quote": [{"close": [124.0, 125.5]}]}
+            }]}
+        })))
+        .mount(&yahoo)
+        .await;
+
+    let app = TestApp::builder()
+        .with_admin()
+        .env("OPENFIGI_BASE_URL", openfigi.uri())
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let member = admin_member_id(&app).await;
+    let now = app.state.clock.now();
+
+    let pea = accounts::insert(
+        &app.state.db,
+        &NewAccount::new(member, "PEA", AccountType::Pea),
+        now,
+    )
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO transaction (account_id, date, amount, tx_type, is_manual, ticker, quantity, price_per_unit, created_at) \
+         VALUES ($1, '2026-01-10', -1000, 'BUY', true, 'IE000BI8OT95', 8, 125, $2)",
+    )
+    .bind(pea.id)
+    .bind(now)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    // Synchronous boot recovery + pure-DB gates must not perform external OpenFIGI or Yahoo calls.
+    startup::on_startup_sync(&app.state).await.unwrap();
+    assert!(
+        openfigi.received_requests().await.unwrap().is_empty()
+            && yahoo.received_requests().await.unwrap().is_empty(),
+        "on_startup_sync must not block boot with external calls"
+    );
+
+    // Background schedulers execute the ordered maintenance pass after HTTP bind.
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let handle = spawn_schedulers(app.state.clone(), stop_rx);
+
+    let mut repaired = false;
+    for _ in 0..200 {
+        let ticker: String =
+            picsou::db::query_scalar("SELECT ticker FROM transaction WHERE account_id = $1")
+                .bind(pea.id)
+                .fetch_one(&app.state.db)
+                .await
+                .unwrap();
+        let snap_count: i64 = picsou::db::query_scalar(
+            "SELECT count(*) FROM price_snapshot WHERE ticker = 'MWRD.PA'",
+        )
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+        if ticker == "MWRD.PA" && snap_count >= 1 {
+            repaired = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    stop_tx.send(true).unwrap();
+    handle.shutdown(Duration::from_secs(2)).await;
+    assert!(
+        repaired,
+        "spawn_schedulers must run ISIN repair followed by price backfill in the background"
+    );
+}
+
+#[tokio::test]
+async fn isin_ticker_repair_does_not_overwrite_transaction_edited_concurrently() {
+    use std::sync::{Mutex, mpsc};
+    use wiremock::{Request, Respond};
+
+    struct GatedOpenFigi {
+        entered: Mutex<Option<mpsc::SyncSender<()>>>,
+        release: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+
+    impl Respond for GatedOpenFigi {
+        fn respond(&self, _request: &Request) -> ResponseTemplate {
+            if let Some(tx) = self.entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = self.release.lock().unwrap().take() {
+                let _ = rx.recv_timeout(Duration::from_secs(5));
+            }
+            ResponseTemplate::new(200).set_body_json(json!([
+                {"data": [{"ticker": "MWRD", "exchCode": "FP", "name": "AMUNDI CORE MSCI WORLD"}]}
+            ]))
+        }
+    }
+
+    let openfigi = MockServer::start().await;
+    let yahoo = MockServer::start().await;
+
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::sync_channel(1);
+
+    // Block OpenFIGI after it receives the lookup so the candidate snapshot is guaranteed to
+    // already contain `edited_tx_id` when we commit the concurrent user edit.
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .respond_with(GatedOpenFigi {
+            entered: Mutex::new(Some(entered_tx)),
+            release: Mutex::new(Some(release_rx)),
+        })
+        .mount(&openfigi)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/MWRD.PA"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 125.0},
+                "timestamp": [1_768_478_400],
+                "indicators": {"quote": [{"close": [125.0]}]}
+            }]}
+        })))
+        .mount(&yahoo)
+        .await;
+
+    let app = TestApp::builder()
+        .with_admin()
+        .env("OPENFIGI_BASE_URL", openfigi.uri())
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let member = admin_member_id(&app).await;
+    let now = app.state.clock.now();
+
+    let pea = accounts::insert(
+        &app.state.db,
+        &NewAccount::new(member, "PEA", AccountType::Pea),
+        now,
+    )
+    .await
+    .unwrap();
+    let edited_tx_id: i64 = picsou::db::query_scalar(
+        "INSERT INTO transaction (account_id, date, amount, tx_type, is_manual, ticker, quantity, price_per_unit, created_at) \
+         VALUES ($1, '2026-01-10', -1000, 'BUY', true, 'IE000BI8OT95', 8, 125, $2) RETURNING id",
+    )
+    .bind(pea.id)
+    .bind(now)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let untouched_tx_id: i64 = picsou::db::query_scalar(
+        "INSERT INTO transaction (account_id, date, amount, tx_type, is_manual, ticker, quantity, price_per_unit, created_at) \
+         VALUES ($1, '2026-01-11', -500, 'BUY', true, 'IE000BI8OT95', 4, 125, $2) RETURNING id",
+    )
+    .bind(pea.id)
+    .bind(now)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+
+    // Start background maintenance, wait until OpenFIGI receives the lookup (meaning the ISIN
+    // candidate list is already captured), commit the user edit, then release OpenFIGI.
+    let repair_state = app.state.clone();
+    let repair_handle = tokio::spawn(async move {
+        startup::run_background_maintenance(&repair_state).await;
+    });
+    tokio::task::spawn_blocking(move || entered_rx.recv_timeout(Duration::from_secs(5)))
+        .await
+        .unwrap()
+        .expect("OpenFIGI lookup must start");
+    picsou::db::query("UPDATE transaction SET ticker = 'USER.PA' WHERE id = $1")
+        .bind(edited_tx_id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let _ = release_tx.send(());
+
+    repair_handle.await.unwrap();
+
+    let edited_ticker: String =
+        picsou::db::query_scalar("SELECT ticker FROM transaction WHERE id = $1")
+            .bind(edited_tx_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let untouched_ticker: String =
+        picsou::db::query_scalar("SELECT ticker FROM transaction WHERE id = $1")
+            .bind(untouched_tx_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        edited_ticker, "USER.PA",
+        "concurrent user edit must survive background ISIN repair"
+    );
+    assert_eq!(
+        untouched_ticker, "MWRD.PA",
+        "untouched ISIN row must still be repaired"
+    );
 }

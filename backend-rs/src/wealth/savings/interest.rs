@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::model::{RateBasis, SavingsConfig, SavingsProduct};
 use crate::error::{AppError, AppResult};
 use crate::ledger::decimal::{HALF_UP, divide, set_scale};
-use crate::ledger::model::Account;
+use crate::ledger::model::{Account, SnapshotSource};
 use crate::ledger::{snapshots, transactions};
 
 /// SavingsInterestProjection.
@@ -60,8 +60,9 @@ fn quinzaine_starts(year: i32) -> Vec<NaiveDate> {
 }
 
 /// The quinzaine loop over the year's movements (date, signed amount): a deposit earns from the
-/// next quinzaine, a withdrawal stops earning from the start of its own; the quinzaines after
-/// as_of are extrapolated at the capital reached by then.
+/// next quinzaine, a withdrawal stops earning from the start of its own; interest-bearing capital
+/// per quinzaine is floored at zero, and quinzaines after as_of are extrapolated at the capital
+/// reached from all movements dated on or before as_of (floored at zero).
 pub fn project(
     config: &SavingsConfig,
     starting_capital: Decimal,
@@ -83,26 +84,27 @@ pub fn project(
     let mut projected = Decimal::ZERO;
     let mut deposits = Decimal::ZERO;
     let mut withdrawals = Decimal::ZERO;
-    let mut capital_at_as_of = starting_capital;
+    let mut capital_at_as_of = starting_capital.max(Decimal::ZERO);
     for k in 0..24 {
         let start = starts[k];
-        let end = starts[k + 1].pred_opt().expect("a valid day");
-        withdrawals += in_range(start, end)
-            .filter(|a| a.is_sign_negative() && !a.is_zero())
-            .map(|a| a.abs())
-            .sum::<Decimal>();
-        let capital = starting_capital + deposits - withdrawals;
         if start <= as_of {
+            let end = starts[k + 1].pred_opt().expect("a valid day");
+            let cutoff = end.min(as_of);
+            withdrawals += in_range(start, cutoff)
+                .filter(|a| a.is_sign_negative() && !a.is_zero())
+                .map(|a| a.abs())
+                .sum::<Decimal>();
+            let capital = (starting_capital + deposits - withdrawals).max(Decimal::ZERO);
             let interest = divide(capital * rate, divisor, 10, HALF_UP);
             ytd += interest;
             projected += interest;
-            capital_at_as_of = capital;
+            deposits += in_range(start, cutoff)
+                .filter(|a| a.is_sign_positive() && !a.is_zero())
+                .sum::<Decimal>();
+            capital_at_as_of = (starting_capital + deposits - withdrawals).max(Decimal::ZERO);
         } else {
             projected += divide(capital_at_as_of * rate, divisor, 10, HALF_UP);
         }
-        deposits += in_range(start, end)
-            .filter(|a| a.is_sign_positive() && !a.is_zero())
-            .sum::<Decimal>();
     }
     SavingsInterestProjection {
         estimated_interest_ytd: set_scale(ytd, 2, HALF_UP),
@@ -126,23 +128,56 @@ pub async fn compute_projection(
     let year = as_of.year();
     let jan1 = NaiveDate::from_ymd_opt(year, 1, 1).expect("a valid day");
     let dec31 = NaiveDate::from_ymd_opt(year, 12, 31).expect("a valid day");
-    let movements: Vec<(NaiveDate, Decimal)> =
-        transactions::find_by_accounts_between(&mut *conn, &[account.id], jan1, dec31)
-            .await?
-            .into_iter()
-            .map(|t| (t.date, t.amount))
-            .collect();
-    let snapshots = snapshots::find_by_account_between(&mut *conn, account.id, jan1, dec31).await?;
-    let starting_capital = match snapshots.first() {
-        Some(earliest) => {
-            let booked: Decimal = movements
-                .iter()
-                .filter(|(d, _)| *d <= earliest.date)
-                .map(|(_, a)| *a)
-                .sum();
-            earliest.balance - booked
+    let tx_rows =
+        transactions::find_by_accounts_between(&mut *conn, &[account.id], jan1, dec31).await?;
+    let movements: Vec<(NaiveDate, Decimal)> = tx_rows.iter().map(|t| (t.date, t.amount)).collect();
+    let snapshots = snapshots::find_by_account_between(&mut *conn, account.id, jan1, as_of).await?;
+    let is_eur = account.currency.eq_ignore_ascii_case("EUR");
+    // `movements` and `account.current_balance` are in `account.currency`, while
+    // `BalanceSnapshot.balance` is always EUR. Use `native_balance` when available (or EUR
+    // `balance` on EUR accounts) so opening capital never mixes EUR with native movements.
+    let anchor = snapshots.iter().find_map(|s| {
+        let native = if is_eur {
+            Some(s.native_balance.unwrap_or(s.balance))
+        } else {
+            s.native_balance
+        };
+        native.map(|bal| (s, bal))
+    });
+    let starting_capital = match anchor {
+        Some((snap, anchor_balance)) => {
+            let booked: Decimal = if snap.source == SnapshotSource::Manual {
+                let entered_at = snap.statement_entered_at.unwrap_or(snap.created_at);
+                tx_rows
+                    .iter()
+                    .filter(|t| {
+                        t.date < snap.date || (t.date == snap.date && t.created_at <= entered_at)
+                    })
+                    .map(|t| t.amount)
+                    .sum()
+            } else {
+                tx_rows
+                    .iter()
+                    .filter(|t| t.date <= snap.date)
+                    .map(|t| t.amount)
+                    .sum()
+            };
+            anchor_balance - booked
         }
-        None => account.current_balance - movements.iter().map(|(_, a)| *a).sum::<Decimal>(),
+        None => {
+            // Synced accounts reflect today's balance without future-dated transactions, whereas
+            // manual-ledger accounts include all booked transactions in `current_balance`.
+            let booked: Decimal = if account.is_manual {
+                movements.iter().map(|(_, a)| *a).sum()
+            } else {
+                movements
+                    .iter()
+                    .filter(|(d, _)| *d <= as_of)
+                    .map(|(_, a)| *a)
+                    .sum()
+            };
+            account.current_balance - booked
+        }
     };
     Ok(project(config, starting_capital, &movements, as_of))
 }
@@ -239,6 +274,123 @@ mod tests {
         // Six quinzaines started by 03-20 (03-16 included).
         assert_eq!(p.estimated_interest_ytd.to_string(), "72.00");
         assert_eq!(p.projected_interest_full_year.to_string(), "288.00");
+    }
+
+    #[test]
+    fn a_current_quinzaine_deposit_counts_in_the_full_year_projection() {
+        let c = config(SavingsProduct::LivretA, "2.4000", RateBasis::Net, None);
+        // Deposited on 2025-06-05 (quinzaine June 1-15), viewed on 2025-06-10:
+        // earns 0 in June 1-15, then 13 remaining quinzaines * 10000 * 2.4 / 2400 = 130.00.
+        let p = project(
+            &c,
+            Decimal::ZERO,
+            &[(day("2025-06-05"), d("10000"))],
+            day("2025-06-10"),
+        );
+        assert_eq!(p.estimated_interest_ytd.to_string(), "0.00");
+        assert_eq!(p.projected_interest_full_year.to_string(), "130.00");
+
+        // Same when the deposit is dated on as_of itself.
+        let on_as_of = project(
+            &c,
+            Decimal::ZERO,
+            &[(day("2025-06-10"), d("10000"))],
+            day("2025-06-10"),
+        );
+        assert_eq!(on_as_of.estimated_interest_ytd.to_string(), "0.00");
+        assert_eq!(on_as_of.projected_interest_full_year.to_string(), "130.00");
+    }
+
+    #[test]
+    fn a_same_quinzaine_deposit_and_withdrawal_never_accrues_negative_interest() {
+        let c = config(SavingsProduct::LivretA, "2.4000", RateBasis::Net, None);
+        let movements = [
+            (day("2025-06-02"), d("10000")),
+            (day("2025-06-10"), d("-5000")),
+        ];
+        // Full year: June 1-15 is floored at 0 (not -5000);
+        // June 16-Dec 31 (13 quinzaines) earn on 5000.
+        let year_end = project(&c, Decimal::ZERO, &movements, day("2025-12-31"));
+        assert_eq!(year_end.estimated_interest_ytd.to_string(), "65.00");
+        assert_eq!(year_end.projected_interest_full_year.to_string(), "65.00");
+
+        // Mid-quinzaine view after both movements: YTD is 0, full year projects 13 quinzaines on 5000.
+        let mid_q = project(&c, Decimal::ZERO, &movements, day("2025-06-12"));
+        assert_eq!(mid_q.estimated_interest_ytd.to_string(), "0.00");
+        assert_eq!(mid_q.projected_interest_full_year.to_string(), "65.00");
+    }
+
+    #[test]
+    fn a_negative_capital_is_floored_at_zero() {
+        let c = config(SavingsProduct::LivretA, "2.4000", RateBasis::Net, None);
+        // 4 quinzaines (Jan-Feb) earn 4.00 on 1000;
+        // March withdrawal takes balance to -2000, floored at 0.
+        let overdrawn = project(
+            &c,
+            d("1000"),
+            &[(day("2025-03-05"), d("-3000"))],
+            day("2025-03-10"),
+        );
+        assert_eq!(overdrawn.estimated_interest_ytd.to_string(), "4.00");
+        assert_eq!(overdrawn.projected_interest_full_year.to_string(), "4.00");
+
+        // Negative starting capital also earns 0 across the whole year.
+        let negative_start = project(&c, d("-1000"), &[], day("2025-06-10"));
+        assert_eq!(negative_start.estimated_interest_ytd.to_string(), "0.00");
+        assert_eq!(
+            negative_start.projected_interest_full_year.to_string(),
+            "0.00"
+        );
+    }
+
+    #[test]
+    fn movements_after_as_of_in_the_current_quinzaine_are_ignored() {
+        let c = config(SavingsProduct::LivretA, "2.4000", RateBasis::Net, None);
+        // Both movements are dated after as_of (2025-06-10) in the same quinzaine (June 1-15).
+        let p = project(
+            &c,
+            d("12000"),
+            &[
+                (day("2025-06-12"), d("10000")),
+                (day("2025-06-14"), d("-6000")),
+            ],
+            day("2025-06-10"),
+        );
+        // 11 quinzaines up to June 1-15 = 132.00; 24 quinzaines projected on 12000 = 288.00.
+        assert_eq!(p.estimated_interest_ytd.to_string(), "132.00");
+        assert_eq!(p.projected_interest_full_year.to_string(), "288.00");
+    }
+
+    #[test]
+    fn a_deposit_and_withdrawal_in_current_quinzaine_combine_for_future_quinzaines() {
+        let c = config(SavingsProduct::LivretA, "2.4000", RateBasis::Net, None);
+        // 10 quinzaines (Jan-May) on 12000 = 120.00;
+        // June 1-15 sees withdrawal (-2000) => 10000 = 10.00 => YTD = 130.00;
+        // Future 13 quinzaines (June 16-Dec 31) include deposit (+4000) => 14000 * 13 = 182.00 => 312.00.
+        let p = project(
+            &c,
+            d("12000"),
+            &[
+                (day("2025-06-05"), d("4000")),
+                (day("2025-06-08"), d("-2000")),
+            ],
+            day("2025-06-10"),
+        );
+        assert_eq!(p.estimated_interest_ytd.to_string(), "130.00");
+        assert_eq!(p.projected_interest_full_year.to_string(), "312.00");
+    }
+
+    #[test]
+    fn a_deposit_in_the_last_quinzaine_earns_nothing_this_year() {
+        let c = config(SavingsProduct::LivretA, "2.4000", RateBasis::Net, None);
+        let p = project(
+            &c,
+            Decimal::ZERO,
+            &[(day("2025-12-20"), d("10000"))],
+            day("2025-12-20"),
+        );
+        assert_eq!(p.estimated_interest_ytd.to_string(), "0.00");
+        assert_eq!(p.projected_interest_full_year.to_string(), "0.00");
     }
 
     #[test]

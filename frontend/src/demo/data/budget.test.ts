@@ -70,7 +70,13 @@ describe.each(ZONES)('demo budget dates in %s', (tz) => {
     const horizonDays = 60
     const horizonEnd = calendarIso(y, mo, d + horizonDays)
     const occurrences = mockCalendar(horizonDays)
-    for (const series of mockRecurring.filter((s) => s.status !== 'IGNORED')) {
+    // The calendar projects what is followed and still coming, as the backend does; a suggestion
+    // is not counted on until the member confirms it.
+    const projected = mockRecurring.filter((s) => s.status === 'CONFIRMED' && s.runtimeStatus !== 'STALE')
+    for (const series of mockRecurring.filter((s) => !projected.includes(s))) {
+      expect(occurrences.some((o) => o.seriesId === series.id), series.label).toBe(false)
+    }
+    for (const series of projected) {
       const dueDates = occurrences.filter((o) => o.seriesId === series.id).map((o) => o.dueDate)
       expect(dueDates, series.label).toEqual(expectedMonthlyDueDates(series.nextDueDate!, horizonEnd))
     }

@@ -6,7 +6,8 @@
 
 use std::collections::HashMap;
 
-use crate::db::Db;
+use crate::AppState;
+use crate::db::{Db, DbFromRow};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 
@@ -14,89 +15,173 @@ use crate::db::DbExec;
 use crate::ledger::accounts;
 use crate::ledger::categorize;
 use crate::ledger::manual_transactions::TransactionResponse;
-use crate::ledger::model::{Account, CATEGORY_COLUMNS, Category, TRANSACTION_COLUMNS, Transaction};
+use crate::ledger::model::{
+    Account, CATEGORY_COLUMNS, Category, CategoryKind, TRANSACTION_COLUMNS, Transaction,
+};
+use crate::ledger::prices::PriceRead;
 
 const TX: &str = TRANSACTION_COLUMNS;
 const CATEGORY: &str = CATEGORY_COLUMNS;
+
+/// The budget is in euros. A row in another currency (SimpleFIN, a manual or imported
+/// transaction) is converted with the current EUR rate, as account balances are; without a rate
+/// `PriceRead::to_eur` leaves it unconverted and logs it, like every other ledger total.
+fn is_eur(currency: &str) -> bool {
+    let currency = currency.trim();
+    currency.is_empty() || currency.eq_ignore_ascii_case("EUR")
+}
+
+async fn amount_in_eur(
+    prices: &dyn PriceRead,
+    today: NaiveDate,
+    amount: Decimal,
+    currency: &str,
+) -> Decimal {
+    if is_eur(currency) {
+        amount
+    } else {
+        prices
+            .to_eur(Some(amount), currency.trim(), None, today)
+            .await
+            .round_dp(2)
+    }
+}
+
+/// Converts the amount of every non-EUR row to euros in place.
+pub async fn amounts_in_eur(prices: &dyn PriceRead, today: NaiveDate, rows: &mut [Transaction]) {
+    for row in rows {
+        row.amount = amount_in_eur(prices, today, row.amount, &row.native_currency).await;
+    }
+}
+
+async fn sum_in_eur(
+    prices: &dyn PriceRead,
+    today: NaiveDate,
+    per_currency: impl IntoIterator<Item = (String, Decimal)>,
+) -> Decimal {
+    let mut total = Decimal::ZERO;
+    for (currency, amount) in per_currency {
+        total += amount_in_eur(prices, today, amount, &currency).await;
+    }
+    total
+}
 
 fn member_join() -> &'static str {
     "FROM \"transaction\" t JOIN account a ON a.id = t.account_id AND a.deleted_at IS NULL"
 }
 
-/// findByMemberIdAndDateBetween: the member's visible rows dated within [from, to], oldest first.
+/// Both recurring detection and budget summaries use the same visibility and ordering rules.
+fn member_range(columns: &str) -> String {
+    format!(
+        "SELECT {columns} {} WHERE a.member_id = $1 AND a.hidden = false AND t.budget_neutral = false \
+         AND t.date BETWEEN $2 AND $3 ORDER BY t.date, t.id",
+        member_join()
+    )
+}
+
 pub async fn member_between<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
     from: NaiveDate,
     to: NaiveDate,
 ) -> sqlx::Result<Vec<Transaction>> {
-    crate::db::query_as::<Transaction>(&format!(
-        "SELECT {TX} {} WHERE a.member_id = $1 AND a.hidden = false AND t.budget_neutral = false \
-         AND t.date BETWEEN $2 AND $3 ORDER BY t.date, t.id",
-        member_join()
-    ))
-    .bind(member_id)
-    .bind(from)
-    .bind(to)
-    .fetch_all(db)
-    .await
+    crate::db::query_as(&member_range(TX))
+        .bind(member_id)
+        .bind(from)
+        .bind(to)
+        .fetch_all(db)
+        .await
 }
 
-/// findByMemberIdAndKindAndDateBetween with TRANSFER: every transfer leg of the member. Java's
-/// query has no ORDER BY; this one has the same shape so PostgreSQL returns the same order.
-pub async fn member_transfers_between<'e>(
-    db: impl DbExec<'e>,
+/// Summaries only need six fields. The external id pairs a trade's cash and investment legs.
+#[derive(DbFromRow)]
+pub(super) struct Movement {
+    pub account_id: i64,
+    pub date: NaiveDate,
+    pub amount: Decimal,
+    native_currency: String,
+    category_id: Option<i64>,
+    pub external_id: Option<String>,
+}
+
+impl Movement {
+    pub fn category<'a>(&self, refs: &'a Refs) -> Option<&'a Category> {
+        self.category_id.and_then(|id| refs.by_id(id))
+    }
+
+    pub fn is_transfer(&self, refs: &Refs) -> bool {
+        self.category(refs)
+            .is_some_and(|c| c.kind == CategoryKind::Transfer)
+    }
+}
+
+pub(super) enum Selection {
+    All,
+    Transfers,
+}
+
+pub(super) async fn movements(
+    state: &AppState,
     member_id: i64,
     from: NaiveDate,
     to: NaiveDate,
-) -> sqlx::Result<Vec<Transaction>> {
-    crate::db::query_as::<Transaction>(&format!(
-        "SELECT {TX} {} JOIN category c ON c.id = t.category_id WHERE a.member_id = $1 AND a.hidden = false \
-         AND t.budget_neutral = false AND c.kind = 'TRANSFER'::category_kind AND t.date BETWEEN $2 AND $3",
-        member_join()
-    ))
-    .bind(member_id)
-    .bind(from)
-    .bind(to)
-    .fetch_all(db)
-    .await
+    selection: Selection,
+) -> sqlx::Result<(Vec<Movement>, Refs)> {
+    const FIELDS: &str =
+        "t.account_id, t.date, t.amount, t.native_currency, t.category_id, t.external_id";
+    let sql = match selection {
+        Selection::All => member_range(FIELDS),
+        // Keep the transfer query's original order. Ties in the diagram retain insertion order.
+        Selection::Transfers => format!(
+            "SELECT {FIELDS} {} JOIN category c ON c.id = t.category_id WHERE a.member_id = $1 AND a.hidden = false \
+             AND t.budget_neutral = false AND c.kind = 'TRANSFER'::category_kind AND t.date BETWEEN $2 AND $3",
+            member_join()
+        ),
+    };
+    let mut rows = crate::db::query_as::<Movement>(&sql)
+        .bind(member_id)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&state.db)
+        .await?;
+    let today = state.clock.today();
+    for row in &mut rows {
+        // Convert before aggregation. Rounding a whole currency subtotal can change cents.
+        row.amount = amount_in_eur(
+            &*state.ledger.prices,
+            today,
+            row.amount,
+            &row.native_currency,
+        )
+        .await;
+    }
+    let refs = Refs::from_ids(
+        &state.db,
+        rows.iter().map(|t| t.account_id).collect(),
+        rows.iter().filter_map(|t| t.category_id).collect(),
+    )
+    .await?;
+    Ok((rows, refs))
 }
 
-/// sumByCategoryIdInAndDateBetween: the signed sum over categories within [from, to].
+/// sumByCategoryIdInAndDateBetween: the signed sum over categories within [from, to], in euros.
 pub async fn sum_by_categories_between<'e>(
     db: impl DbExec<'e>,
+    prices: &dyn PriceRead,
+    today: NaiveDate,
     category_ids: &[i64],
     from: NaiveDate,
     to: NaiveDate,
 ) -> sqlx::Result<Decimal> {
-    if db.is_sqlite() {
-        let sum: Option<Decimal> = crate::db::query_scalar(&format!(
-            "SELECT dec_sum(t.amount) AS amount {} WHERE t.category_id = ANY($1) AND a.hidden = false \
-             AND t.budget_neutral = false AND t.date BETWEEN $2 AND $3",
-            member_join()
-        ))
-        .bind(category_ids)
-        .bind(from)
-        .bind(to)
-        .fetch_one(db)
-        .await?;
-        return Ok(sum.unwrap_or(Decimal::ZERO));
-    }
-    crate::db::query_scalar::<Decimal>(&format!(
-        "SELECT COALESCE(SUM(t.amount), 0) {} WHERE t.category_id = ANY($1) AND a.hidden = false \
-         AND t.budget_neutral = false AND t.date BETWEEN $2 AND $3",
-        member_join()
-    ))
-    .bind(category_ids)
-    .bind(from)
-    .bind(to)
-    .fetch_one(db)
-    .await
+    let sums = sums_by_categories_between(db, prices, today, category_ids, from, to).await?;
+    Ok(sums.values().copied().sum())
 }
 
-/// Signed sum per category_id over categories within [from, to].
+/// Signed sum per category_id over categories within [from, to], in euros.
 pub async fn sums_by_categories_between<'e>(
     db: impl DbExec<'e>,
+    prices: &dyn PriceRead,
+    today: NaiveDate,
     category_ids: &[i64],
     from: NaiveDate,
     to: NaiveDate,
@@ -104,31 +189,34 @@ pub async fn sums_by_categories_between<'e>(
     if category_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let sql = if db.is_sqlite() {
-        format!(
-            "SELECT t.category_id, dec_sum(t.amount) AS amount {} WHERE t.category_id = ANY($1) \
-             AND a.hidden = false AND t.budget_neutral = false AND t.date BETWEEN $2 AND $3 \
-             GROUP BY t.category_id",
-            member_join()
-        )
+    let sum = if db.is_sqlite() {
+        "dec_sum(t.amount)"
     } else {
-        format!(
-            "SELECT t.category_id, COALESCE(SUM(t.amount), 0) {} WHERE t.category_id = ANY($1) \
-             AND a.hidden = false AND t.budget_neutral = false AND t.date BETWEEN $2 AND $3 \
-             GROUP BY t.category_id",
-            member_join()
-        )
+        "COALESCE(SUM(t.amount), 0)"
     };
-    let rows: Vec<(i64, Option<Decimal>)> = crate::db::query_as(&sql)
+    let sql = format!(
+        "SELECT t.category_id, t.native_currency, {sum} AS amount {} WHERE t.category_id = ANY($1) \
+         AND a.hidden = false AND t.budget_neutral = false AND t.date BETWEEN $2 AND $3 \
+         GROUP BY t.category_id, t.native_currency",
+        member_join()
+    );
+    let rows: Vec<(i64, String, Option<Decimal>)> = crate::db::query_as(&sql)
         .bind(category_ids)
         .bind(from)
         .bind(to)
         .fetch_all(db)
         .await?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|(id, sum)| sum.map(|s| (id, s)))
-        .collect())
+    let mut per_category: HashMap<i64, Vec<(String, Decimal)>> = HashMap::new();
+    for (id, currency, amount) in rows {
+        if let Some(amount) = amount {
+            per_category.entry(id).or_default().push((currency, amount));
+        }
+    }
+    let mut out = HashMap::with_capacity(per_category.len());
+    for (id, parts) in per_category {
+        out.insert(id, sum_in_eur(prices, today, parts).await);
+    }
+    Ok(out)
 }
 
 /// findByMemberIdAndCategoryIdInAndDateBetween: newest first.
@@ -281,10 +369,21 @@ pub struct Refs {
 
 impl Refs {
     pub async fn load(db: &Db, rows: &[Transaction]) -> sqlx::Result<Self> {
-        let mut account_ids: Vec<i64> = rows.iter().map(|t| t.account_id).collect();
+        Self::from_ids(
+            db,
+            rows.iter().map(|t| t.account_id).collect(),
+            rows.iter().filter_map(|t| t.category_id).collect(),
+        )
+        .await
+    }
+
+    async fn from_ids(
+        db: &Db,
+        mut account_ids: Vec<i64>,
+        mut category_ids: Vec<i64>,
+    ) -> sqlx::Result<Self> {
         account_ids.sort_unstable();
         account_ids.dedup();
-        let mut category_ids: Vec<i64> = rows.iter().filter_map(|t| t.category_id).collect();
         category_ids.sort_unstable();
         category_ids.dedup();
         let accounts = accounts::find_by_ids(db, &account_ids)

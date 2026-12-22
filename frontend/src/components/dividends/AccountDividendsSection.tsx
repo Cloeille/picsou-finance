@@ -1,29 +1,20 @@
-import { useRef, type KeyboardEvent } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CaretLeft, CaretRight } from '@phosphor-icons/react'
+import type { TFunction } from 'i18next'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Heading } from '@astryxdesign/core/Heading'
+import { List, ListItem } from '@astryxdesign/core/List'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
 import { useUpcomingDividends } from '@/features/dividends/hooks'
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Skeleton } from '@/components/ui/skeleton'
 import { formatDate, localeFromLanguage } from '@/lib/utils'
-import type { DividendCadence, HoldingResponse, UpcomingDividend } from '@/types/api'
+import type { HoldingResponse, UpcomingDividend } from '@/types/api'
 
-const CADENCE_LABEL_KEY: Record<DividendCadence, string> = {
-  MONTHLY: 'accounts.dividends.cadence.MONTHLY',
-  QUARTERLY: 'accounts.dividends.cadence.QUARTERLY',
-  SEMI_ANNUAL: 'accounts.dividends.cadence.SEMI_ANNUAL',
-  ANNUAL: 'accounts.dividends.cadence.ANNUAL',
-}
-
-/**
- * One snap interval: the card is `w-64` (16rem) and the row uses `gap-3` (0.75rem).
- * Measuring the card would be 0 in a layout-less test, and the width is fixed in CSS,
- * so the buttons and the arrow keys share this step.
- */
-const CARD_SCROLL_PX = 256 + 12
+/** The next few payments are what the reader came for; the rest of the year waits behind a button. */
+const SHOWN_FIRST = 4
 
 interface AccountDividendsSectionProps {
   accountId: number
@@ -41,175 +32,146 @@ function logoFor(holdings: HoldingResponse[] | undefined, ticker: string | null)
 }
 
 /**
- * Upcoming dividends for one compte-titres or PEA, as a horizontal carousel of cards.
+ * Upcoming dividends for one compte-titres or PEA, as a short list: when each is paid, by whom,
+ * how much, and whether that amount is announced or estimated.
  *
- * The page decides which account types mount this. The horizon is a year, not the
- * budget card's 60 days: a securities account is where the reader comes to see the
- * next detachment, not a household total. A failed forecast stays inside the card.
+ * It replaces a carousel of cards, one per payment, that showed a card and a half on a phone and
+ * four badges, two dates and a per-share amount on each. The page decides which account types
+ * mount this. The horizon is a year, not the budget card's 60 days: a securities account is
+ * where the reader comes to see the next payment, not a household total. A failed forecast stays
+ * inside the card.
  */
 export function AccountDividendsSection({ accountId, holdings }: AccountDividendsSectionProps) {
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
-  const scrollerRef = useRef<HTMLDivElement>(null)
+  const [showsAll, setShowsAll] = useState(false)
   const query = useUpcomingDividends({ horizonDays: 366, accountId })
   const rows = query.data ?? []
   const total = rows.reduce((sum, row) => sum + row.amountEur, 0)
-
-  function scroll(direction: -1 | 1) {
-    scrollerRef.current?.scrollBy({ left: direction * CARD_SCROLL_PX, behavior: 'smooth' })
-  }
-
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
-    event.preventDefault()
-    scroll(event.key === 'ArrowRight' ? 1 : -1)
-  }
-
-  const showCarousel = !query.isLoading && !query.isError && rows.length > 0
+  const loaded = !query.isLoading && !query.isError && rows.length > 0
+  // A PEA keeps every payment, so the envelope is said once for the list rather than on each row.
+  const allKept = loaded && rows.every((row) => !row.countsInBudget)
+  const shown = showsAll ? rows : rows.slice(0, SHOWN_FIRST)
+  const hidden = rows.length - shown.length
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
-        <div>
-          <CardTitle id="account-dividends-heading" className="text-base">
-            {t('accounts.dividends.title')}
-          </CardTitle>
-          {showCarousel && (
-            <p className="mt-1 text-sm text-muted-foreground">
-              <CurrencyDisplay value={total} className="font-medium text-foreground" />
-              {' '}
-              {t('accounts.dividends.yearTotal')}
-            </p>
-          )}
-        </div>
-        {showCarousel && (
-          <div className="hidden gap-1 md:flex">
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              aria-label={t('accounts.dividends.prev')}
-              aria-controls="account-dividends-carousel"
-              onClick={() => scroll(-1)}
-            >
-              <CaretLeft />
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              aria-label={t('accounts.dividends.next')}
-              aria-controls="account-dividends-carousel"
-              onClick={() => scroll(1)}
-            >
-              <CaretRight />
-            </Button>
-          </div>
+    <Card padding={5}>
+      <div className="flex flex-col gap-1">
+        <Heading level={2}>{t('accounts.dividends.title')}</Heading>
+        {loaded && (
+          <Text type="supporting" color="secondary">
+            <CurrencyDisplay value={total} className="font-medium text-foreground" />
+            {' '}
+            {t('accounts.dividends.yearTotal')}
+          </Text>
         )}
-      </CardHeader>
-      <CardContent>
-        {query.isLoading ? (
-          <Skeleton className="h-36 w-64" />
-        ) : query.isError ? (
-          <p className="text-sm text-muted-foreground">{t('accounts.dividends.error')}</p>
-        ) : rows.length === 0 ? (
-          <>
-            <p className="text-sm">{t('accounts.dividends.empty')}</p>
-            <p className="mt-1 text-sm text-muted-foreground">{t('accounts.dividends.refreshWeekly')}</p>
-          </>
-        ) : (
-          <div
-            ref={scrollerRef}
-            id="account-dividends-carousel"
-            role="region"
-            aria-label={t('accounts.dividends.carousel')}
-            tabIndex={0}
-            onKeyDown={onKeyDown}
-            className="flex w-full min-w-0 gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-1 pb-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {rows.map((row) => (
-              <DividendCard
+        {/* A fact of its own, so a line of its own: joined to the total by « · » it read as one run. */}
+        {allKept && <Text type="supporting" color="secondary">{t('accounts.dividends.keptInEnvelope')}</Text>}
+      </div>
+      {query.isLoading ? (
+        <div className="mt-4 space-y-3" aria-busy>
+          <Skeleton height={44} />
+          <Skeleton height={44} />
+        </div>
+      ) : query.isError ? (
+        <Text type="supporting" color="secondary" className="mt-3 block">{t('accounts.dividends.error')}</Text>
+      ) : rows.length === 0 ? (
+        <div className="mt-3 flex flex-col gap-1">
+          <Text>{t('accounts.dividends.empty')}</Text>
+          <Text type="supporting" color="secondary">{t('accounts.dividends.refreshWeekly')}</Text>
+        </div>
+      ) : (
+        <>
+          <List density="compact" edge="outset" hasDividers className="mt-2">
+            {shown.map((row) => (
+              <DividendRow
                 key={row.id}
                 row={row}
                 locale={locale}
                 holding={logoFor(holdings, row.ticker)}
+                saysEnvelope={!allKept && !row.countsInBudget}
               />
             ))}
-          </div>
-        )}
-      </CardContent>
+          </List>
+          {hidden > 0 && (
+            <div className="mt-3">
+              <Button
+                variant="secondary"
+                label={t('accounts.dividends.showMore', { count: hidden })}
+                onClick={() => setShowsAll(true)}
+              />
+            </div>
+          )}
+        </>
+      )}
     </Card>
   )
 }
 
-function DividendCard({
+/**
+ * When the money comes: the payment date, "around" it when the date is the forecast's own guess,
+ * and the ex-date when no payment date is known at all. "Detached on" says by itself that it is
+ * not the payment date: "payment date unknown" is said only when there is no date at all.
+ */
+function whenPaid(row: UpcomingDividend, locale: string, t: TFunction) {
+  if (row.paymentDate) {
+    const date = formatDate(row.paymentDate, locale)
+    return row.paymentDateEstimated
+      ? t('accounts.dividends.paidAround', { date })
+      : t('accounts.dividends.paidOn', { date })
+  }
+  return row.exDate
+    ? t('accounts.dividends.detachedOn', { date: formatDate(row.exDate, locale) })
+    : t('accounts.dividends.paymentDateUnknown')
+}
+
+function DividendRow({
   row,
   locale,
   holding,
+  saysEnvelope,
 }: {
   row: UpcomingDividend
   locale: string
   holding: HoldingResponse | undefined
+  saysEnvelope: boolean
 }) {
   const { t } = useTranslation()
-  const paymentKnown = row.paymentDate != null
+  const when = whenPaid(row, locale, t)
+  // Announced by the issuer, or projected from a holding's past payments; a figure from neither
+  // (an SCPI's declared distribution) needs no word.
+  const basis = row.basis === 'ANNOUNCED'
+    ? t('accounts.dividends.announced')
+    : row.source === 'HOLDING' ? t('accounts.dividends.estimatedBasis') : null
 
   return (
-    <article className="flex w-64 shrink-0 snap-start flex-col rounded-xl border bg-background p-4">
-      <div className="flex items-start gap-2">
-        {row.ticker && (
-          <HoldingLogo
-            logoUrl={holding?.logoUrl}
-            logoUrlDark={holding?.logoUrlDark}
-            ticker={row.ticker}
-            name={row.name}
-            className="size-8"
-          />
-        )}
-        <div className="min-w-0">
-          <p className="truncate font-medium">{row.name}</p>
-          {row.ticker && <p className="truncate text-sm text-muted-foreground">{row.ticker}</p>}
-        </div>
-      </div>
-      <div className="mt-2 flex flex-wrap gap-1">
-        {row.basis === 'ANNOUNCED' && (
-          <Badge variant="secondary">{t('accounts.dividends.announced')}</Badge>
-        )}
-        {row.source === 'HOLDING' && row.basis !== 'ANNOUNCED' && (
-          <Badge variant="outline">{t('accounts.dividends.estimatedBasis')}</Badge>
-        )}
-        {!row.countsInBudget && (
-          <Badge variant="outline">{t('budget.overview.staysInEnvelope')}</Badge>
-        )}
-        {row.cadence != null && (
-          <Badge variant="outline">{t(CADENCE_LABEL_KEY[row.cadence])}</Badge>
-        )}
-      </div>
-      <p className="mt-3 text-2xl font-bold tabular-nums">
-        <CurrencyDisplay value={row.amountEur} />
-      </p>
-      <p className="mt-3 text-sm">
-        <span className="text-muted-foreground">{t('accounts.dividends.exDate')}</span>
-        {' '}
-        <span className="tabular-nums">{row.exDate ? formatDate(row.exDate, locale) : '—'}</span>
-      </p>
-      <p className="mt-1 text-sm">
-        <span className="text-muted-foreground">{t('accounts.dividends.paymentDate')}</span>
-        {' '}
-        {paymentKnown ? (
-          <span className="tabular-nums">{formatDate(row.paymentDate, locale)}</span>
-        ) : (
-          <span>{t('accounts.dividends.paymentUnknown')}</span>
-        )}
-        {paymentKnown && row.paymentDateEstimated && (
-          <span className="ml-1 text-xs text-muted-foreground">{t('accounts.dividends.estimated')}</span>
-        )}
-      </p>
-      <p className="mt-3 text-sm text-muted-foreground">
-        <CurrencyDisplay value={row.amountPerShareEur} />
-        {' '}
-        {t('accounts.dividends.perShare')}
-      </p>
-    </article>
+    <ListItem
+      startContent={
+        <HoldingLogo
+          logoUrl={holding?.logoUrl}
+          logoUrlDark={holding?.logoUrlDark}
+          ticker={row.ticker ?? row.name}
+          name={row.name}
+        />
+      }
+      // A node, not a string: Astryx cuts a string label on one line, and a name wraps instead.
+      label={<span>{row.name}</span>}
+      // The date, then the envelope on a line of its own: joined, the two read as one run.
+      description={
+        <span className="flex flex-col">
+          <span>{when}</span>
+          {saysEnvelope && <span>{t('budget.overview.staysInEnvelope')}</span>}
+        </span>
+      }
+      endContent={
+        <span className="flex flex-col items-end gap-0.5">
+          <Text weight="medium" hasTabularNumbers>
+            <CurrencyDisplay value={row.amountEur} />
+          </Text>
+          {/* The amount itself is what is announced or estimated, so it says so under it. */}
+          {basis && <Text type="supporting" color="secondary">{basis}</Text>}
+        </span>
+      }
+    />
   )
 }

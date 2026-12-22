@@ -1,16 +1,24 @@
 # Feature: CORS & Cookie Security
 
-> Last updated: 2026-11-06 (SSO chain, session re-validation, IdP logout, handshake session and `reauth_proof`; Tomcat is the edge, nginx removed)
+> Last updated: 2026-12-13 (security headers on early responses)
 
 ## Context
 
 Picsou authenticates with HttpOnly JWT cookies. The CORS configuration controls which browser
 origins may make credentialed requests to the API. Getting it wrong either blocks legitimate
 clients or produces confusing silent failures. The standard deployment serves the SPA **and** the
-API from the **same origin** (Spring Boot serves the static build and the API), so normal
+API from the **same origin** (the Rust backend serves both), so normal
 login/setup traffic is same-origin and must never be subject to CORS at all.
 
 ## How it works
+
+### Response headers
+
+The router in `backend-rs/src/http/mod.rs` resolves the request origin before it applies
+security headers. Desktop rejections, oversized anonymous requests, and CORS responses
+receive the same protections as responses from handlers. HSTS still requires both HTTPS
+and an enabled setting. A preflight keeps its own `Access-Control-Max-Age`, and the router
+preserves explicit cache policies and the stricter CSP on logos.
 
 ### CORS — dynamic, fail-closed
 
@@ -18,9 +26,19 @@ login/setup traffic is same-origin and must never be subject to CORS at all.
 the setup wizard's Security step takes effect without a container restart:
 
 1. Look up `cors.allowed-origins` in the `app_setting` table (key
-   `SetupService.KEY_CORS_ALLOWED_ORIGINS`). The wizard / admin page writes a CSV here.
+   `SetupService.KEY_CORS_ALLOWED_ORIGINS`). The wizard / admin page writes a CSV here. The
+   admin « Accès au site » card saves each address as the exact origin a browser sends (no
+   path, no trailing slash) and refuses `*` before the request; see [admin-page.md](./admin-page.md).
 2. If absent/empty, fall back to the `ALLOWED_ORIGINS` env var (`app.cors.allowed-origins`).
 3. If still empty → return `null` ⇒ **fail closed** (no cross-origin allowed).
+
+The Rust backend keeps the stored values of `cors.allowed-origins` and `app.secure-cookies` in
+memory (`setup_auth::settings::SecurityCache` on `AppState`), so the middleware no longer queries
+`app_setting` on every request. The only writers while the app runs (setup wizard Security
+step, admin Security settings, "reload CORS from env") go through `settings::upsert_security`,
+which invalidates the copy, so a change still applies to the next request. A generation counter
+stops a read that started before the write from storing the old values. A backup import runs
+offline, before the app starts. Write these two keys only through `upsert_security`.
 
 Origins are `setAllowedOrigins` (exact match, `allowCredentials: true`). **Wildcards are stripped**
 (`sanitize()`): a `*` entry is incompatible with credentialed CORS, so an operator who sets `*`
@@ -239,6 +257,8 @@ therefore passes on both chains. The 403 handler
   request is genuinely same-origin; the scheme just isn't reaching the backend. Check that the
   upstream proxy sends `X-Forwarded-Proto: https` and that `PICSOU_PROXY_IP` is that proxy's address. Pre-seeding
   `ALLOWED_ORIGINS=https://host` only *masks* it (the exact origin then passes the cross-origin check).
+  On a WebSocket upgrade Traefik sends `wss`, which the backend reads as `https`; a release that
+  did not shows the AMEX remote browser stuck on "Connection lost" behind Traefik (#1400).
 - **Never forward the container's own port as `X-Forwarded-Port`.** On a standard `:443` deployment the
   browser's Origin has no explicit port (implies 443); forwarding port 8080 makes the backend
   perceive 8080 and mismatch → 403. Send the public port, or none.

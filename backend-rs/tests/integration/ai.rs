@@ -34,8 +34,12 @@ struct AiCtx {
 async fn setup() -> AiCtx {
     let app = TestApp::with_admin().await;
     let admin = app.login_admin().await;
-    let (_, member) = app.create_member("alice", "password-1234").await;
-    let user = app.login("alice", "password-1234").await;
+    let user = app.login_admin().await;
+    let member: i64 =
+        picsou::db::query_scalar("SELECT member_id FROM app_user WHERE username = 'admin'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
     AiCtx {
         app,
         member,

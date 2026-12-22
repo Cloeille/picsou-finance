@@ -55,7 +55,7 @@ describe('HoldingInsightSection', () => {
     expect(screen.getByText('Apple')).toBeInTheDocument()
     expect(screen.getByText('United States')).toBeInTheDocument()
     expect(screen.getByText('Technology')).toBeInTheDocument()
-    expect(screen.getByText('holdings.insight.assetTypes.ETF')).toBeInTheDocument()
+    expect(screen.getByText('holdings.insight.title')).toBeInTheDocument()
   })
 
   it('adds an "others" remainder segment when slices sum below 100%', () => {
@@ -69,25 +69,68 @@ describe('HoldingInsightSection', () => {
     mockInsight(etfComposition)
     const { container } = render(<HoldingInsightSection ticker="IWDA" name="iShares Core MSCI World" open />)
 
-    // Default is the "line" view: three bars, labels in the legend.
+    // Default is the "line" view: three bars with CSS palette colors on segments & swatches.
     expect(container.querySelectorAll('[data-slot="partition-bar"]')).toHaveLength(3)
+    expect(container.querySelectorAll('[data-slot="composition-blocks"]')).toHaveLength(0)
     expect(screen.getByText('United States')).toBeInTheDocument()
+    const firstSegment = container.querySelector('[data-slot="partition-bar-segment"]') as HTMLElement | null
+    expect(firstSegment?.style.backgroundColor).toBe('var(--slice-1)')
+    const usLegendSwatch = screen.getByText('United States').closest('li')!.querySelector('span[aria-hidden]') as HTMLElement | null
+    expect(usLegendSwatch?.style.backgroundColor).toBe('var(--slice-1)')
 
-    // Switch to the "block" view — still three bars, labels now inside the segments.
-    fireEvent.click(screen.getByText('holdings.insight.viewBlock'))
-    expect(container.querySelectorAll('[data-slot="partition-bar"]')).toHaveLength(3)
+    // Switch to the "block" view — three wrapping card grids instead of crushed single-row bars.
+    fireEvent.click(screen.getByRole('radio', { name: 'holdings.insight.viewBlock' }))
+    expect(container.querySelectorAll('[data-slot="partition-bar"]')).toHaveLength(0)
+    expect(container.querySelectorAll('[data-slot="composition-blocks"]')).toHaveLength(3)
     expect(screen.getByText('United States')).toBeInTheDocument()
     expect(screen.getByText('Apple')).toBeInTheDocument()
     expect(screen.getByText('Technology')).toBeInTheDocument()
+
+    // Each block shows a proportional fill matching its percentage and CSS palette color.
+    const usCard = screen.getByText('United States').closest('li')!
+    const fill = usCard.querySelector('[style*="width"]') as HTMLElement | null
+    expect(fill?.style.width).toBe('70.8%')
+    expect(fill?.style.backgroundColor).toBe('var(--slice-1)')
+
+    // Toggling back returns to the line view.
+    fireEvent.click(screen.getByRole('radio', { name: 'holdings.insight.viewLine' }))
+    expect(container.querySelectorAll('[data-slot="partition-bar"]')).toHaveLength(3)
+    expect(container.querySelectorAll('[data-slot="composition-blocks"]')).toHaveLength(0)
   })
 
-  it('shows only the type badge (no bars) for a stock', () => {
+  it('clamps out-of-range block percentages and omits fill bars for non-positive slices and tiny remainders', () => {
+    mockInsight({
+      ticker: 'EDGE',
+      assetType: 'ETF',
+      composition: {
+        companies: [
+          { label: 'Overweight', percent: 120 },
+          { label: 'ZeroSlice', percent: 0 },
+        ],
+        countries: [{ label: 'US', percent: 99.6 }],
+        sectors: [],
+        source: null,
+        asOf: null,
+      },
+    })
+    render(<HoldingInsightSection ticker="EDGE" name="Edge ETF" open />)
+    fireEvent.click(screen.getByRole('radio', { name: 'holdings.insight.viewBlock' }))
+
+    const overCard = screen.getByText('Overweight').closest('li')!
+    const overFill = overCard.querySelector('[style*="width"]') as HTMLElement | null
+    expect(overFill?.style.width).toBe('100%')
+
+    const zeroCard = screen.getByText('ZeroSlice').closest('li')!
+    expect(zeroCard.querySelector('[style*="width"]')).toBeNull()
+
+    // 99.6% leaves 0.4% (<= 0.5%) so no "Others" card should be added.
+    expect(screen.queryByText('holdings.insight.others')).not.toBeInTheDocument()
+  })
+
+  it("shows nothing for a share, whose kind is one of the position's facts", () => {
     mockInsight({ ticker: 'AAPL', assetType: 'STOCK', composition: null })
     const { container } = render(<HoldingInsightSection ticker="AAPL" name="Apple Inc." open />)
-
-    expect(screen.getByText('holdings.insight.assetTypes.STOCK')).toBeInTheDocument()
-    expect(container.querySelectorAll('[data-slot="partition-bar"]')).toHaveLength(0)
-    expect(screen.queryByText('holdings.insight.unavailable')).not.toBeInTheDocument()
+    expect(container).toBeEmptyDOMElement()
   })
 
   it('shows an unavailable note for an ETF without composition', () => {
@@ -102,9 +145,9 @@ describe('HoldingInsightSection', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('renders a spinner while loading', () => {
+  it('shows nothing while it loads: most lines are shares, and a placeholder would only make the panel jump', () => {
     mockInsight(undefined, true)
     const { container } = render(<HoldingInsightSection ticker="IWDA" name="iShares Core MSCI World" open />)
-    expect(container.querySelector('.animate-spin')).toBeInTheDocument()
+    expect(container).toBeEmptyDOMElement()
   })
 })

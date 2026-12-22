@@ -53,7 +53,7 @@ export function useRevolutDiscovery({ onStart, onFinished }: RevolutDiscoveryOpt
     }
     // progress.data/onFinished/t are read through the running dep on purpose
     // (see CategorizeTab) — callers hand in a fresh closure every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the running dep is the trigger; the rest is read on purpose
   }, [progress.data?.running, isSyncing])
 
   function startDiscovery(body: { phoneNumber?: string; passcode?: string }) {
@@ -61,7 +61,8 @@ export function useRevolutDiscovery({ onStart, onFinished }: RevolutDiscoveryOpt
     onStart()
     startSync.mutate(body, {
       onSuccess: () => setIsSyncing(true),
-      onError: (err: unknown) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err), 'sync'),
+      // This request opens the login; the import it leads to reports its own failure above.
+      onError: (err: unknown) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err), 'initiate'),
     })
   }
 
@@ -186,8 +187,7 @@ export function useRevolutWebview({ onStart, onSyncing, onError }: RevolutWebvie
       cancelled = true
       clearInterval(timer)
     }
-    // onSyncing / onError are caller closures invoked once on terminal transition.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- onSyncing / onError are caller closures invoked once on terminal transition
   }, [processId, webviewState, queryClient, t])
 
   async function startWebview() {

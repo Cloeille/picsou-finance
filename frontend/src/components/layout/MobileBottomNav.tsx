@@ -1,71 +1,73 @@
-import { NavLink, useLocation } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import type { Icon as LucideIcon } from '@phosphor-icons/react'
+import { DotsThreeOutline } from '@phosphor-icons/react'
+import type { Icon as PhosphorIcon } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
-import { SETTINGS_NAV_ITEM, FAMILY_NAV_ITEM, NAV_ITEMS } from './sidebar-nav-items'
+import { prefetchRoute } from '@/app/route-prefetch'
+import { MORE_MENU_ITEMS, TAB_BAR_ITEMS, isNavActive } from './sidebar-nav-items'
 
-/**
- * The bar carries the same routes as the sidebar, plus Settings — which on mobile has no other
- * entry point, since the desktop sidebar reaches it through the bottom account row.
- *
- * It used to keep its own hardcoded copy of the route list with the brand logo centred between
- * two pairs of items. Adding a fifth route left no honest way to keep that symmetry, and a
- * private copy of the list was one more place to forget a route, so both went: one registry,
- * evenly spaced items, and the logo stays on the desktop sidebar where it has room. The FR/EN
- * toggle went when Family joined: seven 40px items fill a 390px screen, and Settings already
- * offers every supported language.
- */
-const MOBILE_NAV_ITEMS = [...NAV_ITEMS, FAMILY_NAV_ITEM, SETTINGS_NAV_ITEM] as const
+const tabClass = (active: boolean) => cn(
+  'flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 pt-1.5 pb-1 text-xs font-medium outline-offset-[-2px] transition-colors',
+  active ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+)
 
-function MobileNavItem({
-  to,
-  end,
-  icon: Icon,
-  label,
-}: {
-  to: string
-  end: boolean
-  icon: LucideIcon
-  label: string
-}) {
-  const location = useLocation()
-  const isActive = end
-    ? location.pathname === to
-    : location.pathname.startsWith(to)
-
+function TabContent({ icon: Glyph, label, active }: { icon: PhosphorIcon; label: string; active: boolean }) {
   return (
-    <NavLink
-      to={to}
-      end={end}
-      title={label}
-      className={cn(
-        'flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors',
-        isActive && 'ring-1 ring-border bg-muted text-foreground',
-      )}
-    >
-      <Icon className="size-5" weight={isActive ? 'fill' : 'regular'} aria-hidden="true" />
-    </NavLink>
+    <>
+      <Glyph className="size-6 shrink-0" weight={active ? 'fill' : 'regular'} aria-hidden="true" />
+      <span className="max-w-full truncate">{label}</span>
+    </>
   )
 }
 
-export function MobileBottomNav() {
+/**
+ * The phone's tab bar, below 1024 px where the menu leaves the screen: the four daily
+ * destinations, labelled, and More, which opens the menu with everything else (analysis, family,
+ * settings, the account). More is lit while the page shown is one of those, so the bar always
+ * says where you are; an error page lights nothing.
+ */
+export function MobileBottomNav({ menuOpen, onOpenMenu }: { menuOpen: boolean; onOpenMenu: () => void }) {
   const { t } = useTranslation()
+  const { pathname } = useLocation()
+  const elsewhere = MORE_MENU_ITEMS.some((item) => isNavActive(item, pathname))
 
   return (
-    <nav className="fixed bottom-4 inset-x-4 z-40 md:hidden">
-      <div className="flex items-center justify-between rounded-xl bg-background px-3 py-3 ring-1 ring-border">
-        {MOBILE_NAV_ITEMS.map((item) => (
-          <MobileNavItem
-            key={item.path}
-            to={item.path}
-            end={item.path === '/'}
-            icon={item.icon}
-            label={t(item.labelKey)}
-          />
-        ))}
+    <nav
+      aria-label={t('nav.tabBar')}
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background pb-[env(safe-area-inset-bottom)] lg:hidden"
+    >
+      {/* Equal columns, except that one never gets narrower than its name: at 360 px a fifth
+          is 72 px, and "Presupuesto" needs 80 px with its padding. That column takes them and
+          the four others share the rest. */}
+      <div className="mx-auto grid max-w-xl grid-cols-[repeat(5,minmax(min-content,1fr))]">
+        {TAB_BAR_ITEMS.map((item) => {
+          const active = isNavActive(item, pathname)
+          return (
+            // A plain link with our own `aria-current`: NavLink only knows its own path, and the
+            // Accounts tab is also the current one on the connections page.
+            <Link
+              key={item.path}
+              to={item.path}
+              aria-current={active ? 'page' : undefined}
+              className={tabClass(active)}
+              onMouseEnter={() => prefetchRoute(item.path)}
+              onFocus={() => prefetchRoute(item.path)}
+              onTouchStart={() => prefetchRoute(item.path)}
+            >
+              <TabContent icon={item.icon} label={t(item.labelKey)} active={active} />
+            </Link>
+          )
+        })}
+        <button
+          type="button"
+          className={tabClass(menuOpen || elsewhere)}
+          aria-haspopup="dialog"
+          aria-expanded={menuOpen}
+          onClick={onOpenMenu}
+        >
+          <TabContent icon={DotsThreeOutline} label={t('nav.more')} active={menuOpen || elsewhere} />
+        </button>
       </div>
-      {/* iOS safe area */}
-      <div className="h-[env(safe-area-inset-bottom)]" />
     </nav>
   )
 }

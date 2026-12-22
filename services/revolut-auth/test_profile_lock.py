@@ -21,11 +21,30 @@ import json
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import main
 
 
 class ProfileLockTest(unittest.IsolatedAsyncioTestCase):
+    async def test_only_explicit_forget_can_clear_an_unusable_profile(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(main, "PROFILES_ROOT", root):
+            profile = main._profile_dir("42")
+            other = main._profile_dir("43")
+            main._set_progress("42", "CHECKING_SESSION")
+            with self.assertRaises(main.HTTPException):
+                await main.forget_profile("42!")
+            async with main._member_lock("42"):
+                pending = asyncio.create_task(main.forget_profile("42"))
+                await asyncio.sleep(0)
+                self.assertFalse(pending.done())
+                self.assertTrue(os.path.isdir(profile))
+            self.assertEqual(await pending, {"cleared": True})
+            self.assertFalse(os.path.exists(profile))
+            self.assertTrue(os.path.isdir(other))
+            self.assertIsNone((await main.progress("42"))["phase"])
+            self.assertEqual(await main.forget_profile("42"), {"cleared": False})
+
     async def test_concurrent_sync_for_same_member_fast_fails_409(self):
         """A second /sync for a member whose sync is already in flight must be rejected
         with 409 and must NOT reach the browser layer (which would collide on the profile)."""
@@ -211,6 +230,30 @@ class ProfileLockTest(unittest.IsolatedAsyncioTestCase):
             finally:
                 main.PROFILES_ROOT = original_root
                 main._camoufox = original_camoufox
+
+    async def test_camoufox_uses_explicit_locale_and_timezone_without_ip_lookup(self):
+        """_camoufox passes fixed fr-FR / Europe/Paris locale and timezone kwargs and no
+        IP-lookup flag, matching amex-auth."""
+        with tempfile.TemporaryDirectory() as root:
+            original_root = main.PROFILES_ROOT
+            main.PROFILES_ROOT = root
+            try:
+                with patch.object(main, "AsyncCamoufox", return_value="fake-camoufox") as launcher:
+                    result = main._camoufox("1", headless=True)
+
+                self.assertEqual(result, "fake-camoufox")
+                launcher.assert_called_once_with(
+                    headless=True,
+                    humanize=True,
+                    os="linux",
+                    locale="fr-FR",
+                    timezone_id="Europe/Paris",
+                    firefox_user_prefs={"layout.css.getBoxQuads.enabled": True},
+                    persistent_context=True,
+                    user_data_dir=main._profile_dir("1"),
+                )
+            finally:
+                main.PROFILES_ROOT = original_root
 
 
 if __name__ == "__main__":

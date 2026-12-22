@@ -16,7 +16,7 @@ from typing import Literal
 from urllib.parse import urlencode, urlsplit
 
 from fastapi import HTTPException
-from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail
+from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, proxy_from_env, upstream_unavailable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from playwright.async_api import (
     Browser,
@@ -863,11 +863,11 @@ async def _wait_for_session_state(context: BrowserContext, page: Page) -> str:
     raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
 
 
-def _portfolio_http_exception(status: int) -> HTTPException:
+def _portfolio_http_exception(status: int, *, has_retry_after: bool | None = None) -> HTTPException:
     if status in (401, 403):
         return HTTPException(status_code=401, detail="SESSION_EXPIRED")
     if status == 429 or status >= 500:
-        return HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+        return upstream_unavailable(status, has_retry_after=has_retry_after)
     return HTTPException(status_code=502, detail="PORTFOLIO_INCOMPLETE")
 
 
@@ -880,7 +880,7 @@ async def initiate(req: InitiateRequest) -> dict:
     context: BrowserContext | None = None
     try:
         pw = await async_playwright().start()
-        browser = await pw.chromium.launch(headless=True)
+        browser = await pw.chromium.launch(headless=True, proxy=proxy_from_env())
         context = await browser.new_context(locale="fr-FR")
         await context.route(
             "**/*",
@@ -997,7 +997,7 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
     context: BrowserContext | None = None
     try:
         pw = await async_playwright().start()
-        browser = await pw.chromium.launch(headless=True)
+        browser = await pw.chromium.launch(headless=True, proxy=proxy_from_env())
         context = await browser.new_context(storage_state=storage_state, locale="fr-FR")
         await _mark_portfolio_onboarding_complete(context)
         modern = ModernPortfolioCollector()
@@ -1018,7 +1018,7 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
             if response.status in (401, 403) or "/fr/login" in response.url:
                 raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
             if not response.ok:
-                error = _portfolio_http_exception(response.status)
+                error = _portfolio_http_exception(response.status, has_retry_after="retry-after" in response.headers)
                 log.warning(
                     "Bourse Direct portfolio request failed (status=%d; code=%s)",
                     response.status,

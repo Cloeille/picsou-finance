@@ -1,12 +1,15 @@
-import { useRef, useState } from 'react'
-import { NativeSelect } from '@/components/shared/NativeSelect'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { cn } from '@/lib/utils'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { FileInput } from '@astryxdesign/core/FileInput'
+import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector'
+import { Table, proportional, type TableColumn } from '@astryxdesign/core/Table'
+import { Text } from '@astryxdesign/core/Text'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 import { extractErrorMessage } from '@/lib/errors'
-import { CircleNotch, UploadSimple, CheckCircle, WarningCircle } from '@phosphor-icons/react'
 import type {
   ColumnMappingDto,
   CsvDialectDto,
@@ -46,28 +49,30 @@ const MAPPING_FIELDS: Record<TransactionImportMode, { key: MappingField; optiona
   ],
 }
 
-const SELECT_CLASS =
-  'flex h-9 w-full rounded-md border border-input bg-background text-foreground px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring [color-scheme:light] dark:[color-scheme:dark]'
+/** The Selector's value for a field no column feeds: Astryx options need one, and no index is empty. */
+const NO_COLUMN = 'none'
+
+const DATE_FORMATS = ['yyyy-MM-dd', 'dd/MM/yyyy', 'MM/dd/yyyy', 'dd.MM.yyyy', 'dd-MM-yyyy']
+
+/** One line of the file's sample, keyed for the Table. */
+type SampleRow = { key: string; cells: string[] }
 
 export function ImportTransactionsModal({ open, onOpenChange, accountId }: ImportTransactionsModalProps) {
-  const { t } = useTranslation()
-
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{t('import.title')}</DialogTitle>
-        </DialogHeader>
-        {open && <ImportWizard accountId={accountId} onOpenChange={onOpenChange} />}
-      </DialogContent>
+    <Dialog isOpen={open} onOpenChange={onOpenChange} width={720} padding={6} purpose="form">
+      {/* Mounted per opening: each import starts again from the file. */}
+      {open && <ImportWizard accountId={accountId} onOpenChange={onOpenChange} />}
     </Dialog>
   )
 }
 
+/**
+ * Three steps in one dialog: the file, how to read it, then what was imported. Each returns the
+ * same DialogLayout, so the dialog keeps its frame and only the content and actions change.
+ */
 function ImportWizard({ accountId, onOpenChange }: { accountId: number; onOpenChange: (o: boolean) => void }) {
   const { t } = useTranslation()
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const [dragOver, setDragOver] = useState(false)
+  const [file, setFile] = useState<File | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const [preview, setPreview] = useState<TransactionImportPreviewResponse | null>(null)
@@ -77,14 +82,19 @@ function ImportWizard({ accountId, onOpenChange }: { accountId: number; onOpenCh
   const [feesIncluded, setFeesIncluded] = useState(false)
   const [invertSign, setInvertSign] = useState(false)
   const [result, setResult] = useState<TransactionImportResultResponse | null>(null)
+  // Import is never greyed out: pressed with no amount column, it says so under the field.
+  const [attempted, setAttempted] = useState(false)
 
   const previewMutation = usePreviewImport(accountId)
   const executeMutation = useExecuteImport(accountId)
+  const close = () => onOpenChange(false)
 
-  async function handleFile(file: File) {
+  async function handleFile(chosen: File | null) {
+    setFile(chosen)
     setError(null)
+    if (!chosen) return
     try {
-      const res = await previewMutation.mutateAsync(file)
+      const res = await previewMutation.mutateAsync(chosen)
       setPreview(res)
       setMapping(res.suggestedMapping)
       setDialect(res.dialect)
@@ -112,203 +122,201 @@ function ImportWizard({ accountId, onOpenChange }: { accountId: number; onOpenCh
     }
   }
 
+  const columns = useMemo(() => preview?.detectedColumns ?? [], [preview])
+  const columnOptions = useMemo<SelectorOptionType[]>(() => [
+    { value: NO_COLUMN, label: t('import.none') },
+    { type: 'divider' },
+    ...columns.map((c, i) => ({ value: String(i), label: c })),
+  ], [columns, t])
+  const sampleColumns = useMemo<TableColumn<SampleRow>[]>(() => columns.map((c, i) => ({
+    key: String(i),
+    header: c,
+    // Wide enough for a whole date or amount; a long label is cut, and the row scrolls.
+    width: proportional(1, { minWidth: 120 }),
+    renderCell: (row: SampleRow) => <Text type="supporting" color="secondary">{row.cells[i] ?? ''}</Text>,
+  })), [columns])
+  const sampleRows = useMemo<SampleRow[]>(
+    () => (preview?.sampleRows ?? []).map((cells, i) => ({ key: String(i), cells })),
+    [preview],
+  )
+
   // --- Step 3: result ---
   if (result) {
     return (
-      <div className="space-y-4">
-        <div className="flex items-center gap-2 text-emerald-500">
-          <CheckCircle className="size-5" />
-          <span className="font-medium">{t('import.rowsImported', { count: result.imported })}</span>
-        </div>
-        {result.duplicates > 0 && (
-          <p className="text-sm text-muted-foreground">{t('import.rowsDuplicate', { count: result.duplicates })}</p>
-        )}
+      <DialogLayout
+        step="result"
+        title={t('import.title')}
+        onClose={close}
+        footer={
+          <DialogActions>
+            <Button label={t('common.done')} variant="primary" onClick={close} className="picsou-touch-hit" />
+          </DialogActions>
+        }
+      >
+        <Banner
+          status="success"
+          title={t('import.rowsImported', { count: result.imported })}
+          description={result.duplicates > 0 ? t('import.rowsDuplicate', { count: result.duplicates }) : undefined}
+        />
         {result.skipped > 0 && (
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 text-red-500">
-              <WarningCircle className="size-5" />
-              <span className="font-medium">{t('import.rowsSkipped', { count: result.skipped })}</span>
-            </div>
-            <ul className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-border bg-muted/40 p-2 text-sm">
+          // Not collapsible: the rows and their reason are what the member reads this for.
+          <Banner status="warning" title={t('import.rowsSkipped', { count: result.skipped })} collapsible={false}>
+            <ul className="max-h-40 space-y-1 overflow-y-auto">
               {result.errors.map((e, i) => (
-                <li key={i} className="text-muted-foreground">
-                  {t('common.labelColon', { label: t('import.rowLabel', { row: e.rowNumber }) })} {e.message}
+                <li key={i}>
+                  <Text type="supporting">
+                    {t('common.labelColon', { label: t('import.rowLabel', { row: e.rowNumber }) })} {e.message}
+                  </Text>
                 </li>
               ))}
             </ul>
-          </div>
+          </Banner>
         )}
-        <DialogFooter>
-          <Button onClick={() => onOpenChange(false)}>{t('common.done')}</Button>
-        </DialogFooter>
-      </div>
+      </DialogLayout>
     )
   }
 
-  // --- Step 1: upload ---
+  // --- Step 1: the file ---
   if (!preview) {
     return (
-      <div className="space-y-4">
-        <div
-          className={cn(
-            'flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-8 text-center transition-colors',
-            dragOver ? 'border-primary bg-primary/5' : 'border-border',
-          )}
-          onDragOver={e => { e.preventDefault(); setDragOver(true) }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={e => {
-            e.preventDefault()
-            setDragOver(false)
-            const file = e.dataTransfer.files?.[0]
-            if (file) handleFile(file)
-          }}
-        >
-          <UploadSimple className="size-8 text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">{t('import.uploadHint')}</p>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            className="hidden"
-            onChange={e => {
-              const file = e.target.files?.[0]
-              if (file) handleFile(file)
-            }}
-          />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={previewMutation.isPending}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            {previewMutation.isPending && <CircleNotch className="size-4 animate-spin" />}
-            {t('import.chooseFile')}
-          </Button>
-        </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
-        </DialogFooter>
-      </div>
+      <DialogLayout
+        step="file"
+        title={t('import.title')}
+        onClose={close}
+        footer={
+          <DialogActions>
+            <Button label={t('common.cancel')} variant="secondary" onClick={close} className="picsou-touch-hit" />
+          </DialogActions>
+        }
+      >
+        <FileInput
+          label={t('import.file')}
+          isLabelHidden
+          mode="dropzone"
+          accept=".csv,text/csv"
+          value={file}
+          onChange={(chosen) => void handleFile(Array.isArray(chosen) ? (chosen[0] ?? null) : chosen)}
+          placeholder={t('import.uploadHint')}
+          isLoading={previewMutation.isPending}
+          status={error ? { type: 'error', message: error } : undefined}
+        />
+      </DialogLayout>
     )
   }
 
-  // --- Step 2: map columns & review ---
-  const columns = preview.detectedColumns
+  // --- Step 2: how to read it ---
   const mode = preview.mode
   const missingAmount = mode === 'CASH' && mapping != null
     && mapping.amount == null && mapping.debit == null && mapping.credit == null
-  const setField = (key: MappingField, value: number | null) =>
-    setMapping(m => (m ? { ...m, [key]: value } : m))
+  const setField = (key: MappingField, value: string) =>
+    setMapping(m => (m ? { ...m, [key]: value === NO_COLUMN ? null : Number(value) } : m))
 
   return (
-    <div className="space-y-4">
-      {/* Dialect controls */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="space-y-1">
-          <Label>{t('import.delimiter')}</Label>
-          <NativeSelect
-            className={SELECT_CLASS}
+    <DialogLayout
+      step="mapping"
+      title={t('import.title')}
+      subtitle={file?.name}
+      onClose={close}
+      error={error}
+      footer={
+        <DialogActions>
+          <Button
+            label={t('import.back')}
+            variant="secondary"
+            onClick={() => { setPreview(null); setFile(null); setError(null); setAttempted(false) }}
+            className="picsou-touch-hit"
+          />
+          <Button
+            label={t('import.import')}
+            variant="primary"
+            onClick={() => (missingAmount ? setAttempted(true) : void handleImport())}
+            isLoading={executeMutation.isPending}
+            className="picsou-touch-hit"
+          />
+        </DialogActions>
+      }
+    >
+      <section aria-labelledby="import-options" className="flex flex-col gap-3">
+        <Text id="import-options" weight="semibold">{t('import.options')}</Text>
+        <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-3">
+          <Selector
+            label={t('import.delimiter')}
+            width="100%"
+            presentation="adaptive"
+            options={[
+              { value: ',', label: t('import.delimiterComma') },
+              { value: ';', label: t('import.delimiterSemicolon') },
+              { value: '\t', label: t('import.delimiterTab') },
+            ]}
             value={dialect?.delimiter ?? ','}
-            onChange={e => setDialect(d => (d ? { ...d, delimiter: e.target.value } : d))}
-          >
-            <option value=",">{t('import.delimiterComma')}</option>
-            <option value=";">{t('import.delimiterSemicolon')}</option>
-            <option value={'\t'}>{t('import.delimiterTab')}</option>
-          </NativeSelect>
-        </div>
-        <div className="space-y-1">
-          <Label>{t('import.decimal')}</Label>
-          <NativeSelect
-            className={SELECT_CLASS}
+            onChange={value => setDialect(d => (d ? { ...d, delimiter: value } : d))}
+          />
+          <Selector
+            label={t('import.decimal')}
+            width="100%"
+            presentation="adaptive"
+            options={[
+              { value: 'DOT', label: '1.23' },
+              { value: 'COMMA', label: '1,23' },
+            ]}
             value={dialect?.decimal ?? 'DOT'}
-            onChange={e => setDialect(d => (d ? { ...d, decimal: e.target.value as 'DOT' | 'COMMA' } : d))}
-          >
-            <option value="DOT">1.23</option>
-            <option value="COMMA">1,23</option>
-          </NativeSelect>
-        </div>
-        <div className="space-y-1">
-          <Label>{t('import.dateFormat')}</Label>
-          <NativeSelect
-            className={SELECT_CLASS}
+            onChange={value => setDialect(d => (d ? { ...d, decimal: value as 'DOT' | 'COMMA' } : d))}
+          />
+          <Selector
+            label={t('import.dateFormat')}
+            width="100%"
+            presentation="adaptive"
+            options={DATE_FORMATS.map(f => ({ value: f, label: f }))}
             value={dialect?.dateFormat ?? 'yyyy-MM-dd'}
-            onChange={e => setDialect(d => (d ? { ...d, dateFormat: e.target.value } : d))}
-          >
-            {['yyyy-MM-dd', 'dd/MM/yyyy', 'MM/dd/yyyy', 'dd.MM.yyyy', 'dd-MM-yyyy'].map(f => (
-              <option key={f} value={f}>{f}</option>
-            ))}
-          </NativeSelect>
+            onChange={value => setDialect(d => (d ? { ...d, dateFormat: value } : d))}
+          />
         </div>
-      </div>
+      </section>
 
-      {/* Column mapping */}
-      <div>
-        <p className="mb-2 text-sm font-medium">{t('import.mapColumns')}</p>
-        {mode === 'CASH' && <p className="mb-2 text-sm text-muted-foreground">{t('import.cashHint')}</p>}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <section aria-labelledby="import-mapping" className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <Text id="import-mapping" weight="semibold">{t('import.mapColumns')}</Text>
+          {mode === 'CASH' && <Text type="supporting" color="secondary">{t('import.cashHint')}</Text>}
+        </div>
+        <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-3">
           {MAPPING_FIELDS[mode].map(({ key, optional }) => (
-            <div key={key} className="space-y-1">
-              <Label className="text-xs">
-                {t(`import.field.${key}`)}
-                {optional && <span className="text-muted-foreground"> ({t('common.optional')})</span>}
-              </Label>
-              <NativeSelect
-                className={SELECT_CLASS}
-                value={mapping?.[key] ?? ''}
-                onChange={e => setField(key, e.target.value === '' ? null : Number(e.target.value))}
-              >
-                <option value="">{t('import.none')}</option>
-                {columns.map((c, i) => (
-                  <option key={i} value={i}>{c}</option>
-                ))}
-              </NativeSelect>
-            </div>
+            <Selector
+              key={key}
+              label={t(`import.field.${key}`)}
+              isOptional={optional}
+              width="100%"
+              presentation="adaptive"
+              options={columnOptions}
+              value={mapping?.[key] != null ? String(mapping[key]) : NO_COLUMN}
+              onChange={value => setField(key, value)}
+              status={key === 'amount' && attempted && missingAmount
+                ? { type: 'error', message: t('import.amountMissing') }
+                : undefined}
+            />
           ))}
         </div>
-      </div>
+        {mode === 'TRADES' ? (
+          <CheckboxInput label={t('import.feesIncluded')} value={feesIncluded} onChange={setFeesIncluded} />
+        ) : (
+          <CheckboxInput label={t('import.invertSign')} value={invertSign} onChange={setInvertSign} />
+        )}
+      </section>
 
-      {mode === 'TRADES' ? (
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={feesIncluded} onChange={e => setFeesIncluded(e.target.checked)} />
-          {t('import.feesIncluded')}
-        </label>
-      ) : (
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={invertSign} onChange={e => setInvertSign(e.target.checked)} />
-          {t('import.invertSign')}
-        </label>
-      )}
-
-      {/* Preview table */}
-      <div>
-        <p className="mb-2 text-sm font-medium">{t('import.preview')} ({t('import.rowsTotal', { count: preview.totalRows })})</p>
-        <div className="max-h-48 overflow-auto rounded-md border border-border">
-          <table className="w-full text-xs">
-            <thead className="sticky top-0 bg-muted">
-              <tr>{columns.map((c, i) => <th key={i} className="px-2 py-1 text-left font-medium">{c}</th>)}</tr>
-            </thead>
-            <tbody>
-              {preview.sampleRows.map((row, ri) => (
-                <tr key={ri} className="border-t border-border">
-                  {columns.map((_, ci) => <td key={ci} className="px-2 py-1 text-muted-foreground">{row[ci] ?? ''}</td>)}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {error && <p className="text-sm text-destructive">{error}</p>}
-
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={() => setPreview(null)}>{t('import.back')}</Button>
-        <Button type="button" onClick={handleImport} disabled={executeMutation.isPending || missingAmount}>
-          {executeMutation.isPending && <CircleNotch className="size-4 animate-spin" />}
-          {t('import.import')}
-        </Button>
-      </DialogFooter>
-    </div>
+      <section aria-labelledby="import-preview" className="flex min-w-0 flex-col gap-3">
+        <Text id="import-preview" weight="semibold">
+          {t('import.previewTitle', { rows: t('import.rowsTotal', { count: preview.totalRows }) })}
+        </Text>
+        {/* The Table reaches the dialog's edges by itself, its first and last cells padded like the
+            fields above, and scrolls sideways when the file has more columns than fit. */}
+        <Table<SampleRow>
+          data={sampleRows}
+          columns={sampleColumns}
+          idKey="key"
+          density="compact"
+          dividers="rows"
+          textOverflow="truncate"
+        />
+      </section>
+    </DialogLayout>
   )
 }

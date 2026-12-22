@@ -1,6 +1,6 @@
 # Feature: Theme persistence + theme-adaptive rendering (dark / light / system)
 
-> Last updated: 2026-10-31
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -17,9 +17,9 @@ Theme is stored in `localStorage` under the key `'theme'` (`'light' | 'dark' | '
 - `frontend/src/hooks/use-dark-theme.ts` — observes the root `.dark` class for components that need the applied palette in JavaScript
 - `frontend/src/components/shared/Toaster.tsx` — passes the applied palette to Sonner through `useDarkTheme()`
 - `frontend/src/main.tsx` — calls `initSystemThemeListener()` + `applyTheme(getStoredTheme())` once at startup
-- `frontend/src/pages/settings/SettingsPage.tsx` — UI toggle, reads/writes via `lib/theme`
+- `frontend/src/pages/settings/sections/AppearanceSection.tsx` — the theme control in Settings → Appearance, reads/writes via `lib/theme`
 - `frontend/src/index.css` — CSS variables under `:root` (light, `@custom-variant dark (&:is(.dark *))`) and `.dark` (dark)
-- Theme-adaptive assets/components: `AppSidebar.tsx`, `MobileBottomNav.tsx`, `ConnectionGuard.tsx`, `ErrorBoundary.tsx` (logo), `frontend/src/components/ui/dropdown-menu.tsx` (popover panel)
+- Theme-adaptive assets/components: `PicsouWordmark.tsx` (used in `AppSidebar.tsx`, `ConnectionGuard.tsx`, `ErrorBoundary.tsx`), `frontend/src/components/ui/dropdown-menu.tsx` (popover panel)
 
 ### Flow
 
@@ -34,7 +34,7 @@ React mounts
        └─ watches matchMedia change
        └─ re-applies theme when OS preference changes (only if theme = 'system')
 
-User changes theme (SettingsPage)
+User changes theme (AppearanceSection)
   └─ setTheme(value)
   └─ useEffect → applyTheme(theme)
        └─ toggles .dark class on document.documentElement
@@ -45,9 +45,15 @@ User changes theme (SettingsPage)
 
 Some UI needs explicit handling beyond the `.dark` token swap:
 
-- **The Picsou logo.** The SVG assets (`frontend/src/assets/horizontal-white-picsou.svg`, `picsou_logo_white.svg`) bake in a near-white fill (`#DEDEDE`) and are loaded as `<img src=…>`, so CSS cannot recolor their paths. They are made theme-adaptive with the Tailwind filter `brightness-0 dark:invert`: `brightness(0)` collapses any source colour to pure black (light mode); `dark:invert` then flips that to pure white (dark mode). Applied to all four logo placements (sidebar, mobile bottom-nav, ConnectionGuard, ErrorBoundary).
+- **The Picsou wordmark.** `PicsouWordmark` (`frontend/src/components/shared/PicsouWordmark.tsx`) inlines `frontend/src/assets/picsou-wordmark.svg?raw` inside a `text-foreground` wrapper. Its letter paths use `fill="currentColor"` so they follow Ledger Ink in light mode and near-white ink in dark mode automatically, while the emerald coin keeps its fixed brand colours (`#0B6B4F` face, `#06452F` edge, `#5FBF98` inner ring). Used across all three logo placements (`AppSidebar`, `ConnectionGuard`, `ErrorBoundary`).
 - **Dropdown popover panel.** `DropdownMenuContent`/`DropdownMenuSubContent` must *not* hardcode a `dark` class — Radix portals the panel under `<html>`, which already carries `.dark` in dark mode, so the panel inherits the correct palette automatically.
 - **Toast notifications.** The Toaster uses `useDarkTheme()` to pass an explicit `dark` or `light` theme to Sonner. The hook observes the root class with `useSyncExternalStore` and a `MutationObserver`, so existing toasts follow Settings changes and system-mode updates without remounting. Reading the applied class keeps toasts consistent when the selected theme differs from the OS. No separate theme provider is needed.
+- **Toasts over a dialog.** An open Astryx dialog is a modal `<dialog>` in the top layer, which covers the page and leaves it inert, so a toast drawn in `<body>` (an Undo, a failed sync) would sit behind it. The Toaster renders into a node of its own, a `popover="manual"` element (`.picsou-toast-host`, no box of its own), that moves into the latest open modal and back to `<body>` once the last one closes, entering the top layer again after each move. React keeps rendering into the same node, so a toast and its timer survive the move; Astryx's own toasts work the same way.
+- **Dark surfaces.** The dark theme is a dark grey, not black: the canvas at `oklch(0.22)` and each
+  surface nearer the eye one step lighter (card 0.26, popover 0.29, muted fills 0.32), the ink a
+  soft white (0.93). `index.css` sets them for Tailwind and `astryx/theme.ts` for Astryx's own
+  surfaces, which had the cards darker than the page. DESIGN.md (Elevation) gives the reason.
+- **Chart strokes and destructive tints.** No scrollbar is drawn in either theme (see [sidebar-navigation.md](sidebar-navigation.md#scrolling)). Both `:root` and `.dark` order `--chart-1..5` from highest to lowest contrast against `--card`, clearing WCAG 3:1 over both the card and the `--chart-area-opacity` net-worth wash; Recharts `<ReferenceLine>` labels explicitly pass `fill: 'var(--muted-foreground)'`; `--destructive` clears WCAG AA (4.5:1) over `bg-destructive/10` and `hover:bg-destructive/20` in both themes. Enforced by `frontend/src/theme-contrast.test.ts`.
 
 ## Technical choices
 
@@ -58,7 +64,7 @@ Some UI needs explicit handling beyond the `.dark` token swap:
 | System listener in `main.tsx` | Active on all pages, not just Settings | Listener inside SettingsPage (stopped working when page unmounted) |
 | CSS classes on `<html>` + Tailwind variables | Standard Tailwind dark mode approach | Zustand-stored theme driving conditional class props (complex, no FOUC protection) |
 | `useDarkTheme()` for Sonner | Reuses the applied palette and follows root-class changes | An independent OS-based theme or a second theme provider, which can disagree with Settings |
-| Logo via `brightness-0 dark:invert` filter | Recolors an `<img>` SVG that CSS can't reach inside; source-colour-agnostic (true black/white) | Plain `invert` (only reaches `#212121` grey); shipping separate black/white assets; inlining the SVG |
+| Inline SVG wordmark (`PicsouWordmark`) | Letter paths use `fill="currentColor"` to follow `text-foreground` across themes while preserving the emerald coin colours | Rendering via `<img src=…>` with a monochrome filter (flattens the emerald coin to black/white); shipping separate light/dark SVG files |
 
 ## Gotchas / Pitfalls
 
@@ -67,7 +73,7 @@ Some UI needs explicit handling beyond the `.dark` token swap:
 - **`localStorage.getItem('theme')` can return `null`** (first visit) — `getStoredTheme` defaults to `'system'` in that case, matching the external script which also defaults to system.
 - Tailwind dark mode is configured via the `dark` class on the root element (not `media` strategy) — if this changes, `theme-init.js` and `applyTheme` need to be updated.
 - **Never hardcode a literal `dark` (or `light`) class in a `className`/`cn()` string.** Tailwind v4's `@custom-variant dark (&:is(.dark *))` makes any element *carrying* `dark` resolve the dark token palette regardless of the active theme. This caused the My Account dropdown to render black in light mode (`bg-popover` pinned to the near-black dark value). Use `dark:` *variants* for per-theme overrides, never the bare class. As of 1.0.0 the dropdown was the only offender; the remaining absolute colours (`bg-black/80` modal overlays, `text-white` labels over coloured chart segments, the 2FA QR's `bg-white`) are intentionally theme-agnostic.
-- **The logo assets are white-filled**, so a logo dropped into a *light* surface without the `brightness-0 dark:invert` filter will be invisible. Any new logo placement must carry that filter (or be a `bg-background`/`text-foreground`-driven element).
+- **Always render the brand logo via `<PicsouWordmark />`** (never as an `<img>` or with a monochrome CSS filter): the inline SVG relies on `text-foreground` for its `currentColor` letters while keeping the emerald coin intact in both themes.
 
 ## Tests
 
@@ -76,6 +82,7 @@ Some UI needs explicit handling beyond the `.dark` token swap:
 - Dark app theme with a light OS preference.
 - Light app theme with a dark OS preference.
 - Live changes between light, dark, and system themes while a notification is visible.
+- The toast node moving into an open modal dialog, into a dialog opened over it, and back to `<body>` when they close, including a dialog unmounted while open.
 
 Run with `cd frontend && bun run test src/components/shared/Toaster.test.tsx`.
 
@@ -83,5 +90,5 @@ Manual verification for persistence and the remaining theme-adaptive UI:
 
 1. Set Dark → refresh → stays dark on any page
 2. Set System → toggle OS dark mode → page reacts without reload
-3. In **light** mode: the Picsou logo is black (sidebar, mobile nav, connection/error screens) and the My Account dropdown panel is light
-4. In **dark** mode: the logo is white and the dropdown panel is dark
+3. In **light** mode: the `PicsouWordmark` letters are dark (`text-foreground`) beside the emerald coin (sidebar, connection/error screens) and the My Account dropdown panel is light
+4. In **dark** mode: the `PicsouWordmark` letters are light (`text-foreground`) beside the same emerald coin and the dropdown panel is dark

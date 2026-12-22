@@ -80,7 +80,8 @@ _BARE_DECIMAL_RE = re.compile(r",\d{2}\b(?!\s*+%)")
 # Ordered: the first match wins, so the specific products come before the
 # generic "livret".
 _SAVINGS_TYPES: tuple[tuple[re.Pattern, AccountKind], ...] = (
-    (re.compile(r"\bLIVRET A\b"), "LIVRET_A"),
+    # Livret Bleu is the name Crédit Mutuel gives its Livret A.
+    (re.compile(r"\bLIVRET (A|BLEU)\b"), "LIVRET_A"),
     (re.compile(r"\bLDDS?\b|DEVELOPPEMENT DURABLE"), "LDDS"),
     (re.compile(r"\bLEP\b|EPARGNE POPULAIRE"), "LEP"),
     (re.compile(r"LIVRET JEUNE"), "LIVRET_JEUNE"),

@@ -1,5 +1,6 @@
 """The httpx login, mobile-approval polling and page import, against a fake bank."""
 
+import json
 import unittest
 from urllib.parse import parse_qs, urlparse
 
@@ -163,6 +164,114 @@ class BankTest(unittest.IsolatedAsyncioTestCase):
             await self.client.check(state)
         self.assertEqual(raised.exception.detail, "SESSION_EXPIRED")
 
+    async def test_a_transient_check_failure_does_not_expire_the_session(self):
+        state = await self.login()
+        for status in (403, 429, 503):
+            client = bank.HttpxBankClient(transport=httpx.MockTransport(lambda _: httpx.Response(status)))
+            with self.assertRaises(HTTPException) as raised:
+                await client.check(state)
+            self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
+
+    async def test_rotated_cookie_survives_a_later_failure_without_accepting_error_page_cookies(self):
+        state = await self.login()
+
+        def respond(request):
+            if request.url.path == bank.SYNTHESE_CCP:
+                return httpx.Response(200, text=fixtures.SYNTHESE_CCP_HTML,
+                                      headers={"set-cookie": "XO1_SESSIONID=renewed; Path=/; Secure"})
+            return httpx.Response(200, text="<p>unavailable</p>",
+                                  headers={"set-cookie": "XO1_SESSIONID=anonymous; Path=/; Secure"})
+
+        client = bank.HttpxBankClient(transport=httpx.MockTransport(respond))
+        result = await client.accounts(state)
+        self.assertEqual(set(result), {"sessionState", "collectionError"})
+        self.assertEqual(result["collectionError"], "UPSTREAM_FORMAT_CHANGED")
+        self.assertEqual(json.loads(result["sessionState"])["cookies"][0]["value"], "renewed")
+
+        def next_read(request):
+            if request.url.path == bank.SYNTHESE_CCP:
+                self.assertIn("XO1_SESSIONID=renewed", request.headers["cookie"])
+                return httpx.Response(200, text=fixtures.SYNTHESE_CCP_HTML,
+                                      headers={"set-cookie": "XO1_SESSIONID=latest; Path=/; Secure"})
+            return self.fake(request)
+
+        next_client = bank.HttpxBankClient(transport=httpx.MockTransport(next_read))
+        success = await next_client.accounts(result["sessionState"])
+        self.assertEqual(len(success["accounts"]), 3)
+        self.assertEqual(json.loads(success["sessionState"])["cookies"][0]["value"], "latest")
+
+    async def test_expiry_takes_precedence_over_a_cookie_change(self):
+        state = await self.login()
+
+        def respond(request):
+            if request.url.path == bank.SYNTHESE_CCP:
+                return httpx.Response(200, text=fixtures.SYNTHESE_CCP_HTML,
+                                      headers={"set-cookie": "XO1_SESSIONID=renewed; Path=/"})
+            return httpx.Response(302, headers={"location": "/login"})
+
+        with self.assertRaises(HTTPException) as raised:
+            await bank.HttpxBankClient(transport=httpx.MockTransport(respond)).accounts(state)
+        self.assertEqual(raised.exception.detail, "SESSION_EXPIRED")
+
+    async def test_unauthorized_or_login_statement_cancels_the_renewal(self):
+        state = await self.login()
+        for status in (401, 200):
+            def respond(request):
+                if request.url.path == bank.SYNTHESE_CCP:
+                    return httpx.Response(200, text=fixtures.SYNTHESE_CCP_HTML,
+                                          headers={"set-cookie": "XO1_SESSIONID=valid; Path=/"})
+                if request.url.path == bank.SYNTHESE_EP:
+                    return self.fake(request)
+                return httpx.Response(status, text='<form id="formAccesCompte"></form>')
+
+            with self.assertRaises(HTTPException) as raised:
+                await bank.HttpxBankClient(transport=httpx.MockTransport(respond)).accounts(state)
+            self.assertEqual(raised.exception.detail, "SESSION_EXPIRED")
+
+    async def test_retry_uses_the_confirmed_cookie_even_if_the_outage_page_resets_it(self):
+        state = await self.login()
+        attempts = 0
+
+        def respond(request):
+            nonlocal attempts
+            if request.url.path == bank.SYNTHESE_CCP:
+                attempts += 1
+                if attempts == 1:
+                    return httpx.Response(200, text=fixtures.SYNTHESE_CCP_HTML,
+                                          headers={"set-cookie": "XO1_SESSIONID=valid; Path=/"})
+                self.assertIn("XO1_SESSIONID=valid", request.headers["cookie"])
+            if request.url.path == bank.SYNTHESE_EP and attempts == 1:
+                return httpx.Response(503, headers={"set-cookie": "XO1_SESSIONID=anonymous; Path=/"})
+            return self.fake(request)
+
+        result = await bank.HttpxBankClient(transport=httpx.MockTransport(respond)).accounts(state)
+        self.assertEqual(len(result["accounts"]), 3)
+        self.assertEqual(attempts, 2)
+
+    async def test_only_a_parsed_statement_confirms_its_redirect_cookies(self):
+        state = await self.login()
+        for success in (True, False):
+            def respond(request):
+                if request.url.path == bank.RELEVE_CCP:
+                    return httpx.Response(302, headers={
+                        "location": "/statement",
+                        "set-cookie": "XO1_SESSIONID=rotated; Path=/",
+                    })
+                if request.url.path == "/statement":
+                    if not success:
+                        return httpx.Response(401)
+                    return httpx.Response(200, text=fixtures.STATEMENT_HTML)
+                return self.fake(request)
+
+            client = bank.HttpxBankClient(transport=httpx.MockTransport(respond))
+            if success:
+                data = await client.accounts(state)
+                self.assertEqual(json.loads(data["sessionState"])["cookies"][0]["value"], "rotated")
+            else:
+                with self.assertRaises(HTTPException) as raised:
+                    await client.accounts(state)
+                self.assertEqual(raised.exception.detail, "SESSION_EXPIRED")
+
     async def test_a_balance_page_without_a_table_has_no_transactions(self):
         self.fake.expired = False
         self.fake.statement_html = "<html><body>no operations</body></html>"
@@ -171,6 +280,27 @@ class BankTest(unittest.IsolatedAsyncioTestCase):
         snapshot = await self.client.accounts(state)
 
         self.assertTrue(all(a["transactions"] == [] for a in snapshot["accounts"]))
+
+    async def test_a_current_account_with_an_empty_savings_page_succeeds(self):
+        state = await self.login()
+        empty_savings = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats : Épargne</h2></body></html>"
+        )
+
+        def respond(request):
+            if request.url.path == bank.SYNTHESE_EP:
+                return httpx.Response(
+                    200,
+                    text=empty_savings,
+                    headers={"set-cookie": "XO1_SESSIONID=after-savings; Path=/; Secure"},
+                )
+            return self.fake(request)
+
+        result = await bank.HttpxBankClient(transport=httpx.MockTransport(respond)).accounts(state)
+        self.assertEqual([a["kind"] for a in result["accounts"]], ["CURRENT_ACCOUNT"])
+        self.assertTrue(result["accounts"][0]["snapshotComplete"])
+        self.assertEqual(json.loads(result["sessionState"])["cookies"][0]["value"], "after-savings")
 
     async def test_a_cardless_ep_page_never_reads_as_a_partial_snapshot(self):
         self.fake.synthese_ep_html = (

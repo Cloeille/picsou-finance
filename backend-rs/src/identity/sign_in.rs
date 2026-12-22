@@ -254,9 +254,10 @@ pub async fn remove_password(
     }
     delete_mfa(&mut tx.as_handle(), user.id).await?;
     crate::db::query(
-        "UPDATE app_user SET password_hash = '', token_version = token_version + 1, updated_at = now() WHERE id = $1",
+        "UPDATE app_user SET password_hash = '', token_version = token_version + 1, updated_at = $2 WHERE id = $1",
     )
     .bind(user.id)
+    .bind(state.clock.now())
     .execute(&mut tx)
     .await?;
     crate::db::query(
@@ -307,6 +308,7 @@ pub async fn set_password(
     headers: HeaderMap,
     Json(request): Json<SetPasswordRequest>,
 ) -> AppResult<Response> {
+    let sso_at = current_sso_at(&state, &headers, Some(auth.user.id)).await?;
     let mut tx = state.db.begin().await?;
     let user = lock_user(&mut tx.as_handle(), auth.user.id).await?;
     require_proof(&state, &user, &headers)?;
@@ -319,10 +321,11 @@ pub async fn set_password(
     }
     let hash = password::hash(&request.new_password.unwrap_or_default()).await?;
     crate::db::query(
-        "UPDATE app_user SET password_hash = $2, token_version = token_version + 1, updated_at = now() WHERE id = $1",
+        "UPDATE app_user SET password_hash = $2, token_version = token_version + 1, updated_at = $3 WHERE id = $1",
     )
     .bind(user.id)
     .bind(hash)
+    .bind(state.clock.now())
     .execute(&mut tx)
     .await?;
     crate::db::query(
@@ -333,7 +336,6 @@ pub async fn set_password(
     .execute(&mut tx)
     .await?;
     tx.commit().await?;
-    let sso_at = current_sso_at(&state, &headers).await?;
     let jar = reissue(&state, user.id, sso_at, &ip, &headers).await?;
     audit(
         &state,

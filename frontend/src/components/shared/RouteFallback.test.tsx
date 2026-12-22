@@ -22,3 +22,17 @@ describe.each([
     expect(screen.getByRole('status')).toHaveAccessibleName('common.loading')
   })
 })
+
+describe('RouteFallback header geometry', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('reserves the same header height and gap tokens as PageHeader', () => {
+    render(<RouteFallback />)
+    act(() => vi.advanceTimersByTime(200))
+
+    const headerSkeleton = screen.getByRole('status').firstElementChild
+    expect(headerSkeleton).toHaveClass('mb-[var(--page-header-gap)]')
+    expect(headerSkeleton).toHaveClass('md:min-h-[var(--page-header-height)]')
+  })
+})

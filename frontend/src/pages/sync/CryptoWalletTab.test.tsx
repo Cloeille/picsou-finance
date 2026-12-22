@@ -96,6 +96,43 @@ describe('CryptoWalletTab error handling', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("Invalid EVM address '0x123'")
   })
 
+  it('names each wallet by its label, or by its network when it has none', async () => {
+    apiGet.mockResolvedValue({ data: [...WALLETS, { id: 3, chain: 'SOLANA', address: 'So1anaAddre55xxxxxxxxxxxx', label: null, lastSyncedAt: null }] })
+    renderTab()
+
+    const ledger = (await screen.findByText('Ledger')).closest('li')!
+    expect(ledger).toHaveTextContent('EVM')
+    expect(ledger).toHaveTextContent('0x111111…1111')
+    expect(screen.getByText('Solana').closest('li')).toHaveTextContent('So1anaAd…xxxx')
+  })
+
+  it('puts the focus in the form it opens, and back on Add once the form closes', async () => {
+    renderTab()
+
+    fireEvent.click(await screen.findByText('sync.wallets.add'))
+    // The network chosen by default, not the first segment.
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'EVM' })).toHaveFocus())
+
+    fireEvent.click(screen.getByText('common.cancel'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'sync.wallets.add' })).toHaveFocus())
+  })
+
+  it('sends the address without the spaces a paste brings, and no empty label', async () => {
+    apiPost.mockResolvedValue({ data: {} })
+    renderTab()
+
+    fireEvent.click(await screen.findByText('sync.wallets.add'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Bitcoin' }))
+    fireEvent.change(screen.getByLabelText('sync.wallets.address'), {
+      target: { value: '  bc1qxxxxxxxxxxxxxxxxxxxxxxx \n' },
+    })
+    fireEvent.change(screen.getByLabelText(/^sync\.wallets\.label/), { target: { value: '   ' } })
+    fireEvent.click(screen.getByText('sync.wallets.track'))
+
+    await waitFor(() => expect(apiPost).toHaveBeenCalled())
+    expect(apiPost.mock.calls[0][1]).toEqual({ chain: 'BITCOIN', address: 'bc1qxxxxxxxxxxxxxxxxxxxxxxx', label: undefined })
+  })
+
   it('clears a stale add error when the form is reopened', async () => {
     apiPost.mockRejectedValue(badRequest('Invalid EVM address'))
     renderTab()
@@ -119,7 +156,7 @@ describe('CryptoWalletTab error handling', () => {
     renderTab()
 
     await screen.findByText('Ledger')
-    fireEvent.click(screen.getAllByRole('button', { name: '' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'sync.wallets.sync' })[0])
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not sync your EVM wallet')
   })
@@ -130,16 +167,16 @@ describe('CryptoWalletTab error handling', () => {
     renderTab()
 
     await screen.findByText('Ledger')
-    const syncButtons = screen.getAllByRole('button', { name: '' })
+    const syncButtons = screen.getAllByRole('button', { name: 'sync.wallets.sync' })
     fireEvent.click(syncButtons[0]) // wallet 1 only
 
     await screen.findByRole('alert')
     expect(screen.getAllByRole('alert')).toHaveLength(1)
 
-    // The failing row is wallet 1's card, not wallet 2's.
+    // The failing row is wallet 1's, not wallet 2's.
     const alert = screen.getByRole('alert')
-    expect(alert.closest('[data-slot="card"]')).toHaveTextContent('Ledger')
-    expect(alert.closest('[data-slot="card"]')).not.toHaveTextContent('Cold')
+    expect(alert.closest('li')).toHaveTextContent('Ledger')
+    expect(alert.closest('li')).not.toHaveTextContent('Cold')
   })
 
   it('blocks every sync button while one is in flight', async () => {
@@ -151,16 +188,17 @@ describe('CryptoWalletTab error handling', () => {
     renderTab()
 
     await screen.findByText('Ledger')
-    const syncButtons = () => screen.getAllByRole('button', { name: '' }).filter((_, i) => i % 2 === 0)
+    const syncButtons = () => screen.getAllByRole('button', { name: 'sync.wallets.sync' })
 
     fireEvent.click(syncButtons()[0])
 
-    await waitFor(() => expect(syncButtons()[0]).toBeDisabled())
+    // Astryx says a button is off with aria-disabled, and swallows the click.
+    await waitFor(() => expect(syncButtons()[0]).toHaveAttribute('aria-disabled', 'true'))
     // The other wallet's button must be disabled too, not just the one clicked.
-    expect(syncButtons()[1]).toBeDisabled()
+    expect(syncButtons()[1]).toHaveAttribute('aria-disabled', 'true')
 
     settle({ data: {} })
-    await waitFor(() => expect(syncButtons()[0]).toBeEnabled())
+    await waitFor(() => expect(syncButtons()[0]).not.toHaveAttribute('aria-disabled', 'true'))
   })
 
   it('shows why a removal failed, and keeps the dialog open', async () => {
@@ -168,8 +206,7 @@ describe('CryptoWalletTab error handling', () => {
     renderTab()
 
     await screen.findByText('Ledger')
-    const buttons = screen.getAllByRole('button', { name: '' })
-    fireEvent.click(buttons[1]) // trash on wallet 1
+    fireEvent.click(screen.getAllByRole('button', { name: 'sync.wallets.remove' })[0])
 
     fireEvent.click(await screen.findByText('common.delete'))
 
@@ -185,7 +222,7 @@ describe('CryptoWalletTab error handling', () => {
     renderTab()
 
     await screen.findByText('Ledger')
-    fireEvent.click(screen.getAllByRole('button', { name: '' })[1])
+    fireEvent.click(screen.getAllByRole('button', { name: 'sync.wallets.remove' })[0])
     fireEvent.click(await screen.findByText('common.delete'))
     await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument())
 
@@ -194,7 +231,7 @@ describe('CryptoWalletTab error handling', () => {
       expect(screen.queryByText('sync.wallets.removeConfirm')).not.toBeInTheDocument(),
     )
 
-    fireEvent.click(screen.getAllByRole('button', { name: '' })[1])
+    fireEvent.click(screen.getAllByRole('button', { name: 'sync.wallets.remove' })[0])
     await screen.findByText('sync.wallets.removeConfirm')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })

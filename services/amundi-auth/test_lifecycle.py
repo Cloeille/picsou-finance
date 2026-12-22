@@ -1,7 +1,7 @@
 import os
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -17,6 +17,7 @@ from main import (
     _close_resources,
     _decode_session,
     _encode_session,
+    _new_browser,
     _pending,
     app,
 )
@@ -156,6 +157,57 @@ class BrowserSlotTest(unittest.IsolatedAsyncioTestCase):
             await _release_browser_slot()
 
 
+class FakeContext:
+    def __init__(self):
+        self.handlers = {}
+
+    async def route(self, pattern, handler):
+        pass
+
+    def on(self, event, handler):
+        self.handlers[event] = handler
+
+
+class FakeBrowser:
+    async def new_context(self, **kwargs):
+        return FakeContext()
+
+
+class FakeChromium:
+    def __init__(self):
+        self.launch_kwargs = None
+
+    async def launch(self, **kwargs):
+        self.launch_kwargs = kwargs
+        return FakeBrowser()
+
+
+class FakePlaywright:
+    def __init__(self):
+        self.chromium = FakeChromium()
+
+
+class BrowserProxyTest(unittest.IsolatedAsyncioTestCase):
+    """The positions call is a `context.request`, which ignores HTTPS_PROXY
+    unless the browser was launched with the proxy."""
+
+    async def launch_kwargs(self, env):
+        pw = FakePlaywright()
+        with patch.dict(os.environ, env):
+            await _new_browser(pw)
+        await _release_browser_slot()
+        return pw.chromium.launch_kwargs
+
+    async def test_the_browser_is_launched_with_the_environment_proxy(self):
+        kwargs = await self.launch_kwargs({"HTTPS_PROXY": "http://egress:3128", "NO_PROXY": "localhost"})
+        self.assertEqual(kwargs["proxy"], {"server": "http://egress:3128", "bypass": "localhost"})
+
+    async def test_no_proxy_variable_means_a_direct_browser(self):
+        cleared = {name: "" for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")}
+        kwargs = await self.launch_kwargs(cleared)
+        self.assertIsNone(kwargs["proxy"])
+
+
 class PendingAuthenticationLifecycleTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         await _pending.close_all()
@@ -185,6 +237,23 @@ class ContractTest(unittest.TestCase):
         key_patch.start()
         self.addCleanup(key_patch.stop)
         self.client = TestClient(app, headers={"X-Picsou-Sidecar-Key": "test-key"})
+
+    def test_a_gateway_outage_can_be_retried_unless_the_bank_asks_us_to_wait(self):
+        session = _encode_session({"cookies": []}, "synthetic")
+        context = AsyncMock()
+        failed = context.request.get.return_value
+        failed.ok = False
+        failed.status = 503
+        with (
+            patch("main.async_playwright") as driver,
+            patch("main._new_browser", return_value=(None, context, TokenCollector())),
+        ):
+            driver.return_value.start = AsyncMock()
+            for headers in ({}, {"retry-after": "120"}):
+                failed.headers = headers
+                response = self.client.post("/positions", json={"sessionState": session})
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual("X-Picsou-Upstream-Transient" in response.headers, not headers)
 
     def test_an_unknown_attempt_reports_an_expired_authentication(self):
         response = self.client.post("/complete", json={"processId": "gone"})

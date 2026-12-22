@@ -18,7 +18,10 @@ beforeAll(() => {
 
 // The sheet navigates to the linked loan; stub the router like the other
 // shared-component tests do.
-vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }))
+vi.mock('react-router', () => ({
+  useNavigate: () => vi.fn(),
+  useLocation: () => ({ pathname: '/accounts/1', search: '' }),
+}))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -28,6 +31,7 @@ vi.mock('react-i18next', () => ({
         'accounts.sell': 'Vente',
         'accounts.dividend': 'Dividende',
         'accounts.fee': 'Frais',
+        'accounts.interest': 'Intérêts',
       })[key] ?? key,
     i18n: { language: 'fr', resolvedLanguage: 'fr' },
   }),
@@ -53,6 +57,9 @@ function transaction(overrides: Partial<Transaction>): Transaction {
     ...overrides,
   }
 }
+
+/** The one ledger row a test renders: the search box's clear button is a button too. */
+const row = () => document.querySelector<HTMLElement>('[role="button"][tabindex="0"]')!
 
 describe('TransactionsList', () => {
   it('keeps the header actions reachable on an empty account, and renders nothing without them', () => {
@@ -101,6 +108,7 @@ describe('TransactionsList', () => {
     ['SELL', 'Vente'],
     ['DIVIDEND', 'Dividende'],
     ['FEE', 'Frais'],
+    ['INTEREST', 'Intérêts'],
   ] satisfies [NonNullable<Transaction['txType']>, string][])(
     'renders the %s fallback through frontend i18n',
     (txType, label) => {
@@ -153,6 +161,24 @@ describe('TransactionsList', () => {
     expect(screen.getByText('Scheduled payment')).toBeInTheDocument()
   })
 
+  it('updates search and keyboard selection when the rows or provider change', () => {
+    const rows = [transaction({ type: 'scheduledPayment', description: 'Raw transfer' })]
+    const { rerender } = render(<TransactionsList transactions={rows} accountProvider="CORUM" />)
+    const search = screen.getByRole('searchbox')
+    fireEvent.change(search, { target: { value: 'corumLifeOperation' } })
+    expect(row()).toHaveTextContent('scheduledPayment')
+    rerender(<TransactionsList transactions={rows} />)
+    expect(screen.getByText('common.noResults')).toBeInTheDocument()
+
+    const replaced = [transaction({ id: 2, merchantLabel: 'Marché', description: 'Raw transfer' })]
+    rerender(<TransactionsList transactions={replaced} />)
+    fireEvent.change(search, { target: { value: 'RAW' } })
+    expect(row()).toHaveTextContent('Marché')
+    fireEvent.change(search, { target: { value: 'MARCHÉ' } })
+    fireEvent.keyDown(row(), { key: 'Enter' })
+    expect(screen.getByRole('dialog')).toHaveTextContent('Marché')
+  })
+
   it('searches the localized fallback description', () => {
     render(
       <TransactionsList
@@ -172,5 +198,58 @@ describe('TransactionsList', () => {
     })
 
     expect(screen.getByText('Dividende AAPL')).toBeInTheDocument()
+  })
+})
+
+describe("TransactionsList on one account's page", () => {
+  const ledger = [
+    transaction({ id: 1, date: '2026-12-03', description: 'December rent', accountName: 'Main account' }),
+    transaction({ id: 2, date: '2026-11-20', description: 'November groceries', accountName: 'Main account' }),
+    transaction({ id: 3, date: '2026-09-02', description: 'September fee', accountName: 'Main account' }),
+  ]
+
+  it('opens on its latest month and shows one more month at a time, the month named once', () => {
+    render(<TransactionsList transactions={ledger} singleAccount />)
+
+    expect(screen.getByRole('heading', { level: 3, name: 'Décembre 2026' })).toBeInTheDocument()
+    expect(screen.getByText('December rent')).toBeInTheDocument()
+    expect(screen.queryByText('November groceries')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.showMonth' }))
+    expect(screen.getByRole('heading', { level: 3, name: 'Novembre 2026' })).toBeInTheDocument()
+    expect(screen.getByText('November groceries')).toBeInTheDocument()
+    expect(screen.queryByText('September fee')).not.toBeInTheDocument()
+
+    // The next month is the next one that has movements, not the empty October.
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.showMonth' }))
+    expect(screen.getByText('September fee')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'accounts.showMonth' })).not.toBeInTheDocument()
+  })
+
+  it('searches every month, and leaves the account name off its rows', () => {
+    render(<TransactionsList transactions={ledger} singleAccount />)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'september' } })
+    expect(screen.getByText('September fee')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'accounts.showMonth' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Main account/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the account name and every month on a list spanning accounts', () => {
+    render(<TransactionsList transactions={ledger} />)
+
+    expect(screen.getByText('September fee')).toBeInTheDocument()
+    expect(screen.getAllByText('Main account')).toHaveLength(3)
+    expect(screen.queryByRole('button', { name: 'accounts.showMonth' })).not.toBeInTheDocument()
+  })
+
+  it('leaves its title to the tab that already names it, keeping its actions', () => {
+    render(<TransactionsList transactions={ledger} singleAccount hidesTitle actions={<button>Add</button>} />)
+
+    expect(screen.queryByRole('heading', { name: 'accounts.transactions' })).not.toBeInTheDocument()
+    // The months step up a level in its place: the page's title, then the month, nothing skipped.
+    expect(screen.getAllByRole('heading', { level: 2 }).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add' })).toBeInTheDocument()
   })
 })

@@ -1,24 +1,24 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ArrowsClockwise, Plus, Trash } from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Icon } from '@astryxdesign/core/Icon'
+import { List, ListItem } from '@astryxdesign/core/List'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { StatusDot } from '@astryxdesign/core/StatusDot'
+import { Text } from '@astryxdesign/core/Text'
 import { formatDate } from '@/lib/utils'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { CryptoExchangeForm } from '@/components/sync/CryptoExchangeForm'
-import { Skeleton } from '@/components/ui/skeleton'
-import { Card, CardContent } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import {
-  Plus,
-  ArrowsClockwise,
-  Trash,
-} from '@phosphor-icons/react'
 import {
   useCryptoExchangeStatuses,
   useSyncCryptoExchange,
   useRemoveCryptoExchange,
 } from '@/features/sync/hooks'
+import { EXCHANGE_NAMES } from '@/features/sync/crypto-names'
+import { useInlineFormFocus } from '@/hooks/use-inline-form-focus'
 import { extractErrorMessage } from '@/lib/errors'
 
 export function CryptoExchangeTab() {
@@ -29,6 +29,7 @@ export function CryptoExchangeTab() {
 
   const [showAddForm, setShowAddForm] = useState(false)
   const [removingId, setRemovingId] = useState<number | null>(null)
+  const { openerRef, formRef } = useInlineFormFocus(showAddForm)
 
   function handleRemove() {
     if (removingId == null) return
@@ -39,21 +40,8 @@ export function CryptoExchangeTab() {
 
   if (isLoading) {
     return (
-      <div className="space-y-4">
-        {Array.from({ length: 2 }).map((_, i) => (
-          <Card key={i} size="sm">
-            <CardContent className="flex items-center justify-between">
-              <div className="space-y-2">
-                <Skeleton className="h-4 w-28" />
-                <Skeleton className="h-3 w-40" />
-              </div>
-              <div className="flex gap-2">
-                <Skeleton className="size-8" />
-                <Skeleton className="size-8" />
-              </div>
-            </CardContent>
-          </Card>
-        ))}
+      <div role="status" aria-label={t('common.loading')} className="max-w-2xl">
+        <Skeleton height={136} />
       </div>
     )
   }
@@ -65,87 +53,91 @@ export function CryptoExchangeTab() {
   }
 
   return (
-    <div className="space-y-4">
-      {/* Add exchange */}
-      {!showAddForm ? (
-        <Button onClick={() => setShowAddForm(true)}>
-          <Plus />
-          {t('sync.exchanges.add')}
-        </Button>
-      ) : (
-        <Card size="sm">
-          <CardContent className="space-y-4">
+    <div className="flex max-w-2xl flex-col gap-4">
+      {showAddForm ? (
+        <Card padding={5}>
+          <div ref={formRef}>
             <CryptoExchangeForm
               variant="page"
               onSuccess={() => setShowAddForm(false)}
               onCancel={() => setShowAddForm(false)}
             />
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Exchange list */}
-      {!exchanges || exchanges.length === 0 ? (
-        <Card>
-          <CardContent>
-            <EmptyState
-              className="py-8"
-              title={t('sync.exchanges.noExchanges')}
-            />
-          </CardContent>
+          </div>
         </Card>
       ) : (
-        <div className="space-y-3">
-          {exchanges.map(exchange => (
-            <Card key={exchange.id} size="sm">
-              <CardContent className="flex items-center justify-between">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium">{exchange.exchangeType}</span>
-                    <Badge variant="secondary">{exchange.exchangeType}</Badge>
-                    <Badge
-                      variant={exchange.status === 'CONNECTED' ? 'default' : 'destructive'}
-                    >
-                      {t(`sync.connectionStatus.${exchange.status}`, { defaultValue: exchange.status })}
-                    </Badge>
-                  </div>
-                  {exchange.region && (
-                    <p className="text-xs text-muted-foreground">
-                      {t('common.labelColon', { label: t('sync.exchanges.region') })}{' '}
-                      {t(`sync.exchanges.regions.${exchange.region}`, { defaultValue: exchange.region })}
-                    </p>
-                  )}
-                  {exchange.lastSyncedAt && (
-                    <p className="text-xs text-muted-foreground">
-                      {t('common.labelColon', { label: t('sync.exchanges.lastSync') })} {formatDate(exchange.lastSyncedAt)}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex gap-1">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => syncMutation.mutate(exchange.id)}
-                    disabled={syncMutation.isPending}
-                  >
-                    <ArrowsClockwise />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => setRemovingId(exchange.id)}
-                  >
-                    <Trash />
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+        <div>
+          <Button
+            ref={openerRef}
+            label={t('sync.exchanges.add')}
+            variant="primary"
+            icon={<Icon icon={Plus} />}
+            onClick={() => setShowAddForm(true)}
+          />
         </div>
       )}
 
-      {/* Remove confirmation */}
+      <Card padding={5}>
+        {!exchanges || exchanges.length === 0 ? (
+          <Text type="supporting" color="secondary">{t('sync.exchanges.noExchanges')}</Text>
+        ) : (
+          <List density="compact" edge="outset" hasDividers>
+            {exchanges.map(exchange => {
+              const connected = exchange.status === 'CONNECTED'
+              const details = [
+                // Connected is the normal state, not worth a word on every row; anything else is.
+                connected ? null : t(`sync.connectionStatus.${exchange.status}`, { defaultValue: exchange.status }),
+                exchange.region
+                  ? `${t('common.labelColon', { label: t('sync.exchanges.region') })} ${t(`sync.exchanges.regions.${exchange.region}`, { defaultValue: exchange.region })}`
+                  : null,
+                exchange.lastSyncedAt
+                  ? `${t('common.labelColon', { label: t('sync.exchanges.lastSync') })} ${formatDate(exchange.lastSyncedAt)}`
+                  : null,
+              ].filter(Boolean).join(' · ')
+              return (
+                <ListItem
+                  key={exchange.id}
+                  label={
+                    <span className="flex items-center gap-1.5">
+                      {!connected && (
+                        <span aria-hidden className="flex">
+                          <StatusDot variant="error" label={t(`sync.connectionStatus.${exchange.status}`, { defaultValue: exchange.status })} />
+                        </span>
+                      )}
+                      {EXCHANGE_NAMES[exchange.exchangeType] ?? exchange.exchangeType}
+                    </span>
+                  }
+                  // A node, not a string: Astryx cuts a string to one line, and the region with
+                  // the date runs past a phone's width.
+                  description={details ? <span>{details}</span> : undefined}
+                  endContent={
+                    <div className="flex items-center gap-1">
+                      <Button
+                        label={t('sync.exchanges.sync')}
+                        icon={<Icon icon={ArrowsClockwise} />}
+                        isIconOnly
+                        variant="ghost"
+                        size="sm"
+                        isLoading={syncMutation.isPending && syncMutation.variables === exchange.id}
+                        isDisabled={syncMutation.isPending}
+                        onClick={() => syncMutation.mutate(exchange.id)}
+                      />
+                      <Button
+                        label={t('sync.exchanges.remove')}
+                        icon={<Icon icon={Trash} />}
+                        isIconOnly
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setRemovingId(exchange.id)}
+                      />
+                    </div>
+                  }
+                />
+              )
+            })}
+          </List>
+        )}
+      </Card>
+
       <ConfirmDialog
         open={removingId != null}
         onOpenChange={open => !open && setRemovingId(null)}

@@ -4,8 +4,10 @@
 use picsou::testing::TestApp;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::support::{PASSWORD, account, admin_member, exec, num, share, snapshot};
+use super::support::{PASSWORD, account, admin_member, d, exec, num, share, snapshot};
 
 fn by_account(list: &Value, id: i64) -> &Value {
     list.as_array()
@@ -131,6 +133,65 @@ async fn a_co_owned_loan_weighs_its_payment_but_reports_its_own_progress() {
     assert_eq!(num(&entry["percentPaid"]), "25.0");
     assert_eq!(num(&body["totalMonthlyPayment"]), "500.00000000");
     assert_eq!(num(&body["totalNetWorth"]), "-75000.00000000");
+}
+
+#[tokio::test]
+async fn history_carries_in_only_insurer_statements_and_replaces_todays_rows_with_live_values() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let cash = account(&app, me, "Cash", "CHECKING", "80").await;
+    let dormant = account(&app, me, "Dormant", "SAVINGS", "0").await;
+    let per = account(&app, me, "PER", "PER", "120").await;
+    exec(
+        &app,
+        &format!(
+            "UPDATE account SET is_manual = false, external_account_id = 'ce_per' WHERE id = {per}"
+        ),
+    )
+    .await;
+    snapshot(&app, dormant, "2025-12-01", "900", "900").await;
+    snapshot(&app, per, "2025-12-14", "100", "70").await;
+    snapshot(&app, cash, "2025-12-15", "50", "40").await;
+    snapshot(&app, per, "2026-01-03", "110", "75").await;
+    snapshot(&app, cash, "2026-01-15", "10", "10").await;
+    let client = app.login_admin().await;
+    let path = format!("/api/history?accountIds={cash},{dormant},{per}&months=1&split=true");
+    let history = client.get(&path).send().await.json();
+    let points = history.as_array().unwrap();
+    assert_eq!(points.len(), 3);
+    assert_eq!(points[0]["date"], "2025-12-15");
+    assert_eq!(num(&points[0]["total"]), "150.00000000");
+    // The insurer has no known cost basis, even though its statement has a value.
+    assert!(points[0].get("invested").is_none());
+    assert_eq!(num(&points[1]["total"]), "160.00000000");
+    assert_eq!(
+        num(&points[1]["accounts"][cash.to_string()]["pnl"]),
+        "10.00000000"
+    );
+    assert_eq!(points[2]["date"], "2026-01-15");
+    assert_eq!(num(&points[2]["total"]), "200.00000000");
+}
+
+#[tokio::test]
+async fn each_insurer_seeds_history_from_its_own_latest_statement_or_zero() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let first = account(&app, me, "One", "PER", "200").await;
+    let second = account(&app, me, "Two", "PER", "300").await;
+    let empty = account(&app, me, "Empty", "PER", "0").await;
+    for id in [first, second, empty] {
+        exec(&app,&format!("UPDATE account SET is_manual = false, external_account_id = 'ce_per{id}' WHERE id = {id}")).await;
+    }
+    snapshot(&app, first, "2025-11-05", "999", "900").await;
+    snapshot(&app, first, "2025-12-10", "100", "90").await;
+    snapshot(&app, second, "2025-12-14", "120", "100").await;
+    snapshot(&app, second, "2025-12-15", "130", "110").await;
+    let client = app.login_admin().await;
+    let path = format!("/api/history?accountIds={first},{second},{empty}&months=1&split=true");
+    let history = client.get(&path).send().await.json();
+    assert_eq!(history.as_array().unwrap().len(), 2);
+    assert_eq!(history[0]["date"], "2025-12-15");
+    assert_eq!(num(&history[0]["total"]), "230.00000000");
 }
 
 #[tokio::test]
@@ -262,6 +323,223 @@ async fn intraday_negates_a_loan_and_holds_cash_constant_over_the_day() {
         assert_eq!(num(&p["total"]), "300.00000000");
         assert_eq!(num(&p["invested"]), "500.00000000");
     }
+}
+
+#[tokio::test]
+async fn pnl_range_keeps_crypto_isolated_from_equity_and_matches_lowercase_tickers() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let pea = account(&app, me, "PEA", "PEA", "0").await;
+    let crypto = account(&app, me, "Wallet", "CRYPTO", "0").await;
+
+    // Lowercase ticker on equity must match the uppercase price_snapshot row; unmapped crypto
+    // sharing the same ticker must stay crypto-only and never inherit the equity's range P&L.
+    exec(
+        &app,
+        &format!(
+            "INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in) \
+             VALUES ({pea}, 'reg', 2, 40); \
+             INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in, provider_value_eur) \
+             VALUES ({crypto}, 'REG', 10, 1, 10); \
+             INSERT INTO price_snapshot (ticker, date, price_eur) VALUES \
+             ('REG', '2025-12-16', 50), ('REG', '2026-01-14', 60);"
+        ),
+    )
+    .await;
+
+    let admin = app.login_admin().await;
+
+    let crypto_only = admin
+        .get(&format!(
+            "/api/history/pnl?accountIds={crypto}&from=2025-12-16"
+        ))
+        .send()
+        .await
+        .json();
+    assert!(
+        crypto_only.get("rangePnl").is_none(),
+        "unmapped crypto token must not inherit equity range P&L: {crypto_only}"
+    );
+
+    let pea_only = admin
+        .get(&format!(
+            "/api/history/pnl?accountIds={pea}&from=2025-12-16"
+        ))
+        .send()
+        .await
+        .json();
+    assert_eq!(num(&pea_only["valueAtFrom"]), "100.0000000000000000");
+    assert_eq!(num(&pea_only["rangePnl"]), "20.0000000000000000");
+    assert_eq!(num(&pea_only["rangePnlPercent"]), "20.0");
+
+    let combined = admin
+        .get(&format!(
+            "/api/history/pnl?accountIds={pea},{crypto}&from=2025-12-16"
+        ))
+        .send()
+        .await
+        .json();
+    assert_eq!(num(&combined["valueAtFrom"]), "100.0000000000000000");
+    assert_eq!(num(&combined["rangePnl"]), "20.0000000000000000");
+}
+
+#[tokio::test]
+async fn pnl_leaves_out_only_the_insurer_contract_without_a_cost_basis() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let pea = account(&app, me, "PEA", "PEA", "0").await;
+    let per = account(&app, me, "PER", "PER", "1050").await;
+    exec(
+        &app,
+        &format!(
+            "UPDATE account SET provider = 'Caisse d''Epargne', is_manual = false WHERE id = {per}; \
+             INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in) \
+             VALUES ({pea}, 'REG', 2, 40); \
+             INSERT INTO account_holding (account_id, ticker, quantity, provider_value_eur) \
+             VALUES ({per}, 'UC-1', 10, 1050); \
+             INSERT INTO price_snapshot (ticker, date, price_eur) VALUES \
+             ('REG', '2025-12-16', 50), ('REG', '2026-01-14', 60);"
+        ),
+    )
+    .await;
+    let admin = app.login_admin().await;
+
+    let both = admin
+        .get(&format!(
+            "/api/history/pnl?accountIds={pea},{per}&from=2025-12-16"
+        ))
+        .send()
+        .await
+        .json();
+    assert_eq!(d(&num(&both["invested"])), d("80"));
+    assert_eq!(d(&num(&both["pnl"])), d("40"));
+    assert_eq!(num(&both["pnlPercent"]), "50.0");
+    assert_eq!(d(&num(&both["rangePnl"])), d("20"));
+    assert_eq!(both["excludedAccountIds"], json!([per]));
+
+    let per_only = admin
+        .get(&format!("/api/history/pnl?accountIds={per}"))
+        .send()
+        .await
+        .json();
+    assert!(per_only.get("pnl").is_none(), "{per_only}");
+    assert!(per_only.get("invested").is_none(), "{per_only}");
+    assert_eq!(per_only["excludedAccountIds"], json!([per]));
+
+    let pea_only = admin
+        .get(&format!("/api/history/pnl?accountIds={pea}"))
+        .send()
+        .await
+        .json();
+    assert!(pea_only.get("excludedAccountIds").is_none(), "{pea_only}");
+}
+
+#[tokio::test]
+async fn pnl_measures_nothing_when_the_only_account_with_positions_has_a_zero_share() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let (_, bob) = app.create_member("bob", PASSWORD).await;
+    let pea = account(&app, me, "PEA", "PEA", "0").await;
+    let per = account(&app, me, "PER", "PER", "1050").await;
+    share(&app, pea, bob, "100").await;
+    exec(
+        &app,
+        &format!(
+            "UPDATE account SET provider = 'Caisse d''Epargne', is_manual = false WHERE id = {per}; \
+             INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in) \
+             VALUES ({pea}, 'REG', 2, 40); \
+             INSERT INTO account_holding (account_id, ticker, quantity, provider_value_eur) \
+             VALUES ({per}, 'UC-1', 10, 1050); \
+             INSERT INTO price_snapshot (ticker, date, price_eur) VALUES ('REG', '2026-01-14', 60);"
+        ),
+    )
+    .await;
+    let body = app
+        .login_admin()
+        .await
+        .get(&format!("/api/history/pnl?accountIds={pea},{per}"))
+        .send()
+        .await
+        .json();
+    assert_eq!(d(&num(&body["total"])), d("1050"));
+    assert!(body.get("invested").is_none(), "{body}");
+    assert!(body.get("pnl").is_none(), "{body}");
+    assert!(body.get("pnlPercent").is_none(), "{body}");
+    assert_eq!(body["excludedAccountIds"], json!([per]));
+}
+
+#[tokio::test]
+async fn pnl_measures_nothing_when_an_excluded_contract_sits_next_to_cash_only() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let cash = account(&app, me, "Courant", "CHECKING", "300").await;
+    let per = account(&app, me, "PER", "PER", "1050").await;
+    exec(
+        &app,
+        &format!(
+            "UPDATE account SET provider = 'Caisse d''Epargne', is_manual = false WHERE id = {per}; \
+             INSERT INTO account_holding (account_id, ticker, quantity, provider_value_eur) \
+             VALUES ({per}, 'UC-1', 10, 1050);"
+        ),
+    )
+    .await;
+    let body = app
+        .login_admin()
+        .await
+        .get(&format!("/api/history/pnl?accountIds={cash},{per}"))
+        .send()
+        .await
+        .json();
+    assert_eq!(d(&num(&body["total"])), d("1350"));
+    assert!(body.get("invested").is_none(), "{body}");
+    assert!(body.get("pnl").is_none(), "{body}");
+    assert!(body.get("pnlPercent").is_none(), "{body}");
+    assert_eq!(body["excludedAccountIds"], json!([per]));
+}
+
+#[tokio::test]
+async fn intraday_batches_insurer_snapshots_today_cash_snapshots_and_live_fallback() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let per = account(&app, me, "PER", "PER", "1050").await;
+    let cash_with_snap = account(&app, me, "Courant", "CHECKING", "400").await;
+    let cash_live = account(&app, me, "Livret", "SAVINGS", "300").await;
+    let loan = account(&app, me, "Prêt", "LOAN", "200").await;
+
+    exec(
+        &app,
+        &format!(
+            "UPDATE account SET provider = 'Caisse d''Epargne', is_manual = false WHERE id = {per}; \
+             INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in, provider_value_eur, provider_pnl_eur) \
+             VALUES ({per}, 'UC-1', 10, 90, 1050, 150); \
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source) VALUES \
+             ({per}, '2026-01-14', 1000, 900, 'DERIVED'), \
+             ({cash_with_snap}, '2026-01-15', 500, 500, 'DERIVED');"
+        ),
+    )
+    .await;
+
+    let body = app
+        .login_admin()
+        .await
+        .get(&format!(
+            "/api/history/net-worth/intraday?accountIds={per},{cash_with_snap},{cash_live},{loan}"
+        ))
+        .send()
+        .await
+        .json();
+    let points = body.as_array().unwrap();
+    assert_eq!(points.len(), 25);
+
+    // Earlier hours: insurer uses 2026-01-14 snapshot (1000 / invested 900); cash_with_snap uses
+    // today's snapshot (500); cash_live uses live balance (300); loan is negated (-200).
+    assert_eq!(num(&points[0]["total"]), "1600.00000000");
+    assert_eq!(num(&points[0]["invested"]), "1700.00000000");
+
+    // Current hour: insurer switches to live valuation (1050 / invested 900).
+    let last = points.last().unwrap();
+    assert_eq!(num(&last["total"]), "1650.00000000");
+    assert_eq!(num(&last["invested"]), "1700.00000000");
 }
 
 #[tokio::test]
@@ -837,4 +1115,142 @@ async fn loan_summary_weighs_money_fields_by_each_members_share_and_allows_co_ow
         .await
         .json();
     assert_eq!(bob_full, full);
+}
+
+#[tokio::test]
+async fn dashboard_converts_foreign_currency_loans_and_computes_repaid_percentage_in_native_currency()
+ {
+    let yahoo = MockServer::start().await;
+    for (pair, rate) in [("USDEUR=X", 0.9), ("CHFEUR=X", 1.05)] {
+        Mock::given(method("GET"))
+            .and(path(format!("/v8/finance/chart/{pair}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chart": {"result": [{
+                    "meta": {"currency": "EUR", "regularMarketPrice": rate},
+                    "timestamp": [1768471200],
+                    "indicators": {"quote": [{"close": [rate]}]}
+                }], "error": null}
+            })))
+            .mount(&yahoo)
+            .await;
+    }
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let me = admin_member(&app).await;
+    let (_, bob) = app.create_member("bob", PASSWORD).await;
+    let admin = app.login_admin().await;
+
+    account(&app, me, "Checking", "CHECKING", "500000").await;
+
+    // 1. Scheduled USD loan, 50/50 co-owned: 12 of 120 installments paid on 2026-01-15 ->
+    // 108,000 USD remaining (97,200 EUR unweighted; 48,600 EUR at 50%), 1,000 USD/mo (450 EUR at 50%), 10% repaid.
+    let scheduled_usd = account(&app, me, "US Mortgage", "LOAN", "120000").await;
+    exec(
+        &app,
+        &format!("UPDATE account SET currency = 'USD' WHERE id = {scheduled_usd}"),
+    )
+    .await;
+    share(&app, scheduled_usd, me, "50").await;
+    share(&app, scheduled_usd, bob, "50").await;
+    let put_usd = admin
+        .put(&format!("/api/accounts/{scheduled_usd}/debt"))
+        .json(&json!({
+            "borrowedAmount": 120000,
+            "interestRate": 0,
+            "monthlyPayment": 1000,
+            "startDate": "2025-01-15",
+            "endDate": "2035-01-15"
+        }))
+        .send()
+        .await;
+    assert_eq!(put_usd.status, StatusCode::OK, "{}", put_usd.text());
+
+    // 2. Unscheduled USD loan on day 1 (zero repaid): remaining = 300,000 USD (270,000 EUR),
+    // 2,000 USD/mo (1,800 EUR), 0% repaid (not 10% fake repayment from EUR vs USD mismatch).
+    let unscheduled_usd = account(&app, me, "US Bridge Loan", "LOAN", "300000").await;
+    exec(
+        &app,
+        &format!("UPDATE account SET currency = 'USD' WHERE id = {unscheduled_usd}"),
+    )
+    .await;
+    let put_unscheduled = admin
+        .put(&format!("/api/accounts/{unscheduled_usd}/debt"))
+        .json(&json!({
+            "borrowedAmount": 300000,
+            "monthlyPayment": 2000
+        }))
+        .send()
+        .await;
+    assert_eq!(
+        put_unscheduled.status,
+        StatusCode::OK,
+        "{}",
+        put_unscheduled.text()
+    );
+
+    // 3. Scheduled CHF loan with computed annuity (no explicit monthlyPayment):
+    // 108,000 CHF remaining (113,400 EUR), 1,000 CHF/mo computed (1,050 EUR), 10% repaid.
+    let scheduled_chf = account(&app, me, "Swiss Mortgage", "LOAN", "120000").await;
+    exec(
+        &app,
+        &format!("UPDATE account SET currency = 'CHF' WHERE id = {scheduled_chf}"),
+    )
+    .await;
+    let put_chf = admin
+        .put(&format!("/api/accounts/{scheduled_chf}/debt"))
+        .json(&json!({
+            "borrowedAmount": 120000,
+            "interestRate": 0,
+            "startDate": "2025-01-15",
+            "endDate": "2035-01-15"
+        }))
+        .send()
+        .await;
+    assert_eq!(put_chf.status, StatusCode::OK, "{}", put_chf.text());
+
+    let dashboard = admin.get("/api/dashboard").send().await.json();
+
+    let usd_entry = by_account(&dashboard["liabilities"], scheduled_usd);
+    assert_eq!(d(&num(&usd_entry["balanceEur"])), d("48600"));
+    assert_eq!(d(&num(&usd_entry["monthlyPayment"])), d("450"));
+    assert_eq!(num(&usd_entry["percentPaid"]), "10.0");
+
+    let unscheduled_entry = by_account(&dashboard["liabilities"], unscheduled_usd);
+    assert_eq!(d(&num(&unscheduled_entry["balanceEur"])), d("270000"));
+    assert_eq!(d(&num(&unscheduled_entry["monthlyPayment"])), d("1800"));
+    assert_eq!(num(&unscheduled_entry["percentPaid"]), "0.0");
+
+    let chf_entry = by_account(&dashboard["liabilities"], scheduled_chf);
+    assert_eq!(d(&num(&chf_entry["balanceEur"])), d("113400"));
+    assert_eq!(d(&num(&chf_entry["monthlyPayment"])), d("1050"));
+    assert_eq!(num(&chf_entry["percentPaid"]), "10.0");
+
+    assert_eq!(d(&num(&dashboard["totalLiabilities"])), d("432000"));
+    assert_eq!(d(&num(&dashboard["totalNetWorth"])), d("68000"));
+    assert_eq!(d(&num(&dashboard["totalMonthlyPayment"])), d("3300"));
+
+    // Account list exposes unweighted EUR remaining balance for each foreign-currency loan.
+    let list = admin.get("/api/accounts").send().await.json();
+    let by_id = |id: i64| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"].as_i64() == Some(id))
+            .unwrap()
+    };
+    assert_eq!(
+        d(&num(&by_id(scheduled_usd)["currentBalanceEur"])),
+        d("97200")
+    );
+    assert_eq!(
+        d(&num(&by_id(unscheduled_usd)["currentBalanceEur"])),
+        d("270000")
+    );
+    assert_eq!(
+        d(&num(&by_id(scheduled_chf)["currentBalanceEur"])),
+        d("113400")
+    );
 }

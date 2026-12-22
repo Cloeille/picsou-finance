@@ -77,6 +77,44 @@ async fn initiate_stores_a_created_requisition_with_its_nonce_and_the_catalog_lo
     assert_eq!(stored.as_deref(), Some(nonce.as_str()));
 }
 
+// Since 2023 most EU banks grant a 180-day consent; asking 90 sent users back to their bank twice
+// as often as needed.
+#[tokio::test]
+async fn initiate_asks_the_consent_length_the_bank_grants() {
+    let b = bank().await;
+    Mock::given(method("POST"))
+        .and(path("/auth"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "url": "https://bank.test/authorize?x=1", "authorization_id": "auth-180"
+        })))
+        .mount(&b.server)
+        .await;
+    // A broad search for Credit also matches the first 30 banks. The selected
+    // bank must still be found by its own name when fetching its consent limit.
+    let mut banks: Vec<_> = (0..30)
+        .map(|i| json!({"name": format!("Crédit {i}"), "country": "FR"}))
+        .collect();
+    banks.push(json!({
+        "name": "Credit", "country": "FR", "psu_types": ["personal"],
+        "maximum_consent_validity": 15_552_000
+    }));
+    Mock::given(method("GET"))
+        .and(path("/aspsps"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"aspsps": banks})))
+        .mount(&b.server)
+        .await;
+    let response = b
+        .admin
+        .post("/api/sync/initiate")
+        .json(&json!({"institutionId": "Credit::FR::personal", "institutionName": "Credit"}))
+        .send()
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let auth = body_of(&b, "/auth").await;
+    // 180 days after 2026-01-15T10:00:00Z, less the 10-minute margin.
+    assert_eq!(auth["access"]["valid_until"], "2026-07-14T09:50:00Z");
+}
+
 #[tokio::test]
 async fn a_client_supplied_psu_type_outside_the_enum_is_sent_as_personal() {
     let b = bank().await;
@@ -139,6 +177,8 @@ fn exchange(session_id: &str) -> Mock {
 #[tokio::test]
 async fn complete_links_the_accounts_imports_transactions_and_clears_the_nonce() {
     let b = bank().await;
+    let groceries = super::super::rule(&b.app, b.member_id, "KEYWORD", "boulangerie").await;
+    super::super::rule(&b.app, b.member_id, "COUNTERPARTY", "employeur sa").await;
     let id = requisition(
         &b.app,
         b.member_id,
@@ -168,7 +208,7 @@ async fn complete_links_the_accounts_imports_transactions_and_clears_the_nonce()
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"transactions": [
             {"entry_reference": "E1", "transaction_amount": {"amount": "-12.34", "currency": "EUR"},
              "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-10",
-             "remittance_information": ["CARTE", " BOULANGERIE "]},
+             "creditor": {"name": "Bakery"}, "remittance_information": ["CARTE", " BOULANGERIE "]},
             {"transaction_amount": {"amount": "5.00", "currency": "EUR"}, "credit_debit_indicator": "DBIT",
              "status": "PDNG", "booking_date": "2026-01-14"},
             {"entry_reference": "E2", "transaction_amount": {"amount": 100, "currency": "EUR"},
@@ -218,8 +258,22 @@ async fn complete_links_the_accounts_imports_transactions_and_clears_the_nonce()
     .unwrap();
     assert_eq!(rows.len(), 2, "the pending entry is skipped");
     assert_eq!(rows[0].1, "CARTE BOULANGERIE");
+    let purchase: (Option<String>, Option<i64>) = picsou::db::query_as(
+        "SELECT counterparty, category_id FROM transaction WHERE description = 'CARTE BOULANGERIE'",
+    )
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(purchase, (Some("Bakery".into()), Some(groceries)));
     assert_eq!(rows[0].2, "-12.34".parse().unwrap());
     assert_eq!(rows[1].1, "Employeur SA");
+    let payee: (Option<String>, Option<i64>) = picsou::db::query_as(
+        "SELECT counterparty, category_id FROM transaction WHERE description = 'Employeur SA'",
+    )
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(payee, (Some("Employeur SA".into()), Some(groceries)));
     let (iban, req_link): (Option<String>, Option<i64>) =
         picsou::db::query_as("SELECT iban, requisition_id FROM account")
             .fetch_one(&b.app.state.db)
@@ -589,4 +643,250 @@ async fn the_callback_completes_for_the_member_the_nonce_was_issued_to() {
         .unwrap();
     assert_eq!(owner, managed);
     assert_eq!(status_of(&b.app, id).await.0, "LINKED");
+}
+
+#[tokio::test]
+async fn complete_rejects_cross_member_and_independent_member_oauth_states() {
+    let b = bank().await;
+    let (_, partner_member) = b.app.create_member("partner", "partner-password-1").await;
+    let partner = b.app.login("partner", "partner-password-1").await;
+
+    let partner_req = requisition(
+        &b.app,
+        partner_member,
+        "auth-partner",
+        "Banque::FR::personal",
+        RequisitionStatus::Created,
+        Some("nonce-partner"),
+    )
+    .await;
+    let admin_req = requisition(
+        &b.app,
+        b.member_id,
+        "auth-admin",
+        "Banque::FR::personal",
+        RequisitionStatus::Created,
+        Some("nonce-admin"),
+    )
+    .await;
+
+    // Must never reach /sessions when the caller is not authorized for the state's owner.
+    Mock::given(method("POST"))
+        .and(path("/sessions"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&b.server)
+        .await;
+
+    // 1. Admin tricked into submitting an independent member's state nonce must be rejected.
+    let hijack = b
+        .admin
+        .post("/api/sync/complete")
+        .json(&json!({"code": "victim-code", "state": "nonce-partner"}))
+        .send()
+        .await;
+    assert_eq!(hijack.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        detail(&hijack.json()),
+        "Unknown or expired bank connection. Please initiate a new connection."
+    );
+    assert_eq!(status_of(&b.app, partner_req).await.0, "CREATED");
+
+    // 2. Non-admin member submitting the admin's state nonce must also be rejected.
+    let stolen = partner
+        .post("/api/sync/complete")
+        .json(&json!({"code": "admin-code", "state": "nonce-admin"}))
+        .send()
+        .await;
+    assert_eq!(stolen.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        detail(&stolen.json()),
+        "Unknown or expired bank connection. Please initiate a new connection."
+    );
+    assert_eq!(status_of(&b.app, admin_req).await.0, "CREATED");
+
+    // 3. Admin with ?memberId=<managed> selected can still complete their own requisition.
+    let b_own = bank().await;
+    let managed2 = b_own.app.create_managed_member("Kid").await;
+    let own_req = requisition(
+        &b_own.app,
+        b_own.member_id,
+        "auth-own",
+        "Banque::FR::personal",
+        RequisitionStatus::Created,
+        Some("nonce-own"),
+    )
+    .await;
+    exchange("sess-own").mount(&b_own.server).await;
+    session(
+        &b_own.server,
+        "sess-own",
+        "uid-own",
+        "FR7600000000000000000000002",
+        "25.00",
+    )
+    .await;
+    no_transactions(&b_own.server).await;
+    empty_catalog(&b_own.server).await;
+    let own_resp = b_own
+        .admin
+        .post(&format!("/api/sync/complete?memberId={managed2}"))
+        .json(&json!({"code": "own-code", "state": "nonce-own"}))
+        .send()
+        .await;
+    assert_eq!(own_resp.status, StatusCode::OK, "{}", own_resp.text());
+    assert_eq!(status_of(&b_own.app, own_req).await.0, "LINKED");
+}
+
+/// The account's session and a three-movement 90-day ledger ending on 2026-01-12, for a balance
+/// of 1234.50 (the frozen clock reads 2026-01-15).
+async fn mount_ninety_day_ledger(b: &super::support::Bank, session_id: &str) {
+    session(
+        &b.server,
+        session_id,
+        "uid-1",
+        "FR7630006000011234567890189",
+        "1234.50",
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/accounts/uid-1/transactions"))
+        .and(query_param("date_from", "2025-10-17"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"transactions": [
+            {"entry_reference": "E1", "transaction_amount": {"amount": "-12.34", "currency": "EUR"},
+             "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-10",
+             "remittance_information": ["CARTE BOULANGERIE"]},
+            {"entry_reference": "E2", "transaction_amount": {"amount": 100, "currency": "EUR"},
+             "credit_debit_indicator": "CRDT", "status": "BOOK", "value_date": "2026-01-11",
+             "debtor": {"name": "Employeur SA"}},
+            {"entry_reference": "E3", "transaction_amount": {"amount": "-50.00", "currency": "EUR"},
+             "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-12",
+             "remittance_information": ["LOYER"]}
+        ]})))
+        .mount(&b.server)
+        .await;
+    empty_catalog(&b.server).await;
+}
+
+/// The 90-day window is walked back from today's balance: within the window the walk is exact
+/// (each day = anchor minus everything booked after it), so a first connection reconstructs the
+/// same history the scheduled cycle sweep would.
+async fn assert_ninety_day_history(b: &super::support::Bank) {
+    let tx_count: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM \"transaction\"")
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(tx_count, 3, "transactions are still imported for Budget");
+    let snapshots: Vec<(String, rust_decimal::Decimal, rust_decimal::Decimal)> =
+        picsou::db::query_as(
+            "SELECT date::text, balance, invested_amount FROM balance_snapshot ORDER BY date",
+        )
+        .fetch_all(&b.app.state.db)
+        .await
+        .unwrap();
+    let d = |s: &str| s.parse::<rust_decimal::Decimal>().unwrap();
+    assert_eq!(
+        snapshots,
+        vec![
+            ("2026-01-10".to_string(), d("1184.50"), d("1184.50")),
+            ("2026-01-11".to_string(), d("1284.50"), d("1284.50")),
+            ("2026-01-12".to_string(), d("1234.50"), d("1234.50")),
+            ("2026-01-15".to_string(), d("1234.50"), d("1234.50")),
+        ],
+        "the 90-day window is back-propagated from today's anchor, frozen clock"
+    );
+}
+
+#[tokio::test]
+async fn complete_reconstructs_history_from_the_90_day_window() {
+    let b = bank().await;
+    let id = requisition(
+        &b.app,
+        b.member_id,
+        "auth-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Created,
+        Some("nonce-1"),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/sessions"))
+        .and(body_partial_json(json!({"code": "code-1"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"session_id": "sess-1"})))
+        .mount(&b.server)
+        .await;
+    mount_ninety_day_ledger(&b, "sess-1").await;
+
+    let response = b
+        .admin
+        .post("/api/sync/complete")
+        .json(&json!({"code": "code-1", "state": "nonce-1"}))
+        .send()
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert_eq!(status_of(&b.app, id).await.0, "LINKED");
+
+    assert_ninety_day_history(&b).await;
+}
+
+#[tokio::test]
+async fn a_replayed_callback_reconstructs_history_like_the_first_one() {
+    let b = bank().await;
+    requisition(
+        &b.app,
+        b.member_id,
+        "sess-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Linked,
+        None,
+    )
+    .await;
+    requisition(
+        &b.app,
+        b.member_id,
+        "auth-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Created,
+        Some("nonce-1"),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/sessions"))
+        .respond_with(
+            ResponseTemplate::new(422).set_body_string("{\"error\":\"ALREADY_AUTHORIZED\"}"),
+        )
+        .mount(&b.server)
+        .await;
+    mount_ninety_day_ledger(&b, "sess-1").await;
+
+    let response = b
+        .admin
+        .post("/api/sync/complete")
+        .json(&json!({"code": "code-1", "state": "nonce-1"}))
+        .send()
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+
+    assert_ninety_day_history(&b).await;
+}
+
+#[tokio::test]
+async fn a_manual_retry_reconstructs_history_like_the_first_connection() {
+    let b = bank().await;
+    let id = requisition(
+        &b.app,
+        b.member_id,
+        "sess-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Failed,
+        None,
+    )
+    .await;
+    mount_ninety_day_ledger(&b, "sess-1").await;
+
+    let retried = b.admin.post(&format!("/api/sync/{id}/retry")).send().await;
+    assert_eq!(retried.status, StatusCode::OK, "{}", retried.text());
+    assert_eq!(status_of(&b.app, id).await.0, "LINKED");
+
+    assert_ninety_day_history(&b).await;
 }

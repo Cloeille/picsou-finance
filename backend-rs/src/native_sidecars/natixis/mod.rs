@@ -54,6 +54,8 @@ use crate::native_sidecars::{
 
 pub const CLIENT_ID: &str = "ad7e6480-cb40-4b44-9149-1738a24460fc";
 pub const DEFAULT_REDIRECT_URI: &str = "https://epargnants.interepargne.natixis.fr/";
+const CAISSE_EPARGNE_REDIRECT_URI: &str =
+    "https://epargnants.caisse-epargne.interepargne.natixis.fr/";
 pub const SCOPE: &str = "readActiris readUsers readDistribution readInvestment manageAccount readSaving readCms readAccount readProfitSharing readTransfer readFunds readSaverGuide readConfidential offline_access";
 pub const DEFAULT_OAUTH_BASE: &str = "https://nie-auth.api.natixis.com/api/oauth";
 pub const DEFAULT_IDP_BASE: &str = "https://auth-nie.natixis.com";
@@ -112,7 +114,7 @@ pub fn api_path_allowed(path: &str) -> bool {
 
 /// Decoded Natixis session state envelope (`v = 1`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionState {
     pub v: i64,
     pub refresh_token: String,
@@ -128,6 +130,51 @@ pub fn serialize_session(refresh_token: &str, device_id: &str, employee_id: &str
         employee_id: employee_id.to_owned(),
     })
     .expect("SessionState serialization is infallible")
+}
+
+fn checked_session(
+    refresh_token: &str,
+    device_id: &str,
+    employee_id: &str,
+) -> Result<String, NatixisError> {
+    let state = serialize_session(refresh_token, device_id, employee_id);
+    if state.chars().count() > contract::MAX_SESSION_LENGTH {
+        return Err(NatixisError::format_changed(
+            "session exceeds the positions request limit",
+        ));
+    }
+    Ok(state)
+}
+
+/// A renewal without plans must describe the very same grant, with only its secret rotated.
+pub(crate) fn is_rotation(original: &str, replacement: &str) -> bool {
+    if replacement.chars().count() > contract::MAX_SESSION_LENGTH {
+        return false;
+    }
+    let (Ok(old), Ok(new)) = (
+        parse_session(original),
+        serde_json::from_str::<SessionState>(replacement),
+    ) else {
+        return false;
+    };
+    old.v == new.v
+        && old.device_id == new.device_id
+        && old.employee_id == new.employee_id
+        && !new.refresh_token.trim().is_empty()
+        && old.refresh_token != new.refresh_token
+}
+
+/// Only failures of the portfolio read can accompany a successful token grant.
+pub(crate) fn is_collection_error(code: &str) -> bool {
+    matches!(
+        code,
+        "UPSTREAM_UNAVAILABLE"
+            | "UPSTREAM_FORMAT_CHANGED"
+            | "PORTFOLIO_INCOMPLETE"
+            | "RATE_LIMITED"
+            | "INVALID_DATA"
+            | "INTERNAL_ERROR"
+    )
 }
 
 pub fn parse_session(raw: &str) -> Result<SessionState, NativeError> {
@@ -537,17 +584,34 @@ impl NativeNatixis {
         };
 
         let result = Self::run_with_deadline("login", self.inner.config.route_deadline, async {
-            let mut state = self.open_login(&client).await?;
-            self.password_login(&client, &state, &req.email, &req.password)
+            let mut client = client;
+            let mut state = self
+                .open_login(&client, &self.inner.config.redirect_uri)
                 .await?;
+            let company = req.company_number;
+            let login = self
+                .password_login(&client, &state, &req.email, &req.password, company)
+                .await;
+            match login {
+                Err(err) if err.retry_partner_portal => {
+                    // Start a fresh OAuth attempt with its own cookies and CSRF token.
+                    client = self.new_http_client()?;
+                    state = self
+                        .open_login(&client, CAISSE_EPARGNE_REDIRECT_URI)
+                        .await?;
+                    self.password_login(&client, &state, &req.email, &req.password, company)
+                        .await?;
+                }
+                result => result?,
+            }
             let mode = self.send_code(&client, &mut state).await?;
-            Ok((state, mode))
+            Ok((client, state, mode))
         })
         .await;
 
         match result {
-            Ok((state, mode)) => {
-                self.inner.pending.mark_ready(&process_id, state);
+            Ok((client, state, mode)) => {
+                self.inner.pending.mark_ready(&process_id, client, state);
                 slot_guard.process_id = None;
                 let payload = InitiateResponse {
                     process_id,
@@ -604,11 +668,11 @@ impl NativeNatixis {
                     Err(err) => return Err(err),
                 }
                 let finished = self.finish_login(&client, &state).await?;
-                Ok(serialize_session(
+                checked_session(
                     &finished.refresh_token,
                     &state.device_id,
                     &finished.employee_id,
-                ))
+                )
             })
             .await?;
 
@@ -631,10 +695,10 @@ impl NativeNatixis {
         let session = parse_session(&req.session_state)?;
         let client = self.new_http_client().map_err(NatixisError::into_native)?;
 
-        let payload = Self::run_with_deadline(
-            "positions",
-            self.inner.config.positions_deadline,
-            async {
+        // Keep the grant outside the timed future so a slow read cannot discard it.
+        let mut replacement = None;
+        let outcome =
+            Self::run_with_deadline("positions", self.inner.config.positions_deadline, async {
                 let tokens = self
                     .token_grant(
                         &client,
@@ -645,30 +709,22 @@ impl NativeNatixis {
                         "SESSION_EXPIRED",
                     )
                     .await?;
-                let collected = match self
+                let state = checked_session(
+                    &tokens.refresh_token,
+                    &session.device_id,
+                    &session.employee_id,
+                )?;
+                if tokens.refresh_token != session.refresh_token {
+                    replacement = Some(state.clone());
+                }
+                let collected = self
                     .collect_plans(&client, &tokens.access_token, &session.employee_id)
-                    .await
-                {
-                    Ok(read) => read,
-                    Err(err) => {
-                        if tokens.refresh_token != session.refresh_token {
-                            tracing::warn!(
-                                "Natixis rotated the refresh token and the read failed: the session will need a new code"
-                            );
-                        }
-                        return Err(err);
-                    }
-                };
+                    .await?;
                 for plan in &collected.plans {
                     if let Err(msg) = plan.validate() {
                         return Err(NatixisError::format_changed(msg));
                     }
                 }
-                let state = serialize_session(
-                    &tokens.refresh_token,
-                    &session.device_id,
-                    &session.employee_id,
-                );
                 let operations_complete = collected.operations.is_some();
                 Ok(PositionsResponse {
                     session_state: state,
@@ -677,18 +733,27 @@ impl NativeNatixis {
                     operations_from: collected.operations_from,
                     operations: collected.operations.unwrap_or_default(),
                 })
-            },
-        )
-        .await?;
+            })
+            .await;
 
-        Ok(NativeResponse::ok(
-            serde_json::to_value(payload).expect("PositionsResponse serializes"),
-        ))
+        match (outcome, replacement) {
+            (Ok(payload), _) => Ok(NativeResponse::ok(
+                serde_json::to_value(payload).expect("PositionsResponse serializes"),
+            )),
+            (Err(err), Some(state)) if is_collection_error(&err.detail) => Ok(NativeResponse::ok(
+                json!({ "sessionState": state, "collectionError": err.detail }),
+            )),
+            (Err(err), _) => Err(err),
+        }
     }
 
     // ─── Login ───────────────────────────────────────────────────────────────
 
-    async fn open_login(&self, client: &reqwest::Client) -> Result<LoginState, NatixisError> {
+    async fn open_login(
+        &self,
+        client: &reqwest::Client,
+        redirect_uri: &str,
+    ) -> Result<LoginState, NatixisError> {
         let (verifier, challenge) = pkce();
         let oauth_state = random_urlsafe(24);
         let url = format!("{}/authorize", self.inner.config.oauth_base);
@@ -698,7 +763,7 @@ impl NativeNatixis {
                 ("response_type", "code"),
                 ("client_id", CLIENT_ID),
                 ("state", oauth_state.as_str()),
-                ("redirect_uri", self.inner.config.redirect_uri.as_str()),
+                ("redirect_uri", redirect_uri),
                 ("scope", SCOPE),
                 ("code_challenge", challenge.as_str()),
                 ("code_challenge_method", "S256"),
@@ -774,6 +839,7 @@ impl NativeNatixis {
         Ok(LoginState {
             verifier,
             oauth_state,
+            redirect_uri: redirect_uri.to_owned(),
             csrf,
             device_id: Uuid::new_v4().to_string(),
             verification_url: String::new(),
@@ -781,14 +847,12 @@ impl NativeNatixis {
         })
     }
 
-    async fn password_login(
+    async fn search_login_modes(
         &self,
         client: &reqwest::Client,
-        state: &LoginState,
-        email: &str,
-        password: &str,
-    ) -> Result<(), NatixisError> {
-        let headers = self.idp_headers(&state.csrf, &state.device_id)?;
+        headers: &HeaderMap,
+        payload: &Value,
+    ) -> Result<HashSet<String>, NatixisError> {
         let modes_url = format!(
             "{}/auth/v1/authenticationModes/search",
             self.inner.config.idp_base
@@ -796,17 +860,28 @@ impl NativeNatixis {
         let response = client
             .post(&modes_url)
             .headers(headers.clone())
-            .json(&json!({ "emailOrServerCode": email }))
+            .json(payload)
             .send()
             .await
             .map_err(|err| classify_transport("login modes", &err))?;
         let status = response.status();
         check_upstream(status, "login modes")?;
         if status.is_client_error() {
+            let errors = error_items(response).await;
+            if matches!(status, StatusCode::BAD_REQUEST | StatusCode::FORBIDDEN)
+                && let Some(error) = errors.iter().find(|item| item["code"] == "REDIRECT")
+            {
+                if error["additionalInformation"]["redirectUri"] == CAISSE_EPARGNE_REDIRECT_URI {
+                    return Err(NatixisError::partner_portal_redirect());
+                }
+                return Err(NatixisError::format_changed(
+                    "Login redirected to an unsupported Natixis portal",
+                ));
+            }
             return Err(NatixisError::new(
                 StatusCode::UNAUTHORIZED,
                 "INVALID_CREDENTIALS",
-                status_message("login modes", status, response).await,
+                format_status_message("login modes", status, &error_item_codes(&errors)),
             ));
         }
         let body = read_json(response, "login modes").await?;
@@ -815,12 +890,12 @@ impl NativeNatixis {
                 "login modes answer is not an object",
             ));
         };
-        let modes: HashSet<&str> = obj
+        let modes: HashSet<String> = obj
             .get("items")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|item| item.as_object()?.get("mode")?.as_str())
+            .filter_map(|item| item.as_object()?.get("mode")?.as_str().map(str::to_owned))
             .collect();
         if modes.is_empty() {
             return Err(NatixisError::new(
@@ -828,6 +903,45 @@ impl NativeNatixis {
                 "INVALID_CREDENTIALS",
                 "No login mode for this e-mail",
             ));
+        }
+        Ok(modes)
+    }
+
+    async fn password_login(
+        &self,
+        client: &reqwest::Client,
+        state: &LoginState,
+        email: &str,
+        password: &str,
+        company_number: Option<u64>,
+    ) -> Result<(), NatixisError> {
+        let headers = self.idp_headers(&state.csrf, &state.device_id)?;
+        let email_body = json!({ "emailOrServerCode": email });
+        let mut modes = self
+            .search_login_modes(client, &headers, &email_body)
+            .await?;
+        if !modes.contains("PASSWORD") && modes.contains("PASSWORD_COMPANY_NUMBER") {
+            let Some(company_number) = company_number else {
+                return Err(NatixisError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "INVALID_CREDENTIALS",
+                    "This e-mail is linked to several companies and requires a company number",
+                ));
+            };
+            let company_body = json!({
+                "emailOrServerCode": email,
+                "companyNumber": company_number,
+            });
+            modes = self
+                .search_login_modes(client, &headers, &company_body)
+                .await?;
+            if !modes.contains("PASSWORD") && modes.contains("PASSWORD_COMPANY_NUMBER") {
+                return Err(NatixisError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "INVALID_CREDENTIALS",
+                    "Natixis rejected the company number",
+                ));
+            }
         }
         if !modes.contains("PASSWORD") {
             return Err(NatixisError::new(
@@ -1183,7 +1297,7 @@ impl NativeNatixis {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
         if !matches!(status, StatusCode::FOUND | StatusCode::SEE_OTHER)
-            || !location.starts_with(&self.inner.config.redirect_uri)
+            || !location.starts_with(&state.redirect_uri)
         {
             return Err(NatixisError::format_changed(
                 "SAML response gave no authorization code",
@@ -1215,7 +1329,7 @@ impl NativeNatixis {
                 &[
                     ("grant_type", "authorization_code"),
                     ("code", auth_code.as_str()),
-                    ("redirect_uri", self.inner.config.redirect_uri.as_str()),
+                    ("redirect_uri", state.redirect_uri.as_str()),
                     ("code_verifier", state.verifier.as_str()),
                 ],
                 "AUTH_ATTEMPT_EXPIRED",
@@ -1272,15 +1386,15 @@ impl NativeNatixis {
                 "token answer is not an object",
             ));
         };
-        let Some(access_token) = obj.get("access_token").and_then(Value::as_str) else {
-            return Err(NatixisError::format_changed("token answer lacks a token"));
-        };
-        let Some(refresh_token) = obj.get("refresh_token").and_then(Value::as_str) else {
-            return Err(NatixisError::format_changed("token answer lacks a token"));
+        let token = |key| {
+            obj.get(key)
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| NatixisError::format_changed("token answer lacks a token"))
         };
         Ok(Tokens {
-            access_token: access_token.to_owned(),
-            refresh_token: refresh_token.to_owned(),
+            access_token: token("access_token")?.to_owned(),
+            refresh_token: token("refresh_token")?.to_owned(),
         })
     }
 
@@ -1671,19 +1785,26 @@ async fn status_message(what: &str, status: StatusCode, response: reqwest::Respo
 }
 
 async fn error_codes(response: reqwest::Response) -> Vec<String> {
+    error_item_codes(&error_items(response).await)
+}
+
+async fn error_items(response: reqwest::Response) -> Vec<Value> {
     let Ok(bytes) = read_capped_bytes(response, MAX_RESPONSE_BYTES).await else {
         return Vec::new();
     };
-    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+    let Ok(Value::Object(mut value)) = serde_json::from_slice::<Value>(&bytes) else {
         return Vec::new();
     };
-    value
-        .as_object()
-        .and_then(|o| o.get("errors"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.as_object()?.get("code")?.as_str().map(str::to_owned))
+    match value.remove("errors") {
+        Some(Value::Array(errors)) => errors,
+        _ => Vec::new(),
+    }
+}
+
+fn error_item_codes(errors: &[Value]) -> Vec<String> {
+    errors
+        .iter()
+        .filter_map(|item| item["code"].as_str().map(str::to_owned))
         .collect()
 }
 

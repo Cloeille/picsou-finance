@@ -26,7 +26,9 @@ jobs:
       chart-release-version: ${{ steps.versions.outputs.chart-release-version }}
       latest: ${{ steps.versions.outputs.latest }}
       latest-major: ${{ steps.versions.outputs.latest-major }}
+      latest-minor: ${{ steps.versions.outputs.latest-minor }}
       matrix: ${{ steps.matrix.outputs.matrix }}
+      buildcache: ${{ steps.names.outputs.buildcache }}
 
     steps:
       - name: Checkout
@@ -46,20 +48,25 @@ jobs:
           chart_release_version=""
           latest=false
           latest_major=false
+          latest_minor=false
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
             app_version="${GITHUB_REF_NAME#v}"
             image_tag="$app_version"
             chart_release_version="$app_version"
             # A floating tag moves only forward: latest to the highest stable
-            # release, the major tag (1) to the highest of that major. Never main,
-            # a prerelease, or a patch of an older line pushed after a newer one.
+            # release, the major tag (1) to the highest of that major, and the
+            # minor tag (1.0) to the highest of that minor. Never main, a
+            # prerelease, or a patch of an older line pushed after a newer one.
             stable='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
             if [[ "$app_version" =~ $stable ]]; then
+              IFS=. read -r major minor _ <<< "$app_version"
               releases=$(git tag --list | sed 's/^v//' | { grep -E "$stable" || true; } | sort -V)
               highest=$(tail -1 <<< "$releases")
-              highest_major=$({ grep "^${app_version%%.*}\." || true; } <<< "$releases" | tail -1)
+              highest_major=$({ grep "^${major}\." || true; } <<< "$releases" | tail -1)
+              highest_minor=$({ grep "^${major}\.${minor}\." || true; } <<< "$releases" | tail -1)
               if [[ "$app_version" == "$highest" ]]; then latest=true; fi
               if [[ "$app_version" == "$highest_major" ]]; then latest_major=true; fi
+              if [[ "$app_version" == "$highest_minor" ]]; then latest_minor=true; fi
             fi
           else
             app_version="nightly-${short_sha}"
@@ -71,6 +78,7 @@ jobs:
             echo "chart-release-version=$chart_release_version"
             echo "latest=$latest"
             echo "latest-major=$latest_major"
+            echo "latest-minor=$latest_minor"
           } >> "$GITHUB_OUTPUT"
 
       # The app image, then one entry per services/*-auth folder with its base.
@@ -99,6 +107,9 @@ jobs:
           echo "python=${repo}/sidecar-python" >> "$GITHUB_OUTPUT"
           echo "chromium=${repo}/sidecar-chromium" >> "$GITHUB_OUTPUT"
           echo "camoufox=${repo}/sidecar-camoufox" >> "$GITHUB_OUTPUT"
+          # The BuildKit layer caches: one `buildcache-<scope>` tag each on the public app package,
+          # the names ci.yml reads (docs/decisions/2026-12-14-buildkit-layer-cache-in-ghcr.md).
+          echo "buildcache=${repo}:buildcache" >> "$GITHUB_OUTPUT"
 
       - name: Tags for the python base
         id: meta-python
@@ -111,7 +122,7 @@ jobs:
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
             type=raw,value=latest,enable=${{ steps.versions.outputs.latest == 'true' }}
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.versions.outputs.latest-minor == 'true' }}
             type=semver,pattern={{major}},enable=${{ steps.versions.outputs.latest-major == 'true' }}
             type=sha,format=short
 
@@ -127,8 +138,10 @@ jobs:
           # Links the package to this repository so it inherits the repository's
           # access; check it is public after the first publish (anonymous pulls).
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=sidecar-python
-          cache-to: type=gha,mode=max,scope=sidecar-python
+          cache-from: type=registry,ref=${{ steps.names.outputs.buildcache }}-sidecar-python
+          cache-to: >-
+            ${{ github.ref == 'refs/heads/main'
+            && format('type=registry,ref={0}-sidecar-python,mode=max,ignore-error=true', steps.names.outputs.buildcache) || '' }}
 
       - name: Tags for the chromium base
         id: meta-chromium
@@ -141,7 +154,7 @@ jobs:
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
             type=raw,value=latest,enable=${{ steps.versions.outputs.latest == 'true' }}
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.versions.outputs.latest-minor == 'true' }}
             type=semver,pattern={{major}},enable=${{ steps.versions.outputs.latest-major == 'true' }}
             type=sha,format=short
 
@@ -157,12 +170,14 @@ jobs:
           # Links the package to this repository so it inherits the repository's
           # access; check it is public after the first publish (anonymous pulls).
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=sidecar-chromium
-          cache-to: type=gha,mode=max,scope=sidecar-chromium
+          cache-from: type=registry,ref=${{ steps.names.outputs.buildcache }}-sidecar-chromium
+          cache-to: >-
+            ${{ github.ref == 'refs/heads/main'
+            && format('type=registry,ref={0}-sidecar-chromium,mode=max,ignore-error=true', steps.names.outputs.buildcache) || '' }}
 
       - name: Tags for the Camoufox base
         id: meta-camoufox
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ steps.names.outputs.camoufox }}
           flavor: latest=false
@@ -171,7 +186,7 @@ jobs:
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
             type=raw,value=latest,enable=${{ steps.versions.outputs.latest == 'true' }}
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.versions.outputs.latest-minor == 'true' }}
             type=semver,pattern={{major}},enable=${{ steps.versions.outputs.latest-major == 'true' }}
             type=sha,format=short
 
@@ -187,8 +202,10 @@ jobs:
           # Links the package to this repository so it inherits the repository's
           # access; check it is public after the first publish (anonymous pulls).
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=sidecar-camoufox
-          cache-to: type=gha,mode=max,scope=sidecar-camoufox
+          cache-from: type=registry,ref=${{ steps.names.outputs.buildcache }}-sidecar-camoufox
+          cache-to: >-
+            ${{ github.ref == 'refs/heads/main'
+            && format('type=registry,ref={0}-sidecar-camoufox,mode=max,ignore-error=true', steps.names.outputs.buildcache) || '' }}
 
       - name: Pin the bases by digest
         id: refs
@@ -212,12 +229,25 @@ jobs:
 
     strategy:
       fail-fast: false
+      # The long app build is first in the matrix. Leave eight of the 20
+      # slots available to other workflows while the smaller images publish.
+      max-parallel: 12
       matrix:
         include: ${{ fromJSON(needs.base.outputs.matrix) }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A release ships the contributors of its own commit (#696). On failure the committed
+      # snapshot stays: the page is a credit, never a reason to hold a release.
+      - name: Refresh the contributors snapshot
+        if: github.ref_type == 'tag' && (matrix.name == 'app' || matrix.name == 'demo')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/contributors.py "$GITHUB_REPOSITORY" || echo "::warning::contributors snapshot not refreshed"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -235,8 +265,9 @@ jobs:
       # Tag strategy (applied to every matrix image):
       #   - push on main             -> nightly
       #   - push on any other branch -> branch name (e.g. 1.0.0, feature-foo)
-      #   - push of a version tag    -> the semver (e.g. 1.0.0, 1.0), plus 1 when it is
-      #                                 the highest of its major and latest when it is
+      #   - push of a version tag    -> the semver (e.g. 1.0.0), plus 1.0 when it is
+      #                                 the highest of its minor, 1 when it is the
+      #                                 highest of its major, and latest when it is
       #                                 the highest stable tag
       # flavor latest=false: metadata-action would otherwise tag latest on every
       # semver tag, an older patch release included.
@@ -252,7 +283,7 @@ jobs:
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
             type=raw,value=latest,enable=${{ needs.base.outputs.latest == 'true' }}
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ needs.base.outputs.latest-minor == 'true' }}
             type=semver,pattern={{major}},enable=${{ needs.base.outputs.latest-major == 'true' }}
             type=sha,format=short
 
@@ -269,8 +300,16 @@ jobs:
           build-args: |
             ${{ matrix.versioned && format('APP_VERSION={0}', needs.base.outputs.app-version) || '' }}
             ${{ matrix.base && format('SIDECAR_BASE={0}', needs.base.outputs[matrix.base]) || '' }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          # Only app and demo keep a layer cache; sidecars inherit their digest-pinned base
+          # and add only 2-3 tiny layers. App also imports release-smoke (built earlier
+          # in ci.yml) to avoid a cold amd64 build after dependency bumps. Only main
+          # writes: a tag reads main's layers, and nothing else may overwrite them.
+          cache-from: |
+            ${{ !matrix.base && format('type=registry,ref={0}-{1}', needs.base.outputs.buildcache, matrix.name) || '' }}
+            ${{ matrix.name == 'app' && format('type=registry,ref={0}-release-smoke', needs.base.outputs.buildcache) || '' }}
+          cache-to: >-
+            ${{ !matrix.base && github.ref == 'refs/heads/main'
+            && format('type=registry,ref={0}-{1},mode=max,ignore-error=true', needs.base.outputs.buildcache, matrix.name) || '' }}
 
   # Publishes the Helm chart once every image of this commit is pushed, next to them
   # on GHCR (oci://ghcr.io/<owner>/charts/picsou):
@@ -389,4 +428,14 @@ jobs:
         shell: bash
         run: |
           printf '%s' "$TOKEN" | helm registry login "$REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
-          helm push "dist/picsou-${VERSION}.tgz" "oci://${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/charts"
+          for attempt in 1 2 3; do
+            rc=0
+            helm push "dist/picsou-${VERSION}.tgz" "oci://${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/charts" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit "$rc"
+            fi
+            sleep "$((attempt * 5))"
+          done

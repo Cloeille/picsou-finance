@@ -67,6 +67,7 @@ def test_packaged_release_migrates_repeats_and_preserves_api_on_bad_schema(tmp_p
     networks: !override
       default:
         aliases: [app-tls]
+      db-net:
       fortuneo-auth-net:
   proxy:
     networks: !override

@@ -1,6 +1,6 @@
 # Feature: BoursoBank sync
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-14
 > Status: ✅ **Validated end-to-end against a live BoursoBank account**
 > (2026-08-11) — login, dashboard, PEA with 9 positions, reconciled exactly.
 > See "Verification boundaries" for what that run did and did not exercise.
@@ -457,10 +457,15 @@ Jobs carry the session id that created them, so a session cleared or replaced
 mid-flight cannot be committed over. Jobs interrupted by a restart are failed at
 boot by `SidecarSyncRecovery`. Upstream I/O happens outside any transaction; one
 short transaction then replaces every account's holdings and writes the daily
-snapshot. The 08:00 scheduler calls `resyncIfSessionActive` through the same gates.
+snapshot. The daily scheduler queues active sessions through the shared import template.
 
-Only `SESSION_EXPIRED` deactivates the session — a transient failure leaves a
-usable one so the scheduler simply retries. If encrypted customer credentials
+Both the native and Python connectors check the home page's HTTP status
+before looking for the sign-in marker. A 408, 429 or 5xx response reports
+`UPSTREAM_UNAVAILABLE` and keeps the session active. A scheduled read can
+retry once after five seconds for a 502, 503 or 504 without `Retry-After`.
+The retry uses the same session and never submits credentials.
+
+If encrypted customer credentials
 were saved after a successful login, an expired session triggers one unattended
 re-login; it is accepted only when the bank does not require MFA. Invalid
 credentials are erased to avoid repeatedly submitting a changed password, and

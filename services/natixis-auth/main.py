@@ -16,10 +16,11 @@ Auth flow (an OAuth2 authorization code with PKCE, bridged over SAML):
     → tokens → {sessionState}
   POST /positions {sessionState}
     → refresh-token grant → savings + products → {plans, sessionState}
+    → after rotation only, a failed read can return {sessionState, collectionError}
 
 The refresh token (`offline_access`) is what lets the backend sync without
 anyone at the phone, until Natixis ends the session. It is the only secret
-returned to Java, which encrypts it before storage. The password and the code
+returned to the backend, which encrypts it before storage. The password and the code
 live in memory for one request; neither they nor any token, cookie or
 financial value is ever logged.
 """
@@ -41,7 +42,8 @@ from urllib.parse import parse_qs, quote, urljoin, urlsplit
 import httpx
 from fastapi import HTTPException, Response
 from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from picsou_sidecar.renewal import RenewalOnly, renewal_or_raise
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from operations_parser import finished_demands, operation_fund_ids, parse_operations
 from savings_parser import SavingsFormatError, fund_code, fund_ids, parse_plans
@@ -51,6 +53,7 @@ log = configure_logging("natixis-auth", quiet=("httpx",))
 
 CLIENT_ID = "ad7e6480-cb40-4b44-9149-1738a24460fc"
 REDIRECT_URI = "https://epargnants.interepargne.natixis.fr/"
+CAISSE_EPARGNE_REDIRECT_URI = "https://epargnants.caisse-epargne.interepargne.natixis.fr/"
 SCOPE = (
     "readActiris readUsers readDistribution readInvestment manageAccount readSaving readCms "
     "readAccount readProfitSharing readTransfer readFunds readSaverGuide readConfidential offline_access"
@@ -116,7 +119,15 @@ class NatixisError(Exception):
         self.code = code
 
 
+class PartnerPortalRedirect(NatixisError):
+    def __init__(self) -> None:
+        super().__init__(502, "UPSTREAM_FORMAT_CHANGED", "Natixis redirected the login to Caisse d’Épargne")
+
+
 # ─── Contract ───────────────────────────────────────────────────────────────
+
+
+MAX_COMPANY_NUMBER = 999_999_999_999_999
 
 
 class InitiateRequest(BaseModel):
@@ -124,6 +135,7 @@ class InitiateRequest(BaseModel):
 
     email: str = Field(min_length=1, max_length=254)
     password: str = Field(min_length=1, max_length=100)
+    companyNumber: StrictInt | None = Field(default=None, ge=1, le=MAX_COMPANY_NUMBER)
 
 
 class InitiateResponse(BaseModel):
@@ -149,10 +161,13 @@ class SessionResponse(BaseModel):
     sessionState: str
 
 
+MAX_SESSION_LENGTH = 10_000
+
+
 class PositionsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    sessionState: str = Field(min_length=2, max_length=10_000)
+    sessionState: str = Field(min_length=2, max_length=MAX_SESSION_LENGTH)
 
 
 class PositionPayload(BaseModel):
@@ -283,7 +298,7 @@ def _json(response: httpx.Response, what: str) -> Any:
         raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", f"{what} is not JSON") from exc
 
 
-def _error_codes(response: httpx.Response) -> list[str]:
+def _error_items(response: httpx.Response) -> list[dict[str, Any]]:
     try:
         body = response.json()
     except ValueError:
@@ -291,7 +306,11 @@ def _error_codes(response: httpx.Response) -> list[str]:
     errors = body.get("errors") if isinstance(body, dict) else None
     if not isinstance(errors, list):
         return []
-    return [e["code"] for e in errors if isinstance(e, dict) and isinstance(e.get("code"), str)]
+    return [item for item in errors if isinstance(item, dict)]
+
+
+def _error_codes(response: httpx.Response) -> list[str]:
+    return [code for item in _error_items(response) if isinstance(code := item.get("code"), str)]
 
 
 def _sanitize_error_codes(codes: list[str]) -> list[str]:
@@ -323,7 +342,7 @@ def _idp_headers(state: dict[str, Any]) -> dict[str, str]:
 # ─── Login ──────────────────────────────────────────────────────────────────
 
 
-async def _open_login(client: httpx.AsyncClient) -> dict[str, Any]:
+async def _open_login(client: httpx.AsyncClient, redirect_uri: str = REDIRECT_URI) -> dict[str, Any]:
     """authorize → the SAML request it auto-posts → the IdP page and its CSRF token."""
     verifier, challenge = _pkce()
     oauth_state = secrets.token_urlsafe(24)
@@ -331,7 +350,7 @@ async def _open_login(client: httpx.AsyncClient) -> dict[str, Any]:
         "response_type": "code",
         "client_id": CLIENT_ID,
         "state": oauth_state,
-        "redirect_uri": REDIRECT_URI,
+        "redirect_uri": redirect_uri,
         "scope": SCOPE,
         "code_challenge": challenge,
         "code_challenge_method": "S256",
@@ -352,21 +371,66 @@ async def _open_login(client: httpx.AsyncClient) -> dict[str, Any]:
     return {
         "verifier": verifier,
         "oauthState": oauth_state,
+        "redirectUri": redirect_uri,
         "csrf": csrf.group(1),
         "deviceId": str(uuid.uuid4()),
     }
 
 
-async def _password_login(client: httpx.AsyncClient, state: dict[str, Any], email: str, password: str) -> None:
-    headers = _idp_headers(state)
-    response = await client.post(f"{IDP}/auth/v1/authenticationModes/search",
-                                 json={"emailOrServerCode": email}, headers=headers)
+async def _search_login_modes(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+) -> set[str]:
+    response = await client.post(
+        f"{IDP}/auth/v1/authenticationModes/search",
+        json=payload,
+        headers=headers,
+    )
     _upstream(response, "login modes")
+    if response.status_code in (400, 403):
+        for error in _error_items(response):
+            if error.get("code") != "REDIRECT":
+                continue
+            info = error.get("additionalInformation")
+            if isinstance(info, dict) and info.get("redirectUri") == CAISSE_EPARGNE_REDIRECT_URI:
+                raise PartnerPortalRedirect()
+            raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", "Login redirected to an unsupported Natixis portal")
     if 400 <= response.status_code < 500:
         raise NatixisError(401, "INVALID_CREDENTIALS", _status_message("login modes", response))
-    modes = {item.get("mode") for item in _json(response, "login modes").get("items") or [] if isinstance(item, dict)}
+    modes = {
+        mode
+        for item in _json(response, "login modes").get("items") or []
+        if isinstance(item, dict) and isinstance(mode := item.get("mode"), str)
+    }
     if not modes:
         raise NatixisError(401, "INVALID_CREDENTIALS", "No login mode for this e-mail")
+    return modes
+
+
+async def _password_login(
+    client: httpx.AsyncClient,
+    state: dict[str, Any],
+    email: str,
+    password: str,
+    company_number: int | None = None,
+) -> None:
+    headers = _idp_headers(state)
+    modes = await _search_login_modes(client, headers, {"emailOrServerCode": email})
+    if "PASSWORD" not in modes and "PASSWORD_COMPANY_NUMBER" in modes:
+        if company_number is None:
+            raise NatixisError(
+                401,
+                "INVALID_CREDENTIALS",
+                "This e-mail is linked to several companies and requires a company number",
+            )
+        modes = await _search_login_modes(
+            client,
+            headers,
+            {"emailOrServerCode": email, "companyNumber": company_number},
+        )
+        if "PASSWORD" not in modes and "PASSWORD_COMPANY_NUMBER" in modes:
+            raise NatixisError(401, "INVALID_CREDENTIALS", "Natixis rejected the company number")
     if "PASSWORD" not in modes:
         raise NatixisError(501, "MFA_TYPE_UNSUPPORTED", "This account has no password login")
 
@@ -468,7 +532,8 @@ async def _finish_login(client: httpx.AsyncClient, state: dict[str, Any]) -> dic
     _upstream(response, "SAML response")
     location = response.headers.get("location", "")
     query = parse_qs(urlsplit(location).query)
-    if response.status_code not in (302, 303) or not location.startswith(REDIRECT_URI) or "code" not in query:
+    redirect_uri = state["redirectUri"]
+    if response.status_code not in (302, 303) or not location.startswith(redirect_uri) or "code" not in query:
         raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", "SAML response gave no authorization code")
     if query.get("state", [None])[0] != state["oauthState"]:
         raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", "Authorization state mismatch")
@@ -476,7 +541,7 @@ async def _finish_login(client: httpx.AsyncClient, state: dict[str, Any]) -> dic
     tokens = await _token(client, {
         "grant_type": "authorization_code",
         "code": query["code"][0],
-        "redirect_uri": REDIRECT_URI,
+        "redirect_uri": redirect_uri,
         "code_verifier": state["verifier"],
     }, refused="AUTH_ATTEMPT_EXPIRED")
     employee_id = await _employee_id(client, tokens["access_token"])
@@ -493,7 +558,7 @@ async def _token(client: httpx.AsyncClient, grant: dict[str, str], refused: str 
     if response.status_code != 200:
         raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", f"token answered {response.status_code}")
     tokens = _json(response, "token")
-    if not isinstance(tokens.get("access_token"), str) or not isinstance(tokens.get("refresh_token"), str):
+    if not all(isinstance(tokens.get(key), str) and tokens[key].strip() for key in ("access_token", "refresh_token")):
         raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", "token answer lacks a token")
     return tokens
 
@@ -523,12 +588,15 @@ async def _employee_id(client: httpx.AsyncClient, access_token: str) -> str:
 
 
 def serialize_session(refresh_token: str, device_id: str, employee_id: str) -> str:
-    return json.dumps({
+    state = json.dumps({
         "v": SESSION_STATE_VERSION,
         "refreshToken": refresh_token,
         "deviceId": device_id,
         "employeeId": employee_id,
     }, separators=(",", ":"))
+    if len(state) > MAX_SESSION_LENGTH:
+        raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", "session exceeds the positions request limit")
+    return state
 
 
 def parse_session(raw: str) -> dict[str, str]:
@@ -686,7 +754,14 @@ async def initiate(req: InitiateRequest) -> dict:
     try:
         async with _errors("login"):
             state = await _open_login(client)
-            await _password_login(client, state, req.email, req.password)
+            try:
+                await _password_login(client, state, req.email, req.password, req.companyNumber)
+            except PartnerPortalRedirect:
+                # A different portal needs its own cookies, CSRF token and OAuth state.
+                await client.aclose()
+                client = attempt["client"] = _new_client()
+                state = await _open_login(client, CAISSE_EPARGNE_REDIRECT_URI)
+                await _password_login(client, state, req.email, req.password, req.companyNumber)
             mode = await _send_code(client, state)
             attempt.update(state)
             attempt["ready"] = ready = True
@@ -736,28 +811,29 @@ async def cancel(req: CancelRequest) -> Response:
     return Response(status_code=204)
 
 
-@app.post("/positions", response_model=PositionsResponse)
-async def positions(req: PositionsRequest) -> dict:
+@app.post("/positions", response_model=PositionsResponse | RenewalOnly)
+async def positions(req: PositionsRequest) -> PositionsResponse | RenewalOnly:
     session = parse_session(req.sessionState)
+    replacement = None
     async with _new_client() as client:
-        async with _errors("positions", POSITIONS_DEADLINE_SECONDS):
-            tokens = await _token(client, {"grant_type": "refresh_token", "refresh_token": session["refreshToken"]})
-            try:
-                read = await collect_plans(client, tokens["access_token"], session["employeeId"])
-            except Exception:
+        try:
+            async with _errors("positions", POSITIONS_DEADLINE_SECONDS):
+                tokens = await _token(client, {"grant_type": "refresh_token", "refresh_token": session["refreshToken"]})
+                state = serialize_session(tokens["refresh_token"], session["deviceId"], session["employeeId"])
                 if tokens["refresh_token"] != session["refreshToken"]:
-                    # The error contract carries no session state, so a rotated
-                    # token is lost here and the next sync will need a new code.
-                    log.warning("Natixis rotated the refresh token and the read failed: the session will need a new code")
-                raise
-            # Natixis hands back the same refresh token today; storing whatever it
-            # returns keeps the session alive if it ever starts rotating them.
-            state = serialize_session(tokens["refresh_token"], session["deviceId"], session["employeeId"])
-            operations = read["operations"]
-            return {
-                "sessionState": state,
-                "plans": [PlanPayload.model_validate(p) for p in read["plans"]],
-                "operationsComplete": operations is not None,
-                "operationsFrom": read["operationsFrom"],
-                "operations": operations or [],
-            }
+                    replacement = state
+                read = await collect_plans(client, tokens["access_token"], session["employeeId"])
+                operations = read["operations"]
+                # Validate before leaving the error boundary. FastAPI's later
+                # response validation cannot recover a token from a rejected body.
+                return PositionsResponse(
+                    sessionState=state,
+                    plans=read["plans"],
+                    operationsComplete=operations is not None,
+                    operationsFrom=read["operationsFrom"],
+                    operations=operations or [],
+                )
+        except HTTPException as exc:
+            # Outside the deadline so a timed-out read can still deliver the grant.
+            # A refused session always follows the normal authentication error path.
+            return renewal_or_raise(replacement, exc)

@@ -52,11 +52,10 @@ function files(predicate: (source: string, path: string) => boolean): string[] {
 const hasCompactNotation = (source: string) => /(?:\bnotation|(['"])notation\1)\s*:\s*['"]compact['"]/.test(source)
 
 describe('nothing bypasses the masked formatter', () => {
-  it('keeps the raw formatter to its audited callers', () => {
-    // The live total in the transaction form is the one place a member is typing the number
-    // themselves, so masking the product of two visible operands would protect nothing.
-    const allowed = ['src/lib/money.ts', 'src/lib/money.test.ts', 'src/components/shared/AddTransactionModal.tsx']
-    const offenders = files((s) => s.includes('formatCurrencyUnmasked')).filter((f) => !allowed.includes(f))
+  it('brings back no unmasked formatter', () => {
+    // The live total of the transaction form was its last caller: an edited trade's quantity is
+    // masked, so the total is too. An escape hatch with no caller left only invites the next one.
+    const offenders = files((s) => s.includes('formatCurrencyUnmasked'))
 
     expect(offenders, 'use useMoney() instead of the raw formatter').toEqual([])
   })
@@ -73,12 +72,8 @@ describe('nothing bypasses the masked formatter', () => {
 
   it('lets nobody spell out a currency symbol in JSX', () => {
     const allowed = [
-      // Two static input adornments, not amounts: the € sits beside the field, never in it.
-      'src/pages/goals/GoalCalendarPage.tsx',
       // Asserts the formatter put the symbol there; renders nothing.
       'src/lib/money-axis.test.tsx',
-      // Same: asserts the donut total carries the formatter's symbol; renders nothing.
-      'src/pages/budget/AllocationTab.test.tsx',
     ]
     const offenders = files((s, path) => path.endsWith('.tsx') && s.includes('€'))
       .filter((f) => !allowed.includes(f))
@@ -108,12 +103,50 @@ describe('nothing bypasses the masked formatter', () => {
   // Their scale and tooltip are a share of the portfolio, in percent: there is no magnitude to hide.
   const percentCharts = ['src/pages/analysis/AllocationTrajectory.tsx']
 
+  // `money.tick`, or an identifier bound in the same file to `fittedTickFormatter(ticks, money)`,
+  // which returns `money.tick` itself while `money.hidden`. Nothing else counts.
+  const hasMaskedTickFormatter = (axis: string, source: string) => {
+    if (axis.includes('tickFormatter={money.tick}')) return true
+    const name = /\btickFormatter=\{([A-Za-z_$][\w$]*)\}/.exec(axis)?.[1]
+    if (!name) return false
+    // The first argument stops at the call's own comma (one level of nested parens allowed) and
+    // the call must close right after `money`: a later statement cannot lend its `, money)`.
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const binding = new RegExp(
+      `\\bconst\\s+${escaped}\\s*=\\s*(?:useMemo\\(\\s*\\(\\)\\s*=>\\s*)?fittedTickFormatter\\(\\s*(?:[^(),;]|\\([^()]*\\))+,\\s*money\\s*,?\\s*\\)`,
+    )
+    return binding.test(source)
+  }
+
+  it('accepts a fitted formatter only when it is built from the masked money formatter', () => {
+    const bound = 'const yFormat = useMemo(() => fittedTickFormatter(yTicks, money), [yTicks, money])\n'
+    const axis = '<YAxis tickFormatter={yFormat} />'
+    expect(hasMaskedTickFormatter(axis, bound)).toBe(true)
+    expect(hasMaskedTickFormatter(axis, 'const yFormat = fittedTickFormatter(yTicks, money)\n')).toBe(true)
+    expect(hasMaskedTickFormatter('<YAxis tickFormatter={money.tick} />', '')).toBe(true)
+    // Unbound, bound to something else, or built from a formatter that is not `money`.
+    expect(hasMaskedTickFormatter(axis, '')).toBe(false)
+    expect(hasMaskedTickFormatter(axis, 'const yFormat = (v: number) => String(v)\n')).toBe(false)
+    expect(hasMaskedTickFormatter(axis, 'const yFormat = fittedTickFormatter(yTicks, rawMoney)\n')).toBe(false)
+    // A later statement's `, money)` must not vouch for the bound one, with or without semicolons.
+    expect(hasMaskedTickFormatter(axis, 'const yFormat = fittedTickFormatter(yTicks, rawMoney)\nconst other = fittedTickFormatter(yTicks, money)\n')).toBe(false)
+    expect(hasMaskedTickFormatter(axis, 'const yFormat = fittedTickFormatter(yTicks, rawMoney); const other = fittedTickFormatter(yTicks, money)\n')).toBe(false)
+    expect(hasMaskedTickFormatter(axis, 'const yFormat = useMemo(() => fittedTickFormatter(yTicks, rawMoney), [yTicks, money])\n')).toBe(false)
+    // A nested call as the ticks, a multi-line call and a `$` in the name are still the bound formatter.
+    expect(hasMaskedTickFormatter(axis, 'const yFormat = fittedTickFormatter(fittedYTicks(values), money)\n')).toBe(true)
+    expect(hasMaskedTickFormatter(axis, 'const yFormat = fittedTickFormatter(\n  yTicks,\n  money,\n)\n')).toBe(true)
+    expect(hasMaskedTickFormatter('<YAxis tickFormatter={y$Format} />', 'const y$Format = fittedTickFormatter(yTicks, money)\n')).toBe(true)
+    expect(hasMaskedTickFormatter('<YAxis tickFormatter={y$Format} />', 'const yxFormat = fittedTickFormatter(yTicks, money)\n')).toBe(false)
+    expect(hasMaskedTickFormatter('<YAxis tickFormatter={(v) => String(v)} />', bound)).toBe(false)
+    expect(hasMaskedTickFormatter('<YAxis />', bound)).toBe(false)
+  })
+
   it('makes every amount axis go through the formatter', () => {
-    const offenders = files((s) => elements(s, 'YAxis').some((axis) => !axis.includes('tickFormatter={money.tick}')))
+    const offenders = files((s) => elements(s, 'YAxis').some((axis) => !hasMaskedTickFormatter(axis, s)))
       // Measures the ticks Recharts draws for yAxisWidth on synthetic values; renders no amount.
       .filter((f) => ![...percentCharts, 'src/lib/chart-axis.test.tsx'].includes(f))
 
-    expect(offenders, 'pass money.tick as the tickFormatter').toEqual([])
+    expect(offenders, 'pass money.tick, or a fittedTickFormatter(ticks, money), as the tickFormatter').toEqual([])
   })
 
   it('makes every chart tooltip format its values', () => {

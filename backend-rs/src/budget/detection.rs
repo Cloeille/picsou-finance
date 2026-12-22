@@ -6,6 +6,8 @@
 //! Java computes the ratios and the score in double; they are computed here in Decimal, which
 //! agrees except where a value lands within rounding noise of a threshold.
 
+use std::collections::HashMap;
+
 use chrono::{Days, NaiveDate};
 use rust_decimal::{Decimal, RoundingStrategy};
 
@@ -14,6 +16,7 @@ use super::repo;
 use crate::AppState;
 use crate::db::{AsDbHandle, DbHandle};
 use crate::error::AppResult;
+use crate::ledger::merchants;
 use crate::ledger::model::{RecurringCadence, Transaction};
 use crate::ledger::sync_values::{java_is_blank, java_trim};
 
@@ -69,12 +72,21 @@ pub fn normalise(value: Option<&str>) -> String {
     out
 }
 
-/// The clean merchant label when present, else the raw counterparty.
-pub fn identity_key(tx: &Transaction) -> String {
-    match tx.merchant_label.as_deref() {
-        Some(label) if !java_is_blank(label) => normalise(Some(label)),
-        _ => normalise(tx.counterparty.as_deref()),
+fn resolved_label(tx: &Transaction) -> Option<String> {
+    if let Some(label) = tx.merchant_label.as_deref().filter(|s| !java_is_blank(s)) {
+        return Some(java_trim(label).to_owned());
     }
+    if let Some(counterparty) = tx.counterparty.as_deref().filter(|s| !java_is_blank(s)) {
+        return Some(java_trim(counterparty).to_owned());
+    }
+    let cleaned = merchants::normalize(None, Some(&tx.description));
+    (!java_is_blank(&cleaned)).then_some(cleaned)
+}
+
+/// The clean merchant label when present, else the raw counterparty, else the normalized
+/// description.
+pub fn identity_key(tx: &Transaction) -> String {
+    normalise(resolved_label(tx).as_deref())
 }
 
 /// Groups by identity in first-seen order, each group by date then id.
@@ -237,15 +249,7 @@ pub fn confidence(
 }
 
 fn clean_label(tx: &Transaction) -> String {
-    match tx.merchant_label.as_deref() {
-        Some(label) if !java_is_blank(label) => java_trim(label).to_owned(),
-        _ => tx
-            .counterparty
-            .as_deref()
-            .map(java_trim)
-            .unwrap_or_default()
-            .to_owned(),
-    }
+    resolved_label(tx).unwrap_or_default()
 }
 
 /// A step above 5% (and at least a cent) is a price change.
@@ -318,17 +322,34 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     let from = today
         .checked_sub_days(Days::new(LOOKBACK_DAYS))
         .unwrap_or(NaiveDate::MIN);
-    let transactions = repo::member_between(&state.db, member_id, from, today).await?;
+    let mut transactions = repo::member_between(&state.db, member_id, from, today).await?;
+    repo::amounts_in_eur(&*state.ledger.prices, today, &mut transactions).await;
+    // The grouping and the analysis are CPU only: done before the write transaction, so
+    // SQLite's writer is held for the writes alone.
+    let candidates: Vec<(Candidate, Vec<Transaction>)> = group_by_identity(transactions)
+        .into_iter()
+        .filter_map(|group| analyse(&group).map(|candidate| (candidate, group)))
+        .filter(|(candidate, _)| !java_is_blank(&candidate.label))
+        .collect();
+    if candidates.is_empty() {
+        return Ok(0);
+    }
     let mut upserted = 0;
     let mut conn = state.db.begin().await?;
-    for group in group_by_identity(transactions) {
-        let Some(candidate) = analyse(&group) else {
-            continue;
-        };
-        if java_is_blank(&candidate.label) {
-            continue;
-        }
-        if upsert(state, &mut conn.as_handle(), member_id, &candidate, &group).await? {
+    // Read once, then kept current as candidates are saved, so a later candidate with the
+    // same label sees the series an earlier one wrote, as a fresh read would.
+    let mut series = recurring::by_label(&mut conn.as_handle(), member_id).await?;
+    for (candidate, group) in &candidates {
+        if upsert(
+            state,
+            &mut conn.as_handle(),
+            &mut series,
+            member_id,
+            candidate,
+            group,
+        )
+        .await?
+        {
             upserted += 1;
         }
     }
@@ -339,11 +360,13 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
 async fn upsert(
     state: &AppState,
     conn: &mut DbHandle<'_>,
+    known: &mut HashMap<String, Series>,
     member_id: i64,
     c: &Candidate,
     group: &[Transaction],
 ) -> AppResult<bool> {
-    let existing = recurring::find_by_label(&mut *conn, member_id, &c.label).await?;
+    let key = recurring::label_key(&c.label);
+    let existing = known.get(&key).cloned();
     if existing
         .as_ref()
         .is_some_and(|s| s.status == RecurringStatus::Ignored)
@@ -395,6 +418,8 @@ async fn upsert(
         series.auto_confirmed = true;
     }
     let id = recurring::save(&mut *conn, member_id, &series, state.clock.now()).await?;
+    series.id = id;
+    known.insert(key, series);
     let to_link: Vec<i64> = group
         .iter()
         .filter(|t| t.recurring_series_id != Some(id))
@@ -456,5 +481,172 @@ mod tests {
             Some(RecurringCadence::Weekly)
         );
         assert_eq!(cadence_from_median_days(dec("200")), None);
+    }
+
+    fn day(text: &str) -> NaiveDate {
+        text.parse().expect("a date literal")
+    }
+
+    fn make_tx(
+        id: i64,
+        date: &str,
+        description: &str,
+        counterparty: Option<&str>,
+        merchant_label: Option<&str>,
+    ) -> Transaction {
+        Transaction {
+            id,
+            account_id: 1,
+            date: day(date),
+            description: description.to_owned(),
+            amount: dec("-19.99"),
+            kind: None,
+            category: None,
+            category_id: None,
+            category_manual: false,
+            counterparty: counterparty.map(str::to_owned),
+            merchant_label: merchant_label.map(str::to_owned),
+            merchant_brand_id: None,
+            ai_suggested_category_id: None,
+            ai_confidence: None,
+            external_id: None,
+            recurring_series_id: None,
+            native_currency: "EUR".to_owned(),
+            created_at: chrono::DateTime::<chrono::Utc>::default(),
+            is_manual: false,
+            budget_neutral: false,
+            external_transaction_id: None,
+            tx_type: None,
+            ticker: None,
+            name: None,
+            quantity: None,
+            price_per_unit: None,
+            fees: None,
+        }
+    }
+
+    #[test]
+    fn identity_and_label_fall_back_to_normalized_description_without_merchant_or_counterparty() {
+        let sepa = make_tx(
+            1,
+            "2026-02-01",
+            "  PRLV SEPA FREE MOBILE 01/02/2026 987654  ",
+            None,
+            None,
+        );
+        assert_eq!(identity_key(&sepa), "free mobile");
+        assert_eq!(clean_label(&sepa), "Free Mobile");
+
+        let card = make_tx(
+            2,
+            "2026-01-05",
+            "CB NETFLIX.COM 05/01/2026 123456******7",
+            Some("\t "),
+            Some("   "),
+        );
+        assert_eq!(identity_key(&card), "netflix.com");
+        assert_eq!(clean_label(&card), "Netflix.com");
+
+        let blank = make_tx(3, "2026-01-05", "   \t  ", None, None);
+        assert_eq!(identity_key(&blank), "");
+        assert_eq!(clean_label(&blank), "");
+    }
+
+    #[test]
+    fn identity_key_precedence_keeps_merchant_label_then_counterparty_before_description() {
+        let with_label = make_tx(
+            1,
+            "2026-01-05",
+            "PRLV SEPA OTHER 05/01/2026 1001",
+            Some("SPOTIFY AB"),
+            Some("  Spotify  "),
+        );
+        assert_eq!(identity_key(&with_label), "spotify");
+        assert_eq!(clean_label(&with_label), "Spotify");
+
+        let with_counterparty = make_tx(
+            2,
+            "2026-01-05",
+            "PRLV SEPA OTHER 05/01/2026 1002",
+            Some("  EDF   SA "),
+            Some("   "),
+        );
+        assert_eq!(identity_key(&with_counterparty), "edf sa");
+        assert_eq!(clean_label(&with_counterparty), "EDF   SA");
+
+        let from_description = make_tx(
+            3,
+            "2026-01-05",
+            "PRLV SEPA NAVIGO 05/10/2025 1001",
+            Some("   "),
+            None,
+        );
+        assert_eq!(identity_key(&from_description), "navigo");
+        assert_eq!(clean_label(&from_description), "Navigo");
+    }
+
+    #[test]
+    fn group_by_identity_merges_unenriched_descriptions_with_varying_dates_and_enriched_rows() {
+        let txs = vec![
+            make_tx(
+                3,
+                "2025-12-05",
+                "PRLV SEPA NAVIGO 05/12/2025 1003",
+                None,
+                None,
+            ),
+            make_tx(
+                1,
+                "2025-10-05",
+                "PRLV SEPA NAVIGO 05/10/2025 1001",
+                None,
+                None,
+            ),
+            make_tx(
+                4,
+                "2026-01-05",
+                "NAVIGO PASS JANVIER",
+                Some("IDF MOBILITES"),
+                Some("Navigo"),
+            ),
+            make_tx(
+                2,
+                "2025-11-05",
+                "PRLV SEPA NAVIGO 05/11/2025 1002",
+                None,
+                None,
+            ),
+        ];
+
+        let groups = group_by_identity(txs);
+        assert_eq!(groups.len(), 1);
+        let ids: Vec<i64> = groups[0].iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![1, 2, 3, 4]);
+
+        let candidate = analyse(&groups[0]).expect("expected recurring candidate");
+        assert_eq!(candidate.label, "Navigo");
+        assert_eq!(candidate.cadence, RecurringCadence::Monthly);
+        assert_eq!(candidate.occurrences, 4);
+        assert!(candidate.auto_confirm);
+    }
+
+    #[test]
+    fn group_by_identity_skips_blank_descriptions_and_keeps_opaque_dated_rows_separate() {
+        let opaque_oct = make_tx(3, "2025-10-05", "CB 05/10/2025 123456******7", None, None);
+        assert_eq!(identity_key(&opaque_oct), "cb 05/10/2025 123456******7");
+        assert_eq!(clean_label(&opaque_oct), "Cb 05/10/2025 123456******7");
+
+        let txs = vec![
+            make_tx(1, "2025-10-05", "", None, None),
+            make_tx(2, "2025-11-05", "   \t  ", Some(" "), Some("")),
+            opaque_oct,
+            make_tx(4, "2025-11-05", "CB 05/11/2025 123456******7", None, None),
+            make_tx(5, "2025-12-05", "CB 05/12/2025 123456******7", None, None),
+        ];
+
+        let groups = group_by_identity(txs);
+        assert_eq!(groups.len(), 3);
+        assert!(groups.iter().all(|g| g.len() == 1));
+        assert!(groups.iter().all(|g| analyse(g).is_none()));
     }
 }

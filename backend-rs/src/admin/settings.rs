@@ -13,6 +13,7 @@ use crate::auth::Auth;
 use crate::crypto::CryptoEncryption;
 use crate::error::{AppError, AppResult, Problem};
 use crate::http::json::{Errors, Json, Path, Validate, null_as_false};
+use crate::jobs::catch_up;
 use crate::setup_auth::enable_banking::{self, EnableBankingSettings};
 use crate::setup_auth::settings;
 use crate::setup_auth::setup::INTEGRATIONS;
@@ -371,12 +372,20 @@ struct TelemetrySettings {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct SyncScheduleSettings {
+    times: Vec<String>,
+    timezone: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SettingsResponse {
     security: SecuritySettings,
     enable_banking: EnableBankingView,
     integrations: serde_json::Map<String, serde_json::Value>,
     ai: AiSettings,
     telemetry: TelemetrySettings,
+    sync_schedule: SyncScheduleSettings,
 }
 
 pub async fn get_settings(
@@ -395,7 +404,7 @@ pub async fn get_settings(
     for name in INTEGRATIONS {
         integrations.insert(
             (*name).to_owned(),
-            integration_effectively_enabled(&state, name, auth.member_id)
+            integration_effectively_enabled(&state, name, auth.user.member_id)
                 .await?
                 .into(),
         );
@@ -404,6 +413,14 @@ pub async fn get_settings(
         .await?
         .filter(|p| !p.trim().is_empty())
         .unwrap_or_else(|| "none".to_owned());
+    let sync_times = catch_up::sync_times_or_default(
+        settings::read(&state, catch_up::DAILY_SYNC_TIMES_KEY)
+            .await?
+            .as_deref(),
+    )
+    .iter()
+    .map(|t| t.format("%H:%M").to_string())
+    .collect();
     Ok(axum::Json(SettingsResponse {
         security: SecuritySettings {
             allowed_origins: origins,
@@ -427,6 +444,10 @@ pub async fn get_settings(
         telemetry: TelemetrySettings {
             available: super::telemetry::is_available(&state),
             consent: super::telemetry::consent(&state).await?.as_str(),
+        },
+        sync_schedule: SyncScheduleSettings {
+            times: sync_times,
+            timezone: state.clock.zone().name().to_owned(),
         },
     }))
 }
@@ -478,14 +499,9 @@ pub async fn update_security(
                 .into(),
         ));
     };
-    settings::upsert(
-        &state.db,
-        settings::CORS_ALLOWED_ORIGINS,
-        &origins.join(","),
-    )
-    .await?;
-    settings::upsert(
-        &state.db,
+    settings::upsert_security(&state, settings::CORS_ALLOWED_ORIGINS, &origins.join(",")).await?;
+    settings::upsert_security(
+        &state,
         settings::SECURE_COOKIES,
         if req.secure_cookies { "true" } else { "false" },
     )
@@ -495,6 +511,52 @@ pub async fn update_security(
         origins.len(),
         req.secure_cookies
     );
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SyncScheduleRequest {
+    times: Option<Vec<Option<String>>>,
+}
+
+impl SyncScheduleRequest {
+    fn parsed(&self) -> Option<Vec<chrono::NaiveTime>> {
+        let list: Vec<&str> = self
+            .times
+            .as_ref()?
+            .iter()
+            .map(Option::as_deref)
+            .collect::<Option<_>>()?;
+        catch_up::parse_sync_times(&list)
+    }
+}
+
+impl Validate for SyncScheduleRequest {
+    fn validate(&self, e: &mut Errors) {
+        if self.parsed().is_none() {
+            let message = e.default_message(
+                "must hold 1 to 4 distinct times in the HH:MM format (00:00 to 23:59)",
+                "doit contenir 1 à 4 horaires distincts au format HH:MM (de 00:00 à 23:59)",
+            );
+            e.add("times", message);
+        }
+    }
+}
+
+pub async fn update_sync_schedule(
+    State(state): State<AppState>,
+    Json(req): Json<SyncScheduleRequest>,
+) -> AppResult<StatusCode> {
+    let times = req.parsed().unwrap_or_default();
+    let value = catch_up::format_sync_times(&times);
+    settings::upsert(
+        &state.db,
+        catch_up::DAILY_SYNC_TIMES_KEY,
+        &value,
+        state.clock.now(),
+    )
+    .await?;
+    tracing::info!("admin.sync_schedule.updated times={value}");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -555,7 +617,7 @@ pub async fn reload_cors_from_env(
             "Wildcard origins are not allowed with credentialed CORS.".into(),
         ));
     }
-    settings::upsert(&state.db, settings::CORS_ALLOWED_ORIGINS, &parsed.join(",")).await?;
+    settings::upsert_security(&state, settings::CORS_ALLOWED_ORIGINS, &parsed.join(",")).await?;
     tracing::info!(
         "setup.security.cors-reloaded-from-env origins={}",
         parsed.len()
@@ -584,12 +646,25 @@ pub async fn update_enable_banking(
     Json(req): Json<EnableBankingRequest>,
 ) -> AppResult<StatusCode> {
     let app_id = req.application_id.unwrap_or_default();
-    settings::upsert(&state.db, settings::ENABLEBANKING_APP_ID, &app_id).await?;
-    settings::upsert(&state.db, settings::ENABLEBANKING_KEY_ID, &app_id).await?;
+    settings::upsert(
+        &state.db,
+        settings::ENABLEBANKING_APP_ID,
+        &app_id,
+        state.clock.now(),
+    )
+    .await?;
+    settings::upsert(
+        &state.db,
+        settings::ENABLEBANKING_KEY_ID,
+        &app_id,
+        state.clock.now(),
+    )
+    .await?;
     settings::upsert(
         &state.db,
         settings::ENABLEBANKING_REDIRECT_URI,
         &req.redirect_uri.unwrap_or_default(),
+        state.clock.now(),
     )
     .await?;
     tracing::info!("setup.integration.enablebanking.configured");
@@ -673,6 +748,7 @@ pub async fn toggle_integration(
         &state.db,
         &integration_key(&key),
         if enabled { "true" } else { "false" },
+        state.clock.now(),
     )
     .await?;
     tracing::info!(
@@ -738,41 +814,74 @@ pub async fn update_ai(
 
     let provider = req.provider.unwrap_or_default();
     let next_provider = AiProvider::from_key(Some(&provider));
+    // Serialize concurrent AI config saves and apply provider, base URL, and key atomically in
+    // one transaction so overlapping writes can never pair an API key with a different origin.
+    let _write_guard = state.admin.ai_config_write.lock().await;
+    let mut tx = state.db.begin().await?;
     let saved_provider =
-        AiProvider::from_key(settings::read(&state, AI_PROVIDER).await?.as_deref());
+        AiProvider::from_key(settings::read_with(&mut tx, AI_PROVIDER).await?.as_deref());
+    let saved_base_url = settings::read_with(&mut tx, AI_BASE_URL)
+        .await?
+        .unwrap_or_default();
+    let saved_effective_base = {
+        let trimmed = saved_base_url.trim();
+        if !trimmed.is_empty() {
+            trimmed
+        } else {
+            saved_provider
+                .and_then(|p| p.default_base_url())
+                .unwrap_or_default()
+        }
+    };
+    let next_effective_base = req
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .or_else(|| next_provider.and_then(|p| p.default_base_url()))
+        .unwrap_or_default();
+    let host_changed = saved_provider != next_provider
+        || !super::ai::same_origin(saved_effective_base, next_effective_base);
     let key = if next_provider.is_none() {
         Some(String::new())
     } else {
         match req.api_key.as_deref().filter(|k| !k.trim().is_empty()) {
             Some(raw) => Some(encrypt(&state.crypto, raw)?),
-            None if saved_provider != next_provider => Some(String::new()),
+            None if host_changed => Some(String::new()),
             None => None,
         }
     };
-    // The key is cleared before the provider is written: a failed or concurrent write must never
-    // leave the old key paired with the host of the new provider.
-    if saved_provider != next_provider {
-        settings::upsert(&state.db, AI_API_KEY, "").await?;
+    if host_changed {
+        settings::upsert(&mut tx, AI_API_KEY, "", state.clock.now()).await?;
     }
-    settings::upsert(&state.db, AI_PROVIDER, &provider).await?;
+    settings::upsert(&mut tx, AI_PROVIDER, &provider, state.clock.now()).await?;
     settings::upsert(
-        &state.db,
+        &mut tx,
         AI_MODEL,
         req.model.as_deref().unwrap_or_default(),
+        state.clock.now(),
     )
     .await?;
     settings::upsert(
-        &state.db,
+        &mut tx,
         AI_BASE_URL,
         req.base_url.as_deref().unwrap_or_default(),
+        state.clock.now(),
     )
     .await?;
     if let Some(key) = key {
-        settings::upsert(&state.db, AI_API_KEY, &key).await?;
+        settings::upsert(&mut tx, AI_API_KEY, &key, state.clock.now()).await?;
     }
     if let Some(n) = req.max_concurrency {
-        settings::upsert(&state.db, AI_MAX_CONCURRENCY, &n.to_string()).await?;
+        settings::upsert(
+            &mut tx,
+            AI_MAX_CONCURRENCY,
+            &n.to_string(),
+            state.clock.now(),
+        )
+        .await?;
     }
+    tx.commit().await?;
     tracing::info!(
         "setup.ai.configured provider={}",
         crate::identity::common::log_safe(&provider)

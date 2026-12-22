@@ -19,6 +19,7 @@ use super::savings_parser::{
 
 pub const INVESTMENT: &str = "INVESTMENT_DEMANDS";
 pub const PAYMENT: &str = "PAYMENT_DEMANDS";
+const CANCELED: &str = "CANCELED";
 pub const DEFAULT_API_ORIGIN: &str = "https://nie.api.natixis.com";
 pub const EMPLOYER_TOP_UP: &str = "Abondement employeur";
 const DEFAULT_PAYMENT_LABEL: &str = "Remboursement";
@@ -129,6 +130,8 @@ pub fn finished_demands(
 }
 
 /// Like [`finished_demands`], with an explicit allowed API origin (for wiremock tests).
+///
+/// The rest is skipped, and so is a canceled demand that has no detail link.
 pub fn finished_demands_with_origin(
     transactions: &Value,
     employee_id: &str,
@@ -174,6 +177,10 @@ pub fn finished_demands_with_origin(
             .and_then(|self_link| self_link.get("href"))
             .and_then(Value::as_str);
         let Some(href) = href else {
+            // A canceled demand moved nothing, and Natixis gives it no detail to read.
+            if item.get("status").and_then(Value::as_str) == Some(CANCELED) {
+                continue;
+            }
             return Err(SavingsFormatError::new(
                 FORMAT_CHANGED,
                 "A transaction has no detail link",

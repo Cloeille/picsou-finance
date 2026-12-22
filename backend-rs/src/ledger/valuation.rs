@@ -103,6 +103,122 @@ impl ValuationBatch {
     }
 }
 
+/// Values a `Loan` account in its native currency first, then converts once to EUR.
+/// A `Debt` without dates has no schedule, and its remaining balance is the whole borrowed
+/// amount; the balance the user typed is the better figure.
+async fn loan_valuation(
+    prices: &dyn PriceRead,
+    account: &Account,
+    debt: Option<&Debt>,
+    today: NaiveDate,
+) -> Valuation {
+    let currency = account.currency.as_str();
+    let ticker = account.ticker.as_deref();
+    let scheduled = debt
+        .filter(|d| loans::has_schedule(d))
+        .map(|d| loans::compute_remaining_balance(d, today));
+    let invested = prices
+        .to_eur(Some(account.current_balance), currency, ticker, today)
+        .await;
+    let outstanding = match scheduled {
+        Some(remaining) => {
+            prices
+                .to_eur(Some(remaining), currency, ticker, today)
+                .await
+        }
+        None => invested,
+    };
+    Valuation::plain(outstanding, invested)
+}
+
+/// Collects the read-path price needs across a preloaded [`ValuationBatch`] and warms `prices`
+/// in one batched pass before per-account valuation loops run.
+///
+/// Unlike [`PriceNeeds::of`] (which is for SQLite write transactions and eagerly warms Yahoo
+/// fallback tickers alongside ISINs), this mirrors [`quotes_for`]: it skips
+/// `is_never_market_priced` accounts and only requests ISINs for ISIN-carrying non-crypto lines.
+pub fn read_needs_for_batch(accounts: &[Account], batch: &ValuationBatch) -> PriceNeeds {
+    let mut needs = PriceNeeds::default();
+    for account in accounts {
+        match account.account_type {
+            AccountType::Loan => {
+                if let Some(ticker) = account.ticker.as_deref().filter(|t| !java_is_blank(t)) {
+                    needs.ticker(ticker);
+                } else {
+                    needs.currency(&account.currency);
+                }
+                continue;
+            }
+            AccountType::PeerLoan => {
+                if !batch.peer_terms.contains_key(&account.id) {
+                    if let Some(ticker) = account.ticker.as_deref().filter(|t| !java_is_blank(t)) {
+                        needs.ticker(ticker);
+                    } else {
+                        needs.currency(&account.currency);
+                    }
+                }
+                continue;
+            }
+            _ => {}
+        }
+
+        let lines = batch
+            .holdings
+            .get(&account.id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if lines.is_empty() {
+            if account.provider_invested_eur.is_some()
+                && (account.is_synced_corum_life() || account.is_synced_yomoni_life())
+            {
+                continue;
+            }
+            if let Some(ticker) = account.ticker.as_deref().filter(|t| !java_is_blank(t)) {
+                needs.ticker(ticker);
+            } else {
+                needs.currency(&account.currency);
+            }
+            continue;
+        }
+
+        if !providers::is_insurer_contract(account) {
+            needs.currency(&account.currency);
+        }
+        if providers::is_never_market_priced(account) {
+            continue;
+        }
+        let crypto = account.account_type == AccountType::Crypto;
+        for h in lines {
+            match (crypto, h.isin.as_deref()) {
+                (false, Some(isin)) => {
+                    needs.isin(Some(isin));
+                }
+                (true, _) => {
+                    needs.crypto_ticker(&h.ticker);
+                }
+                (false, None) => {
+                    needs.ticker(&h.ticker);
+                }
+            }
+        }
+    }
+    needs
+}
+
+/// Warms `prices` for every account in `batch` in one concurrent pass so subsequent
+/// [`valuation_from_batch`] calls hit memory caches instead of issuing serial provider requests.
+pub async fn prefetch_batch(
+    prices: &dyn PriceRead,
+    accounts: &[Account],
+    batch: &ValuationBatch,
+    today: NaiveDate,
+) {
+    let needs = read_needs_for_batch(accounts, batch);
+    if !needs.is_empty() {
+        prices.prefetch(&needs, today).await;
+    }
+}
+
 /// Values one account from preloaded [`ValuationBatch`] data without touching the database.
 pub async fn valuation_from_batch(
     prices: &dyn PriceRead,
@@ -114,19 +230,7 @@ pub async fn valuation_from_batch(
     let ticker = account.ticker.as_deref();
     match account.account_type {
         AccountType::Loan => {
-            let outstanding = match batch
-                .debts
-                .get(&account.id)
-                .filter(|d| loans::has_schedule(d))
-            {
-                Some(debt) => loans::compute_remaining_balance(debt, today),
-                None => {
-                    prices
-                        .to_eur(Some(account.current_balance), currency, ticker, today)
-                        .await
-                }
-            };
-            return Valuation::plain(outstanding, account.current_balance);
+            return loan_valuation(prices, account, batch.debts.get(&account.id), today).await;
         }
         AccountType::PeerLoan => {
             let remaining = batch.peer_terms.get(&account.id).map(|terms| {
@@ -169,20 +273,8 @@ pub async fn valuation(
     let ticker = account.ticker.as_deref();
     match account.account_type {
         AccountType::Loan => {
-            // A Debt without dates has no schedule, and its remaining balance is the whole
-            // borrowed amount; the balance the user typed is the better figure.
-            let outstanding = match liabilities::debt_of_account(&mut *conn, account.id)
-                .await?
-                .filter(loans::has_schedule)
-            {
-                Some(debt) => loans::compute_remaining_balance(&debt, today),
-                None => {
-                    prices
-                        .to_eur(Some(account.current_balance), currency, ticker, today)
-                        .await
-                }
-            };
-            return Ok(Valuation::plain(outstanding, account.current_balance));
+            let debt = liabilities::debt_of_account(&mut *conn, account.id).await?;
+            return Ok(loan_valuation(prices, account, debt.as_ref(), today).await);
         }
         AccountType::PeerLoan => {
             let remaining =
@@ -225,7 +317,7 @@ async fn valuation_with_holdings(
         // A CORUM Life contract keeps its own cost basis without lines too; both figures are
         // the EUR amounts CORUM reported, so an edited account currency must not convert one.
         if let Some(invested) = account.provider_invested_eur
-            && account.is_synced_corum_life()
+            && (account.is_synced_corum_life() || account.is_synced_yomoni_life())
         {
             return Valuation::plain(account.current_balance, invested);
         }
@@ -237,7 +329,20 @@ async fn valuation_with_holdings(
     }
 
     let quotes = quotes_for(prices, account, holdings, today).await;
-    let mut value = value_holdings(account, holdings, &quotes);
+    valuation_with_quotes(prices, account, holdings, &quotes).await
+}
+
+/// Computes an account's valuation from already-fetched quotes for its non-empty `holdings`,
+/// avoiding a second `quotes_for` pass when callers also value each individual line.
+pub(crate) async fn valuation_with_quotes(
+    prices: &dyn PriceRead,
+    account: &Account,
+    holdings: &[AccountHolding],
+    quotes: &HashMap<String, Quote>,
+) -> Valuation {
+    debug_assert!(!holdings.is_empty());
+    let currency = account.currency.as_str();
+    let mut value = value_holdings(account, holdings, quotes);
     if value.any_cost_basis_unknown {
         // The PER purchase basis is not reported: pair its current valuation with itself.
         let insurer = providers::is_insurer_contract(account);
@@ -283,6 +388,8 @@ fn value_holdings(
     let mut any_priced = false;
     let mut any_stale = false;
     let mut any_cost_basis_unknown = false;
+    // How far the quotes have moved the held lines the provider valued, from that value.
+    let mut quoted_move = Decimal::ZERO;
     let insurer = providers::is_insurer_contract(account);
 
     for h in holdings {
@@ -317,6 +424,16 @@ fn value_holdings(
                 any_stale = true;
             }
             live += h.quantity * q.price;
+            // A line of quantity 0 the provider still values is held all the same (plan syncs
+            // keep one only while it has a value): no quote moves it. Nor one the provider
+            // values at nothing (a suspended share): a quote would add what the bank says it
+            // is not worth.
+            if let Some(v) = h.provider_value_eur
+                && !h.quantity.is_zero()
+                && !v.is_zero()
+            {
+                quoted_move += h.quantity * q.price - v;
+            }
         } else if has_lookup_key && let Some(v) = usable_provider_value {
             // Unpriceable at any age, or its quote overruled by the provider (another listing's
             // price, #683), but the connector reported the line's own EUR value: the lookup
@@ -374,8 +491,12 @@ fn value_holdings(
         };
     }
 
-    // A provider's authoritative EUR total beats a partial one (cash plus whatever resolved);
-    // the cost side then covers every position too.
+    // A provider's authoritative EUR total beats a partial one (cash plus whatever resolved),
+    // moved by the quotes of the lines it valued: with no quote, it is the total to the cent
+    // (rounding gap and a typed statement included); with some, it follows the market between
+    // syncs instead of freezing at the last one. A manual account's imported line values are not
+    // refreshed with the position, so its total stays. A fully quoted account follows its quotes.
+    // The cost side then covers every position too.
     if !all_priced && providers::is_provider_valued(account) {
         if account.cash_balance.is_none() && all_provider_valued && !any_cost_basis_unknown {
             // The total folds in an idle cash pocket; with every line provider-valued, the
@@ -385,7 +506,11 @@ fn value_holdings(
                 invested_over_all += cash_pocket;
             }
         }
-        live = account.current_balance;
+        live = if account.is_manual {
+            account.current_balance
+        } else {
+            account.current_balance + quoted_move
+        };
         invested = invested_over_all;
         any_priced = true;
     }
@@ -627,43 +752,23 @@ pub fn price_key(account: &Account, holding: &AccountHolding) -> Option<String> 
     (!java_is_blank(&holding.ticker)).then(|| holding.ticker.to_uppercase())
 }
 
-/// Fallback ticker key for an ISIN-carrying line on a non-crypto account when the ISIN sources
-/// returned no quote nor a recorded ISIN price (temporary until #706 removes tickers).
-fn fallback_ticker_key(account: &Account, holding: &AccountHolding) -> Option<String> {
-    if account.account_type == AccountType::Crypto || holding.isin.is_none() {
-        return None;
-    }
-    (!java_is_blank(&holding.ticker)).then(|| holding.ticker.to_uppercase())
-}
-
-/// Resolves a holding's quote from `quotes`, returning `(key_used, quote)`. On a non-crypto
-/// account with an ISIN, the ISIN quote wins; when no ISIN quote is present, falls back to the
-/// holding's upper-cased ticker so holdings that were priced before #701 keep their price during
-/// ISIN source misses, outages, or unsupported domiciles.
+/// Resolves a holding's quote from `quotes`, returning `(key_used, quote)`. A line with an ISIN
+/// on a non-crypto account is read under its ISIN only: its ticker is never a price source
+/// (#706), so a miss leaves it to the bank's value, else unpriced.
 fn quote_for<'a>(
     account: &Account,
     holding: &AccountHolding,
     quotes: &'a HashMap<String, Quote>,
 ) -> (Option<String>, Option<&'a Quote>) {
-    let primary = price_key(account, holding);
-    if let Some(ref key) = primary
-        && let Some(quote) = quotes.get(key)
-    {
-        return (primary, Some(quote));
-    }
-    if let Some(fallback) = fallback_ticker_key(account, holding)
-        && let Some(quote) = quotes.get(&fallback)
-    {
-        return (Some(fallback), Some(quote));
-    }
-    (primary, None)
+    let key = price_key(account, holding);
+    let quote = key.as_ref().and_then(|k| quotes.get(k));
+    (key, quote)
 }
 
 /// Quotes for the account's holdings: a line with an ISIN on a non-crypto account is priced by
-/// its ISIN first, falling back to its ticker when the ISIN sources return nothing (until #706
-/// removes tickers). Lines without an ISIN, and every line of a
-/// CRYPTO account, are priced by ticker; a CRYPTO account is resolved crypto-only so an unmapped
-/// coin is never valued at a listed equity's price.
+/// its ISIN, never by its ticker (#706). Lines without an ISIN, and every line of a CRYPTO
+/// account, are priced by ticker; a CRYPTO account is resolved crypto-only so an unmapped coin is
+/// never valued at a listed equity's price.
 pub async fn quotes_for(
     prices: &dyn PriceRead,
     account: &Account,
@@ -688,16 +793,6 @@ pub async fn quotes_for(
     } else {
         prices.isin_quotes(&isins, today).await
     };
-    if !crypto {
-        for h in holdings {
-            if let Some(isin) = &h.isin
-                && !isin_quotes.contains_key(isin)
-                && !java_is_blank(&h.ticker)
-            {
-                tickers.insert(h.ticker.to_uppercase());
-            }
-        }
-    }
     let mut quotes = if tickers.is_empty() {
         Default::default()
     } else {
@@ -755,6 +850,28 @@ pub async fn account_needs_of_member(
         if let Some(ticker) = ticker {
             needs.ticker(ticker);
         }
+    }
+    Ok(needs)
+}
+
+/// The rates rebuilding one manual ledger can read: the account's currency and those of the
+/// rows already entered on it. For PriceRead::prefetch, before an import that rebuilds it; add
+/// the currencies of the new rows.
+pub async fn currency_needs_of_account(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+) -> sqlx::Result<PriceNeeds> {
+    let currencies: Vec<String> = crate::db::query_scalar(
+        "SELECT DISTINCT native_currency FROM \"transaction\" \
+         WHERE account_id = $1 AND native_currency IS NOT NULL",
+    )
+    .bind(account.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut needs = PriceNeeds::default();
+    needs.currency(&account.currency);
+    for currency in &currencies {
+        needs.currency(currency);
     }
     Ok(needs)
 }
@@ -934,5 +1051,151 @@ mod tests {
             Decimal::MAX,
             Some(Decimal::MAX)
         ));
+    }
+
+    #[tokio::test]
+    async fn read_needs_and_prefetch_batch_mirror_read_path_quotes_for() {
+        use std::sync::Mutex;
+
+        struct RecordingPrices {
+            currencies: Mutex<Vec<String>>,
+            tickers: Mutex<Vec<(BTreeSet<String>, bool)>>,
+            isins: Mutex<Vec<BTreeSet<String>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl PriceRead for RecordingPrices {
+            async fn quotes(
+                &self,
+                tickers: &BTreeSet<String>,
+                crypto_only: bool,
+                _today: NaiveDate,
+            ) -> HashMap<String, Quote> {
+                self.tickers
+                    .lock()
+                    .unwrap()
+                    .push((tickers.clone(), crypto_only));
+                HashMap::new()
+            }
+
+            async fn isin_quotes(
+                &self,
+                isins: &BTreeSet<String>,
+                _today: NaiveDate,
+            ) -> HashMap<String, Quote> {
+                self.isins.lock().unwrap().push(isins.clone());
+                HashMap::new()
+            }
+
+            async fn fx_rate_eur(&self, currency: &str) -> Option<Decimal> {
+                self.currencies.lock().unwrap().push(currency.to_owned());
+                None
+            }
+        }
+
+        let now = DateTime::<Utc>::UNIX_EPOCH;
+        let mk_account = |id, account_type, provider: Option<&str>, currency: &str| Account {
+            id,
+            member_id: 1,
+            name: format!("acct-{id}"),
+            account_type,
+            provider: provider.map(str::to_owned),
+            currency: currency.to_owned(),
+            current_balance: Decimal::from(100),
+            cash_balance: None,
+            last_synced_at: None,
+            payment_due_amount: None,
+            payment_due_date: None,
+            card_nature: None,
+            reward_points: None,
+            external_account_id: None,
+            is_manual: false,
+            color: "#000".into(),
+            iban: None,
+            ticker: None,
+            logo_url: None,
+            logo_key: None,
+            institution_name: None,
+            institution_domain: None,
+            requisition_id: None,
+            opened_at: None,
+            provider_invested_eur: None,
+            provider_paid_in_eur: None,
+            scheduled_payment_eur: None,
+            scheduled_payment_cadence: None,
+            deleted_at: None,
+            parent_account_id: None,
+            hidden: false,
+            tracked_isin: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let mk_holding = |id, account_id, ticker: &str, isin: Option<&str>| AccountHolding {
+            id,
+            account_id,
+            ticker: ticker.to_owned(),
+            name: None,
+            quantity: Decimal::ONE,
+            average_buy_in: None,
+            current_price: None,
+            quote_currency: None,
+            provider_value_eur: None,
+            provider_price_date: None,
+            provider_pnl_eur: None,
+            last_synced_at: None,
+            provider_wealth_tier: None,
+            isin: isin.map(str::to_owned),
+            created_at: now,
+            updated_at: now,
+        };
+
+        let pea = mk_account(1, AccountType::Pea, Some("BoursoBank"), "EUR");
+        let crypto = mk_account(2, AccountType::Crypto, Some("Binance"), "EUR");
+        let natixis = mk_account(
+            3,
+            AccountType::EmployeeSavings,
+            Some(providers::NATIXIS),
+            "EUR",
+        );
+        let usd_cash = mk_account(4, AccountType::Checking, None, "USD");
+
+        let mut batch = ValuationBatch::default();
+        batch.holdings.insert(
+            1,
+            vec![
+                mk_holding(10, 1, "CW8.PA", Some("LU1681043599")),
+                mk_holding(11, 1, "AIR.PA", None),
+            ],
+        );
+        batch
+            .holdings
+            .insert(2, vec![mk_holding(12, 2, "BTC", None)]);
+        batch.holdings.insert(
+            3,
+            vec![mk_holding(13, 3, "AMUNDI_FUND", Some("FR0000000001"))],
+        );
+
+        let prices = RecordingPrices {
+            currencies: Mutex::new(Vec::new()),
+            tickers: Mutex::new(Vec::new()),
+            isins: Mutex::new(Vec::new()),
+        };
+        let today = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        prefetch_batch(&prices, &[pea, crypto, natixis, usd_cash], &batch, today).await;
+
+        assert_eq!(*prices.currencies.lock().unwrap(), vec!["USD"]);
+        // ISIN-carrying PEA line warms ONLY the ISIN (no Yahoo CW8.PA); Amundi is skipped completely.
+        assert_eq!(
+            *prices.isins.lock().unwrap(),
+            vec![BTreeSet::from(["LU1681043599".to_owned()])]
+        );
+        let ticker_calls = prices.tickers.lock().unwrap().clone();
+        assert!(ticker_calls.contains(&(BTreeSet::from(["AIR.PA".to_owned()]), false)));
+        assert!(ticker_calls.contains(&(BTreeSet::from(["BTC".to_owned()]), true)));
+        assert!(
+            !ticker_calls
+                .iter()
+                .any(|(set, _)| set.contains("CW8.PA") || set.contains("AMUNDI_FUND"))
+        );
     }
 }

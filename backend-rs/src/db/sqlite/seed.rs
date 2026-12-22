@@ -1266,7 +1266,80 @@ pub async fn ensure_seeded_async(db: &SqliteDb) -> Result<(), SqliteError> {
     db.interact(ensure_seeded_conn).await
 }
 
+const fn fnv1a_bytes(mut hash: u32, bytes: &[u8]) -> u32 {
+    let mut i = 0;
+    while i < bytes.len() {
+        hash ^= bytes[i] as u32;
+        hash = hash.wrapping_mul(0x0100_0193);
+        i += 1;
+    }
+    // Field separator so shifting a split across adjacent fields always changes the hash.
+    hash ^= 0xff;
+    hash.wrapping_mul(0x0100_0193)
+}
+
+const fn fnv1a_opt(hash: u32, opt: Option<&str>) -> u32 {
+    match opt {
+        Some(s) => fnv1a_bytes(fnv1a_bytes(hash, &[1]), s.as_bytes()),
+        None => fnv1a_bytes(hash, &[0]),
+    }
+}
+
+/// Deterministic 31-bit non-zero fingerprint of every SQLite seed table, stored in SQLite's
+/// `PRAGMA user_version` header field. Any addition or edit to a seed slice changes this value
+/// at compile time and triggers a one-time idempotent re-seed on the next boot, while unchanged
+/// restarts skip all ~540 seed statements with a single header read.
+const fn compute_seed_fingerprint() -> i32 {
+    let mut h: u32 = 0x811c_9dc5;
+    let mut i = 0;
+    while i < DEFAULT_APP_SETTINGS.len() {
+        let (k, v) = DEFAULT_APP_SETTINGS[i];
+        h = fnv1a_bytes(h, k.as_bytes());
+        h = fnv1a_bytes(h, v.as_bytes());
+        i += 1;
+    }
+    h = fnv1a_bytes(h, &[0xfe]);
+    let mut i = 0;
+    while i < CURATED_CRYPTO_ASSETS.len() {
+        let (t, id, n) = CURATED_CRYPTO_ASSETS[i];
+        h = fnv1a_bytes(h, t.as_bytes());
+        h = fnv1a_bytes(h, id.as_bytes());
+        h = fnv1a_bytes(h, n.as_bytes());
+        i += 1;
+    }
+    h = fnv1a_bytes(h, &[0xfe]);
+    let mut i = 0;
+    while i < MERCHANT_BRANDS.len() {
+        let (slug, name, cat, color, monogram, domain) = MERCHANT_BRANDS[i];
+        h = fnv1a_bytes(h, slug.as_bytes());
+        h = fnv1a_bytes(h, name.as_bytes());
+        h = fnv1a_bytes(h, cat.as_bytes());
+        h = fnv1a_bytes(h, color.as_bytes());
+        h = fnv1a_bytes(h, monogram.as_bytes());
+        h = fnv1a_opt(h, domain);
+        i += 1;
+    }
+    h = fnv1a_bytes(h, &[0xfe]);
+    let mut i = 0;
+    while i < MERCHANT_ALIASES.len() {
+        let (slug, pat, kind) = MERCHANT_ALIASES[i];
+        h = fnv1a_bytes(h, slug.as_bytes());
+        h = fnv1a_bytes(h, pat.as_bytes());
+        h = fnv1a_bytes(h, kind.as_bytes());
+        i += 1;
+    }
+    let fp = (h & 0x7fff_ffff) as i32;
+    if fp == 0 { 1 } else { fp }
+}
+
+const SEED_FINGERPRINT: i32 = compute_seed_fingerprint();
+
 pub(crate) fn ensure_seeded_conn(conn: &mut Connection) -> Result<(), SqliteError> {
+    let current_version: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if current_version == SEED_FINGERPRINT {
+        return Ok(());
+    }
+
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
     // 1. app_setting: setup.state + default integration/gate flags (never overwrite existing keys).
@@ -1331,6 +1404,7 @@ pub(crate) fn ensure_seeded_conn(conn: &mut Connection) -> Result<(), SqliteErro
         }
     }
 
+    tx.pragma_update(None, "user_version", SEED_FINGERPRINT)?;
     tx.commit()?;
     Ok(())
 }
@@ -1391,5 +1465,67 @@ mod tests {
             .unwrap();
         assert_eq!(counts_second, counts_first);
         assert_eq!(setup_state, "COMPLETE");
+    }
+
+    #[test]
+    fn seed_skips_when_user_version_matches_and_reseeds_on_stale_version() {
+        let db = SqliteDb::open_in_memory().unwrap();
+        db.migrate().unwrap();
+
+        ensure_seeded(&db).unwrap();
+        let version: i32 = db
+            .with_conn(|conn| {
+                conn.pragma_query_value(None, "user_version", |r| r.get(0))
+                    .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(version, SEED_FINGERPRINT);
+
+        // Delete one default setting without changing user_version: a matching fingerprint
+        // must take the O(1) header fast path and skip re-running the 540+ seed statements.
+        let sentinel_key = DEFAULT_APP_SETTINGS[0].0;
+        db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM app_setting WHERE setting_key = ?1",
+                params![sentinel_key],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        ensure_seeded(&db).unwrap();
+        let present_after_skip: i64 = db
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM app_setting WHERE setting_key = ?1",
+                    params![sentinel_key],
+                    |r| r.get(0),
+                )
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(present_after_skip, 0);
+
+        // Simulate a newer build whose seed fingerprint differs: ensure_seeded must re-run
+        // idempotently and restore missing defaults + update user_version.
+        db.with_conn(|conn| {
+            conn.pragma_update(None, "user_version", version - 1)?;
+            Ok(())
+        })
+        .unwrap();
+        ensure_seeded(&db).unwrap();
+        let (present_after_reseed, restored_version): (i64, i32) = db
+            .with_conn(|conn| {
+                Ok((
+                    conn.query_row(
+                        "SELECT COUNT(*) FROM app_setting WHERE setting_key = ?1",
+                        params![sentinel_key],
+                        |r| r.get(0),
+                    )?,
+                    conn.pragma_query_value(None, "user_version", |r| r.get(0))?,
+                ))
+            })
+            .unwrap();
+        assert_eq!(present_after_reseed, 1);
+        assert_eq!(restored_version, SEED_FINGERPRINT);
     }
 }

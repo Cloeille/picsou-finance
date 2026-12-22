@@ -31,8 +31,7 @@ Drove the real served frontend in demo mode (`VITE_DEMO_MODE=true`, mocked API):
 - Projection card renders YTD + full-year estimate + Dec 31 capitalization + the honest-limit
   disclaimer ("Estimation uniquement. Le crédit annuel de la banque fait foi.").
 - **Net worth identical before/after configuring** — the no-double-count guardrail holds at the UI
-  level, complementing the structural backend guarantee (`@Transactional(readOnly=true)`, no balance
-  write) and the 662 backend unit tests.
+  level, complementing the backend guarantee that configuring a livret writes no balance.
 
 **Smoke limit:** demo mode mocks the backend, so the projection numbers come from demo handlers,
 not the real quinzaine engine (that engine is covered by hand-computed unit tests). The smoke

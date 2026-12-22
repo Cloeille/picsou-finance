@@ -22,17 +22,19 @@ export const ACCOUNT_TYPES: { value: AccountType; labelKey: string }[] = [
   { value: 'LOAN', labelKey: 'accountTypes.loan' },
   { value: 'CREDIT_CARD', labelKey: 'accountTypes.creditCard' },
   { value: 'PEER_LOAN', labelKey: 'accountTypes.peerLoan' },
+  { value: 'CROWDFUNDING', labelKey: 'accountTypes.crowdfunding' },
   { value: 'OTHER', labelKey: 'accountTypes.other' },
 ]
 
 /**
  * Mirrors `AccountType.isLedger()` on the backend: these types are not cash ledgers. Investment
- * accounts derive their balance from positions; SCPI, property and employee savings are valued.
+ * accounts derive their balance from positions; SCPI, property, crowdfunding and employee savings
+ * are valued.
  * A ledger import cannot target them, and a manual transaction never rewrites their balance.
  */
 export const NON_LEDGER_ACCOUNT_TYPES: AccountType[] = [
   'PEA', 'COMPTE_TITRES', 'CRYPTO', 'ASSURANCE_VIE', 'PER', 'PRECIOUS_METALS', 'BROKERAGE', 'EMPLOYEE_SAVINGS',
-  'REAL_ESTATE', 'SCPI', 'PEER_LOAN',
+  'REAL_ESTATE', 'SCPI', 'PEER_LOAN', 'CROWDFUNDING',
 ]
 
 /**
@@ -52,27 +54,22 @@ export const INVESTMENT_ACCOUNT_TYPES: AccountType[] = [
 /**
  * Account types whose value comes from `account_holding` lines rather than a stored
  * balance — `INVESTMENT_ACCOUNT_TYPES` plus `EMPLOYEE_SAVINGS`, whose FCPE lines arrive
- * from the Amundi sync rather than from manual BUY/SELL entry.
+ * from the Amundi sync rather than from manual BUY/SELL entry, and `CROWDFUNDING`, whose
+ * loan lines arrive from the La Première Brique sync. A crowdfunding account without lines
+ * still shows its balance.
  *
  * Lives here because three pages used to keep their own copy, so adding a type meant
  * three chances to forget one.
  */
 export const HOLDING_ACCOUNT_TYPES: AccountType[] = [
-  ...INVESTMENT_ACCOUNT_TYPES, 'EMPLOYEE_SAVINGS',
+  ...INVESTMENT_ACCOUNT_TYPES, 'EMPLOYEE_SAVINGS', 'CROWDFUNDING',
 ]
 
 /** Mirrors the backend's `AccountType.isLiability()`: debts, never part of the user's assets. */
 export const LIABILITY_ACCOUNT_TYPES: AccountType[] = ['LOAN', 'CREDIT_CARD']
 
-/**
- * Bank and savings accounts: the dashboard holdings card's "Cash" tab and the types its
- * aggregated "Euros" line adds up. Property, SCPI and debts are not cash; holdings accounts
- * show their own lines.
- */
-export const HOLDINGS_CASH_ACCOUNT_TYPES: AccountType[] = [...CASH_ACCOUNT_TYPES, 'OTHER']
-
 /** Translation key for an account type's display label. */
-export function accountTypeLabelKey(type: AccountType): string {
+export function accountTypeLabelKey(type: AccountType | string): string {
   return ACCOUNT_TYPES.find((t) => t.value === type)?.labelKey ?? 'accountTypes.other'
 }
 
@@ -163,6 +160,7 @@ export const EXCHANGE_API_PASSPHRASE_MAX_LENGTH = 200
  * "success" can eventually be garbage-collected as a backstop, even if some
  * future logout path forgot to explicitly clear it via queryClient.clear().
  */
+export const SESSION_PROBE_KEY = ['session-probe'] as const
 export const SESSION_PROBE_GC_TIME = 5 * 60 * 1000
 
 const HOUR_MS = 60 * 60 * 1000
@@ -195,4 +193,4 @@ export const VALUATION_FRESHNESS_BOUNDS_MS = { fresh: 35 * DAY_MS, recent: 60 * 
  * that is about the visuals.
  */
 export const SELECT_CONTROL_CLASS =
-  'flex h-10 w-full appearance-none rounded-lg border border-input bg-input/20 px-3.5 pr-9 text-sm outline-none transition-[border-color] focus:border-ring disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 bg-[url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%2716%27%20height%3D%2716%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27%2371717a%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27m6%209%206%206%206-6%27%2F%3E%3C%2Fsvg%3E")] bg-[length:1rem_1rem] bg-[right_0.75rem_center] bg-no-repeat'
+  'flex h-10 w-full appearance-none rounded-lg border border-input bg-input/20 px-3.5 pr-9 text-sm transition-[border-color] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 bg-[url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%2716%27%20height%3D%2716%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27%2371717a%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27m6%209%206%206%206-6%27%2F%3E%3C%2Fsvg%3E")] bg-[length:1rem_1rem] bg-[right_0.75rem_center] bg-no-repeat'

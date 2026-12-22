@@ -43,6 +43,39 @@ async function startMobileConfirmation() {
   await screen.findByText('sync.cic.appValidationPrompt')
 }
 
+describe('CicPanel bank choice', () => {
+  beforeEach(() => {
+    apiGet.mockReset().mockImplementation(async () => status(false))
+    apiPost.mockReset().mockResolvedValue({ data: { processId: 'p1', mfaRequired: true, mfaType: 'APP_PUSH' } })
+  })
+
+  async function connect(bank?: string) {
+    renderPanel()
+    fireEvent.change(await screen.findByLabelText('sync.cic.login'), { target: { value: '12345678' } })
+    fireEvent.change(screen.getByLabelText('sync.cic.password'), { target: { value: 'secret' } })
+    // The two brands are a segmented choice, named as the member reads them.
+    if (bank) fireEvent.click(screen.getByRole('radio', { name: bank }))
+    fireEvent.click(screen.getByRole('button', { name: 'sync.cic.connect' }))
+    await waitFor(() => expect(apiPost).toHaveBeenCalled())
+  }
+
+  it('logs in at CIC unless another bank is chosen', async () => {
+    await connect()
+
+    expect(apiPost).toHaveBeenCalledWith('/cic/auth/initiate', { login: '12345678', password: 'secret', bank: 'CIC' })
+  })
+
+  it('logs in at Crédit Mutuel when it is chosen', async () => {
+    await connect('Crédit Mutuel')
+
+    expect(apiPost).toHaveBeenCalledWith('/cic/auth/initiate', {
+      login: '12345678',
+      password: 'secret',
+      bank: 'CREDIT_MUTUEL',
+    })
+  })
+})
+
 describe('CicPanel SMS confirmation', () => {
   it('allows correcting a wrong code on the same attempt without logging in again', async () => {
     let active = false

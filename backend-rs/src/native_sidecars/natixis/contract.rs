@@ -25,6 +25,7 @@ pub(crate) struct NatixisError {
     pub status: StatusCode,
     pub code: &'static str,
     pub reason: String,
+    pub retry_partner_portal: bool,
 }
 
 impl NatixisError {
@@ -33,11 +34,19 @@ impl NatixisError {
             status,
             code,
             reason: reason.into(),
+            retry_partner_portal: false,
         }
     }
 
     pub fn format_changed(reason: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_GATEWAY, "UPSTREAM_FORMAT_CHANGED", reason)
+    }
+
+    pub fn partner_portal_redirect() -> Self {
+        Self {
+            retry_partner_portal: true,
+            ..Self::format_changed("Natixis redirected the login to Caisse d’Épargne")
+        }
     }
 
     pub fn unavailable(reason: impl Into<String>) -> Self {
@@ -49,10 +58,13 @@ impl NatixisError {
     }
 }
 
+pub const MAX_COMPANY_NUMBER: u64 = 999_999_999_999_999;
+
 #[derive(Debug, Clone)]
 pub(crate) struct InitiateRequest {
     pub email: String,
     pub password: String,
+    pub company_number: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +77,8 @@ pub(crate) struct CompleteRequest {
 pub(crate) struct CancelRequest {
     pub process_id: String,
 }
+
+pub(super) const MAX_SESSION_LENGTH: usize = 10_000;
 
 #[derive(Debug, Clone)]
 pub(crate) struct PositionsRequest {
@@ -164,7 +178,7 @@ fn extract_bounded_str(
 impl InitiateRequest {
     pub fn parse(body: Option<Value>) -> Result<Self, NativeError> {
         let map = require_object(body)?;
-        if !check_no_extra_fields(&map, &["email", "password"]) {
+        if !check_no_extra_fields(&map, &["email", "password", "companyNumber"]) {
             return Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"));
         }
         let Some(email) = extract_bounded_str(&map, "email", 1, 254) else {
@@ -173,7 +187,23 @@ impl InitiateRequest {
         let Some(password) = extract_bounded_str(&map, "password", 1, 100) else {
             return Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"));
         };
-        Ok(Self { email, password })
+        let company_number = match map.get("companyNumber") {
+            None | Some(Value::Null) => None,
+            Some(val) => {
+                let valid = val
+                    .as_u64()
+                    .filter(|n| (1..=MAX_COMPANY_NUMBER).contains(n));
+                let Some(num) = valid else {
+                    return Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"));
+                };
+                Some(num)
+            }
+        };
+        Ok(Self {
+            email,
+            password,
+            company_number,
+        })
     }
 }
 
@@ -223,7 +253,8 @@ impl PositionsRequest {
         if !check_no_extra_fields(&map, &["sessionState"]) {
             return Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"));
         }
-        let Some(session_state) = extract_bounded_str(&map, "sessionState", 2, 10_000) else {
+        let Some(session_state) = extract_bounded_str(&map, "sessionState", 2, MAX_SESSION_LENGTH)
+        else {
             return Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"));
         };
         Ok(Self { session_state })

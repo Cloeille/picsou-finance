@@ -35,6 +35,8 @@ const EMAIL: &str = "saver@example.org";
 const PASSWORD: &str = "pw-12345678";
 const CODE: &str = "424242";
 const CSRF: &str = "csrf-value-0123456789";
+const CAISSE_EPARGNE_REDIRECT_URI: &str =
+    "https://epargnants.caisse-epargne.interepargne.natixis.fr/";
 const SAML_VALUE: &str = "saml-response-value";
 const AUTH_CODE: &str = "authorization-code-value";
 const ACCESS_TOKEN: &str = "access-token-value";
@@ -231,6 +233,90 @@ fn fixture_products() -> Value {
             "internalAmountsManagedByNIE": { "total": { "value": 3625.8, "currencyCode": "EUR" } }
         }
     })
+}
+
+/// The saver also holds a PER an insurer manages, in managed allocation ("gestion pilotée"):
+/// one more plan and product, counted in the internal total but not in Natixis' own. Fund 1001
+/// is held both on its own and through the allocation.
+fn fixture_with_insurer_per() -> (Value, Value) {
+    let mut savings = fixture_savings();
+    savings["items"].as_array_mut().unwrap().push(json!({
+        "id": "PERO-4242",
+        "accountManagerCompany": { "id": "2", "code": "INS", "label": "ASSUREUR EXEMPLE" },
+        "family": "PER",
+        "code": "PERO",
+        "conventionDenomination": "UES ACME",
+        "displayableProductCode": "PERO",
+        "displayableProductLabel": "PER Obligatoire",
+        "partnerContractId": "CONTRACT-0001",
+        "amount": { "value": 2000.0, "currencyCode": "EUR" },
+        "gainsOrLossesAmount": { "value": 0.0, "currencyCode": "EUR" },
+        "compartments": [
+            {
+                "type": "COMPULSORY_CONTRIBUTIONS",
+                "label": "COMPULSORY_CONTRIBUTIONS",
+                "amount": { "value": 2000.0, "currencyCode": "EUR" },
+                "investmentOptions": [
+                    {
+                        "id": "FUND--1001", "fundId": 1001, "type": "FUND",
+                        "label": "FONDS ACTIONS EUROPE ISR R",
+                        "lastValue": { "date": "2024-06-14", "amount": { "value": 10.0, "currencyCode": "EUR" } },
+                        "units": 20.0,
+                        "amount": { "value": 200.0, "currencyCode": "EUR" },
+                        "gainsOrLossesAmount": { "value": 0.0, "currencyCode": "EUR" }
+                    },
+                    {
+                        "id": "DIRECTED_SCHEME--EQUILIBRE-2040",
+                        "directedSchemeId": "EQUILIBRE-2040",
+                        "type": "DIRECTED_SCHEME",
+                        "label": "GESTION PILOTEE EQUILIBRE",
+                        "subscribed": true,
+                        "units": 90.0,
+                        "amount": { "value": 1800.0, "currencyCode": "EUR" },
+                        "gainsOrLossesAmount": { "value": 0.0, "currencyCode": "EUR" },
+                        "adhesionFundList": [
+                            {
+                                "id": "1001", "type": "FUND",
+                                "label": "FONDS ACTIONS EUROPE ISR R",
+                                "lastValue": { "date": "2024-06-14", "amount": { "value": 10.0, "currencyCode": "EUR" } },
+                                "units": 30.0,
+                                "amount": { "value": 300.0, "currencyCode": "EUR" },
+                                "gainsOrLossesAmount": { "value": 0.0, "currencyCode": "EUR" }
+                            },
+                            {
+                                "id": "2001", "type": "FUND",
+                                "label": "FONDS OBLIGATIONS EURO A",
+                                "lastValue": { "date": "2024-06-14", "amount": { "value": 25.0, "currencyCode": "EUR" } },
+                                "units": 60.0,
+                                "amount": { "value": 1500.0, "currencyCode": "EUR" },
+                                "gainsOrLossesAmount": { "value": 0.0, "currencyCode": "EUR" }
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    }));
+    let mut products = fixture_products();
+    products["items"].as_array_mut().unwrap().push(json!({
+        "id": "SU5TLTktSU5T",
+        "code": "PERO",
+        "internalAccount": true,
+        "partnerContractId": "CONTRACT-0001",
+        "amounts": { "total": { "value": 2000.0, "currencyCode": "EUR" } }
+    }));
+    let info = &mut products["additionalInformation"];
+    info["globalAmounts"]["total"]["value"] = json!(5625.8);
+    info["internalAmounts"]["total"]["value"] = json!(5625.8);
+    info["internalAmountsManagedByInsurer"] =
+        json!({ "total": { "value": 2000.0, "currencyCode": "EUR" } });
+    (savings, products)
+}
+
+type Mutation = Box<dyn Fn(&mut Value)>;
+
+fn allocation(savings: &mut Value) -> &mut Value {
+    &mut savings["items"][2]["compartments"][0]["investmentOptions"][1]
 }
 
 fn fixture_transactions() -> Value {
@@ -588,6 +674,187 @@ fn savings_optional_amount_without_value_is_none_and_sub_compartments_work() {
 }
 
 #[test]
+fn savings_managed_allocation_funds_are_the_lines() {
+    let (savings, products) = fixture_with_insurer_per();
+    let codes = HashMap::from([(2001_i64, Some("QS0000002001".to_owned()))]);
+    let result = parse_plans(&savings, &products, EMPLOYEE_ID, &codes).unwrap();
+    let kinds: Vec<_> = result.iter().map(|p| p.plan_kind.as_deref()).collect();
+    assert_eq!(kinds, vec![Some("PEE"), Some("PER"), Some("PER")]);
+    let per = &result[2];
+    assert_eq!(per.name, "PER Obligatoire");
+    assert_eq!(per.balance_eur, dec("2000"));
+    let labels: Vec<_> = per.positions.iter().map(|p| p.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        vec!["FONDS ACTIONS EUROPE ISR R", "FONDS OBLIGATIONS EURO A"]
+    );
+    // Held on its own (20 units) and through the allocation (30 units): one holding.
+    let held_twice = &per.positions[0];
+    assert_eq!(held_twice.fund_code.as_deref(), Some("NIE-1001"));
+    assert_eq!(held_twice.quantity, dec("50"));
+    assert_eq!(held_twice.value_eur, dec("500"));
+    let through_allocation = &per.positions[1];
+    assert_eq!(
+        through_allocation.fund_code.as_deref(),
+        Some("QS0000002001")
+    );
+    assert_eq!(through_allocation.quantity, dec("60"));
+    assert_eq!(through_allocation.unit_value, Some(dec("25")));
+    assert_eq!(through_allocation.value_eur, dec("1500"));
+
+    // Its funds are asked for their codes, each once.
+    let ids = fund_ids(&savings).unwrap();
+    assert_eq!(ids.len(), 7);
+    assert_eq!(ids.iter().filter(|id| **id == 1001).count(), 1);
+    assert_eq!(ids.last(), Some(&2001));
+
+    // A fund without a usable id is told by its label.
+    for raw in [
+        json!("FUND--2001"),
+        json!("20 01"),
+        json!("+2001"),
+        json!(""),
+        json!("\u{ff12}\u{ff10}\u{ff10}\u{ff11}"),
+        json!("11111111111111111"),
+        json!(2.5),
+        Value::Null,
+    ] {
+        let (mut savings, products) = fixture_with_insurer_per();
+        allocation(&mut savings)["adhesionFundList"][1]["id"] = raw.clone();
+        let plans = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap();
+        let line = &plans[2].positions[1];
+        assert_eq!(line.fund_code, None, "id {raw}");
+        assert_eq!(line.label, "FONDS OBLIGATIONS EURO A");
+    }
+
+    // An id in digits is read as a number.
+    for (raw, code) in [
+        ("002001", "NIE-2001"),
+        ("1111111111111111", "NIE-1111111111111111"),
+    ] {
+        let (mut savings, products) = fixture_with_insurer_per();
+        allocation(&mut savings)["adhesionFundList"][1]["id"] = json!(raw);
+        let plans = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap();
+        assert_eq!(plans[2].positions[1].fund_code.as_deref(), Some(code));
+    }
+
+    // The `fundId` field comes first.
+    let (mut savings, products) = fixture_with_insurer_per();
+    allocation(&mut savings)["adhesionFundList"][1]["fundId"] = json!(2002);
+    let plans = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap();
+    assert_eq!(plans[2].positions[1].fund_code.as_deref(), Some("NIE-2002"));
+}
+
+#[test]
+fn savings_managed_allocation_funds_not_adding_up_are_portfolio_incomplete() {
+    let mutations: Vec<Mutation> = vec![
+        Box::new(|savings| {
+            allocation(savings)["adhesionFundList"]
+                .as_array_mut()
+                .unwrap()
+                .pop();
+        }),
+        Box::new(|savings| {
+            allocation(savings)["adhesionFundList"] = json!([]);
+        }),
+        // Moved to the fund held on its own: the plan still adds up, only the allocation's
+        // own amount tells.
+        Box::new(|savings| {
+            allocation(savings)["adhesionFundList"]
+                .as_array_mut()
+                .unwrap()
+                .pop();
+            savings["items"][2]["compartments"][0]["investmentOptions"][0]["amount"]["value"] =
+                json!(1700.0);
+        }),
+    ];
+    for (index, mutate) in mutations.iter().enumerate() {
+        let (mut savings, products) = fixture_with_insurer_per();
+        mutate(&mut savings);
+        let err = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap_err();
+        assert_eq!(err.code, PORTFOLIO_INCOMPLETE, "mutation {index}");
+    }
+}
+
+#[test]
+fn savings_managed_allocation_unexpected_shapes_are_format_changed() {
+    let mutations: Vec<Mutation> = vec![
+        Box::new(|option| {
+            option.as_object_mut().unwrap().remove("adhesionFundList");
+        }),
+        Box::new(|option| {
+            option["adhesionFundList"] = json!({});
+        }),
+        Box::new(|option| {
+            option["adhesionFundList"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("FUND"));
+        }),
+        Box::new(|option| {
+            option["adhesionFundList"][0]["type"] = json!("DIRECTED_SCHEME");
+        }),
+        Box::new(|option| {
+            option["adhesionFundList"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("units");
+        }),
+        Box::new(|option| {
+            option["adhesionFundList"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("label");
+        }),
+        Box::new(|option| {
+            option.as_object_mut().unwrap().remove("amount");
+        }),
+        Box::new(|option| {
+            option["type"] = json!("BCA");
+        }),
+    ];
+    for (index, mutate) in mutations.iter().enumerate() {
+        let (mut savings, products) = fixture_with_insurer_per();
+        mutate(allocation(&mut savings));
+        let err = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap_err();
+        assert_eq!(err.code, FORMAT_CHANGED, "mutation {index}");
+    }
+}
+
+#[test]
+fn savings_insurer_managed_plan_counts_in_the_internal_total() {
+    let (savings, products) = fixture_with_insurer_per();
+    let info = &products["additionalInformation"];
+    assert_ne!(
+        info["internalAmounts"]["total"],
+        info["internalAmountsManagedByNIE"]["total"]
+    );
+    let plans = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap();
+    assert_eq!(plans.len(), 3);
+
+    // The plan missing from `savings`.
+    let (mut savings, products) = fixture_with_insurer_per();
+    savings["items"].as_array_mut().unwrap().pop();
+    let err = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap_err();
+    assert_eq!(err.code, PORTFOLIO_INCOMPLETE);
+
+    // The plan missing from the total.
+    let (savings, mut products) = fixture_with_insurer_per();
+    products["additionalInformation"]["internalAmounts"]["total"]["value"] = json!(3625.8);
+    let err = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap_err();
+    assert_eq!(err.code, PORTFOLIO_INCOMPLETE);
+
+    // Natixis' own total stands in when the internal one is absent.
+    let mut products = fixture_products();
+    products["additionalInformation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("internalAmounts");
+    let plans = parse_plans(&fixture_savings(), &products, EMPLOYEE_ID, &HashMap::new()).unwrap();
+    assert_eq!(plans.len(), 2);
+}
+
+#[test]
 fn savings_sub_compartments_nesting_past_depth_five_is_rejected() {
     let mut savings = fixture_savings();
     let mut deep = json!({ "type": "DEEP" });
@@ -776,6 +1043,52 @@ fn operations_finished_demands_and_link_validation() {
 }
 
 #[test]
+fn operations_canceled_demand_without_detail_link_is_skipped() {
+    // A payment demand the saver canceled: listed as finished, with no detail link.
+    let canceled = json!({
+        "_links": {},
+        "date": "2023-09-04",
+        "finished": true,
+        "id": format!("{EMPLOYEE_ID}-PAYMENT_DEMANDS-2023-09-04-IND-2"),
+        "status": "CANCELED",
+        "type": "PAYMENT_DEMANDS"
+    });
+    let mut tx = fixture_transactions();
+    tx["items"]
+        .as_array_mut()
+        .unwrap()
+        .insert(1, canceled.clone());
+    // A canceled demand that still has a detail is read like any other.
+    tx["items"][0]["status"] = json!("CANCELED");
+    let demands = finished_demands(&tx, EMPLOYEE_ID).unwrap();
+    let types: Vec<_> = demands.iter().map(|d| d.kind.as_str()).collect();
+    assert_eq!(
+        types,
+        vec![
+            "INVESTMENT_DEMANDS",
+            "PAYMENT_DEMANDS",
+            "INVESTMENT_DEMANDS"
+        ]
+    );
+
+    // Any other finished demand without a detail link is still a format change.
+    for status in [
+        json!("PAID"),
+        json!("CANCELED_AFTER_EXECUTION"),
+        Value::Null,
+    ] {
+        let mut other = canceled.clone();
+        other["status"] = status;
+        let mut tx = fixture_transactions();
+        tx["items"].as_array_mut().unwrap().push(other);
+        assert_eq!(
+            finished_demands(&tx, EMPLOYEE_ID).unwrap_err().code,
+            FORMAT_CHANGED
+        );
+    }
+}
+
+#[test]
 fn operations_investments_payments_and_hashing() {
     let ops =
         investment_operations(&fixture_investment_demand(), EMPLOYEE_ID, &HashMap::new()).unwrap();
@@ -924,11 +1237,16 @@ struct FakeState {
     investment_demand: Value,
     returned_refresh_token: String,
     oauth_state: Option<String>,
+    redirect_uris: Vec<String>,
+    partner_redirect: Option<&'static str>,
+    repeat_partner_redirect: bool,
     requests: Vec<(String, String)>,
     require_sso_cookie: bool,
     cookie_counter: usize,
     seen_complete_cookies: Vec<String>,
     idp_override: Option<IdpOverride>,
+    expected_company_number: Option<u64>,
+    recorded_mode_searches: Vec<Value>,
 }
 
 impl FakeState {
@@ -963,11 +1281,16 @@ impl FakeState {
             investment_demand: fixture_investment_demand(),
             returned_refresh_token: REFRESH_TOKEN.to_owned(),
             oauth_state: None,
+            redirect_uris: Vec::new(),
+            partner_redirect: None,
+            repeat_partner_redirect: false,
             requests: Vec::new(),
             require_sso_cookie: false,
             cookie_counter: 0,
             seen_complete_cookies: Vec::new(),
             idp_override: None,
+            expected_company_number: None,
+            recorded_mode_searches: Vec::new(),
         }
     }
 }
@@ -995,7 +1318,12 @@ impl Respond for FakeResponder {
                     st.oauth_state = Some(v.into_owned());
                 } else if k == "code_challenge" {
                     st.code_challenge = Some(v.into_owned());
+                } else if k == "redirect_uri" {
+                    st.redirect_uris.push(v.into_owned());
                 }
+            }
+            if st.partner_redirect.is_some() && request.headers.contains_key("cookie") {
+                return ResponseTemplate::new(400);
             }
             let html = st.authorize_html.clone().unwrap_or_else(|| {
                 format!(
@@ -1049,6 +1377,29 @@ impl Respond for FakeResponder {
                 return ResponseTemplate::new(ov.status).set_body_json(ov.body.clone());
             }
             if path == "/auth/v1/authenticationModes/search" {
+                if let Some(target) = st.partner_redirect
+                    && (st.repeat_partner_redirect
+                        || st.redirect_uris.last().map(String::as_str)
+                            != Some(CAISSE_EPARGNE_REDIRECT_URI))
+                {
+                    return ResponseTemplate::new(400).set_body_json(json!({
+                        "errors": [{
+                            "code": "REDIRECT",
+                            "additionalInformation": { "redirectUri": target },
+                        }],
+                    }));
+                }
+                let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+                st.recorded_mode_searches.push(body.clone());
+                if let Some(expected) = st.expected_company_number {
+                    let company_mode = json!({ "items": [{ "mode": "PASSWORD_COMPANY_NUMBER" }] });
+                    let password_mode = json!({ "items": [{ "mode": "PASSWORD" }] });
+                    let payload = match body.get("companyNumber") {
+                        Some(val) if val.as_u64() == Some(expected) => password_mode,
+                        _ => company_mode,
+                    };
+                    return ResponseTemplate::new(200).set_body_json(payload);
+                }
                 return ResponseTemplate::new(200).set_body_json(st.login_modes.clone());
             }
             if path == "/auth/v1/authenticate" {
@@ -1128,7 +1479,11 @@ impl Respond for FakeResponder {
 
         if method == "POST" && path == "/api/oauth/authorize" {
             let state_val = st.oauth_state.clone().unwrap_or_default();
-            let location = format!("{DEFAULT_REDIRECT_URI}?code={AUTH_CODE}&state={state_val}");
+            let redirect_uri = st
+                .redirect_uris
+                .last()
+                .map_or(DEFAULT_REDIRECT_URI, String::as_str);
+            let location = format!("{redirect_uri}?code={AUTH_CODE}&state={state_val}");
             return ResponseTemplate::new(302).insert_header("location", location);
         }
 
@@ -1137,7 +1492,9 @@ impl Respond for FakeResponder {
             if form.get("grant_type").map(String::as_str) == Some("authorization_code") {
                 let verifier = form.get("code_verifier").cloned().unwrap_or_default();
                 let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-                if st.code_challenge.as_deref() != Some(digest.as_str()) {
+                if st.code_challenge.as_deref() != Some(digest.as_str())
+                    || form.get("redirect_uri") != st.redirect_uris.last()
+                {
                     return ResponseTemplate::new(400)
                         .set_body_json(json!({ "error": "invalid_grant" }));
                 }
@@ -1273,6 +1630,68 @@ impl Harness {
                 Some(json!({ "sessionState": session })),
             )
             .await
+    }
+}
+
+#[tokio::test]
+async fn partner_redirect_restarts_login_and_completes_sms() {
+    let h = Harness::start().await;
+    {
+        let mut st = h.state.lock().unwrap();
+        st.partner_redirect = Some(CAISSE_EPARGNE_REDIRECT_URI);
+        st.require_sso_cookie = true;
+    }
+
+    let response = h.login().await.unwrap();
+    let session = parse_session(response["sessionState"].as_str().unwrap()).unwrap();
+    assert_eq!(session.refresh_token, REFRESH_TOKEN);
+
+    let st = h.state.lock().unwrap();
+    assert_eq!(
+        st.redirect_uris,
+        [DEFAULT_REDIRECT_URI, CAISSE_EPARGNE_REDIRECT_URI]
+    );
+    assert_eq!(
+        st.requests
+            .iter()
+            .filter(|(_, path)| path == "/auth/v1/authenticate")
+            .count(),
+        1,
+    );
+    assert_eq!(st.seen_complete_cookies, ["SSO_SESSION=sess-2"]);
+}
+
+#[tokio::test]
+async fn partner_redirect_is_limited_to_one_retry_on_the_known_portal() {
+    for (target, expected_attempts) in [
+        (CAISSE_EPARGNE_REDIRECT_URI, 2),
+        (
+            "https://epargnants.caisse-epargne.interepargne.natixis.fr.example.org/",
+            1,
+        ),
+    ] {
+        let h = Harness::start().await;
+        {
+            let mut st = h.state.lock().unwrap();
+            st.partner_redirect = Some(target);
+            st.repeat_partner_redirect = true;
+        }
+
+        let error = h.initiate().await.unwrap_err();
+        assert_eq!(
+            error,
+            (
+                StatusCode::BAD_GATEWAY,
+                "UPSTREAM_FORMAT_CHANGED".to_owned()
+            )
+        );
+        let st = h.state.lock().unwrap();
+        assert_eq!(st.redirect_uris.len(), expected_attempts);
+        assert!(
+            st.requests
+                .iter()
+                .all(|(_, path)| path != "/auth/v1/authenticate")
+        );
     }
 }
 
@@ -1547,6 +1966,60 @@ async fn detail_link_never_steers_token_elsewhere() {
 }
 
 #[tokio::test]
+async fn natixis_renewal_survives_collection_failures_but_never_overrides_an_expiry() {
+    let h = Harness::start().await;
+    let login = h.login().await.unwrap();
+    let session = login["sessionState"].as_str().unwrap();
+    let initial = parse_session(session).unwrap();
+    h.state.lock().unwrap().returned_refresh_token = "replacement".into();
+    for (status, code) in [
+        (503, "UPSTREAM_UNAVAILABLE"),
+        (429, "RATE_LIMITED"),
+        (403, "UPSTREAM_FORMAT_CHANGED"),
+    ] {
+        h.state.lock().unwrap().api_status = status;
+        let body = h.positions(session).await.unwrap();
+        assert_eq!(body.as_object().unwrap().len(), 2);
+        assert_eq!(body["collectionError"], code);
+        let renewed = parse_session(body["sessionState"].as_str().unwrap()).unwrap();
+        assert_eq!(renewed.refresh_token, "replacement");
+        assert_eq!(renewed.employee_id, initial.employee_id);
+        assert_eq!(renewed.device_id, initial.device_id);
+    }
+    h.state.lock().unwrap().api_status = 401;
+    assert_eq!(
+        h.positions(session).await.unwrap_err(),
+        (StatusCode::UNAUTHORIZED, "SESSION_EXPIRED".into())
+    );
+    h.state.lock().unwrap().api_status = 200;
+    for invalid in [String::new(), "  ".to_owned(), "x".repeat(10_000)] {
+        h.state.lock().unwrap().returned_refresh_token = invalid;
+        assert_eq!(
+            h.positions(session).await.unwrap_err(),
+            (StatusCode::BAD_GATEWAY, "UPSTREAM_FORMAT_CHANGED".into())
+        );
+    }
+}
+
+#[tokio::test]
+async fn natixis_renewal_survives_the_positions_deadline() {
+    let h = Harness::start_with(|c| c.with_positions_deadline(Duration::from_millis(300))).await;
+    let login = h.login().await.unwrap();
+    {
+        let mut st = h.state.lock().unwrap();
+        st.returned_refresh_token = "replacement".into();
+        st.fund_delay = Duration::from_secs(2);
+    }
+    let body = h
+        .positions(login["sessionState"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(body["collectionError"], "UPSTREAM_UNAVAILABLE");
+    let renewed = parse_session(body["sessionState"].as_str().unwrap()).unwrap();
+    assert_eq!(renewed.refresh_token, "replacement");
+}
+
+#[tokio::test]
 async fn refresh_token_rotation_voice_fallback_cancel_and_capacity_limit() {
     let h = Harness::start().await;
     let session = h.login().await.unwrap()["sessionState"]
@@ -1656,6 +2129,67 @@ async fn error_codes_credentials_mfa_otp_retries_expiry_and_upstream() {
         )
     );
     h.state.lock().unwrap().login_modes = fixture_auth_modes();
+
+    // Multi-company account (PASSWORD_COMPANY_NUMBER) without companyNumber -> 401 INVALID_CREDENTIALS
+    h.state.lock().unwrap().expected_company_number = Some(420_001);
+    assert_eq!(
+        h.initiate().await.unwrap_err(),
+        (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS".to_owned())
+    );
+    // Multi-company account with wrong companyNumber -> 401 INVALID_CREDENTIALS
+    assert_eq!(
+        h.sidecar
+            .call(
+                Method::POST,
+                "/initiate",
+                Some(json!({ "email": EMAIL, "password": PASSWORD, "companyNumber": 999_999 })),
+            )
+            .await
+            .unwrap_err(),
+        (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS".to_owned())
+    );
+    // Multi-company account with matching integer companyNumber -> proceeds to SMS code
+    h.state.lock().unwrap().recorded_mode_searches.clear();
+    let multi_init = h
+        .sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            Some(json!({ "email": EMAIL, "password": PASSWORD, "companyNumber": 420_001 })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(multi_init["mfaType"], "SMS");
+    let searches = h.state.lock().unwrap().recorded_mode_searches.clone();
+    assert_eq!(
+        searches,
+        vec![
+            json!({ "emailOrServerCode": EMAIL }),
+            json!({ "emailOrServerCode": EMAIL, "companyNumber": 420_001 }),
+        ]
+    );
+    // Invalid companyNumber wire types -> 400 INVALID_DATA
+    for bad in [
+        json!("420001"),
+        json!(0),
+        json!(-5),
+        json!(true),
+        json!(12.5),
+        json!(1_000_000_000_000_000_u64),
+    ] {
+        assert_eq!(
+            h.sidecar
+                .call(
+                    Method::POST,
+                    "/initiate",
+                    Some(json!({ "email": EMAIL, "password": PASSWORD, "companyNumber": bad })),
+                )
+                .await
+                .unwrap_err(),
+            (StatusCode::BAD_REQUEST, "INVALID_DATA".to_owned())
+        );
+    }
+    h.state.lock().unwrap().expected_company_number = None;
 
     // No supported second factor -> 501 MFA_TYPE_UNSUPPORTED
     h.state.lock().unwrap().strong_modes = json!({ "items": [] });
@@ -2014,11 +2548,14 @@ impl<'a> MakeWriter<'a> for CaptureWriter {
 #[tokio::test]
 async fn log_hygiene_never_logs_sensitive_values() {
     let writer = CaptureWriter::default();
+    // Timestamp digits can match the synthetic values checked below.
     let subscriber = tracing_subscriber::fmt()
+        .without_time()
         .with_max_level(tracing::Level::DEBUG)
         .with_ansi(false)
         .with_writer(writer.clone())
         .finish();
+    let _serial = crate::LOG_CAPTURE.lock().await;
     let _guard = tracing::subscriber::set_default(subscriber);
 
     let h = Harness::start().await;
@@ -2042,6 +2579,17 @@ async fn log_hygiene_never_logs_sensitive_values() {
         )
         .await;
 
+    h.state.lock().unwrap().expected_company_number = Some(420_001);
+    let _ = h
+        .sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            Some(json!({ "email": EMAIL, "password": PASSWORD, "companyNumber": 987_654_321 })),
+        )
+        .await;
+    h.state.lock().unwrap().expected_company_number = None;
+
     h.state.lock().unwrap().token_status = 400;
     let _ = h.positions(&session).await;
 
@@ -2053,6 +2601,7 @@ async fn log_hygiene_never_logs_sensitive_values() {
     for secret in [
         EMAIL,
         PASSWORD,
+        "987654321",
         CODE,
         CSRF,
         SAML_VALUE,
@@ -2061,10 +2610,7 @@ async fn log_hygiene_never_logs_sensitive_values() {
         REFRESH_TOKEN,
         VERIFICATION_ID,
     ] {
-        assert!(
-            !logged.contains(secret),
-            "sensitive value leaked into logs: {secret}"
-        );
+        super::assert_log_excludes(&logged, secret);
     }
 }
 
@@ -2084,11 +2630,14 @@ async fn login_step_rejections_log_sanitized_error_codes() {
     let secret_msg = "upstream-message-must-not-be-logged";
 
     let writer = CaptureWriter::default();
+    // Timestamp digits can match the synthetic values checked below.
     let subscriber = tracing_subscriber::fmt()
+        .without_time()
         .with_max_level(tracing::Level::WARN)
         .with_ansi(false)
         .with_writer(writer.clone())
         .finish();
+    let _serial = crate::LOG_CAPTURE.lock().await;
     let _guard = tracing::subscriber::set_default(subscriber);
 
     let h = Harness::start().await;
@@ -2155,10 +2704,10 @@ async fn login_step_rejections_log_sanitized_error_codes() {
         let logged = String::from_utf8(writer.buf.lock().unwrap().clone()).unwrap();
         assert!(
             logged.contains(&format!("{step} answered {up_status} codes=[{up_code}]")),
-            "{logged}"
+            "expected the sanitized rejection for step {step}"
         );
         for forbidden in [secret_msg, "bad-code", EMAIL, PASSWORD, CODE, CSRF] {
-            assert!(!logged.contains(forbidden), "leaked {forbidden:?}");
+            super::assert_log_excludes(&logged, forbidden);
         }
     }
 

@@ -1,11 +1,8 @@
-use picsou::testing::{ADMIN_PASSWORD, ADMIN_USERNAME, TestApp};
+use picsou::testing::{ADMIN_PASSWORD, ADMIN_USERNAME, Response, TestApp};
 use reqwest::StatusCode;
 use serde_json::json;
 
-#[tokio::test]
-async fn security_headers_on_every_response() {
-    let app = TestApp::with_admin().await;
-    let response = app.client().get("/api/auth/sessions").send().await;
+fn assert_api_security_headers(response: &Response) {
     for (name, value) in [
         ("x-content-type-options", "nosniff"),
         ("x-xss-protection", "0"),
@@ -30,6 +27,13 @@ async fn security_headers_on_every_response() {
             .unwrap()
             .starts_with("default-src 'self'; script-src 'self';")
     );
+}
+
+#[tokio::test]
+async fn security_headers_on_every_response() {
+    let app = TestApp::with_admin().await;
+    let response = app.client().get("/api/auth/sessions").send().await;
+    assert_api_security_headers(&response);
     assert!(response.header("strict-transport-security").is_none());
 }
 
@@ -164,6 +168,7 @@ async fn cors_follows_the_allow_list() {
         .send()
         .await;
     assert_eq!(preflight.status, StatusCode::OK);
+    assert_api_security_headers(&preflight);
     assert_eq!(
         preflight.header("access-control-allow-origin"),
         Some("https://app.example")
@@ -181,6 +186,8 @@ async fn cors_follows_the_allow_list() {
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     assert_eq!(refused.text(), "Invalid CORS request");
+    assert!(refused.header("access-control-allow-origin").is_none());
+    assert_api_security_headers(&refused);
     let allowed = app.login_admin().await;
     let cross = allowed
         .post("/api/auth/refresh")
@@ -195,6 +202,51 @@ async fn cors_follows_the_allow_list() {
     assert_eq!(
         cross.header("access-control-allow-origin"),
         Some("https://app.example")
+    );
+}
+
+#[tokio::test]
+async fn an_allow_list_change_applies_to_the_next_request() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("ALLOWED_ORIGINS", "https://app.example")
+        .spawn()
+        .await;
+    let preflight = |origin: &'static str| {
+        app.client()
+            .request(reqwest::Method::OPTIONS, "/api/auth/login")
+            .header("origin", origin)
+            .header("access-control-request-method", "POST")
+            .send()
+    };
+    // These first requests fill the middleware's copy of the settings.
+    assert_eq!(
+        preflight("https://app.example").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        preflight("https://new.example").await.status,
+        StatusCode::FORBIDDEN
+    );
+
+    let admin = app.login_admin().await;
+    let saved = admin
+        .put("/api/admin/settings/security")
+        .json(&json!({"allowedOrigins": ["https://new.example"], "secureCookies": false}))
+        .send()
+        .await;
+    assert_eq!(saved.status, StatusCode::NO_CONTENT);
+
+    let now_allowed = preflight("https://new.example").await;
+    assert_eq!(now_allowed.status, StatusCode::OK);
+    assert_eq!(
+        now_allowed.header("access-control-allow-origin"),
+        Some("https://new.example")
+    );
+    assert_eq!(
+        preflight("https://app.example").await.status,
+        StatusCode::FORBIDDEN,
+        "the stored list replaces ALLOWED_ORIGINS at once"
     );
 }
 
@@ -309,6 +361,8 @@ async fn streaming_anonymous_body_over_one_mib_is_rejected_with_413() {
 
     let response = router.oneshot(request).await.expect("router answers");
     assert_eq!(response.status(), axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    assert!(response.headers().contains_key("content-security-policy"));
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("read body");
@@ -347,15 +401,40 @@ async fn the_client_address_comes_from_the_trusted_proxy_only() {
 }
 
 #[tokio::test]
-async fn json_responses_are_compressed() {
-    let app = TestApp::spawn().await;
-    let response = app
-        .client()
-        .get("/api/setup/status")
-        .header("accept-encoding", "gzip")
+async fn multiple_forwarded_for_headers_use_the_trusted_proxy_value() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("PICSOU_PROXY_IP", "127.0.0.1")
+        .spawn()
+        .await;
+    let client = app.client();
+    client
+        .post("/api/auth/login")
+        .header("x-forwarded-for", "198.51.100.42")
+        .header("x-forwarded-for", "203.0.113.7")
+        .json(&json!({"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD, "rememberMe": true}))
         .send()
         .await;
-    assert_eq!(response.header("content-encoding"), Some("gzip"));
+    let sessions = client.get("/api/auth/sessions").send().await.json();
+    assert_eq!(sessions[0]["ipPrefix"], "203.0.113.");
+}
+
+#[tokio::test]
+async fn json_responses_are_compressed() {
+    let app = TestApp::spawn().await;
+    for encoding in ["gzip", "br"] {
+        let response = app
+            .client()
+            .get("/api/setup/status")
+            .header("accept-encoding", encoding)
+            .send()
+            .await;
+        assert_eq!(
+            response.header("content-encoding"),
+            Some(encoding),
+            "encoding={encoding}"
+        );
+    }
 }
 
 #[test]

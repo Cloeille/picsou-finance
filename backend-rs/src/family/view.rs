@@ -13,7 +13,7 @@ use crate::auth::Auth;
 use crate::db::{self, DbFromRow, DbHandle};
 use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
-use crate::ledger::model::{Account, FamilyMember};
+use crate::ledger::model::{ACCOUNT_COLUMNS, Account, FamilyMember};
 use crate::ledger::{access, accounts, members, valuation};
 use crate::routes::Routes;
 
@@ -82,41 +82,72 @@ struct GoalRow {
 
 const GOAL_COLUMNS: &str = "id, member_id, name, target_amount";
 
-/// The accounts the member shares: every visible one for ALL, the stored ids they still own
-/// for MANUAL (a stale or foreign id is skipped, never leaked).
-async fn shared_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> sqlx::Result<Vec<Account>> {
-    match sharing::level(&mut *conn, member_id, ACCOUNT).await? {
-        SharingLevel::None => Ok(Vec::new()),
-        SharingLevel::All => accounts::find_visible_by_member(&mut *conn, member_id).await,
-        SharingLevel::Manual => {
-            let ids = sharing::shared_ids(&mut *conn, member_id, ACCOUNT).await?;
-            accounts::find_by_ids_and_member(&mut *conn, &ids, member_id).await
+/// A two-person household needs one settings lookup. Skip queries for private
+/// resources entirely and use the direct owner indexes for those that are shared.
+async fn shared_by_one(
+    conn: &mut DbHandle<'_>,
+    owner: i64,
+) -> sqlx::Result<(Vec<Account>, Vec<GoalRow>)> {
+    let levels: HashMap<_, _> = db::query_as::<(String, SharingLevel)>(
+        "SELECT resource_type, sharing_level FROM sharing_settings WHERE member_id = $1",
+    )
+    .bind(owner)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .collect();
+    let accounts = match levels.get(ACCOUNT) {
+        Some(SharingLevel::All) => accounts::find_visible_by_member(&mut *conn, owner).await?,
+        Some(SharingLevel::Manual) => {
+            let ids = sharing::shared_ids(&mut *conn, owner, ACCOUNT).await?;
+            accounts::find_by_ids_and_member(&mut *conn, &ids, owner).await?
         }
-    }
+        _ => Vec::new(),
+    };
+    let goals =
+        match levels.get(GOAL) {
+            Some(SharingLevel::All) => {
+                db::query_as(&format!(
+                    "SELECT {GOAL_COLUMNS} FROM goal WHERE member_id = $1 ORDER BY created_at, id"
+                ))
+                .bind(owner)
+                .fetch_all(&mut *conn)
+                .await?
+            }
+            Some(SharingLevel::Manual) => {
+                let ids = sharing::shared_ids(&mut *conn, owner, GOAL).await?;
+                db::query_as(&format!(
+                "SELECT {GOAL_COLUMNS} FROM goal WHERE id = ANY($1) AND member_id = $2 ORDER BY id"
+            )).bind(&ids).bind(owner).fetch_all(&mut *conn).await?
+            }
+            _ => Vec::new(),
+        };
+    Ok((accounts, goals))
 }
 
-async fn shared_goals(conn: &mut DbHandle<'_>, member_id: i64) -> sqlx::Result<Vec<GoalRow>> {
-    match sharing::level(&mut *conn, member_id, GOAL).await? {
-        SharingLevel::None => Ok(Vec::new()),
-        SharingLevel::All => {
-            db::query_as(&format!(
-                "SELECT {GOAL_COLUMNS} FROM goal WHERE member_id = $1 ORDER BY created_at, id"
-            ))
-            .bind(member_id)
-            .fetch_all(&mut *conn)
-            .await
-        }
-        SharingLevel::Manual => {
-            let ids = sharing::shared_ids(&mut *conn, member_id, GOAL).await?;
-            db::query_as(&format!(
-                "SELECT {GOAL_COLUMNS} FROM goal WHERE id = ANY($1) AND member_id = $2 ORDER BY id"
-            ))
-            .bind(&ids)
-            .bind(member_id)
-            .fetch_all(&mut *conn)
-            .await
-        }
-    }
+/// MANUAL also permits an explicitly shared hidden account. Match both resource and
+/// owner so stale ids cannot expose another member's data.
+async fn shared_accounts(conn: &mut DbHandle<'_>, owners: &[i64]) -> sqlx::Result<Vec<Account>> {
+    db::query_as(&format!(
+        "SELECT {ACCOUNT_COLUMNS} FROM account a \
+         JOIN sharing_settings s ON s.member_id = a.member_id AND s.resource_type = 'ACCOUNT' \
+         WHERE a.member_id = ANY($1) AND a.deleted_at IS NULL AND ( \
+           (s.sharing_level = 'ALL' AND a.hidden = false) OR \
+           (s.sharing_level = 'MANUAL' AND EXISTS (SELECT 1 FROM shared_resource r \
+            WHERE r.owner_member_id = a.member_id AND r.resource_type = 'ACCOUNT' AND r.resource_id = a.id))) \
+         ORDER BY a.created_at, a.id"
+    )).bind(owners).fetch_all(conn).await
+}
+
+async fn shared_goals(conn: &mut DbHandle<'_>, owners: &[i64]) -> sqlx::Result<Vec<GoalRow>> {
+    db::query_as(
+        "SELECT g.id, g.member_id, g.name, g.target_amount FROM goal g \
+         JOIN sharing_settings s ON s.member_id = g.member_id AND s.resource_type = 'GOAL' \
+         WHERE g.member_id = ANY($1) AND (s.sharing_level = 'ALL' OR \
+           (s.sharing_level = 'MANUAL' AND EXISTS (SELECT 1 FROM shared_resource r \
+            WHERE r.owner_member_id = g.member_id AND r.resource_type = 'GOAL' AND r.resource_id = g.id))) \
+         ORDER BY CASE WHEN s.sharing_level = 'ALL' THEN g.created_at END, g.id"
+    ).bind(owners).fetch_all(conn).await
 }
 
 /// Each goal's live (not soft-deleted) linked accounts, keyed by goal id.
@@ -156,29 +187,77 @@ async fn contributions_of(
     goal_id: i64,
     all_members: &[FamilyMember],
 ) -> sqlx::Result<Vec<ContributionInfo>> {
+    Ok(contributions_by_goal(conn, &[goal_id], all_members)
+        .await?
+        .remove(&goal_id)
+        .unwrap_or_default())
+}
+
+/// [`contributions_of`] for several goals in one query.
+async fn contributions_by_goal(
+    conn: &mut DbHandle<'_>,
+    goal_ids: &[i64],
+    all_members: &[FamilyMember],
+) -> sqlx::Result<HashMap<i64, Vec<ContributionInfo>>> {
+    if goal_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
     let sum_sql = if conn.is_sqlite() {
-        "SELECT member_id, dec_sum(amount) AS amount FROM goal_manual_contribution \
-         WHERE goal_id = $1 AND member_id IS NOT NULL GROUP BY member_id"
+        "SELECT goal_id, member_id, dec_sum(amount) AS amount FROM goal_manual_contribution \
+         WHERE goal_id = ANY($1) AND member_id IS NOT NULL GROUP BY goal_id, member_id"
     } else {
-        "SELECT member_id, SUM(amount) FROM goal_manual_contribution \
-         WHERE goal_id = $1 AND member_id IS NOT NULL GROUP BY member_id"
+        "SELECT goal_id, member_id, SUM(amount) FROM goal_manual_contribution \
+         WHERE goal_id = ANY($1) AND member_id IS NOT NULL GROUP BY goal_id, member_id"
     };
-    let totals: HashMap<i64, Decimal> = db::query_as::<(i64, Decimal)>(sum_sql)
-        .bind(goal_id)
+    let mut totals: HashMap<i64, HashMap<i64, Decimal>> = HashMap::new();
+    for (goal_id, member_id, amount) in db::query_as::<(i64, i64, Decimal)>(sum_sql)
+        .bind(goal_ids)
         .fetch_all(&mut *conn)
         .await?
+    {
+        totals.entry(goal_id).or_default().insert(member_id, amount);
+    }
+    Ok(totals
         .into_iter()
-        .collect();
-    Ok(all_members
-        .iter()
-        .filter_map(|m| {
-            let total = *totals.get(&m.id)?;
-            (total > Decimal::ZERO).then(|| ContributionInfo {
-                member_name: m.display_name.clone(),
-                amount: total,
-            })
+        .map(|(goal_id, by_member)| {
+            let list = all_members
+                .iter()
+                .filter_map(|m| {
+                    let total = *by_member.get(&m.id)?;
+                    (total > Decimal::ZERO).then(|| ContributionInfo {
+                        member_name: m.display_name.clone(),
+                        amount: total,
+                    })
+                })
+                .collect();
+            (goal_id, list)
         })
         .collect())
+}
+
+/// The live EUR value of each account from one batched read, with the liability sign
+/// (a LOAN is negative), as [`valuation::signed_live_balance_eur`] gives it one by one.
+async fn signed_live_balances(
+    conn: &mut DbHandle<'_>,
+    prices: &dyn crate::ledger::prices::PriceRead,
+    accounts: &[Account],
+    today: chrono::NaiveDate,
+) -> sqlx::Result<HashMap<i64, Decimal>> {
+    let batch = valuation::ValuationBatch::load(conn, accounts).await?;
+    valuation::prefetch_batch(prices, accounts, &batch, today).await;
+    let mut out = HashMap::with_capacity(accounts.len());
+    for account in accounts {
+        let live = valuation::valuation_from_batch(prices, account, &batch, today)
+            .await
+            .live_eur;
+        let signed = if account.account_type == crate::ledger::model::AccountType::Loan {
+            -live
+        } else {
+            live
+        };
+        out.insert(account.id, signed);
+    }
+    Ok(out)
 }
 
 pub async fn dashboard(
@@ -193,15 +272,36 @@ pub async fn dashboard(
     let mut shared_goal_infos = Vec::new();
     let mut total = Decimal::ZERO;
 
+    let owners: Vec<_> = all_members
+        .iter()
+        .filter(|m| m.id != auth.member_id)
+        .map(|m| m.id)
+        .collect();
+    let (accounts, goals) = match owners.as_slice() {
+        [] => (Vec::new(), Vec::new()),
+        [owner] => shared_by_one(&mut conn, *owner).await?,
+        _ => (
+            shared_accounts(&mut conn, &owners).await?,
+            shared_goals(&mut conn, &owners).await?,
+        ),
+    };
+    let shares = access::shares_by(&mut conn, &accounts, |a| a.member_id).await?;
+    let balances = signed_live_balances(&mut conn, prices, &accounts, today).await?;
+    let mut by_owner: HashMap<i64, Vec<Account>> = HashMap::new();
+    for account in accounts {
+        by_owner.entry(account.member_id).or_default().push(account);
+    }
+    let mut goals_by_owner: HashMap<i64, Vec<GoalRow>> = HashMap::new();
+    for goal in goals {
+        goals_by_owner.entry(goal.member_id).or_default().push(goal);
+    }
+
+    // Keep the original member order and evaluate pocket inclusion per owner.
     for member in all_members.iter().filter(|m| m.id != auth.member_id) {
-        let accounts = shared_accounts(&mut conn, member.id).await?;
-        // Weighted by the owner's share: the viewer's own half of a co-owned house already
-        // shows on their personal dashboard.
-        let shares = access::shares_for(&mut conn, &accounts, member.id).await?;
+        let accounts = by_owner.remove(&member.id).unwrap_or_default();
         let listed: BTreeSet<i64> = accounts.iter().map(|a| a.id).collect();
         for account in &accounts {
-            let signed =
-                valuation::signed_live_balance_eur(&mut conn, prices, account, today).await?;
+            let signed = balances.get(&account.id).copied().unwrap_or_default();
             let balance_eur =
                 access::weigh(signed, shares.get(&account.id).copied().unwrap_or_default());
             // A pocket is inside its parent wallet's balance; it counts only when the parent
@@ -223,30 +323,32 @@ pub async fn dashboard(
             });
         }
 
-        let goals = shared_goals(&mut conn, member.id).await?;
+        let goals = goals_by_owner.remove(&member.id).unwrap_or_default();
         if goals.is_empty() {
             continue;
         }
         let goal_ids: Vec<i64> = goals.iter().map(|g| g.id).collect();
         let linked = goal_accounts(&mut conn, &goal_ids).await?;
         let mut distinct: Vec<Account> = Vec::new();
+        let mut seen = BTreeSet::new();
         for account in linked.values().flatten() {
-            if !distinct.iter().any(|a| a.id == account.id) {
+            if seen.insert(account.id) {
                 distinct.push(account.clone());
             }
         }
         let goal_shares = access::shares_for(&mut conn, &distinct, member.id).await?;
+        let goal_balances = signed_live_balances(&mut conn, prices, &distinct, today).await?;
+        let mut contributions = contributions_by_goal(&mut conn, &goal_ids, &all_members).await?;
         for goal in goals {
             let mut current_total = Decimal::ZERO;
             for account in linked.get(&goal.id).map(Vec::as_slice).unwrap_or_default() {
-                let signed =
-                    valuation::signed_live_balance_eur(&mut conn, prices, account, today).await?;
+                let signed = goal_balances.get(&account.id).copied().unwrap_or_default();
                 current_total += access::weigh(
                     signed,
                     goal_shares.get(&account.id).copied().unwrap_or_default(),
                 );
             }
-            let contributions = contributions_of(&mut conn, goal.id, &all_members).await?;
+            let contributions = contributions.remove(&goal.id).unwrap_or_default();
             shared_goal_infos.push(SharedGoalInfo {
                 id: goal.id,
                 owner_name: member.display_name.clone(),

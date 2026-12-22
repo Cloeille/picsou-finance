@@ -54,9 +54,10 @@ const iosApp: Scenario = {
     post("/oauth2/token", undefined, { as: "anon", raw: exchange("code1", () => "picsou-ios", "picsou://callback", "a-wrong-verifier-a-wrong-verifier-a-wrong-verif"), expect: 400 }),
     post("/oauth2/token", undefined, { as: "anon", raw: exchange("code1", () => "picsou-ios", "picsou://wrong"), expect: 400 }),
     post("/oauth2/token", undefined, { as: "anon", raw: exchange("code1", () => "picsou-ios", "picsou://callback"), expect: 200, capture: { token: (r) => r.json.access_token } }),
-    post("/oauth2/token", undefined, { as: "anon", raw: exchange("code1", () => "picsou-ios", "picsou://callback"), expect: 400, note: "a code is single-use" }),
-    post("/oauth2/token", undefined, { as: "anon", raw: exchange("code1", () => "unknown-client", "picsou://callback"), expect: 401 }),
     get("/api/auth/sign-in-methods", { as: "ios", headers: (v) => ({ authorization: "Bearer " + v.str("token") }), expect: 200 }),
+    post("/oauth2/token", undefined, { as: "anon", raw: exchange("code1", () => "picsou-ios", "picsou://callback"), expect: 400, note: "a code is single-use and replay invalidates the minted token" }),
+    get("/api/auth/sign-in-methods", { as: "ios", headers: (v) => ({ authorization: "Bearer " + v.str("token") }), expect: 401 }),
+    post("/oauth2/token", undefined, { as: "anon", raw: exchange("code1", () => "unknown-client", "picsou://callback"), expect: 401 }),
     get(ios({ scope: "read write", state: "both" }), { expect: 302, capture: { code2: fromLocation("code") } }),
     post("/oauth2/token", undefined, { as: "anon", raw: exchange("code2", () => "picsou-ios", "picsou://callback"), expect: 200 }),
     post("/oauth2/token", undefined, { as: "anon", headers: HOST, raw: form(() => ({ grant_type: "refresh_token", refresh_token: "anything", client_id: "picsou-ios" })), expect: 302, note: "a public client gets no refresh token, so a refresh never authenticates" }),
@@ -103,4 +104,26 @@ const mcpClient: Scenario = {
   ],
 };
 
-export const scenarios: Scenario[] = [discovery, iosApp, mcpClient];
+const mcpNoScope: Scenario = {
+  name: "oauth.mcp-no-scope",
+  description: "claude.ai's flow: an authorize request without scope offers the registered scopes on the consent page (#980)",
+  steps: [
+    ...bootstrap(),
+    post("/oauth2/register", { client_name: "Claude", redirect_uris: [MCP_REDIRECT], scope: "accounts:read transactions:read" }, {
+      as: "anon",
+      expect: 201,
+      keep: withoutIssuedAt,
+      capture: { client: (r) => r.json.client_id },
+    }),
+    get(`/oauth2/authorize?response_type=code&client_id={client}&redirect_uri=${encodeURIComponent(MCP_REDIRECT)}&state=n1&code_challenge=${CHALLENGE}&code_challenge_method=S256`, {
+      headers: HOST,
+      expect: 302,
+      capture: { consent: fromLocation("state") },
+    }),
+    get("/api/oauth2/consent-info?client_id={client}&scope=accounts%3Aread%20transactions%3Aread&state={consent}", { expect: 200 }),
+    post("/oauth2/authorize", undefined, { raw: form((v) => ({ client_id: v.str("client"), state: v.str("consent"), scope: "accounts:read" })), expect: 302, capture: { code: fromLocation("code") } }),
+    post("/oauth2/token", undefined, { as: "anon", raw: exchange("code", (v) => v.str("client"), MCP_REDIRECT), expect: 200 }),
+  ],
+};
+
+export const scenarios: Scenario[] = [discovery, iosApp, mcpClient, mcpNoScope];

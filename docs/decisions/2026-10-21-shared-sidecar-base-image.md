@@ -53,8 +53,9 @@ code. No sidecar installs a package.
   sidecar's tests.
 
 The Camoufox target inherits `python`, independently of `chromium`, so their
-Playwright versions cannot overwrite each other. It downloads Firefox, addons and
-the GeoIP database once during the base build. `XDG_CACHE_HOME=/opt/camoufox-cache`
+Playwright versions cannot overwrite each other. It downloads Firefox and its
+addons once during the base build (no IP-geolocation database; AMEX and Revolut
+set `fr-FR` / `Europe/Paris` explicitly). `XDG_CACHE_HOME=/opt/camoufox-cache`
 puts the browser and addons outside /app and the service homes; both non-root
 users read the same assets without copying/chowning browser layers. The shared
 entrypoint takes the port, display and screen from each service's environment,

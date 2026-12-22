@@ -17,7 +17,7 @@ from typing import Any
 from typing import Literal
 
 from fastapi import HTTPException
-from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail
+from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, proxy_from_env, upstream_unavailable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from playwright.async_api import (
     Browser,
@@ -399,7 +399,7 @@ async def _new_browser(
 ) -> tuple[Browser, BrowserContext, TokenCollector]:
     await _acquire_browser_slot()
     try:
-        browser = await pw.chromium.launch(headless=True, args=LAUNCH_ARGS)
+        browser = await pw.chromium.launch(headless=True, args=LAUNCH_ARGS, proxy=proxy_from_env())
     except BaseException:
         await _release_browser_slot()
         raise
@@ -616,7 +616,7 @@ async def positions(req: PositionsRequest) -> list[PlanPayload]:
         if not response.ok:
             log.warning("Amundi positions request failed (status=%d)", response.status)
             if response.status == 429 or response.status >= 500:
-                raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+                raise upstream_unavailable(response.status, has_retry_after="retry-after" in response.headers)
             # A 404/400 means the endpoint moved or the query contract changed --
             # exactly how `positionsFonds` failed before it was corrected. Calling
             # that "incomplete plans" points the operator at the wrong cause.

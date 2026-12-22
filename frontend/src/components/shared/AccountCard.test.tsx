@@ -1,9 +1,20 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { fireEvent, render, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { AccountCard } from './AccountCard'
 import { StubImage } from '@/test/stubImage'
 import type { Account, RealEstateMetadata } from '@/types/api'
+
+// A fixed day: these tests must not change result with the calendar.
+const NOW = new Date('2026-06-15T10:00:00')
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -305,28 +316,28 @@ describe('AccountCard', () => {
 
   describe('stale sync badge', () => {
     it('flags a non-manual account not synced for more than 48h', async () => {
-      const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
+      const threeDaysAgo = new Date(NOW.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString()
       const account = { ...baseAccount, lastSyncedAt: threeDaysAgo }
       const { findByText } = render(<AccountCard account={account} />)
 
-      expect(await findByText('accounts.syncStale')).toBeInTheDocument()
+      expect(await findByText('accounts.syncedSince')).toBeInTheDocument()
     })
 
     it('shows the normal last-sync line for a recently synced account', async () => {
-      const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+      const oneHourAgo = new Date(NOW.getTime() - 60 * 60 * 1000).toISOString()
       const account = { ...baseAccount, lastSyncedAt: oneHourAgo }
       const { queryByText, findByText } = render(<AccountCard account={account} />)
 
       expect(await findByText(/accounts\.lastSync/)).toBeInTheDocument()
-      expect(queryByText('accounts.syncStale')).not.toBeInTheDocument()
+      expect(queryByText('accounts.syncedSince')).not.toBeInTheDocument()
     })
 
     it('never flags a manual account', () => {
-      const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
+      const threeDaysAgo = new Date(NOW.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString()
       const account = { ...baseAccount, isManual: true, lastSyncedAt: threeDaysAgo }
       const { queryByText } = render(<AccountCard account={account} />)
 
-      expect(queryByText('accounts.syncStale')).not.toBeInTheDocument()
+      expect(queryByText('accounts.syncedSince')).not.toBeInTheDocument()
     })
   })
 
@@ -338,26 +349,26 @@ describe('AccountCard', () => {
   describe('freshness colours', () => {
     const HOUR = 60 * 60 * 1000
     const DAY = 24 * HOUR
-    const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString()
-    const dayAgo = (days: number) => new Date(Date.now() - days * DAY).toISOString().slice(0, 10)
+    const isoAgo = (ms: number) => new Date(NOW.getTime() - ms).toISOString()
+    const dayAgo = (days: number) => new Date(NOW.getTime() - days * DAY).toISOString().slice(0, 10)
 
     it.each([
-      ['green under a day', 2 * HOUR, 'text-emerald-600'],
-      ['yellow in the second day', 30 * HOUR, 'text-yellow-600'],
-      ['orange past two days', 3 * DAY, 'text-orange-600'],
-      ['red past a week', 10 * DAY, 'text-red-600'],
+      ['emerald under a day', 2 * HOUR, 'text-emerald-700'],
+      ['muted in the second day', 30 * HOUR, 'text-muted-foreground'],
+      ['foreground past two days', 3 * DAY, 'text-foreground'],
+      ['destructive past a week', 10 * DAY, 'text-destructive'],
     ])('grades a sync date %s', async (_label, age, expectedClass) => {
       const account = { ...baseAccount, lastSyncedAt: isoAgo(age) }
       const { findByText } = render(<AccountCard account={account} />)
 
-      const line = await findByText(/accounts\.(lastSync|syncStale)/)
+      const line = await findByText(/accounts\.(lastSync|syncedSince)/)
       expect(line.className).toContain(expectedClass)
     })
 
     it.each([
-      ['green in the first month', 10, 'text-emerald-600'],
-      ['yellow past 35 days', 45, 'text-yellow-600'],
-      ['red past 90 days', 100, 'text-red-600'],
+      ['emerald in the first month', 10, 'text-emerald-700'],
+      ['muted past 35 days', 45, 'text-muted-foreground'],
+      ['destructive past 90 days', 100, 'text-destructive'],
     ])('grades a valuation date %s on the monthly scale', async (_label, days, expectedClass) => {
       const account = realEstateAccount({}, { lastValuedAt: dayAgo(days) })
       const { findByText } = render(<AccountCard account={account} />)
@@ -372,7 +383,7 @@ describe('AccountCard', () => {
       const { queryByText, findByText } = render(<AccountCard account={account} />)
 
       expect(await findByText(/accounts\.lastValuation/)).toBeInTheDocument()
-      expect(queryByText('accounts.syncStale')).not.toBeInTheDocument()
+      expect(queryByText('accounts.syncedSince')).not.toBeInTheDocument()
     })
 
     /** Colour is informative for a manual balance; "reconnect the provider" is not. */
@@ -381,8 +392,8 @@ describe('AccountCard', () => {
       const { queryByText, findByText } = render(<AccountCard account={account} />)
 
       const line = await findByText(/accounts\.lastSync/)
-      expect(line.className).toContain('text-red-600')
-      expect(queryByText('accounts.syncStale')).not.toBeInTheDocument()
+      expect(line.className).toContain('text-destructive')
+      expect(queryByText('accounts.syncedSince')).not.toBeInTheDocument()
     })
 
     it('marks a closed peer loan as closed', () => {
@@ -416,6 +427,33 @@ describe('AccountCard', () => {
       fireEvent.click(getByRole('button', { name: 'Move up' }))
       expect(onActionClick).toHaveBeenCalledTimes(1)
       expect(onCardClick).not.toHaveBeenCalled()
+    })
+
+    it('renders a keyboard-focusable link when `to` is given and keeps footer actions separate', () => {
+      const onActionClick = vi.fn()
+      const { getByRole } = render(
+        <MemoryRouter>
+          <AccountCard
+            account={baseAccount}
+            to="/accounts/1"
+            footer={<button type="button" onClick={onActionClick}>Move up</button>}
+          />
+        </MemoryRouter>,
+      )
+
+      expect(getByRole('link', { name: baseAccount.name })).toHaveAttribute('href', '/accounts/1')
+      fireEvent.click(getByRole('button', { name: 'Move up' }))
+      expect(onActionClick).toHaveBeenCalledTimes(1)
+    })
+
+    it('activates an onClick-only card with Enter and Space', () => {
+      const onCardClick = vi.fn()
+      const { getByRole } = render(<AccountCard account={baseAccount} onClick={onCardClick} />)
+      const card = getByRole('button')
+      expect(card).toHaveAttribute('tabindex', '0')
+      fireEvent.keyDown(card, { key: 'Enter' })
+      fireEvent.keyDown(card, { key: ' ' })
+      expect(onCardClick).toHaveBeenCalledTimes(2)
     })
   })
 })

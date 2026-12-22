@@ -57,6 +57,11 @@ const { consumeSsoRevalidate, markSsoRevalidate, rememberSsoPreference, ssoRemem
 const SSO_ENABLED = { data: { enabled: true, providerName: 'SSO' }, isSuccess: true, isError: false }
 const SSO_DISABLED = { data: { enabled: false, providerName: 'SSO' }, isSuccess: true, isError: false }
 
+// The notice is a status region; the Sign in button holds another, empty one for its busy state.
+function noticeTitled(title: string) {
+  return screen.getByText(title).closest('[role="status"]')
+}
+
 function renderLogin(entry = '/login', opts: { strict?: boolean } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const ui = () => {
@@ -98,6 +103,8 @@ describe('LoginPage SSO', () => {
     useSsoInfo.mockReturnValue(SSO_ENABLED)
 
     renderLogin()
+
+    expect(screen.getByRole('heading', { level: 1, name: en.auth.login })).toBeInTheDocument()
 
     expect(screen.getByRole('button', { name: 'Sign in with SSO' })).toBeInTheDocument()
     expect(screen.getByText('or')).toBeInTheDocument()
@@ -268,7 +275,7 @@ describe('LoginPage SSO', () => {
 
       renderLogin('/login?redirect=%2Foauth2%2Fauthorize%3Fclient_id%3Dmcp-client')
 
-      const notice = screen.getByRole('status')
+      const notice = noticeTitled(en.desktop.oauthLogin.title)
       expect(notice).toHaveTextContent(en.desktop.oauthLogin.title)
       expect(notice).toHaveTextContent(en.desktop.oauthLogin.description)
       expect(useSetupStatus).toHaveBeenCalledWith(true)
@@ -379,7 +386,7 @@ describe('LoginPage SSO', () => {
 
         renderLogin('/login')
 
-        const notice = screen.getByRole('status')
+        const notice = noticeTitled(en.desktop.autologinFailed.title)
         expect(notice).toHaveTextContent(en.desktop.autologinFailed.title)
         expect(notice).toHaveTextContent(en.desktop.autologinFailed.description)
         expect(screen.queryByText(en.desktop.oauthLogin.title)).not.toBeInTheDocument()
@@ -404,10 +411,57 @@ describe('LoginPage SSO', () => {
 
         renderLogin('/login')
 
-        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        expect(screen.queryByText(en.desktop.autologinFailed.title)).not.toBeInTheDocument()
+        expect(screen.queryByText(en.desktop.oauthLogin.title)).not.toBeInTheDocument()
       } finally {
         delete (window as Window & { isTauri?: boolean }).isTauri
       }
     })
+  })
+})
+
+describe('LoginPage form', () => {
+  beforeEach(() => {
+    useSsoInfo.mockReset()
+    useSsoInfo.mockReturnValue(SSO_DISABLED)
+    useSetupStatus.mockReset()
+    useSetupStatus.mockReturnValue({ data: { state: 'COMPLETE', needsSetup: false, integrations: {} } })
+    loginMutation.mutateAsync.mockReset()
+    loginMutation.isPending = false
+    useAppStore.setState({ demoMode: false, desktopMode: false, desktopLockEnabled: false })
+  })
+
+  it('says under each empty field what is missing, and sends nothing', () => {
+    renderLogin()
+
+    expect(screen.queryByText(en.auth.usernameMissing)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: en.auth.loginButton }))
+
+    expect(screen.getByLabelText(en.auth.username)).toHaveAccessibleDescription(en.auth.usernameMissing)
+    expect(screen.getByLabelText(en.auth.password)).toHaveAccessibleDescription(en.auth.passwordMissing)
+    expect(loginMutation.mutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('says the pair is wrong in one message after a refused sign-in', async () => {
+    loginMutation.mutateAsync.mockRejectedValue({ response: { status: 401, data: {} } })
+    renderLogin()
+
+    fireEvent.change(screen.getByLabelText(en.auth.username), { target: { value: 'jane' } })
+    fireEvent.change(screen.getByLabelText(en.auth.password), { target: { value: 'test-pass' } })
+    fireEvent.click(screen.getByRole('button', { name: en.auth.loginButton }))
+
+    // Astryx keeps an empty live region with the alert role of its own: look for the message.
+    expect((await screen.findByText(en.auth.error)).closest('[role="alert"]')).not.toBeNull()
+    expect(loginMutation.mutateAsync).toHaveBeenCalledWith({ username: 'jane', password: 'test-pass', rememberMe: false })
+  })
+
+  it('shows the password in clear on request', () => {
+    renderLogin()
+
+    const password = screen.getByLabelText(en.auth.password)
+    expect(password).toHaveAttribute('type', 'password')
+    fireEvent.click(screen.getByRole('button', { name: en.auth.showPassword }))
+    expect(password).toHaveAttribute('type', 'text')
+    expect(screen.getByRole('button', { name: en.auth.hidePassword })).toBeInTheDocument()
   })
 })

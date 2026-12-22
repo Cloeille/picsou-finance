@@ -21,7 +21,6 @@ use totp_rs::{Builder, Secret};
 use crate::AppState;
 use crate::auth::{AppUser, Auth, password};
 use crate::error::{AppError, AppResult};
-use crate::http::client_ip::ClientIp;
 use crate::http::json::{Errors, Json, Validate};
 use crate::http::rate_limit::policies;
 
@@ -33,6 +32,10 @@ static SIX_DIGITS: LazyLock<Regex> =
 
 fn mfa_error(message: &str) -> AppError {
     AppError::BadRequest(message.to_owned())
+}
+
+fn rate_limited(message: &str) -> AppError {
+    AppError::status(StatusCode::TOO_MANY_REQUESTS, message)
 }
 
 async fn require_desktop_lock_for_mfa(state: &AppState) -> AppResult<()> {
@@ -134,11 +137,12 @@ pub async fn verify_totp(state: &AppState, user: &AppUser, code: &str) -> AppRes
     };
     // Two requests carrying the same code both read the old step: only one may take it.
     let taken = crate::db::query(
-        "UPDATE user_mfa SET last_used_step = $1, updated_at = now() \
+        "UPDATE user_mfa SET last_used_step = $1, updated_at = $3 \
          WHERE id = $2 AND (last_used_step IS NULL OR last_used_step < $1)",
     )
     .bind(step)
     .bind(mfa.id)
+    .bind(state.clock.now())
     .execute(&state.db)
     .await?
     .rows_affected();
@@ -294,14 +298,15 @@ struct EnrollInitResponse {
 pub async fn enroll_init(
     State(state): State<AppState>,
     auth: Auth,
-    ip: ClientIp,
     Json(req): Json<PasswordRequest>,
 ) -> AppResult<Response> {
     if !state
         .limits
-        .try_consume(&policies::MFA_ENROLL, &ip.as_java_string())
+        .try_consume(&policies::MFA_ENROLL, &auth.user.id.to_string())
     {
-        return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
+        return Err(rate_limited(
+            "Too many MFA enrollment attempts. Try again later.",
+        ));
     }
     require_desktop_lock_for_mfa(&state).await?;
     require_reauth(&auth.user, &req.current_password.unwrap_or_default()).await?;
@@ -314,12 +319,14 @@ pub async fn enroll_init(
     let secret = Secret::from(raw).to_base32();
     let encrypted = state.crypto.encrypt(&secret)?;
     crate::db::query(
-        "INSERT INTO user_mfa (user_id, enabled, totp_secret_enc, last_used_step, enrolled_at) VALUES ($1, false, $2, NULL, NULL) \
+        "INSERT INTO user_mfa (user_id, enabled, totp_secret_enc, last_used_step, enrolled_at, created_at, updated_at) \
+         VALUES ($1, false, $2, NULL, NULL, $3, $3) \
          ON CONFLICT (user_id) DO UPDATE SET enabled = false, totp_secret_enc = EXCLUDED.totp_secret_enc, \
-         last_used_step = NULL, enrolled_at = NULL, updated_at = now()",
+         last_used_step = NULL, enrolled_at = NULL, updated_at = EXCLUDED.updated_at",
     )
     .bind(auth.user.id)
     .bind(encrypted)
+    .bind(state.clock.now())
     .execute(&state.db)
     .await?;
     let qr = qr_data_uri(&otpauth_uri(
@@ -358,6 +365,14 @@ pub async fn enroll_verify(
     auth: Auth,
     Json(req): Json<CodeRequest>,
 ) -> AppResult<Response> {
+    if !state
+        .limits
+        .try_consume(&policies::MFA_ENROLL_VERIFY, &auth.user.id.to_string())
+    {
+        return Err(rate_limited(
+            "Too many verification attempts. Try again in 15 minutes.",
+        ));
+    }
     require_desktop_lock_for_mfa(&state).await?;
     let mfa = find(&state.db, auth.user.id)
         .await?
@@ -372,7 +387,7 @@ pub async fn enroll_verify(
     let now = state.clock.now();
     let mut tx = state.db.begin().await?;
     let updated = crate::db::query(
-        "UPDATE user_mfa SET enabled = true, enrolled_at = $1, last_used_step = $2, updated_at = now() \
+        "UPDATE user_mfa SET enabled = true, enrolled_at = $1, last_used_step = $2, updated_at = $1 \
          WHERE id = $3 AND enabled = false",
     )
     .bind(now)
@@ -423,6 +438,14 @@ pub async fn disable(
     auth: Auth,
     Json(req): Json<DisableRequest>,
 ) -> AppResult<Response> {
+    if !state
+        .limits
+        .try_consume(&policies::MFA_MANAGE, &auth.user.id.to_string())
+    {
+        return Err(rate_limited(
+            "Too many MFA management attempts. Try again in 15 minutes.",
+        ));
+    }
     require_reauth(&auth.user, &req.current_password.unwrap_or_default()).await?;
     let recovery = req.is_recovery_code == Some(true);
     if !verify_totp_or_recovery(&state, &auth.user, &req.code.unwrap_or_default(), recovery).await?
@@ -474,6 +497,14 @@ pub async fn regenerate(
     auth: Auth,
     Json(req): Json<RegenerateRequest>,
 ) -> AppResult<Response> {
+    if !state
+        .limits
+        .try_consume(&policies::MFA_MANAGE, &auth.user.id.to_string())
+    {
+        return Err(rate_limited(
+            "Too many MFA management attempts. Try again in 15 minutes.",
+        ));
+    }
     require_reauth(&auth.user, &req.current_password.unwrap_or_default()).await?;
     // Only TOTP: a consumed recovery code must not spawn ten fresh ones.
     if !verify_totp(&state, &auth.user, &req.code.unwrap_or_default()).await? {
@@ -503,9 +534,17 @@ pub async fn regenerate(
     .into_response())
 }
 
+/// The TOTP code of a base32 secret at `step + delta` from the clock's time; tests use it.
+pub fn code_at_offset(state: &AppState, secret: &str, delta: i64) -> Option<String> {
+    code_at(
+        secret,
+        state.clock.now().timestamp() / PERIOD as i64 + delta,
+    )
+}
+
 /// The current TOTP code of a base32 secret at the clock's time; tests use it to answer challenges.
 pub fn current_code(state: &AppState, secret: &str) -> Option<String> {
-    code_at(secret, state.clock.now().timestamp() / PERIOD as i64)
+    code_at_offset(state, secret, 0)
 }
 
 #[cfg(test)]

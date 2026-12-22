@@ -1,6 +1,6 @@
 # Feature: Real estate valuation
 
-> Last updated: 2026-08-10
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -14,6 +14,12 @@ no subscription. See [the ADR](../decisions/2026-08-01-open-data-property-valuat
 why that constraint drove the whole design.
 
 ## How it works
+
+The summary loads holdings, property details, latest valuations and loans in groups
+for readable accounts. A left join keeps the latest valuation even if the property
+has no metadata. The summary applies visibility and ownership independently to each
+property and loan. The debt list retains its original order, including when several
+mortgages finance one property.
 
 ### Flow
 
@@ -59,16 +65,44 @@ Daily snapshot job (unchanged) picks up the new balance -> gain curve for free
 - `backend-rs/migrations/V66__real_estate_valuation_and_ownership.sql`
 
 **Frontend**
-- `lib/property-icons.ts` — `PROPERTY_KIND_ICONS`, one lucide glyph per `PropertyKind`,
+- `lib/property-icons.ts` — `PROPERTY_KIND_ICONS`, one Phosphor icon per `PropertyKind`,
   shared by the add-property picker and the account card
 - `components/property/PropertyDetailSection.tsx` — mounted from `AccountDetailPage` on
-  `type === 'REAL_ESTATE'`
-- `components/property/PropertyMetadataForm.tsx` — RHF + zod, five sections
-- `components/property/AddressAutocomplete.tsx` — debounced, proxied through the backend
-- `components/property/PropertyValuationCard.tsx` — estimate, band, method disclosure
-- `components/property/PropertyValuationChart.tsx` — value over time vs cost basis
-- `components/property/PropertyFinancingCard.tsx` — linked loans and equity
-- `components/property/RealEstateSummaryCard.tsx` — dashboard roll-up
+  `type === 'REAL_ESTATE'`; the "Caractéristiques" card, whose "Modifier" (or "Décrire le bien",
+  for a property never described) opens `EditPropertyDialog`
+- `components/property/property-draft.ts` — the description as the member types it: read from
+  the saved metadata (by `propertyKind`, keeping a kind the server could not read as typed),
+  checked field by field against the server's limits (lengths, whole numbers for the counts the
+  database keeps as `SMALLINT`, a purchase price), and turned back into a request that leaves
+  out what the kind does not have (land for a house only; floor and lift for a flat only).
+  Address and living area are required exactly when the estimate would run (`needsPlaceAndArea`:
+  a house or a flat, valued automatically)
+- `components/property/PropertyFields.tsx` — the Astryx fields both dialogs share: kind cards,
+  category, address with postcode and town, size, details, amenities, cost, valuation mode
+- `components/property/AddPropertyModal.tsx` — three steps (the property, address and area,
+  purchase price) in one dialog of fixed height; creates the account once, so a refused
+  description retried completes the same property, then asks for the first estimate
+- `components/property/EditPropertyDialog.tsx` — the whole description in one dialog, by section
+- `components/property/AddressAutocomplete.tsx` — an ARIA combobox over the national address
+  base, proxied through the backend; picking a suggestion fills the street alone, the postcode
+  and the town (`streetOf` strips them from the BAN label, which carries all three)
+- `components/property/PropertyValuationCard.tsx` — how the value is obtained (manual, "not
+  estimated yet" with an "Estimate" button, or the last estimate's date and confidence, one a
+  line),
+  "Re-estimate", then the new estimate in the same table, one fact a line (estimate, range, price
+  per m², sample, source year, scale); an estimate the server applied is announced in a notice,
+  not shown again under the page's figure
+- `components/property/PropertyFinancingCard.tsx` — the linked loans, each a link, its lender and
+  end month one a line; a balance only when there are several
+- `pages/accounts/account-facts.ts` (`propertyFacts`) — the property page's figures under its
+  estimated value, from its summary line: the gain, still owed, net value, rent, a co-owned share.
+  The page draws one curve, the account's balance history; the chart of monthly valuations
+  against the cost basis drew the same estimate a second time and is gone
+- `pages/accounts/summary-facts.ts` (`realEstateFacts`) — the roll-up, as figures under the
+  Accounts page's Real estate total: still owed and its share of the value, net value, the gain
+  over the purchase price, the monthly rent (see
+  [accounts-overview.md](./accounts-overview.md#summary-card)); it replaced the home page's
+  property card, then the Accounts page's, in the 2026-12 redesign
 
 ### What the account list sees
 
@@ -167,14 +201,13 @@ account card (see [accounts-overview.md](./accounts-overview.md#account-card-ana
 - **`lastValuedAt` is a valuation date, not a sync date.** Nothing writes `lastSyncedAt` on a
   property account — a property described but never valued has neither, and its card renders
   without a freshness line, like any other manual account.
-- **The account card grades it on a monthly scale, not the sync one.** `AccountCard` colours the
-  freshness line by age, and a valuation is judged against `VALUATION_FRESHNESS_BOUNDS_MS`
-  (green < 35 d, yellow < 60 d, orange < 90 d, red beyond) rather than the daily-cadence sync
-  bounds. `monthlyPropertyValuation` runs on the 1st of each month, against sources that refresh
-  twice a year at best, so a 40-day-old estimate is this feature working as designed — on the
-  sync scale it would be permanently red, and a warning that is always on is one nobody reads.
-  If the refresh cadence changes, move that scale with it. See
-  [accounts-overview.md](./accounts-overview.md).
+- **The accounts list judges it on a monthly scale, not the sync one.** A valuation is graded
+  against `VALUATION_FRESHNESS_BOUNDS_MS` (fresh < 35 d, recent < 60 d, stale < 90 d, old beyond)
+  rather than the daily-cadence sync bounds, and the property's row warns only once it is stale.
+  `monthlyPropertyValuation` runs on the 1st of each month, against sources that refresh twice a
+  year at best, so a 40-day-old estimate is this feature working as designed — on the sync scale
+  it would always warn, and a warning that is always on is one nobody reads. If the refresh
+  cadence changes, move that scale with it. See [accounts-overview.md](./accounts-overview.md).
 - **The q25/q75 band is not the raw commune spread.** `PropertyAdjustments.Result.applyTo`
   puts both bounds through the same multiplier and area-equivalent as the estimate, before
   re-indexing. It shipped re-indexing the bounds alone, which left a band that did not bracket
@@ -204,7 +237,19 @@ account card (see [accounts-overview.md](./accounts-overview.md#account-card-ana
   rolls back only that property's transaction while the others commit
 - `RealEstateSummaryServiceTest` — gross/net, multiple loans, divergent property/loan shares
 - `RealEstateValuationMigrationTest` — Testcontainers; existing properties survive V66
-- `PropertyValuationCard.test.tsx` — status rendering, manual mode, method disclosure
+- `PropertyValuationCard.test.tsx` — the last estimate's date and confidence without the value,
+  an applied estimate announced rather than repeated, one not applied shown to compare, status
+  rendering, manual mode, method disclosure, a property never estimated
+- `AddPropertyModal.test.tsx` — each step's refusals, a plot of land going on without address or
+  area, decimal room counts refused, the street kept apart from the town, a refused description
+  retried on the same account
+- `PropertyDetailSection.test.tsx` — the dialog opening on the saved description, the fields of
+  another kind left out of the request, an unread kind sent back, the address asked only while
+  the estimate would run, a refused save kept in the dialog, the "Décrire le bien" path
+- `demo/add-account.test.ts` — the demo stores a property's description and answers 404 for an
+  account it does not hold
+- `account-facts.test.ts` (`propertyFacts`) — the facts without the value, a co-owned share and its
+  note, no gain without a purchase price
 
 ## Links
 

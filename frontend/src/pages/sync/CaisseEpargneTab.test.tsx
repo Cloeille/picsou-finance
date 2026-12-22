@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
+import { SHOWN } from '@/test/visible-text'
 
 const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -206,8 +207,9 @@ describe('CaisseEpargneTab', () => {
         expect(img).toHaveAttribute('src', PAD[index])
         expect(button.children).toHaveLength(1)
       })
-      expect(screen.getByTestId('caisse-epargne-keypad-grid').style.gridTemplateColumns).toBe(
-        'repeat(5, minmax(0, 1fr))',
+      // jsdom 31 serializes the unitless 0 as 0px; both are the same 5-column track list.
+      expect(screen.getByTestId('caisse-epargne-keypad-grid').style.gridTemplateColumns).toMatch(
+        /^repeat\(5, minmax\(0(px)?, 1fr\)\)$/,
       )
     })
 
@@ -233,29 +235,33 @@ describe('CaisseEpargneTab', () => {
     it('Clear empties the entry', async () => {
       await openKeypad()
       pressKeys(1, 2, 3, 4, 5, 6)
-      expect(validateButton()).toBeEnabled()
+      expect(validateButton()).not.toHaveAttribute('aria-disabled', 'true')
 
       fireEvent.click(screen.getByText('sync.caisseEpargne.keypad.clear'))
 
       expect(dots().querySelectorAll('[data-dot]')).toHaveLength(0)
-      expect(validateButton()).toBeDisabled()
+      fireEvent.click(validateButton())
+      expect(screen.getAllByText('sync.keypad.incomplete').length).toBeGreaterThan(0)
     })
 
-    it('enables Validate only for 6 to 12 clicks', async () => {
+    // Validate is never greyed out: under six clicks, a press says digits are missing.
+    it('validates only 6 to 12 clicks, and says digits are missing before', async () => {
       await openKeypad()
-      expect(validateButton()).toBeDisabled()
+      const calls = apiPost.mock.calls.length
+      const incomplete = () => screen.queryByText('sync.keypad.incomplete', SHOWN)
 
       pressKeys(0, 1, 2, 3, 4)
-      expect(validateButton()).toBeDisabled()
+      fireEvent.click(validateButton())
+      expect(incomplete()).toBeInTheDocument()
+      expect(apiPost).toHaveBeenCalledTimes(calls)
       pressKeys(5)
-      expect(validateButton()).toBeEnabled()
+      expect(incomplete()).not.toBeInTheDocument()
       pressKeys(6, 7, 8, 9, 0, 1)
       expect(dots().querySelectorAll('[data-dot]')).toHaveLength(12)
-      expect(validateButton()).toBeEnabled()
 
       pressKeys(2)
       expect(dots().querySelectorAll('[data-dot]')).toHaveLength(12)
-      expect(validateButton()).toBeEnabled()
+      expect(incomplete()).not.toBeInTheDocument()
     })
 
     it('counts down from expiresInSeconds', async () => {

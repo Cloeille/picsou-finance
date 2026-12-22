@@ -24,6 +24,7 @@ export const BANK_CONNECTOR_IDS = [
   'fortuneo',
   'lbp',
   'natixis',
+  'premiere-brique',
   'revolut',
   'sofidy',
   'trade-republic',
@@ -34,7 +35,7 @@ export type BankConnectorId = (typeof BANK_CONNECTOR_IDS)[number]
 const BANK_CONNECTOR_ID_SET: ReadonlySet<string> = new Set(BANK_CONNECTOR_IDS)
 
 /** Maps frontend `sidecarProviders` keys to canonical connector report slugs. */
-export const SIDECAR_PROVIDER_TO_CONNECTOR_ID: Record<SidecarProviderId, BankConnectorId> = {
+export const SIDECAR_PROVIDER_TO_CONNECTOR_ID = {
   amex: 'amex',
   amundi: 'amundi',
   banquePopulaire: 'banque-populaire',
@@ -48,8 +49,9 @@ export const SIDECAR_PROVIDER_TO_CONNECTOR_ID: Record<SidecarProviderId, BankCon
   fortuneo: 'fortuneo',
   lbp: 'lbp',
   natixis: 'natixis',
+  premiereBrique: 'premiere-brique',
   sofidy: 'sofidy',
-}
+} as const satisfies Record<SidecarProviderId, BankConnectorId>
 
 /**
  * Strict allowlist of typed connector error codes (`SidecarErrorCode` plus the
@@ -98,7 +100,15 @@ export type ConnectorRuntime = 'desktop' | 'web'
 /**
  * Strict allowlist of connector workflow steps allowed in a broken-connector
  * GitHub issue report so maintainers know which phase failed without leaking
- * any user or bank data.
+ * any user or bank data. A step names the call that failed, not the parser stage:
+ * - `initiate`: opening the login (credentials sent, consent or keypad requested)
+ * - `keypad`: sending the code typed on the bank's keypad
+ * - `webview`: the bank's own sign-in page, in the Picsou Desktop window or the remote view
+ * - `complete`: ending the login (second factor, bank callback, account selection)
+ * - `sync`: importing the accounts once connected
+ * - `status`: reading the connection's state
+ * - `disconnect`: removing the connection
+ * Leave it out when the failing call is not known: a wrong step is worse than none.
  */
 export const CONNECTOR_REPORT_STEPS = [
   'initiate',
@@ -142,7 +152,8 @@ export const REPORTABLE_CONNECTOR_ERROR_CODES: ReadonlySet<string> = new Set([
 const REPORT_CONTEXT_PROMPT = [
   '## Additional context (optional)',
   '- What happened or which account type / regional bank you were connecting:',
-  '- Technical error line from Picsou logs, if available (never paste personal data, balances, IBANs, or credentials):',
+  '',
+  'This issue is public: leave out names, balances, account numbers, credentials, links and log files.',
 ].join('\n')
 
 const SAFE_VERSION_RE = /^v?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[0-9A-Za-z.-]{1,20})?(?:\+[0-9A-Za-z.-]{1,20})?$/

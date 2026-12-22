@@ -41,4 +41,23 @@ describe('display prefs demo integration', () => {
     const cleared = await adapter({ method: 'GET', url: '/accounts', headers: new AxiosHeaders() })
     expect((cleared.data as Account[]).every(a => a.listPosition == null)).toBe(true)
   })
+
+  it('persists a dashboard pin through the refetch and keeps the collapse flag', async () => {
+    const adapter = createDemoAdapter()
+    await put(adapter, '/accounts/1/display', { collapsed: true })
+    const pinned = await put(adapter, '/accounts/1/pinned', { pinned: true })
+    expect((pinned.data as Account).dashboardPinned).toBe(true)
+
+    const list = await adapter({ method: 'GET', url: '/accounts', headers: new AxiosHeaders() })
+    const first = (list.data as Account[]).find(a => a.id === 1)
+    expect(first?.dashboardPinned).toBe(true)
+    expect(first?.listCollapsed).toBe(true)
+    const detail = await adapter({ method: 'GET', url: '/accounts/1', headers: new AxiosHeaders() })
+    expect((detail.data as Account).dashboardPinned).toBe(true)
+
+    await put(adapter, '/accounts/1/pinned', { pinned: false })
+    await put(adapter, '/accounts/1/display', { collapsed: false })
+    const reverted = await adapter({ method: 'GET', url: '/accounts', headers: new AxiosHeaders() })
+    expect((reverted.data as Account[]).find(a => a.id === 1)?.dashboardPinned).toBe(false)
+  })
 })

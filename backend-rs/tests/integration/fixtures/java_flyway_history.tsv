@@ -153,3 +153,19 @@
 153	157	account tracked isin	SQL	V157__account_tracked_isin.sql	17838153	t
 154	158	requisition error code	SQL	V158__requisition_error_code.sql	611202424	t
 155	159	bourso skipped accounts	SQL	V159__bourso_skipped_accounts.sql	-297530346	t
+156	160	account dashboard pinned	SQL	V160__account_dashboard_pinned.sql	-820462699	t
+157	161	revolut session member cascade	SQL	V161__revolut_session_member_cascade.sql	-1948627928	t
+158	162	schema index cleanup	SQL	V162__schema_index_cleanup.sql	-1762165045	t
+159	163	account type crowdfunding	SQL	V163__account_type_crowdfunding.sql	-1065955138	t
+160	164	widen downstream ticker columns	SQL	V164__widen_downstream_ticker_columns.sql	-2055642213	t
+161	165	ibkr trade history	SQL	V165__ibkr_trade_history.sql	-198952618	t
+162	166	yomoni connection	SQL	V166__yomoni_connection.sql	1440888989	t
+163	167	price alias	SQL	V167__price_alias.sql	1897999820	t
+164	168	trade republic trades as transfer	SQL	V168__trade_republic_trades_as_transfer.sql	-375425909	t
+165	169	ibkr cash history	SQL	V169__ibkr_cash_history.sql	775244890	t
+166	170	premiere brique sidecar session	SQL	V170__premiere_brique_sidecar_session.sql	1709428253	t
+167	171	last successful sidecar sync	SQL	V171__last_successful_sidecar_sync.sql	-1118444734	t
+168	172	bricks sidecar session	SQL	V172__bricks_sidecar_session.sql	535955577	t
+169	173	crowdfunding loan	SQL	V173__crowdfunding_loan.sql	1431038735	t
+170	174	amex stored credentials	SQL	V174__amex_stored_credentials.sql	1649572439	t
+171	175	ibkr cash history backfill	SQL	V175__ibkr_cash_history_backfill.sql	-1833772744	t

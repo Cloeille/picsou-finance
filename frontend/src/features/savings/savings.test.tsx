@@ -2,7 +2,10 @@ import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { SavingsConfigSection } from './SavingsConfigSection'
+import { toast } from 'sonner'
 import type { SavingsConfig, SavingsInterestProjection } from '@/types/api'
+
+vi.mock('sonner', () => ({ toast: vi.fn() }))
 
 // ─── Hook mocks ──────────────────────────────────────────────────────────────
 
@@ -26,6 +29,7 @@ vi.mock('react-i18next', () => ({
       if (opts && typeof opts.count === 'number') return `${key}:${opts.count}`
       return key
     },
+    i18n: { language: 'fr', resolvedLanguage: 'fr' },
   }),
 }))
 
@@ -135,6 +139,86 @@ describe('SavingsConfigSection — COMMERCIAL product (Gross/Net toggle)', () =>
     // Tax field should disappear
     expect(screen.queryByText('savings.taxRate')).not.toBeInTheDocument()
   })
+
+  it('preserves 0% tax rate, parses French decimal commas, and surfaces mutation errors', () => {
+    const mutate = vi.fn()
+    mockUseSetSavingsConfig.mockReturnValue({ mutate, isPending: false, error: new Error('Save failed') })
+    const commercialConfig: SavingsConfig = {
+      product: 'COMMERCIAL',
+      annualRate: 2.0,
+      rateBasis: 'GROSS',
+      taxRatePct: 30,
+      ceiling: null,
+    }
+    render(<SavingsConfigSection accountId={5} initialConfig={commercialConfig} />)
+
+    fireEvent.change(screen.getByLabelText('savings.annualRate'), { target: { value: '2,5' } })
+    fireEvent.change(screen.getByLabelText(/savings\.taxRate/), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: 'savings.saveConfig' }))
+
+    expect(mutate).toHaveBeenCalledWith({
+      accountId: 5,
+      data: {
+        product: 'COMMERCIAL',
+        annualRate: 2.5,
+        rateBasis: 'GROSS',
+        taxRatePct: 0,
+        ceiling: null,
+      },
+    }, expect.anything())
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+})
+
+// ─── Errors under their field, and removal with Undo ─────────────────────────
+
+describe('SavingsConfigSection — saving and removing', () => {
+  const regulated: SavingsConfig = {
+    product: 'LIVRET_A',
+    annualRate: 2.4,
+    rateBasis: 'NET',
+    taxRatePct: null,
+    ceiling: 22950,
+  }
+
+  it('shows the saved rate as a French member types it', () => {
+    render(<SavingsConfigSection accountId={7} initialConfig={regulated} />)
+    expect(screen.getByLabelText('savings.annualRate')).toHaveValue('2,4')
+  })
+
+  it('says under the rate what is wrong after the first press, and saves nothing', () => {
+    const mutate = vi.fn()
+    mockUseSetSavingsConfig.mockReturnValue({ mutate, isPending: false })
+    render(<SavingsConfigSection accountId={7} initialConfig={regulated} />)
+
+    fireEvent.change(screen.getByLabelText('savings.annualRate'), { target: { value: '25' } })
+    // Nothing is said before the member asks to save.
+    expect(screen.queryByText('savings.errors.rate')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'savings.saveConfig' }))
+
+    expect(screen.getByText('savings.errors.rate')).toBeInTheDocument()
+    expect(mutate).not.toHaveBeenCalled()
+    // The button stays pressable: the message says why nothing happened.
+    expect(screen.getByRole('button', { name: 'savings.saveConfig' })).not.toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('removes the rate at once and puts the same one back from the notice', () => {
+    const save = vi.fn()
+    const remove = vi.fn((_id: number, options?: { onSuccess?: () => void }) => options?.onSuccess?.())
+    mockUseSetSavingsConfig.mockReturnValue({ mutate: save, isPending: false })
+    mockUseDeleteSavingsConfig.mockReturnValue({ mutate: remove, isPending: false })
+    render(<SavingsConfigSection accountId={7} initialConfig={regulated} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'savings.deleteConfig' }))
+    expect(remove).toHaveBeenCalledWith(7, expect.anything())
+
+    const [message, options] = vi.mocked(toast).mock.calls.at(-1)!
+    expect(message).toBe('savings.removed')
+    const action = (options as { action: { label: string; onClick: () => void } }).action
+    expect(action.label).toBe('common.undo')
+    action.onClick()
+    expect(save).toHaveBeenCalledWith({ accountId: 7, data: regulated })
+  })
 })
 
 // ─── Test 2: Projection card rendering ───────────────────────────────────────
@@ -163,13 +247,11 @@ describe('SavingsConfigSection — projection card', () => {
     expect(screen.getByText(/savings\.projectionTitle/)).toBeInTheDocument()
     // Both interest values render via stubbed CurrencyDisplay
     expect(screen.getAllByTestId('currency')).toHaveLength(2)
-    expect(screen.queryByText('savings.projectionDisclaimer')).not.toBeInTheDocument()
   })
 
   it('does NOT render projection card when initialConfig is null', () => {
     render(<SavingsConfigSection accountId={7} initialConfig={null} />)
     expect(screen.queryByText(/savings\.projectionTitle/)).not.toBeInTheDocument()
-    expect(screen.queryByText('savings.projectionDisclaimer')).not.toBeInTheDocument()
   })
 
   it('does NOT render projection card when initialConfig is undefined', () => {
@@ -177,7 +259,7 @@ describe('SavingsConfigSection — projection card', () => {
     expect(screen.queryByText(/savings\.projectionTitle/)).not.toBeInTheDocument()
   })
 
-  it('renders a spinner while interest data is loading', () => {
+  it('holds the place of the figures while interest data is loading', () => {
     const config: SavingsConfig = {
       product: 'LIVRET_A',
       annualRate: 2.4,
@@ -187,8 +269,8 @@ describe('SavingsConfigSection — projection card', () => {
     }
     mockInterest(undefined, true)
     const { container } = render(<SavingsConfigSection accountId={7} initialConfig={config} />)
-    // Projection card is visible (hasSavedConfig=true), spinner shows while loading
-    expect(container.querySelector('.animate-spin')).toBeInTheDocument()
+    // Projection card is visible (hasSavedConfig=true), a placeholder holds its place while loading
+    expect(container.querySelector('[aria-busy="true"]')).toBeInTheDocument()
     expect(screen.queryByTestId('currency')).not.toBeInTheDocument()
   })
 })

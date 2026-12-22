@@ -5,6 +5,8 @@ import { AppLayout } from '@/components/layout/AppLayout'
 import { ErrorLayout } from '@/components/layout/ErrorLayout'
 import { RouteSpinner } from '@/components/shared/RouteFallback'
 import '@/pages/setup/setup.css'
+import { BUDGET_SETTINGS_PATH, TO_REVIEW_PATH } from '@/pages/budget/budget-nav'
+import { KeepHashRedirect } from './KeepHashRedirect'
 import {
   LoginPage,
   MfaChallengePage,
@@ -15,21 +17,19 @@ import {
   AccountDetailPage,
   AnalysisPage,
   GoalsPage,
-  GoalCalendarPage,
+  GoalDetailPage,
   BudgetLayout,
   BudgetOverviewPage,
-  SpendingPage,
   CategoryDetailPage,
   SubscriptionsPage,
   EnvelopesPage,
-  ReviewPage,
-  BudgetSettingsPage,
   BudgetTransactionsPage,
   SyncPage,
   SettingsPage,
   ActivationPage,
   FamilyDashboardPage,
   FamilySettingsPage,
+  ContributorsPage,
   AdminPage,
   SetupLayout,
   SetupStepIntro,
@@ -58,11 +58,13 @@ export const router = createBrowserRouter([
   {
     path: '/login',
     element: (
-      <PublicOnly>
-        <SuspensePage>
-          <LoginPage />
-        </SuspensePage>
-      </PublicOnly>
+      <RequireSetup>
+        <PublicOnly>
+          <SuspensePage>
+            <LoginPage />
+          </SuspensePage>
+        </PublicOnly>
+      </RequireSetup>
     ),
   },
   {
@@ -72,11 +74,13 @@ export const router = createBrowserRouter([
     // 401 and just flash a skeleton over the challenge form).
     path: '/login/mfa',
     element: (
-      <PublicOnly probe={false}>
-        <SuspensePage>
-          <MfaChallengePage />
-        </SuspensePage>
-      </PublicOnly>
+      <RequireSetup>
+        <PublicOnly probe={false}>
+          <SuspensePage>
+            <MfaChallengePage />
+          </SuspensePage>
+        </PublicOnly>
+      </RequireSetup>
     ),
   },
   {
@@ -157,19 +161,23 @@ export const router = createBrowserRouter([
       { path: 'accounts/:id', element: <SuspensePage><AccountDetailPage /></SuspensePage> },
       { path: 'analysis', element: <SuspensePage><AnalysisPage /></SuspensePage> },
       { path: 'goals', element: <SuspensePage><GoalsPage /></SuspensePage> },
-      { path: 'goals/:id/calendar', element: <SuspensePage><GoalCalendarPage /></SuspensePage> },
+      { path: 'goals/:id', element: <SuspensePage><GoalDetailPage /></SuspensePage> },
+      { path: 'goals/:id/calendar', element: <SuspensePage><GoalDetailPage initialSection="months" /></SuspensePage> },
       {
         path: 'budget',
         element: <SuspensePage><BudgetLayout /></SuspensePage>,
         children: [
           { index: true, element: <SuspensePage><BudgetOverviewPage /></SuspensePage> },
-          { path: 'spending', element: <SuspensePage><SpendingPage /></SuspensePage> },
           { path: 'spending/:categoryId', element: <SuspensePage><CategoryDetailPage /></SuspensePage> },
           { path: 'transactions', element: <SuspensePage><BudgetTransactionsPage /></SuspensePage> },
           { path: 'subscriptions', element: <SuspensePage><SubscriptionsPage /></SuspensePage> },
           { path: 'envelopes', element: <SuspensePage><EnvelopesPage /></SuspensePage> },
-          { path: 'review', element: <SuspensePage><ReviewPage /></SuspensePage> },
-          { path: 'settings', element: <SuspensePage><BudgetSettingsPage /></SuspensePage> },
+          // Addresses of the former seven tabs, kept for bookmarks and the links in old release
+          // notes: the cash flow joined the month's page, the queue to classify is a filter of
+          // the operations, and the budget's settings moved to Settings.
+          { path: 'spending', element: <KeepHashRedirect to="/budget" /> },
+          { path: 'review', element: <KeepHashRedirect to={TO_REVIEW_PATH} /> },
+          { path: 'settings', element: <KeepHashRedirect to={BUDGET_SETTINGS_PATH} /> },
         ],
       },
       { path: 'sync', element: <SuspensePage><SyncPage /></SuspensePage> },
@@ -179,6 +187,7 @@ export const router = createBrowserRouter([
       { path: 'settings', element: <SuspensePage><SettingsPage /></SuspensePage> },
       { path: 'family', element: <SuspensePage><FamilyDashboardPage /></SuspensePage> },
       { path: 'settings/family', element: <SuspensePage><FamilySettingsPage /></SuspensePage> },
+      { path: 'settings/contributors', element: <SuspensePage><ContributorsPage /></SuspensePage> },
       { path: 'admin', element: <SuspensePage><RequireAdmin><AdminPage /></RequireAdmin></SuspensePage> },
     ],
   },

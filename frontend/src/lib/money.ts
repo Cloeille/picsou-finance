@@ -1,4 +1,4 @@
-import { getLocale, normalizeIntlLocale, withDrawableSpaces } from '@/lib/utils'
+import { getCachedNumberFormat, getLocale, withDrawableSpaces } from '@/lib/utils'
 
 /**
  * A fixed-length token, never derived from the value it replaces.
@@ -15,8 +15,8 @@ export const AXIS_MASK = '***'
 
 /**
  * The YAxis gutter for {@link MoneyFormatter.tick}. German does not compact thousands, so its
- * "-250.000 €" is the widest label: 66px in Geist at 12px. Recharts anchors the label at
- * `width − tickMargin (8) − tickSize (6)`, the tick size being reserved even with
+ * "-250.000 €" is the widest label (~66px at 12px in the bundled sans font). Recharts anchors
+ * the label at `width − tickMargin (8) − tickSize (6)`, the tick size being reserved even with
  * `tickLine={false}`, so 80px leaves no slack and 76px cut the minus sign off. 84 keeps 4px.
  * Fixed rather than Recharts' `width="auto"`, which dropped the net-worth axis entirely in 3.8.
  */
@@ -68,11 +68,14 @@ export function signedAmountClass(
 export interface MoneyFormatter {
   /** True when amounts are hidden — for the few places that need to branch on more than a string. */
   readonly hidden: boolean
+  /** The instance's reference currency: what every converted total is in, and every default below. */
+  readonly currency: string
   /**
    * A monetary amount: masked, or formatted for the current locale.
    *
    * @param maximumFractionDigits fixed precision, e.g. 0 for whole units where cents would not fit;
    *                              omitted, the currency's own precision
+   * @param currency                omitted, the reference currency
    */
   amount(value: number, currency?: string, opts?: { maximumFractionDigits?: number }): string
   /**
@@ -95,7 +98,7 @@ export interface MoneyFormatter {
    */
   quote(value: number, currency?: string): string
   /**
-   * An amount axis tick, in EUR: a compact amount, or {@link AXIS_MASK} when amounts are hidden.
+   * An amount axis tick, in the reference currency: a compact amount, or {@link AXIS_MASK} when amounts are hidden.
    * Takes the value alone so it can be handed to Recharts as `tickFormatter` directly, which
    * passes the tick index as a second argument.
    */
@@ -114,28 +117,21 @@ function formatCurrencyIntl(
   locale = getLocale(),
   maximumFractionDigits?: number,
 ): string {
-  const safeLocale = normalizeIntlLocale(locale)
   const precision = maximumFractionDigits == null
     ? {}
     : { minimumFractionDigits: 0, maximumFractionDigits }
+  const digitsKey = maximumFractionDigits == null ? 'd' : String(maximumFractionDigits)
   try {
-    return withDrawableSpaces(new Intl.NumberFormat(safeLocale, { style: 'currency', currency, ...precision }).format(value))
+    return withDrawableSpaces(
+      getCachedNumberFormat(locale, `cur:${currency}:${digitsKey}`, { style: 'currency', currency, ...precision }).format(value),
+    )
   } catch {
     // An unknown/invalid ISO 4217 code makes Intl.NumberFormat throw a RangeError.
     // Degrade to a plain decimal + the raw code instead of crashing the whole app (issue #9).
-    const num = new Intl.NumberFormat(safeLocale, { minimumFractionDigits: 2, maximumFractionDigits: 2, ...precision }).format(value)
+    const num = getCachedNumberFormat(locale, `curfb:${digitsKey}`, { minimumFractionDigits: 2, maximumFractionDigits: 2, ...precision }).format(value)
     return withDrawableSpaces(`${num} ${currency}`)
   }
 }
-
-/**
- * The raw formatter, ignoring privacy mode.
- *
- * Reserved for a figure the member is typing in front of them, where masking protects nothing —
- * both operands are on screen — and would only make the form unreadable. Every other caller must
- * go through `useMoney()`; `money-leak.guard.test.ts` enforces the allowlist.
- */
-export const formatCurrencyUnmasked = formatCurrencyIntl
 
 /**
  * Replaces the digits of a formatted amount, keeping everything the locale put around them.
@@ -146,10 +142,9 @@ export const formatCurrencyUnmasked = formatCurrencyIntl
  * magnitude, and the percentages beside it — which stay visible — already give that away.
  */
 function maskAmount(value: number, currency: string, locale: string): string {
-  const safeLocale = normalizeIntlLocale(locale)
   let parts: Intl.NumberFormatPart[]
   try {
-    parts = new Intl.NumberFormat(safeLocale, { style: 'currency', currency }).formatToParts(value)
+    parts = getCachedNumberFormat(locale, `cur:${currency}:d`, { style: 'currency', currency }).formatToParts(value)
   } catch {
     return `${AMOUNT_MASK} ${currency}`
   }
@@ -179,16 +174,20 @@ function maskAmount(value: number, currency: string, locale: string): string {
   return masked
 }
 
-export function makeMoneyFormatter({ hidden, locale }: { hidden: boolean; locale: string }): MoneyFormatter {
+export function makeMoneyFormatter({ hidden, locale, currency: reference = 'EUR' }: {
+  hidden: boolean
+  locale: string
+  currency?: string
+}): MoneyFormatter {
   const compact = (value: number, opts: { currency?: string; maximumFractionDigits?: number } = {}) => {
-    const currency = opts.currency ?? 'EUR'
+    const currency = opts.currency ?? reference
     if (hidden) return maskAmount(value, currency, locale)
     const abs = Math.abs(value)
     const digits = opts.maximumFractionDigits
       ?? (abs >= 1_000_000 ? 2 : abs >= 10_000 ? 0 : abs >= 1_000 ? 1 : null)
     if (digits == null) return formatCurrencyIntl(value, currency, locale)
     try {
-      return withDrawableSpaces(new Intl.NumberFormat(normalizeIntlLocale(locale), {
+      return withDrawableSpaces(getCachedNumberFormat(locale, `cmp:${currency}:${digits}`, {
         style: 'currency', currency, notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: digits,
       }).format(value))
     } catch {
@@ -199,13 +198,14 @@ export function makeMoneyFormatter({ hidden, locale }: { hidden: boolean; locale
 
   return {
     hidden,
-    amount(value: number, currency = 'EUR', opts: { maximumFractionDigits?: number } = {}) {
+    currency: reference,
+    amount(value: number, currency = reference, opts: { maximumFractionDigits?: number } = {}) {
       return hidden
         ? maskAmount(value, currency, locale)
         : formatCurrencyIntl(value, currency, locale, opts.maximumFractionDigits)
     },
     compact,
-    quote(value: number, currency = 'EUR') {
+    quote(value: number, currency = reference) {
       return formatCurrencyIntl(value, currency, locale)
     },
     quantity(value: number | string) {

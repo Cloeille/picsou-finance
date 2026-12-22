@@ -4,10 +4,10 @@ import { cn, deriveMonogram, firstGraphemes } from '@/lib/utils'
 
 /**
  * A small monogram tile standing in for a merchant logo. Fully offline by design
- * (the logo ADR forbids network fetches by default): the colour is either the
- * brand's own colour from the knowledge base, or a deterministic OKLCH tint
- * hashed from the label so the *same* merchant always gets the *same* colour
- * across the app — no storage, no flicker.
+ * (the logo ADR forbids network fetches by default): the tile is a neutral grey unless the
+ * caller passes the brand's own colour. A hue hashed from the label used to tint every tile,
+ * which put a dozen unrelated colours on a list of operations and read as categories; the label
+ * beside the tile already names the merchant.
  *
  * Online logos are an opt-in cosmetic toggle: when the member enables them, callers
  * pass a {@link MerchantAvatarProps.logoUrl} (see `useMerchantLogoUrl`) and the tile
@@ -17,9 +17,9 @@ import { cn, deriveMonogram, firstGraphemes } from '@/lib/utils'
  */
 
 interface MerchantAvatarProps {
-  /** Canonical merchant label, e.g. "Carrefour". Drives the monogram + fallback colour. */
+  /** Canonical merchant label, e.g. "Carrefour". Drives the monogram. */
   label?: string | null
-  /** Brand colour from the knowledge base (hex). Takes precedence over the hashed tint. */
+  /** Brand colour from the knowledge base (hex). Without it the tile is neutral. */
   color?: string | null
   /** Explicit monogram from the knowledge base; otherwise derived from the label. */
   monogram?: string | null
@@ -38,15 +38,6 @@ const SIZE_CLASS: Record<NonNullable<MerchantAvatarProps['size']>, string> = {
   lg: 'size-11 text-sm',
 }
 
-/** Stable 32-bit hash (djb2). Same string → same number, every render, no storage. */
-function hash(input: string): number {
-  let h = 5381
-  for (let i = 0; i < input.length; i++) {
-    h = (h * 33) ^ input.charCodeAt(i)
-  }
-  return h >>> 0
-}
-
 /** WCAG relative luminance of a #rrggbb colour, used to pick black/white text. */
 function hexLuminance(hex: string): number | null {
   const m = /^#?([\da-f]{6})$/i.exec(hex.trim())
@@ -62,8 +53,8 @@ function hexLuminance(hex: string): number | null {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-/** Background + readable foreground for a given label/brand colour. */
-function pickColors(label: string | null | undefined, color: string | null | undefined): {
+/** Background and readable foreground: the brand colour when known, neutral otherwise. */
+function pickColors(color: string | null | undefined): {
   background: string
   foreground: string
 } {
@@ -73,10 +64,7 @@ function pickColors(label: string | null | undefined, color: string | null | und
     const foreground = lum !== null && lum > 0.6 ? '#1a1a1a' : '#ffffff'
     return { background: color, foreground }
   }
-  // Deterministic, muted tint. Fixed L/C keep it Apple-soft and on-brand in both themes;
-  // L≈0.62 reads cleanly with white text.
-  const hue = hash(label ?? '') % 360
-  return { background: `oklch(0.62 0.13 ${hue})`, foreground: '#ffffff' }
+  return { background: 'var(--color-background-gray)', foreground: 'var(--color-text-secondary)' }
 }
 
 export function MerchantAvatar({
@@ -88,7 +76,7 @@ export function MerchantAvatar({
   className,
 }: MerchantAvatarProps) {
   const text = firstGraphemes(monogram?.trim() || deriveMonogram(label), 2)
-  const { background, foreground } = pickColors(label, color)
+  const { background, foreground } = pickColors(color)
 
   // The monogram is the base layer; the logo (if any) renders on top and is removed
   // on load error, revealing the monogram. Reset the error flag *during render* when the URL
@@ -119,6 +107,7 @@ export function MerchantAvatar({
           src={logoUrl!}
           alt=""
           loading="lazy"
+          decoding="async"
           onError={() => setImgFailed(true)}
           className="absolute inset-0 size-full rounded-full object-cover"
         />

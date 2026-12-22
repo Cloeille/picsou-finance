@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { Account, AccountType } from '@/types/api'
+import { SHOWN } from '@/test/visible-text'
 
 const mutate = vi.fn()
 const isPending = { value: false }
@@ -49,8 +50,13 @@ function renderModal(accounts = ACCOUNTS) {
   return render(<ExportAccountsModal open onOpenChange={vi.fn()} accounts={accounts} />)
 }
 
-function checkboxes() {
-  return screen.getAllByRole('checkbox')
+/** One account's checkbox, by its name. */
+function box(name: string) {
+  return screen.getByRole('checkbox', { name })
+}
+
+function submitButton() {
+  return screen.getByRole('button', { name: 'accounts.export.submit' })
 }
 
 describe('ExportAccountsModal', () => {
@@ -61,28 +67,31 @@ describe('ExportAccountsModal', () => {
     isPending.value = false
   })
 
-  it('lists every account, sorted by name, all selected', () => {
-    renderModal()
+  it('files every account under its group, as the Accounts page does, all selected', () => {
+    renderModal([...ACCOUNTS, account(3, 'Compte joint', 'CHECKING')])
 
-    expect(screen.getByText('Livret A')).toBeInTheDocument()
-    expect(screen.getByText('PEA Bourso')).toBeInTheDocument()
-    expect(checkboxes()).toHaveLength(2)
-    expect(screen.getByText('accounts.export.selected:2')).toBeInTheDocument()
+    // Everyday money first, then savings, then investments.
+    expect(screen.getAllByText(/^accounts\.filters\./).map((label) => label.textContent)).toEqual([
+      'accounts.filters.CHECKING',
+      'accounts.filters.SAVINGS',
+      'accounts.filters.STOCKS',
+    ])
+    for (const name of ['Compte joint', 'Livret A', 'PEA Bourso']) expect(box(name)).toBeChecked()
+    expect(screen.getByText('accounts.export.selected:3')).toBeInTheDocument()
   })
 
   it('unticking one account keeps the other in the payload', () => {
     renderModal()
-    // Sorted by name, so the first row is Livret A (id 2).
-    fireEvent.click(checkboxes()[0])
+    fireEvent.click(box('Livret A'))
 
-    fireEvent.click(screen.getByRole('button', { name: /accounts.export.submit/ }))
+    fireEvent.click(submitButton())
 
     expect(mutate.mock.calls[0][0].accountIds).toEqual([1])
   })
 
   it('sends the localized column labels alongside the ids', () => {
     renderModal()
-    fireEvent.click(screen.getByRole('button', { name: /accounts.export.submit/ }))
+    fireEvent.click(submitButton())
 
     const payload = mutate.mock.calls[0][0]
     expect(payload.accountIds).toEqual([1, 2])
@@ -91,24 +100,44 @@ describe('ExportAccountsModal', () => {
     expect(payload.labels.amortization).toBe('export.sheet.amortization')
   })
 
-  it('clears and restores the whole selection', () => {
+  it('clears and restores the whole selection from one box', () => {
     renderModal()
+    const all = box('accounts.export.all')
 
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.export.selectNone' }))
+    fireEvent.click(all)
     expect(screen.getByText('accounts.export.selected:0')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /accounts.export.submit/ })).toBeDisabled()
+    // Never greyed out: pressed with nothing ticked, it says why and exports nothing.
+    expect(submitButton()).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(submitButton())
+    expect(screen.getByText('accounts.export.noneSelected')).toBeInTheDocument()
+    expect(mutate).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'accounts.export.selectAll' }))
+    fireEvent.click(all)
+    expect(screen.getByText('accounts.export.selected:2')).toBeInTheDocument()
+    expect(screen.queryByText('accounts.export.noneSelected', SHOWN)).not.toBeInTheDocument()
+  })
+
+  it('shows a partial selection as such and completes it first', () => {
+    renderModal()
+    fireEvent.click(box('Livret A'))
+
+    const all = box('accounts.export.all')
+    // The native mixed state, which screen readers announce as such.
+    expect((all as HTMLInputElement).indeterminate).toBe(true)
+    fireEvent.click(all)
     expect(screen.getByText('accounts.export.selected:2')).toBeInTheDocument()
   })
 
-  it('surfaces a failure as a toast rather than silently doing nothing', () => {
-    mutate.mockImplementation((_payload, opts) => opts.onError({ message: 'boom' }))
+  it('says a failure in the window, which keeps the selection', async () => {
+    mutate.mockImplementation((_payload, opts) => opts.onError({ response: { status: 400, data: { message: 'Too many accounts.' } } }))
     renderModal()
+    fireEvent.click(box('Livret A'))
 
-    fireEvent.click(screen.getByRole('button', { name: /accounts.export.submit/ }))
+    fireEvent.click(submitButton())
 
-    expect(toastError).toHaveBeenCalled()
+    expect((await screen.findByText('Too many accounts.')).closest('[role="alert"]')).not.toBeNull()
+    expect(toastError).not.toHaveBeenCalled()
+    expect(box('Livret A')).not.toBeChecked()
   })
 
   it('closes on success and names the downloaded file', () => {
@@ -118,7 +147,7 @@ describe('ExportAccountsModal', () => {
     )
     render(<ExportAccountsModal open onOpenChange={onOpenChange} accounts={ACCOUNTS} />)
 
-    fireEvent.click(screen.getByRole('button', { name: /accounts.export.submit/ }))
+    fireEvent.click(submitButton())
 
     expect(toastSuccess).toHaveBeenCalledWith(
       'accounts.export.success:picsou-comptes-20260818-120000.xlsx'
