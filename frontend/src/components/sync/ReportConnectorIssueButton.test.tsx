@@ -220,9 +220,11 @@ describe('ReportConnectorIssueButton', () => {
   })
 
   it('keeps no empty action slot in a banner on an expected error', () => {
-    render(<ConnectorErrorCard message="expired" code="SESSION_EXPIRED" connectorId="lbp" step="sync" />)
+    const { container, rerender } = render(<ConnectorErrorCard message="broken" code="INTERNAL_ERROR" connectorId="lbp" />)
+    expect(container.querySelector('span.flex-wrap')).toBeInTheDocument()
+    rerender(<ConnectorErrorCard message="expired" code="SESSION_EXPIRED" connectorId="lbp" />)
     expect(screen.getByText('expired')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'sync.reportProblem.action' })).not.toBeInTheDocument()
+    expect(container.querySelector('span.flex-wrap')).not.toBeInTheDocument()
   })
 
   it('offers the report action in the everything-on demo, next to its failing connection', () => {

@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next'
+import type { ConnectorReportStep } from '@/lib/connector-report'
 import type { RevolutSessionStatus, SyncProgress } from '@/types/api'
 
 /**
@@ -46,4 +47,23 @@ const ERROR_KEYS: Record<string, string> = {
 export function revolutErrorLabel(t: TFunction, progress: SyncProgress): string {
   const key = progress.errorCode ? ERROR_KEYS[progress.errorCode] : undefined
   return key ? t(key) : (progress.error ?? t('common.error'))
+}
+
+/**
+ * Which step a failed discovery stopped at, for a problem report. The job signs in before it
+ * reads anything, so its last phase tells a refused login from a failed import. None without a
+ * known phase.
+ */
+export function revolutFailedStep(progress: SyncProgress): ConnectorReportStep | null {
+  switch (progress.phase) {
+    case 'CHECKING_SESSION':
+    case 'LOGGING_IN':
+      return 'initiate'
+    case 'AWAITING_APPROVAL':
+      return 'complete'
+    case 'HARVESTING':
+      return 'sync'
+    default:
+      return null
+  }
 }

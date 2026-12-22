@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { revolutApi } from '@/features/sync/api'
 import { useStartRevolutSync, useSyncProgress } from '@/features/sync/hooks'
 import { syncKeys } from '@/features/sync/keys'
-import { revolutErrorLabel } from '@/features/sync/revolut-phase'
+import { revolutErrorLabel, revolutFailedStep } from '@/features/sync/revolut-phase'
 import { useConnectorError } from '@/features/sync/use-connector-error'
 import { extractTypedErrorCode, type ConnectorReportStep } from '@/lib/connector-report'
 import { formatApiError, getErrorCode } from '@/lib/errors'
@@ -43,7 +43,11 @@ export function useRevolutDiscovery({ onStart, onFinished }: RevolutDiscoveryOpt
       setIsSyncing(false)
       if (progress.data?.error) {
         // Reacting to the running → done transition detected above, not deriving render state.
-        setErrorMsg(revolutErrorLabel(t, progress.data), progress.data.errorCode ?? null, 'sync')
+        setErrorMsg(
+          revolutErrorLabel(t, progress.data),
+          progress.data.errorCode ?? null,
+          revolutFailedStep(progress.data),
+        )
       } else {
         onFinished(progress.data)
       }
@@ -61,7 +65,7 @@ export function useRevolutDiscovery({ onStart, onFinished }: RevolutDiscoveryOpt
     onStart()
     startSync.mutate(body, {
       onSuccess: () => setIsSyncing(true),
-      // This request opens the login; the import it leads to reports its own failure above.
+      // The job never started. One that did reports its own failure above, with its phase.
       onError: (err: unknown) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err), 'initiate'),
     })
   }
