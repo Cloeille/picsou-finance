@@ -690,8 +690,8 @@ account's line is the one counted, so every sync leaves the card's synced rows o
 (`budget_neutral`, see [Budget](./budget.md)), new rows and rows stored before the card was
 recognised alike, even when the sync brings no new row (`leave_card_copies_out_of_budget`, #667).
 Only when the sync also wrote a current account of the session with synced rows: Enable Banking
-does not say which account a card draws on, so any account both the bank and Picsou call
-`CHECKING` stands for it, a card the shared-list fallback imports as `CHECKING` included. A card
+does not say which account a card draws on, so any account in the card's currency that both the
+bank and Picsou call `CHECKING` stands for it, a card the shared-list fallback imports as `CHECKING` included. A card
 consented alone, beside a current account deleted here or taken over by hand (both skipped by the
 sync), or beside a card the sync recognises but that is still stored as `CHECKING`, keeps its
 rows counted, since they are then the purchases' only trace. A hidden current account still
