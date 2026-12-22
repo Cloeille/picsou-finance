@@ -106,8 +106,9 @@ be listed here like the BPCE parser does.)
 
 An imported account a complete snapshot no longer lists is closed at zero, not
 soft-deleted, so it can come back. It is found by its `lbp_` external id, since the
-member can edit the provider; one converted to a manual account is left alone while the bank no
-longer lists it. An account the bank still lists is synced again and stops being manual.
+member can edit the provider. One converted to a manual account is not closed; converted to an SCPI
+or a peer loan, it is left alone while the bank still lists it too. Of another type, a listed one is
+synced again and stops being manual.
 
 An observed savings synthesis page for a customer with no savings products has
 no account cards and no explicit "Aucun compte" message. It is accepted as empty

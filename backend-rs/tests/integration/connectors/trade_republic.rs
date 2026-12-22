@@ -15,7 +15,10 @@ use tokio::net::TcpListener;
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::support::{admin, answer, app_with_sidecar, count, d, fail, member, session_of, settle};
+use super::support::{
+    admin, answer, app_with_sidecar, assert_left_alone, count, d, edit_account, fail, keep_by_hand,
+    member, session_of, settle,
+};
 
 const URL: &str = "TR_AUTH_URL";
 const BANK: SidecarBank = SidecarBank::TradeRepublic;
@@ -1019,8 +1022,15 @@ async fn an_emptied_portfolio_clears_the_holdings_and_an_empty_titres_is_never_c
     assert!(account(&app, member_id, "tr_cash").await.is_some());
 }
 
+/// Also once the member keeps TR Cash by hand, which then receives no entry any more.
 #[tokio::test]
 async fn the_export_window_starts_three_years_back_then_two_weeks_before_the_newest_entry() {
+    for kept_by_hand in [false, true] {
+        check_export_window(kept_by_hand).await;
+    }
+}
+
+async fn check_export_window(kept_by_hand: bool) {
     let sidecar = MockServer::start().await;
     mount_session(&sidecar, default_owner()).await;
     let today = picsou::testing::epoch().date_naive();
@@ -1048,6 +1058,9 @@ async fn the_export_window_starts_three_years_back_then_two_weeks_before_the_new
     store_state(&app, member_id, "plain-state", true, "IDLE").await;
 
     sync(&app, &client).await;
+    if kept_by_hand {
+        edit_account(&app, &client, "tr_cash", "PEER_LOAN", Some("Jane Doe")).await;
+    }
     let second = sync(&app, &client).await;
 
     assert_eq!(second["syncStatus"], "SUCCESS");
@@ -2539,4 +2552,129 @@ async fn csv_import_routes_pea_trades_to_canonical_tr_pea_over_older_pea_account
         .await,
         0
     );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    mount_session(&sidecar, default_owner()).await;
+    mount_export(&sidecar, &export(&[])).await;
+    let (app, _) = app(
+        &sidecar,
+        securities_socket(
+            r#"A {"categories":[{"categoryType":"stocksAndETFs","positions":[
+                {"isin":"IE0000000001","netSize":"10","averageBuyIn":"10"}]}]}"#,
+        ),
+    )
+    .await;
+    let (client, member_id) = admin(&app).await;
+    store_state(&app, member_id, "state-1", true, "IDLE").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    for external_id in ["tr_cash", "tr_securities"] {
+        keep_by_hand(&app, &client, external_id).await;
+    }
+
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    for external_id in ["tr_cash", "tr_securities"] {
+        assert_left_alone(&app, external_id).await;
+    }
+}
+
+async fn insert_tr_account(app: &TestApp, member_id: i64, kind: &str, external_id: &str) -> i64 {
+    picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, provider, currency, current_balance, \
+         external_account_id, is_manual, color, created_at, updated_at) VALUES ($1, $3, $2::account_type, \
+         'Trade Republic', 'EUR', 0, $3, false, '#6366f1', now(), now()) RETURNING id",
+    )
+    .bind(member_id)
+    .bind(kind)
+    .bind(external_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap()
+}
+
+/// (external id of the account, external id of the leg), oldest first.
+async fn legs(app: &TestApp) -> Vec<(String, String)> {
+    picsou::db::query_as(
+        "SELECT a.external_account_id, t.external_id FROM \"transaction\" t \
+         JOIN account a ON a.id = t.account_id ORDER BY t.id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn trades_reach_the_other_accounts_while_tr_cash_is_kept_by_hand() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    insert_tr_account(&app, member_id, "CHECKING", "tr_cash").await;
+    let pea = insert_tr_account(&app, member_id, "PEA", "tr_pea").await;
+    keep_by_hand(&app, &client, "tr_cash").await;
+
+    let csv = export(&[
+        "2025-11-10T10:00:00Z,2025-11-10,PEA,TRADING,BUY,ETF,World ETF,CW8,2,500,-1000.00,0,0,EUR,,,,,trade-1",
+        "2025-11-11T10:00:00Z,2025-11-11,DEFAULT,CASH,CARD,,,,,,-10.00,0,0,EUR,,,,Coffee,card-1",
+    ]);
+    let path = format!("/api/tr/accounts/{pea}/transactions/import-csv");
+    let response = upload(&client, &path, &csv).await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(legs(&app).await, [("tr_pea".into(), "trade-1_inv".into())]);
+    assert_left_alone(&app, "tr_cash").await;
+}
+
+/// TR Titres stands in for a crypto account that never existed, and an older PEA for TR PEA: not for
+/// ones the member converted, whose legs would be written there a second time.
+#[tokio::test]
+async fn no_other_account_receives_the_trades_of_one_kept_by_hand() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let cash = insert_tr_account(&app, member_id, "CHECKING", "tr_cash").await;
+    for (kind, external_id) in [
+        ("COMPTE_TITRES", "tr_securities"),
+        ("CRYPTO", "tr_crypto"),
+        ("PEA", "tr_pea_2"),
+        ("PEA", "tr_pea"),
+    ] {
+        insert_tr_account(&app, member_id, kind, external_id).await;
+    }
+    let path = format!("/api/tr/accounts/{cash}/transactions/import-csv");
+    let trades = |n: u32| {
+        [
+            format!(
+                "2025-11-1{n}T10:00:00Z,2025-11-1{n},PEA,TRADING,BUY,ETF,World ETF,CW8,2,500,-1000.00,0,0,EUR,,,,,pea-{n}"
+            ),
+            format!(
+                "2025-11-1{n}T11:00:00Z,2025-11-1{n},CRYPTO,TRADING,BUY,CRYPTO,Bitcoin,BTC,0.01,50000,-500.00,0,0,EUR,,,,,crypto-{n}"
+            ),
+        ]
+    };
+    let import = async |rows: &[String]| {
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let response = upload(&client, &path, &export(&rows)).await;
+        assert_eq!(response.status, 200, "{}", response.text());
+    };
+    import(&trades(1)).await;
+    let mut expected: Vec<(String, String)> = vec![
+        ("tr_cash".into(), "pea-1_cash".into()),
+        ("tr_pea".into(), "pea-1_inv".into()),
+        ("tr_cash".into(), "crypto-1_cash".into()),
+        ("tr_crypto".into(), "crypto-1_inv".into()),
+    ];
+    assert_eq!(legs(&app).await, expected);
+    for external_id in ["tr_pea", "tr_crypto"] {
+        edit_account(&app, &client, external_id, "PEER_LOAN", Some("Jane Doe")).await;
+    }
+
+    import(&[trades(1), trades(2)].concat()).await;
+
+    // The money did leave TR Cash.
+    expected.push(("tr_cash".into(), "pea-2_cash".into()));
+    expected.push(("tr_cash".into(), "crypto-2_cash".into()));
+    assert_eq!(legs(&app).await, expected);
 }

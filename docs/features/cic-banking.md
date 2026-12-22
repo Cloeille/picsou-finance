@@ -162,8 +162,9 @@ login says which site it is for.
   `providerLocked`. A loan's separate lender field remains editable.
   An unlisted account relabelled before that rule is closed once
   its provider is set back to the site's name; one labelled with the other site's name cannot be set
-  back, and is deleted by hand. A manual account is never closed, but only while the site no
-  longer lists it: one the site still lists is synced again and stops being manual.
+  back, and is deleted by hand. A manual account is never closed; one converted to an SCPI or a peer
+  loan is not synced either while the site still lists it. Of another type, a listed one is synced
+  again and stops being manual.
 - **Going back to an older version**: a version that predates this ignores the stored `bank` and
   would replay Crédit Mutuel credentials at `www.cic.fr` on its next unattended re-login. A member
   connected to Crédit Mutuel disconnects before the downgrade.

@@ -8,7 +8,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, fail, member, n, session_of,
+    settle, store_session,
 };
 
 const URL: &str = "BOURSO_AUTH_URL";
@@ -1295,4 +1296,16 @@ async fn interrupted_syncs_become_retryable_failures() {
     let after = status(&client).await;
     assert_eq!(after["syncStatus"], "FAILED");
     assert_eq!(after["lastSyncError"], "INTERNAL_ERROR");
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!([pea(vec![position(None, "ACME", "10", "1000")], "1000", "0")]),
+    )
+    .await;
+    check_kept_by_hand(BANK, URL, "/api/bourso", &sidecar, "bourso_pea-1").await;
 }

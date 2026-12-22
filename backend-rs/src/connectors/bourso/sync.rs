@@ -1000,7 +1000,8 @@ async fn find_target(
             member_id,
             &PROVIDER_FAMILY,
         )
-        .await?;
+        .await?
+        .filter(|account| !account.is_kept_by_hand());
     }
     if existing.is_some() {
         return Ok(Some(existing));
@@ -1039,6 +1040,7 @@ async fn upsert_account(
     let now = state.clock.now();
     let iban = data.iban.clone().filter(|i| !i.trim().is_empty());
     let account = match existing {
+        Some(account) if accounts::kept_by_hand(&account, PROVIDER) => return Ok(()),
         Some(mut account) => {
             account.name = data.name.clone();
             account.account_type = data.account_type;

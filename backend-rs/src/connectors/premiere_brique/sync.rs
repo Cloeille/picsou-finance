@@ -466,9 +466,10 @@ async fn import_wallet_operations(
         );
         return Ok(());
     };
-    // A soft-deleted wallet was not written back: its operations are not either.
-    let Some(account) =
-        accounts::find_by_external_id_and_member(&mut *conn, WALLET_ID, member_id).await?
+    // A wallet soft-deleted or kept by hand was not written back: its operations are not either.
+    let Some(account) = accounts::find_by_external_id_and_member(&mut *conn, WALLET_ID, member_id)
+        .await?
+        .filter(|a| !a.is_kept_by_hand())
     else {
         return Ok(());
     };
@@ -944,6 +945,7 @@ async fn upsert(
     let existing =
         accounts::find_by_external_id_and_member(&mut *conn, &line.external_id, member_id).await?;
     let mut account = match existing {
+        Some(account) if accounts::kept_by_hand(&account, PROVIDER) => return Ok(()),
         Some(account) => account,
         None => {
             if accounts::exists_soft_deleted_by_external_id(

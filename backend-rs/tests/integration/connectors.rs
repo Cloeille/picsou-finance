@@ -1,7 +1,7 @@
 //! Integration tests of the connectors module: one file per bank, the shared sidecar layer in
 //! `sidecar`, fixtures in `support`.
 
-mod support;
+pub mod support;
 
 mod amex;
 mod amex_remote;

@@ -874,6 +874,7 @@ async fn upsert_account(
         match accounts::find_by_external_id_and_member(&mut *conn, EXTERNAL_ACCOUNT_ID, member_id)
             .await?
         {
+            Some(account) if accounts::kept_by_hand(&account, PROVIDER) => return Ok(account),
             Some(mut account) => {
                 account.current_balance = total;
                 account.cash_balance = Some(data.cash_eur);
