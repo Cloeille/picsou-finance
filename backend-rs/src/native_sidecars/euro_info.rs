@@ -50,9 +50,12 @@ const LOCKED_MARKERS: &[&str] = &["bloqué", "pas autorisé à accéder à ce se
 const ACCESS_LOCKED_MARKERS: &[&str] = &[
     "accès est bloqué",
     "accès a été bloqué",
-    "accès bloqué",
+    BARE_LOCK_MARKER,
     "pas autorisé à accéder à ce service",
 ];
+/// Two neighbours of a menu ("Demande d'accès", "Bloqué ?") read as this one without a word about
+/// the login: it counts within one piece of text only.
+const BARE_LOCK_MARKER: &str = "accès bloqué";
 
 // ─── HTML Form parser (euro_information/forms.py) ───────────────────────────
 
@@ -1326,7 +1329,7 @@ fn text_segments(page: &str) -> Vec<String> {
 fn new_text(login_page: &str, refused: &str) -> Vec<String> {
     let known: HashSet<String> = text_segments(login_page).into_iter().collect();
     let segments = text_segments(refused);
-    let split = split_refusals(&segments, &known);
+    let split = split_refusals(&segments);
     let mut seen = HashSet::new();
     segments
         .into_iter()
@@ -1340,10 +1343,9 @@ fn new_text(login_page: &str, refused: &str) -> Vec<String> {
         .collect()
 }
 
-/// The segments that make up a refusal only together, such as `<b>Mot de passe</b> est faux`, one
-/// of them at least new: the login page may show another one alone. A menu that reads "Accès" then
-/// "Bloqué ?" at every login says nothing of this one.
-fn split_refusals(segments: &[String], known: &HashSet<String>) -> HashSet<usize> {
+/// The segments that make up a refusal only together, such as `<b>Mot de passe</b> est faux`: each
+/// piece alone names none, and the login page may show one of them on its own.
+fn split_refusals(segments: &[String]) -> HashSet<usize> {
     let mut text = String::new();
     let mut starts = Vec::with_capacity(segments.len());
     for segment in segments {
@@ -1354,11 +1356,10 @@ fn split_refusals(segments: &[String], known: &HashSet<String>) -> HashSet<usize
     let segment_at = |offset: usize| starts.partition_point(|start| *start <= offset) - 1;
     let markers = BAD_CREDENTIALS_MARKERS.iter().chain(ACCESS_LOCKED_MARKERS);
     markers
+        .filter(|marker| **marker != BARE_LOCK_MARKER)
         .flat_map(|marker| text.match_indices(marker))
         .map(|(at, found)| segment_at(at)..=segment_at(at + found.len() - 1))
-        .filter(|span| {
-            span.start() != span.end() && segments[span.clone()].iter().any(|s| !known.contains(s))
-        })
+        .filter(|span| span.start() != span.end())
         .flatten()
         .collect()
 }

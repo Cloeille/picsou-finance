@@ -743,11 +743,24 @@ class FlowTest(unittest.TestCase):
 
                 self.assertEqual((response.status_code, response.json()["detail"]), (401, expected))
 
+    def test_a_split_refusal_the_login_page_carries_hidden_still_counts(self):
+        hidden = "<p hidden><b>Mot de passe</b> est faux</p>"
+        self.bank.login_notice = hidden
+        self.bank.refused_login = httpx.Response(200, text=login_page_with(hidden.replace(" hidden", "")))
+
+        response = self.initiate(password="wrong")
+
+        self.assertEqual((response.status_code, response.json()["detail"]), (401, "INVALID_CREDENTIALS"))
+
     def test_a_menu_that_only_reads_as_a_refusal_end_to_end_does_not_forget_the_password(self):
-        menu = "<a>Problème d'accès</a> <a>Bloqué à l'étranger ?</a>"
-        for refused in [menu, menu + " <a>Retour</a>"]:
-            with self.subTest(refused=refused):
-                self.bank.login_notice = menu
+        access, locked = "<a>Problème d'accès</a>", "<a>Bloqué à l'étranger ?</a>"
+        for known, refused in [
+            (access + locked, access + locked),
+            (access + locked, access + locked + "<a>Retour</a>"),
+            (locked, access + locked),
+        ]:
+            with self.subTest(known=known, refused=refused):
+                self.bank.login_notice = known
                 self.bank.refused_login = httpx.Response(200, text=login_page_with(refused))
 
                 response = self.initiate(password="wrong")

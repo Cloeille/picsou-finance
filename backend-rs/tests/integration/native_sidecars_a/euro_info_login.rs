@@ -268,11 +268,30 @@ async fn a_refusal_split_by_a_tag_is_read_whole_even_if_the_login_page_shows_a_p
 }
 
 #[tokio::test]
+async fn a_split_refusal_the_login_page_carries_hidden_still_counts() {
+    let hidden = "<p hidden><b>Mot de passe</b> est faux</p>";
+    let answer = page(login_page("<p><b>Mot de passe</b> est faux</p>"));
+    let (status, detail) = cic_login_as("12345678", hidden, answer).await;
+    assert_eq!(
+        (status, detail.as_str()),
+        (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS")
+    );
+}
+
+#[tokio::test]
 async fn a_menu_that_only_reads_as_a_refusal_end_to_end_does_not_forget_the_password() {
-    let menu = "<a>Problème d'accès</a> <a>Bloqué à l'étranger ?</a>";
-    for refused in [menu.to_owned(), format!("{menu} <a>Retour</a>")] {
+    let access = "<a>Problème d'accès</a>";
+    let locked = "<a>Bloqué à l'étranger ?</a>";
+    for (known, refused) in [
+        (format!("{access}{locked}"), format!("{access}{locked}")),
+        (
+            format!("{access}{locked}"),
+            format!("{access}{locked}<a>Retour</a>"),
+        ),
+        (locked.to_owned(), format!("{access}{locked}")),
+    ] {
         let answer = page(login_page(&refused));
-        let (status, detail) = cic_login_as("12345678", menu, answer).await;
+        let (status, detail) = cic_login_as("12345678", &known, answer).await;
         assert_eq!(
             (status, detail.as_str()),
             (StatusCode::UNAUTHORIZED, "ACTION_REQUIRED"),

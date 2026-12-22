@@ -75,6 +75,9 @@ _ACCESS_LOCKED_MARKERS = (
     "accès bloqué",
     "pas autorisé à accéder à ce service",
 )
+# Two neighbours of a menu ("Demande d'accès", "Bloqué ?") read as this one
+# without a word about the login: it counts within one piece of text only.
+_BARE_LOCK_MARKER = "accès bloqué"
 # The attributes of the <div> that holds an error message.
 # The closing quote is not looked for: from each match in an unclosed value, the
 # search for it would run to the end of the page.
@@ -461,7 +464,7 @@ def _new_text(login_page: str, refused: str) -> list[str]:
     hidden until the refusal, and so does each piece of it when tags split it."""
     known = set(_text_segments(login_page))
     segments = _text_segments(refused)
-    split = _split_refusals(segments, known)
+    split = _split_refusals(segments)
     seen: set[str] = set()
     new: list[str] = []
     for index, segment in enumerate(segments):
@@ -471,11 +474,10 @@ def _new_text(login_page: str, refused: str) -> list[str]:
     return new
 
 
-def _split_refusals(segments: list[str], known: set[str]) -> set[int]:
+def _split_refusals(segments: list[str]) -> set[int]:
     """The segments that make up a refusal only together, such as
-    "<b>Mot de passe</b> est faux", one of them at least new: the login page may
-    show another one alone. A menu that reads "Accès" then "Bloqué ?" at every
-    login says nothing of this one."""
+    "<b>Mot de passe</b> est faux": each piece alone names none, and the login
+    page may show one of them on its own."""
     lowered = [segment.lower() for segment in segments]
     text = " ".join(lowered)
     starts = [0]
@@ -483,13 +485,14 @@ def _split_refusals(segments: list[str], known: set[str]) -> set[int]:
         starts.append(starts[-1] + len(segment) + 1)
     split: set[int] = set()
     for marker in _BAD_CREDENTIALS_MARKERS + _ACCESS_LOCKED_MARKERS:
+        if marker == _BARE_LOCK_MARKER:
+            continue
         at = text.find(marker)
         while at >= 0:
             first = bisect_right(starts, at) - 1
             last = bisect_right(starts, at + len(marker) - 1) - 1
-            span = range(first, last + 1)
-            if first != last and any(segments[index] not in known for index in span):
-                split.update(span)
+            if first != last:
+                split.update(range(first, last + 1))
             at = text.find(marker, at + 1)
     return split
 
