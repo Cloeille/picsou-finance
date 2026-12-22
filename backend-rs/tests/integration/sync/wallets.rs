@@ -1,5 +1,6 @@
 //! On-chain wallets: WalletController over HTTP, the chains stubbed with wiremock.
 
+use crate::connectors::support::{assert_left_alone, keep_by_hand};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -1015,4 +1016,26 @@ async fn wallet_add_and_sync_with_live_price_service_do_not_deadlock_sqlite() {
     .expect("wallet sync must not deadlock SQLite writer_gate");
     assert_eq!(sync_resp.status, StatusCode::OK, "{}", sync_resp.text());
     assert_eq!(sync_resp.json()["currentBalance"], num("5001.00"));
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone() {
+    let h = Harness::new().await;
+    h.evm(&[("ethereum", &wei(1_000_000_000_000_000_000))], &[])
+        .await;
+    h.prices(&[("ETH", "2000")]);
+    h.add("EVM", EVM_ADDRESS, None).await;
+    let wallet = h.wallets().await[0]["id"].as_i64().unwrap();
+    let external_id = format!("wallet_evm_{wallet}");
+    keep_by_hand(&h.app, &h.client, &external_id).await;
+
+    let response = h
+        .client
+        .post(&format!("/api/crypto/wallet/{wallet}/sync"))
+        .send()
+        .await;
+
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert_eq!(response.json()["type"], "PEER_LOAN");
+    assert_left_alone(&h.app, &external_id).await;
 }

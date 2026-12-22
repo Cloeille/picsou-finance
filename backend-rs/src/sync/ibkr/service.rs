@@ -660,6 +660,7 @@ async fn empty_numberless_account(
     let Some(mut account) =
         accounts::find_by_external_id_and_member(&mut *conn, NUMBERLESS_EXTERNAL_ID, member_id)
             .await?
+            .filter(|a| !a.is_kept_by_hand())
     else {
         return Ok(());
     };
@@ -707,6 +708,12 @@ async fn upsert_account(
             "IBKR: skipping resurrection of soft-deleted account {} for member {member_id}",
             masked_account(&data.account_id)
         );
+        return Ok(None);
+    }
+
+    if let Some(account) = &existing
+        && accounts::kept_by_hand(account, "IBKR")
+    {
         return Ok(None);
     }
 
@@ -961,7 +968,8 @@ async fn fetch_trade_history(
         let found: sqlx::Result<Found> = async {
             let account =
                 accounts::find_by_external_id_and_member(&mut conn, &external_id, member_id)
-                    .await?;
+                    .await?
+                    .filter(|a| !a.is_kept_by_hand());
             let (progress, last_cash_days) = match &account {
                 Some(account) => (
                     connection::trade_progress(&mut conn, account.id).await?,
@@ -973,7 +981,7 @@ async fn fetch_trade_history(
         }
         .await;
         let (account, progress, last_cash_days) = match found {
-            // No live account: deleted by the user (not resurrected) or not written.
+            // No live account: deleted by the user (not resurrected), kept by hand or not written.
             Ok((None, _, _)) => continue,
             Ok((Some(account), progress, last_cash_days)) => (account, progress, last_cash_days),
             Err(e) => {

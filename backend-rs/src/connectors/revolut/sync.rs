@@ -671,6 +671,10 @@ async fn upsert_account(
     let now = state.clock.now();
     let existing = find_active_account(&mut *conn, data, member_id).await?;
     let account = match existing {
+        // Its pockets still hang from it.
+        Some(account) if accounts::kept_by_hand(&account, PROVIDER) => {
+            return Ok(Some(account.id));
+        }
         Some(mut account) => {
             apply_existing_update(&mut account, data, &currency, parent_account_id, now);
             accounts::update(&mut *conn, &account, now).await?

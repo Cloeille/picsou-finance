@@ -1,6 +1,7 @@
 //! IbkrControllerTest, IbkrSyncServiceTest and IbkrStatusWriterTest over HTTP, with the Flex Web
 //! Service stubbed by wiremock. Synthetic account ids and tokens only.
 
+use crate::connectors::support::{assert_left_alone, keep_by_hand};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2775,4 +2776,19 @@ async fn the_cash_from_the_opening_is_proved_by_the_request_that_reached_it() {
             .await
             .unwrap();
     assert!(!covered);
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("AAPL", "180").await;
+    f.flex(&[&statement("", MIXED)]).await;
+    assert_eq!(f.sync().await.0, StatusCode::OK);
+    keep_by_hand(&f.app, &f.admin, "ibkr_U1234567").await;
+
+    let (status, body) = f.sync().await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_left_alone(&f.app, "ibkr_U1234567").await;
 }

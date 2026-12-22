@@ -1024,6 +1024,7 @@ async fn upsert_account(
     let now = state.clock.now();
     let iban = data.iban.clone().filter(|i| !i.trim().is_empty());
     let account = match existing {
+        Some(account) if accounts::kept_by_hand(&account, PROVIDER) => return Ok(()),
         Some(mut account) => {
             account.name = data.name.clone();
             account.account_type = data.account_type;

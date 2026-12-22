@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::support::{admin, answer, app_with_sidecar, count, d, member, n, settle};
+use super::support::{
+    admin, answer, app_with_sidecar, assert_left_alone, count, d, keep_by_hand, member, n, settle,
+};
 
 const URL: &str = "REVOLUT_AUTH_URL";
 const IBAN: &str = "FR7630006000011234567890189";
@@ -1016,4 +1018,44 @@ async fn desktop_status_is_disconnected_after_forget_even_with_imported_wallets(
             "webviewLoginSupported": true
         })
     );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    mount_sync(
+        &sidecar,
+        json!([{
+            "externalId": "rev-a", "name": "Revolut EUR", "type": "CHECKING", "iban": IBAN,
+            "balance": n("1500.00"), "currency": "EUR",
+            "transactions": [
+                { "externalId": "tx-coffee", "date": "2026-09-20", "description": "Coffee", "amount": n("-3.50") }
+            ]
+        }]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    let import = async || {
+        discover(
+            &app,
+            &client,
+            json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
+        )
+        .await;
+        let confirmed = client
+            .post("/api/revolut/sync/confirm")
+            .json(
+                &json!({ "selectedExternalIds": ["rev-a"], "remember": false, "voluntary": false }),
+            )
+            .send()
+            .await;
+        assert_eq!(confirmed.status, 204, "{}", confirmed.text());
+    };
+    import().await;
+    keep_by_hand(&app, &client, "rev-a").await;
+
+    import().await;
+
+    assert_left_alone(&app, "rev-a").await;
 }

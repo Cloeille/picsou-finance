@@ -108,6 +108,20 @@ pub async fn find_by_external_id_and_member<'e>(
         .await
 }
 
+/// Whether a sync must write nothing on the account it found: see [`Account::is_kept_by_hand`].
+/// Said in the log, since the bank still lists it and its balance there no longer shows here.
+pub fn kept_by_hand(account: &Account, provider: &str) -> bool {
+    let kept = account.is_kept_by_hand();
+    if kept {
+        tracing::info!(
+            "{provider} left an account alone: the member keeps it by hand (member={}; account={})",
+            account.member_id,
+            account.id
+        );
+    }
+    kept
+}
+
 pub async fn find_all_by_member_and_provider<'e>(
     db: impl DbExec<'e>,
     member_id: i64,

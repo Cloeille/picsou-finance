@@ -1,5 +1,6 @@
 //! Wise jars: /api/wise over HTTP, Wise stubbed with wiremock (WISE_API_URL).
 
+use crate::connectors::support::{assert_left_alone, keep_by_hand};
 use std::time::Duration;
 
 use picsou::ledger::sidecar::SyncStatus;
@@ -775,4 +776,18 @@ async fn the_database_stays_writable_while_the_rate_of_a_jar_is_asked() {
     .await
     .expect("the USD jar's snapshot");
     assert_eq!(usd_jar_eur, "461.106".parse().unwrap());
+}
+
+#[tokio::test]
+async fn a_jar_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let wise = Wise::start().await;
+    let (_, client) = wise.member("alice").await;
+    wise.jars(TOKEN, PERSONAL_JARS).await;
+    assert_eq!(connect(&client, TOKEN).await.status, StatusCode::OK);
+    keep_by_hand(&wise.app, &client, "wise_jar_102").await;
+
+    let response = client.post("/api/wise/sync").send().await;
+
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert_left_alone(&wise.app, "wise_jar_102").await;
 }

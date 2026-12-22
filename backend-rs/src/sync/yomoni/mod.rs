@@ -507,6 +507,7 @@ async fn write_contract(
     )
     .await?
     {
+        Some(existing) if accounts::kept_by_hand(&existing, PROVIDER) => return Ok(false),
         Some(existing) => existing,
         None => {
             if accounts::exists_soft_deleted_by_external_id(&mut *conn, &external, member_id)

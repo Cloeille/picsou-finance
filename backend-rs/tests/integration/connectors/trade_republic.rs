@@ -15,7 +15,10 @@ use tokio::net::TcpListener;
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::support::{admin, answer, app_with_sidecar, count, d, fail, member, session_of, settle};
+use super::support::{
+    admin, answer, app_with_sidecar, assert_left_alone, count, d, fail, keep_by_hand, member,
+    session_of, settle,
+};
 
 const URL: &str = "TR_AUTH_URL";
 const BANK: SidecarBank = SidecarBank::TradeRepublic;
@@ -2460,4 +2463,31 @@ async fn csv_import_routes_pea_trades_to_canonical_tr_pea_over_older_pea_account
         .await,
         0
     );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    mount_session(&sidecar, default_owner()).await;
+    mount_export(&sidecar, &export(&[])).await;
+    let (app, _) = app(
+        &sidecar,
+        securities_socket(
+            r#"A {"categories":[{"categoryType":"stocksAndETFs","positions":[
+                {"isin":"IE0000000001","netSize":"10","averageBuyIn":"10"}]}]}"#,
+        ),
+    )
+    .await;
+    let (client, member_id) = admin(&app).await;
+    store_state(&app, member_id, "state-1", true, "IDLE").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    for external_id in ["tr_cash", "tr_securities"] {
+        keep_by_hand(&app, &client, external_id).await;
+    }
+
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    for external_id in ["tr_cash", "tr_securities"] {
+        assert_left_alone(&app, external_id).await;
+    }
 }

@@ -513,6 +513,7 @@ pub async fn upsert_account(
         return Ok(None);
     }
     let account = match existing {
+        Some(account) if accounts::kept_by_hand(&account, PROVIDER) => return Ok(None),
         Some(mut account) => {
             account.current_balance = data.balance_eur;
             // Null means the pocket is unknown this time: the last known one stays.

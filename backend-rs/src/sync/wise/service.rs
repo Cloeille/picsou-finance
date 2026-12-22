@@ -282,6 +282,7 @@ async fn upsert_jar(
         return Ok(None);
     }
     let mut account = match existing {
+        Some(account) if accounts::kept_by_hand(&account, PROVIDER) => return Ok(None),
         Some(mut account) => {
             account.current_balance = jar.total_worth;
             account.currency = jar.currency.clone();

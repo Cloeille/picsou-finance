@@ -1292,6 +1292,7 @@ async fn upsert_account(
         .await?;
     }
     let mut account = match existing {
+        Some(account) if accounts::kept_by_hand(&account, provider) => return Ok(()),
         Some(account) => account,
         None => {
             let deleted = accounts::exists_soft_deleted_by_external_id(

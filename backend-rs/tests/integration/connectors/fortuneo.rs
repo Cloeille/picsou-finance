@@ -8,7 +8,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, fail, member, n, session_of,
+    settle, store_session,
 };
 
 const URL: &str = "FORTUNEO_AUTH_URL";
@@ -2045,4 +2046,19 @@ async fn a_followed_instrument_is_asked_from_the_following_lines_first_operation
         history_starts(&justetf, TARGET).await,
         vec!["2022-01-01".to_owned()]
     );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!([checking(
+            "100",
+            vec![tx(Some("op-1"), "2026-01-10", "COFFEE", "-3.50")]
+        )]),
+    )
+    .await;
+    check_kept_by_hand(BANK, URL, "/api/fortuneo", &sidecar, "ft_chk-1").await;
 }

@@ -149,7 +149,7 @@ fn tag(
 }
 
 impl Write<'_> {
-    /// The account's upserted rows, or nothing when the user deleted it. The provider label is
+    /// The account's upserted rows, or nothing when the user deleted it or keeps it by hand. The provider label is
     /// rewritten on every sync; a logo is set on a new account and only filled on one that has
     /// none.
     async fn upsert_account(
@@ -164,6 +164,9 @@ impl Write<'_> {
             accounts::find_by_external_id_and_member(&mut *conn, &data.external_id, member_id)
                 .await?;
         let mut account = match existing {
+            Some(account) if accounts::kept_by_hand(&account, self.bank.provider()) => {
+                return Ok(());
+            }
             Some(account) => account,
             None => {
                 if accounts::exists_soft_deleted_by_external_id(

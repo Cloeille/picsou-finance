@@ -8,8 +8,8 @@ use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, balances, count, d, edit_account, fail, member, n,
-    seed_account, session_of, settle,
+    admin, answer, app_with_sidecar, assert_left_alone, balances, count, d, edit_account, fail,
+    keep_by_hand, member, n, seed_account, session_of, settle,
 };
 
 const URL: &str = "CIC_AUTH_URL";
@@ -1376,4 +1376,34 @@ async fn editing_the_provider_does_not_hide_an_account_from_its_sites_sync() {
     // Converted to a type kept by hand, the account leaves its sync and takes any provider.
     let lender = edit_account(&app, &client, "cic_gone", "PEER_LOAN", Some("Paul")).await;
     assert_eq!(lender, "Paul");
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts/listing",
+        listing(
+            vec![account("1", "CHECKING", "10")],
+            &["CHECKING", "SAVINGS"],
+        ),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    login(&sidecar, &app, &client).await;
+    keep_by_hand(&app, &client, "cic_1").await;
+
+    assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+    settle(&app).await;
+
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+    assert_left_alone(&app, "cic_1").await;
+
+    // Turned back to a type the bank feeds, it is synced again.
+    edit_account(&app, &client, "cic_1", "CHECKING", None).await;
+    assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+    settle(&app).await;
+    assert_eq!(balances(&app).await, vec![("cic_1".into(), d("10"))]);
 }

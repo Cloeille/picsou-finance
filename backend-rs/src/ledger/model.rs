@@ -373,9 +373,17 @@ impl Account {
         self.is_synced_corum_life() || self.is_synced_yomoni_life() || self.is_synced_linxea()
     }
 
+    /// An account the member converted to a type no bank connector feeds, an SCPI or a peer loan
+    /// (`PUT /api/accounts/{id}` makes it manual): theirs from then on, whatever its bank lists.
+    /// `is_manual` alone does not tell: accounts synced for years can carry it from versions whose
+    /// form sent it, and skipping those would freeze them. Turning the type back resumes the sync.
+    pub fn is_kept_by_hand(&self) -> bool {
+        self.is_manual && matches!(self.account_type, AccountType::Scpi | AccountType::PeerLoan)
+    }
+
     /// Whether a synced account can be switched to a hand-kept manual ledger (#560).
     /// Only synced Enable Banking cash-ledger accounts (excluding loans) qualify: Enable Banking
-    /// is the connector that skips manual accounts on re-sync.
+    /// is the connector that lists accounts whose balance it does not refresh.
     pub fn can_be_taken_over(&self) -> bool {
         !self.is_manual
             && self.requisition_id.is_some()

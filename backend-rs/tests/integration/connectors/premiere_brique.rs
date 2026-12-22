@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use wiremock::MockServer;
 
 use super::support::{
-    admin, answer, app_with_sidecar, balances, d, fail, n, seed_relabelled, session_of, settle,
-    store_session,
+    admin, answer, app_with_sidecar, balances, check_kept_by_hand, d, fail, n, seed_relabelled,
+    session_of, settle, store_session,
 };
 
 const URL: &str = "PREMIERE_BRIQUE_AUTH_URL";
@@ -3725,4 +3725,11 @@ async fn the_repayments_add_up_by_month_of_payment_for_the_owner_only() {
     );
     let (other, _) = super::support::member(&app, "other-member").await;
     assert_eq!(other.get(&path).send().await.status, 404);
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/portfolio", snapshot(vec![], "20", Some(vec![]))).await;
+    check_kept_by_hand(BANK, URL, BASE, &sidecar, "premiere_brique_wallet").await;
 }

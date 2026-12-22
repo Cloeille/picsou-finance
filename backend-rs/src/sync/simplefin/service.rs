@@ -319,6 +319,11 @@ async fn upsert_account(
         );
         return Ok(None);
     }
+    if let Some(account) = &existing
+        && accounts::kept_by_hand(account, PROVIDER)
+    {
+        return Ok(None);
+    }
     let currency = data.currency.as_deref().unwrap_or_default().to_uppercase();
     // Mapped once: a new account's type depends on it, and the write below reuses it.
     let mapped = holdings::map(&data.holdings, &currency);
