@@ -115,7 +115,7 @@ pub async fn sync(
 ) -> Result<Vec<RevolutAccountData>, JobError> {
     tracing::info!("Requesting Revolut sync via revolut-auth sidecar for member {member_id}");
     let http = SidecarHttp::new(state, SERVICE, "Revolut");
-    let _poller = Poller(tokio::spawn(poll_progress(
+    let poller = Poller(tokio::spawn(poll_progress(
         state.clone(),
         http.clone(),
         member_id,
@@ -139,6 +139,12 @@ pub async fn sync(
         }
     };
     if !response.is_success() {
+        drop(poller);
+        // The last poll can be two seconds old, or never have run: the phase the job stopped at
+        // names the failed step in a problem report. A 409 is another job's, and so is its phase.
+        if response.status != StatusCode::CONFLICT {
+            forward_progress(state, &http, member_id).await;
+        }
         return Err(map_status(response.status, member_id));
     }
     if response.body.iter().all(u8::is_ascii_whitespace) {
@@ -200,39 +206,44 @@ fn map_status(status: StatusCode, member_id: i64) -> JobError {
     }
 }
 
-/// Polls the sidecar's phase every two seconds and forwards it to the member's progress; a failed
-/// poll is skipped, and a member with no job registered (the scheduler's resync) ignores it.
+/// Forwards the sidecar's phase to the member's progress every two seconds.
 async fn poll_progress(state: AppState, http: SidecarHttp, member_id: i64) {
     let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + POLL_DELAY, POLL_PERIOD);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let path = format!("/progress/{member_id}");
     loop {
         ticks.tick().await;
-        let Ok(response) = http
-            .send::<Value>(Method::GET, &path, None, POLL_TIMEOUT)
-            .await
-        else {
-            continue;
-        };
-        if !response.is_success() {
-            continue;
-        }
-        let Ok(node) = response.json::<Value>() else {
-            continue;
-        };
-        let Some(phase) = node.get("phase").filter(|p| !p.is_null()) else {
-            continue;
-        };
-        state.connectors.seams.revolut_progress.phase(
-            member_id,
-            PhaseUpdate {
-                phase: as_text(phase),
-                remaining_seconds: int_field(&node, "remainingSeconds"),
-                elapsed_seconds: int_field(&node, "elapsedSeconds"),
-                accounts_found: int_field(&node, "accountsFound"),
-            },
-        );
+        forward_progress(&state, &http, member_id).await;
     }
+}
+
+/// Reads the sidecar's phase once into the member's progress; a failed read is skipped, and a
+/// member with no job registered (the scheduler's resync) ignores it.
+async fn forward_progress(state: &AppState, http: &SidecarHttp, member_id: i64) {
+    let path = format!("/progress/{member_id}");
+    let Ok(response) = http
+        .send::<Value>(Method::GET, &path, None, POLL_TIMEOUT)
+        .await
+    else {
+        return;
+    };
+    if !response.is_success() {
+        return;
+    }
+    let Ok(node) = response.json::<Value>() else {
+        return;
+    };
+    let Some(phase) = node.get("phase").filter(|p| !p.is_null()) else {
+        return;
+    };
+    state.connectors.seams.revolut_progress.phase(
+        member_id,
+        PhaseUpdate {
+            phase: as_text(phase),
+            remaining_seconds: int_field(&node, "remainingSeconds"),
+            elapsed_seconds: int_field(&node, "elapsedSeconds"),
+            accounts_found: int_field(&node, "accountsFound"),
+        },
+    );
 }
 
 fn parse_accounts(response: &Value) -> Result<Vec<RevolutAccountData>, JobError> {
