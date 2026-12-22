@@ -291,7 +291,11 @@ withholdings are still written as taxes, so its interest is missing from capital
 account, no repayment was left without a line). Gift codes and unknown operations are left to the
 member's rules. Each line
 serves one repayment, a repayment already stored whole is never split later, nor one stored split
-written whole, so none is counted twice.
+written whole, so none is counted twice. A split rounded from a line within 5 cents also stays as
+stored when LPB later corrects the schedule and gives the exact line (#1342). That repayment keeps its
+right gross amount, the capital of the earlier line and the rest as interest: off by what LPB corrected,
+usually a few cents. The import only adds rows, and nothing on a stored row says that it was rounded:
+correcting it would take a column to mark it, too much for that gap.
 
 Subscriptions, their cancellations, top-ups and withdrawals are moves between the member's own
 accounts and get the internal-transfer category; the wallet's own interest is capital income.

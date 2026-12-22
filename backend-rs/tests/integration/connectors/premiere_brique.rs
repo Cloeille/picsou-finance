@@ -1799,6 +1799,40 @@ async fn the_wallets_own_interest_is_capital_income_typed_interest() {
     );
 }
 
+/// The gross amount is right either way, and nothing on a stored row says that it was rounded (#1342).
+#[tokio::test]
+async fn a_split_rounded_from_a_near_line_stays_once_the_schedule_states_the_exact_one() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let mut repayment = operation("rep", "REPAYMENT", "60.00", "2026-12-04T05:47:00+01:00");
+    repayment["project"] = json!("Projet Alpha");
+    repayment["instalmentNumber"] = json!(2);
+    let read = |gross: &str, parts: [&str; 4]| {
+        let mut body = snapshot(
+            vec![loan("L1", "Projet Alpha", "500", "460")],
+            "60",
+            Some(vec![]),
+        );
+        body["walletOperations"] = json!([repayment]);
+        body["instalments"] = json!([instalment("Projet Alpha", 2, true, "2026-12-04", parts)]);
+        body["instalments"][0]["amountEur"] = n(gross);
+        body
+    };
+
+    // 3 cents from the only line of its rank: its capital, the rest as interest.
+    let rounded = read("60.03", ["40", "20.03", "0", "0"]);
+    let exact = read("60.00", ["40.02", "19.98", "0", "0"]);
+    two_syncs(&app, &sidecar, rounded, exact).await;
+
+    assert_eq!(
+        wallet_transactions(&app).await,
+        [
+            ("REPAYMENT rep (capital)".to_owned(), d("40")),
+            ("REPAYMENT rep".to_owned(), d("20")),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_settled_split_a_failing_twin_and_a_stale_subscription_write_nothing_twice() {
     let sidecar = MockServer::start().await;
