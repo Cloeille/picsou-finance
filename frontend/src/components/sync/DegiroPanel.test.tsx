@@ -60,9 +60,24 @@ it('keeps waiting when the phone drops the request while the member approves', a
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
   expect(await screen.findByText('sync.degiro.approvalPrompt')).toBeVisible()
 
+  // The session is stored before its first import ends: the panel imports before it closes.
+  let imported: (answer: unknown) => void = () => {}
+  post.mockReturnValueOnce(new Promise(resolve => { imported = resolve }))
   session.isActive = true
   await vi.advanceTimersByTimeAsync(3_000)
+  await waitFor(() => expect(post).toHaveBeenLastCalledWith('/degiro/sync'))
+  expect(onConnected).not.toHaveBeenCalled()
+  imported({ data: {} })
   await waitFor(() => expect(onConnected).toHaveBeenCalledOnce())
+})
+
+it('says the approval never came once the backend has stopped waiting', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  post.mockResolvedValueOnce(APPROVAL).mockRejectedValueOnce(new Error('Network Error'))
+  await signIn()
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+  await vi.advanceTimersByTimeAsync(163_000)
+  expect(await screen.findByText('sync.degiro.errors.notApproved')).toBeVisible()
 })
 
 it('requires a six-digit DEGIRO code and keeps leading zeroes', async () => {

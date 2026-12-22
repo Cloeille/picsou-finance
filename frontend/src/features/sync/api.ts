@@ -460,6 +460,12 @@ export const revolutApi = {
 // --- DEGIRO ---
 
 export const degiroApi = {
+  /** One status read that gives up after `timeoutMs`, outside the query cache. */
+  getStatusWithin: (timeoutMs: number) =>
+    api
+      .get<DegiroSessionStatus>('/degiro/status', { skipGlobalErrorRedirect: true, timeout: timeoutMs })
+      .then(r => r.data),
+
   initiateAuth: (username: string, password: string) =>
     api
       .post<DegiroAuthInitResponse>('/degiro/auth/initiate', { username, password })

@@ -58,7 +58,8 @@ pace come from DEGIRO's own login page:
   `inAppTOTPInvalid` end the wait; an HTTP 200 carries the session; anything else, an outage included,
   means "not yet".
 - The panel shows "approve in the app" while that request is open. When the phone drops it, the panel
-  polls the session status, because the backend finishes the login on its own.
+  polls the session status (`use-lost-confirmation.ts`), because the backend finishes the login on its own,
+  then runs `POST /api/degiro/sync`: the session is stored before the first import ends.
 - The token opens the session once approved, so it is never logged. Asking for an SMS code instead, as the
   page offers, is not supported.
 

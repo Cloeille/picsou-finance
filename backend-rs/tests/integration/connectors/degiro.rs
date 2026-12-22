@@ -184,6 +184,14 @@ async fn a_login_approved_in_the_app_completes_without_a_code() {
     );
 
     sidecar.reset().await;
+    fail(&sidecar, "/complete", 502, json!({})).await;
+    assert_eq!(
+        complete().await.json()["detail"],
+        "DEGIRO verification did not complete. Please try again.",
+        "a failure after the approval does not blame the member"
+    );
+
+    sidecar.reset().await;
     answer(&sidecar, "/complete", json!({ "sessionBlob": "blob" })).await;
     answer(&sidecar, "/portfolio", portfolio()).await;
     let approved = complete().await;

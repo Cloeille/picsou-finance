@@ -279,26 +279,31 @@ async fn complete(
     Json(req): Json<CompleteRequest>,
 ) -> AppResult<AxumJson<SessionStatusResponse>> {
     consume(&state, &policies::DEGIRO_AUTH, &ip, RATE_LIMITED)?;
-    let (timeout, rejected) = if req.code.is_some() {
+    const INCOMPLETE: &str = "DEGIRO verification did not complete. Please try again.";
+    let approval = req.code.is_none();
+    let (timeout, rejected) = if approval {
+        (APPROVAL_TIMEOUT, INCOMPLETE)
+    } else {
         (
             SIDECAR_TIMEOUT,
             "The verification code is invalid or has expired. Please request a new one.",
         )
-    } else {
-        (APPROVAL_TIMEOUT, NOT_APPROVED)
     };
-    let response = call(
+    let response = match call(
         &state,
         "/complete",
         &json!({ "processId": req.process_id, "code": req.code }),
         timeout,
         rejected,
-        false,
+        approval,
     )
-    .await?;
-    let blob = text(&response, "sessionBlob").ok_or_else(|| {
-        SyncError::uncoded("DEGIRO verification did not complete. Please try again.")
-    })?;
+    .await
+    {
+        // Only a 401 says the member did not approve: the login can also fail after they did.
+        Err(Failure::SessionExpired) => return Err(SyncError::uncoded(NOT_APPROVED).into()),
+        other => other?,
+    };
+    let blob = text(&response, "sessionBlob").ok_or_else(|| SyncError::uncoded(INCOMPLETE))?;
     Ok(AxumJson(
         store_session_and_sync(&state, &blob, auth.member_id).await?,
     ))

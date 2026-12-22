@@ -12,8 +12,10 @@ import {
   useInitiateDegiroAuth,
   useSyncDegiro,
 } from "@/features/sync/hooks"
-import { isLostRequest } from "@/features/sync/sidecar-errors"
+import { degiroApi } from "@/features/sync/api"
+import { syncKeys } from "@/features/sync/keys"
 import { useConnectorError } from "@/features/sync/use-connector-error"
+import { isLostConfirmation, useLostConfirmation } from "@/features/sync/use-lost-confirmation"
 import { extractTypedErrorCode } from "@/lib/connector-report"
 import { extractErrorMessage, getErrorDetail, getErrorStatus } from "@/lib/errors"
 import { formatDate } from "@/lib/utils"
@@ -22,7 +24,6 @@ type AuthState = "IDLE" | "AWAITING_TOTP" | "AWAITING_APPROVAL" | "ERROR"
 
 /** How long the backend can still be waiting for the approval once its request was lost. */
 const LOST_APPROVAL_WAIT_MS = 160_000
-const LOST_APPROVAL_POLL_MS = 3_000
 
 interface DegiroPanelProps {
   onConnected?: () => void
@@ -36,7 +37,6 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
   const [password, setPassword] = useState("")
   const [totpCode, setTotpCode] = useState("")
   const [processId, setProcessId] = useState<string | null>(null)
-  const [lostApprovalAt, setLostApprovalAt] = useState<number | null>(null)
   const { error, errorCode, setError } = useConnectorError()
   const notifyConnectedOnSuccess = useRef(false)
 
@@ -86,32 +86,32 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
     setAuthState("IDLE")
     setProcessId(null)
     setTotpCode("")
-    setLostApprovalAt(null)
   }
 
-  // The phone drops the request while the member is in the DEGIRO app. The backend still finishes the
-  // login, so the session status tells whether it went through.
-  const { refetch: refetchStatus } = status
-  useEffect(() => {
-    if (lostApprovalAt === null) return
-    const timer = setInterval(() => {
-      if (Date.now() - lostApprovalAt >= LOST_APPROVAL_WAIT_MS) {
-        setLostApprovalAt(null)
-        setProcessId(null)
-        setError(t("sync.degiro.errors.notApproved"))
-        setAuthState("ERROR")
-        return
-      }
-      void refetchStatus().then(({ data }) => {
-        if (!data?.isActive) return
-        setLostApprovalAt(null)
-        setProcessId(null)
-        setAuthState("IDLE")
-        setUsername("")
+  const failAuth = (message: string, code: string | null) => {
+    setError(message, code)
+    setAuthState("ERROR")
+    setProcessId(null)
+    setTotpCode("")
+  }
+
+  const watchLostConfirmation = useLostConfirmation()
+  const watchLostApproval = () => watchLostConfirmation({
+    readStatus: degiroApi.getStatusWithin,
+    waitMs: LOST_APPROVAL_WAIT_MS,
+    refreshes: [syncKeys.degiro()],
+    onConnected: () => {
+      resetAuth()
+      setUsername("")
+      // The session is stored before the first import ends, and the answer that says how it went is
+      // lost: import again, so that the account is there, or its error shown, before the panel closes.
+      sync.mutate(undefined, {
+        onSuccess: () => onConnected?.(),
+        onError: value => setError(formatError(value), extractTypedErrorCode(value)),
       })
-    }, LOST_APPROVAL_POLL_MS)
-    return () => clearInterval(timer)
-  }, [lostApprovalAt, refetchStatus, setError, t])
+    },
+    onTimeout: () => failAuth(t("sync.degiro.errors.notApproved"), null),
+  })
 
   const completeLogin = (id: string, code?: string) => {
     setError(null)
@@ -125,15 +125,8 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
           setPassword("")
         },
         onError: value => {
-          if (code === undefined && isLostRequest(value)) {
-            notifyConnectedOnSuccess.current = true
-            setLostApprovalAt(Date.now())
-            return
-          }
-          setError(formatError(value), extractTypedErrorCode(value))
-          setAuthState("ERROR")
-          setProcessId(null)
-          setTotpCode("")
+          if (code === undefined && isLostConfirmation(value)) watchLostApproval()
+          else failAuth(formatError(value), extractTypedErrorCode(value))
         },
       },
     )
