@@ -6,6 +6,8 @@ import { isLostRequest } from './sidecar-errors'
 const LOST_POLL_MS = 3_000
 /** Each check is its own bounded read, outside the query cache: a slow one never holds the next. */
 const LOST_READ_TIMEOUT_MS = 10_000
+/** Reads that may fail once the wait is over: the phone's network comes back after the page does. */
+const LOST_LATE_FAILURES = 5
 
 /** No answer from Picsou itself. One it did answer (refused, expired) carries a detail. */
 export function isLostConfirmation(error: unknown): boolean {
@@ -38,11 +40,13 @@ export function useLostConfirmation(): (lost: LostConfirmation) => void {
   useEffect(() => {
     if (watched === null) return
     let over = false
+    let lateFailures = 0
     const check = async () => {
       const status = await watched.readStatus(LOST_READ_TIMEOUT_MS).catch(() => null)
       if (over) return
-      // The deadline is read after the answer: a page suspended past it still gets one check.
+      // The deadline is read after the answer, so that a page suspended past it still gets one.
       if (!status?.isActive && Date.now() - watched.since < watched.waitMs) return
+      if (status === null && ++lateFailures < LOST_LATE_FAILURES) return
       over = true
       setWatched(null)
       if (!status?.isActive) {
