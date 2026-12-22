@@ -251,6 +251,10 @@ async fn a_refusal_split_by_a_tag_is_read_whole_even_if_the_login_page_shows_a_p
             "<p>Votre <b>mot de passe</b> est faux</p>",
             "INVALID_CREDENTIALS",
         ),
+        (
+            r#"<p><a href="/reset">Mot de passe</a> est faux</p>"#,
+            "INVALID_CREDENTIALS",
+        ),
         ("<p><b>Mot de passe</b> à changer</p>", "ACTION_REQUIRED"),
     ] {
         let answer = page(login_page(&format!("{label}{refusal}")));
@@ -264,13 +268,35 @@ async fn a_refusal_split_by_a_tag_is_read_whole_even_if_the_login_page_shows_a_p
 }
 
 #[tokio::test]
-async fn lines_that_only_read_as_a_refusal_end_to_end_do_not_forget_the_password() {
-    let menu = "<ul><li>Problème d'accès</li><li>Bloqué à l'étranger ?</li></ul>";
-    let (status, detail) = cic_login_as("12345678", menu, page(login_page(menu))).await;
-    assert_eq!(
-        (status, detail.as_str()),
-        (StatusCode::UNAUTHORIZED, "ACTION_REQUIRED")
-    );
+async fn a_menu_that_only_reads_as_a_refusal_end_to_end_does_not_forget_the_password() {
+    for menu in [
+        "<ul><li>Problème d'accès</li><li>Bloqué à l'étranger ?</li></ul>",
+        "<div><span>Problème d'accès</span> <span>Bloqué à l'étranger ?</span></div>",
+    ] {
+        let (status, detail) = cic_login_as("12345678", menu, page(login_page(menu))).await;
+        assert_eq!(
+            (status, detail.as_str()),
+            (StatusCode::UNAUTHORIZED, "ACTION_REQUIRED"),
+            "{menu}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_empty_banner_does_not_hide_the_refusal_below_it() {
+    let icon = r#"<div class="blocmsg alerte"><i class="icon"></i></div>"#;
+    let locked = banner("err", "Votre compte est bloqué.");
+    for (content, expected) in [
+        (format!("{icon}{locked}"), "INVALID_CREDENTIALS"),
+        (icon.to_owned(), "ACTION_REQUIRED"),
+    ] {
+        let (status, detail) = cic_login(page(login_page(&content))).await;
+        assert_eq!(
+            (status, detail.as_str()),
+            (StatusCode::UNAUTHORIZED, expected),
+            "{content}"
+        );
+    }
 }
 
 /// A notice the login page always shows is not why a login was refused: the refusal reads as if

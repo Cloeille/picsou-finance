@@ -732,6 +732,7 @@ class FlowTest(unittest.TestCase):
         for refusal, expected in [
             ("<p><b>Mot de passe</b> est faux</p>", "INVALID_CREDENTIALS"),
             ("<p>Votre <b>mot de passe</b> est faux</p>", "INVALID_CREDENTIALS"),
+            ('<p><a href="/reset">Mot de passe</a> est faux</p>', "INVALID_CREDENTIALS"),
             ("<p><b>Mot de passe</b> à changer</p>", "ACTION_REQUIRED"),
         ]:
             with self.subTest(refusal=refusal):
@@ -742,13 +743,31 @@ class FlowTest(unittest.TestCase):
 
                 self.assertEqual((response.status_code, response.json()["detail"]), (401, expected))
 
-    def test_lines_that_only_read_as_a_refusal_end_to_end_do_not_forget_the_password(self):
-        self.bank.login_notice = "<ul><li>Problème d'accès</li><li>Bloqué à l'étranger ?</li></ul>"
-        self.bank.refused_login = httpx.Response(200, text=login_page_with(self.bank.login_notice))
+    def test_a_menu_that_only_reads_as_a_refusal_end_to_end_does_not_forget_the_password(self):
+        for menu in [
+            "<ul><li>Problème d'accès</li><li>Bloqué à l'étranger ?</li></ul>",
+            "<div><span>Problème d'accès</span> <span>Bloqué à l'étranger ?</span></div>",
+        ]:
+            with self.subTest(menu=menu):
+                self.bank.login_notice = menu
+                self.bank.refused_login = httpx.Response(200, text=login_page_with(menu))
 
-        response = self.initiate(password="wrong")
+                response = self.initiate(password="wrong")
 
-        self.assertEqual((response.status_code, response.json()["detail"]), (401, "ACTION_REQUIRED"))
+                self.assertEqual((response.status_code, response.json()["detail"]), (401, "ACTION_REQUIRED"))
+
+    def test_an_empty_banner_does_not_hide_the_refusal_below_it(self):
+        icon = '<div class="blocmsg alerte"><i class="icon"></i></div>'
+        for page, expected in [
+            (icon + banner("err", "Votre compte est bloqué."), "INVALID_CREDENTIALS"),
+            (icon, "ACTION_REQUIRED"),
+        ]:
+            with self.subTest(expected=expected):
+                self.bank.refused_login = httpx.Response(200, text=login_page_with(page))
+
+                response = self.initiate(password="wrong")
+
+                self.assertEqual((response.status_code, response.json()["detail"]), (401, expected))
 
     def test_a_standing_notice_on_the_login_page_is_not_the_refusal(self):
         notice = banner("alerte", "Votre accès sera bloqué après trois essais : restez vigilant.")
@@ -900,6 +919,7 @@ class PageTextTest(unittest.TestCase):
             '<div class="blocmsg err">' * n,
             '<div class="bloctxt err">' * n,
             '<div class="' * n,
+            '<div class="' + "blocmsg err bloctxt err " * n + ">",
             "<div " * n,
             "<div " * n + ">",
             "<a>" * n,

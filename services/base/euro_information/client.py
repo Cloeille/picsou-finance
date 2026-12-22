@@ -76,8 +76,10 @@ _ACCESS_LOCKED_MARKERS = (
     "pas autorisé à accéder à ce service",
 )
 # The attributes of the <div> that holds an error message.
-_ERROR_BLOCK_RE = re.compile(r'class="[^"]*\bblocmsg\s+(?:err|alerte)\b[^"]*"')
-_OTP_ERROR_RE = re.compile(r'class="[^"]*\bbloctxt\s+err\b[^"]*"')
+# The closing quote is not looked for: from each match in an unclosed value, the
+# search for it would run to the end of the page.
+_ERROR_BLOCK_RE = re.compile(r'class="[^"]*\bblocmsg\s+(?:err|alerte)\b')
+_OTP_ERROR_RE = re.compile(r'class="[^"]*\bbloctxt\s+err\b')
 _TRANSACTION_ID_RE = re.compile(r"transactionId\s*:\s*'(?P<id>[^']+)'")
 _STATE_URL_RE = re.compile(r"""['"](?P<url>[^'"\s]*SOSD_OTP_GetTransactionState[^'"\s]*)['"]""")
 _CANCEL_URL_RE = re.compile(r"""['"](?P<url>[^'"\s]*SOSD_OTP_CancelTransaction[^'"\s]*)['"]""")
@@ -376,6 +378,8 @@ def _login_refusal(site: Site, login_page: str, page: str, typed: tuple[str, str
     messages = [message for message in _banners(page) if message not in standing or _names_a_refusal(message)]
     if not messages:
         return None
+    # An empty banner, such as an icon alone, is not the first word on the refusal.
+    messages = [message for message in messages if message] or messages[:1]
     message = " | ".join(messages)
     code = _refusal_code(messages[0], _LOCKED_MARKERS)
     if code == "ACTION_REQUIRED":
@@ -413,8 +417,10 @@ _HIDDEN_RE = re.compile(
 )
 
 
-# The tags that format words within a line: the text on both sides reads as one.
-_INLINE_TAG_RE = re.compile(r"</?(?:abbr|b|big|em|font|i|mark|small|span|strong|u)[\s/>]", re.IGNORECASE)
+# The tags that format words within a sentence: the text on both sides reads as one.
+_INLINE_TAG_RE = re.compile(
+    r"</?(?:a|abbr|b|big|br|em|font|i|label|mark|small|span|strong|sub|sup|u)[\s/>]", re.IGNORECASE
+)
 
 
 def _text_segments(page: str) -> list[str]:
@@ -472,12 +478,15 @@ def _new_text(login_page: str, refused: str) -> list[str]:
     """The text a refused login page shows that the login page did not: where
     the bank says why when it gives no error banner. Text naming a wrong
     password or a locked access counts even if the login page carried it,
-    hidden until the refusal, and so does each piece of it when tags split it."""
-    known = set(_text_segments(login_page))
+    hidden until the refusal, and so does each piece of it when tags split it,
+    unless the login page carried the same line whole: a menu that reads
+    "Accès" then "Bloqué ?" stands there at every login."""
+    shown = _text_lines(login_page)
+    known = {segment for line in shown for segment in line}
     seen: set[str] = set()
     new: list[str] = []
     for line in _text_lines(refused):
-        split = _split_refusals(line)
+        split = set() if line in shown else _split_refusals(line)
         for index, segment in enumerate(line):
             if index in split or ((segment not in known or _names_a_refusal(segment)) and segment not in seen):
                 seen.add(segment)

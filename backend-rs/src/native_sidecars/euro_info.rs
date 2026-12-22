@@ -1250,8 +1250,15 @@ fn login_refusal(login_page: &str, page: &str) -> Option<LoginRefusal> {
     if messages.is_empty() {
         return None;
     }
-    let message = messages.join(" | ");
-    let code = match refusal_code(&messages[0], LOCKED_MARKERS) {
+    // An empty banner, such as an icon alone, is not the first word on the refusal.
+    let message = messages
+        .iter()
+        .filter(|m| !m.is_empty())
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let first = messages.iter().find(|m| !m.is_empty());
+    let code = match refusal_code(first.map_or("", String::as_str), LOCKED_MARKERS) {
         "ACTION_REQUIRED" => refusal_code(&message, ACCESS_LOCKED_MARKERS),
         code => code,
     };
@@ -1297,10 +1304,12 @@ static TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("static regex")
 });
 
-/// The tags that format words within a line: the text on both sides reads as one.
+/// The tags that format words within a sentence: the text on both sides reads as one.
 static INLINE_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^</?(?:abbr|b|big|em|font|i|mark|small|span|strong|u)[\s/>]")
-        .expect("static regex")
+    Regex::new(
+        r"(?i)^</?(?:a|abbr|b|big|br|em|font|i|label|mark|small|span|strong|sub|sup|u)[\s/>]",
+    )
+    .expect("static regex")
 });
 
 /// The visible text segments of a page, in order: script and style bodies and comments left out.
@@ -1337,13 +1346,19 @@ fn text_segment(raw: &str) -> Option<String> {
 /// The text a refused login page shows that the login page did not: where the bank says why
 /// when it gives no error banner. Text naming a wrong password or a locked access counts even if
 /// the login page carried it, hidden until the refusal, and so does each piece of it when tags
-/// split it.
+/// split it, unless the login page carried the same line whole: a menu that reads "Accès" then
+/// "Bloqué ?" stands there at every login.
 fn new_text(login_page: &str, refused: &str) -> Vec<String> {
-    let known: HashSet<String> = text_segments(login_page).into_iter().collect();
+    let shown = text_lines(login_page);
+    let known: HashSet<String> = shown.iter().flatten().cloned().collect();
     let mut seen = HashSet::new();
     let mut new = Vec::new();
     for line in text_lines(refused) {
-        let split = split_refusals(&line);
+        let split = if shown.contains(&line) {
+            HashSet::new()
+        } else {
+            split_refusals(&line)
+        };
         for (index, segment) in line.into_iter().enumerate() {
             let fresh = (!known.contains(&segment) || names_a_refusal(&segment))
                 && !seen.contains(&segment);
