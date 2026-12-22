@@ -602,6 +602,22 @@ class CollectAccountsTest(unittest.IsolatedAsyncioTestCase):
                 await _collect_accounts(client, today=TODAY)
         self.assertEqual(raised.exception.detail, "SESSION_EXPIRED")
 
+    async def test_a_redirect_to_the_sign_in_or_logout_page_expires_the_session(self):
+        for location in ("/se-deconnecter?expire=1", "https://clients.boursobank.com/connexion/"):
+            for page in ("/trading/accounts/summary/", "/positions"):
+                with self.subTest(location=location, page=page):
+                    usual = per_handler()
+
+                    def handler(request, page=page, location=location, usual=usual):
+                        if page in request.url.path:
+                            return httpx.Response(302, headers={"Location": location})
+                        return usual(request)
+
+                    async with build_client(handler) as client:
+                        with self.assertRaises(HTTPException) as raised:
+                            await _collect_accounts(client, today=TODAY)
+                    self.assertEqual(raised.exception.detail, "SESSION_EXPIRED")
+
     async def test_a_trading_board_outage_fails_the_whole_sync(self):
         # Not "the PEA is worth its cash now": that would write a false loss
         # into the net-worth series.

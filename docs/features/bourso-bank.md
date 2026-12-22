@@ -385,7 +385,9 @@ backend makes again, refuse the whole sync. In order of how likely each is to bi
 
 - **Reconciliation**, in the sidecar *and* again in `BoursoSyncService`:
   `total ≈ cash + valuation` and `Σ position.amount ≈ valuation`, tolerance
-  `max(0.05 €, 0.1 %)` (Bourse Direct's). A truncated position list still looks
+  `max(0.05 €, 0.1 %)` (Bourse Direct's). The sidecar also makes the backend's own check,
+  `Σ position.amount ≈ total − cash`: on an account that is nearly all cash the first two can pass
+  and that one fail, and a backend refusal fails every account. A truncated position list still looks
   like a valid, smaller portfolio — this is the check that catches it.
 - **Completeness of the dashboard**: every `/compte/…/{32-hex}/` link on the page
   must be accounted for. Counted over the whole page rather than per section on

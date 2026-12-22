@@ -670,6 +670,14 @@ pub fn redirects_to_identity_selector(
     target.path().trim_end_matches('/') == IDENTITY_SELECTOR_PATH
 }
 
+/// A refusal, or a redirect to the sign-in or logout page: the session expired, the page is not at
+/// fault.
+fn ends_session(status: StatusCode, location: Option<&str>, current_url: &str) -> bool {
+    matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+        || (status.is_redirection() && location.is_some_and(|l| l.contains(LOGIN_PATH)))
+        || redirects_to_logout(status, location, current_url)
+}
+
 /// A redirect to the logout page, on any host: it is never followed.
 pub fn redirects_to_logout(status: StatusCode, location: Option<&str>, current_url: &str) -> bool {
     if !status.is_redirection() {
@@ -1340,7 +1348,11 @@ impl NativeBourso {
             .map_err(http_err)?;
 
         let status = response.status();
-        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+        let location = response
+            .headers()
+            .get(http::header::LOCATION)
+            .and_then(|v| v.to_str().ok());
+        if ends_session(status, location, &url) {
             return Err(NativeError::new(
                 StatusCode::UNAUTHORIZED,
                 "SESSION_EXPIRED",
@@ -1386,13 +1398,8 @@ impl NativeBourso {
         let location = response
             .headers()
             .get(http::header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        if status == StatusCode::UNAUTHORIZED
-            || status == StatusCode::FORBIDDEN
-            || (status.is_redirection() && location.contains(LOGIN_PATH))
-            || redirects_to_logout(status, Some(location), &positions_url)
-        {
+            .and_then(|v| v.to_str().ok());
+        if ends_session(status, location, &positions_url) {
             return Err(NativeError::new(
                 StatusCode::UNAUTHORIZED,
                 "SESSION_EXPIRED",

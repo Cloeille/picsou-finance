@@ -63,6 +63,8 @@ log = configure_logging("bourso-auth", quiet=("httpx",))
 
 BASE_URL = "https://clients.boursobank.com"
 LOGIN_PATH = "/connexion/"
+# Where BoursoBank sends an expired session (`?expire=1`).
+LOGOUT_PATH = "/se-deconnecter"
 VIRTUAL_PAD_PATH = "/connexion/clavier-virtuel?_hinclude=1"
 PASSWORD_PATH = "/connexion/saisie-mot-de-passe"
 SECURISATION_PATH = "/securisation"
@@ -509,6 +511,16 @@ async def _confirm_validation(client: httpx.AsyncClient, validation_token: str) 
 # ─── Accounts ───────────────────────────────────────────────────────────────
 
 
+def _ends_session(response: httpx.Response) -> bool:
+    """A refusal, or a redirect to the sign-in or logout page: the session expired, the page is not at fault."""
+    if response.status_code in (401, 403):
+        return True
+    if not response.is_redirect:
+        return False
+    location = response.headers.get("location", "")
+    return LOGIN_PATH in location or response.url.join(location).path.rstrip("/") == LOGOUT_PATH
+
+
 async def _fetch_trading_account(
     client: httpx.AsyncClient, api_url: str, user_hash: str, account_id: str
 ) -> dict[str, Any]:
@@ -521,7 +533,7 @@ async def _fetch_trading_account(
         },
         headers={"Accept": "application/json"},
     )
-    if response.status_code in (401, 403):
+    if _ends_session(response):
         raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
     if response.status_code != 200:
         log.warning(
@@ -552,9 +564,7 @@ async def _positions_page(client: httpx.AsyncClient, account_href: str, kind: st
     account_url = _same_origin_url(account_href, BASE_URL)
     positions_url = _same_origin_url(urljoin(account_url.rstrip("/") + "/", "positions"), account_url)
     response = await client.get(positions_url, follow_redirects=False)
-    if response.status_code in (401, 403) or (
-        response.is_redirect and LOGIN_PATH in response.headers.get("location", "")
-    ):
+    if _ends_session(response):
         raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
     if response.status_code != 200:
         log.warning("BoursoBank %s page failed (HTTP %s)", kind, response.status_code)
