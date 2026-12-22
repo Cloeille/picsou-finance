@@ -53,7 +53,7 @@ backend-rs/
 │   ├── sync/            Enable Banking, exchanges, wallets, IBKR, SimpleFIN, Wise, Louve, Finary
 │   ├── connectors/      one module per sidecar bank, and sidecar/, the generic sidecar client
 │   ├── native_sidecars/ the pure-HTTP banks served in-process (BoursoBank, CIC, CMES, DEGIRO,
-│   │                    Natixis Interépargne; Sofidy, which has no Python sidecar left)
+│   │                    Natixis Interépargne; Sofidy and Linxea, which have no Python sidecar)
 │   ├── transfer/        imports and exports: CSV, Actual Budget, HomeBank, Finary, the XLSX
 │   │                    workbook, the member export
 │   ├── ai/              AI transaction categorization
