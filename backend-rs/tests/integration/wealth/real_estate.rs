@@ -539,11 +539,12 @@ async fn foreign_currency_linked_loan_is_converted_to_eur_in_real_estate_and_pyr
 
 type Point = (String, rust_decimal::Decimal, rust_decimal::Decimal, String);
 
-/// Every point of the account, oldest first: date, balance, invested amount, source.
+/// The account's own points, oldest first: date, balance, invested amount, source. The days carried
+/// back before it was added are tested in `accounts::purchase_history`.
 async fn points(app: &TestApp, account: i64) -> Vec<Point> {
     picsou::db::query_as(
         "SELECT CAST(date AS TEXT), balance, invested_amount, CAST(source AS TEXT) \
-         FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+         FROM balance_snapshot WHERE account_id = $1 AND carried_back = FALSE ORDER BY date",
     )
     .bind(account)
     .fetch_all(&app.state.db)

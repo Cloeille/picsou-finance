@@ -56,6 +56,9 @@ const V22_IBKR_CASH_HISTORY_BACKFILL: &str =
     include_str!("migrations/V22__ibkr_cash_history_backfill.sql");
 const V23_LINXEA_SIDECAR_SESSION: &str = include_str!("migrations/V23__linxea_sidecar_session.sql");
 
+const V24_BALANCE_SNAPSHOT_CARRIED_BACK: &str =
+    include_str!("migrations/V24__balance_snapshot_carried_back.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -281,6 +284,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V23_LINXEA_SIDECAR_SESSION,
             checksum: sha256_checksum(V23_LINXEA_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "24",
+            description: "balance snapshot carried back",
+            sql: V24_BALANCE_SNAPSHOT_CARRIED_BACK,
+            checksum: sha256_checksum(V24_BALANCE_SNAPSHOT_CARRIED_BACK),
+            mode: MigrationMode::Transactional,
         },
     ]
 }
@@ -1479,6 +1489,7 @@ mod tests {
                 "the id of a deleted row is not reused after the rebuild"
             );
             assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            migrate_with(conn, &all)?;
             Ok(())
         })
         .expect("v23");

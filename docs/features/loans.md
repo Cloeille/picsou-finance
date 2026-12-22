@@ -53,6 +53,48 @@ manual loan brings the day's DERIVED point to the remaining capital
 (`valuation::refresh_today_point`), in the same transaction. A synced loan keeps the bank's figure,
 and terms that never repay, whose capital outgrows a stored balance, leave the point as it was.
 
+**The days before the loan was added (#1490).** The daily job only writes from the day the account
+exists. A scheduled loan is also carried back to its start date (`ledger/purchase_history.rs`):
+one DERIVED point at `start_date` with `borrowedAmount`, then one per instalment date with the
+schedule's remaining capital. History is read by changes, so a point per instalment is enough: a
+property's or a loan's last point before the displayed window seeds it (`history_changes`), as an
+insurer's last statement does, so a purchase older than the window still counts in it.
+
+- **Only before the account's own history.** The points stop before its first other point (a typed
+  statement, the creation-day or daily snapshot, a synced day, a history rebuilt from transactions
+  or imported: Finary and HomeBank write days before the account's creation) and before today: after
+  a typed statement the curve holds its figure until the next point, not the schedule. A
+  rebuild that leaves a manual loan no earlier point gets the schedule up to today.
+- **Never without its property.** A loan linked (`linked_account_id`) to a property that has no
+  purchase date or price is not carried back, however it is redrawn: alone, the debt would weigh on
+  days the property is missing from. Saving the property redraws its loans, so filling the date in
+  draws them and clearing it removes their points. So does turning the financed account into a
+  property, or back. A loan with no linked property is not concerned.
+- **Not a saving.** Savings goals skip the carried-back points (`wealth/goals/progress.rs`): the
+  step from the purchase price to the first real value is no month's contribution.
+- **Redrawn wherever they could change.** `purchase_history::refresh` reloads the terms and redraws
+  the points after saving the loan form (`PUT /debt`), after a BPCE sync writes the terms, after a
+  manual loan's rebuild from transactions (`manual_ledger::reconstruct_snapshots_from_db`, which
+  replaces every DERIVED row) and after a Finary import rebuilds a mapped loan. The result does not
+  depend on whether the terms or the transactions came first, and a deleted transaction gives its
+  days back to the schedule.
+- **Accounts saved before this existed.** The daily job carries back each property and loan that has
+  no carried-back point (`purchase_history::fill_missing`), and leaves the others to the redraws
+  above, so a foreign currency's past is not converted again every day.
+- **Never anyone else's row.** The points are marked `balance_snapshot.carried_back` (V177/V24);
+  only marked DERIVED rows are ever deleted. A day a sync writes in place (`snapshots::upsert`)
+  loses the mark and is kept; a statement typed over a carried-back day stays MANUAL. The account
+  row is locked while the points are redrawn, so two saves at once cannot both keep theirs.
+- **Account changes.** Changing the account's type or currency deletes its carried-back points
+  (before a take-over could turn them into statements), then redraws them for what the account is
+  now: none for another type, none until the next redraw if the new currency has no rate yet. When a
+  sync sets another type back, the daily job deletes them.
+- The points are converted at today's rate of the account's currency, as a rebuild converts, to 8
+  decimals. When a point is due and no rate is known, a redraw only deletes the old ones, which may
+  come from another date, schedule or currency; so does a schedule that grows past what a balance
+  can hold. A loan without a schedule carries nothing back.
+  Ownership shares apply when the history is read.
+
 ### Key files
 
 - `backend-rs/src/ledger/loans.rs` — entity (now includes `insuranceMonthly`, `fileFees`)

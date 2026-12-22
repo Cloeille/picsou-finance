@@ -32,8 +32,8 @@ use crate::ledger::prices::PriceNeeds;
 use crate::ledger::snapshots::NewSnapshot;
 use crate::ledger::valuation::SnapshotContext;
 use crate::ledger::{
-    access, accounts, categorize, display_prefs, holdings, manual_ledger, members, snapshots,
-    transactions, valuation,
+    access, accounts, categorize, display_prefs, holdings, manual_ledger, members,
+    purchase_history, snapshots, transactions, valuation,
 };
 
 static COLOR: LazyLock<regex::Regex> =
@@ -503,6 +503,9 @@ pub async fn update(
         req.ticker.as_deref(),
         [""; 0],
     );
+    for loan in purchase_history::loans_financing(&mut state.db.pool_handle(), id).await? {
+        needs.currency(&loan.currency);
+    }
     state
         .ledger
         .prices
@@ -514,6 +517,7 @@ pub async fn update(
         super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
     let name_changed = req.name() != account.name;
     let previous_type = account.account_type;
+    let previous_currency = account.currency.clone();
     if previous_type != AccountType::Scpi
         && kind == AccountType::Scpi
         && !holdings::find_by_account(&mut tx, account.id)
@@ -599,6 +603,13 @@ pub async fn update(
     } else {
         false
     };
+    // Carried back from the old type's purchase or schedule, or at the old currency's rate: gone
+    // before a take-over would turn them into statements, redrawn once the account is saved (#1490).
+    let redraw = previous_type != kind
+        || !purchase_history::same_currency(&previous_currency, &account.currency);
+    if redraw || taken_over {
+        purchase_history::forget(&mut tx.as_handle(), account.id).await?;
+    }
     if taken_over {
         account.is_manual = true;
         // Detach the requisition so deleting the last remaining synced sibling removes it;
@@ -644,6 +655,23 @@ pub async fn update(
     }
     let saved = accounts::update(&mut tx, &account, ctx.now).await?;
     account.updated_at = saved.updated_at;
+    if redraw {
+        purchase_history::refresh(
+            &mut tx.as_handle(),
+            ctx.prices,
+            &account,
+            ctx.today,
+            ctx.now,
+        )
+        .await?;
+    }
+    if previous_type != kind && [previous_type, kind].contains(&AccountType::RealEstate) {
+        // A loan is drawn or not by the purchase of the property it finances.
+        for loan in purchase_history::loans_financing(&mut tx.as_handle(), id).await? {
+            purchase_history::refresh(&mut tx.as_handle(), ctx.prices, &loan, ctx.today, ctx.now)
+                .await?;
+        }
+    }
     if taken_over {
         manual_ledger::reconstruct_snapshots_from_db(
             &mut tx.as_handle(),
@@ -1004,6 +1032,17 @@ pub async fn add_snapshot(
             &mut tx.as_handle(),
             &account,
             ctx.prices,
+            ctx.today,
+            ctx.now,
+        )
+        .await?;
+    }
+    if !manual_ledger {
+        // The rebuild does it too: nothing is carried back past a typed statement (#1490).
+        purchase_history::refresh(
+            &mut tx.as_handle(),
+            ctx.prices,
+            &account,
             ctx.today,
             ctx.now,
         )

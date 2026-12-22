@@ -1337,3 +1337,52 @@ async fn transactions_page_until_a_short_batch() {
         .await;
     assert_eq!(f.preview().await["totalTransactionCount"], 201);
 }
+
+#[tokio::test]
+async fn a_property_mapped_in_another_currency_is_carried_back_again_at_its_new_rate() {
+    let f = Finary::start().await;
+    f.ready().await;
+    f.accounts(
+        "real_estates",
+        json!([{"id": "re-1", "name": "Flat", "balance": 275000, "currency": {"code": "EUR"}}]),
+    )
+    .await;
+    let flat = f
+        .account("Flat", AccountType::RealEstate, |a| {
+            a.currency = "CHF".into();
+            a.is_manual = true;
+        })
+        .await
+        .id;
+    // Drawn while the flat was in CHF.
+    f.app
+        .state
+        .db
+        .execute_batch(&format!(
+            "INSERT INTO real_estate_metadata (account_id, member_id, purchase_price, purchase_date) \
+             VALUES ({flat}, {member}, 240000, '2017-09-18'); \
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source, carried_back) \
+             VALUES ({flat}, '2017-09-18', 252000, 252000, now(), 'DERIVED', TRUE)",
+            member = f.member_id,
+        ))
+        .await
+        .unwrap();
+
+    let preview = f.preview().await;
+    let (status, body) = f
+        .execute(
+            preview["fileToken"].as_str().unwrap(),
+            json!([map_existing("re-1", "real_estates", flat)]),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(f.reload(flat).await.currency, "EUR");
+    let carried: rust_decimal::Decimal = picsou::db::query_scalar(
+        "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = '2017-09-18'",
+    )
+    .bind(flat)
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(carried, d("240000"));
+}

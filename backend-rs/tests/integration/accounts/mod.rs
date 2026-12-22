@@ -10,6 +10,7 @@ mod isin_history;
 mod positions;
 mod price_alias_chart;
 mod price_alias_profile;
+mod purchase_history;
 mod reads;
 mod realized_pnl;
 mod restore;

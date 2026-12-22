@@ -11,7 +11,7 @@ use crate::error::AppResult;
 use crate::ledger::model::AccountType;
 use crate::ledger::sidecar::SyncStatus;
 use crate::ledger::snapshots::NewSnapshot;
-use crate::ledger::{accounts, holdings, providers, snapshots, valuation};
+use crate::ledger::{accounts, holdings, providers, purchase_history, snapshots, valuation};
 
 /// Max security profiles refreshed in one weekly pass (rate-limited unofficial sources).
 pub const SECURITY_PROFILE_BATCH: usize = 40;
@@ -93,6 +93,9 @@ pub async fn daily_snapshots(state: &AppState) -> AppResult<usize> {
     let now = state.clock.now();
     let members = member_ids(state).await?;
     let mut written = 0usize;
+    if let Err(e) = purchase_history::forget_retyped(&state.db).await {
+        tracing::error!("Carried-back points of retyped accounts not deleted: {e}");
+    }
 
     for member_id in members {
         let member_accounts = match accounts::find_all_by_member(&state.db, member_id).await {
@@ -105,6 +108,20 @@ pub async fn daily_snapshots(state: &AppState) -> AppResult<usize> {
             }
         };
         for account in member_accounts {
+            if let Err(e) = purchase_history::fill_missing(
+                &state.db,
+                &*state.ledger.prices,
+                &account,
+                today,
+                now,
+            )
+            .await
+            {
+                tracing::error!(
+                    "Account {} (member {member_id}) not carried back to its purchase: {e}",
+                    account.id
+                );
+            }
             let existing = match snapshots::find_by_account_and_date(&state.db, account.id, today)
                 .await
             {
