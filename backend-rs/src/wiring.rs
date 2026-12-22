@@ -45,6 +45,7 @@ use crate::market::boursorama::Boursorama;
 use crate::market::coingecko::CoinGecko;
 use crate::market::justetf::{DistributionPolicy, JustEtf, Replication, proxy_isin_for_index};
 use crate::market::openfigi::OpenFigi;
+use crate::market::page_prices::one_at_a_time;
 use crate::market::prices::PriceService;
 use crate::market::yahoo::YahooFinance;
 use crate::sync::enable_banking::hooks::{
@@ -107,7 +108,10 @@ pub(crate) fn wire_all(inner: &mut Inner) -> StateRef {
 
     let account_responses = Arc::new(AccountsToResponse);
     let isin_resolver = Arc::new(OpenFigiIsin(openfigi));
-    let crypto_logos = Arc::new(CoinGeckoLogos(coingecko.clone()));
+    let crypto_logos = Arc::new(CoinGeckoLogos {
+        coingecko: coingecko.clone(),
+        looking_up: Arc::default(),
+    });
     let bank_logos = Arc::new(EnableBankingLogos(state_ref.clone()));
 
     // 1. Track T2 (accounts + analysis)
@@ -391,19 +395,38 @@ impl TransferIsinResolver for OpenFigiIsin {
 // Shared CoinGecko logos (T4 -> T2, T5)
 // ---------------------------------------------------------------------------
 
-struct CoinGeckoLogos(Arc<CoinGecko>);
+struct CoinGeckoLogos {
+    coingecko: Arc<CoinGecko>,
+    /// Held by the lookup a page started: the others wait for it instead of repeating it.
+    looking_up: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl CoinGeckoLogos {
+    /// A logo is worth no more of a page's wait than a price: a late one comes with the next read.
+    async fn read(&self, tickers: &BTreeSet<String>) -> HashMap<String, String> {
+        let (known, incomplete) = self.coingecko.cached_logo_urls(tickers).await;
+        if !incomplete {
+            return known;
+        }
+        let (coingecko, wanted) = (self.coingecko.clone(), tickers.clone());
+        let lookup = async move { coingecko.logo_urls(&wanted).await };
+        one_at_a_time(&self.looking_up, lookup)
+            .await
+            .unwrap_or(known)
+    }
+}
 
 #[async_trait]
 impl CryptoLogoRead for CoinGeckoLogos {
     async fn logo_urls(&self, tickers: &BTreeSet<String>) -> HashMap<String, String> {
-        self.0.logo_urls(tickers).await
+        self.read(tickers).await
     }
 }
 
 #[async_trait]
 impl CryptoLogos for CoinGeckoLogos {
     async fn logo_urls(&self, tickers: &BTreeSet<String>) -> HashMap<String, String> {
-        self.0.logo_urls(tickers).await
+        self.read(tickers).await
     }
 }
 

@@ -18,7 +18,7 @@ use crate::ledger::manual_transactions::TransactionResponse;
 use crate::ledger::model::{
     Account, CATEGORY_COLUMNS, Category, CategoryKind, TRANSACTION_COLUMNS, Transaction,
 };
-use crate::ledger::prices::PriceRead;
+use crate::ledger::prices::{PriceRead, prefetch_rates};
 
 const TX: &str = TRANSACTION_COLUMNS;
 const CATEGORY: &str = CATEGORY_COLUMNS;
@@ -49,6 +49,12 @@ async fn amount_in_eur(
 
 /// Converts the amount of every non-EUR row to euros in place.
 pub async fn amounts_in_eur(prices: &dyn PriceRead, today: NaiveDate, rows: &mut [Transaction]) {
+    prefetch_rates(
+        prices,
+        today,
+        rows.iter().map(|r| r.native_currency.as_str()),
+    )
+    .await;
     for row in rows {
         row.amount = amount_in_eur(prices, today, row.amount, &row.native_currency).await;
     }
@@ -145,6 +151,12 @@ pub(super) async fn movements(
         .fetch_all(&state.db)
         .await?;
     let today = state.clock.today();
+    prefetch_rates(
+        &*state.ledger.prices,
+        today,
+        rows.iter().map(|r| r.native_currency.as_str()),
+    )
+    .await;
     for row in &mut rows {
         // Convert before aggregation. Rounding a whole currency subtotal can change cents.
         row.amount = amount_in_eur(
@@ -206,6 +218,12 @@ pub async fn sums_by_categories_between<'e>(
         .bind(to)
         .fetch_all(db)
         .await?;
+    prefetch_rates(
+        prices,
+        today,
+        rows.iter().map(|(_, currency, _)| currency.as_str()),
+    )
+    .await;
     let mut per_category: HashMap<i64, Vec<(String, Decimal)>> = HashMap::new();
     for (id, currency, amount) in rows {
         if let Some(amount) = amount {

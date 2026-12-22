@@ -155,6 +155,20 @@ impl PriceNeeds {
     }
 }
 
+/// Reads the EUR rates of `currencies` together, before a loop converts amounts one by one: a page
+/// has one deadline for all its prices, so one slow rate after another would add up.
+pub async fn prefetch_rates(
+    prices: &dyn PriceRead,
+    today: NaiveDate,
+    currencies: impl IntoIterator<Item = &str>,
+) {
+    let mut needs = PriceNeeds::default();
+    for currency in currencies {
+        needs.currency(currency);
+    }
+    prices.prefetch(&needs, today).await;
+}
+
 #[async_trait]
 pub trait PriceRead: Send + Sync {
     /// Asks the providers, before a write transaction opens, for what it is about to price.
@@ -170,7 +184,7 @@ pub trait PriceRead: Send + Sync {
                 .map(|currency| async move {
                     self.fx_rate_eur(&currency).await;
                 })
-                .buffer_unordered(4)
+                .buffer_unordered(self.rates_in_flight())
                 .collect::<Vec<_>>()
                 .await;
         };
@@ -209,6 +223,11 @@ pub trait PriceRead: Send + Sync {
         _today: NaiveDate,
     ) -> HashMap<String, Quote> {
         HashMap::new()
+    }
+
+    /// How many rates `prefetch` asks for at once.
+    fn rates_in_flight(&self) -> usize {
+        4
     }
 
     /// EUR per unit of the currency (the {CURRENCY}EUR=X pair), None when unavailable.

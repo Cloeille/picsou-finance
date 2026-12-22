@@ -13,6 +13,7 @@ pub mod metals;
 pub mod nasdaq;
 pub mod num;
 pub mod openfigi;
+pub mod page_prices;
 pub mod prices;
 pub mod quote_page;
 pub mod runners;
@@ -37,6 +38,7 @@ use self::isin_prices::IsinPriceService;
 use self::justetf::JustEtf;
 use self::metals::PreciousMetals;
 use self::openfigi::OpenFigi;
+use self::page_prices::PagePrices;
 use self::prices::PriceService;
 use self::yahoo::YahooFinance;
 use crate::AppState;
@@ -67,6 +69,7 @@ pub fn register(routes: &mut Routes) {
 /// state.market.
 pub struct Market {
     prices: Arc<PriceService>,
+    page_prices: Arc<PagePrices>,
     openfigi: Arc<OpenFigi>,
     boursorama: Arc<Boursorama>,
     justetf: Arc<JustEtf>,
@@ -132,25 +135,33 @@ impl Market {
             cooldown.clone(),
             coingecko.clone(),
         ));
-        Self {
-            prices: Arc::new(PriceService::new(
-                db.clone(),
-                clock.clone(),
+        let prices = Arc::new(PriceService::new(
+            db.clone(),
+            clock.clone(),
+            yahoo.clone(),
+            coingecko.clone(),
+            Arc::new(PreciousMetals::new(
+                http.clone(),
+                &config.precious_metals_base_url,
                 yahoo.clone(),
-                coingecko.clone(),
-                Arc::new(PreciousMetals::new(
-                    http.clone(),
-                    &config.precious_metals_base_url,
-                    yahoo.clone(),
-                    clock.clone(),
-                )),
-                Arc::new(IsinPriceService::standard(
-                    http.clone(),
-                    &config.justetf_base_url,
-                    yahoo.clone(),
-                    clock.clone(),
-                )),
+                clock.clone(),
             )),
+            Arc::new(IsinPriceService::standard(
+                http.clone(),
+                &config.justetf_base_url,
+                yahoo.clone(),
+                clock.clone(),
+            )),
+        ));
+        let page_prices = Arc::new(PagePrices::new(
+            db.clone(),
+            clock.clone(),
+            prices.clone(),
+            cooldown.clone(),
+        ));
+        Self {
+            prices,
+            page_prices,
             openfigi,
             boursorama,
             justetf,
@@ -216,9 +227,9 @@ impl Market {
         &self.insee
     }
 
-    /// The price service the ledger's valuation reads through.
+    /// The price service the ledger's valuation reads through, bounded inside a page read.
     pub fn price_read(&self) -> Arc<dyn PriceRead> {
-        self.prices.clone()
+        self.page_prices.clone()
     }
 }
 
@@ -239,7 +250,7 @@ async fn get_prices(
         .filter(|t| !t.is_empty())
         .map(str::to_owned)
         .collect();
-    let prices = state.market.prices.refresh_prices(&tickers).await;
+    let prices = state.market.page_prices.refresh(&tickers).await;
     Ok(axum::Json(
         prices.into_iter().map(|(k, v)| (k, number(v))).collect(),
     ))

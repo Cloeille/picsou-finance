@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { act, render, screen } from '@testing-library/react'
+import { useQuery } from '@tanstack/react-query'
 import { useLocale } from '@astryxdesign/core/i18n'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_LOCALE } from '@/i18n/locales'
@@ -13,6 +14,7 @@ vi.stubGlobal('localStorage', {
 
 const { default: i18n, i18nReady } = await import('@/i18n')
 const { Providers } = await import('./providers')
+const { createQueryClient } = await import('@/lib/query-client')
 await i18nReady
 
 function AstryxLocale() {
@@ -47,5 +49,38 @@ describe('Providers: Astryx root', () => {
       await i18n.changeLanguage('de')
     })
     expect(screen.getByTestId('astryx-locale')).toHaveTextContent('de-DE')
+  })
+})
+
+describe('Providers: prices still on their way', () => {
+  it('reads the mounted priced views again a few seconds after a pending response, and no other', async () => {
+    const { api } = await import('@/lib/api-client')
+    const { PENDING_RETRY_DELAYS_MS } = await import('@/lib/pending-prices')
+    const priced = vi.fn().mockResolvedValue(1)
+    const other = vi.fn().mockResolvedValue(1)
+    function Views() {
+      useQuery({ queryKey: ['real-estate', 'summary'], queryFn: priced })
+      useQuery({ queryKey: ['me'], queryFn: other })
+      return null
+    }
+    const adapter = api.defaults.adapter
+    vi.useFakeTimers()
+    try {
+      const queryClient = createQueryClient()
+      // The home page, left just before: not read again now, but no longer fresh.
+      queryClient.setQueryData(['dashboard'], {})
+      render(<Providers queryClient={queryClient}><Views /></Providers>)
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      api.defaults.adapter = async (config) =>
+        ({ data: [], status: 200, statusText: 'OK', headers: { 'x-prices-pending': 'true' }, config })
+      await api.get('/accounts')
+      await act(() => vi.advanceTimersByTimeAsync(PENDING_RETRY_DELAYS_MS[0]))
+      expect(priced).toHaveBeenCalledTimes(2)
+      expect(other).toHaveBeenCalledTimes(1)
+      expect(queryClient.getQueryState(['dashboard'])?.isInvalidated).toBe(true)
+    } finally {
+      api.defaults.adapter = adapter
+      vi.useRealTimers()
+    }
   })
 })

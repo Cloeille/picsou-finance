@@ -60,6 +60,8 @@ async fn current_total(
     goal: &Goal,
 ) -> sqlx::Result<Decimal> {
     let shares = access::shares_for(&mut *conn, &goal.accounts, goal.member_id).await?;
+    let batch = valuation::ValuationBatch::load(&mut *conn, &goal.accounts).await?;
+    valuation::prefetch_batch(ctx.prices, &goal.accounts, &batch, ctx.today).await;
     let mut total = Decimal::ZERO;
     for account in &goal.accounts {
         let live =
@@ -691,6 +693,10 @@ pub async fn to_response(
     goal: &Goal,
 ) -> AppResult<GoalProgressResponse> {
     let responder = state.wealth.savings.account_responses()?;
+    // Every price at once: read account by account, slow ones would add up.
+    let batch = valuation::ValuationBatch::load(&mut *conn, &goal.accounts).await?;
+    let today = state.clock.today();
+    valuation::prefetch_batch(&*state.ledger.prices, &goal.accounts, &batch, today).await;
     let mut accounts = Vec::with_capacity(goal.accounts.len());
     for account in &goal.accounts {
         accounts.push(responder.to_response_on(state, &mut *conn, account).await?);
