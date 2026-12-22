@@ -24,7 +24,6 @@ use crate::ledger::sync_values::{java_is_blank, java_trim};
 use crate::ledger::valuation::{self, SnapshotContext};
 
 const TOKEN_REFUSED_CODE: &str = "SESSION_EXPIRED";
-const REMOVED: &str = "The Wise connection was removed during the sync.";
 const MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}";
 
 /// WiseConnectionStatusResponse. The token itself is never returned.
@@ -63,7 +62,10 @@ pub(super) async fn connect(
         .commit_unless_removed(tx, sign_in, SOURCE, member.id)
         .await?
     {
-        return Err(WiseError::sync(REMOVED).into());
+        return Err(WiseError::sync(
+            "The Wise connection was removed during the sign-in. Connect again with a token.",
+        )
+        .into());
     }
     tracing::info!("Wise token stored for member {member_id}");
     Ok(responses)
@@ -207,7 +209,9 @@ async fn try_sync(
     let mut tx = state.db.begin().await?;
     // The connection first, then its accounts: the order an account deletion takes them in.
     if !store::lock(&mut tx, connection.id).await? {
-        return Err(WiseError::sync(REMOVED));
+        return Err(WiseError::sync(
+            "The Wise connection was removed during the sync.",
+        ));
     }
     let member = members::find_by_id(&mut tx, member_id)
         .await?

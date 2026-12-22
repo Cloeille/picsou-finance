@@ -288,9 +288,9 @@ impl From<AppError> for Failure {
     }
 }
 
-fn removed(exchange: ExchangeType) -> Failure {
+fn removed(exchange: ExchangeType, during: &str) -> Failure {
     Failure::Specific(format!(
-        "The {exchange} connection was removed during the sync."
+        "The {exchange} connection was removed during the {during}."
     ))
 }
 
@@ -371,7 +371,7 @@ async fn run_sync(
             Target::Existing(id) => {
                 store::lock_session(&mut tx, *id, member_id)
                     .await?
-                    .ok_or_else(|| removed(exchange))?
+                    .ok_or_else(|| removed(exchange, "sync"))?
                     .id
             }
             Target::Save {
@@ -406,7 +406,7 @@ async fn run_sync(
             };
             match committed {
                 Ok(true) => return Ok(account),
-                Ok(false) => removed(exchange),
+                Ok(false) => removed(exchange, "sign-in"),
                 Err(e) => e.into(),
             }
         }
@@ -419,7 +419,7 @@ async fn run_sync(
                 Target::Save { sign_in, .. }
                     if removals.removed_since(*sign_in, bank, member_id) =>
                 {
-                    removed(exchange)
+                    removed(exchange, "sign-in")
                 }
                 _ => failure,
             }

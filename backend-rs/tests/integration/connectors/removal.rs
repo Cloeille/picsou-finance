@@ -744,7 +744,10 @@ async fn a_token_accepted_after_its_connection_was_removed_does_not_bring_it_bac
             assert_eq!(removed.status, 204, "{case}: {}", removed.text());
             assert_eq!(connected.status, 422, "{case}: {}", connected.text());
             let detail = connected.json()["detail"].to_string();
-            assert!(detail.contains("was removed during"), "{case}: {detail}");
+            assert!(
+                detail.contains("removed during the sign-in"),
+                "{case}: {detail}"
+            );
             let left = format!("SELECT count(*) FROM {}", token.table());
             assert_eq!(count(&app, &left).await, 0, "{case}");
 
@@ -810,6 +813,11 @@ async fn a_token_sync_waits_for_the_removal_of_its_connection_and_writes_nothing
         let (synced, ()) = tokio::join!(client.post(&sync).send(), removing);
 
         assert_eq!(synced.status, 422, "{token:?}: {}", synced.text());
+        let detail = synced.json()["detail"].to_string();
+        assert!(
+            detail.contains("removed during the sync"),
+            "{token:?}: {detail}"
+        );
         let written = "SELECT count(*) FROM account WHERE current_balance <> 7";
         assert_eq!(count(&app, written).await, 0, "{token:?}");
     }

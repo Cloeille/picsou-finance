@@ -30,7 +30,6 @@ pub const PROVIDER: &str = "SimpleFIN";
 /// The source name in the member sync and the MCP sync tools.
 pub const SOURCE: &str = "simplefin";
 
-const REMOVED: &str = "The SimpleFIN connection was removed during the sync.";
 const MAX_NAME_LEN: usize = 100;
 const COLOR: &str = "#0d9488";
 
@@ -288,7 +287,7 @@ async fn do_sync(
     let mut tx = state.db.begin().await?;
     // The connection first, then its accounts: the order an account deletion takes them in.
     if !connection::lock(&mut tx, stored.id).await? {
-        return Err(SyncError::new(REMOVED).into());
+        return Err(SyncError::new("The SimpleFIN connection was removed during the sync.").into());
     }
     let kb = state.ledger.knowledge_base_on(&mut tx.as_handle()).await?;
     let categories =
