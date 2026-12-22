@@ -74,11 +74,14 @@ class PendingStore:
         An attempt closed since it was taken is over: disposed, and answered 410."""
         parked = False
         try:
-            await self.put_or_raise(process_id, state, detail)
-            # Read once parked: parking may wait for expired attempts to be disposed.
+            stored = await self.put(process_id, state)
+            # Read after `put`, which may wait for expired attempts to be disposed, and whether or
+            # not it found room: a cancelled login is over, not to be retried later.
             if process_id in self._cancelled:
                 self._states.pop(process_id, None)
                 raise HTTPException(status_code=410, detail="AUTH_ATTEMPT_EXPIRED")
+            if not stored:
+                raise HTTPException(status_code=503, detail=detail)
             self._taken.pop(process_id, None)
             parked = True
         finally:
