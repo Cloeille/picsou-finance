@@ -210,6 +210,8 @@ class FakeBank:
         self.on_imputees = None
         self.dav_cookie: str | list[str] | None = None  # other cookies the journey's login sets
         self.unused_read_error: Exception | None = None
+        self.read_timeouts: dict[str, float] = {}  # path -> the client's timeout on its last call
+        self.ec_cookies: tuple[str, ...] = ()  # cookies the customer space sets when it opens a journey
 
     def paths(self, path: str) -> list[tuple]:
         return [c for c in self.calls if c[2] == path]
@@ -225,6 +227,7 @@ class FakeBank:
         query = parse_qs(url.query, keep_blank_values=True)
         body = json.loads(request.content) if request.content else None
         self.calls.append((request.method, url.hostname, url.path, query, dict(request.headers), body))
+        self.read_timeouts[url.path] = request.extensions["timeout"]["read"]
         cookies = request.headers.get("cookie", "")
         if url.hostname == CAC:
             return self.ca_connect(request, url.path, query, body, cookies)
@@ -402,7 +405,7 @@ class FakeBank:
             context = {"context_id": CONTEXT_ID, "iidc": "00000000-0000-4000-8000-0000000000c2", "init_context": "x"}
             if self.nav_context_id:  # not on the live account
                 context["nav_context_id"] = self.nav_context_id
-            return self.json(context)  # LIVE
+            return self.json(context, cookies=self.ec_cookies)  # LIVE: the body
         if path == "/bff/api/interstitials/post_authentication_journey_sequence":
             return self.json(self.interstitials)
         if path == "/bff/api/synthesis/contract/data":

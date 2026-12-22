@@ -817,14 +817,19 @@ async def read_accounts(session_state: str) -> dict:
         log.info("Crédit Agricole synthesis read: %d accounts, %d unsupported, actionRequired=%s",
                  len(found), len(unsupported), action or "-")
         public = [accounts.public(row) for row in found]
+        session = dump_session(client)
         await dav.attach(client, found, public, until, action)
+        try:
+            session = dump_session(client)
+        except HTTPException:  # logged by `fail`; the balances must survive whatever the hop left in the jar
+            log.warning("Crédit Agricole operations left an unusable session: the one before them is returned")
         return {
             "accounts": public,
             "unsupported": unsupported,
             "actionRequired": action,
             "listingComplete": listing_complete,
             "completeFamilies": complete_families,
-            "sessionState": dump_session(client),
+            "sessionState": session,
         }
     finally:
         await client.aclose()

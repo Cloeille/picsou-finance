@@ -108,7 +108,7 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   known to be partial (more pages past the bound, the cap, a skipped item, the bank's `hasError`, fewer
   operations read than announced); `null` when the list is whole. `description` is `libelleEnrichi` or
   `libelleOperation`, then ` – libelleComplementaire` when new. A cookie the hop sets that cannot be sent back
-  is dropped.
+  is dropped at once; if the hop still leaves a session that cannot be returned, the one before it is.
 - `actionRequired`: `FIRST_VISIT_PENDING` or `ACTION_REQUIRED` when a post-login interstitial is pending, `null`
   when none is or the sequence could not be read. The balances are still returned; the sidecar never
   acknowledges an interstitial.

@@ -85,6 +85,11 @@ def _text(value: Any) -> str:
     return " ".join(value.split())[:300] if isinstance(value, str) else ""
 
 
+def _items(value: Any) -> list | None:
+    """A list the bank may send as null; None for anything else, so `{}` or `false` never reads as empty."""
+    return [] if value is None else value if isinstance(value, list) else None
+
+
 def _description(op: dict) -> str | None:
     """`libelleEnrichi` or `libelleOperation`, then `libelleComplementaire` (a SEPA counterparty) if new."""
     label = _text(op.get("libelleEnrichi")) or _text(op.get("libelleOperation"))
@@ -133,9 +138,9 @@ def _page_operations(page: dict) -> tuple[dict[str, dict], dict[str, int]]:
     def skip(problem: str) -> None:
         skipped[problem] = skipped.get(problem, 0) + 1
 
-    for bloc in page.get("operationBlocs") or []:
-        details = (bloc.get("operationDetails") or []) if isinstance(bloc, dict) else None
-        if not isinstance(details, list):
+    for bloc in _items(page.get("operationBlocs")) or []:
+        details = _items(bloc.get("operationDetails")) if isinstance(bloc, dict) else None
+        if details is None:
             skip("shape")
             continue
         for op in details:
@@ -234,12 +239,16 @@ class Hop:
                                   "timeout": min(bank.REQUEST_TIMEOUT_SECONDS, remaining)}
         if body is not None:
             kwargs["json"] = body
+        before = bank.jar_snapshot(self.client)
         try:
             # A hard bound: the per-phase httpx timeouts alone could add up past the route's budget.
             async with asyncio.timeout(remaining):
                 return await self.client.request(method, url, **kwargs)
         except TimeoutError:
             raise Stop(f"{stage}_budget") from None
+        finally:
+            # At once: one that cannot be sent back would fail every request after it, the next account's too.
+            bank.drop_unsendable(self.client, before, stage)
 
     def headers(self, host: str) -> dict:
         h = {"correlationId": str(uuid.uuid4()), "Origin": f"https://{host}", "Referer": f"https://{host}/"}
@@ -248,8 +257,9 @@ class Hop:
             h["X-XSRF-TOKEN"] = bank.xsrf_header(xsrf)
         return h
 
-    async def json(self, stage: str, method: str, url: str, host: str, body: dict | None = None) -> dict:
-        resp = await self.call(stage, method, url, headers=self.headers(host), body=body)
+    async def json(self, stage: str, method: str, url: str, host: str, body: dict | None = None,
+                   limit: float | None = None) -> dict:
+        resp = await self.call(stage, method, url, headers=self.headers(host), body=body, limit=limit)
         data = bank.parse_json(resp.content)
         if resp.status_code != 200 or not isinstance(data, dict):
             raise Stop(stage, resp.status_code)
@@ -320,7 +330,7 @@ class Hop:
         for _ in range(MAX_PAGES):
             # The site's "more" calls the same URL again; each answer is cumulative.
             page_data = await self.json("operations", "GET", f"{bff}/operations/imputees", host)
-            if not isinstance(page_data.get("operationBlocs") or [], list):
+            if _items(page_data.get("operationBlocs")) is None:
                 raise Stop("operations_shape")
             pages.append(page_data)
             if page_data.get("hasError") is True:
@@ -404,7 +414,8 @@ class Hop:
         """Pending operations are counted only: their item shape was never seen, and a pending one
         imported now would come back booked under another id."""
         try:
-            data = await self.json("pending", "GET", f"{bff}/operations/a-venir/detail", host)
+            data = await self.json("pending", "GET", f"{bff}/operations/a-venir/detail", host,
+                                   limit=UNUSED_READ_SECONDS)
         except Exception:  # the booked operations already read are kept
             return
         count = data.get("nombreOperations")
@@ -418,18 +429,8 @@ async def attach(client: httpx.AsyncClient, rows: list[dict], public: list[dict]
 
     An account whose operations could not be read keeps its balance, has no `transactions` key (not fetched,
     unlike `[]`) and warns TRANSACTIONS_UNAVAILABLE. A list known to be partial is kept and warns
-    TRANSACTIONS_INCOMPLETE. A cookie the hop set that could not be sent back is dropped, so it never spoils the
-    returned session.
+    TRANSACTIONS_INCOMPLETE.
     """
-    before = bank.jar_snapshot(client)
-    try:
-        await _attach(client, rows, public, until, action_required)
-    finally:
-        bank.drop_unsendable(client, before, "operations")
-
-
-async def _attach(client: httpx.AsyncClient, rows: list[dict], public: list[dict], until: float,
-                  action_required: str | None) -> None:
     targets = [(row, out) for row, out in zip(rows, public) if row["kind"] == "CURRENT_ACCOUNT"]
     if not targets:
         return

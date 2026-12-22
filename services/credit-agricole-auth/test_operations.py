@@ -156,7 +156,41 @@ class HopTest(BankTestCase):
         with self.assertLogs("credit-agricole-auth", level="WARNING") as logs:
             body = self.read()
         self.assertNotIn("BAD", body["sessionState"])
-        self.assertIn("operations set cookies that cannot be sent back", "\n".join(logs.output))
+        self.assertIn("journey_login set cookies that cannot be sent back (BAD)", "\n".join(logs.output))
+        # Dropped at once: neither this journey nor the next account's trips on it.
+        self.assertIsNone(self.warning(body))
+        self.assertEqual(len(self.current(body)["transactions"]), 3)
+
+    def test_a_session_the_hop_overfills_goes_back_as_it_was(self):
+        kept = {c["name"] for c in json.loads(session_state())["cookies"] if c["domain"] != fixtures.CAC}
+        self.bank.ec_cookies = tuple(f"EXTRA{n}=x; Path=/; Secure" for n in range(bank.MAX_COOKIES))
+        body = self.read()
+        self.assertEqual(self.current(body)["balance"], "1234.56")
+        self.assertEqual({c["name"] for c in json.loads(body["sessionState"])["cookies"]}, kept)
+
+    def test_the_count_of_pending_operations_cannot_take_the_budget(self):
+        self.read()
+        self.assertLessEqual(self.bank.read_timeouts["/ca-test/bff/operations/a-venir/detail"],
+                             dav.UNUSED_READ_SECONDS)
+        self.assertGreater(self.bank.read_timeouts["/ca-test/bff/operations/imputees"], dav.UNUSED_READ_SECONDS)
+
+    def test_an_empty_value_that_is_not_a_list_is_not_an_empty_list(self):
+        for value in ({}, "", 0, False):
+            with self.subTest(blocks=value), self.assertLogs("credit-agricole-auth", level="WARNING"):
+                self.bank.dav_pages = [{"operationBlocs": value}]
+                body = self.read()
+                self.assertEqual(self.warning(body), dav.UNAVAILABLE)
+                self.assertNotIn("transactions", self.current(body))
+            with self.subTest(details=value), self.assertLogs("credit-agricole-auth", level="WARNING"):
+                self.bank.dav_pages = [{"operationBlocs": [{"operationDetails": value}]}]
+                self.assertEqual(self.warning(self.read()), dav.INCOMPLETE)
+        for page in ({}, {"operationBlocs": None}, {"operationBlocs": []},
+                     {"operationBlocs": [{"operationDetails": None}]}):
+            with self.subTest(page=page):
+                self.bank.dav_pages = [page]
+                body = self.read()
+                self.assertIsNone(self.warning(body))
+                self.assertEqual(self.current(body)["transactions"], [])
 
     def test_no_cookie_a_journey_sets_leaves_in_the_session(self):
         before = {(c["name"], c["domain"]) for c in json.loads(session_state())["cookies"]
