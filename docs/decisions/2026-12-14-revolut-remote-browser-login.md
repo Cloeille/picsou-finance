@@ -57,11 +57,22 @@ after the login.
   `POST /sync` returns it once, like the Desktop bridge does, then answers
   `401 SESSION_EXPIRED`.
 - **No stored credentials.** The phone number and passcode are no longer collected. A migration
-  clears `revolut_session.credentials_enc` and `remember_credentials`. The scheduled sync reports
-  Revolut as not connected without calling the sidecar.
+  clears `revolut_session.credentials_enc` and `remember_credentials`. The scheduled sync never calls the
+  sidecar: it reports Revolut as needing the member (`NeedsReauth`) when a `revolut_session` row exists,
+  and as not connected otherwise. `/api/revolut/status` carries `remoteLogin: true` on Docker and server
+  installs, and the Sync tab and the Sync-all dialog send a connected member to sign in again.
 - **Image.** `revolut-auth` moves from the `camoufox` base to the `python` base, plus Mozilla's
   Firefox release, `tigervnc-standalone-server` and fonts, like `amex-auth`. Its Firefox policy
-  allows `revolut.com` and `*.revolut.com` for top-level navigations only.
+  (`services/revolut-auth/firefox-policies.json`) blocks everything with `WebsiteFilter` and excepts
+  `revolut.com`, `*.revolut.com`, `hcaptcha.com` and `*.hcaptcha.com`. The filter applies to frames as
+  well as top-level pages, so an embedded host that is not listed shows a blocked page.
+- **Network isolation.** `revolut-auth` gets the same isolation as `amex-auth`. Compose puts its API
+  on `revolut-auth-net`, an internal network shared only with the app, and gives it `revolut-egress`
+  for outbound traffic. The chart adds a NetworkPolicy egress rule (DNS and public HTTPS only, private,
+  link-local, CGNAT and loopback ranges blocked; `networkPolicy.revolutEgress`, same keys as
+  `amexEgress`).
+- **Attempt deadline.** While the sidecar reports `FETCHING` the backend extends the attempt deadline,
+  and the UI shows the fetching state instead of the remote view.
 - **Profiles.** Profiles live under the existing `revolut_profiles` volume, keyed `member-{id}`. The
   first reconcile deletes the old Camoufox profiles, which are named by the bare member id.
 - **Desktop** keeps its WebView bridge and does not ship this image.
@@ -127,7 +138,8 @@ session is gone a few minutes after the last login, so it almost always ends in 
   Compose and the chart change the image base, add `shm_size`, and keep the volume.
 - PR 3 (backend and frontend): `backend-rs/src/connectors/revolut` uses `/remote` when the sidecar
   is not native. The `remote_view` relay is shared with AMEX. A migration drops the stored
-  credentials, and the scheduler stops calling the sidecar. `RevolutTab` shows
+  credentials, and the scheduler stops calling the sidecar (it reports `NeedsReauth` when a session
+  exists). `RevolutTab` shows
   `RemoteBrowserView`, and the phone and passcode form goes away.
 - `docs/features/revolut-sidecar.md` is rewritten in PR 2 and PR 3. This ADR becomes Active with
   PR 2.

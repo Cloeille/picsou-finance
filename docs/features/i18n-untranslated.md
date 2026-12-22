@@ -22,5 +22,5 @@ This is a partial inventory: 82 keys, the same set in both files. A key is liste
 - `setup.integrations`: `cards.revolut.description`
 - `setup.revolut`: `cta`, `skip`, `title`
 - `sync.all`: `openRevolut`
-- `sync.revolut`: `forget`, `lastSync`, `notConnected`, `phase.awaitingApproval`, `phase.checkingSession`, `phase.harvesting`, `phase.loggingIn`, `phone`, `remember`, `selection.allImported`, `selection.alreadyImported`, `selection.confirm`, `selection.selectAll`, `selection.title`, `sync`, `syncSuccess`
+- `sync.revolut`: `forget`, `lastSync`, `notConnected`, `phase.awaitingApproval`, `phase.checkingSession`, `phase.harvesting`, `phase.loggingIn`, `selection.allImported`, `selection.alreadyImported`, `selection.confirm`, `selection.selectAll`, `selection.title`, `sync`, `syncSuccess`
 - `transactions`: `allAccounts`, `allCategories`, `empty`, `error`, `viewAll`

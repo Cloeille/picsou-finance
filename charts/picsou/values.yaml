@@ -504,7 +504,7 @@ externalDatabase:
 #
 # Mirrors the Compose isolation: only the app may reach the sidecars and the
 # database. Sidecars keep unrestricted egress, they talk to the providers,
-# except amex-auth (see amexEgress).
+# except amex-auth and revolut-auth (see amexEgress, revolutEgress).
 networkPolicy:
   enabled: true
   # amex-auth runs a Firefox a card member drives: it gets DNS and public HTTPS
@@ -514,6 +514,11 @@ networkPolicy:
   amexEgress:
     enabled: true
     # Namespace of the cluster DNS (kube-system, openshift-dns, ...).
+    dnsNamespace: kube-system
+    extraBlockedCidrs: []
+  # revolut-auth runs a Firefox a member drives too: same policy as amexEgress.
+  revolutEgress:
+    enabled: true
     dnsNamespace: kube-system
     extraBlockedCidrs: []
   # Peers allowed to reach the app on its HTTP port (typically the ingress

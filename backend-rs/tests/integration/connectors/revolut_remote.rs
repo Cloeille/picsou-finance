@@ -220,10 +220,10 @@ async fn docker_status_advertises_the_interactive_login_and_stays_disconnected_w
     let sidecar = MockServer::start().await;
     let app = docker_app(&sidecar.uri()).await;
     let (client, _) = admin(&app).await;
-    assert_eq!(
-        client.get("/api/revolut/status").send().await.json()["webviewLoginSupported"],
-        true
-    );
+    let status = client.get("/api/revolut/status").send().await.json();
+    assert_eq!(status["webviewLoginSupported"], true);
+    assert_eq!(status["remoteLogin"], true);
+    assert_eq!(status["remembered"], false);
 }
 
 #[tokio::test]
@@ -359,6 +359,42 @@ async fn a_remote_attempt_outlives_the_desktop_deadline_while_the_member_reads_a
 }
 
 #[tokio::test]
+async fn a_fetching_attempt_outlives_the_ten_minutes_the_sidecar_suspends_its_ttl_for() {
+    let sidecar = MockServer::start().await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, _) = admin(&app).await;
+    answer(
+        &sidecar,
+        "/remote/start",
+        json!({ "processId": "remote-fetch", "status": "WAITING_LOGIN" }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/remote/status/remote-fetch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "status": "FETCHING" })))
+        .mount(&sidecar)
+        .await;
+    client.post("/api/revolut/webview/start").send().await;
+
+    // The member signed in two minutes in: the sidecar now harvests, its own clock stopped.
+    app.clock.advance(std::time::Duration::from_secs(2 * 60));
+    let fetching = client
+        .get("/api/revolut/webview/status/remote-fetch")
+        .send()
+        .await;
+    assert_eq!(fetching.json()["status"], "FETCHING");
+
+    // Past the 660 s of an attempt still waiting for the member, inside the harvest's 900 s.
+    app.clock.advance(std::time::Duration::from_secs(9 * 60));
+    let still = client
+        .get("/api/revolut/webview/status/remote-fetch")
+        .send()
+        .await;
+    assert_eq!(still.status, 200, "{}", still.text());
+    assert_eq!(still.json()["status"], "FETCHING");
+}
+
+#[tokio::test]
 async fn forgetting_the_connection_forgets_the_member_profile_and_the_sidecar_session() {
     let sidecar = MockServer::start().await;
     let app = docker_app(&sidecar.uri()).await;
@@ -432,6 +468,8 @@ async fn desktop_keeps_the_webview_paths_and_has_no_remote_view_or_profile_calls
         started.json(),
         json!({ "processId": "wv-1", "status": "WAITING_LOGIN" })
     );
+    let status = client.get("/api/revolut/status").send().await.json();
+    assert!(status.get("remoteLogin").is_none(), "{status}");
 
     assert_eq!(
         client.delete("/api/revolut/session").send().await.status,

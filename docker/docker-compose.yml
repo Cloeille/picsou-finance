@@ -70,6 +70,7 @@ services:
       db-net:
       fortuneo-auth-net:
       amex-auth-net:
+      revolut-auth-net:
       tls-proxy:
         aliases:
           - app-tls
@@ -197,6 +198,9 @@ services:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
     volumes:
       - revolut_profiles:/data/revolut-profiles
+    networks:
+      - revolut-auth-net
+      - revolut-egress
 
   # Deprecated in favor of APP_NATIVE_SIDECARS=true (runs natively in-process in the app).
   bourso-auth:
@@ -580,4 +584,12 @@ networks:
     driver: bridge
     internal: true
   amex-egress:
+    driver: bridge
+  # revolut-auth: like amex-auth, its API is reachable by the app only and the egress network
+  # carries its outbound traffic to Revolut. Compose cannot filter it: Helm applies the egress
+  # policy (see the ADR docs/decisions/2026-12-14-revolut-remote-browser-login.md).
+  revolut-auth-net:
+    driver: bridge
+    internal: true
+  revolut-egress:
     driver: bridge

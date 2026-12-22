@@ -1369,7 +1369,7 @@
       "louve": "Participaciones de SCPI compradas a través de Louve Invest, solo lectura, al precio de reembolso",
       "yomoni": "Seguro de vida Suravenir de gestión delegada, con el detalle de las posiciones",
       "property": "Casa, piso, terreno…",
-      "revolut": "Phone + passcode, on-demand sync",
+      "revolut": "Inicio de sesión en Revolut en una ventana del navegador",
       "fortuneo": "Sincronizar tus cuentas Fortuneo",
       "caisseEpargne": "Cuenta corriente, Livret A, LDDS, PEL, LEP, PER, seguro de vida, préstamos y tarjetas en Caisse d'Epargne",
       "banquePopulaire": "Cuenta corriente, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósito a plazo, participaciones sociales, PER y préstamos personales e hipotecarios en Banque Populaire",
@@ -1889,7 +1889,7 @@
       "trManualInfo": "Las sesiones de Trade Republic caducan tras unas 24 horas. Para volver a conectarte, introduce de nuevo tu PIN o contraseña; el número de teléfono se conserva.",
       "trSlowWarning": "La conexión puede tardar unos instantes, es normal.",
       "openRevolut": "Open the Revolut page to connect",
-      "revolutManualInfo": "Revolut pide una aprobación en tu teléfono: «Iniciar sesión» abre su página para introducir tus credenciales.",
+      "revolutManualInfo": "El inicio de sesión en Revolut no está disponible en esta instalación: «Iniciar sesión» abre la página que explica cómo activarlo.",
       "syncOne": "Sincronizar {{name}}",
       "actions": {
         "sync": "Sincronizar",
@@ -2372,13 +2372,11 @@
     },
     "revolut": {
       "title": "Revolut",
-      "phone": "Phone number",
-      "passcode": "Passcode",
-      "remember": "Remember my credentials (encrypted)",
+      "unavailable": "El inicio de sesión en Revolut no está disponible en esta instalación. En Docker, activa el perfil de Compose «revolut» (el servicio revolut-auth) y reinicia.",
       "sync": "Sync Revolut",
       "syncing": "Syncing…",
       "connected": "Connected",
-      "forget": "Forget credentials",
+      "forget": "Olvidar la conexión con Revolut",
       "lastSync": "Last sync",
       "notConnected": "Not connected",
       "syncSuccess": "Your accounts are up to date.",
@@ -2390,7 +2388,7 @@
       },
       "errors": {
         "humanVerificationRequired": "Revolut te pide demostrar que eres humano (captcha) y Picsou no puede hacerlo por ti. El inicio de sesión no puede continuar. Inténtalo de nuevo más tarde.",
-        "upstreamFormatChanged": "El inicio de sesión no se completó. Comprueba tu número de teléfono e inténtalo de nuevo.",
+        "upstreamFormatChanged": "El inicio de sesión no se completó. Inténtalo de nuevo.",
         "authAttemptExpired": "El intento de inicio de sesión ha caducado. Vuelve a intentarlo.",
         "sessionExpired": "Tu sesión de Revolut ha caducado. Vuelve a conectarte.",
         "serverError": "No se pudo conectar con Revolut. Inténtalo de nuevo."
@@ -3524,7 +3522,7 @@
         },
         "revolut": {
           "title": "Revolut",
-          "description": "Sync all your Revolut assets (accounts, pockets, vaults) with your phone number + passcode and an approval on your mobile."
+          "description": "Sincroniza todos tus activos de Revolut (cuentas, pockets, vaults) iniciando sesión tú mismo en Revolut y aprobándolo en el móvil."
         },
         "fortuneo": {
           "title": "Fortuneo",
@@ -3687,7 +3685,7 @@
     },
     "revolut": {
       "title": "Revolut",
-      "body": "Aquí no hay nada que configurar: conectarás Revolut con tu número, tu código de acceso y la aprobación en tu app móvil al añadir la cuenta.",
+      "body": "Aquí no hay nada que configurar: al añadir la cuenta, iniciarás sesión tú mismo en Revolut en una ventana del navegador y lo aprobarás en tu app móvil.",
       "tip": "Cuando termines la configuración, ve a Cuentas, haz clic en Añadir cuenta y elige Revolut.",
       "cta": "Got it",
       "skip": "Don't enable Revolut"

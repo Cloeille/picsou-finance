@@ -221,14 +221,15 @@ remote sidecar URLs must use HTTPS; HTTP is accepted only for a single-label
 Compose service name or loopback development, the rule every sidecar adapter
 applies through `SidecarBaseUrl`.
 
-### AMEX sidecar networks
+### AMEX and Revolut sidecar networks
 
-`amex-auth` runs a Firefox a card member drives, so it is isolated like Fortuneo: its API is on
-`amex-auth-net`, an internal network shared only with the application, and `amex-egress` gives it
-outbound access to AMEX. No other container joins either network. Both Compose files declare them.
-The Helm chart cannot split networks; its `picsou-amex-auth` NetworkPolicy has an Egress rule
-instead (DNS, then TCP 443 to the public internet, with private, link-local, CGNAT and loopback
-ranges excluded).
+`amex-auth` and `revolut-auth` run a Firefox a member drives, so each is isolated like Fortuneo: its
+API is on its own internal network (`amex-auth-net`, `revolut-auth-net`), shared only with the
+application, and an egress network (`amex-egress`, `revolut-egress`) gives it outbound access to
+AMEX or Revolut. No other container joins these networks, and the two sidecars do not share one.
+Both Compose files declare them. The Helm chart cannot split networks; its `picsou-amex-auth` and
+`picsou-revolut-auth` NetworkPolicies have an Egress rule instead (DNS, then TCP 443 to the public
+internet, with private, link-local, CGNAT and loopback ranges excluded).
 
 ### Opt-in connectors — Compose profiles
 
@@ -276,7 +277,7 @@ connector.
 - **Remote Firefox profiles (2):** `amex`, `revolut`
 - **Camoufox profile (1):** `bnp`
 
-With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts only the `app` container. Sidecar URLs still come from `backend-rs/src/sidecars.tsv` (for example `TR_AUTH_URL` defaults to `http://tr-auth:8001` on the Compose `default` network). Compose passes `APP_SIDECAR_API_KEY` to `app` and to each sidecar, and `app` sends it in the `X-Picsou-Sidecar-Key` header. Unlike `docker/docker-compose.yml`, `docker/compose.sqlite.yml` has no `fortuneo-auth-net` / `fortuneo-egress` split, and its `app` declares only `default` and `amex-auth-net` under `networks:`: `fortuneo-auth` stays on the Compose `default` network like the other browser sidecars, `amex-auth` is the exception (its own `amex-auth-net` / `amex-egress` pair), and `revolut-auth` keeps the `revolut_profiles` volume. If a Compose override places `app` on an external reverse-proxy network (such as `proxy`) and enables a browser connector profile, keep `default` and `amex-auth-net` in the override (`networks: [default, amex-auth-net, proxy]`) so `app` can still reach the sidecars, and point the proxy at the right network (for Traefik, the `traefik.docker.network` label), since `app` is then on three.
+With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts only the `app` container. Sidecar URLs still come from `backend-rs/src/sidecars.tsv` (for example `TR_AUTH_URL` defaults to `http://tr-auth:8001` on the Compose `default` network). Compose passes `APP_SIDECAR_API_KEY` to `app` and to each sidecar, and `app` sends it in the `X-Picsou-Sidecar-Key` header. Unlike `docker/docker-compose.yml`, `docker/compose.sqlite.yml` has no `fortuneo-auth-net` / `fortuneo-egress` split, and its `app` declares only `default`, `amex-auth-net` and `revolut-auth-net` under `networks:`: `fortuneo-auth` stays on the Compose `default` network like the other browser sidecars, `amex-auth` and `revolut-auth` are the exceptions (each has its own `*-auth-net` / `*-egress` pair: `amex-auth-net` / `amex-egress`, `revolut-auth-net` / `revolut-egress`), and `revolut-auth` keeps the `revolut_profiles` volume. If a Compose override places `app` on an external reverse-proxy network (such as `proxy`) and enables a browser connector profile, keep `default`, `amex-auth-net` and `revolut-auth-net` in the override (`networks: [default, amex-auth-net, revolut-auth-net, proxy]`) so `app` can still reach the sidecars, and point the proxy at the right network (for Traefik, the `traefik.docker.network` label), since `app` is then on four.
 
 ### Sidecar shared secret — `APP_SIDECAR_API_KEY`
 

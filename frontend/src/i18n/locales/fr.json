@@ -1737,7 +1737,7 @@
       "exchanges": "Synchronisez vos plateformes d'échange crypto (Binance, Kraken, Meria et OKX).",
       "wallets": "Suivez vos portefeuilles crypto sur Bitcoin, Ethereum, BNB et Solana.",
       "tr": "Synchronisez votre portefeuille et vos placements Trade Republic.",
-      "revolut": "Synchronisez vos comptes Revolut par téléphone avec validation sur votre mobile.",
+      "revolut": "Connexion à Revolut dans une fenêtre de navigateur, avec validation sur votre mobile.",
       "bourso": "Synchronisez vos comptes courants, livrets, PEA et comptes-titres BoursoBank.",
       "bourseDirect": "Synchronisez vos portefeuilles PEA et compte-titres Bourse Direct.",
       "degiro": "Synchronisez votre compte-titres et vos positions DEGIRO.",
@@ -1898,13 +1898,11 @@
     },
     "revolut": {
       "title": "Revolut",
-      "phone": "Numéro de téléphone",
-      "passcode": "Code d'accès",
-      "remember": "Mémoriser mes identifiants (chiffrés)",
+      "unavailable": "La connexion à Revolut n'est pas disponible sur cette installation. Sous Docker, activez le profil Compose « revolut » (le service revolut-auth), puis redémarrez.",
       "sync": "Synchroniser Revolut",
       "syncing": "Synchronisation en cours…",
       "connected": "Connecté",
-      "forget": "Oublier les identifiants",
+      "forget": "Oublier la connexion Revolut",
       "lastSync": "Dernière synchronisation",
       "notConnected": "Non connecté",
       "syncSuccess": "Vos comptes sont à jour.",
@@ -1916,7 +1914,7 @@
       },
       "errors": {
         "humanVerificationRequired": "Revolut vous demande de prouver que vous êtes humain (captcha), ce que Picsou ne peut pas faire à votre place. La connexion ne peut pas continuer. Réessayez plus tard.",
-        "upstreamFormatChanged": "La connexion n'a pas abouti. Vérifiez votre numéro de téléphone et réessayez.",
+        "upstreamFormatChanged": "La connexion n'a pas abouti. Veuillez réessayer.",
         "authAttemptExpired": "La tentative de connexion a expiré. Recommencez la connexion.",
         "sessionExpired": "Votre session Revolut a expiré. Veuillez vous reconnecter.",
         "serverError": "Impossible de joindre Revolut. Veuillez réessayer."
@@ -2320,7 +2318,7 @@
       "reconnect": "Se reconnecter depuis l'onglet du fournisseur",
       "trManualInfo": "Les sessions Trade Republic expirent au bout d'environ 24 heures. Pour vous reconnecter, ressaisissez votre PIN ou mot de passe ; le numéro est conservé.",
       "trSlowWarning": "La connexion peut prendre quelques instants, c'est normal.",
-      "revolutManualInfo": "Revolut demande une approbation sur votre téléphone : « Se connecter » ouvre sa page pour saisir vos identifiants.",
+      "revolutManualInfo": "La connexion à Revolut n'est pas disponible sur cette installation : « Se connecter » ouvre la page qui explique comment l'activer.",
       "syncOne": "Synchroniser {{name}}",
       "actions": {
         "sync": "Synchroniser",
@@ -3935,7 +3933,7 @@
         },
         "revolut": {
           "title": "Revolut",
-          "description": "Synchronisez vos comptes, coffres et placements Revolut avec validation sur votre mobile."
+          "description": "Synchronisez vos comptes, coffres et placements Revolut en vous connectant vous-même à Revolut, avec validation sur votre mobile."
         },
         "finary": {
           "title": "Finary",
@@ -4075,7 +4073,7 @@
     },
     "revolut": {
       "title": "Revolut",
-      "body": "Vous connecterez Revolut après l'installation depuis vos comptes, avec votre numéro, votre code d'accès et une validation sur votre application mobile.",
+      "body": "Vous connecterez Revolut après l'installation depuis vos comptes : vous vous identifiez vous-même dans une fenêtre de navigateur, puis validez dans votre application mobile.",
       "tip": "Une fois l'installation terminée, rendez-vous dans Comptes, cliquez sur Ajouter un compte, puis choisissez Revolut.",
       "cta": "Activer Revolut",
       "skip": "Ne pas activer Revolut"

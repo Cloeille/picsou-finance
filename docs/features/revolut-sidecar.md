@@ -42,8 +42,9 @@ the sidecar's `/progress` and relays phase/countdown/count — and once discover
   trash-deleted account resurrects it).
 - **Sync tab / Sync-all** is automatic: it refreshes imported accounts and auto-adds new pockets, confirming
   with `voluntary:false` (a trash-deleted account is NOT resurrected). Deletion happens only via the trash
-  icon — never by deselecting. The unattended scheduler still uses the synchronous `sync(...)` path
-  with `allowLogin=false`, so it never waits for a phone approval when no user is present.
+  icon — never by deselecting. On Docker and server installs the unattended scheduler never calls the
+  sidecar (a Revolut session cannot outlive the member): it reports Revolut as needing the member
+  (`NeedsReauth`) when a `revolut_session` row exists, and as not connected otherwise. Desktop is unchanged.
 
 Auth (established by live recon): the retail API needs the session cookies of the profile (all of
 `revolut.com` and subdomains) **plus** header `x-device-id` (= the `revo_device_id` cookie) +
@@ -56,8 +57,9 @@ emits one synthetic **wallet parent** account per wallet (`externalId = wallet_i
 of its same-currency children`); pockets/vaults carry `parentExternalId = wallet_id` and become children.
 This matters because `DashboardService`/`AccountsPage` **exclude children** (`parentAccountId != null`)
 from net-worth totals — the parent must carry the sum, or balances are lost. Cross-currency pockets stay
-top-level (the sidecar has no FX). Credentials are stored encrypted (AES-256-GCM) only if the user ticks
-"remember"; otherwise they're passed per sync and not stored. Revolut is the **primary** source; Enable
+top-level (the sidecar has no FX). On Docker and server installs the phone and passcode are never collected or stored:
+the member types them in the Firefox shown through VNC, not in Picsou. A migration clears
+`revolut_session.credentials_enc` and `remember_credentials`. Revolut is the **primary** source; Enable
 Banking stays as a fallback for the current account.
 
 After upgrading from an Enable Banking version that did not import IBANs, a separate legacy
@@ -216,7 +218,7 @@ authentication, `/health`, and sanitized logging.
   discover and confirm). `dto/{SyncProgress,DiscoveredRevolutAccount}.java`, `service/sync/{SyncProvider,
   RevolutSyncPhase}.java`, `backend-rs/src/connectors/sidecar/jobs.rs` (`revolutSyncExecutor`).
 - `backend-rs/src/connectors/revolut/sync.rs` — `sync` (synchronous, scheduler), `discover` (background
-  harvest), `confirmSync(selected, remember, voluntary)` (additive upsert of the selection), IBAN-first upsert.
+  harvest), `confirmSync(selected, voluntary)` (additive upsert of the selection), IBAN-first upsert.
 - `backend-rs/src/connectors/revolut/mod.rs` — `/api/revolut/{sync→202,sync/progress,sync/confirm,status,session}`.
 - `backend-rs/src/accounts/dashboard.rs` — excludes pocket children from net-worth AND from the
   history account-id set (the latter fixes a double-count once real pocket balances flow).
@@ -224,24 +226,24 @@ authentication, `/health`, and sanitized logging.
   account ids) — leave out a pocket whose parent wallet is in the same list; a pocket without it still counts.
 - `RevolutSession.java`; `backend-rs/migrations/V48__revolut_session.sql`, `V49__…credentials.sql`,
   `V161__revolut_session_member_cascade.sql` (and SQLite `V8__revolut_session_member_cascade.sql`,
-  cascading `revolut_session` deletion when its owning `family_member` is removed).
+  cascading `revolut_session` deletion when its owning `family_member` is removed;
+  `V178__revolut_forget_stored_credentials.sql` (SQLite `V25__…`) clears `credentials_enc` and
+  `remember_credentials`).
 - `frontend/src/pages/sync/RevolutTab.tsx` — auto-sync tab (live phase → auto-confirm all, no selection),
   built from the shared connector parts: it names an open session only, and the last sync is a line under it.
 - `frontend/src/components/sync/RevolutSelectionCard.tsx` — Add-account selection (only not-imported;
   child-check implies parent-check, unticking a wallet unticks its pockets). *Select all* is partly
   ticked while some accounts are. Import pressed with none ticked says so under the list. The add-account wizard waits
-  for the Revolut status before it draws a way in, so the phone form never flashes before the
-  remembered-session button. `features/sync/revolut-phase.ts` — shared phase and error labels.
+  for the Revolut status before it draws a way in. `features/sync/revolut-phase.ts` — shared phase and error labels.
 - `frontend/src/features/sync/{api.ts,hooks.ts}` (`useSyncProgress`/`useStartRevolutSync`/`useConfirmRevolutSync`),
   `types/api.ts`, `components/shared/AddAccountModal.tsx` (RevolutWizard), `components/sync/SyncAllModal.tsx`.
-- `SyncAllModal` syncs a remembered Revolut session in place (discover → auto-confirm all discovered
-  accounts with `remember=true`, `voluntary=false`, so the stored credentials survive and deleted accounts
-  stay deleted). Without remembered credentials the row button opens the Revolut tab. "Sync all" never navigates.
-- The in-place discovery/confirm flow is owned by the dashboard modal. Closing the modal keeps
-  its component mounted, but navigating away from the dashboard unmounts it: discovery may
-  finish on the server without the client sending confirm, so no accounts are imported by
-  that attempt. Stay on the dashboard until the row finishes, or retry from the Revolut tab.
-  Moving quick-sync orchestration above the page is a separate lifecycle improvement.
+- `SyncAllModal` has no quick sync for Revolut on Docker and server installs: a connected member's row
+  sends them to the Revolut tab to sign in again, since no stored credentials or session can be reused
+  ("Sync all" never navigates by itself). `GET /api/revolut/status` carries `remoteLogin: true` there;
+  the Sync tab and the modal use it to pick the sign-in flow. Desktop keeps its WebView sync.
+- While the sidecar is `FETCHING` the UI shows the fetching state, not the remote view (Firefox has
+  stopped by then). The backend extends the attempt deadline while the sidecar reports `FETCHING`, so a
+  long harvest is not cut off by the login timeout.
 
 ### Flow
 
@@ -254,11 +256,12 @@ member opens the remote view ──> backend POST /remote/start {profileKey: mem
        then stops Firefox → status DONE; snapshot cached in memory (15 min), progress at GET /progress/{id}
 backend POST /sync {memberId} ──> snapshot once (else 401 SESSION_EXPIRED)
    → SyncProgressService.setDiscovered (in-memory) → frontend picks accounts →
-POST /api/revolut/sync/confirm {selectedExternalIds, remember, voluntary}
+POST /api/revolut/sync/confirm {selectedExternalIds, voluntary}
    → persistSelected (parents-first upsert, IBAN-first dedup vs Enable Banking, ingestTransactions → Budget;
      additive — deselect never deletes; voluntary=true lifts trash tombstones, false leaves them)
 ```
 Unattended: a Revolut session cannot outlive the member's presence, so the scheduled sync does not call the sidecar.
+It reports Revolut as needing the member (`NeedsReauth`) when a `revolut_session` row exists, and as not connected otherwise.
 
 
 ## Technical choices
@@ -268,7 +271,8 @@ Unattended: a Revolut session cannot outlive the member's presence, so the sched
 | **Plain Firefox through VNC, driven by the member** | Revolut serves an hCaptcha to an automated browser (Camoufox, #241) and none to a Firefox with nothing attached (spike 2026-12-13); same shape as AMEX | Camoufox + Playwright auto-login (puzzle, 1g OOM #1206); a Camoufox window shown through VNC (still automated) |
 | **Harvest over httpx while Firefox is open** | The session dies when Firefox stops (every call 401) and an idle page signs out in under 10 min; the page renews the 280 s token itself | Harvesting after Firefox stops; `PUT /api/retail/token` from httpx (once a 422) |
 | **One-shot `/sync` from an in-memory snapshot** | A Revolut session cannot outlive the member by more than minutes, and a new one needs their phone | Stored-session unattended sync, keep-alive (fakes activity against a bank security control) |
-| Optional remembered creds (user's choice) | Convenience (1-click) vs security (re-enter) — the user decides | Always store / never store |
+| No stored credentials (Docker and server) | The member signs in in the browser, Picsou never sees the phone or passcode, and a stored passcode would be useless without the phone approval | Optional remembered credentials (removed; a migration clears them) |
+| **Same network isolation as `amex-auth`** | A member drives a real browser in the pod: Compose gives it `revolut-auth-net` (internal, shared with the app only) plus `revolut-egress`; Helm adds an egress policy (DNS and public HTTPS only, `networkPolicy.revolutEgress`) | Sharing `default` with the other sidecars and the database |
 | Guard PSD2 reconstruction on `RevolutSession.lastSyncedAt` | Stand down ONLY once the sidecar produced real pockets | `provider='Revolut'` account check (matches EB-synced wallets too → breaks EB-only users) |
 
 ## Gotchas / Pitfalls
@@ -356,7 +360,7 @@ Unattended: a Revolut session cannot outlive the member's presence, so the sched
 - `RevolutSelectionCard.test.tsx` (pocket implies wallet, partly ticked *Select all*, no import with
   nothing ticked) and `RevolutWizard.test.tsx` (no form before the status is known).
 - `RevolutSyncServiceTest.java` — sync mapping (pockets/vaults), IBAN dedup vs
-  Enable Banking, transaction dedup, remembered-vs-not credentials, always-upsert session marker row.
+  Enable Banking, transaction dedup, always-upsert session marker row.
 - `SyncServiceCurrencyMatchTest` persists synthetic Enable Banking accounts with a shared IBAN,
   then runs Revolut discovery and confirmation for EUR, GBP, and missing-currency wallets. It
   checks currency-specific updates, EUR snapshot balances and invested amounts, deletion guards,

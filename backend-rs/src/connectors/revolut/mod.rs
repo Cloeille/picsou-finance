@@ -15,7 +15,9 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 pub use progress::RevolutProgress;
-pub use sync::{evict_expired_pending_logins, reconcile_remote_profiles, resync_reporting};
+pub use sync::{
+    evict_expired_pending_logins, reconcile_remote_profiles, remote_login, resync_reporting,
+};
 
 use super::sidecar::jobs::Pool;
 use super::sidecar::keypad::no_store;

@@ -51,4 +51,10 @@ describe('isRevolutReady', () => {
     expect(isRevolutReady({ connected: false, remembered: false, lastSyncedAt: null, webviewLoginSupported: true })).toBe(false)
     expect(isRevolutReady(undefined)).toBe(false)
   })
+
+  it('is false in remote-browser mode even when connected: every sync is a new login', () => {
+    expect(isRevolutReady({
+      connected: true, remembered: false, lastSyncedAt: null, webviewLoginSupported: true, remoteLogin: true,
+    })).toBe(false)
+  })
 })

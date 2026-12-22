@@ -66,16 +66,45 @@ describe('RevolutTab', () => {
     apiGet.mockResolvedValue({ data: DISCONNECTED })
   })
 
-  it('shows the phone and passcode form in Web/Docker mode', async () => {
+  it('shows a not-available notice and no credentials form when no Revolut login exists on this install', async () => {
     renderTab()
-    expect(await screen.findByLabelText(/sync\.revolut\.phone/)).toBeInTheDocument()
-    const passcode = screen.getByLabelText(/sync\.revolut\.passcode/)
-    expect(passcode).toBeInTheDocument()
-    expect(passcode).toHaveAttribute('type', 'password')
-    expect(passcode).toHaveAttribute('inputmode', 'numeric')
-    fireEvent.change(passcode, { target: { value: '00x12' } })
-    expect(passcode).toHaveValue('0012')
+    expect(await screen.findByText('sync.revolut.unavailable')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/sync\.revolut\.phone/)).toBeNull()
+    expect(screen.queryByLabelText(/sync\.revolut\.passcode/)).toBeNull()
     expect(screen.queryByText('sync.revolut.webview.connect')).toBeNull()
+  })
+
+  it('offers sign-in as the primary action, never a quick sync, to a connected member in remote-browser mode', async () => {
+    apiGet.mockResolvedValue({
+      data: { connected: true, remembered: false, lastSyncedAt: '2026-11-21T12:00:00Z', webviewLoginSupported: true, remoteLogin: true },
+    })
+    renderTab()
+
+    const signIn = await screen.findByRole('button', { name: 'sync.revolut.webview.connect' })
+    expect(signIn).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'sync.revolut.sync' })).toBeNull()
+    expect(screen.queryByText('sync.revolut.connected')).toBeNull()
+    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync', expect.anything())
+  })
+
+  it('swaps the remote browser for the fetching state once signed in, while the accounts are read', async () => {
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/revolut/status') return Promise.resolve({ data: { ...DISCONNECTED, webviewLoginSupported: true, remoteLogin: true } })
+      if (url === '/revolut/webview/status/rv-revo-3') return Promise.resolve({ data: { status: 'FETCHING' } })
+      return Promise.reject(new Error(`unexpected ${url}`))
+    })
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/revolut/webview/start') {
+        return Promise.resolve({ data: { processId: 'rv-revo-3', status: 'WAITING_LOGIN', remoteView: true } })
+      }
+      return Promise.reject(new Error(`unexpected ${url}`))
+    })
+    renderTab()
+
+    fireEvent.click(await screen.findByText('sync.revolut.webview.connect'))
+    expect(await screen.findByText('sync.revolut.webview.fetching', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'sync.revolut.webview.remoteWaiting' })).toBeNull()
+    expect(screen.queryByLabelText('sync.remoteView.screen')).toBeNull()
   })
 
   it('shows the remote browser instead of the spinner and no credentials form when start answers remoteView', async () => {

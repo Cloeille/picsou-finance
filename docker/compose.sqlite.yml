@@ -55,6 +55,7 @@ services:
     networks:
       default:
       amex-auth-net:
+      revolut-auth-net:
 
   # Shared browser sidecar base images (services/base). Never started (`scale: 0`).
   # `docker compose pull` fetches them by name; their layers are shared with the
@@ -122,6 +123,9 @@ services:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
     volumes:
       - revolut_profiles:/data/revolut-profiles
+    networks:
+      - revolut-auth-net
+      - revolut-egress
 
   caisse-epargne-auth:
     image: ghcr.io/cloeille/picsou-finance/caisse-epargne-auth:latest
@@ -356,6 +360,14 @@ networks:
     driver: bridge
     internal: true
   amex-egress:
+    driver: bridge
+  # revolut-auth: like amex-auth, its API is reachable by the app only and the egress network
+  # carries its outbound traffic to Revolut. Compose cannot filter it: Helm applies the egress
+  # policy (see the ADR docs/decisions/2026-12-14-revolut-remote-browser-login.md).
+  revolut-auth-net:
+    driver: bridge
+    internal: true
+  revolut-egress:
     driver: bridge
 
 volumes:

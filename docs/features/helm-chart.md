@@ -36,10 +36,11 @@ One release creates:
 - **migration Job** — `pre-upgrade` hook running `ReleaseMigrationCli migrate` then `verify`
   with the new image.
 - **NetworkPolicies** — ingress to each sidecar and to PostgreSQL only from the app (and the
-  migration Job for PostgreSQL), optional restriction of the app's own ingress. `amex-auth` also
-  gets an Egress policy (DNS and public TCP 443 only; private, link-local, CGNAT and loopback
-  ranges blocked; `networkPolicy.amexEgress`), the chart's counterpart of Compose's
-  `amex-auth-net` / `amex-egress` pair.
+  migration Job for PostgreSQL), optional restriction of the app's own ingress. `amex-auth` and `revolut-auth` also
+  get an Egress policy (DNS and public TCP 443 only; private, link-local, CGNAT and loopback
+  ranges blocked; `networkPolicy.amexEgress` and `networkPolicy.revolutEgress`), the chart's
+  counterpart of Compose's `amex-auth-net` / `amex-egress` and `revolut-auth-net` /
+  `revolut-egress` pairs.
 - **Ingress or HTTPRoute** — optional, TLS terminated by the controller. NOTES accept empty or
   null hostname lists and direct operators to their controller or Gateway listener address.
   Empty or null `ingress.hosts` routes requests to the app through the Ingress default backend;
